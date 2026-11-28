@@ -2,6 +2,8 @@
 #include "worldgen/pieces.hpp"
 
 #include <algorithm>
+#include <concepts>
+#include <initializer_list>
 
 #include "base/buf.hpp"
 #include "worldgen/props.hpp"
@@ -110,6 +112,26 @@ bool make_start(StartContext& ctx, u32 structure) {
             piece = scattered(PieceType::kSwamplandHut, min_x, min_z, 7, 7, 9, direction);
             break;
         }
+        case st::Type::kJungleTemple:
+        case st::Type::kDesertPyramid: {
+            // SinglePieceStructure: where one of its biomes can be over the chunk's middle, and no corner
+            // of what it will stand on - twelve by fifteen blocks from the chunk's corner for a temple,
+            // twenty-one square for a pyramid - lies under the sea.
+            const bool temple = s.type == st::Type::kJungleTemple;
+            const i32 width = temple ? 12 : 21, depth = temple ? 15 : 21;
+            if (!could_exist_on_chunk_centre(ctx, biomes)) return false;
+            const i32 a = first_occupied(ctx, min_x, min_z, wg::kWorldSurfaceWg);
+            const i32 b = first_occupied(ctx, min_x, min_z + depth, wg::kWorldSurfaceWg);
+            const i32 c = first_occupied(ctx, min_x + width, min_z, wg::kWorldSurfaceWg);
+            const i32 d = first_occupied(ctx, min_x + width, min_z + depth, wg::kWorldSurfaceWg);
+            if (std::min(std::min(a, b), std::min(c, d)) < settings::kSeaLevel) return false;
+            const i32 y = first_occupied(ctx, mid_x, mid_z, wg::kWorldSurfaceWg);
+            if (!valid_biome(ctx, biomes, mid_x, y, mid_z)) return false;
+            const i32 direction = random_direction(random);
+            piece = temple ? scattered(PieceType::kJunglePyramidPiece, min_x, min_z, 12, 10, 15, direction)
+                           : scattered(PieceType::kDesertPyramidPiece, min_x, min_z, 21, 15, 21, direction);
+            break;
+        }
         default: return false;
     }
     // (StructureStart.getBoundingBox: around its pieces, and wider where the terrain gives way.)
@@ -199,6 +221,18 @@ struct Placing {
     void generate_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, u16 state) {
         generate_box(x0, y0, z0, x1, y1, z1, state, state, false);
     }
+    // ...and with a BlockSelector: `next(edge)` says what each block is - asked for every block of
+    // the box, whether it lies in the chunk or not, so that what it draws does not depend on the chunk.
+    template <class Selector>
+        requires std::invocable<Selector&, bool>
+    void generate_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, Selector&& next) {
+        for (i32 y = y0; y <= y1; ++y)
+            for (i32 x = x0; x <= x1; ++x)
+                for (i32 z = z0; z <= z1; ++z) {
+                    const u16 state = next(y == y0 || y == y1 || x == x0 || x == x1 || z == z0 || z == z1);
+                    place_block(state, x, y, z);
+                }
+    }
     // StructurePiece.generateAirBox
     void generate_air_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) {
         for (i32 y = y0; y <= y1; ++y)
@@ -217,6 +251,19 @@ struct Placing {
             if (!replaceable || at.y <= Region::kMinY + 1) return;
             region.set_block(at.x, at.y, at.z, state, 2);
         }
+    }
+    // ScatteredFeaturePiece.updateHeightPositionToLowestGroundHeight: the piece comes to stand on the
+    // lowest ground under any of it - in whichever chunk - the first time it is placed.
+    bool update_height_position_to_lowest_ground_height(i32& height_position, i32 offset) {
+        if (height_position >= 0) return true;
+        i32 lowest = Region::kMinY + Region::kHeight;
+        for (i32 z = box.z0; z <= box.z1; ++z)
+            for (i32 x = box.x0; x <= box.x1; ++x) lowest = std::min(lowest, region.height(hm::kMotionBlockingNoLeaves, x, z));
+        height_position = lowest;
+        const i32 up = height_position - box.y0 + offset;
+        box.y0 += up;
+        box.y1 += up;
+        return true;
     }
     // ScatteredFeaturePiece.updateAverageGroundHeight: the piece comes to stand at the mean height
     // of the ground under the part of it that lies in the chunk - the first time it is placed.
@@ -281,6 +328,32 @@ bool create_chest(Placing& p, i32 x, i32 y, i32 z, std::string_view loot) {
         if (seed != 0) w.put_long("LootTableSeed", seed);
         end_block_entity(w, "minecraft:chest", {x, y, z});
         region.set_block_entity_tag(x, y, z, {tag.data, tag.len});
+    }
+    return true;
+}
+
+// ...at a block of the piece (createChest(level, chunkBB, random, x, y, z, lootTable)).
+bool create_chest_in(Placing& p, i32 x, i32 y, i32 z, std::string_view loot) {
+    const Region::Pos at = p.world_pos(x, y, z);
+    return create_chest(p, at.x, at.y, at.z, loot);
+}
+
+// StructurePiece.createDispenser: a dispenser that looks the way `state` says - as the piece is
+// turned - and names its loot, where there is none yet.
+bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_view loot) {
+    Region& region = p.region;
+    const Region::Pos at = p.world_pos(x, y, z);
+    if (!p.chunk.contains(at.x, at.y, at.z) || is_block(region.block(at.x, at.y, at.z), ps::kDispenser)) return false;
+    p.place_block(state, x, y, z);
+    if (region.block_entity(at.x, at.y, at.z)) {
+        const i64 seed = p.random.next_long();
+        base::ByteBuf tag;
+        nbt::Writer w(tag);
+        w.root(nbt::kCompound);
+        w.put_string("LootTable", loot);
+        if (seed != 0) w.put_long("LootTableSeed", seed);
+        end_block_entity(w, "minecraft:dispenser", at);
+        region.set_block_entity_tag(at.x, at.y, at.z, {tag.data, tag.len});
     }
     return true;
 }
@@ -392,6 +465,481 @@ void place_swamp_hut(Placing& p, const Piece& piece) {
     region_random.next_int(st::kCatSoundVariants);
 }
 
+// JungleTemplePiece.postProcess. (It stands in one chunk: that its chests and traps are set, it
+// need not remember.)
+void place_jungle_temple(Placing& p, const Piece& piece) {
+    i32 height_position = piece.own[kHeightPosition];
+    if (!p.update_average_ground_height(height_position, 0)) return;
+    const i32 width = piece.own[kWidth], depth = piece.own[kDepth];
+    // JungleTemplePiece.MossStoneSelector
+    const auto moss = [&](bool) { return p.random.next_float() < 0.4f ? ps::kCobblestone : ps::kMossyCobblestone; };
+    p.generate_box(0, -4, 0, width - 1, 0, depth - 1, moss);
+    p.generate_box(2, 1, 2, 9, 2, 2, moss);
+    p.generate_box(2, 1, 12, 9, 2, 12, moss);
+    p.generate_box(2, 1, 3, 2, 2, 11, moss);
+    p.generate_box(9, 1, 3, 9, 2, 11, moss);
+    p.generate_box(1, 3, 1, 10, 6, 1, moss);
+    p.generate_box(1, 3, 13, 10, 6, 13, moss);
+    p.generate_box(1, 3, 2, 1, 6, 12, moss);
+    p.generate_box(10, 3, 2, 10, 6, 12, moss);
+    p.generate_box(2, 3, 2, 9, 3, 12, moss);
+    p.generate_box(2, 6, 2, 9, 6, 12, moss);
+    p.generate_box(3, 7, 3, 8, 7, 11, moss);
+    p.generate_box(4, 8, 4, 7, 8, 10, moss);
+    p.generate_air_box(3, 1, 3, 8, 2, 11);
+    p.generate_air_box(4, 3, 6, 7, 3, 9);
+    p.generate_air_box(2, 4, 2, 9, 5, 12);
+    p.generate_air_box(4, 6, 5, 7, 6, 9);
+    p.generate_air_box(5, 7, 6, 6, 7, 8);
+    p.generate_air_box(5, 1, 2, 6, 2, 2);
+    p.generate_air_box(5, 2, 12, 6, 2, 12);
+    p.generate_air_box(5, 5, 1, 6, 5, 1);
+    p.generate_air_box(5, 5, 13, 6, 5, 13);
+    p.place_block(ps::kAir, 1, 5, 5);
+    p.place_block(ps::kAir, 10, 5, 5);
+    p.place_block(ps::kAir, 1, 5, 9);
+    p.place_block(ps::kAir, 10, 5, 9);
+    for (i32 z = 0; z <= 14; z += 14) {
+        p.generate_box(2, 4, z, 2, 5, z, moss);
+        p.generate_box(4, 4, z, 4, 5, z, moss);
+        p.generate_box(7, 4, z, 7, 5, z, moss);
+        p.generate_box(9, 4, z, 9, 5, z, moss);
+    }
+    p.generate_box(5, 6, 0, 6, 6, 0, moss);
+    for (i32 x = 0; x <= 11; x += 11) {
+        for (i32 z = 2; z <= 12; z += 2) p.generate_box(x, 4, z, x, 5, z, moss);
+        p.generate_box(x, 6, 5, x, 6, 5, moss);
+        p.generate_box(x, 6, 9, x, 6, 9, moss);
+    }
+    p.generate_box(2, 7, 2, 2, 9, 2, moss);
+    p.generate_box(9, 7, 2, 9, 9, 2, moss);
+    p.generate_box(2, 7, 12, 2, 9, 12, moss);
+    p.generate_box(9, 7, 12, 9, 9, 12, moss);
+    p.generate_box(4, 9, 4, 4, 9, 4, moss);
+    p.generate_box(7, 9, 4, 7, 9, 4, moss);
+    p.generate_box(4, 9, 10, 4, 9, 10, moss);
+    p.generate_box(7, 9, 10, 7, 9, 10, moss);
+    p.generate_box(5, 9, 7, 6, 9, 7, moss);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 5, 9, 6);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 6, 9, 6);
+    p.place_block(ps::kCobblestoneStairsFacingSouth, 5, 9, 8);
+    p.place_block(ps::kCobblestoneStairsFacingSouth, 6, 9, 8);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 4, 0, 0);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 5, 0, 0);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 6, 0, 0);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 7, 0, 0);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 4, 1, 8);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 4, 2, 9);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 4, 3, 10);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 7, 1, 8);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 7, 2, 9);
+    p.place_block(ps::kCobblestoneStairsFacingNorth, 7, 3, 10);
+    p.generate_box(4, 1, 9, 4, 1, 9, moss);
+    p.generate_box(7, 1, 9, 7, 1, 9, moss);
+    p.generate_box(4, 1, 10, 7, 2, 10, moss);
+    p.generate_box(5, 4, 5, 6, 4, 5, moss);
+    p.place_block(ps::kCobblestoneStairsFacingEast, 4, 4, 5);
+    p.place_block(ps::kCobblestoneStairsFacingWest, 7, 4, 5);
+    for (i32 i = 0; i < 4; ++i) {
+        p.place_block(ps::kCobblestoneStairsFacingSouth, 5, 0 - i, 6 + i);
+        p.place_block(ps::kCobblestoneStairsFacingSouth, 6, 0 - i, 6 + i);
+        p.generate_air_box(5, 0 - i, 7 + i, 6, 0 - i, 9 + i);
+    }
+    p.generate_air_box(1, -3, 12, 10, -1, 13);
+    p.generate_air_box(1, -3, 1, 3, -1, 13);
+    p.generate_air_box(1, -3, 1, 9, -1, 5);
+    for (i32 z = 1; z <= 13; z += 2) p.generate_box(1, -3, z, 1, -2, z, moss);
+    for (i32 z = 2; z <= 12; z += 2) p.generate_box(1, -1, z, 3, -1, z, moss);
+    p.generate_box(2, -2, 1, 5, -2, 1, moss);
+    p.generate_box(7, -2, 1, 9, -2, 1, moss);
+    p.generate_box(6, -3, 1, 6, -3, 1, moss);
+    p.generate_box(6, -1, 1, 6, -1, 1, moss);
+    p.place_block(ps::kTripwireHookFacingEastAttachedTrue, 1, -3, 8);
+    p.place_block(ps::kTripwireHookFacingWestAttachedTrue, 4, -3, 8);
+    p.place_block(ps::kTripwireEastTrueWestTrueAttachedTrue, 2, -3, 8);
+    p.place_block(ps::kTripwireEastTrueWestTrueAttachedTrue, 3, -3, 8);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 5, -3, 7);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 5, -3, 6);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 5, -3, 5);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 5, -3, 4);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 5, -3, 3);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 5, -3, 2);
+    p.place_block(ps::kRedstoneWireNorthSideWestSide, 5, -3, 1);
+    p.place_block(ps::kRedstoneWireEastSideWestSide, 4, -3, 1);
+    p.place_block(ps::kMossyCobblestone, 3, -3, 1);
+    create_dispenser(p, 3, -2, 1, ps::kDispenserFacingNorth, st::loot::kJungleTempleDispenser);
+    p.place_block(ps::kVineSouthTrue, 3, -2, 2);
+    p.place_block(ps::kTripwireHookFacingNorthAttachedTrue, 7, -3, 1);
+    p.place_block(ps::kTripwireHookFacingSouthAttachedTrue, 7, -3, 5);
+    p.place_block(ps::kTripwireNorthTrueSouthTrueAttachedTrue, 7, -3, 2);
+    p.place_block(ps::kTripwireNorthTrueSouthTrueAttachedTrue, 7, -3, 3);
+    p.place_block(ps::kTripwireNorthTrueSouthTrueAttachedTrue, 7, -3, 4);
+    p.place_block(ps::kRedstoneWireEastSideWestSide, 8, -3, 6);
+    p.place_block(ps::kRedstoneWireWestSideSouthSide, 9, -3, 6);
+    p.place_block(ps::kRedstoneWireNorthSideSouthUp, 9, -3, 5);
+    p.place_block(ps::kMossyCobblestone, 9, -3, 4);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 9, -2, 4);
+    create_dispenser(p, 9, -2, 3, ps::kDispenserFacingWest, st::loot::kJungleTempleDispenser);
+    p.place_block(ps::kVineEastTrue, 8, -1, 3);
+    p.place_block(ps::kVineEastTrue, 8, -2, 3);
+    create_chest_in(p, 8, -3, 3, st::loot::kJungleTemple);
+    p.place_block(ps::kMossyCobblestone, 9, -3, 2);
+    p.place_block(ps::kMossyCobblestone, 8, -3, 1);
+    p.place_block(ps::kMossyCobblestone, 4, -3, 5);
+    p.place_block(ps::kMossyCobblestone, 5, -2, 5);
+    p.place_block(ps::kMossyCobblestone, 5, -1, 5);
+    p.place_block(ps::kMossyCobblestone, 6, -3, 5);
+    p.place_block(ps::kMossyCobblestone, 7, -2, 5);
+    p.place_block(ps::kMossyCobblestone, 7, -1, 5);
+    p.place_block(ps::kMossyCobblestone, 8, -3, 5);
+    p.generate_box(9, -1, 1, 9, -1, 5, moss);
+    p.generate_air_box(8, -3, 8, 10, -1, 10);
+    p.place_block(ps::kChiseledStoneBricks, 8, -2, 11);
+    p.place_block(ps::kChiseledStoneBricks, 9, -2, 11);
+    p.place_block(ps::kChiseledStoneBricks, 10, -2, 11);
+    p.place_block(ps::kLeverFacingNorthFaceWall, 8, -2, 12);
+    p.place_block(ps::kLeverFacingNorthFaceWall, 9, -2, 12);
+    p.place_block(ps::kLeverFacingNorthFaceWall, 10, -2, 12);
+    p.generate_box(8, -3, 8, 8, -3, 10, moss);
+    p.generate_box(10, -3, 8, 10, -3, 10, moss);
+    p.place_block(ps::kMossyCobblestone, 10, -2, 9);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 8, -2, 9);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSide, 8, -2, 10);
+    p.place_block(ps::kRedstoneWireNorthSideSouthSideEastSideWestSide, 10, -1, 9);
+    p.place_block(ps::kStickyPistonFacingUp, 9, -2, 8);
+    p.place_block(ps::kStickyPistonFacingWest, 10, -2, 8);
+    p.place_block(ps::kStickyPistonFacingWest, 10, -1, 8);
+    p.place_block(ps::kRepeaterFacingNorth, 10, -2, 10);
+    create_chest_in(p, 9, -3, 10, st::loot::kJungleTemple);
+}
+
+// What a desert pyramid knows once it was placed in a chunk, for the next of its four: the height
+// it found, and where its box has come to stand (GenNote::words).
+enum : u32 { kNoteHeight, kNoteFloor };
+
+// DesertPyramidPiece.postProcess, and DesertPyramidStructure.afterPlace behind it: the sand of the
+// cellar, some of it suspicious.
+void place_desert_pyramid(Placing& p, const Piece& piece, const world::GenNote& key) {
+    Region& region = p.region;
+    // (The draw is made in every chunk; the first one's is the one that counts.)
+    const i32 offset = -p.random.next_int(3);
+    // The piece as the chunks it was placed in before left it. It reaches into four chunks: what the
+    // first of them found is in every one of them that is among the nine around this one - all four.
+    const i32 cx0 = piece.box.x0 >> 4, cz0 = piece.box.z0 >> 4, cx1 = piece.box.x1 >> 4, cz1 = piece.box.z1 >> 4;
+    i32 height_position = piece.own[kHeightPosition];
+    const world::GenNote* known = region.latest_note(key, cx0, cz0, cx1, cz1);
+    if (known) {
+        height_position = known->words[kNoteHeight];
+        p.box.y1 += known->words[kNoteFloor] - p.box.y0;
+        p.box.y0 = known->words[kNoteFloor];
+    }
+    // (A height under y 0 - a pyramid over a ravine that opens into the deep - is no height to vanilla, which
+    // then looks for one again in every chunk: so does this, with what the chunk before left of the box.)
+    const i32 height_before = height_position, floor_before = p.box.y0;
+    if (!p.update_height_position_to_lowest_ground_height(height_position, offset)) return;
+    if (!known || height_position != height_before || p.box.y0 != floor_before) {
+        world::GenNote note = key;
+        note.seq = (known ? known->seq : 0) + 1;
+        note.words[kNoteHeight] = height_position;
+        note.words[kNoteFloor] = p.box.y0;
+        region.put_note(note, cx0, cz0, cx1, cz1);
+    }
+    const i32 width = piece.own[kWidth], depth = piece.own[kDepth];
+    p.generate_box(0, -4, 0, width - 1, 0, depth - 1, ps::kSandstone);
+    for (i32 pos = 1; pos <= 9; ++pos) {
+        p.generate_box(pos, pos, pos, (width - 1) - pos, pos, (depth - 1) - pos, ps::kSandstone);
+        p.generate_box(pos + 1, pos, pos + 1, (width - 2) - pos, pos, (depth - 2) - pos, ps::kAir);
+    }
+    for (i32 x = 0; x < width; ++x)
+        for (i32 z = 0; z < depth; ++z) p.fill_column_down(ps::kSandstone, x, -5, z);
+    p.generate_box(0, 0, 0, 4, 9, 4, ps::kSandstone, ps::kAir, false);
+    p.generate_box(1, 10, 1, 3, 10, 3, ps::kSandstone);
+    p.place_block(ps::kSandstoneStairsFacingNorth, 2, 10, 0);
+    p.place_block(ps::kSandstoneStairsFacingSouth, 2, 10, 4);
+    p.place_block(ps::kSandstoneStairsFacingEast, 0, 10, 2);
+    p.place_block(ps::kSandstoneStairsFacingWest, 4, 10, 2);
+    p.generate_box(width - 5, 0, 0, width - 1, 9, 4, ps::kSandstone, ps::kAir, false);
+    p.generate_box(width - 4, 10, 1, width - 2, 10, 3, ps::kSandstone);
+    p.place_block(ps::kSandstoneStairsFacingNorth, width - 3, 10, 0);
+    p.place_block(ps::kSandstoneStairsFacingSouth, width - 3, 10, 4);
+    p.place_block(ps::kSandstoneStairsFacingEast, width - 5, 10, 2);
+    p.place_block(ps::kSandstoneStairsFacingWest, width - 1, 10, 2);
+    p.generate_box(8, 0, 0, 12, 4, 4, ps::kSandstone, ps::kAir, false);
+    p.generate_box(9, 1, 0, 11, 3, 4, ps::kAir);
+    p.place_block(ps::kCutSandstone, 9, 1, 1);
+    p.place_block(ps::kCutSandstone, 9, 2, 1);
+    p.place_block(ps::kCutSandstone, 9, 3, 1);
+    p.place_block(ps::kCutSandstone, 10, 3, 1);
+    p.place_block(ps::kCutSandstone, 11, 3, 1);
+    p.place_block(ps::kCutSandstone, 11, 2, 1);
+    p.place_block(ps::kCutSandstone, 11, 1, 1);
+    p.generate_box(4, 1, 1, 8, 3, 3, ps::kSandstone, ps::kAir, false);
+    p.generate_box(4, 1, 2, 8, 2, 2, ps::kAir);
+    p.generate_box(12, 1, 1, 16, 3, 3, ps::kSandstone, ps::kAir, false);
+    p.generate_box(12, 1, 2, 16, 2, 2, ps::kAir);
+    p.generate_box(5, 4, 5, width - 6, 4, depth - 6, ps::kSandstone);
+    p.generate_box(9, 4, 9, 11, 4, 11, ps::kAir);
+    p.generate_box(8, 1, 8, 8, 3, 8, ps::kCutSandstone);
+    p.generate_box(12, 1, 8, 12, 3, 8, ps::kCutSandstone);
+    p.generate_box(8, 1, 12, 8, 3, 12, ps::kCutSandstone);
+    p.generate_box(12, 1, 12, 12, 3, 12, ps::kCutSandstone);
+    p.generate_box(1, 1, 5, 4, 4, 11, ps::kSandstone);
+    p.generate_box(width - 5, 1, 5, width - 2, 4, 11, ps::kSandstone);
+    p.generate_box(6, 7, 9, 6, 7, 11, ps::kSandstone);
+    p.generate_box(width - 7, 7, 9, width - 7, 7, 11, ps::kSandstone);
+    p.generate_box(5, 5, 9, 5, 7, 11, ps::kCutSandstone);
+    p.generate_box(width - 6, 5, 9, width - 6, 7, 11, ps::kCutSandstone);
+    p.place_block(ps::kAir, 5, 5, 10);
+    p.place_block(ps::kAir, 5, 6, 10);
+    p.place_block(ps::kAir, 6, 6, 10);
+    p.place_block(ps::kAir, width - 6, 5, 10);
+    p.place_block(ps::kAir, width - 6, 6, 10);
+    p.place_block(ps::kAir, width - 7, 6, 10);
+    p.generate_box(2, 4, 4, 2, 6, 4, ps::kAir);
+    p.generate_box(width - 3, 4, 4, width - 3, 6, 4, ps::kAir);
+    p.place_block(ps::kSandstoneStairsFacingNorth, 2, 4, 5);
+    p.place_block(ps::kSandstoneStairsFacingNorth, 2, 3, 4);
+    p.place_block(ps::kSandstoneStairsFacingNorth, width - 3, 4, 5);
+    p.place_block(ps::kSandstoneStairsFacingNorth, width - 3, 3, 4);
+    p.generate_box(1, 1, 3, 2, 2, 3, ps::kSandstone);
+    p.generate_box(width - 3, 1, 3, width - 2, 2, 3, ps::kSandstone);
+    p.place_block(ps::kSandstone, 1, 1, 2);
+    p.place_block(ps::kSandstone, width - 2, 1, 2);
+    p.place_block(ps::kSandstoneSlab, 1, 2, 2);
+    p.place_block(ps::kSandstoneSlab, width - 2, 2, 2);
+    p.place_block(ps::kSandstoneStairsFacingWest, 2, 1, 2);
+    p.place_block(ps::kSandstoneStairsFacingEast, width - 3, 1, 2);
+    p.generate_box(4, 3, 5, 4, 3, 17, ps::kSandstone);
+    p.generate_box(width - 5, 3, 5, width - 5, 3, 17, ps::kSandstone);
+    p.generate_box(3, 1, 5, 4, 2, 16, ps::kAir);
+    p.generate_box(width - 6, 1, 5, width - 5, 2, 16, ps::kAir);
+    for (i32 z = 5; z <= 17; z += 2) {
+        p.place_block(ps::kCutSandstone, 4, 1, z);
+        p.place_block(ps::kChiseledSandstone, 4, 2, z);
+        p.place_block(ps::kCutSandstone, width - 5, 1, z);
+        p.place_block(ps::kChiseledSandstone, width - 5, 2, z);
+    }
+    p.place_block(ps::kOrangeTerracotta, 10, 0, 7);
+    p.place_block(ps::kOrangeTerracotta, 10, 0, 8);
+    p.place_block(ps::kOrangeTerracotta, 9, 0, 9);
+    p.place_block(ps::kOrangeTerracotta, 11, 0, 9);
+    p.place_block(ps::kOrangeTerracotta, 8, 0, 10);
+    p.place_block(ps::kOrangeTerracotta, 12, 0, 10);
+    p.place_block(ps::kOrangeTerracotta, 7, 0, 10);
+    p.place_block(ps::kOrangeTerracotta, 13, 0, 10);
+    p.place_block(ps::kOrangeTerracotta, 9, 0, 11);
+    p.place_block(ps::kOrangeTerracotta, 11, 0, 11);
+    p.place_block(ps::kOrangeTerracotta, 10, 0, 12);
+    p.place_block(ps::kOrangeTerracotta, 10, 0, 13);
+    p.place_block(ps::kBlueTerracotta, 10, 0, 10);
+    for (i32 x = 0; x <= width - 1; x += width - 1) {
+        p.place_block(ps::kCutSandstone, x, 2, 1);
+        p.place_block(ps::kOrangeTerracotta, x, 2, 2);
+        p.place_block(ps::kCutSandstone, x, 2, 3);
+        p.place_block(ps::kCutSandstone, x, 3, 1);
+        p.place_block(ps::kOrangeTerracotta, x, 3, 2);
+        p.place_block(ps::kCutSandstone, x, 3, 3);
+        p.place_block(ps::kOrangeTerracotta, x, 4, 1);
+        p.place_block(ps::kChiseledSandstone, x, 4, 2);
+        p.place_block(ps::kOrangeTerracotta, x, 4, 3);
+        p.place_block(ps::kCutSandstone, x, 5, 1);
+        p.place_block(ps::kOrangeTerracotta, x, 5, 2);
+        p.place_block(ps::kCutSandstone, x, 5, 3);
+        p.place_block(ps::kOrangeTerracotta, x, 6, 1);
+        p.place_block(ps::kChiseledSandstone, x, 6, 2);
+        p.place_block(ps::kOrangeTerracotta, x, 6, 3);
+        p.place_block(ps::kOrangeTerracotta, x, 7, 1);
+        p.place_block(ps::kOrangeTerracotta, x, 7, 2);
+        p.place_block(ps::kOrangeTerracotta, x, 7, 3);
+        p.place_block(ps::kCutSandstone, x, 8, 1);
+        p.place_block(ps::kCutSandstone, x, 8, 2);
+        p.place_block(ps::kCutSandstone, x, 8, 3);
+    }
+    for (i32 x = 2; x <= width - 3; x += width - 3 - 2) {
+        p.place_block(ps::kCutSandstone, x - 1, 2, 0);
+        p.place_block(ps::kOrangeTerracotta, x, 2, 0);
+        p.place_block(ps::kCutSandstone, x + 1, 2, 0);
+        p.place_block(ps::kCutSandstone, x - 1, 3, 0);
+        p.place_block(ps::kOrangeTerracotta, x, 3, 0);
+        p.place_block(ps::kCutSandstone, x + 1, 3, 0);
+        p.place_block(ps::kOrangeTerracotta, x - 1, 4, 0);
+        p.place_block(ps::kChiseledSandstone, x, 4, 0);
+        p.place_block(ps::kOrangeTerracotta, x + 1, 4, 0);
+        p.place_block(ps::kCutSandstone, x - 1, 5, 0);
+        p.place_block(ps::kOrangeTerracotta, x, 5, 0);
+        p.place_block(ps::kCutSandstone, x + 1, 5, 0);
+        p.place_block(ps::kOrangeTerracotta, x - 1, 6, 0);
+        p.place_block(ps::kChiseledSandstone, x, 6, 0);
+        p.place_block(ps::kOrangeTerracotta, x + 1, 6, 0);
+        p.place_block(ps::kOrangeTerracotta, x - 1, 7, 0);
+        p.place_block(ps::kOrangeTerracotta, x, 7, 0);
+        p.place_block(ps::kOrangeTerracotta, x + 1, 7, 0);
+        p.place_block(ps::kCutSandstone, x - 1, 8, 0);
+        p.place_block(ps::kCutSandstone, x, 8, 0);
+        p.place_block(ps::kCutSandstone, x + 1, 8, 0);
+    }
+    p.generate_box(8, 4, 0, 12, 6, 0, ps::kCutSandstone);
+    p.place_block(ps::kAir, 8, 6, 0);
+    p.place_block(ps::kAir, 12, 6, 0);
+    p.place_block(ps::kOrangeTerracotta, 9, 5, 0);
+    p.place_block(ps::kChiseledSandstone, 10, 5, 0);
+    p.place_block(ps::kOrangeTerracotta, 11, 5, 0);
+    p.generate_box(8, -14, 8, 12, -11, 12, ps::kCutSandstone);
+    p.generate_box(8, -10, 8, 12, -10, 12, ps::kChiseledSandstone);
+    p.generate_box(8, -9, 8, 12, -9, 12, ps::kCutSandstone);
+    p.generate_box(8, -8, 8, 12, -1, 12, ps::kSandstone);
+    p.generate_box(9, -11, 9, 11, -1, 11, ps::kAir);
+    p.place_block(ps::kStonePressurePlate, 10, -11, 10);
+    p.generate_box(9, -13, 9, 11, -13, 11, ps::kTnt, ps::kAir, false);
+    p.place_block(ps::kAir, 8, -11, 10);
+    p.place_block(ps::kAir, 8, -10, 10);
+    p.place_block(ps::kChiseledSandstone, 7, -10, 10);
+    p.place_block(ps::kCutSandstone, 7, -11, 10);
+    p.place_block(ps::kAir, 12, -11, 10);
+    p.place_block(ps::kAir, 12, -10, 10);
+    p.place_block(ps::kChiseledSandstone, 13, -10, 10);
+    p.place_block(ps::kCutSandstone, 13, -11, 10);
+    p.place_block(ps::kAir, 10, -11, 8);
+    p.place_block(ps::kAir, 10, -10, 8);
+    p.place_block(ps::kChiseledSandstone, 10, -10, 7);
+    p.place_block(ps::kCutSandstone, 10, -11, 7);
+    p.place_block(ps::kAir, 10, -11, 12);
+    p.place_block(ps::kAir, 10, -10, 12);
+    p.place_block(ps::kChiseledSandstone, 10, -10, 13);
+    p.place_block(ps::kCutSandstone, 10, -11, 13);
+    // A chest on each side of the pit, each where it lies in the chunk.
+    static constexpr i32 kHorizontal[4] = {kNorth, kEast, kSouth, kWest};
+    for (const i32 d : kHorizontal)
+        create_chest_in(p, 10 + world::kStepX[d] * 2, -11, 10 + world::kStepZ[d] * 2, st::loot::kDesertPyramid);
+
+    // addCellarStairs: the way down, under sand - which of two ways it is blocked, the region's source says.
+    const i32 x = 16, y = -4, z = 13;  // (the room's middle)
+    const u16 stairs = turned(ps::kSandstoneStairs, st::kCounterclockwise90);
+    p.place_block(stairs, 13, -1, 17);
+    p.place_block(stairs, 14, -2, 17);
+    p.place_block(stairs, 15, -3, 17);
+    const bool variant = region.random().next_boolean();
+    p.place_block(ps::kSand, x - 4, y + 4, z + 4);
+    p.place_block(ps::kSand, x - 3, y + 4, z + 4);
+    p.place_block(ps::kSand, x - 2, y + 4, z + 4);
+    p.place_block(ps::kSand, x - 1, y + 4, z + 4);
+    p.place_block(ps::kSand, x, y + 4, z + 4);
+    p.place_block(ps::kSand, x - 2, y + 3, z + 4);
+    p.place_block(variant ? ps::kSand : ps::kSandstone, x - 1, y + 3, z + 4);
+    p.place_block(variant ? ps::kSandstone : ps::kSand, x, y + 3, z + 4);
+    p.place_block(ps::kSand, x - 1, y + 2, z + 4);
+    p.place_block(ps::kSandstone, x, y + 2, z + 4);
+    p.place_block(ps::kSand, x, y + 1, z + 4);
+
+    // addCellarRoom. Where its sand will lie is only written down (placeSand): which of it is
+    // suspicious is decided once the whole piece stands (afterPlace).
+    Region::Pos sands[96];
+    u32 sand_count = 0;
+    const auto sand = [&](i32 sx, i32 sy, i32 sz) { sands[sand_count++] = p.world_pos(sx, sy, sz); };
+    const auto sand_box = [&](i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) {  // placeSandBox
+        for (i32 sy = y0; sy <= y1; ++sy)
+            for (i32 sx = x0; sx <= x1; ++sx)
+                for (i32 sz = z0; sz <= z1; ++sz) sand(sx, sy, sz);
+    };
+    Region::Pos roof{};
+    // placeCollapsedRoof: a roof of sand and sandstone, a block at a time by the region's source -
+    // and one place in it, by where the roof is.
+    const auto collapsed_roof = [&](i32 x0, i32 y0, i32 z0, i32 x1, i32 z1) {
+        for (i32 rx = x0; rx <= x1; ++rx)
+            for (i32 rz = z0; rz <= z1; ++rz)
+                p.place_block(region.random().next_float() < 0.33f ? ps::kSandstone : ps::kSand, rx, y0, rz);
+        const Region::Pos corner = p.world_pos(x0, y0, z0);
+        LegacyRandom at = LegacyRandom(region.world().seed()).fork_positional().at(corner.x, corner.y, corner.z);
+        const i32 roof_x = at.next_int(x1 - x0 + 1) + x0;
+        const i32 roof_z = at.next_int(z1 - z0 + 1) + z0;
+        roof = p.world_pos(roof_x, y0, roof_z);
+    };
+    p.generate_box(x - 3, y + 1, z - 3, x - 3, y + 1, z + 2, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x + 3, y + 1, z - 3, x + 3, y + 1, z + 2, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x - 3, y + 1, z - 3, x + 3, y + 1, z - 2, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x - 3, y + 1, z + 3, x + 3, y + 1, z + 3, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x - 3, y + 2, z - 3, x - 3, y + 2, z + 2, ps::kChiseledSandstone, ps::kChiseledSandstone, true);
+    p.generate_box(x + 3, y + 2, z - 3, x + 3, y + 2, z + 2, ps::kChiseledSandstone, ps::kChiseledSandstone, true);
+    p.generate_box(x - 3, y + 2, z - 3, x + 3, y + 2, z - 2, ps::kChiseledSandstone, ps::kChiseledSandstone, true);
+    p.generate_box(x - 3, y + 2, z + 3, x + 3, y + 2, z + 3, ps::kChiseledSandstone, ps::kChiseledSandstone, true);
+    p.generate_box(x - 3, -1, z - 3, x - 3, -1, z + 2, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x + 3, -1, z - 3, x + 3, -1, z + 2, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x - 3, -1, z - 3, x + 3, -1, z - 2, ps::kCutSandstone, ps::kCutSandstone, true);
+    p.generate_box(x - 3, -1, z + 3, x + 3, -1, z + 3, ps::kCutSandstone, ps::kCutSandstone, true);
+    sand_box(x - 2, y + 1, z - 2, x + 2, y + 3, z + 2);
+    collapsed_roof(x - 2, y + 4, z - 2, x + 2, z + 2);
+    p.place_block(ps::kBlueTerracotta, x, y, z);
+    p.place_block(ps::kOrangeTerracotta, x + 1, y, z - 1);
+    p.place_block(ps::kOrangeTerracotta, x + 1, y, z + 1);
+    p.place_block(ps::kOrangeTerracotta, x - 1, y, z - 1);
+    p.place_block(ps::kOrangeTerracotta, x - 1, y, z + 1);
+    p.place_block(ps::kOrangeTerracotta, x + 2, y, z);
+    p.place_block(ps::kOrangeTerracotta, x - 2, y, z);
+    p.place_block(ps::kOrangeTerracotta, x, y, z + 2);
+    p.place_block(ps::kOrangeTerracotta, x, y, z - 2);
+    p.place_block(ps::kOrangeTerracotta, x + 3, y, z);
+    sand(x + 3, y + 1, z);
+    sand(x + 3, y + 2, z);
+    p.place_block(ps::kCutSandstone, x + 4, y + 1, z);
+    p.place_block(ps::kChiseledSandstone, x + 4, y + 2, z);
+    p.place_block(ps::kOrangeTerracotta, x - 3, y, z);
+    sand(x - 3, y + 1, z);
+    sand(x - 3, y + 2, z);
+    p.place_block(ps::kCutSandstone, x - 4, y + 1, z);
+    p.place_block(ps::kChiseledSandstone, x - 4, y + 2, z);
+    p.place_block(ps::kOrangeTerracotta, x, y, z + 3);
+    sand(x, y + 1, z + 3);
+    sand(x, y + 2, z + 3);
+    p.place_block(ps::kOrangeTerracotta, x, y, z - 3);
+    sand(x, y + 1, z - 3);
+    sand(x, y + 2, z - 3);
+    p.place_block(ps::kCutSandstone, x, y + 1, z - 4);
+    p.place_block(ps::kChiseledSandstone, x, -2, z - 4);
+
+    // DesertPyramidStructure.afterPlace: the roof's one place is suspicious sand; of the cellar's sand,
+    // five to seven blocks drawn by where the pyramid stands, and the rest is sand.
+    const auto suspicious = [&](const Region::Pos& at) {  // placeSuspiciousSand
+        if (!p.chunk.contains(at.x, at.y, at.z)) return;
+        region.set_block(at.x, at.y, at.z, ps::kSuspiciousSand, 2);
+        if (!region.block_entity(at.x, at.y, at.z)) return;
+        // BrushableBlockEntity.setLootTable: its seed is where it lies (BlockPos.asLong).
+        const i64 seed =
+            static_cast<i64>((static_cast<u64>(static_cast<u32>(at.x) & 0x3FFFFFFu) << 38) |
+                             (static_cast<u64>(static_cast<u32>(at.z) & 0x3FFFFFFu) << 12) | (static_cast<u32>(at.y) & 0xFFFu));
+        base::ByteBuf tag;
+        nbt::Writer w(tag);
+        w.root(nbt::kCompound);
+        w.put_string("LootTable", st::loot::kDesertPyramidArchaeology);
+        if (seed != 0) w.put_long("LootTableSeed", seed);
+        end_block_entity(w, "minecraft:brushable_block", at);
+        region.set_block_entity_tag(at.x, at.y, at.z, {tag.data, tag.len});
+    };
+    // (SortedArraySet by Vec3i.compareTo: by height, then z, then x - each place once.)
+    std::sort(sands, sands + sand_count, [](const Region::Pos& a, const Region::Pos& b) {
+        return a.y != b.y ? a.y < b.y : a.z != b.z ? a.z < b.z : a.x < b.x;
+    });
+    sand_count = static_cast<u32>(
+        std::unique(sands, sands + sand_count,
+                    [](const Region::Pos& a, const Region::Pos& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }) -
+        sands);
+    suspicious(roof);
+    // (PiecesContainer.calculateBoundingBox().getCenter(): the middle of the piece as it stands.)
+    LegacyRandom by_place = LegacyRandom(region.world().seed())
+                                .fork_positional()
+                                .at(p.box.x0 + (p.box.x1 - p.box.x0 + 1) / 2, p.box.y0 + (p.box.y1 - p.box.y0 + 1) / 2,
+                                    p.box.z0 + (p.box.z1 - p.box.z0 + 1) / 2);
+    for (u32 i = sand_count; i > 1; --i) std::swap(sands[i - 1], sands[by_place.next_int(static_cast<i32>(i))]);  // Util.shuffle
+    i32 to_place = std::min(static_cast<i32>(sand_count), 5 + by_place.next_int(3));
+    for (u32 i = 0; i < sand_count; ++i) {
+        if (to_place > 0) {
+            --to_place;
+            suspicious(sands[i]);
+        } else if (p.chunk.contains(sands[i].x, sands[i].y, sands[i].z)) {
+            region.set_block(sands[i].x, sands[i].y, sands[i].z, ps::kSand, 2);
+        }
+    }
+}
+
 // StructureStart.placeInChunk: the pieces that reach into the chunk, in their order.
 void place_start(Region& region, FeatureRandom& random, const References::Of& of) {
     const Piece* pieces = pieces_of(*of.start, of.base);
@@ -402,6 +950,16 @@ void place_start(Region& region, FeatureRandom& random, const References::Of& of
         switch (static_cast<PieceType>(piece.type)) {
             case PieceType::kBuriedTreasurePiece: place_buried_treasure(p); break;
             case PieceType::kSwamplandHut: place_swamp_hut(p, piece); break;
+            case PieceType::kJunglePyramidPiece: place_jungle_temple(p, piece); break;
+            case PieceType::kDesertPyramidPiece: {
+                world::GenNote key{};
+                key.start_x = of.start->cx;
+                key.start_z = of.start->cz;
+                key.structure = of.start->structure;
+                key.piece = static_cast<u16>(i);
+                place_desert_pyramid(p, piece, key);
+                break;
+            }
             default: DCHECK(false); break;
         }
     }
@@ -453,6 +1011,19 @@ void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
                 w.put_int("HPos", p.own[kHeightPosition]);
                 w.put_byte("Witch", 0);
                 w.put_byte("Cat", 0);
+                break;
+            case PieceType::kJunglePyramidPiece:
+            case PieceType::kDesertPyramidPiece:
+                w.put_int("Width", p.own[kWidth]);
+                w.put_int("Height", p.own[kHeight]);
+                w.put_int("Depth", p.own[kDepth]);
+                w.put_int("HPos", p.own[kHeightPosition]);
+                for (const char* placed : static_cast<PieceType>(p.type) == PieceType::kJunglePyramidPiece
+                                              ? std::initializer_list<const char*>{"placedMainChest", "placedHiddenChest",
+                                                                                   "placedTrap1", "placedTrap2"}
+                                              : std::initializer_list<const char*>{"hasPlacedChest0", "hasPlacedChest1",
+                                                                                   "hasPlacedChest2", "hasPlacedChest3"})
+                    w.put_byte(placed, 0);
                 break;
             default: break;
         }

@@ -40,10 +40,10 @@ REDUCTIONS = {"default": "kDefault", "legacy_type_1": "kLegacyType1", "legacy_ty
 SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 
 # The structures src/worldgen makes, by name. Every other is in the tables and never starts.
-PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut"}
+PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid"}
 
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
-PIECE_LOOT = ["BURIED_TREASURE"]
+PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY"]
 
 # The block states the pieces set, by a name of our own: a block, and the properties that are not
 # its default's (BlockState.setValue). src/worldgen/pieces.cpp names no state any other way.
@@ -67,6 +67,48 @@ PIECE_STATES = {
     "kSpruceStairsNorthOuterLeft": "spruce_stairs[facing=north,shape=outer_left]",
     "kSpruceStairsSouthOuterLeft": "spruce_stairs[facing=south,shape=outer_left]",
     "kSpruceStairsSouthOuterRight": "spruce_stairs[facing=south,shape=outer_right]",
+    "kCobblestone": "cobblestone",
+    "kMossyCobblestone": "mossy_cobblestone",
+    "kChiseledStoneBricks": "chiseled_stone_bricks",
+    "kDispenser": "dispenser",
+    "kDispenserFacingNorth": "dispenser[facing=north]",
+    "kDispenserFacingWest": "dispenser[facing=west]",
+    "kLeverFacingNorthFaceWall": "lever[facing=north,face=wall]",
+    "kRepeaterFacingNorth": "repeater[facing=north]",
+    "kStickyPistonFacingUp": "sticky_piston[facing=up]",
+    "kStickyPistonFacingWest": "sticky_piston[facing=west]",
+    "kVineEastTrue": "vine[east=true]",
+    "kVineSouthTrue": "vine[south=true]",
+    "kRedstoneWireEastSideWestSide": "redstone_wire[east=side,west=side]",
+    "kRedstoneWireNorthSideSouthSide": "redstone_wire[north=side,south=side]",
+    "kRedstoneWireNorthSideSouthSideEastSideWestSide": "redstone_wire[north=side,south=side,east=side,west=side]",
+    "kRedstoneWireNorthSideSouthUp": "redstone_wire[north=side,south=up]",
+    "kRedstoneWireNorthSideWestSide": "redstone_wire[north=side,west=side]",
+    "kRedstoneWireWestSideSouthSide": "redstone_wire[west=side,south=side]",
+    "kTripwireEastTrueWestTrueAttachedTrue": "tripwire[east=true,west=true,attached=true]",
+    "kTripwireNorthTrueSouthTrueAttachedTrue": "tripwire[north=true,south=true,attached=true]",
+    "kSandstone": "sandstone",
+    "kCutSandstone": "cut_sandstone",
+    "kChiseledSandstone": "chiseled_sandstone",
+    "kSandstoneSlab": "sandstone_slab",
+    "kSandstoneStairs": "sandstone_stairs",
+    "kOrangeTerracotta": "orange_terracotta",
+    "kBlueTerracotta": "blue_terracotta",
+    "kStonePressurePlate": "stone_pressure_plate",
+    "kTnt": "tnt",
+    "kSuspiciousSand": "suspicious_sand",
+    "kCobblestoneStairsFacingNorth": "cobblestone_stairs[facing=north]",
+    "kSandstoneStairsFacingNorth": "sandstone_stairs[facing=north]",
+    "kTripwireHookFacingNorthAttachedTrue": "tripwire_hook[facing=north,attached=true]",
+    "kCobblestoneStairsFacingSouth": "cobblestone_stairs[facing=south]",
+    "kSandstoneStairsFacingSouth": "sandstone_stairs[facing=south]",
+    "kTripwireHookFacingSouthAttachedTrue": "tripwire_hook[facing=south,attached=true]",
+    "kCobblestoneStairsFacingEast": "cobblestone_stairs[facing=east]",
+    "kSandstoneStairsFacingEast": "sandstone_stairs[facing=east]",
+    "kTripwireHookFacingEastAttachedTrue": "tripwire_hook[facing=east,attached=true]",
+    "kCobblestoneStairsFacingWest": "cobblestone_stairs[facing=west]",
+    "kSandstoneStairsFacingWest": "sandstone_stairs[facing=west]",
+    "kTripwireHookFacingWestAttachedTrue": "tripwire_hook[facing=west,attached=true]",
 }
 # Sets of block states a piece asks about (a tag or a list in vanilla's code): a name, the blocks.
 PIECE_SETS = {

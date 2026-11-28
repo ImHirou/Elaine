@@ -43,9 +43,12 @@ src/worldgen must try the same structures in the same order in every chunk the s
 starts, and none in the others. That holds with no structure ported.
 
 Where the player is taken to: the starts mcgen's census found (`mcgen.py worldgen structure_census`,
-.cache/mc/<version>/worldgen/structure_census.json - the same seed), three chunks beside each: a chunk a
-server decorates and does not make a chunk of the world is one that lies three from the player
-(view-distance 2), and those are the chunks that are saved exactly as generation left them.
+.cache/mc/<version>/worldgen/structure_census.json - the same seed), a few chunks beside each. With a
+view of two chunks a server makes the chunks within four of a player chunks of the world, and
+decorates the ring around them: those are the chunks that are saved exactly as generation left them.
+`run` stops three chunks east of a start (what is large reaches the ring from there); `ported` five
+east and five south, so that the chunk a small structure starts in, the one east of it and the one
+south lie in the ring.
 
 The server's world is peaceful where server.properties says so, and makes no monster then
 (EntityType.canSpawn): the probe says `difficulty easy` on the console before anything is
@@ -78,8 +81,8 @@ WORLD = "structure-probe"
 WORK = ROOT / ".cache" / "mc" / mc.META["version"] / "worldgen"
 
 
-def census_stops(words: list[str], per: int = 1, beside: int = 3) -> list[tuple[int, int, str]]:
-    """Where the census found a start of each structure (the first `per` of each), as the chunk `beside` east of it."""
+def census_stops(words: list[str], per: int = 1, beside: tuple[int, int] = (3, 0)) -> list[tuple[int, int, str]]:
+    """Where the census found a start of each structure (the first `per` of each), as the chunk `beside` it (so far east and south)."""
     path = WORK / "structure_census.json"
     if not path.exists():
         raise SystemExit(f"{path} is missing - run: python3 tools/mcgen/mcgen.py worldgen structure_census   (or give --stops)")
@@ -91,7 +94,7 @@ def census_stops(words: list[str], per: int = 1, beside: int = 3) -> list[tuple[
         if seen.get(site["structure"], 0) >= per or (words and not any(w in site["structure"] for w in words)):
             continue
         seen[site["structure"]] = seen.get(site["structure"], 0) + 1
-        stops.append((site["x"] + beside, site["z"], site["structure"]))
+        stops.append((site["x"] + beside[0], site["z"] + beside[1], site["structure"]))
     if not stops:
         raise SystemExit("the census has no structure that is named so")
     return stops
@@ -518,10 +521,10 @@ def main() -> int:
         # (the places of the ported structures only: the others are not in the world)
         if option("stops"):
             return stops()
-        # Five chunks beside each: with a view of two chunks a server makes the chunks within four of a player
-        # chunks of the world and decorates the ring around them - where the chunk a small structure stands in
-        # is saved as its decoration left it, its entities with it.
-        return [stop for stop in census_stops(words, per=2, beside=5) if stop[2] in ported]
+        # Five chunks east and south of each: with a view of two chunks a server makes the chunks within four of
+        # a player chunks of the world and decorates the ring around them - where the chunk a small structure
+        # starts in, the one east of it and the one south are saved as their decoration left them, entities and all.
+        return [stop for stop in census_stops(words, per=2, beside=(5, 5)) if stop[2] in ported]
 
     if len(args) >= 2 and args[0] == "vanilla":
         ported = ported_structures(option("ported")) if option("ported") else None

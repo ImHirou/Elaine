@@ -2894,8 +2894,8 @@ kernel itself. Nothing makes a `Beard` of a chunk's starts yet - no structure ha
 the terrain is what it was: the golden chunks, and the 352 a vanilla server saved
 (`compare.py terrain_probe`), do not differ.
 
-**Structures made by code** (`pieces.*`). The first two are in the world: buried treasure and
-the swamp hut. A structure of this kind is two things. How it starts (`make_start`, which is
+**Structures made by code** (`pieces.*`). The first four are in the world: buried treasure, the
+swamp hut, the jungle temple and the desert pyramid. A structure of this kind is two things. How it starts (`make_start`, which is
 `Structure.generate`): a source of its own from the seed and the chunk, the class's
 `findGenerationPoint` - is one of its biomes anywhere in the column at the chunk's middle, how
 high is the sea's floor or the ground there - then the biome of the place it found, and only
@@ -2913,11 +2913,34 @@ the hut finds its height as the mean of the ground under it and stands on logs t
 it.
 
 A piece here is what its structure made it, and never changes: what vanilla's piece learns when
-it is placed - its height, that its chest is set - would have to travel with the chunks as a
-note (above), and these two need none, for each stands in one chunk. (A hut is 7 by 9 at its
-chunk's corner.) Their pieces are saved by vanilla with what placing left in them; the tag
-`write_start_tag` writes is the piece as it was made, which is what a chunk that is not
-decorated yet has, and what the jar's classes are compared with.
+it is placed - its height, that its chest is set - has to travel with the chunks as a note
+(above). The treasure, the hut and the temple need none, for each stands in one chunk (a hut is
+7 by 9 at its chunk's corner, a temple 12 by 15). Their pieces are saved by vanilla with what
+placing left in them; the tag `write_start_tag` writes is the piece as it was made, which is
+what a chunk that is not decorated yet has, and what the jar's classes are compared with.
+
+**The temple and the pyramid** are `SinglePieceStructure`s: they start where no corner of
+their footprint lies under the sea. The temple's walls are cobblestone, mossy or not by a draw
+a block (`MossStoneSelector`) - a draw for every block of a box, whether the block lies in the
+chunk or not, so the stones do not depend on the chunk; its two dispensers and two chests name
+their loot with a seed from the decoration's source. The pyramid is 21 blocks square and stands
+in four chunks, the first piece that does: it comes to stand on the lowest ground under any of
+it as the *first* chunk it is placed in finds that ground (`updateHeightPositionToLowestGroundHeight`
+reads the heights of all four chunks), lowered by up to two blocks - a draw every chunk makes
+and only the first one's counts. That height, and where the box stands since, is the note the
+four chunks pass on (`place_desert_pyramid`: `Region::latest_note`, `put_note`). Everything
+else the piece seems to remember it does not need to: a chest is set where it lies in the chunk
+and is not set twice; the places of the cellar's sand and the one place in its roof are worked
+out again in every chunk, from the box alone. What is not the same in every chunk is the
+cellar's roof and its blocked stairs - sand or sandstone by the *region's* source, which is the
+chunk's own (26 draws a chunk) - and that is vanilla's: the roof is laid a chunk at a time.
+When the piece stands, `DesertPyramidStructure.afterPlace` decides the sand: the cellar's
+places in the order of `Vec3i.compareTo`, shuffled by a source made from the seed and the
+middle of the pyramid, the first five to seven suspicious - each with the loot table of the
+pyramid's archaeology and a seed that is its own position - the rest plain sand. (One thing is
+not followed: a pyramid whose lowest ground lies under y 0 - over an open ravine to the deep -
+finds its height anew in every chunk in vanilla, and gathers the sand of every height it had;
+here it finds the height anew too, and takes the sand of the last.)
 
 **Mobs.** A hut makes a witch and a cat. Nothing here makes an entity of them: each is put into
 its chunk as the tag it is to be made of - what it is, where it stands, that it stays
@@ -2939,7 +2962,7 @@ game's own (`world/shapes.hpp`: one port of `StairBlock.getStairsShape` and of
 the rest.
 
 **Held to the jar** (`WorldgenStructures.sites`): of each ported structure the first two starts
-around the origin of two worlds - worlds that have the ported structures and no other, which is
+around the origin of two worlds - sixteen sites - worlds that have the ported structures and no other, which is
 what a stand of fewer structure sets is. Of every site, what starts in the squares of 16 x 16
 chunks a task there is handed, each start as the text of its tag; then the area of 4 x 4 chunks
 with the start's chunk at (1, 1): its terrain, its inner four decorated by the game's own
@@ -2948,10 +2971,11 @@ heightmaps, marks, ticks, the block entities with their tags, the entities with 
 and after each chunk the next long of the region's source. The test makes the same twice: by a
 decoration's own steps, and as one task of the generator's. **And to a vanilla server**
 (`structure_probe.py ported`, `compare.py structure_probe`): a world whose data pack leaves the
-structures that are not ported without a biome, the player five chunks beside each start, the
-server's order replayed - 442 chunks saved before they were chunks of the world, none
-different; four starts, the same but for what placing left in their pieces; the witches and the
-cats where the server put them; and the 43 attempts of that world's chunks, the same.
+structures that are not ported without a biome, the player five chunks east and south of each
+start, the server's order replayed - 707 chunks saved before they were chunks of the world,
+none different; seven starts (two treasures, two huts, two temples, a pyramid), the same but for
+what placing left in their pieces; the witches and the cats where the server put them; and the
+83 attempts of that world's chunks, the same.
 
 **In the game.** Nothing new is needed for a chest - a block entity generation made is the
 game's when its chunk arrives, as a monster room's chest is - and a chest that names its loot is
@@ -3008,8 +3032,8 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: the structures but buried treasure and the swamp hut - where the others would start
-is known (above). Beyond those:
+Not there yet: the structures but buried treasure, the swamp hut, the jungle temple and the desert
+pyramid - where the others would start is known (above). Beyond those:
 only the overworld, only the preset `normal`; an imported vanilla world does not go on with this
 generator yet.
 
