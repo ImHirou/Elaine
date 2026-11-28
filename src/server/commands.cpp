@@ -18,7 +18,7 @@
 // What is NOT here, by command (docs/architecture.md lists it with the reasons):
 //   * /setblock, /fill: only blocks the server can simulate (rule 9: the placeable ones, air,
 //     water and lava), without block entity data; no particles or sound of a destroyed block;
-//   * /tp: no `facing`; "^" coordinates use the processor's sine, not Mth's table;
+//   * /tp: "^" coordinates use the processor's sine, not Mth's table;
 //   * /give: no components; /summon: no NBT, and what is summoned has no brain - a mob falls
 //     to the ground and stands where it was put;
 //   * /kill: entities vanish at once (no death animation), and players cannot die yet;
@@ -34,6 +34,7 @@
 #include "base/log.hpp"
 #include "crypto/auth.hpp"
 #include "item/codec.hpp"
+#include "phys/mth.hpp"
 #include "server/game.hpp"
 #include "text/nbt_text.hpp"
 
@@ -523,6 +524,39 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
 
 // ---------------------------------------------------------------------------- what commands do
 
+// Entity.lookAt(anchor, pos) as LookAt.perform calls it for a teleport's `facing`: the entity is
+// turned to a place - `at_slot`: to the feet or the eyes of that entity, which is where the place
+// is - from its own feet (the source's anchor: there is no `execute anchored` to make it the
+// eyes). A player turns itself too (ServerPlayer.lookAt), told the place or the entity.
+void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_eyes) {
+    if (at_slot != kNone) {  // EntityAnchorArgument.Anchor.apply(entity)
+        const u32 at = ents_.by_slot(at_slot);
+        x = ents_.x[at], y = ents_.y[at], z = ents_.z[at];
+        if (at_eyes) {
+            // Entity.getEyeHeight(): a type's own; a player's follows its pose (Avatar.POSES).
+            const u32 pose_now = ents_.pose[at];
+            const float eyes = at >= players_.size()          ? entity_type::kInfo[ents_.type[at]].eye_height
+                               : pose_now == pose::kStanding  ? 1.62f
+                               : pose_now == pose::kCrouching ? 1.27f
+                                                              : 0.4f;
+            y = y + static_cast<double>(eyes);
+        }
+    }
+    const double xd = x - ents_.x[row];
+    const double yd = y - ents_.y[row];
+    const double zd = z - ents_.z[row];
+    const double sd = std::sqrt(xd * xd + zd * zd);
+    // (setXRot: a pitch is kept within a quarter turn)
+    ents_.pitch[row] = std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
+    ents_.yaw[row] = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = ents_.yaw[row];  // setYHeadRot
+    if (row >= players_.size()) return;
+    if (at_slot == kNone)
+        send(row, cb::PlayerLookAt{0, x, y, z});
+    else
+        send(row, cb::PlayerLookAt{0, x, y, z, true, ents_.net_id(ents_.by_slot(at_slot)), at_eyes ? 1u : 0u});
+}
+
 // Entity.teleportTo(level, x, y, z, relatives, yRot, xRot) as TeleportCommand.performTeleport
 // calls it: `x`, `y`, `z` and the rotation are where the entity is to be; `relatives` says
 // which of them its client is to take as an offset from where it is (a player keeps moving
@@ -856,6 +890,15 @@ struct Game::Commands {
         Game& g = in.game;
         const cmd::Coordinates& location = in.value("location")->coords;
         const cmd::Value* rotation = in.value("rotation");
+        // LookAt: what the teleported are turned to afterwards - an entity (its feet, unless its
+        // eyes are asked for) or a place. Found before anything moves, as vanilla's lambda reads
+        // its arguments.
+        const bool facing_entity = in.has("facingEntity"), facing_location = in.has("facingLocation");
+        u32 facing = kNone;
+        if (facing_entity && !entity(in, "facingEntity", facing)) return 0;
+        const cmd::Value* anchor = in.value("facingAnchor");
+        double look[3] = {};
+        if (facing_location) position(in, in.value("facingLocation")->coords, look);
         double at[3];
         position(in, location, at);
         // TeleportCommand.getRelatives: what was written with "~" (or "^") moves relatively, and
@@ -879,6 +922,7 @@ struct Game::Commands {
             if (!g.teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
                             rotation ? pitch : g.ents_.pitch[row]))
                 return in.fail(tr("commands.teleport.invalidPosition"));
+            if (facing_entity || facing_location) g.look_at(row, look[0], look[1], look[2], facing, anchor && anchor->flag);
             if (slot == slots[0]) first = g.display_name(row);
         }
         const std::string x = text::java_format_double(at[0]), y = text::java_format_double(at[1]),
@@ -1627,6 +1671,9 @@ void Game::init_commands() {
     r.add("teleport <location:vec3>", cmd::kGamemasters, &C::teleport_cmd);
     r.add("teleport <destination:entity>", cmd::kGamemasters, &C::teleport_cmd);
     r.add("teleport <targets:entities> <location:vec3> [<rotation:rotation>]", cmd::kGamemasters, &C::teleport_cmd);
+    r.add("teleport <targets:entities> <location:vec3> facing entity <facingEntity:entity> [<facingAnchor:anchor>]",
+          cmd::kGamemasters, &C::teleport_cmd);
+    r.add("teleport <targets:entities> <location:vec3> facing <facingLocation:vec3>", cmd::kGamemasters, &C::teleport_cmd);
     r.add("teleport <targets:entities> <destination:entity>", cmd::kGamemasters, &C::teleport_cmd);
     r.alias("tp", "teleport", cmd::kGamemasters);
     r.add("tellraw <targets:players> <message:component>", cmd::kGamemasters, &C::tellraw);

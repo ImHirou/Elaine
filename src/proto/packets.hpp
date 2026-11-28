@@ -682,6 +682,30 @@ struct EntityPositionSync {
     }
 };
 
+// ClientboundPlayerLookAtPacket: the player is to turn to a place, by its own reckoning - from
+// its feet or its eyes (EntityAnchorArgument.Anchor as writeEnum: a VarInt, feet 0, eyes 1). With
+// `at_entity` the place is that anchor of an entity, wherever the client has it; the coordinates
+// are for a client that does not know the entity.
+struct PlayerLookAt {
+    static constexpr u32 kId = ids::play::cb::kPlayerLookAt;
+    u32 from_anchor;
+    double x, y, z;
+    bool at_entity = false;
+    i32 entity = 0;
+    u32 to_anchor = 0;
+    usize bound() const { return 1 + 24 + 1 + 5 + 1; }
+    u8* encode(u8* p) const {
+        p = put_varint(p, from_anchor);
+        p = put_f64(p, x);
+        p = put_f64(p, y);
+        p = put_f64(p, z);
+        p = put_bool(p, at_entity);
+        if (!at_entity) return p;
+        p = put_varint(p, static_cast<u32>(entity));
+        return put_varint(p, to_anchor);
+    }
+};
+
 // An entity put somewhere at once, outside the tracker's own updates: what a teleport command
 // does to an entity that clients move by themselves (Entity.sendTeleportTransitionToPlayers).
 // A PositionMoveRotation - position, velocity, angles in degrees - then which of those are

@@ -203,6 +203,16 @@ class MockSessionServer:
 
 # ----------------------------------------------------------------------------- shared flows
 
+def accept_teleport(c: Client, tp: dict):
+    """What a client answers a teleport with: where it is now and how it is turned - which the server
+    takes as its movement (handleAcceptTeleportPacket). A part that came as an offset (Relative: bits
+    0 - 2 the position, 3 and 4 the angles) is added to where the last teleport left the client."""
+    was = getattr(c, "teleported", (0.0, 0.0, 0.0, 0.0, 0.0))
+    now = tuple(v + o if tp["relative"] >> i & 1 else v for i, (v, o) in enumerate(zip(tp["pos"] + tp["rot"], was)))
+    c.teleported = now
+    c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *now))
+
+
 def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 0) -> dict:
     """Login + configuration + the whole join burst. Returns everything observed.
 
@@ -221,7 +231,7 @@ def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 
           "rot": (r.f32(), r.f32()), "relative": r.i32()}
     r.done()
     out["teleport"] = tp
-    c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *tp["pos"], *tp["rot"]))
+    accept_teleport(c, tp)
 
     out["tab"] = []
     while True:
@@ -4285,7 +4295,7 @@ def run_command(c: Client, line: str, ticks: int = 3) -> dict:
     messages (text components as values), "blocks": {pos: state}, "teleports": [...]}; a
     teleport is accepted, the chunks of a new view are taken. Entities, sounds and menus go
     into the client's model as always."""
-    out = {"said": [], "blocks": {}, "teleports": []}
+    out = {"said": [], "blocks": {}, "teleports": [], "looks": []}
     mark = len(c.chat)
     c.send("chat_command", mc.mc_str(line))
     for i in range(ticks):
@@ -4301,7 +4311,13 @@ def run_command(c: Client, line: str, ticks: int = 3) -> dict:
                       "rot": (r.f32(), r.f32()), "relative": r.i32()}
                 r.done()
                 out["teleports"].append(tp)
-                c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *tp["pos"], *tp["rot"]))
+                accept_teleport(c, tp)
+            elif name == "player_look_at":
+                look = {"from": r.varint(), "pos": (r.f64(), r.f64(), r.f64())}
+                if r.bool():
+                    look["entity"], look["to"] = r.varint(), r.varint()
+                r.done()
+                out["looks"].append(look)
             elif name == "block_update":
                 pos, state = mc.parse_block_update(r)
                 out["blocks"][pos] = state
@@ -4732,6 +4748,17 @@ def command_teleport_give_summon(srv: Server):
     run_command(b, "list")
     settle(a, b)
     assert a.entities[idb].pos == (8.5, -60.0, 8.5) and b.entities[ida].pos == (8.5, -60.0, 8.5)
+    # Facing: a teleport that leaves the rotation be, then the place to turn to - told to her
+    # (from her feet: anchor 0), for her client to turn itself. Or an entity, by its eyes: the
+    # place is those. (What the others see of her is what her client then says - this one nothing.)
+    got = run_command(a, "tp @s 8.5 -60 8.5 facing 8.5 -60 18.5")
+    assert got["said"] == [tr("commands.teleport.success.location.single", alice, "8.500000", "-60.000000", "8.500000")]
+    assert got["teleports"][0]["relative"] == 0x18 and got["looks"] == [{"from": 0, "pos": (8.5, -60.0, 18.5)}], got
+    got = run_command(a, "tp @s 4.5 -60 8.5 facing entity Bob eyes")
+    eyes = -60.0 + struct.unpack(">f", struct.pack(">f", 1.62))[0]
+    assert got["looks"] == [{"from": 0, "pos": (8.5, eyes, 8.5), "entity": idb, "to": 1}], got
+    assert run_command(a, "tp @s ~ ~ ~ facing entity Nobody")["said"] == [failure(tr("argument.entity.notfound.entity"))]
+    run_command(a, "tp @s 8.5 -60 8.5")
     # Far away: the view follows, and the place is as real as any (a block can be set there).
     got = run_command(a, "tp 1000 -60 1000", ticks=6)
     assert got["teleports"][0]["pos"] == (1000.5, -60.0, 1000.5)
@@ -4827,6 +4854,12 @@ def command_teleport_give_summon(srv: Server):
     assert heard[0][0] == 8.5 and heard[0][2] == 8.5 and -57.5 < heard[0][1] <= -57.0, heard
     for cl in (a, b):
         assert cl.entities[eid].pos == (8.5, -60.0, 8.5) and cl.entities[eid].on_ground, cl.entities[eid].pos
+    # Facing: what is no player is turned by the server (Entity.lookAt) - to the north-east, and up.
+    got = run_command(a, "tp @e[type=armor_stand,sort=nearest,limit=1] ~ ~ ~ facing ~4 ~4 ~-4")
+    assert not got["looks"]
+    settle(a, b, ticks=4)
+    e = b.entities[eid]
+    assert e.pos == (8.5, -60.0, 8.5) and abs(e.yaw + 135) < 1.5 and abs(e.pitch + 35.26) < 1.5, (e.pos, e.yaw, e.pitch)
     assert run_command(a, "kill @e[type=!player,type=!cow,type=!armor_stand,distance=..2]")["said"] == [failure(tr("argument.entity.notfound.entity"))]
     got = run_command(a, "kill @e[type=armor_stand,x=8,dx=0,y=-60,dy=1]")
     assert got["said"] == [tr("commands.kill.success.single", shown)] and eid not in a.entities

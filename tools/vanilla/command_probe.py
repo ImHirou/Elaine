@@ -61,7 +61,7 @@ import mcproto as mc  # noqa: E402
 from inventory_probe import Actor  # noqa: E402
 from pace import Lockstep, console_of  # noqa: E402
 
-LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "sound", "stop_sound", "add_entity",
+LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "player_look_at", "sound", "stop_sound", "add_entity",
           "remove_entities", "entity_event", "commands", "disconnect", "set_entity_data", "container_set_slot",
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
           "set_held_slot"}
@@ -308,6 +308,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("tp ~ ~5 ~")
     run(f"tp @s {ox}.5 {oy} {oz}.5 90 45")
     run("tp @s ~ ~ ~ ~10 ~")
+    # Facing: a place, an entity's feet, its eyes - and what the angles come to (Mth.atan2).
+    run(f"tp @s ~ ~ ~ facing {ox + 3} {oy + 2} {oz - 4}")
+    run("data get entity @s Rotation")
+    run("tp @s ~ ~ ~ facing ~-1.3 ~-7 ~0.2")
+    run("data get entity @s Rotation")
+    run(f"tp @s ~ ~ ~ facing entity {name_b}")
+    run("data get entity @s Rotation")
+    run(f"tp @s ~ ~ ~ facing entity {name_b} eyes")
+    run("data get entity @s Rotation")
+    run(f"tp @s ~ ~ ~ facing entity {name_b} feet")
+    run(f"tp @a ~ ~ ~ facing entity {name_a} eyes")   # each to A's eyes, A itself too
+    run(f"tp {name_b} {ox + 2} {oy} {oz} facing entity @s")
+    run("tp @s ~ ~ ~ facing entity Nobody")
+    run("tp @s ~ ~ ~ facing entity @a")
+    run(f"tp @s ~ ~ ~ facing entity {name_b} nose")
+    run("tp @s ~ ~ ~ facing")
+    run("tp @s ~ ~ ~ facing entity")
+    run("tp @s ~ ~ ~ facing ~ ~")
+    run(f"tp @s 0 30000000 0 facing entity {name_b}")
+    run(f"tp @s {ox}.5 {oy} {oz}.5 90 45")
     run(f"tp {name_b}")
     run(f"teleport {name_b} {name_a}")
     run(f"tp @a {ox} {oy + 1} {oz}")
@@ -345,6 +365,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @e[tag=probe,limit=1] Tags")
     run("data get entity @e[tag=y,limit=1] data")
     run("data get entity @e[name=Bob,limit=1] NoAI")
+    run("data get entity @e[tag=probe,limit=1] Rotation")
+    run("tp @e[tag=probe,limit=1] ~ ~ ~3 facing entity @s eyes")
+    run("data get entity @e[tag=probe,limit=1] Rotation")
+    run("tp @e[tag=probe,limit=1] ~ ~ ~3 facing ~4 ~7 ~-2")
     run("data get entity @e[tag=probe,limit=1] Rotation")
     run("data get entity @e[tag=nope,limit=1]")
     run("kill @e[tag=probe]")
@@ -1193,6 +1217,11 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     rows.append(("  (not compared)", f"C joins at {pos}"))
                     continue
                 rows.append((name, f"pos {pos} delta {delta} rot {rot} relative {flags:#x}"))
+            elif name == "player_look_at":
+                anchor, pos = r.varint(), tuple(v - o for v, o in zip((r.f64(), r.f64(), r.f64()), origin))
+                # (Which entity is an id of each server's own.)
+                to = f" of an entity, its anchor {(r.varint(), r.varint())[1]}" if r.bool() else ""
+                rows.append((name, f"from {anchor} at {pos}{to}"))
             elif name == "sound":
                 holder = r.varint()
                 if holder != 0:

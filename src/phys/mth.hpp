@@ -29,4 +29,55 @@ inline float mth_cos(double v) {
     return sin_table()[static_cast<u32>(static_cast<i64>(v * 10430.378350470453 + 16384.0) & 65535)];
 }
 
+// Mth.ASIN_TAB / COS_TAB: asin(i / 256) and its cosine, by the C library where vanilla has
+// Math.asin and Math.cos - a table entry may be the JVM's neighbouring double; what is made of
+// an angle from here is rounded to a float.
+struct AtanTables {
+    double asin[257], cos[257];
+};
+inline AtanTables* make_atan_tables() {
+    AtanTables* t = new AtanTables;
+    for (u32 i = 0; i < 257; ++i) {
+        const double a = std::asin(static_cast<double>(i) / 256.0);
+        t->cos[i] = std::cos(a);
+        t->asin[i] = a;
+    }
+    return t;
+}
+// Mth.atan2(y, x): not the library's arc tangent but a table and one step of correction, as
+// written - an entity that is turned to look at a place (Entity.lookAt) gets these angles.
+inline double mth_atan2(double y, double x) {
+    static const AtanTables* const tab = make_atan_tables();
+    const double d2 = x * x + y * y;
+    if (d2 != d2) return d2;
+    const bool neg_y = y < 0.0;
+    if (neg_y) y = -y;
+    const bool neg_x = x < 0.0;
+    if (neg_x) x = -x;
+    const bool steep = y > x;
+    if (steep) {
+        const double t = x;
+        x = y;
+        y = t;
+    }
+    // Mth.fastInvSqrt
+    double rinv = __builtin_bit_cast(double, 6910469410427058090LL - (__builtin_bit_cast(i64, d2) >> 1));
+    rinv = rinv * (1.5 - 0.5 * d2 * rinv * rinv);
+    x = x * rinv;
+    y = y * rinv;
+    constexpr double kFracBias = __builtin_bit_cast(double, 4805340802404319232LL);
+    const double yp = kFracBias + y;
+    const u32 index = static_cast<u32>(__builtin_bit_cast(u64, yp));  // (int) of the raw bits: the low 32
+    const double phi = tab->asin[index];
+    const double c_phi = tab->cos[index];
+    const double s_phi = yp - kFracBias;
+    const double sd = y * c_phi - x * s_phi;
+    const double d = (6.0 + sd * sd) * sd * 0.16666666666666666;
+    double theta = phi + d;
+    if (steep) theta = 1.5707963267948966 - theta;
+    if (neg_x) theta = 3.141592653589793 - theta;
+    if (neg_y) theta = -theta;
+    return theta;
+}
+
 }  // namespace phys

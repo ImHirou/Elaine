@@ -32,6 +32,28 @@ constexpr double kDeflate = 1.0e-7;       // canPlayerFitWithinBlocksAndEntities
 constexpr double kShapeEpsilon = 1.0e-7;  // Shapes.joinIsNotEmpty: thinner overlaps do not count
 }  // namespace
 
+// handleAcceptTeleportPacket: the answer to the last teleport, and with it where the client is
+// now and how it is turned - taken as a movement of its own (handlePlayerPositionChange, neither
+// on the ground nor against a wall). So whatever turned the player after the teleport was sent
+// (`/tp ... facing`) holds here until the client, which turns itself, says so.
+void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
+    Player& p = players_[pi];
+    if (a.id != p.teleport_id) return;
+    // An answer to a teleport that was answered already, or one that names no place.
+    if (!p.awaiting_teleport || std::isnan(a.x) || std::isnan(a.y) || std::isnan(a.z) || !std::isfinite(a.yaw) ||
+        !std::isfinite(a.pitch)) {
+        kick(pi, text::Text::translatable("multiplayer.disconnect.invalid_player_movement"));
+        return;
+    }
+    p.awaiting_teleport = false;
+    // Vanilla takes the player off the ground here (isOnGround is false) and its own simulation
+    // of the player has it land again in the tick; this server moves no player, so the ground a
+    // teleport put it on stays under it.
+    const u16 on_ground = ents_.flags[pi] & flag::kOnGround;
+    on_move(pi, sb::MovePlayer{a.x, a.y, a.z, a.yaw, a.pitch, 0}, true, true);
+    ents_.flags[pi] |= on_ground;
+}
+
 // handleMovePlayer, for all four move_player_* packets: `m` holds what the packet carried.
 void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot) {
     Player& p = players_[pi];

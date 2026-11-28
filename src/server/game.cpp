@@ -702,9 +702,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                 p.latency_ms = static_cast<u32>((base::now_ns() - p.keepalive_sent_ns) / base::kNsPerMs);
             }
             break;
-        case sbid::kAcceptTeleportation:
-            if (rd.varint() == p.teleport_id) p.awaiting_teleport = false;
+        case sbid::kAcceptTeleportation: {
+            const auto a = sb::AcceptTeleportation::decode(rd);
+            if (rd.ok) on_accept_teleport(pi, a);
             break;
+        }
         case sbid::kPingRequest: {
             const u64 t = rd.be64();
             if (rd.ok) send(pi, cb::PlayPong{t});

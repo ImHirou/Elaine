@@ -301,6 +301,7 @@ class Game {
 
     // ---- the player as an entity (server/players.cpp)
     void on_move(u32 pi, const proto::sb::MovePlayer& m, bool has_pos, bool has_rot);
+    void on_accept_teleport(u32 pi, const proto::sb::AcceptTeleportation& a);
     void on_player_command(u32 pi, const proto::sb::PlayerCommand& c);
     void on_client_information(u32 pi, const proto::sb::ClientInformation& info);
     void tick_players();
@@ -472,6 +473,7 @@ class Game {
     static text::Text item_display_name(const ItemStack& stack);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
+    void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
     // ---- an entity out of a tag (server/entity_tags.cpp)
     struct EntityTag {

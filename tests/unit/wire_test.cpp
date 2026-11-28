@@ -378,6 +378,35 @@ TEST(Packets, TeleportEntityLayout) {
     EXPECT_TRUE(r.done());
 }
 
+TEST(Packets, PlayerLookAtLayout) {
+    // ClientboundPlayerLookAtPacket.write: writeEnum fromAnchor, three doubles, writeBoolean
+    // atEntity, and only then writeVarInt entity, writeEnum toAnchor.
+    u8 buf[48];
+    const cb::PlayerLookAt at{0, 8.5, -57.0, -1000.25};
+    const u8* end = at.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), at.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.varint(), 0u);  // FEET
+    EXPECT_EQ(r.f64(), 8.5);
+    EXPECT_EQ(r.f64(), -57.0);
+    EXPECT_EQ(r.f64(), -1000.25);
+    EXPECT_FALSE(r.boolean());
+    EXPECT_TRUE(r.done());
+
+    const cb::PlayerLookAt to{0, 1.0, 2.62, 3.0, true, 300, 1};
+    end = to.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), to.bound());
+    Reader e(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(e.varint(), 0u);
+    EXPECT_EQ(e.f64(), 1.0);
+    EXPECT_EQ(e.f64(), 2.62);
+    EXPECT_EQ(e.f64(), 3.0);
+    EXPECT_TRUE(e.boolean());
+    EXPECT_EQ(e.varint(), 300u);
+    EXPECT_EQ(e.varint(), 1u);  // EYES
+    EXPECT_TRUE(e.done());
+}
+
 TEST(Packets, PlayerCommandAndMoveStatus) {
     u8 buf[16];
     const u8* end = put_varint(put_varint(put_varint(buf, 300), sb::PlayerCommand::kStartSprinting), 0);

@@ -3014,7 +3014,13 @@ block whose class is not ported is refused, in words of this server's own.
 Coordinates are `WorldCoordinates` and `LocalCoordinates`: `~` from where the source stands, `^`
 along where it looks, a whole number in a `vec3` the middle of its block. `/tp` sends a player
 `player_position` with vanilla's relative flags - a `~` is an offset the client adds to where
-it is, velocity kept - and waits for the confirmation like the teleport at join does.
+it is, velocity kept - and waits for the confirmation like the teleport at join does. The
+confirmation says where the client now is and how it is turned, and that is taken as a movement
+(`handleAcceptTeleportPacket`); one for a teleport that was confirmed already puts the client out.
+`facing` turns what was teleported afterwards (`Game::look_at`: `Entity.lookAt`, its angles by
+`Mth.atan2` - a table, `phys::mth_atan2`): a mob at once, a player by `player_look_at`, which its
+client acts on - what the server made of the player's rotation lasts until the confirmation, which
+carries the client's own.
 
 ### Compared with vanilla
 
@@ -3089,7 +3095,7 @@ None of it is touched unless a command runs.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes
   DataFixerUpper.
-- `/tp ... facing`, `/rotate`: the `player_look_at` packet and `Entity.lookAt`.
+- `/rotate`. `/tp ... facing` looks from the feet always: there is no `execute anchored`.
 - What is summoned has no brain: a mob falls to the ground, is pushed, and stands (see
   "Physics" for which kinds; what flies, swims or climbs is not moved at all). What no tick
   here moves and a client would let fall by itself - a falling block, an arrow - is flagged
