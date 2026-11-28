@@ -2874,6 +2874,26 @@ ahead of all) and held to the real set. Between structures it is the order of a 
 by objects without a hash of their own - where the JVM put them, different in every run of a
 server. Here it is the order of the registry.
 
+**The ground gives way** (`beard.*`: `Beardifier`). Where a structure with a terrain adaptation
+stands - villages, camps and outposts ("beard_thin"), the ancient city ("beard_box"), trail
+ruins and strongholds ("bury"), trial chambers ("encapsulate") - the chunk's density gets one
+term more, the last (`router/finalDensity` is `min(...) + bound("minecraft:beardifier")` in the
+compiled program; `Sampler::bind_beard` is the binding, `NoiseChunk` makes it for a chunk and a
+column never has one). It is a sum of floats: of each piece near the chunk, by how far the block
+is from the piece's box and from its ground - ground under a floor and air over it, weighed by a
+kernel of 24 x 24 x 24 and an inverse square root that is `Mth.fastInvSqrt`'s one Newton step,
+or stone within six blocks of what is buried, twelve of what is enclosed - and then of each
+joint between two pieces of a jigsaw. The kernel is `(float) Math.pow(e, -d^2 / 16)`, and
+`Math.pow` is HotSpot's own: the 13824 floats are taken from the JVM (`beard.bin`), not
+computed. As everywhere there are two ways to ask, and `Beardifier` has both written out: a
+value is nothing outside the box of everything it holds, widened by 24; a volume fills the
+range of its indices that box covers, which for a volume of cells four blocks apart begins up
+to three blocks before the box. Held to the jar's class, made of pieces and joints drawn at
+random: 2880 values and 120 volumes (a chunk's, as `doFill` asks, and a coarse one), and the
+kernel itself. Nothing makes a `Beard` of a chunk's starts yet - no structure has pieces - so
+the terrain is what it was: the golden chunks, and the 352 a vanilla server saved
+(`compare.py terrain_probe`), do not differ.
+
 **A world has the structures it was made with.** `generate-structures` (vanilla's
 `WorldOptions.generateStructures`) says whether a world that is made new has structures: the ones
 this server makes on that day, by name in `world.json`. The world has those ever after - a

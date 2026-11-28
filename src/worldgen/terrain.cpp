@@ -2,6 +2,7 @@
 #include "worldgen/terrain.hpp"
 
 #include "world/block.hpp"
+#include "worldgen/beard.hpp"
 
 namespace worldgen {
 
@@ -91,10 +92,12 @@ void Terrain::mark_post_process(i32 x, i32 y, i32 z) {
     post_process[static_cast<u32>(y - settings::kMinY) >> 4].push_back(static_cast<u16>(x | (y & 15) << 4 | z << 8));
 }
 
-NoiseChunk::NoiseChunk(const Overworld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z)
+NoiseChunk::NoiseChunk(const Overworld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z, const Beard* beard)
     : sampler_(reset(sampler)),
       volume_{16, settings::kHeight, 16, chunk_x * 16, settings::kMinY, chunk_z * 16},
-      aquifer_(sampler_, world.aquifer_random(), volume_, settings::kSeaLevel, settings::kDefaultFluid, settings::kLava) {}
+      aquifer_(sampler_, world.aquifer_random(), volume_, settings::kSeaLevel, settings::kDefaultFluid, settings::kLava) {
+    if (beard && !beard->empty()) sampler_.bind_beard(beard);
+}
 
 void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
     const Volume& v = chunk.volume();

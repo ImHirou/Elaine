@@ -75,8 +75,10 @@ struct Terrain {
 
 class NoiseChunk {
   public:
-    // `sampler` is begun anew: a chunk's context has no memory of another's.
-    NoiseChunk(const Overworld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z);
+    // `sampler` is begun anew: a chunk's context has no memory of another's. `beard`: what the
+    // structures that reach into the chunk add to its density (Beardifier.forStructuresInChunk), if
+    // any do; it is the caller's, and there as long as the chunk is made.
+    NoiseChunk(const Overworld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z, const Beard* beard = nullptr);
 
     const Volume& volume() const { return volume_; }
     Sampler& sampler() { return sampler_; }

@@ -317,6 +317,10 @@ struct SplinePoint {
 };
 """)
     out.append(f"\ninline constexpr u32 kCacheCells = {t.cells};  // CachingDensitySampler ids are 0..kCacheCells-1\n")
+    out.append("// What a kContextBound node is bound to (its i0): a ContextKey. Nothing blends in a world that is\n"
+               "// all new; the beardifier is what a chunk's structures add to its density (worldgen/beard.hpp).\n"
+               "inline constexpr i32 " + ", ".join(f"kContext{''.join(w.capitalize() for w in re.split('[/_]', key.removeprefix('minecraft:')))} = {i}"
+                                                  for key, i in CONTEXT_KEYS.items()) + ";\n")
     out.append(f"\ninline constexpr Node kNodes[{len(t.nodes)}] = {{\n")
     for i, n in enumerate(t.nodes):
         g = lambda k, d=0: n.get(k, d)

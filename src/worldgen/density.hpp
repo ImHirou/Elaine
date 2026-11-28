@@ -25,6 +25,8 @@
 
 namespace worldgen {
 
+class Beard;
+
 // Buffers for the volumes a sampler works in, handed out and given back in the order of a stack
 // (SamplerContext.acquireBuffer, closed when the sampler that asked is done): one after the
 // other in blocks that are kept, so that nothing is allocated once a thread has made its first chunk.
@@ -61,8 +63,11 @@ class Sampler {
     // A node of the program: proto::gen::worldgen::root::k*.
     float value(u32 node, i32 x, i32 y, i32 z);
     void volume(u32 node, float* out, const Volume& v);
-    // A new context: every cache as empty as it was made.
+    // A new context: every cache as empty as it was made, and nothing bound.
     void reset();
+    // SamplerContext.Builder.bind(Beardifier.CONTEXT_KEY, ...): what the final density adds for the
+    // structures of the chunk this context is for. It must outlive the context's use.
+    void bind_beard(const Beard* beard) { beard_ = beard; }
     Scratch& scratch() { return scratch_; }
 
   private:
@@ -89,6 +94,7 @@ class Sampler {
 
     const Noises& noises_;
     bool caches_;
+    const Beard* beard_ = nullptr;
     Cell cells_[proto::gen::worldgen::kCacheCells];
     Scratch scratch_;
 };

@@ -5,12 +5,15 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <bit>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "world/block.hpp"
+#include "worldgen/beard.hpp"
 #include "worldgen/density.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/java_hash.hpp"
@@ -437,6 +440,96 @@ TEST(Structure, AChunkRefersToTheStartsThatReachIt) {
     }
     EXPECT_GT(several, 100u);
     EXPECT_GT(with_origin, 10u);
+}
+
+// Beardifier, made of pieces and joints drawn at random: what it adds to the density at a block
+// and over a volume - a chunk's, as doFill asks, and one of cells some blocks apart - bit for bit.
+TEST(Structure, TheGroundGivesWayAsVanillas) {
+    const Golden& g = golden();
+    u64 kernel = kFnv;
+    for (u32 i = 0; i < 24 * 24 * 24; ++i) kernel = fnv(kernel, load_le<u32>(beard_kernel() + 4 * i));
+    ASSERT_EQ(kernel, g.kernel_hash);
+    u32 bent_points = 0, kinds[5] = {};
+    std::vector<float> out;
+    for (u32 n = 0; n < g.beards.size(); ++n) {
+        const Golden::Beard& b = g.beards[n];
+        Beard beard;
+        EXPECT_TRUE(beard.empty());
+        for (const Golden::Beard::Rigid& r : b.rigids) {
+            ASSERT_LT(r.adjustment, 5u);
+            ++kinds[r.adjustment];
+            beard.add(Box{r.box[0], r.box[1], r.box[2], r.box[3], r.box[4], r.box[5]},
+                      static_cast<Beard::Adjustment>(r.adjustment), r.delta);
+        }
+        for (const auto& j : b.junctions) beard.add_junction(j[0], j[1], j[2]);
+        ASSERT_FALSE(beard.empty());
+        for (const Golden::Beard::Point& p : b.points) {
+            const float got = beard.value(p.x, p.y, p.z);
+            bent_points += got != 0.0f;
+            ASSERT_EQ(std::bit_cast<u32>(got), std::bit_cast<u32>(p.value))
+                << "beard " << n << " at " << p.x << ", " << p.y << ", " << p.z << ": " << got << ", vanilla's is " << p.value;
+        }
+        for (const Golden::Beard::Volume& want : b.volumes) {
+            const Volume v{want.v[0], want.v[1], want.v[2], want.v[3], want.v[4], want.v[5], want.v[6], want.v[7], want.v[8]};
+            out.assign(v.size(), std::numeric_limits<float>::quiet_NaN());
+            beard.volume(out.data(), v);
+            u64 hash = kFnv;
+            i32 bent = 0;
+            for (const float f : out) {
+                hash = fnv(hash, std::bit_cast<u32>(f));
+                bent += f != 0.0f;
+            }
+            ASSERT_EQ(bent, want.bent) << "beard " << n << ", a volume of " << v.size_x << " x " << v.size_y << " x " << v.size_z;
+            ASSERT_EQ(hash, want.hash) << "beard " << n << ", a volume of " << v.size_x << " x " << v.size_y << " x " << v.size_z;
+        }
+    }
+    EXPECT_GT(bent_points, 500u);
+    for (u32 kind = Beard::kBury; kind <= Beard::kEncapsulate; ++kind) EXPECT_GT(kinds[kind], 10u) << kind;
+}
+
+// The beard of a chunk is the last thing its density adds, whichever way the density is asked;
+// and a chunk without one is the chunk it was.
+TEST(Structure, ABeardIsAddedToTheFinalDensity) {
+    namespace wg = proto::gen::worldgen;
+    const Overworld world(golden().worlds[0].seed);
+    Sampler bound(world.noises()), plain(world.noises());
+    const i32 cx = 3, cz = -7;
+    Beard beard;
+    beard.add(Box{cx * 16 + 2, 70, cz * 16 + 3, cx * 16 + 11, 76, cz * 16 + 12}, Beard::kBeardThin, 1);
+    beard.add(Box{cx * 16 - 9, 20, cz * 16 + 1, cx * 16 + 4, 30, cz * 16 + 9}, Beard::kBury, 0);
+    beard.add_junction(cx * 16 + 14, 68, cz * 16 + 14);
+    const Volume v{16, settings::kHeight, 16, cx * 16, settings::kMinY, cz * 16};
+    std::vector<float> with(v.size()), without(v.size()), below(v.size()), added(v.size());
+    bound.reset();
+    bound.bind_beard(&beard);
+    bound.volume(wg::root::kRouterFinalDensity, with.data(), v);
+    plain.volume(wg::root::kRouterFinalDensity, without.data(), v);
+    // (The final density is a sum: what the terrain is of itself, and what is bound to the beardifier's key.)
+    ASSERT_EQ(wg::kNodes[wg::root::kRouterFinalDensity].op, wg::Op::kAdd);
+    plain.reset();
+    plain.volume(wg::kNodes[wg::root::kRouterFinalDensity].a, below.data(), v);
+    beard.volume(added.data(), v);
+    u32 bent = 0;
+    for (u32 i = 0; i < v.size(); ++i) {
+        ASSERT_EQ(std::bit_cast<u32>(with[i]), std::bit_cast<u32>(below[i] + added[i])) << i;
+        bent += with[i] != without[i];
+    }
+    EXPECT_GT(bent, 2000u);
+    // At a block: the same sum, of the two values.
+    bound.reset();
+    bound.bind_beard(&beard);
+    plain.reset();
+    for (i32 y = 60; y < 84; ++y) {
+        const i32 x = cx * 16 + 6, z = cz * 16 + 7;
+        const float got = bound.value(wg::root::kRouterFinalDensity, x, y, z);
+        ASSERT_EQ(std::bit_cast<u32>(got),
+                  std::bit_cast<u32>(plain.value(wg::kNodes[wg::root::kRouterFinalDensity].a, x, y, z) + beard.value(x, y, z)))
+            << y;
+    }
+    // A context that is begun anew has nothing bound.
+    bound.reset();
+    bound.volume(wg::root::kRouterFinalDensity, with.data(), v);
+    for (u32 i = 0; i < v.size(); ++i) ASSERT_EQ(std::bit_cast<u32>(with[i]), std::bit_cast<u32>(without[i])) << i;
 }
 
 // A world without structures has no square to wait for, and a square of a world none of whose

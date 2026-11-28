@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <limits>
 
+#include "worldgen/beard.hpp"
+
 namespace worldgen {
 
 namespace wg = proto::gen::worldgen;
@@ -69,6 +71,7 @@ Sampler::~Sampler() {
 }
 
 void Sampler::reset() {
+    beard_ = nullptr;
     for (Cell& c : cells_) {
         c.filled = false;
         c.key = 0;
@@ -303,7 +306,9 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
         }
         case Op::kFindTopSurface: return static_cast<float>(find_surface_from(n, x, z, value(n.b, x, y, z)));
         case Op::kBlendDensity: return value(n.a, x, y, z);  // (no chunk of an older world to blend with)
-        case Op::kContextBound: return value(n.a, x, y, z);  // (nothing bound: the sampler it falls back to)
+        case Op::kContextBound:
+            if (n.i0 == wg::kContextBeardifier && beard_) return beard_->value(x, y, z);
+            return value(n.a, x, y, z);  // (nothing bound: the sampler it falls back to)
         case Op::kCache: return cached_value(static_cast<u32>(n.i0), n.a, x, y, z);
     }
     return 0.0f;
@@ -647,7 +652,12 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             break;
         }
         case Op::kBlendDensity: volume(n.a, out, v); break;
-        case Op::kContextBound: volume(n.a, out, v); break;
+        case Op::kContextBound:
+            if (n.i0 == wg::kContextBeardifier && beard_)
+                beard_->volume(out, v);
+            else
+                volume(n.a, out, v);
+            break;
         case Op::kCache: cached_volume(static_cast<u32>(n.i0), n.a, out, v); break;
     }
     scratch_.release(mark);
