@@ -718,9 +718,14 @@ final class WorldgenGolden {
 
         /** NoiseBasedChunkGenerator.createNoiseChunk, where no structure is near and no old chunk to blend with. */
         NoiseChunk noiseChunk(ProtoChunk chunk) {
+            return noiseChunk(chunk, Beardifier.EMPTY);
+        }
+
+        /** ...and where structures are: with what Beardifier.forStructuresInChunk made of them. */
+        NoiseChunk noiseChunk(ProtoChunk chunk, Beardifier beardifier) {
             NoiseSettings noise = world.settings().noiseSettings();
             DensityVolume volume = new DensityVolume(16, noise.height(), 16, chunk.getPos().getMinBlockX(), noise.minY(), chunk.getPos().getMinBlockZ());
-            return new NoiseChunk(world.state(), Beardifier.EMPTY, world.settings(), fluidPicker, Blender.empty(), volume);
+            return new NoiseChunk(world.state(), beardifier, world.settings(), fluidPicker, Blender.empty(), volume);
         }
     }
 

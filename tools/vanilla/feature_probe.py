@@ -408,7 +408,8 @@ def diff(a_path: str, b_path: str) -> int:
             block_names[s["id"]] = name.removeprefix("minecraft:")
     their = theirs["chunks"]
     full = {k for k, c in their.items() if c["status"] == "full"}
-    counts = {"proto": 0, "edge": 0, "edge_same": 0, "ticked": 0, "bad": 0, "tainted": 0, "missing": 0}
+    counts = {"proto": 0, "edge": 0, "edge_same": 0, "ticked": 0, "bad": 0, "tainted": 0, "missing": 0, "light": 0}
+    differing, disagree = [], set()
     for key in sorted(their, key=lambda k: tuple(int(v) for v in k.split(","))):
         a, b = their[key], ours.get(key)
         x, z = (int(v) for v in key.split(","))
@@ -429,6 +430,10 @@ def diff(a_path: str, b_path: str) -> int:
         va = struct.unpack(f"<{SECTIONS * 4096}H", zlib.decompress(base64.b64decode(a["blocks"])))
         vb = struct.unpack(f"<{SECTIONS * 4096}H", b["blocks"])
         where = [i for i in range(len(va)) if va[i] != vb[i] and (i & 15, (i >> 8) + MIN_Y, i >> 4 & 15) not in skip]
+        # Where the two do differ in a block whose light was asked for, the server's light said something else
+        # than the replay's: a mushroom stands on one side and not on the other.
+        if any(va[i] != vb[i] for i in (((ty - MIN_Y) << 8 | tz << 4 | tx) for tx, ty, tz in skip if MIN_Y <= ty < MIN_Y + SECTIONS * 16)):
+            disagree.add((x, z))
         if where:
             i = where[0]
             said.append(f"{len(where)} blocks, first at {x * 16 + (i & 15)}, {(i >> 8) + MIN_Y}, {z * 16 + (i >> 4 & 15)}: vanilla "
@@ -459,9 +464,29 @@ def diff(a_path: str, b_path: str) -> int:
             continue
         counts["proto"] += 1
         if said:
-            counts["bad"] += 1
-            if counts["bad"] <= 12:
-                print(f"DIFFERENT chunk {key} ({a['status']}{'' if b['decorated'] else ', not decorated itself'}): " + "; ".join(said))
+            differing.append((x, z, key, f"{a['status']}{'' if b['decorated'] else ', not decorated itself'}", said))
+    # What follows from the server's light: a mushroom it let stand is in the way of whatever is placed
+    # there afterwards - a tree that does not grow now, and with its draws every tree after it in that
+    # chunk, whose leaves the chunks beside it then find. A chunk that differs is put down to that where
+    # it lies within two chunks of one in which the two disagree about such a block (the chunk whose
+    # decoration met the mushroom, and what that decoration reached into), or within two of a chunk that
+    # differs for that reason: a chain of chunks that differ, with the light at its beginning. Nothing
+    # that is the same is left out by this, and what differs far from any such block is a difference.
+    near = lambda a, b: max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= 2
+    lit, open_ = set(), [d for d in differing if any(near(d, m) for m in disagree)]
+    while open_:
+        d = open_.pop()
+        if d[2] in lit:
+            continue
+        lit.add(d[2])
+        open_ += [o for o in differing if o[2] not in lit and near(o, d)]
+    for x, z, key, what, said in differing:
+        if key in lit:
+            counts["light"] += 1
+            continue
+        counts["bad"] += 1
+        if counts["bad"] <= 12:
+            print(f"DIFFERENT chunk {key} ({what}): " + "; ".join(said))
     decorated = sum(1 for k, c in their.items() if c["status"] != "full" and k in ours and ours[k]["decorated"])
     print(f"of {counts['edge']} chunks of the world that never ticked, {counts['edge_same']} are still as generation left them; "
           f"{counts['ticked']} more had ticked")
@@ -470,6 +495,8 @@ def diff(a_path: str, b_path: str) -> int:
           f"{counts['proto']} chunks vanilla saved before they were chunks of the world ({decorated} with their own features, the rest with "
           f"what their neighbours' put into them): {counts['bad']} differ"
           + (f"; {counts['tainted']} blocks left out (they asked for light beside a chunk the server was lighting)" if counts["tainted"] else "")
+          + (f"; {counts['light']} more differ where the server's light let stand what the replay's did not ({len(disagree)} chunks have "
+             f"such a block), or beside what differs for that" if counts["light"] else "")
           + (f"; {counts['missing']} the replay did not make" if counts["missing"] else ""))
     if counts["proto"] == 0:
         print("no chunk to compare")

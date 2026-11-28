@@ -418,6 +418,7 @@ public final class WorldgenRef {
         SECTIONS.put("golden", WorldgenRef::golden);
         SECTIONS.put("census", WorldgenFeatures::census);
         SECTIONS.put("replay", WorldgenFeatures::replay);
+        SECTIONS.put("structure_census", WorldgenStructures::census);
     }
 
     static JsonObject golden(RegistryAccess registries) throws Exception {

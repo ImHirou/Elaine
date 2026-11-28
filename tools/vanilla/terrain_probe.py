@@ -101,10 +101,10 @@ def write_pack(path: Path) -> int:
     return len(biomes)
 
 
-def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK) -> None:
+def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, structures: bool = False) -> None:
     """A world vanilla has not run yet, as LevelStorageSource reads one (26.3: the dimensions and the
     seed are in data/minecraft/world_gen_settings.dat, the rest in level.dat). `pack` writes the data
-    pack the world has beside vanilla's (None: it has none)."""
+    pack the world has beside vanilla's (None: it has none); `structures`: WorldOptions.generateStructures."""
     version = mc.META["world_version"]
     (path / "data" / "minecraft").mkdir(parents=True)
     if pack:
@@ -125,7 +125,7 @@ def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK) -
         "generator": {"biome_source": {"preset": preset, "type": "minecraft:multi_noise"}, "settings": settings, "type": "minecraft:noise"},
         "type": kind}
     settings = {"DataVersion": version, "data": {
-        "bonus_chest": mc.Byte(0), "generate_structures": mc.Byte(0), "seed": mc.Long(seed),
+        "bonus_chest": mc.Byte(0), "generate_structures": mc.Byte(1 if structures else 0), "seed": mc.Long(seed),
         "dimensions": {
             "minecraft:overworld": noise("minecraft:overworld", "minecraft:overworld", "minecraft:overworld"),
             "minecraft:the_nether": noise("minecraft:nether", "minecraft:nether", "minecraft:the_nether"),

@@ -335,6 +335,46 @@ final class WorldgenFeatures {
             return light;
         }
 
+        int entities;
+        Stand stand;
+
+        // What a structure's mobs ask of the level they are made in (Entity.<init>, Mob.finalizeSpawn): answered as
+        // a world that has just been made would, and where the answer is a place's, by the region that is decorated.
+
+        @Override
+        public long getOverworldClockTime() {
+            return 0L;
+        }
+
+        @Override
+        public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() {
+            try {
+                if (stand.region == null) throw new IllegalStateException("the level's environment was asked while no chunk is decorated");
+                Field f = WorldGenRegion.class.getDeclaredField("environmentAttributes");
+                f.setAccessible(true);
+                return (net.minecraft.world.attribute.EnvironmentAttributeSystem) f.get(stand.region);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @Override
+        public float getMoonBrightness(BlockPos pos) {
+            return DimensionType.MOON_BRIGHTNESS_PER_PHASE[environmentAttributes().getValue(net.minecraft.world.attribute.EnvironmentAttributes.MOON_PHASE, pos).index()];
+        }
+
+        @Override
+        public StructureManager structureManager() {
+            if (stand.region == null) throw new IllegalStateException("the level's structures were asked while no chunk is decorated");
+            return new StructureManager(stand.region, stand.options, null);
+        }
+
+        /** (The real one asks its chunk source whether the id is taken.) */
+        @Override
+        public int getNextEntityId() {
+            return ++entities;
+        }
+
         /** The real one hands the change to the server's thread: points of interest are not a chunk's blocks. */
         @Override
         public void updatePOIOnBlockStateChange(BlockPos pos, BlockState oldState, BlockState newState) {}
@@ -394,23 +434,42 @@ final class WorldgenFeatures {
     /** The real region, which says what is asked of it beyond where a decoration may write. */
     static final class Region extends WorldGenRegion {
         private Stand stand;  // (null while the constructor above runs)
+        private boolean quiet;  // a step before `features`: what it reads far off is the step's own business
         int cx, cz;
         private Supplier<String> now;
 
         Region(Stand stand, StaticCache2D<GenerationChunkHolder> cache, ChunkAccess center) {
-            super(stand.level, cache, stand.step, center);
+            this(stand, cache, center, stand.step);
+        }
+
+        Region(Stand stand, StaticCache2D<GenerationChunkHolder> cache, ChunkAccess center, ChunkStep step) {
+            super(stand.level, cache, step, center);
             this.stand = stand;
+            quiet = step != stand.step;
             cx = center.getPos().x();
             cz = center.getPos().z();
+        }
+
+        /** What is being placed, for whoever keeps count (WorldgenStructures). */
+        String placing() {
+            return feature();
+        }
+
+        @Override
+        public boolean addFreshEntity(net.minecraft.world.entity.Entity entity) {
+            if (stand != null && stand.watch != null) stand.watch.entity(this, entity);
+            return super.addFreshEntity(entity);
         }
 
         /** "ResourceKey[minecraft:worldgen/placed_feature / minecraft:ore_dirt]" -> "ore_dirt". */
         String feature() {
             if (now == null) return "(none)";
             String s = String.valueOf(now.get());
+            boolean structure = s.contains("worldgen/structure /");
             int at = s.lastIndexOf(" / ");
             if (at >= 0 && s.endsWith("]")) s = s.substring(at + 3, s.length() - 1);
-            return s.startsWith("minecraft:") ? s.substring(10) : s;
+            s = s.startsWith("minecraft:") ? s.substring(10) : s;
+            return structure ? "structure:" + s : s;
         }
 
         int distance(int blockX, int blockZ) {
@@ -418,7 +477,7 @@ final class WorldgenFeatures {
         }
 
         private void far(int kind, int blockX, int blockZ) {
-            if (stand == null) return;
+            if (stand == null || quiet) return;
             int d = distance(blockX, blockZ);
             if (d >= 2) stand.census.note(feature(), kind, d);
         }
@@ -451,14 +510,14 @@ final class WorldgenFeatures {
         @Override
         public boolean ensureCanWrite(BlockPos pos) {
             boolean can = super.ensureCanWrite(pos);
-            if (!can && stand != null) stand.census.note(feature(), REFUSED, distance(pos.getX(), pos.getZ()));
+            if (!can && stand != null && !quiet) stand.census.note(feature(), REFUSED, distance(pos.getX(), pos.getZ()));
             return can;
         }
 
         /** Every way to a chunk ends here: reads, and the marks and ticks that no write zone holds back. */
         @Override
         public ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean required) {
-            if (stand != null) {
+            if (stand != null && !quiet) {
                 int d = Math.max(Math.abs(x - cx), Math.abs(z - cz));
                 if (d >= 2) stand.census.note(feature(), FAR_CHUNK, d);
             }
@@ -512,6 +571,15 @@ final class WorldgenFeatures {
         }
     }
 
+    /** What only a structure does while a chunk is decorated, told as it happens. */
+    interface Watch {
+        void begin(Region region, ProtoChunk center) throws Exception;
+
+        void entity(Region region, net.minecraft.world.entity.Entity entity);
+
+        void end(Region region, ProtoChunk center) throws Exception;
+    }
+
     // ------------------------------------------------------------------------------- the stand
 
     static final EnumSet<Heightmap.Types> FINAL =
@@ -526,6 +594,13 @@ final class WorldgenFeatures {
         final ChunkStep step = ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.FEATURES);
         final MaterialRule rule;
         final WorldOptions options;
+        /** With structures: the statuses before `biomes` are run too, and a decoration places what starts around it. */
+        final boolean structures;
+        net.minecraft.world.level.chunk.ChunkGeneratorStructureState state;
+        final Map<Long, ProtoChunk> started = new HashMap<>();  // at `structure_starts`, at least (with structures)
+        final java.util.Set<Long> referenced = new java.util.HashSet<>();
+        /** Told what a decoration does that only a structure does (WorldgenStructures). */
+        Watch watch;
         final Map<Long, ProtoChunk> chunks = new HashMap<>();  // with their biomes, at least
         final Map<Long, ProtoChunk> voids = new HashMap<>();
         /**
@@ -543,10 +618,15 @@ final class WorldgenFeatures {
         boolean tracing;
 
         Stand(WorldgenRef.World world) throws Exception {
+            this(world, false);
+        }
+
+        Stand(WorldgenRef.World world, boolean structures) throws Exception {
             this.world = world;
+            this.structures = structures;
             maker = new WorldgenGolden.ChunkMaker(world);
             rule = world.settings().materialRule().value();
-            options = new WorldOptions(world.seed(), false, false);
+            options = new WorldOptions(world.seed(), structures, false);
             RegistryAccess registries = world.registries();
 
             FakeServer server = blank(FakeServer.class);
@@ -564,11 +644,14 @@ final class WorldgenFeatures {
             source.generator = maker.generator;
 
             level = blank(FakeLevel.class);
+            level.stand = this;
             level.seed = world.seed();
             // (a tick a feature schedules is stamped with the game time; a world that is being made has none)
             level.data = (LevelData) java.lang.reflect.Proxy.newProxyInstance(LevelData.class.getClassLoader(), new Class<?>[] {LevelData.class},
                 (proxy, method, args) -> {
                     if (method.getName().equals("getGameTime")) return 0L;
+                    // (asked when a structure makes a mob: a server's default, server.properties' `difficulty`)
+                    if (method.getName().equals("getDifficulty")) return net.minecraft.world.Difficulty.EASY;
                     throw new IllegalStateException("LevelData." + method.getName() + " was asked");
                 });
             level.source = source;
@@ -606,6 +689,7 @@ final class WorldgenFeatures {
                 new net.minecraft.world.ticks.ProtoChunkTicks<>(), new net.minecraft.world.ticks.ProtoChunkTicks<>(), height, maker.containers, null);
         }
 
+        final boolean dark = env("WORLDGEN_DARK", 0) != 0;
         /** If there: every block whose light was asked for, as "centre x z, feature, block x y z" (WORLDGEN_LIGHT_LOG). */
         List<String> asked;
         /** Chunks a server had begun to light when a step ran (replay): what light is in and around them is its light thread's business. */
@@ -629,6 +713,8 @@ final class WorldgenFeatures {
             census.note(region.feature(), RAW_LIGHT, region.distance(pos.getX(), pos.getZ()));
             if (asked != null) asked.add(region.cx + " " + region.cz + " " + region.feature() + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ());
             if (!live) return 0;
+            // (WORLDGEN_DARK: a replay that answers as a server does once it has begun to light around - to see what follows from the answer)
+            if (dark) return 0;
             int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
             for (int dx = -1; dx <= 1; ++dx)
                 for (int dz = -1; dz <= 1; ++dz)
@@ -643,11 +729,49 @@ final class WorldgenFeatures {
             if (region != null) census.note(region.feature(), kind, 0);
         }
 
+        /** ChunkStatusTasks.generateStructureStarts: what starts in the chunk, on a thread that has searched for no biome before. */
+        ProtoChunk starts(int cx, int cz) throws Exception {
+            ProtoChunk chunk = started.get(key(cx, cz));
+            if (chunk == null) {
+                if (state == null) {
+                    state = maker.generator.createState(world.registries().lookupOrThrow(Registries.STRUCTURE_SET), world.state(), world.seed());
+                    state.ensureStructuresGenerated();
+                }
+                ProtoChunk made = empty(cx, cz);
+                // (the references of a chunk in the order of the registry: a HashMap of structures goes by where the JVM put them)
+                var registry = world.registries().lookupOrThrow(Registries.STRUCTURE);
+                set(made, "structureReferences", new TreeMap<net.minecraft.world.level.levelgen.structure.Structure, Object>(
+                    java.util.Comparator.comparingInt(registry::getId)));
+                WorldgenGolden.fresh(unused -> maker.generator.createStructures(world.registries(), state, new StructureManager(level, options, null), made,
+                    level.server.templates, net.minecraft.world.level.Level.OVERWORLD));
+                made.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
+                started.put(key(cx, cz), chunk = made);
+            }
+            return chunk;
+        }
+
+        /** ChunkStatusTasks.generateStructureReferences: whatever starts within eight chunks and reaches into this one. */
+        ProtoChunk references(int cx, int cz) throws Exception {
+            ProtoChunk chunk = starts(cx, cz);
+            if (!referenced.add(key(cx, cz))) return chunk;
+            Region around = regionOf(cx, cz, ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.STRUCTURE_REFERENCES));
+            maker.generator.createReferences(around, new StructureManager(around, options, null), chunk);
+            return chunk;
+        }
+
+        /** A region for a step before `features`: the chunks around are what they are, as far as they have their starts. */
+        Region regionOf(int cx, int cz, ChunkStep of) throws Exception {
+            for (int dx = -8; dx <= 8; ++dx)
+                for (int dz = -8; dz <= 8; ++dz) starts(cx + dx, cz + dz);
+            StaticCache2D<GenerationChunkHolder> cache = StaticCache2D.create(cx, cz, 8, (x, z) -> new Slot(new ChunkPos(x, z), started.get(key(x, z))));
+            return new Region(this, cache, started.get(key(cx, cz)), of);
+        }
+
         /** The chunk as the `biomes` status leaves it - filled on a thread that has searched for no biome before. */
         ProtoChunk withBiomes(int cx, int cz) throws Exception {
             ProtoChunk chunk = chunks.get(key(cx, cz));
             if (chunk == null) {
-                ProtoChunk made = empty(cx, cz);
+                ProtoChunk made = structures ? starts(cx, cz) : empty(cx, cz);
                 WorldgenGolden.fresh(unused -> maker.doCreateBiomes.invoke(maker.generator, Blender.empty(), world.state(), made));
                 made.setPersistedStatus(ChunkStatus.BIOMES);
                 chunks.put(key(cx, cz), chunk = made);
@@ -662,7 +786,16 @@ final class WorldgenFeatures {
             ProtoChunk[][] around = new ProtoChunk[3][3];
             for (int dx = -1; dx <= 1; ++dx)
                 for (int dz = -1; dz <= 1; ++dz) around[dx + 1][dz + 1] = withBiomes(cx + dx, cz + dz);
-            NoiseChunk noiseChunk = maker.noiseChunk(chunk);
+            NoiseChunk noiseChunk;
+            if (structures) {
+                // NoiseBasedChunkGenerator.createNoiseChunk: the terrain gives way to what stands in it.
+                references(cx, cz);
+                Region near = regionOf(cx, cz, ChunkPyramid.GENERATION_PYRAMID.getStepTo(ChunkStatus.TERRAIN));
+                noiseChunk = maker.noiseChunk(chunk, net.minecraft.world.level.levelgen.Beardifier.forStructuresInChunk(new StructureManager(near, options, null),
+                    chunk.getPos()));
+            } else {
+                noiseChunk = maker.noiseChunk(chunk);
+            }
             maker.doFill.invoke(maker.generator, noiseChunk, chunk);
             maker.buildSurface.invoke(maker.generator, chunk, noiseChunk, world.state(), maker.biomeManager(around, cx, cz), maker.possibleBiomes(around), rule);
             BiomeManager biomes = maker.biomeManager(around, cx, cz);
@@ -682,6 +815,8 @@ final class WorldgenFeatures {
             return voids.computeIfAbsent(key(x, z), unused -> {
                 ProtoChunk empty = empty(x, z);
                 empty.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
+                // (nothing of its blocks, but what starts there is the very thing that starts there: a piece is one object)
+                if (structures) empty.setAllStarts(started.get(key(x, z)).getAllStarts());
                 return empty;
             });
         }
@@ -695,6 +830,9 @@ final class WorldgenFeatures {
                     if (near == null || !near.getPersistedStatus().isOrAfter(ChunkStatus.TERRAIN))
                         throw new IllegalStateException("chunk " + cx + ", " + cz + " is decorated before " + (cx + dx) + ", " + (cz + dz) + " has its terrain");
                 }
+            if (structures)
+                for (int dx = -8; dx <= 8; ++dx)
+                    for (int dz = -8; dz <= 8; ++dz) starts(cx + dx, cz + dz);
             StaticCache2D<GenerationChunkHolder> cache = StaticCache2D.create(cx, cz, 8, (x, z) -> new Slot(new ChunkPos(x, z), given(cx, cz, x, z)));
             return new Region(this, cache, chunks.get(key(cx, cz)));
         }
@@ -705,12 +843,14 @@ final class WorldgenFeatures {
             ProtoChunk center = chunks.get(key(cx, cz));
             if (center.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) throw new IllegalStateException("chunk " + cx + ", " + cz + " is decorated twice");
             region = made;
+            if (watch != null) watch.begin(made, center);
             try {
                 maker.generator.applyBiomeDecoration(region, center, new StructureManager(region, options, null));
                 Blender.generateBorderTicks(region, center);
             } finally {
                 region = null;
             }
+            if (watch != null) watch.end(made, center);
             center.setPersistedStatus(ChunkStatus.FEATURES);
             entities += center.getEntities().size();
             ++decorated;
@@ -882,11 +1022,17 @@ final class WorldgenFeatures {
      * replay.txt of the output directory - "seed N", then a line a step: "T x z" (the chunk's terrain is
      * made), "F x z" (it is decorated), "L x z" (the server had begun to light it before the next
      * decoration was over) - run as it stands; every chunk that has its terrain then written to replay.bin.
+     * With "structures" as the second line the world has them ("S x z", "R x z": a chunk's starts and its
+     * references are made, where the server got no further with it), and replay.structures.bin says what
+     * starts where.
      */
     static JsonObject replay(RegistryAccess registries) throws Exception {
-        List<String> lines = Files.readAllLines(WorldgenRef.out.resolve("replay.txt"));
+        List<String> lines = new ArrayList<>(Files.readAllLines(WorldgenRef.out.resolve("replay.txt")));
         long seed = Long.parseLong(lines.get(0).substring(5).trim());
-        Stand stand = new Stand(WorldgenRef.world(registries, seed));
+        // ("structures" as the second line: the world has them, and what starts where is written beside the chunks)
+        boolean structures = lines.size() > 1 && lines.get(1).trim().equals("structures");
+        if (structures) lines.remove(1);
+        Stand stand = new Stand(WorldgenRef.world(registries, seed), structures);
         stand.live = true;
         if (env("WORLDGEN_LIGHT_LOG", 0) != 0) stand.asked = new ArrayList<>();
         long t0 = System.nanoTime();
@@ -898,6 +1044,8 @@ final class WorldgenFeatures {
                 case "T" -> stand.terrain(x, z);
                 case "F" -> stand.decorate(x, z);
                 case "L" -> stand.lighting.add(Stand.key(x, z));
+                case "S" -> stand.starts(x, z);      // (a chunk the server got as far as its starts with, and no further)
+                case "R" -> stand.references(x, z);  // (...as far as what it refers to)
                 default -> throw new IllegalStateException("replay.txt: " + line);
             }
         }
@@ -916,6 +1064,7 @@ final class WorldgenFeatures {
         root.addProperty("decorated", stand.decorated);
         root.addProperty("terrain", stand.terrains);
         root.addProperty("bytes", o.save(WorldgenRef.out.resolve("replay.bin")));
+        if (structures) root.addProperty("structures", WorldgenStructures.saved(stand, WorldgenRef.out.resolve("replay.structures.bin")));
         if (stand.asked != null) Files.write(WorldgenRef.out.resolve("replay.light.txt"), stand.asked);
         // What the order alone does not decide: reads of chunks further off than a decoration writes
         // (they are whatever they happened to be on the server), light asked of a chunk that was lit.
@@ -2027,5 +2176,5 @@ final class WorldgenFeatures {
     }
 
     /** Which sections of WorldgenRef want the game loaded with its resources kept. */
-    static final List<String> SECTIONS = List.of("features", "census", "replay", "golden", "survive");
+    static final List<String> SECTIONS = List.of("features", "census", "replay", "golden", "survive", "structure_census");
 }

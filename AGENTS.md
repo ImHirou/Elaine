@@ -186,7 +186,8 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               through what blocks do to each other, and terrain_probe.py, which holds the generator to the chunks a vanilla
               server saved (terrain_dump.cpp: the generator asked without a server), and feature_probe.py, which has a
               vanilla server say in which order it decorated its chunks and holds a replay of that order to what it saved
-              (feature_dump.cpp: src/worldgen decorating in an order it is given);
+              (feature_dump.cpp: src/worldgen decorating in an order it is given), and structure_probe.py, which is
+              feature_probe.py for a world with structures: what starts where, what refers to it, what a structure makes;
               docs/architecture.md  the design in depth;
               docs/blocks-roadmap.md  every block, done or to do (generated)
 .claude/skills/  task playbooks (below)
@@ -353,6 +354,18 @@ features ask. `mcgen.py worldgen census` decorates chunks of every biome and cou
 a rule for (reads beyond the nine chunks a decoration may write to, refused writes, questions about light);
 `mcgen.py worldgen replay` decorates in an order it is given (`tools/vanilla/feature_probe.py` writes it).
 
+And it runs the statuses before `biomes` (`tools/mcgen/extract/WorldgenStructures.java`): what starts in a chunk
+(`ChunkGenerator.createStructures`), what a chunk refers to (`createReferences`), the terrain that gives way to a
+structure (`Beardifier.forStructuresInChunk`) and the pieces a decoration places - a chunk's references kept in the
+order of the registry, where vanilla's map of them goes by where the JVM put its structures. `mcgen.py worldgen
+structure_census` is the census of that: starts of every structure of the overworld it finds around the origin, the chunks
+they stand in decorated in the order of `world/gen_pipeline.hpp`, and what the pieces did that a generator needs a rule
+for - reads beyond the nine chunks, entities, draws from the region's own random source (`WorldGenRegion.getRandom`: a
+mob that is made draws from it too), and every field of a piece that a decoration changed (a piece is one object for
+all the chunks it stands in). A level that makes a structure's mobs has more to answer than one that grows trees
+(`FakeLevel`), and a template swallows what its entity throws: the census makes one of each kind first and says what
+it could not.
+
 ### The vanilla server as a reference
 
 The vanilla server runs only where Mojang's EULA has been accepted in `.cache/vanilla-server/eula.txt` -
@@ -387,6 +400,14 @@ upgrade old worlds before importing them. Rules:
   is sound; what holds src/worldgen to the server is `compare.py feature_probe` (`-k ore`: only the features named so):
   the same replay by `feature_dump` (built when the probe runs), in a world whose data pack has every feature that is
   not ported place nothing under its own name - the order of the features, and each one's random source, stays.
+  `structure_probe.py run` is that probe for a world with structures (`generate_structures` in the world it writes): the
+  player is taken to the starts the census found (three chunks beside each - the chunks a server decorates and does not
+  make chunks of the world lie three from a player), and beside the chunks it compares what a server saves of structures
+  with every chunk (`structures`: starts with their pieces as they are after what was placed of them, references) and
+  the entities of chunks that are not chunks of the world yet - which entities, and where; an entity's id and what it
+  drew for itself are no generator's. The recording has `minecraft.StructureGeneration` too: every attempt at a start.
+  It says `difficulty easy` on the console first: `server.properties` there is peaceful, and a peaceful world makes no
+  monster (`-k village`: only the places of structures named so; all of them take ten minutes).
   `block_probe.py` starts them too (`vanilla <out>`, `ours <elaine> <out>`, then `diff`; `compare.py block_probe` runs
   both at once): vanilla in a world of the probe's own (`--world block-probe`), which it removes and makes anew every
   time. It steps the game a tick at a time and stamps every packet with the tick that brought it. `physics_probe.py` starts the vanilla server itself: `record` steps it tick by tick and writes down

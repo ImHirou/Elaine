@@ -15,6 +15,8 @@ section into .cache/mc/<version>/worldgen/:
             may stand on where that is all it asks, and its class where it asks more
   census    vanilla's features run over chunks of every biome: what they do that needs a rule
   replay    chunks decorated in an order that is given (tools/vanilla/feature_probe.py)
+  structure_census  vanilla's structures run on the same stand: starts of each, the chunks they stand in decorated,
+            and what their pieces do that needs a rule (far reads, entities, the region's random, a piece's own state)
   golden    what vanilla computes, as the scripts the unit tests of src/worldgen replay - written
             only when asked for (`worldgen golden`); `--emit` copies them into tests/unit/data/
 
@@ -33,7 +35,7 @@ from pathlib import Path
 
 from mcgen import ROOT, die, find_tool, vdir, version_info, write_stamp
 
-SECTIONS = ("program", "climate", "features", "math", "survive", "golden", "census", "replay")
+SECTIONS = ("program", "climate", "features", "math", "survive", "golden", "census", "replay", "structure_census")
 TABLES = ("program", "climate", "features", "math", "survive")  # what a run without arguments writes, and `generate` reads
 
 
