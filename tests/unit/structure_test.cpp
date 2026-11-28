@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Where structures start, against what vanilla computes: tests/unit/data/worldgen_structures.bin,
+// written by tools/mcgen/extract/WorldgenStructures.java (`mcgen.py worldgen golden --emit`) from
+// the 26.3 jar's own classes. The layout is in the Java file, beside the code that writes it.
+#include <gtest/gtest.h>
+
+#include <array>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "world/block.hpp"
+#include "worldgen/density.hpp"
+#include "worldgen/generator.hpp"
+#include "worldgen/java_hash.hpp"
+#include "worldgen/starts.hpp"
+#include "worldgen/structure.hpp"
+
+#include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
+
+using namespace worldgen;
+namespace st = proto::gen::worldgen::structure;
+
+namespace {
+
+constexpr unsigned char kStructures[] = {
+#embed "data/worldgen_structures.bin"
+};
+
+struct In {
+    const unsigned char* p = kStructures;
+    const unsigned char* end = kStructures + sizeof kStructures;
+
+    template <class T>
+    T num() {
+        EXPECT_LE(p + sizeof(T), end);
+        const T v = load_le<T>(p);
+        p += sizeof(T);
+        return v;
+    }
+    std::string str() {
+        const u32 n = num<u32>();
+        std::string text(reinterpret_cast<const char*>(p), n);
+        p += n;
+        return text;
+    }
+};
+
+constexpr u64 kFnv = 0xcbf29ce484222325ull;
+u64 fnv(u64 h, u32 v) {
+    for (u32 i = 0; i < 4; ++i) h = (h ^ ((v >> (8 * i)) & 0xFF)) * 0x100000001b3ull;
+    return h;
+}
+
+// The script, read once: its parts lie one behind the other.
+struct Golden {
+    struct Region {
+        i32 x0, z0, size;
+        std::vector<std::vector<ChunkAt>> sets;  // of each set, the chunks of the region that are its
+    };
+    struct World {
+        i64 seed;
+        std::vector<std::string> sets;
+        std::vector<Region> regions;
+        std::vector<ChunkAt> rings;
+    };
+    struct Column {
+        i32 x, z, surface, floor;
+        u64 hash;
+        bool whole;
+        std::vector<std::pair<i32, i32>> runs;  // so many blocks of a state, from the bottom up
+    };
+    struct Question {
+        u8 kind;
+        i32 x, y, z, y0, y1, structure;
+        u8 answer;
+    };
+    struct Script {
+        i32 cx, cz;
+        std::vector<Question> questions;
+    };
+    struct Order {
+        std::vector<i64> added, walked;
+    };
+    struct Beard {
+        struct Rigid {
+            i32 box[6];
+            u8 adjustment;
+            i32 delta;
+        };
+        struct Point {
+            i32 x, y, z;
+            float value;
+        };
+        struct Volume {
+            i32 v[9];
+            u64 hash;
+            i32 bent;
+        };
+        std::vector<Rigid> rigids;
+        std::vector<std::array<i32, 3>> junctions;
+        std::vector<Point> points;
+        Volume volumes[2];
+    };
+
+    std::vector<World> worlds;
+    std::vector<Column> columns;
+    std::vector<std::string> biomes;
+    std::vector<Script> scripts;
+    std::vector<Order> orders;
+    u64 kernel_hash = 0;
+    std::vector<Beard> beards;
+
+    Golden() {
+        In in;
+        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGSTRU01");
+        in.p += 8;
+        worlds.resize(in.num<u32>());
+        for (World& w : worlds) {
+            w.seed = in.num<i64>();
+            w.sets.resize(in.num<u32>());
+            for (std::string& name : w.sets) name = in.str();
+            w.regions.resize(in.num<u32>());
+            for (Region& r : w.regions) {
+                r.x0 = in.num<i32>();
+                r.z0 = in.num<i32>();
+                r.size = in.num<i32>();
+                r.sets.resize(w.sets.size());
+                for (auto& of : r.sets) {
+                    of.resize(in.num<u32>());
+                    for (ChunkAt& at : of) {
+                        at.x = r.x0 + in.num<u8>();
+                        at.z = r.z0 + in.num<u8>();
+                    }
+                }
+            }
+            for (const std::string& name : w.sets) {
+                if (name != "strongholds") continue;  // (the one set in rings)
+                w.rings.resize(in.num<u32>());
+                for (ChunkAt& at : w.rings) {
+                    at.x = in.num<i32>();
+                    at.z = in.num<i32>();
+                }
+            }
+        }
+        columns.resize(in.num<u32>());
+        for (Column& c : columns) {
+            c.x = in.num<i32>();
+            c.z = in.num<i32>();
+            c.surface = in.num<i32>();
+            c.floor = in.num<i32>();
+            c.hash = in.num<u64>();
+            c.whole = in.num<u8>() != 0;
+            if (!c.whole) continue;
+            c.runs.resize(in.num<u32>());
+            for (auto& run : c.runs) {
+                run.first = in.num<i32>();
+                run.second = in.num<i32>();
+            }
+        }
+        biomes.resize(in.num<u32>());
+        for (std::string& name : biomes) name = in.str();
+        scripts.resize(in.num<u32>());
+        const u32 questions = in.num<u32>();
+        for (Script& s : scripts) {
+            s.cx = in.num<i32>();
+            s.cz = in.num<i32>();
+            s.questions.resize(questions);
+            for (Question& q : s.questions) {
+                q = {};
+                q.kind = in.num<u8>();
+                q.x = in.num<i32>();
+                if (q.kind == 0) {
+                    q.y = in.num<i32>();
+                    q.z = in.num<i32>();
+                } else {
+                    q.z = in.num<i32>();
+                    q.y0 = in.num<i32>();
+                    q.y1 = in.num<i32>();
+                    q.structure = in.num<i32>();
+                }
+                q.answer = in.num<u8>();
+            }
+        }
+        orders.resize(in.num<u32>());
+        for (Order& o : orders) {
+            const u32 n = in.num<u32>();
+            o.added.resize(n);
+            o.walked.resize(n);
+            for (i64& key : o.added) key = in.num<i64>();
+            for (i64& key : o.walked) key = in.num<i64>();
+        }
+        kernel_hash = in.num<u64>();
+        beards.resize(in.num<u32>());
+        for (Beard& b : beards) {
+            b.rigids.resize(in.num<u32>());
+            for (Beard::Rigid& r : b.rigids) {
+                for (i32& v : r.box) v = in.num<i32>();
+                r.adjustment = in.num<u8>();
+                r.delta = in.num<i32>();
+            }
+            b.junctions.resize(in.num<u32>());
+            for (auto& j : b.junctions)
+                for (i32& v : j) v = in.num<i32>();
+            b.points.resize(in.num<u32>());
+            for (Beard::Point& p : b.points) {
+                p.x = in.num<i32>();
+                p.y = in.num<i32>();
+                p.z = in.num<i32>();
+                p.value = in.num<float>();
+            }
+            for (Beard::Volume& v : b.volumes) {
+                for (i32& c : v.v) c = in.num<i32>();
+                v.hash = in.num<u64>();
+                v.bent = in.num<i32>();
+            }
+        }
+        EXPECT_EQ(in.p, in.end);
+    }
+};
+
+const Golden& golden() {
+    static const Golden g;
+    return g;
+}
+
+constexpr u64 kAll = (u64{1} << st::kStructureCount) - 1;
+
+std::string show(const std::vector<ChunkAt>& chunks) {
+    std::string text;
+    for (const ChunkAt& at : chunks) text += std::to_string(at.x) + "," + std::to_string(at.z) + " ";
+    return text;
+}
+
+}  // namespace
+
+// StructurePlacement.isStructureChunk of every set, for every chunk of three regions of three
+// worlds: the spread, the four ways a set is thinned out, the outposts that keep away from
+// villages, and the strongholds that lie there.
+TEST(Structure, SetsHaveTheChunksVanillasHave) {
+    for (const Golden::World& w : golden().worlds) {
+        const Overworld world(w.seed);
+        const StructurePlacements placements(world, kAll);
+        RingSearch search(world.noises());
+        std::vector<u32> sets;  // the world's sets, in the order a chunk tries them
+        for (u32 set = 0; set < st::kSetCount; ++set)
+            if (placements.possible(set)) sets.push_back(set);
+        ASSERT_EQ(sets.size(), w.sets.size());
+        for (u32 i = 0; i < sets.size(); ++i) ASSERT_EQ(st::kSets[sets[i]].name, w.sets[i]);
+        u32 found = 0;
+        for (const Golden::Region& r : w.regions)
+            for (u32 i = 0; i < sets.size(); ++i) {
+                std::vector<ChunkAt> got;
+                for (i32 x = 0; x < r.size; ++x)
+                    for (i32 z = 0; z < r.size; ++z)
+                        if (placements.is_structure_chunk(sets[i], r.x0 + x, r.z0 + z, search))
+                            got.push_back({r.x0 + x, r.z0 + z});
+                found += static_cast<u32>(got.size());
+                ASSERT_EQ(got, r.sets[i]) << "seed " << w.seed << ", " << w.sets[i] << " from " << r.x0 << ", " << r.z0 << ": "
+                                          << show(got) << "- vanilla's: " << show(r.sets[i]);
+            }
+        EXPECT_GT(found, 300u);
+    }
+}
+
+// ChunkGeneratorStructureState.generateRingPositions: where the 128 strongholds of a world are -
+// the rings, and the biome each of them moved to.
+TEST(Structure, StrongholdsAreWhereVanillasAre) {
+    for (const Golden::World& w : golden().worlds) {
+        const Overworld world(w.seed);
+        const StructurePlacements placements(world, kAll);
+        RingSearch search(world.noises());
+        ASSERT_EQ(placements.ring_count(), w.rings.size());
+        for (u32 i = 0; i < placements.ring_count(); ++i) {
+            const ChunkAt at = placements.ring(i, search);
+            ASSERT_EQ(at, w.rings[i]) << "seed " << w.seed << ", stronghold " << i << ": " << at.x << ", " << at.z
+                                      << " - vanilla's is at " << w.rings[i].x << ", " << w.rings[i].z;
+            ASSERT_EQ(placements.ring(i, search), at);  // (and what is kept of it is the same)
+        }
+    }
+}
+
+// ChunkGenerator.getBaseHeight and getBaseColumn: a column of terrain asked without a chunk.
+TEST(Structure, AColumnOfTerrainIsVanillas) {
+    const Golden& g = golden();
+    const Overworld world(g.worlds[0].seed);
+    Sampler sampler(world.noises());
+    std::vector<u16> column(static_cast<usize>(settings::kHeight));
+    u32 whole = 0;
+    for (const Golden::Column& c : g.columns) {
+        ASSERT_EQ(base_height(world, sampler, c.x, c.z, settings::kWorldSurfaceWg), c.surface) << c.x << ", " << c.z;
+        ASSERT_EQ(base_height(world, sampler, c.x, c.z, settings::kOceanFloorWg), c.floor) << c.x << ", " << c.z;
+        base_column(world, sampler, c.x, c.z, column.data());
+        if (c.whole) {
+            ++whole;
+            u32 y = 0;
+            for (const auto& [count, state] : c.runs)
+                for (i32 i = 0; i < count; ++i, ++y)
+                    ASSERT_EQ(column[y], state) << c.x << ", " << y + settings::kMinY << ", " << c.z << ": "
+                                                << world::block_name(world::block_of(column[y])) << ", vanilla's is "
+                                                << world::block_name(world::block_of(static_cast<u16>(state)));
+            ASSERT_EQ(y, column.size());
+        }
+        u64 hash = kFnv;
+        for (const u16 state : column) hash = fnv(hash, state);
+        ASSERT_EQ(hash, c.hash) << c.x << ", " << c.z;
+    }
+    EXPECT_GT(whole, 50u);
+}
+
+// Structure.GenerationContext: the biome at a point and whether a structure's biome is in a
+// column, asked one after the other of one climate sampler as a chunk's starts ask.
+TEST(Structure, AStartIsToldTheBiomesVanillaTellsIt) {
+    const Golden& g = golden();
+    const Overworld world(g.worlds[0].seed);
+    const StructurePlacements placements(world, kAll);
+    Sampler sampler(world.noises());
+    std::vector<u32> biome;
+    for (const std::string& name : g.biomes) {
+        biome.push_back(world::find_biome(name));
+        ASSERT_NE(biome.back(), world::kNoId) << name;
+    }
+    u32 could = 0;
+    for (u32 s = 0; s < g.scripts.size(); ++s) {
+        const Golden::Script& script = g.scripts[s];
+        sampler.reset();
+        StartClimate climate{sampler};
+        for (u32 k = 0; k < script.questions.size(); ++k) {
+            const Golden::Question& q = script.questions[k];
+            if (q.kind == 0) {
+                const u16 got = climate.biome(q.x >> 2, q.y >> 2, q.z >> 2);
+                ASSERT_EQ(got, biome[q.answer])
+                    << "script " << s << ", question " << k << " at " << q.x << ", " << q.y << ", " << q.z << ": "
+                    << world::biome_name(got) << ", vanilla's is " << g.biomes[q.answer];
+            } else {
+                const bool got =
+                    climate.could_exist_in_column(placements.biomes(static_cast<u32>(q.structure)), q.x, q.z, q.y0, q.y1);
+                could += got;
+                ASSERT_EQ(got, q.answer != 0) << "script " << s << ", question " << k << ": " << st::kStructures[q.structure].name
+                                              << " in the column " << q.x << ", " << q.z << " from " << q.y0 << " to " << q.y1;
+            }
+        }
+    }
+    EXPECT_GT(could, 20u);
+}
+
+// A chunk's references to the starts of one structure are a fastutil LongOpenHashSet, and a chunk
+// places them in the order that set is walked in.
+TEST(Structure, ASetOfChunksHasFastutilsOrder) {
+    u32 grown = 0;
+    for (u32 n = 0; n < golden().orders.size(); ++n) {
+        const Golden::Order& o = golden().orders[n];
+        LongOpenHashSet set;
+        for (const i64 key : o.added) ASSERT_TRUE(set.add(key));
+        for (const i64 key : o.added) ASSERT_FALSE(set.add(key));
+        ASSERT_EQ(set.size(), o.added.size());
+        std::vector<i64> walked;
+        set.each([&](i64 key) { walked.push_back(key); });
+        ASSERT_EQ(walked, o.walked) << "set " << n << " of " << o.added.size();
+        grown += o.added.size() > 24;
+    }
+    EXPECT_GT(grown, 3u);  // (sets whose table grew: 24 is what the first holds)
+}
+
+// ChunkGenerator.createReferences and StructureManager.startsForStructure, the long way: every
+// chunk within eight asked for its starts, x by x and z by z, a set of chunks a structure - and
+// the structures in the order of the registry.
+TEST(Structure, AChunkRefersToTheStartsThatReachIt) {
+    LegacyRandom random(20261128);
+    u32 several = 0, with_origin = 0;
+    for (u32 round = 0; round < 400; ++round) {
+        // Nine squares, some of them not there, around the origin in every fourth round.
+        const i32 sx0 = round % 4 == 0 ? -1 : random.next_int(2000) - 1000,
+                  sz0 = round % 4 == 0 ? -1 : random.next_int(2000) - 1000;
+        std::vector<std::unique_ptr<world::GenStarts>> squares;
+        world::GenAround around;
+        around.sx0 = sx0;
+        around.sz0 = sz0;
+        const u32 structures = 1 + static_cast<u32>(random.next_int(4));
+        for (i32 i = 0; i < 9; ++i) {
+            const i32 sx = sx0 + i % 3, sz = sz0 + i / 3;
+            const bool origin = round % 4 == 0 && sx == 0 && sz == 0;
+            if (!origin && random.next_int(8) == 0) continue;
+            StartsBuilder made;
+            bool taken[256][4] = {};
+            if (origin) {
+                // (The chunk at 0, 0 is the key 0, which fastutil's set keeps apart: it comes first.)
+                taken[0][0] = true;
+                made.add(0, 0, 0, 0, Box{-140, 0, -140, 140, 90, 140}, nullptr, 0);
+            }
+            for (i32 n = random.next_int(30); n > 0; --n) {
+                const i32 x = random.next_int(16), z = random.next_int(16);
+                const u32 structure = static_cast<u32>(random.next_int(static_cast<i32>(structures)));
+                if (taken[x * 16 + z][structure]) continue;  // (a chunk has one start of a structure)
+                taken[x * 16 + z][structure] = true;
+                const i32 cx = sx * 16 + x, cz = sz * 16 + z;
+                const i32 west = random.next_int(140), north = random.next_int(140);
+                const Box box{
+                    cx * 16 - west, 0, cz * 16 - north, cx * 16 + random.next_int(140), 90, cz * 16 + random.next_int(140)};
+                const u64 held = static_cast<u64>(cx) * 31 + static_cast<u64>(cz);
+                made.add(cx, cz, structure, 1, box, &held, random.next_int(3) == 0 ? 0 : sizeof held);
+            }
+            squares.push_back(std::make_unique<world::GenStarts>(world::GenStarts{sx, sz, made.finish()}));
+            around.squares[i] = squares.back().get();
+        }
+        const i32 near = round % 4 == 0 ? 6 : 0;  // (the middle square, or about the origin)
+        const i32 cx = near ? random.next_int(12) - near : (sx0 + 1) * 16 + random.next_int(16);
+        const i32 cz = near ? random.next_int(12) - near : (sz0 + 1) * 16 + random.next_int(16);
+
+        std::vector<LongOpenHashSet> sets(structures);
+        for (i32 x = cx - 8; x <= cx + 8; ++x)
+            for (i32 z = cz - 8; z <= cz + 8; ++z)
+                if (const world::GenStarts* square = around.square_of(x, z))
+                    for (const Start& start : Starts(*square))
+                        if (start.cx == x && start.cz == z && start.box.intersects(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15))
+                            sets[start.structure].add(pack_chunk(x, z));
+        std::vector<const Start*> want;
+        for (u32 structure = 0; structure < structures; ++structure) {
+            several += sets[structure].size() > 2;
+            sets[structure].each([&](i64 key) {
+                with_origin += key == 0;
+                const world::GenStarts* square = around.square_of(static_cast<i32>(key), static_cast<i32>(key >> 32));
+                for (const Start& start : Starts(*square))
+                    if (start.structure == structure && pack_chunk(start.cx, start.cz) == key) want.push_back(&start);
+            });
+        }
+
+        References references;
+        references.collect(around, cx, cz);
+        std::vector<const Start*> got;
+        for (const References::Of& of : references.list) {
+            got.push_back(of.start);
+            ASSERT_EQ(of.base, Starts(*around.square_of(of.start->cx, of.start->cz)).base);
+        }
+        ASSERT_EQ(got, want) << "round " << round << ", chunk " << cx << ", " << cz;
+    }
+    EXPECT_GT(several, 100u);
+    EXPECT_GT(with_origin, 10u);
+}
+
+// A world without structures has no square to wait for, and a square of a world none of whose
+// structures is made yet is empty.
+TEST(Structure, NothingStartsWhereNothingIsMade) {
+    OverworldGenerator none(20261123);
+    EXPECT_FALSE(none.has_starts());
+    OverworldGenerator all(20261123, ~u64{0});
+    EXPECT_EQ(all.placements().enabled(), ported_structures());
+    EXPECT_EQ(all.has_starts(), ported_structures() != 0);
+    const std::unique_ptr<world::GenStarts> square(all.make_starts(-3, 5));
+    ASSERT_TRUE(square);
+    if (ported_structures() == 0) EXPECT_EQ(Starts(*square).count, 0u);
+}
+
+// The tables: every structure of the registry with a place in its decoration step, every set of
+// the overworld with entries that are structures.
+TEST(Structure, TablesAreWhole) {
+    u32 in_step[16] = {};
+    for (u32 i = 0; i < st::kStructureCount; ++i) {
+        const st::Structure& s = st::kStructures[i];
+        ASSERT_LT(s.step, 11u);
+        EXPECT_EQ(s.index, in_step[s.step]++) << s.name;
+        EXPECT_EQ(st::kStepStructures[st::kStepFirst[s.step] + s.index], i) << s.name;
+    }
+    for (u32 set = 0; set < st::kSetCount; ++set) {
+        const st::Set& s = st::kSets[set];
+        ASSERT_GT(s.entries, 0u) << s.name;
+        for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
+            ASSERT_LT(st::kEntries[e].structure, st::kStructureCount);
+        if (s.exclusion_set >= 0) EXPECT_NE(static_cast<u32>(s.exclusion_set), set);
+    }
+}

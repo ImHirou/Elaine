@@ -43,6 +43,10 @@ struct Settings {
     // `minecraft:normal` (the overworld's terrain with everything its biomes put into it:
     // src/worldgen), which is the default, as it is vanilla's.
     std::string level_type = "minecraft:normal";
+    // generate-structures: whether a world of terrain that is made new has structures - the ones
+    // this server makes (WorldOptions.generateStructures; vanilla's default). A world that is
+    // there keeps the structures it was made with (world.json), whatever this says.
+    bool generate_structures = true;
     bool sync_chunk_writes = true;  // sync-chunk-writes: fdatasync around every write of a region (world/region.hpp)
     u32 worker_threads = 0;         // worker-threads: threads that read, write and generate chunks; 0 = by the machine
     u32 chunk_unload_seconds = 10;  // chunk-unload-seconds: how long a chunk stays loaded once nobody is near

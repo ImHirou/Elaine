@@ -33,6 +33,10 @@
     "proto/gen/v777/worldgen_features.hpp"  // ...what the biomes put into a chunk: features (worldgen/feature.hpp only)
 #define PROTO_GEN_WORLDGEN_MATH_HPP \
     "proto/gen/v777/worldgen_math.hpp"  // ...where Java's sine is not ours (worldgen/jmath.cpp only)
+#define PROTO_GEN_WORLDGEN_STRUCTURES_HPP \
+    "proto/gen/v777/worldgen_structures.hpp"  // ...its structures and structure sets (worldgen/structure.cpp only)
+#define PROTO_GEN_WORLDGEN_BEARD_HPP \
+    "proto/gen/v777/worldgen_beard.hpp"  // ...the kernel the ground gives way to a structure by (worldgen/beard.cpp only)
 
 namespace proto {
 namespace ids = gen::ids;

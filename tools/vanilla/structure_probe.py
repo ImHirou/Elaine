@@ -6,6 +6,7 @@
     structure_probe.py vanilla <out.json> [-k WORD]... [--stops=X:Z,...]  # runs vanilla in a world of this probe's own
     structure_probe.py jar <out.bin> <vanilla.json>                       # the jar's classes without a server, in that order
     structure_probe.py diff <vanilla.json> <out.bin>
+    structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
 
 feature_probe.py with the world's structures in it (WorldOptions.generateStructures): the same
 world written by hand, the same flight recording, the same replay of the server's order - see
@@ -20,6 +21,14 @@ there for why a server's order is needed at all. What a structure adds:
     their tags. An entity has things no generator decides - an id drawn from a source of its own -
     so what is compared is which entities there are, and where; what else differs is counted by the
     key it is under, so that it can be seen to be that and nothing more.
+
+`attempts` holds src/worldgen (build/<preset>/structure_dump, built beside the server `exe`) to the
+recording's `minecraft.StructureGeneration`: every attempt at a start a server made, and how it
+ended. Which structure a chunk tries is decided before any structure is asked anything - the set's
+placement, its frequency, the sets it keeps away from, the draw among a set's structures, and the
+next draw when the one drawn does not start - so, told how each attempt ended on the server,
+src/worldgen must try the same structures in the same order in every chunk the server gave its
+starts, and none in the others. That holds with no structure ported.
 
 Where the player is taken to: the starts mcgen's census found (`mcgen.py worldgen structure_census`,
 .cache/mc/<version>/worldgen/structure_census.json - the same seed), three chunks beside each: a chunk a
@@ -334,6 +343,40 @@ def diff(a_path: str, b_path: str) -> int:
     return 1 if failed or counts["bad_starts"] or counts["bad_references"] or counts["bad_entities"] else 0
 
 
+def attempts(exe: str, vanilla_path: str) -> int:
+    """Every chunk the server gave its starts: the structures it tried there against the ones src/worldgen would."""
+    theirs = json.loads(Path(vanilla_path).read_text())
+    tool = Path(exe).resolve().parent / "structure_dump"
+    built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "structure_dump"], cwd=ROOT, capture_output=True, text=True)
+    if built.returncode != 0 or not tool.exists():
+        raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    tried: dict[tuple[int, int], list[dict]] = {}
+    for a in theirs["attempts"]:           # (in the order they began)
+        tried.setdefault((a["x"], a["z"]), []).append(a)
+    chunks = sorted({(e["x"], e["z"]) for e in theirs["events"] if e["status"] == "structure_starts"} | set(tried))
+    asked = "".join(f"{x} {z} {''.join('1' if a['success'] else '0' for a in tried.get((x, z), [])) or '-'}\n" for x, z in chunks)
+    t0 = time.time()
+    ran = subprocess.run([str(tool), "attempts", str(theirs["seed"])], input=asked, capture_output=True, text=True)
+    if ran.returncode != 0:
+        raise SystemExit(f"structure_dump failed:\n{ran.stdout[-2000:]}{ran.stderr[-2000:]}")
+    differ, total, by_structure = [], 0, {}
+    for line in ran.stdout.splitlines():
+        x, z, *ours = line.split()
+        want = [a["structure"].removeprefix("minecraft:") for a in tried.get((int(x), int(z)), [])]
+        total += len(want)
+        for name in want:
+            by_structure[name] = by_structure.get(name, 0) + 1
+        if ours != want:
+            differ.append(f"  {x}, {z}: {' '.join(ours) or 'nothing'} - the server tried {' '.join(want) or 'nothing'}")
+    print(f"{len(chunks)} chunks a server gave their starts, {total} attempts at {len(by_structure)} structures in {len(tried)} of them; "
+          f"src/worldgen was asked in {time.time() - t0:.0f} s")
+    if differ:
+        print(f"{len(differ)} chunks where src/worldgen would try otherwise:\n" + "\n".join(differ[:40]))
+        return 1
+    print("it would try the same structures in the same order in every one")
+    return 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     words = [argv[i + 1] for i, a in enumerate(argv) if a == "-k" and i + 1 < len(argv)]
@@ -354,6 +397,8 @@ def main() -> int:
         record_jar(args[1], args[2])
     elif len(args) >= 3 and args[0] == "diff":
         return diff(args[1], args[2])
+    elif len(args) >= 3 and args[0] == "attempts":
+        return attempts(args[1], args[2])
     elif args == ["run"]:
         work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="structure-probe-"))
         work.mkdir(parents=True, exist_ok=True)

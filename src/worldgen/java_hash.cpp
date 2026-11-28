@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/java_hash.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include <utility>
 
 namespace worldgen {
@@ -463,6 +466,47 @@ void JavaHashSet::tree_remove(u32 index, i32 p) {
                 at(above).right = -1;
         }
     }
+}
+
+// ---------------------------------------------------------------------------- fastutil's set of longs
+
+bool LongOpenHashSet::add(i64 key) {
+    if (key == 0) {
+        if (has_zero_) return false;
+        has_zero_ = true;
+    } else {
+        const u32 mask = n_ - 1;
+        u32 at = place(key, mask);
+        while (key_[at] != 0) {
+            if (key_[at] == key) return false;
+            at = (at + 1) & mask;
+        }
+        key_[at] = key;
+    }
+    // if (size++ >= maxFill) rehash(arraySize(size + 1, f)): the table for one more than it holds now.
+    if (size_++ >= max_fill_) {
+        // HashCommon.arraySize: the next power of two at or over ceil(expected / 0.75f), 2 at least.
+        const u64 wanted = static_cast<u64>(std::ceil(static_cast<double>(size_ + 1) / static_cast<double>(0.75f)));
+        u32 n = 2;
+        while (n < wanted) n <<= 1;
+        rehash(n);
+    }
+    return true;
+}
+
+void LongOpenHashSet::rehash(u32 n) {
+    std::vector<i64> keys(n + 1, 0);
+    const u32 mask = n - 1;
+    for (u32 from = n_; from-- != 0;) {
+        if (key_[from] == 0) continue;
+        u32 at = place(key_[from], mask);
+        while (keys[at] != 0) at = (at + 1) & mask;
+        keys[at] = key_[from];
+    }
+    key_.swap(keys);
+    n_ = n;
+    // HashCommon.maxFill: min(ceil(n * 0.75f), n - 1)
+    max_fill_ = std::min(static_cast<u32>(std::ceil(static_cast<double>(n) * static_cast<double>(0.75f))), n - 1);
 }
 
 }  // namespace worldgen

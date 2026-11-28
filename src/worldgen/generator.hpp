@@ -7,17 +7,24 @@
 
 #include "world/block.hpp"
 #include "world/generator.hpp"
+#include "worldgen/structure.hpp"
 #include "worldgen/terrain.hpp"
 
 namespace worldgen {
 
 class OverworldGenerator final : public world::ChunkGenerator {
   public:
-    explicit OverworldGenerator(i64 seed) : world_(seed) {}
+    // `structures`: the structures the world has, a bit each (worldgen/structure.hpp) - of which
+    // it gets the ones src/worldgen makes. None: a world without structures.
+    explicit OverworldGenerator(i64 seed, u64 structures = 0)
+        : world_(seed), placements_(world_, structures & ported_structures()) {}
 
     // The chunk as the `biomes` and `terrain` statuses leave it, with the heightmaps a chunk keeps
     // from then on (Heightmap.primeHeightmaps, at the end of buildTerrain).
     bool staged() const override { return true; }
+    bool has_starts() const override { return placements_.any(); }
+    // The `structure_starts` status of the square's 256 chunks (ChunkGenerator.createStructures).
+    world::GenStarts* make_starts(i32 sx, i32 sz) override;
     void make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) override;
     // ChunkGenerator.applyBiomeDecoration for the four chunks in the middle of the area.
     void decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) override;
@@ -30,9 +37,11 @@ class OverworldGenerator final : public world::ChunkGenerator {
     bool spawn_origin(i32& x, i32& z) override;
     bool is_flat() const override { return false; }
     const Overworld& world() const { return world_; }
+    const StructurePlacements& placements() const { return placements_; }
 
   private:
     Overworld world_;
+    StructurePlacements placements_;
 };
 
 // PlayerSpawnFinder.getSpawnPosInChunk, getLevelRespawnPos: the first column of a chunk - x, then

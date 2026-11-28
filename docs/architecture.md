@@ -2801,6 +2801,99 @@ workers and one with all there are, send their clients the same bytes. The task 
 generator's `decorate` over an area of real terrain - is held to the jar's classes with the
 decorations above ("ported": nineteen areas, 4154 features).
 
+### Structures: where they start (`structure.*`, `starts.*`, `tools/mcgen/gen_structures.py`)
+
+No structure is made yet. What is there is everything that decides *where* one would be, which
+is settled before any structure is asked a thing - and so could be held to a vanilla server
+with nothing ported.
+
+**The statuses.** A chunk of 26.3 goes `empty -> structure_starts -> structure_references ->
+biomes -> terrain -> features`. What starts in a chunk reads no chunk at all: the seed, the
+climate, and columns of terrain it has the generator compute for it. The terrain and the
+features of a chunk then need the starts of the chunks within eight (which is what the squares
+of the pipeline are for, above).
+
+**The sets.** A structure belongs to a structure set, and the set says in which chunks one of
+its structures may start (`data/minecraft/worldgen/structure_set/`, tables: `gen_structures.py`).
+Seventeen of the overworld's eighteen sets are spread at random
+(`RandomSpreadStructurePlacement`): the plane is cut into squares of `spacing` chunks, and in
+each one chunk is drawn - from the seed, the square and the set's salt, with a 48-bit source -
+`separation` chunks at least from the square's far edges; linear, or the mean of two draws
+(monuments and mansions). A set with a `frequency` under 1 is then thinned out, in one of four
+ways that are four accidents of history and are kept as they are: the default seeds its source
+with the salt where the x goes; the outposts' takes the chunk in sixteens, as ints, against the
+seed, throws a draw away and takes one in five; buried treasure has a salt of its own, 10387320;
+mineshafts compare a double. And an outpost may not lie within ten chunks of a chunk the
+villages' set picks (`ExclusionZone` - of where that set's starts *may* be, not of where a
+village is). The eighteenth set is the strongholds, in rings
+(`ConcentricRingsStructurePlacement`): 128 places drawn from the seed alone - the angle a
+double, `Math.cos` and `Math.sin` of it `jmath`'s - and each then moved to a biome a stronghold
+prefers, if one lies within 112 blocks: `BiomeSource.findBiomeHorizontal`, 3249 cells asked
+through a context with caches of the search's own, the first that fits taken and every later
+one instead with one chance in as many as were found. Vanilla finds all 128 when a world is
+loaded. Here the rings are made with the world (`StructurePlacements`, which nothing changes
+afterwards and every worker reads), and where a stronghold moved to is found when a chunk
+within its reach is first asked - by the thread that asks, for itself (`RingSearch`): two
+threads find the same place, and nothing is shared that changes.
+
+**What a chunk tries** (`create_structures`: `ChunkGenerator.createStructures`). The sets of
+the world, in the order of the registry; of a set that has the chunk, its one structure - or,
+where it has several, the one a draw picks by weight (a source seeded with the seed and the
+chunk), and when that does not start, a draw among the rest, until one starts or none is left.
+Which structure starts where is therefore a matter of what *fails*, and a structure that is not
+ported cannot simply be skipped. It is in the world as vanilla has a structure whose biomes a
+data pack emptied: tried, never started - and a set none of whose structures can start anywhere
+is none of the world's sets (`possibleStructureSets`). That is a world a vanilla server can be
+given, which is what the probe holds a world of some structures to. One thing more follows: the
+structures a chunk tries all ask the climate through one sampler, whose caches answer by what
+they were asked before, so a structure left out of a set would leave its questions out and the
+next would be told otherwise than in vanilla. A set is ported whole (the generator stops at one
+ported in part); a set left out whole is not tried, there as here.
+
+**What a start asks.** `StartClimate` is the chunk's one sampler as a start uses it: the biome
+of a cell asked at a point (`createResolver`), and whether a column has one of the structure's
+biomes anywhere (`couldStructureExistInColumn`, new in 26.x: the column's climate as one volume,
+before any height is computed) - two ways to ask that do not give the same bits, through caches
+that remember, in the order they come. `base_height` and `base_column` are
+`NoiseBasedChunkGenerator.iterateNoiseColumn`: a context for the one column, its density as a
+volume of 1 x 384 x 1, the aquifer from the top down. The terrain as `doFill` would leave it -
+no surface, no cave, and no structure bending it.
+
+**What starts, as bytes** (`starts.hpp`). A square of starts is made by one task and read by
+many, so it is bytes without pointers: a count, the records of its starts - the chunk, the
+structure, the box around its pieces (twelve blocks wider each way where the terrain gives way
+to the structure, as `StructureStart.getBoundingBox` has it) - and what each start holds, named
+by its distance from the beginning. A chunk's references are not kept anywhere: they follow from
+the squares around it (`References::collect`: every start within eight chunks whose box reaches
+into the chunk). Their order matters twice - two mineshafts that reach into one chunk are placed
+from one random source, and the ground's bend for two structures is a sum of floats - and
+vanilla's is two orders. Of one structure it is the order a fastutil `LongOpenHashSet` gives
+the chunks, added x by x and z by z: a fact, ported (`java_hash.*`: the mix, the table that
+doubles, the walk from its last place to its first, the chunk at 0, 0 as the set's "null key"
+ahead of all) and held to the real set. Between structures it is the order of a `HashMap` keyed
+by objects without a hash of their own - where the JVM put them, different in every run of a
+server. Here it is the order of the registry.
+
+**A world has the structures it was made with.** `generate-structures` (vanilla's
+`WorldOptions.generateStructures`) says whether a world that is made new has structures: the ones
+this server makes on that day, by name in `world.json`. The world has those ever after - a
+structure that came to the server later would end at the edge of what was there before it - and
+a world from before the key has none. A world that names a structure the server does not make
+is not taken.
+
+**Held to the jar** (`worldgen_structures.bin`, `tests/unit/structure_test.cpp`): every chunk of
+three regions - around the origin, far out, and near the world's edge - that is a set's, for
+each of the eighteen sets and three seeds (2066 chunks); the 128 strongholds of the three
+worlds; 752 columns of terrain, two heightmaps and the hash of all 384 blocks of each; 1280
+questions about biomes in sequences of eight through one sampler; eighty sets of chunks in the
+order fastutil walks them. A chunk's references are held to the long way - every chunk within
+eight asked for its starts - over squares drawn at random. **And to a vanilla server**
+(`structure_probe.py attempts`): its flight recording has every attempt at a start
+(`minecraft.StructureGeneration`) and every chunk that was given its starts; told how each
+attempt ended, `create_structures` must try the same structures in the same order in each of
+them, and none in the others - 1631 attempts at all 48 structures of the overworld in 31485
+chunks of a world without a data pack, none different.
+
 ### What is there, and what is not
 
 There: biomes, and all of the `terrain` status - the shape of the ground with its aquifers
@@ -2831,7 +2924,7 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: structures. Beyond those:
+Not there yet: structures - where they would start is known (above), none is made. Beyond those:
 only the overworld, only the preset `normal`; an imported vanilla world does not go on with this
 generator yet.
 

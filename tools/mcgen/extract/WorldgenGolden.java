@@ -116,6 +116,10 @@ final class WorldgenGolden {
             Files.write(file, bytes.toByteArray());
             return bytes.size();
         }
+
+        byte[] bytes() {
+            return bytes.toByteArray();
+        }
     }
 
     // ------------------------------------------------------------------------------- random
@@ -924,5 +928,6 @@ final class WorldgenGolden {
         FILES.put("terrain", WorldgenGolden::terrain);
         FILES.put("spawn", WorldgenGolden::spawn);
         FILES.put("features", WorldgenFeatures::golden);
+        FILES.put("structures", WorldgenStructures::golden);
     }
 }

@@ -117,4 +117,48 @@ class JavaHashSet {
     u32 trees_built_ = 0, taken_from_trees_ = 0;
 };
 
+// The order of an it.unimi.dsi.fastutil.longs.LongOpenHashSet - what a chunk's references to the
+// starts of one structure are kept in (ChunkAccess.structureReferences), and so the order a chunk
+// places two mineshafts in that both reach into it, which share one random source.
+//
+// Written from how fastutil's set behaves (8.5: open addressing, linear probing): a key's place is
+// the low bits of its hash - the key times the golden ratio, its upper half folded into the lower,
+// and once more by sixteen bits - in a table of 32 that doubles when it holds 24, 48, ...; the
+// table is walked from its last place to its first, the key 0 (the chunk at 0, 0) before all
+// others; a table that grows is filled anew in that same order. Held to the real one by
+// tests/unit/structure_test.cpp.
+class LongOpenHashSet {
+  public:
+    LongOpenHashSet() { clear(); }
+    // new LongOpenHashSet()
+    void clear() {
+        key_.assign(33, 0);
+        n_ = 32;
+        max_fill_ = 24;
+        size_ = 0;
+        has_zero_ = false;
+    }
+    u32 size() const { return size_; }
+    bool add(i64 key);
+    // The keys in the order an iterator gives them.
+    template <class F>
+    void each(F&& f) const {
+        if (has_zero_) f(i64{0});
+        for (u32 at = n_; at-- != 0;)
+            if (key_[at] != 0) f(key_[at]);
+    }
+
+  private:
+    static u32 place(i64 key, u32 mask) {
+        u64 h = static_cast<u64>(key) * 0x9E3779B97F4A7C15ull;  // HashCommon.mix
+        h ^= h >> 32;
+        return static_cast<u32>(h ^ (h >> 16)) & mask;
+    }
+    void rehash(u32 n);
+
+    std::vector<i64> key_;
+    u32 n_, max_fill_, size_;
+    bool has_zero_;
+};
+
 }  // namespace worldgen

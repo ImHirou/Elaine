@@ -47,6 +47,7 @@ bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
     out.flat = false;
     out.noise = true;
     out.sea_level = worldgen::settings::kSeaLevel;
+    out.structures = s.generate_structures ? worldgen::ported_structures() : 0;
     return true;
 }
 
@@ -82,6 +83,24 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         out.sea_level = static_cast<i32>(yyjson_get_sint(yyjson_obj_get(gen, "sea_level")));
         if (const char* biome = yyjson_get_str(yyjson_obj_get(gen, "biome"))) {
             if (const u32 id = world::find_biome(biome); id != world::kNoId) out.biome = static_cast<u16>(id);
+        }
+        // The structures the world was made with. One this server does not make cannot be left
+        // out: the chunks that are there have it, the ones to come would not.
+        out.structures = 0;
+        yyjson_val* structure;
+        yyjson_arr_iter structures;
+        if (yyjson_arr_iter_init(yyjson_obj_get(gen, "structures"), &structures)) {
+            while (ok && (structure = yyjson_arr_iter_next(&structures))) {
+                std::string_view name = yyjson_is_str(structure) ? yyjson_get_str(structure) : "";
+                if (name.starts_with("minecraft:")) name.remove_prefix(10);
+                const u32 id = worldgen::find_structure(name);
+                if (id == ~0u || !(worldgen::ported_structures() >> id & 1)) {
+                    err = path + ": the world has the structure " + std::string(name) + ", which this server does not make";
+                    ok = false;
+                } else {
+                    out.structures |= u64{1} << id;
+                }
+            }
         }
         if (out.flat) {
             out.layers.clear();
@@ -155,6 +174,12 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
     yyjson_mut_obj_add_str(doc, gen, "type", info.flat ? "flat" : info.noise ? "noise" : "void");
     yyjson_mut_obj_add_strcpy(doc, gen, "biome", std::string(world::biome_name(info.biome)).c_str());
     yyjson_mut_obj_add_int(doc, gen, "sea_level", info.sea_level);
+    if (info.noise) {
+        yyjson_mut_val* structures = yyjson_mut_obj_add_arr(doc, gen, "structures");
+        for (u32 i = 0; i < worldgen::structure_count(); ++i)
+            if (info.structures >> i & 1)
+                yyjson_mut_arr_add_strcpy(doc, structures, ("minecraft:" + std::string(worldgen::structure_name(i))).c_str());
+    }
     if (info.flat) {
         yyjson_mut_val* layers = yyjson_mut_obj_add_arr(doc, gen, "layers");
         for (const world::FlatGenerator::Layer& l : info.layers) {

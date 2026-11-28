@@ -93,7 +93,9 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         s.level_type.clear();
         for (const char c : v)
             if (c != '\\') s.level_type.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c));
-    } else if (k == "sync-chunk-writes")
+    } else if (k == "generate-structures")
+        ok = parse_bool(v, s.generate_structures);
+    else if (k == "sync-chunk-writes")
         ok = parse_bool(v, s.sync_chunk_writes);
     else if (k == "worker-threads")
         ok = parse_num(v, s.worker_threads, 0, 64);

@@ -9,6 +9,7 @@
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/material.hpp"
+#include "worldgen/starts.hpp"
 
 namespace worldgen {
 
@@ -21,12 +22,22 @@ namespace {
 struct Work {
     const Overworld* world;
     Sampler biomes, terrain_sampler, uncached;
+    // What starts in a chunk asks the climate through one context (ChunkGenerator.createStructures);
+    // the search for a stronghold's place has its own, and may come between two such questions.
+    Sampler starts;
+    RingSearch rings;
     Terrain terrain;
     BiomeGrid grid;
     CarvingMask mask;
     u16 biome[Terrain::kSections * 64];
 
-    explicit Work(const Overworld& w) : world(&w), biomes(w.noises()), terrain_sampler(w.noises()), uncached(w.noises(), false) {}
+    explicit Work(const Overworld& w)
+        : world(&w),
+          biomes(w.noises()),
+          terrain_sampler(w.noises()),
+          uncached(w.noises(), false),
+          starts(w.noises()),
+          rings(w.noises()) {}
 };
 
 Work& work_for(const Overworld& world) {
@@ -56,6 +67,28 @@ bool OverworldGenerator::spawn_origin(i32& x, i32& z) {
     Work& w = work_for(world_);
     worldgen::spawn_origin(w.biomes, x, z);
     return true;
+}
+
+world::GenStarts* OverworldGenerator::make_starts(i32 sx, i32 sz) {
+    Work& w = work_for(world_);
+    StartsBuilder made;
+    struct Chunk {
+        StartsBuilder& made;
+        StartClimate climate;
+        i32 cx, cz;
+    };
+    for (i32 x = 0; x < 1 << world::kStartsShift; ++x)
+        for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
+            w.starts.reset();
+            Chunk chunk{made, StartClimate{w.starts}, (sx << world::kStartsShift) + x, (sz << world::kStartsShift) + z};
+            create_structures(
+                placements_, world_.seed(), chunk.cx, chunk.cz, w.rings,
+                // (No structure is made yet: the sets are tried, and nothing starts.)
+                [](void*, u32) { return false; }, &chunk);
+        }
+    auto* square = new world::GenStarts{sx, sz, {}};
+    if (!made.empty()) square->bytes = made.finish();
+    return square;
 }
 
 void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround&, world::GenChunk& out) {

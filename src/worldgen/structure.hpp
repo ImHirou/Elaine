@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Where a world's structures start: what vanilla's `structure_starts` chunk status goes by
+// (ChunkGenerator.createStructures, ChunkGeneratorStructureState, the placements of the structure
+// sets and Structure.GenerationContext of the 26.3 jar).
+//
+// A structure set says in which chunks one of its structures may start - one chunk in every
+// square of so many, drawn from the seed and the square (RandomSpreadStructurePlacement), or the
+// 128 places of the strongholds in rings around the origin (ConcentricRingsStructurePlacement) -
+// and a chunk goes through the sets of its world in a fixed order, trying in each the structure
+// a draw picks until one starts. Whether one starts is the structure's own question; what it may
+// ask before a single chunk around it exists is here: the biome at a point and along a column
+// (StartClimate), and - in terrain.hpp - a column of terrain.
+//
+// All of it is a function of the seed and the chunk; nothing of another chunk is read.
+#pragma once
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+#include "worldgen/climate.hpp"
+#include "worldgen/terrain.hpp"
+
+namespace worldgen {
+
+// Structure.GenerationContext.makeRandom, and every source a placement draws from.
+using StartRandom = WorldgenRandom<LegacyRandom>;
+
+struct ChunkAt {
+    i32 x, z;
+    bool operator==(const ChunkAt&) const = default;
+};
+
+// The structures there are, by their place in vanilla's registry (the generated tables): 52, those
+// of the other dimensions among them. A set of them is a bit each.
+u32 structure_count();
+std::string_view structure_name(u32 structure);  // "buried_treasure"
+u32 find_structure(std::string_view name);       // ~0u: there is none of that name
+// The ones src/worldgen makes. A world has these, or fewer: the ones it was made with.
+u64 ported_structures();
+
+// The climate a chunk's starts are asked of. ChunkGenerator.createStructures makes one sampler,
+// with caches, for everything that may start in the chunk, and every question goes through it in
+// the order it is asked: a cache answers by what it was asked before, and a search for a biome
+// begins at the leaf the search before found (in vanilla, at whatever its thread searched last:
+// a chunk here begins with none).
+struct StartClimate {
+    Sampler& sampler;  // begun anew for the chunk
+    i32 last = kNoLeaf;
+
+    // BiomeResolver.getNoiseBiome (MultiNoiseBiomeSource.createResolver): the biome of a quart
+    // cell, its climate asked at the one point.
+    u16 biome(i32 qx, i32 qy, i32 qz);
+    // Structure.GenerationContext.couldStructureExistInColumn: whether a cell of the column at
+    // (x, z), from min_y up to max_y (blocks), has one of `biomes` - the column's climate asked as
+    // one volume (createResolverForChunk), its cells searched from the bottom up to the first that has.
+    bool could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 min_y, i32 max_y);
+};
+
+// What a thread knows of where the strongholds are: the context its searches ask the climate
+// through, and the places it has found. (A world's placements are read by every worker at once and
+// never change; what is found out late is each thread's own, and two threads find the same.)
+struct RingSearch {
+    Sampler sampler;
+    std::vector<ChunkAt> found;  // by the stronghold's place in the rings
+    std::vector<u8> known;
+
+    explicit RingSearch(const Noises& noises) : sampler(noises) {}
+};
+
+// ChunkGeneratorStructureState: a world's structure sets and where their starts are.
+class StructurePlacements {
+  public:
+    // `enabled`: a bit a structure (proto::gen::worldgen::structure::kStructures). A structure that
+    // is not enabled is in the world as one whose biomes a data pack emptied: it never starts, and
+    // a set none of whose structures can start anywhere is none of the world's.
+    StructurePlacements(const Overworld& world, u64 enabled);
+
+    u64 enabled() const { return enabled_; }
+    bool any() const { return possible_ != 0; }
+    // ChunkGeneratorStructureState.possibleStructureSets has the set.
+    bool possible(u32 set) const { return possible_ >> set & 1; }
+    // Structure.biomes(): where a structure may start - nowhere, if it is not enabled.
+    const u64* biomes(u32 structure) const;
+
+    // RandomSpreadStructurePlacement.getPotentialStructureChunk: the chunk of the set's square that (cx, cz) lies in.
+    ChunkAt potential_chunk(u32 set, i32 cx, i32 cz) const;
+    // StructurePlacement.isStructureChunk.
+    bool is_structure_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const;
+    // AbstractSpreadingStructurePlacement.applyAdditionalChunkRestrictions: the set's frequency.
+    bool passes_frequency(u32 set, i32 cx, i32 cz) const;
+
+    // ChunkGeneratorStructureState.getRingPositionsFor: the starts of the set in rings, 128 of
+    // them. Vanilla finds them all when a world is loaded; here each is found when a chunk within
+    // its reach is first asked about (a search is 3249 questions about the climate).
+    u32 ring_count() const { return ring_count_; }
+    ChunkAt ring(u32 index, RingSearch& search) const;
+
+  private:
+    struct Ring {
+        i32 x, z;  // the chunk the rings alone put it in
+        i64 fork;  // the seed of the source its search for a biome draws from
+    };
+    bool placement_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const;
+
+    const Overworld& world_;
+    u64 enabled_;
+    u32 possible_ = 0;
+    u32 ring_set_ = ~0u, ring_count_ = 0;
+    std::unique_ptr<Ring[]> rings_;
+};
+
+// ChunkGenerator.createStructures: what a chunk tries, set by set. `attempt(ctx, structure)` makes
+// the start of that structure in the chunk, or says that there is none (tryGenerateStructure). A
+// set of several structures draws which to try, and again among the rest when that one does not
+// start. (One call a start that is tried: a handful a chunk at most.)
+using StartAttempt = bool (*)(void* ctx, u32 structure);
+void create_structures(const StructurePlacements& placements, i64 seed, i32 cx, i32 cz, RingSearch& search, StartAttempt attempt,
+                       void* ctx);
+
+}  // namespace worldgen

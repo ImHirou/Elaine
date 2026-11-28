@@ -92,4 +92,17 @@ class NoiseChunk {
 // the aquifer says of it - the default block where it says nothing.
 void fill_from_noise(NoiseChunk& chunk, Terrain& terrain);
 
+// A column of terrain asked without a chunk (NoiseBasedChunkGenerator.iterateNoiseColumn): what a
+// structure goes by before any chunk around it exists. A context of its own for the one column,
+// the density of its blocks as one volume, the aquifer from the top down - the terrain as doFill
+// would leave it, no surface on it, no cave carved, and no structure bending it (the density a
+// chunk's terrain adds for what stands in it is not in a column's). `sampler` is begun anew.
+//
+// ChunkGenerator.getBaseHeight: the first free y above the highest block of the column that
+// counts for a heightmap - `heightmap` is its bit (proto::gen::worldgen::kWorldSurfaceWg ...) -
+// or the bottom of the world where none does.
+i32 base_height(const Overworld& world, Sampler& sampler, i32 x, i32 z, u8 heightmap);
+// ChunkGenerator.getBaseColumn: every block of the column, settings::kHeight states from the bottom up.
+void base_column(const Overworld& world, Sampler& sampler, i32 x, i32 z, u16* out);
+
 }  // namespace worldgen

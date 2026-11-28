@@ -43,6 +43,11 @@ struct WorldInfo {
     // client zooms biomes with. A world has one from the day it is made: `level-seed`, or a
     // random one; an imported world has vanilla's.
     i64 seed = 0;
+    // The structures a world of terrain has, a bit each (worldgen/structure.hpp): the ones this
+    // server made when the world was made (`generate-structures`), and those ever after - a
+    // structure that came to the server later would end at the edge of what was there before it.
+    // None in a world from before there were any.
+    u64 structures = 0;
     // Where players appear: a block position, and the middle of that block is where they stand.
     // Without one it is (8, top of the generator's ground, 8).
     bool has_spawn = false;

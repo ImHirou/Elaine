@@ -375,6 +375,326 @@ final class WorldgenStructures {
         return failed;
     }
 
+    // ------------------------------------------------------------------------------- tables
+
+    static String strip(String name) {
+        return name.startsWith("minecraft:") ? name.substring(10) : name;
+    }
+
+    /**
+     * What the game made of data/minecraft/worldgen/structure and structure_set: the structures in the order of
+     * their registry (a structure's place in its decoration step is what its random source is seeded with), the
+     * biomes each may start in - its tag, resolved - and the sets a world of the overworld has, in the order a
+     * chunk tries them (ChunkGeneratorStructureState.possibleStructureSets). And beside it beard.bin: the kernel
+     * of Beardifier, which is made with Math.pow - HotSpot's, and so taken as the floats it came to.
+     */
+    static JsonObject tables(RegistryAccess registries) throws Exception {
+        WorldgenRef.World world = WorldgenRef.world(registries, WorldgenRef.SEED_A);
+        WorldgenGolden.ChunkMaker maker = new WorldgenGolden.ChunkMaker(world);
+        var sets = registries.lookupOrThrow(Registries.STRUCTURE_SET);
+        net.minecraft.world.level.chunk.ChunkGeneratorStructureState state = maker.generator.createState(sets, world.state(), world.seed());
+        Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
+        JsonArray structures = new JsonArray();
+        for (Structure structure : registry) {
+            JsonObject j = new JsonObject();
+            j.addProperty("name", strip(registry.getKey(structure).toString()));
+            j.addProperty("type", strip(BuiltInRegistries.STRUCTURE_TYPE.getKey(structure.type()).toString()));
+            j.addProperty("step", structure.step().ordinal());
+            j.addProperty("terrain_adaptation", structure.terrainAdaptation().getSerializedName());
+            JsonArray biomes = new JsonArray();
+            structure.biomes().forEach(biome -> biomes.add(strip(biome.getRegisteredName())));
+            j.add("biomes", biomes);
+            structures.add(j);
+        }
+        JsonArray possible = new JsonArray();
+        for (Holder<StructureSet> set : state.possibleStructureSets()) {
+            JsonObject j = new JsonObject();
+            j.addProperty("name", strip(set.getRegisteredName()));
+            JsonArray entries = new JsonArray();
+            for (StructureSet.StructureSelectionEntry entry : set.value().structures()) {
+                JsonObject e = new JsonObject();
+                e.addProperty("structure", strip(entry.structure().getRegisteredName()));
+                e.addProperty("weight", entry.weight());
+                entries.add(e);
+            }
+            j.add("structures", entries);
+            if (set.value().placement() instanceof net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement rings) {
+                JsonArray biomes = new JsonArray();
+                rings.preferredBiomes().forEach(biome -> biomes.add(strip(biome.getRegisteredName())));
+                j.add("preferred_biomes", biomes);
+            }
+            possible.add(j);
+        }
+        // (Which sets a world has does not depend on its seed.)
+        WorldgenRef.World other = WorldgenRef.world(registries, WorldgenRef.SEED_B);
+        List<Holder<StructureSet>> again = new WorldgenGolden.ChunkMaker(other).generator.createState(sets, other.state(), other.seed()).possibleStructureSets();
+        if (!again.equals(state.possibleStructureSets())) WorldgenRef.problem("the structure sets of a world depend on its seed");
+
+        Field kernel = net.minecraft.world.level.levelgen.Beardifier.class.getDeclaredField("BEARD_KERNEL");
+        kernel.setAccessible(true);
+        float[] floats = (float[]) kernel.get(null);
+        WorldgenGolden.Out o = new WorldgenGolden.Out();
+        for (float f : floats) o.f32(f);
+        o.save(WorldgenRef.out.resolve("beard.bin"));
+
+        JsonObject root = new JsonObject();
+        root.addProperty("version", SharedConstants.getCurrentVersion().name());
+        root.add("structures", structures);
+        root.add("sets", possible);
+        root.addProperty("beard_kernel", floats.length);
+        return root;
+    }
+
+    // ------------------------------------------------------------------------------- golden
+
+    static long fnv(long h, long v) {
+        for (int i = 0; i < 8; ++i) h = (h ^ ((v >>> (8 * i)) & 0xFF)) * 0x100000001b3L;
+        return h;
+    }
+
+    /**
+     * structures.bin: where structures start and what a start asks of a world, as the jar's classes answer.
+     *   - which chunks of a region are a set's (StructurePlacement.isStructureChunk), for three seeds, near the
+     *     origin and far from it; where the strongholds are (ChunkGeneratorStructureState.getRingPositionsFor)
+     *   - columns of terrain asked without a chunk (ChunkGenerator.getBaseHeight, getBaseColumn)
+     *   - the biome questions of a start, in sequences that share a climate sampler as a chunk's starts do
+     *     (Structure.GenerationContext: the biome at a point, couldStructureExistInColumn)
+     *   - the order a LongOpenHashSet of chunks is walked in (a chunk's references to one structure)
+     *   - Beardifier: the density it adds at points and over volumes, for pieces and junctions drawn at random
+     */
+    static int golden(java.nio.file.Path file, WorldgenRef.World world) throws Exception {
+        RegistryAccess registries = world.registries();
+        java.util.Random script = new java.util.Random(0x57A27);
+        WorldgenGolden.Out o = new WorldgenGolden.Out();
+        o.magic("WGSTRU01");
+        Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
+        var setRegistry = registries.lookupOrThrow(Registries.STRUCTURE_SET);
+        var noise = world.settings().noiseSettings();
+        var height = net.minecraft.world.level.LevelHeightAccessor.create(noise.minY(), noise.height());
+
+        // ---- placements and rings
+        long[] seeds = {world.seed(), WorldgenRef.SEED_B, 7L};
+        int[][] regions = {{-64, -64, 128}, {100000, -50000, 64}, {-1874000, 1873000, 48}};
+        o.i32(seeds.length);
+        int placed = 0;
+        for (long seed : seeds) {
+            WorldgenRef.World w = seed == world.seed() ? world : WorldgenRef.world(registries, seed);
+            WorldgenGolden.ChunkMaker maker = new WorldgenGolden.ChunkMaker(w);
+            var state = maker.generator.createState(setRegistry, w.state(), seed);
+            state.ensureStructuresGenerated();
+            o.i64(seed);
+            List<Holder<StructureSet>> sets = state.possibleStructureSets();
+            o.i32(sets.size());
+            for (Holder<StructureSet> set : sets) o.str(strip(set.getRegisteredName()));
+            o.i32(regions.length);
+            for (int[] region : regions) {
+                for (int v : region) o.i32(v);
+                for (Holder<StructureSet> set : sets) {
+                    List<int[]> at = new ArrayList<>();
+                    for (int x = 0; x < region[2]; ++x)
+                        for (int z = 0; z < region[2]; ++z)
+                            if (set.value().placement().isStructureChunk(state, region[0] + x, region[1] + z)) at.add(new int[] {x, z});
+                    o.i32(at.size());
+                    for (int[] p : at) {
+                        o.u8(p[0]);
+                        o.u8(p[1]);
+                    }
+                    placed += at.size();
+                }
+            }
+            for (Holder<StructureSet> set : sets)
+                if (set.value().placement() instanceof net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement rings) {
+                    List<net.minecraft.world.level.ChunkPos> positions = state.getRingPositionsFor(rings);
+                    o.i32(positions.size());
+                    for (net.minecraft.world.level.ChunkPos pos : positions) {
+                        o.i32(pos.x());
+                        o.i32(pos.z());
+                    }
+                }
+        }
+
+        // ---- columns
+        WorldgenGolden.ChunkMaker maker = new WorldgenGolden.ChunkMaker(world);
+        List<int[]> columns = new ArrayList<>();
+        for (int[] patch : new int[][] {{0, 0}, {60 * 16, -45 * 16}})
+            for (int x = 0; x < 16; ++x)
+                for (int z = 0; z < 16; ++z) columns.add(new int[] {patch[0] + x, patch[1] + z});
+        for (int i = 0; i < 240; ++i) columns.add(new int[] {script.nextInt(40000) - 20000, script.nextInt(40000) - 20000});
+        o.i32(columns.size());
+        int whole = 0;
+        for (int n = 0; n < columns.size(); ++n) {
+            int x = columns.get(n)[0], z = columns.get(n)[1];
+            o.i32(x);
+            o.i32(z);
+            o.i32(maker.generator.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, height, world.state()));
+            o.i32(maker.generator.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, height, world.state()));
+            net.minecraft.world.level.NoiseColumn column = maker.generator.getBaseColumn(x, z, height, world.state());
+            long hash = 0xcbf29ce484222325L;
+            List<int[]> runs = new ArrayList<>();
+            for (int y = noise.minY(); y < noise.minY() + noise.height(); ++y) {
+                int id = net.minecraft.world.level.block.Block.getId(column.getBlock(y));
+                hash = WorldgenGolden.fnv(hash, id);
+                if (!runs.isEmpty() && runs.getLast()[1] == id) runs.getLast()[0]++;
+                else runs.add(new int[] {1, id});
+            }
+            o.i64(hash);
+            boolean all = n % 8 == 0;
+            o.u8(all ? 1 : 0);
+            if (all) {
+                ++whole;
+                o.i32(runs.size());
+                for (int[] run : runs) {
+                    o.i32(run[0]);
+                    o.i32(run[1]);
+                }
+            }
+        }
+
+        // ---- the biome questions of a start
+        List<String> biomeNames = new ArrayList<>();
+        List<Structure> all = new ArrayList<>();
+        for (Structure structure : registry) all.add(structure);
+        final int scripts = 160, questions = 8;
+        WorldgenGolden.Out q = new WorldgenGolden.Out();
+        int[] yes = new int[1];
+        for (int n = 0; n < scripts; ++n) {
+            int cx = script.nextInt(4000) - 2000, cz = script.nextInt(4000) - 2000;
+            q.i32(cx);
+            q.i32(cz);
+            WorldgenGolden.fresh(unused -> {
+                // (ChunkGenerator.createStructures: one sampler for everything that may start in the chunk)
+                var sampler = world.state().createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.builder().enableCaches().build());
+                for (int k = 0; k < questions; ++k) {
+                    Structure structure = all.get(script.nextInt(all.size()));
+                    var context = new Structure.GenerationContext(registries, maker.generator, maker.biomeSource, sampler, world.state(), null, world.seed(),
+                        new net.minecraft.world.level.ChunkPos(cx, cz), height, structure.biomes()::contains);
+                    int x = cx * 16 + script.nextInt(48) - 16, z = cz * 16 + script.nextInt(48) - 16;
+                    if (script.nextBoolean()) {
+                        int y = script.nextInt(4) == 0 ? script.nextInt(noise.height()) + noise.minY() : 40 + script.nextInt(80);
+                        String name = context.biomeResolver().getNoiseBiome(x >> 2, y >> 2, z >> 2).getRegisteredName();
+                        if (!biomeNames.contains(name)) biomeNames.add(name);
+                        q.u8(0);
+                        q.i32(x);
+                        q.i32(y);
+                        q.i32(z);
+                        q.u8(biomeNames.indexOf(name));
+                    } else {
+                        boolean whole_ = script.nextInt(3) != 0;
+                        int y0 = whole_ ? noise.minY() - 1 : script.nextInt(200) - 64, y1 = whole_ ? noise.minY() + noise.height() - 1 : y0 + script.nextInt(120);
+                        boolean could = context.couldStructureExistInColumn(x, z, y0, y1);
+                        yes[0] += could ? 1 : 0;
+                        q.u8(1);
+                        q.i32(x);
+                        q.i32(z);
+                        q.i32(y0);
+                        q.i32(y1);
+                        q.i32(registry.getId(structure));
+                        q.u8(could ? 1 : 0);
+                    }
+                }
+            });
+        }
+        o.i32(biomeNames.size());
+        for (String name : biomeNames) o.str(name);
+        o.i32(scripts);
+        o.i32(questions);
+        for (byte b : q.bytes()) o.u8(b);
+
+        // ---- the order of a set of chunks
+        final int orders = 80;
+        o.i32(orders);
+        for (int n = 0; n < orders; ++n) {
+            it.unimi.dsi.fastutil.longs.LongOpenHashSet set = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+            int count = 1 + script.nextInt(n < 60 ? 12 : 60), cx = n % 3 == 0 ? 0 : script.nextInt(2000) - 1000, cz = n % 3 == 0 ? 0 : script.nextInt(2000) - 1000;
+            List<Long> added = new ArrayList<>();
+            // (as createReferences adds them: the chunks around, x by x)
+            for (int dx = -8; dx <= 8 && added.size() < count; ++dx)
+                for (int dz = -8; dz <= 8 && added.size() < count; ++dz)
+                    if (script.nextInt(289) < count * 2 && set.add(net.minecraft.world.level.ChunkPos.pack(cx + dx, cz + dz)))
+                        added.add(net.minecraft.world.level.ChunkPos.pack(cx + dx, cz + dz));
+            o.i32(added.size());
+            for (long key : added) o.i64(key);
+            for (long key : set) o.i64(key);
+        }
+
+        // ---- Beardifier
+        Field kernel = net.minecraft.world.level.levelgen.Beardifier.class.getDeclaredField("BEARD_KERNEL");
+        kernel.setAccessible(true);
+        long kernelHash = 0xcbf29ce484222325L;
+        for (float f : (float[]) kernel.get(null)) kernelHash = WorldgenGolden.fnv(kernelHash, Float.floatToRawIntBits(f));
+        o.i64(kernelHash);
+        final int beards = 60;
+        o.i32(beards);
+        var adjustments = net.minecraft.world.level.levelgen.structure.TerrainAdjustment.values();
+        for (int n = 0; n < beards; ++n) {
+            int ox = script.nextInt(2000) - 1000, oz = script.nextInt(2000) - 1000, oy = script.nextInt(120) - 20;
+            List<net.minecraft.world.level.levelgen.Beardifier.Rigid> rigids = new ArrayList<>();
+            List<net.minecraft.world.level.levelgen.structure.pools.JigsawJunction> junctions = new ArrayList<>();
+            BoundingBox any = null;
+            int pieces = script.nextInt(5), joints = script.nextInt(4);
+            if (pieces + joints == 0) pieces = 1;
+            o.i32(pieces);
+            for (int i = 0; i < pieces; ++i) {
+                int x = ox + script.nextInt(40) - 20, y = oy + script.nextInt(16) - 8, z = oz + script.nextInt(40) - 20;
+                BoundingBox box = new BoundingBox(x, y, z, x + script.nextInt(20), y + script.nextInt(14), z + script.nextInt(20));
+                // (a piece of a structure without one is never among them: forStructuresInChunk takes the others only)
+                var adjustment = adjustments[1 + script.nextInt(adjustments.length - 1)];
+                int delta = script.nextInt(3) == 0 ? 0 : script.nextInt(5) - 1;
+                rigids.add(new net.minecraft.world.level.levelgen.Beardifier.Rigid(box, adjustment, delta));
+                for (int v : new int[] {box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()}) o.i32(v);
+                o.u8(adjustment.ordinal());
+                o.i32(delta);
+                any = any == null ? box : BoundingBox.encapsulating(any, box);
+            }
+            o.i32(joints);
+            for (int i = 0; i < joints; ++i) {
+                int x = ox + script.nextInt(40) - 20, y = oy + script.nextInt(16) - 8, z = oz + script.nextInt(40) - 20;
+                junctions.add(new net.minecraft.world.level.levelgen.structure.pools.JigsawJunction(x, y, z, 0,
+                    net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool.Projection.RIGID));
+                o.i32(x);
+                o.i32(y);
+                o.i32(z);
+                BoundingBox point = new BoundingBox(new BlockPos(x, y, z));
+                any = any == null ? point : BoundingBox.encapsulating(any, point);
+            }
+            var beard = new net.minecraft.world.level.levelgen.Beardifier(List.copyOf(rigids), List.copyOf(junctions), any.inflatedBy(24));
+            final int points = 48;
+            o.i32(points);
+            for (int i = 0; i < points; ++i) {
+                // (most of them near enough to be bent, some beyond the box it reaches)
+                int spread = i % 6 == 0 ? 90 : 30;
+                int x = ox + script.nextInt(spread * 2) - spread, y = oy + script.nextInt(spread) - spread / 2, z = oz + script.nextInt(spread * 2) - spread;
+                o.i32(x);
+                o.i32(y);
+                o.i32(z);
+                o.f32(beard.sampleValue(null, x, y, z));
+            }
+            // A chunk's volume as doFill asks for it, and one of cells a few blocks apart.
+            int[][] volumes = {{16, noise.height(), 16, (ox >> 4) * 16, noise.minY(), (oz >> 4) * 16, 1, 1, 1},
+                {5, 9, 5, ox - 9 + script.nextInt(5), oy - 30 + script.nextInt(9), oz - 9 + script.nextInt(5), 4, 8, 4}};
+            for (int[] v : volumes) {
+                var volume = new net.minecraft.world.level.levelgen.densityfunction.DensityVolume(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]);
+                var buffer = net.minecraft.world.level.levelgen.densityfunction.DensityBuffer.createUnpooled(volume.size());
+                // (whatever was in the buffer is gone: the terrain's own density is added to this one afterwards)
+                buffer.fill(Float.NaN);
+                beard.sampleVolume(null, buffer, volume);
+                for (int c : v) o.i32(c);
+                long hash = 0xcbf29ce484222325L;
+                int bent = 0;
+                for (int i = 0; i < volume.size(); ++i) {
+                    hash = WorldgenGolden.fnv(hash, Float.floatToRawIntBits(buffer.get(i)));
+                    bent += buffer.get(i) != 0.0f ? 1 : 0;
+                }
+                o.i64(hash);
+                o.i32(bent);
+            }
+        }
+        System.err.println("worldgen: golden structures: " + placed + " chunks where a structure may start, " + columns.size() + " columns (" + whole
+            + " whole), " + scripts * questions + " questions about biomes (" + biomeNames.size() + " biomes; " + yes[0] + " columns that could), " + orders
+            + " sets of chunks, " + beards + " beards");
+        return o.save(file);
+    }
+
     // ------------------------------------------------------------------------------- what a server saves of it
 
     static void nbt(WorldgenGolden.Out o, net.minecraft.nbt.CompoundTag tag) throws Exception {

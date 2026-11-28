@@ -201,6 +201,8 @@ add_library(core STATIC
   src/worldgen/tree.cpp
   src/worldgen/cave.cpp
   src/worldgen/template.cpp
+  src/worldgen/structure.cpp
+  src/worldgen/starts.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
   src/item/components.cpp
@@ -232,6 +234,7 @@ if(MC_SANITIZE)
   set_source_files_properties(
     src/worldgen/generator.cpp src/worldgen/region.cpp src/worldgen/feature.cpp
     src/worldgen/jmath.cpp src/worldgen/tree.cpp src/worldgen/java_hash.cpp src/worldgen/cave.cpp src/worldgen/template.cpp
+    src/worldgen/structure.cpp src/worldgen/starts.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
   # The terrain itself - noise, density, biomes, aquifers, the surface, the carvers - is the larger part
   # by far (a chunk of features needs the terrain of 96): with the sanitizers a new world's first chunk
@@ -287,6 +290,7 @@ if(MC_TESTS)
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
+      tests/unit/structure_test.cpp
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)
     if(MC_PCH)
@@ -314,6 +318,12 @@ add_executable(feature_dump EXCLUDE_FROM_ALL tools/vanilla/feature_dump.cpp)
 target_link_libraries(feature_dump PRIVATE core mc_core_flags)
 mc_needs_generated(feature_dump)
 mc_lto_cache(feature_dump)
+
+# ...and what tools/vanilla/structure_probe.py asks about a world's structures.
+add_executable(structure_dump EXCLUDE_FROM_ALL tools/vanilla/structure_dump.cpp)
+target_link_libraries(structure_dump PRIVATE core mc_core_flags)
+mc_needs_generated(structure_dump)
+mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp

@@ -13,6 +13,8 @@ section into .cache/mc/<version>/worldgen/:
             for every angle a feature can make of a float (math.bin beside math.json)
   survive   BlockState.canSurvive of every block world generation names, asked state by state: the states it
             may stand on where that is all it asks, and its class where it asks more
+  structures  what the game made of the structures and their sets: the order of both, the biomes of each (its tag,
+            resolved), and the kernel of the Beardifier as the floats Math.pow gave it (beard.bin beside structures.json)
   census    vanilla's features run over chunks of every biome: what they do that needs a rule
   replay    chunks decorated in an order that is given (tools/vanilla/feature_probe.py)
   structure_census  vanilla's structures run on the same stand: starts of each, the chunks they stand in decorated,
@@ -35,8 +37,8 @@ from pathlib import Path
 
 from mcgen import ROOT, die, find_tool, vdir, version_info, write_stamp
 
-SECTIONS = ("program", "climate", "features", "math", "survive", "golden", "census", "replay", "structure_census")
-TABLES = ("program", "climate", "features", "math", "survive")  # what a run without arguments writes, and `generate` reads
+SECTIONS = ("program", "climate", "features", "math", "survive", "structures", "golden", "census", "replay", "structure_census")
+TABLES = ("program", "climate", "features", "math", "survive", "structures")  # what a run without arguments writes, and `generate` reads
 
 
 def out_dir(version: str) -> Path:

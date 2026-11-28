@@ -406,7 +406,7 @@ public final class WorldgenRef {
 
     static final Map<String, Section> SECTIONS = new LinkedHashMap<>();
     /** What a run without arguments writes: what `generate` reads. */
-    static final List<String> TABLES = List.of("program", "climate", "features", "math", "survive");
+    static final List<String> TABLES = List.of("program", "climate", "features", "math", "survive", "structures");
     static Path out;
 
     static {
@@ -419,6 +419,7 @@ public final class WorldgenRef {
         SECTIONS.put("census", WorldgenFeatures::census);
         SECTIONS.put("replay", WorldgenFeatures::replay);
         SECTIONS.put("structure_census", WorldgenStructures::census);
+        SECTIONS.put("structures", WorldgenStructures::tables);
     }
 
     static JsonObject golden(RegistryAccess registries) throws Exception {

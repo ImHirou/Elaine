@@ -125,4 +125,43 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain) {
     scratch.release(mark);
 }
 
+namespace {
+
+// iterateNoiseColumn: `block(y, state)` for every block from the top down, until it says to stop.
+template <class F>
+void iterate_column(const Overworld& world, Sampler& sampler, i32 x, i32 z, F&& block) {
+    sampler.reset();
+    const Volume v{1, settings::kHeight, 1, x, settings::kMinY, z};
+    Aquifer aquifer(sampler, world.aquifer_random(), v, settings::kSeaLevel, settings::kDefaultFluid, settings::kLava);
+    Scratch& scratch = sampler.scratch();
+    const Scratch::Mark mark = scratch.mark();
+    float* density = scratch.take(v.size());
+    sampler.volume(wg::root::kRouterFinalDensity, density, v);
+    for (i32 y = v.size_y - 1; y >= 0; --y) {
+        const i32 block_y = v.block_y(y);
+        const u32 substance = aquifer.compute_substance(x, block_y, z, static_cast<double>(density[v.index(0, y, 0)]));
+        if (block(block_y, substance == Aquifer::kSolid ? settings::kDefaultBlock : static_cast<u16>(substance))) break;
+    }
+    scratch.release(mark);
+}
+
+}  // namespace
+
+i32 base_height(const Overworld& world, Sampler& sampler, i32 x, i32 z, u8 heightmap) {
+    i32 height = settings::kMinY;
+    iterate_column(world, sampler, x, z, [&](i32 y, u16 state) {
+        if (!(wg::kHeightmaps[state] & heightmap)) return false;
+        height = y + 1;
+        return true;
+    });
+    return height;
+}
+
+void base_column(const Overworld& world, Sampler& sampler, i32 x, i32 z, u16* out) {
+    iterate_column(world, sampler, x, z, [&](i32 y, u16 state) {
+        out[y - settings::kMinY] = state;
+        return false;
+    });
+}
+
 }  // namespace worldgen
