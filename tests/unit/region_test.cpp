@@ -218,8 +218,9 @@ TEST(WorldgenRegion, MarksTicksAndBlockEntities) {
         for (i32 dx = 0; dx < 16; ++dx) r.schedule_tick(11 * 16 + dx, y, z, 5, false);
     EXPECT_EQ(c.block_ticks.size(), many);
 
-    // A block that has a block entity leaves a placeholder; a tag may be put in its place; another
-    // block there takes it away.
+    // A block that has a block entity leaves a placeholder; a tag may be put in its place, and stays
+    // when the block is set again (ProtoChunk asks for the entity that was made before the
+    // placeholder); a block that has none takes it away.
     EXPECT_EQ(r.block_entity(x, 90, z), nullptr);
     r.set_block(x, 90, z, block::kChest);
     ASSERT_NE(r.block_entity(x, 90, z), nullptr);
@@ -228,8 +229,8 @@ TEST(WorldgenRegion, MarksTicksAndBlockEntities) {
     EXPECT_TRUE(r.set_block_entity_tag(x, 90, z, tag));
     EXPECT_EQ(r.block_entity_tag(x, 90, z).size(), 2u);
     EXPECT_FALSE(r.set_block_entity_tag(x, 91, z, tag));
-    r.set_block(x, 90, z, block::kChest);  // (set again: what was known of it is gone)
-    EXPECT_TRUE(r.block_entity_tag(x, 90, z).empty());
+    r.set_block(x, 90, z, block::kChest);
+    EXPECT_EQ(r.block_entity_tag(x, 90, z).size(), 2u);
     r.set_block(x, 90, z, block::kStone);
     EXPECT_EQ(r.block_entity(x, 90, z), nullptr);
     EXPECT_TRUE(c.block_entities.empty());
