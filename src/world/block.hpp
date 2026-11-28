@@ -135,6 +135,20 @@ u32 item_rarity(u32 item);                 // Rarity ordinal of its default RARI
 std::string_view entity_type_name(u32 type);
 bool summonable(u32 type);   // EntityType.canSummon()
 u32 spawn_egg_of(u32 type);  // SpawnEggItem.byId: the egg that makes this entity type, 0 if none does
+// HoneycombItem.WAXABLES: the first state of the block this one is with wax on - a state keeps its
+// offset (withPropertiesOf). 0: it takes none, or becomes a block the server cannot simulate.
+u32 waxed_block(u32 block);
+// The item's default BLOCK_TRANSFORMER component: what block_transform takes, 0 = it has none.
+u32 transformer_of(u32 item);
+// BlockTransformer.transformBlock, as far as the tables go: the first transform of the transformer
+// that makes something of `block` when it is clicked on `face`. False: none does.
+struct BlockTransform {
+    u32 into;                // the first state of the block it becomes (the offset stays); 0: one the server cannot simulate
+    u32 sound, level_event;  // a sound_event id; TransformParticle.levelEvent, 0 = none
+    bool from_neighbors;     // updateFromNeighbors: the new state takes its shape first
+    bool copper_chest;       // TransformType.COPPER_CHEST: the other half of a pair shows it too
+};
+bool block_transform(u32 transformer, u32 block, u32 face, BlockTransform& out);
 // Block.getStateDefinition(): a block's properties in order. The state with value index v_i of
 // property i is first_state + sum(v_i * stride_i).
 struct BlockProperty {

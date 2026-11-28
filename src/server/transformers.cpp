@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What an item makes of the block it is used on, where that is another block in its place:
+// HoneycombItem.useOn (wax on copper) and BlockTransformer.transformBlock (26.3) - the axe that
+// strips a log, scrapes copper a stage back and takes its wax off.
+//
+// In 26.x an axe is no class: Item.useOn asks the stack for its BLOCK_TRANSFORMER component, which
+// names an entry of the registry data/minecraft/block_transformer/ - a list of transforms, each a
+// state provider, a sound and a particle. The tables are generated from those files (gen_game.py,
+// block_transforms; world::block_transform reads them): every rule of the axe is "this block becomes that one with its
+// properties", and that is all the code below can run. The hoe and the shovel are not ported (they
+// have no transforms here), and a rule whose result is a block the server cannot simulate - a
+// door, a trapdoor, a bulb, a lightning rod, a golem statue - does nothing.
+//
+// A stack's transformer is its item's own: the component is not one a patch may set here
+// (item/components.cpp), only take away. Everyone is creative, so the stack stays what it is:
+// ServerPlayerGameMode.useItemOn puts the count back, and hurtAndBreak leaves the tool whole.
+#include "item/codec.hpp"
+#include "server/game.hpp"
+
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using world::BlockState;
+namespace block_kind = proto::gen::block_kind;
+
+namespace {
+
+constexpr u32 kLevelEventWaxOn = 3003;  // LevelEvent.PARTICLES_AND_SOUND_WAX_ON
+
+// ItemStack.has(type): the patch's word, else the item's.
+bool has_component(const ItemStack& stack, u32 type) {
+    if (stack.empty()) return false;
+    const item::Patches::Found found = item::effective(stack, type);
+    if (found.state != item::Patches::State::kInherit) return found.state == item::Patches::State::kSet;
+    return item::default_of(stack.item(), type).has;
+}
+
+}  // namespace
+
+// HoneycombItem.useOn: copper takes wax - the waxed block with the properties it had.
+Game::Used Game::use_honeycomb(u32 pi, const sb::UseItemOn& u) {
+    const BlockPos pos = u.pos;
+    const BlockState old = world_.block(pos.x, pos.y, pos.z);
+    const world::BlockInfo& was = world::block_info_of(old);
+    const u32 into = world::waxed_block(world::block_of(old));
+    if (!into) return Used::kPass;
+    set_block(pos, static_cast<BlockState>(into + (old - was.first_state)));
+    // (Its holder's client did both by itself.)
+    level_event(kLevelEventWaxOn, pos, 0, pi);
+    play_sound(gen::sound::kItemHoneycombWaxOn, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
+    // The other half of a double chest shows it too - and the sound is played again, where it was.
+    BlockPos other;
+    if (was.kind == block_kind::kChest && chest_other_half(old, pos, other)) {
+        level_event(kLevelEventWaxOn, other, 0, pi);
+        play_sound(gen::sound::kItemHoneycombWaxOn, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f,
+                   pi);
+    }
+    return Used::kSuccess;
+}
+
+// Item.useOn -> BlockTransformer.transformBlock: the first transform of the stack's transformer
+// that has something to make of the block, on a face it allows.
+Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
+    const u32 transformer = world::transformer_of(held.item());
+    if (!transformer || !has_component(held, item::component::kBlockTransformer)) return Used::kPass;
+    // playerHasBlockingItemUseIntent: with a shield in the other hand the click is the shield's,
+    // unless the player sneaks.
+    const Player& p = players_[pi];
+    if (u.hand == 0 && !p.shift && has_component(p.menu.inv.items[inv::kOffhand], item::component::kBlocksAttacks))
+        return Used::kPass;
+    const BlockPos pos = u.pos;
+    const BlockState old = world_.block(pos.x, pos.y, pos.z);
+    const world::BlockInfo& was = world::block_info_of(old);
+    world::BlockTransform transform;
+    if (!world::block_transform(transformer, world::block_of(old), u.direction, transform)) return Used::kPass;
+    if (!transform.into) return Used::kPass;  // (a block this server cannot simulate: left as it is)
+    // CopyPropertiesProvider: the new block withPropertiesOf the old state.
+    BlockState now = static_cast<BlockState>(transform.into + (old - was.first_state));
+    if (transform.from_neighbors) now = update_from_neighbour_shapes(now, pos);
+    set_block(pos, now);
+    play_sound(transform.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
+    if (transform.level_event) level_event(transform.level_event, pos, 0, pi);
+    BlockPos other;
+    if (transform.copper_chest && transform.level_event && was.kind == block_kind::kChest && copper_chest(was) &&
+        chest_other_half(old, pos, other))
+        level_event(transform.level_event, other, 0, pi);
+    return Used::kSuccess;
+}
+
+}  // namespace server

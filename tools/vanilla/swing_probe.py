@@ -196,6 +196,46 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
          {0: lambda: (b.give(45, "kWaterBucket"), b.select(8)), 2: lambda: b.use(hand=1)}, ticks=10)
     step("...and taken up again; the off hand emptied, slot 0", {0: lambda: (b.select(4), b.use()), 3: lambda: (b.give(45, None), b.select(0))},
          ticks=10)
+
+    # Wax and the axe (HoneycombItem.useOn; Item.useOn of a stack whose BLOCK_TRANSFORMER is the
+    # axe's): the console stands copper, stairs, a log and a pair of copper chests south of B.
+    def stands(dx: int, dz: int, what: str) -> tuple:
+        pos = above(ground(dx, dz))
+        lock.console(f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:{what}")
+        return pos
+
+    spots = {}
+    # (A block a tick: in which order one packet names several is a hash set's business.)
+    step("the console builds: copper, stairs, a log, old copper, two chests", {
+        0: lambda: spots.update(copper=stands(-1, 2, "exposed_copper")),
+        1: lambda: spots.update(stairs=stands(0, 2, "waxed_exposed_cut_copper_stairs[facing=east,half=top]")),
+        2: lambda: spots.update(log=stands(1, 2, "oak_log[axis=x]")),
+        3: lambda: spots.update(old=stands(2, 2, "oxidized_copper")),
+        4: lambda: spots.update(left=stands(-1, 3, "exposed_copper_chest[facing=north,type=left]")),
+        5: lambda: spots.update(right=stands(0, 3, "exposed_copper_chest[facing=north,type=right]"))}, ticks=12)
+    sneak = lambda on: b.c.send("player_input", bytes([0x20 if on else 0]))  # noqa: E731
+    step("3 honeycomb, an iron axe and a stick into slots 6, 7 and 8; the honeycomb in hand",
+         lambda: (b.give(42, "kHoneycomb", 3), b.give(43, "kIronAxe"), b.give(44, "kStick"), b.select(6)))
+    step("honeycomb on the copper: waxed", lambda: b.use_on(spots["copper"]))
+    step("honeycomb on waxed copper: nothing", lambda: b.use_on(spots["copper"]))
+    step("a stick on it: nothing", lambda: (b.select(8), b.use_on(spots["copper"])))
+    step("the axe: the wax comes off", lambda: (b.select(7), b.use_on(spots["copper"])))
+    step("the axe again: scraped", lambda: b.use_on(spots["copper"]))
+    step("the axe on new copper: nothing", lambda: b.use_on(spots["copper"]))
+    step("the axe on waxed stairs", lambda: b.use_on(spots["stairs"]))
+    step("...and again", lambda: b.use_on(spots["stairs"]))
+    step("the axe on a log: stripped", lambda: b.use_on(spots["log"]))
+    step("the axe on a stripped log: nothing", lambda: b.use_on(spots["log"]))
+    step("the axe in the off hand, an empty main hand", {0: lambda: (b.give(45, "kIronAxe"), b.select(5)),
+                                                         2: lambda: b.use_on(spots["old"], hand=1)}, ticks=10)
+    step("a shield in the off hand: the axe in the main hand does nothing",
+         {0: lambda: (b.give(45, "kShield"), b.select(7)), 2: lambda: b.use_on(spots["old"])}, ticks=10)
+    step("...unless B sneaks", {0: lambda: sneak(True), 2: lambda: b.use_on(spots["old"])}, ticks=10)
+    step("the off hand emptied; the axe on the left chest, sneaking: both halves are scraped",
+         {0: lambda: b.give(45, None), 2: lambda: b.use_on(spots["left"])}, ticks=10)
+    step("honeycomb on the right chest: both halves are waxed", lambda: (b.select(6), b.use_on(spots["right"])))
+    step("the axe on the left one: the wax is off both", lambda: (b.select(7), b.use_on(spots["left"])))
+    step("B stands up; slot 0", lambda: (sneak(False), b.select(0)))
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
     lock.close()

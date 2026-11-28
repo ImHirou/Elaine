@@ -149,6 +149,7 @@ set(MC_GAME_SOURCES
   src/server/saved_tags.cpp
   src/server/signs.cpp
   src/server/spawn_eggs.cpp
+  src/server/transformers.cpp
   src/server/time.cpp
 )
 add_library(core STATIC

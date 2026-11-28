@@ -285,7 +285,7 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           "block.copper_chest.close", "block.copper_chest_weathered.open", "block.copper_chest_weathered.close",
           "block.copper_chest_oxidized.open", "block.copper_chest_oxidized.close", "block.chest.locked",
           "item.dye.use", "item.ink_sac.use", "item.glow_ink_sac.use", "item.honeycomb.wax_on",
-          "block.sign.waxed_interact_fail",
+          "item.axe.strip", "item.axe.scrape", "item.axe.wax_off", "block.sign.waxed_interact_fail",
           "entity.generic.splash", "entity.hostile.splash", "entity.axolotl.splash", "entity.generic.extinguish_fire",
           "entity.generic.burn", "item.bucket.fill", "item.bucket.empty", "item.bucket.fill_lava", "item.bucket.empty_lava",
           "block.fire.extinguish"]
@@ -339,7 +339,7 @@ def ported_block(game_block: dict):
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
-ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket"]
+ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb"]
 PORTED_ITEMS = {
     # use: the bucket emptied where its holder looks, or filled (server/buckets.cpp). What it
     # holds is BucketItem.content - the fluid whose bucket it is (fluid::kBucket).
@@ -347,7 +347,135 @@ PORTED_ITEMS = {
     # useOn: the egg on a block (server/spawn_eggs.cpp). use: thrown into the air or at water far
     # away - not ported yet (world::clip is there for it). shouldPrintOpWarning: the client's tooltip.
     "SpawnEggItem": ("kSpawnEgg", {"useOn", "use", "shouldPrintOpWarning"}),
+    # useOn: copper waxed (server/transformers.cpp; the table is HoneycombItem.WAXABLES). What it
+    # does to a sign is the sign's (SignApplicator: server/signs.cpp).
+    "HoneycombItem": ("kHoneycomb", {"useOn"}),
 }
+
+# Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
+# is this component naming data/minecraft/block_transformer/axe.json): the transformers whose
+# every transform the server has a word for (block_transforms below, server/transformers.cpp).
+PORTED_TRANSFORMERS = {"minecraft:axe"}
+# ...and the ones it leaves alone, with what they would take.
+UNPORTED_TRANSFORMERS = {
+    "minecraft:hoe": "farmland, and the loot of rooted dirt",
+    "minecraft:shovel": "the dirt path",
+}
+
+
+def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world, sound, item_names: list,
+                     components_of) -> str:
+    """The tables of BlockTransformer.transformBlock and of HoneycombItem.WAXABLES.
+
+    A transform of a ported transformer is a RuleBasedStateProvider whose every rule is "this
+    block" -> CopyPropertiesProvider of another block: BlockState.withPropertiesOf, which for
+    two blocks of the same properties is the same offset from the block's first state. A rule
+    whose result the server cannot simulate (`in_world`) is kept with nothing to become: the
+    click does nothing there. Anything else stops the generator."""
+    names = sorted(n[len("data/minecraft/block_transformer/"):-len(".json")] for n in vanilla.names
+                   if n.startswith("data/minecraft/block_transformer/") and n.endswith(".json"))
+    particles = {c["serialized"]: c["levelEvent"]
+                 for c in game["enums"]["net.minecraft.core.component.BlockTransformer$TransformParticle"]}
+    types = {c["serialized"] for c in game["enums"]["net.minecraft.core.component.BlockTransformer$TransformType"]}
+    if types != {"single_block", "copper_chest"}:
+        die(f"BlockTransformer.TransformType is {sorted(types)}: server/transformers.cpp knows single_block and copper_chest")
+    faces = ["down", "up", "north", "south", "west", "east"]  # Direction, by ordinal
+
+    def same_properties(a: str, b: str, what: str) -> int:
+        """`b`'s first state if the server can have it in the world, else 0."""
+        if a not in block_ids or b not in block_ids:
+            die(f"{what}: {a} -> {b} names a block that is none")
+        if game["blocks"][a]["properties"] != game["blocks"][b]["properties"]:
+            die(f"{what}: {a} and {b} have other properties - withPropertiesOf is no offset then")
+        return first[b] if in_world(a) and in_world(b) else 0
+
+    transformer_first, transforms, rules = [0], [], []
+    for short in names:
+        name = "minecraft:" + short
+        if name in UNPORTED_TRANSFORMERS:
+            transformer_first.append(len(transforms))
+            continue
+        if name not in PORTED_TRANSFORMERS:
+            die(f"block transformer {name} is new: port it (PORTED_TRANSFORMERS) or say what it would take "
+                "(UNPORTED_TRANSFORMERS)")
+        for i, tr in enumerate(json.loads(vanilla.zip.read(f"data/minecraft/block_transformer/{short}.json"))):
+            where = f"block transformer {name}, transform {i}"
+            extra = set(tr) - {"block_state_provider", "item_damage_per_use", "sound", "particle", "transform_type",
+                               "update_from_neighbors", "disallowed_faces"}
+            if extra:  # loot, drop_strategy, consume_on_use
+                die(f"{where}: {sorted(extra)} - server/transformers.cpp has no word for that")
+            provider = tr["block_state_provider"]
+            if provider.get("type") != "minecraft:rule_based" or set(provider) != {"type", "rules"}:
+                die(f"{where}: its provider is not rules alone")
+            if not isinstance(tr["sound"], str):
+                die(f"{where}: a sound that is no registered event")
+            start = len(rules)
+            for rule in provider["rules"]:
+                test, then = rule["if_true"], rule["then"]
+                if (set(rule) != {"if_true", "then"} or test.get("type") != "minecraft:matching_blocks"
+                        or set(test) != {"type", "blocks"} or not isinstance(test["blocks"], str)
+                        or then.get("type") != "minecraft:copy_properties" or set(then) != {"type", "source"}
+                        or not isinstance(then["source"], dict) or not set(then["source"]) <= {"id", "properties"}):
+                    die(f"{where}: a rule that is not 'one block becomes another with its properties': {rule}")
+                into = then["source"]["id"]
+                rules.append((block_ids[test["blocks"]], same_properties(test["blocks"], into, where),
+                              f"{test['blocks'].split(':', 1)[1]} -> {into.split(':', 1)[1]}"))
+            flags = (1 if tr.get("update_from_neighbors", True) else 0) | (2 if tr.get("transform_type") == "copper_chest" else 0)
+            if tr.get("transform_type", "single_block") not in types or tr.get("particle", "none") not in particles:
+                die(f"{where}: a transform type or a particle that is none")
+            transforms.append((start, len(rules) - start, sound(tr["sound"]), particles[tr.get("particle", "none")],
+                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"]))
+        transformer_first.append(len(transforms))
+    if any(v >= 1 << 16 for tr in transforms for v in tr[:4]) or len(transforms) > 255:
+        die("the block transforms do not fit their table")
+
+    t = ["// BlockTransformer.transformBlock (data/minecraft/block_transformer/): what an item with a\n"
+         "// BLOCK_TRANSFORMER component does to the block it is used on. A transformer is its transforms\n"
+         "// in order, a transform its rules in order.\n"
+         "struct BlockTransform {\n"
+         "    unsigned short first_rule, rules;  // kTransformRules[first_rule .. first_rule + rules)\n"
+         "    unsigned short sound;              // sound_event id\n"
+         "    unsigned short level_event;        // TransformParticle.levelEvent, 0 = none\n"
+         "    unsigned char disallowed_faces;    // a bit a Direction\n"
+         "    unsigned char flags;               // kTransformFromNeighbors | kTransformCopperChest\n"
+         "};\n"
+         "inline constexpr unsigned char kTransformFromNeighbors = 1;  // updateFromNeighbors: Block.updateFromNeighbourShapes first\n"
+         "inline constexpr unsigned char kTransformCopperChest = 2;    // TransformType.COPPER_CHEST: the other half is shown too\n"
+         "// A rule: this block becomes that one with its properties (CopyPropertiesProvider) - `into` is the\n"
+         "// first state of it, the offset stays. 0: a block the server cannot simulate, nothing is done.\n"
+         "struct TransformRule {\n    unsigned short block, into;\n};\n"]
+    t.append("// The transformers by name, sorted: kTransforms[kTransformerFirst[i] .. kTransformerFirst[i + 1]).\n"
+             f"// {', '.join(names)}; without transforms: not ported (gen_game.py, UNPORTED_TRANSFORMERS).\n"
+             f"inline constexpr unsigned char kTransformerFirst[{len(transformer_first)}] = {{"
+             f"{', '.join(map(str, transformer_first))}}};\n")
+    t.append(f"inline constexpr BlockTransform kTransforms[{max(len(transforms), 1)}] = {{\n")
+    for tr in transforms:
+        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}}},  // {tr[6].split(':', 1)[1]}\n")
+    t.append(f"}};\ninline constexpr TransformRule kTransformRules[{max(len(rules), 1)}] = {{\n")
+    for r in rules:
+        t.append(f"    {{{r[0]}, {r[1]}}},  // {r[2]}\n")
+    t.append("};\n")
+    # ItemStack.get(BLOCK_TRANSFORMER) of a stack whose patch says nothing of it: the item's own.
+    of = []
+    for item in item_names:
+        own = components_of(item).get("minecraft:block_transformer")
+        if own is not None and (not isinstance(own, str) or own[len("minecraft:"):] not in names):
+            die(f"{item}: its block_transformer is {own}, not one of {names}")
+        of.append(names.index(own[len("minecraft:"):]) + 1 if own else 0)
+    t.append("// The item's default BLOCK_TRANSFORMER: its place in kTransformerFirst + 1, 0 = it has none.\n"
+             f"inline constexpr unsigned char kTransformerOf[{len(of)}] = {{\n    {', '.join(map(str, of))}\n}};\n")
+    # HoneycombItem.WAXABLES: getWaxed(state) is the waxed block withPropertiesOf(state).
+    statics = game["statics"]["net.minecraft.world.item.HoneycombItem"]
+    waxables = statics["WAXABLES"]
+    if {v: k for k, v in waxables.items()} != statics["WAX_OFF_BY_BLOCK"]:
+        die("HoneycombItem.WAX_OFF_BY_BLOCK is not WAXABLES the other way round")
+    waxed = [0] * len(block_ids)
+    for plain, with_wax in waxables.items():
+        waxed[block_ids[plain]] = same_properties(plain, with_wax, "HoneycombItem.WAXABLES")
+    t.append("// HoneycombItem.WAXABLES by block: the first state of the block it is with wax on (the offset stays),\n"
+             "// 0 = it takes none - or is a block the server cannot simulate.\n"
+             f"inline constexpr unsigned short kWaxed[{len(waxed)}] = {{\n    {', '.join(map(str, waxed))}\n}};\n\n")
+    return "".join(t)
 
 
 def ported_item(game_item: dict) -> str:

@@ -88,6 +88,24 @@ u32 item_rarity(u32 item) { return item < std::size(cmd::kItems) ? cmd::kItems[i
 std::string_view entity_type_name(u32 type) { return type < gen::entity_type::kCount ? gen::entity_type::kNames[type] : "?"; }
 bool summonable(u32 type) { return type < gen::entity_type::kCount && cmd::kSummonable[type]; }
 u32 spawn_egg_of(u32 type) { return type < std::size(gen::kSpawnEggOf) ? gen::kSpawnEggOf[type] : 0; }
+u32 waxed_block(u32 block) { return block < std::size(gen::kWaxed) ? gen::kWaxed[block] : 0; }
+u32 transformer_of(u32 item) { return item < std::size(gen::kTransformerOf) ? gen::kTransformerOf[item] : 0; }
+bool block_transform(u32 transformer, u32 block, u32 face, BlockTransform& out) {
+    if (transformer == 0 || transformer >= std::size(gen::kTransformerFirst)) return false;
+    for (u32 t = gen::kTransformerFirst[transformer - 1]; t < gen::kTransformerFirst[transformer]; ++t) {
+        const gen::BlockTransform& transform = gen::kTransforms[t];
+        if (transform.disallowed_faces >> face & 1) continue;
+        // RuleBasedStateProvider.getOptionalState: the first rule that holds - each asks which
+        // block it is.
+        for (u32 r = transform.first_rule, end = r + transform.rules; r < end; ++r) {
+            if (gen::kTransformRules[r].block != block) continue;
+            out = {gen::kTransformRules[r].into, transform.sound, transform.level_event,
+                   (transform.flags & gen::kTransformFromNeighbors) != 0, (transform.flags & gen::kTransformCopperChest) != 0};
+            return true;
+        }
+    }
+    return false;
+}
 
 u32 block_property_count(u32 block) {
     DCHECK(block < state::kBlockCount);

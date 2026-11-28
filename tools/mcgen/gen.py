@@ -1823,6 +1823,13 @@ namespace proto::gen {
     t.append(", ".join(str(egg_of.get(i, 0)) for i in range(len(type_ids))))
     t.append("\n};\n\n")
 
+    def in_world(name: str) -> bool:
+        blk = next(x for x in ext_blocks if x["name"] == name)
+        return bool(placement_kind(blk, ext_items.get(blk.get("item")), ported_of[name]))
+
+    t.append(gen_game.block_transforms(vanilla, game, block_ids, first, in_world, sound,
+                                       sorted(item_ids, key=item_ids.get), item_default_components))
+
     # Collision boxes: kCollisionBoxes[kCollisionFirst[id] .. kCollisionFirst[id + 1])
     offsets = [0]
     for sh in shapes:

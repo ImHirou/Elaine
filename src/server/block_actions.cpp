@@ -227,12 +227,17 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // swing again in the same tick, which no client can tell from one.
         last_use_face_ = u.direction;
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand) : Used::kPass;
-        // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn.
+        // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
+        // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
         if (used == Used::kPass && !unknown && !held.empty()) {
             if (held.info().kind == gen::item_kind::kSpawnEgg)
                 used = use_spawn_egg(pi, u, held);
+            else if (held.info().kind == gen::item_kind::kHoneycomb)
+                used = use_honeycomb(pi, u);
             else if (place_block(pi, u, held))
                 used = Used::kSuccess;
+            else
+                used = transform_block(pi, u, held);
         }
         // (SUCCESS_SERVER: the client did not know it would - a sign whose editor opens - and is
         // shown its own arm with everybody else.)

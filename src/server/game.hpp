@@ -568,6 +568,7 @@ class Game {
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;
+    bool chest_other_half(world::BlockState state, proto::BlockPos pos, proto::BlockPos& other) const;
     // ---- blocks whose state is their shape: slabs, stairs, fences, panes, walls... (server/block_shapes.cpp)
     world::BlockState shaped_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                            proto::BlockPos at, bool replacing_clicked) const;
@@ -602,6 +603,9 @@ class Game {
     Used use_bucket(u32 pi, const ItemStack& held);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
+    // ---- a block made another by an item: wax, an axe (server/transformers.cpp)
+    Used use_honeycomb(u32 pi, const proto::sb::UseItemOn& u);
+    Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     // ---- spawn eggs (server/spawn_eggs.cpp)
     Used use_spawn_egg(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     Used use_spawn_egg(u32 pi, const ItemStack& held);

@@ -211,6 +211,31 @@ at all: what a class below those saves (a pig's variant, a villager's trades), `
 attributes, effects, passengers. `NoGravity` reaches the body of what moves here (a mob, a primed
 TNT, a falling block: `Entity.getGravity` is 0 for it), and stays with its chunk.
 
+### Wax and the axe (`server/transformers.cpp`)
+
+Two ways an item makes the block it is used on another block. A honeycomb is a class
+(`HoneycombItem.useOn`, `PORTED_ITEMS`): copper becomes the block `WAXABLES` names for it, with
+the properties it had (`world::waxed_block`: a table by block, the state's offset stays). An axe
+is none: since 26.x `Item.useOn` asks the stack for its `block_transformer` component, which
+names an entry of the registry `data/minecraft/block_transformer/` - a list of transforms, each
+a state provider, a sound, a particle, the faces it may not be used on. `gen_game.py`
+(`block_transforms`) turns the axe's file into tables - every rule in it is "this block becomes
+that one with its properties" - and stops at anything it has no table for; the hoe's and the
+shovel's files ask about the block above and make farmland and paths, and are left out by name
+(`UNPORTED_TRANSFORMERS`). `Game::transform_block` is `BlockTransformer.transformBlock`: the
+shield in the other hand that takes the click instead, the first transform with a rule for the
+block, the new state shaped by its neighbours where the transform says so, the sound and the
+level event to everyone but the player, and - a copper chest - the particles on the other half
+too, which becomes the same block by its own `updateShape`.
+
+A stack's transformer is its item's: `block_transformer` is not a component a patch may set
+here (it may take it away). A rule whose result is a block the server cannot simulate - copper
+doors, trapdoors, bulbs, lightning rods, golem statues - does nothing. Everyone is creative, so
+no honeycomb is used up and no axe wears. Compared with a vanilla 26.3 server by
+`tools/vanilla/swing_probe.py`: the blocks, sounds and level events are the same; the one
+difference is the second `swing_animation` vanilla sends for any successful `use_item_on`
+(`handleUseItemOn` holds the branch twice), as for a block that is placed.
+
 ### Spawn eggs (`server/spawn_eggs.cpp`)
 
 An egg is a `SpawnEggItem` (`ItemInfo::kind`, entered in `PORTED_ITEMS`), and what it makes is not

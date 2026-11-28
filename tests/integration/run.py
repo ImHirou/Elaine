@@ -2663,6 +2663,102 @@ def copper_chests(srv: Server):
     assert shows(collect(a), {(5, -60, 10): waxed + LEFT, (6, -60, 10): waxed + RIGHT})
 
 
+@test()
+def wax_and_axe(srv: Server):
+    """A honeycomb waxes copper (HoneycombItem.useOn); an axe takes the wax off, scrapes copper a
+    stage back and strips a log (the axe block transformer: BlockTransformer.transformBlock). The
+    block keeps its properties, the others hear it and see its particles, whoever did it is told
+    neither (its client did both), and a creative player's stack stays what it was. A pair of
+    copper chests changes as one."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    for slot, (item, count) in enumerate((("kHoneycomb", 3), ("kIronAxe", 1), ("kStick", 1), ("kExposedCopperChest", 2))):
+        give(a, 36 + slot, I[item], count)
+    hold = lambda slot: a.send("set_carried_item", struct.pack(">h", slot))  # noqa: E731
+    seq = [0]
+
+    def use_on(pos: tuple) -> tuple:
+        """Alice clicks the top of a block: what it is afterwards (she is always told), and what
+        Bob heard and saw of it - (sound, position) and (level event, position)."""
+        sounds, events, own = len(b.sounds), len(b.level_events), (len(a.sounds), len(a.level_events))
+        seq[0] += 1
+        click(a, pos, 1, seq=seq[0])
+        changed = collect(a)
+        collect(b)
+        assert (len(a.sounds), len(a.level_events)) == own, (a.sounds[own[0]:], a.level_events[own[1]:])
+        return (changed[pos], [(x[0], x[2]) for x in b.sounds[sounds:]], [(x[0], x[1]) for x in b.level_events[events:]])
+
+    def state_of(line: str, pos: tuple) -> int:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"][pos]
+
+    block, stairs, log = (8, -60, 10), (10, -60, 10), (12, -60, 10)
+    exposed = state_of("exposed_copper", block)
+    waxed_stairs = state_of("waxed_exposed_cut_copper_stairs[facing=east,half=top]", stairs)
+    oak = state_of("oak_log[axis=x]", log)
+    middle = lambda pos: (pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5)  # noqa: E731
+    wax_on, wax_off, scrape, strip = (mc.SOUND[k] for k in ("kItemHoneycombWaxOn", "kItemAxeWaxOff", "kItemAxeScrape", "kItemAxeStrip"))
+
+    # Wax on: the waxed block; once.
+    assert exposed == mc.BLOCK["kExposedCopper"]
+    got = use_on(block)
+    assert got == (mc.BLOCK["kWaxedExposedCopper"], [(wax_on, middle(block))], [(3003, block)]), got
+    assert use_on(block) == (mc.BLOCK["kWaxedExposedCopper"], [], [])
+    assert server_menu(a)[36] == plain("kHoneycomb", 3)          # a creative player's
+    # A stick is no axe.
+    hold(2)
+    assert use_on(block) == (mc.BLOCK["kWaxedExposedCopper"], [], [])
+    # The axe: the wax comes off, then the copper is scraped a stage back - and no further.
+    hold(1)
+    assert use_on(block) == (exposed, [(wax_off, middle(block))], [(3004, block)])
+    assert use_on(block) == (mc.BLOCK["kCopperBlock"], [(scrape, middle(block))], [(3005, block)])
+    assert use_on(block) == (mc.BLOCK["kCopperBlock"], [], [])
+    assert server_menu(a)[37] == plain("kIronAxe", 1)             # ...and whole
+    # Stairs stay the stairs they were; a log keeps its axis, and makes no particles.
+    off = waxed_stairs - mc.BLOCK["kWaxedExposedCutCopperStairs"]
+    assert use_on(stairs)[0] == mc.BLOCK["kExposedCutCopperStairs"] + off
+    assert use_on(stairs)[0] == mc.BLOCK["kCutCopperStairs"] + off
+    got = use_on(log)
+    assert got == (mc.BLOCK["kStrippedOakLog"] + (oak - mc.BLOCK["kOakLog"]), [(strip, middle(log))], []), got
+    assert use_on(log) == (got[0], [], [])
+
+    # A pair of chests: sneaking, or the click opens it. Scraped, both halves are new copper, and
+    # both show it; waxed, both are waxed - the sound twice, where the click was.
+    left, right = (8, -60, 13), (9, -60, 13)
+    hold(3)
+    for pos in (left, right):
+        seq[0] += 1
+        click(a, (pos[0], -61, pos[2]), 1, seq=seq[0])
+    pair = collect(a)
+    side = {pos: pair[pos] - mc.BLOCK["kExposedCopperChest"] for pos in (left, right)}
+    assert sorted(side.values()) == [LEFT, RIGHT], pair
+    a.send("player_input", bytes([INPUT_SHIFT]))
+    hold(1)
+    events = len(b.level_events)
+    seq[0] += 1
+    click(a, left, 1, seq=seq[0])
+    changed = collect(a)
+    collect(b)
+    assert shows(changed, {pos: mc.BLOCK["kCopperChest"] + side[pos] for pos in (left, right)}), changed
+    assert [(x[0], x[1]) for x in b.level_events[events:]] == [(3005, left), (3005, right)], b.level_events[events:]
+    hold(0)
+    sounds, events = len(b.sounds), len(b.level_events)
+    seq[0] += 1
+    click(a, right, 1, seq=seq[0])
+    changed = collect(a)
+    collect(b)
+    assert shows(changed, {pos: mc.BLOCK["kWaxedCopperChest"] + side[pos] for pos in (left, right)}), changed
+    assert [(x[0], x[2]) for x in b.sounds[sounds:]] == [(wax_on, middle(right))] * 2, b.sounds[sounds:]
+    assert [(x[0], x[1]) for x in b.level_events[events:]] == [(3003, right), (3003, left)], b.level_events[events:]
+    a.send("player_input", bytes([0]))
+    assert a.window is None                                        # no click opened it
+
+
 @test(random_tick_speed=4096, simulation_distance=2)
 def copper_chest_weathers(srv: Server):
     """A copper chest weathers as copper does, and is the same chest after it: with what it held.

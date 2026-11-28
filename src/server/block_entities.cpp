@@ -155,6 +155,14 @@ bool Game::copper_chest_may_weather(BlockState state, BlockPos pos) const {
     return be && ((be->data & kOpaqueBlockEntity) || chests_[be->data].open == 0);
 }
 
+// ChestBlock.getConnectedBlockPos, of a chest that is half of a pair: where the other half is.
+bool Game::chest_other_half(BlockState state, BlockPos pos, BlockPos& other) const {
+    const ChestState c = chest_state(state);
+    if (c.type == kSingle) return false;
+    other = step(pos, connected_direction(c));
+    return true;
+}
+
 // Containers.dropContents: every stack falls out in pieces of 10 to 30, all pieces of a stack
 // from one random place inside the block, each tossed its own way (RandomSource.triangle).
 void Game::drop_contents(BlockPos pos, ItemStack* items, u32 n) {
