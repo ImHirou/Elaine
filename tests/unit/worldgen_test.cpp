@@ -709,7 +709,7 @@ TEST(Worldgen, GeneratorHandsAWorkerItsChunk) {
     EXPECT_TRUE(made.fresh);
     ASSERT_TRUE(made.unmade);
     world::GenChunk terrain_of_it;
-    generator.make_base(cx, cz, terrain_of_it);
+    generator.make_base(cx, cz, world::GenAround{}, terrain_of_it);
     world::made_chunk(terrain_of_it, layout, made);
     EXPECT_FALSE(made.unmade);
     // Its blocks are vanilla's (the hash the script has of them).
@@ -754,7 +754,7 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     const i32 cx = in.i32_(), cz = in.i32_();
     OverworldGenerator generator(seed);
     world::GenChunk made;
-    generator.make_base(cx, cz, made);
+    generator.make_base(cx, cz, world::GenAround{}, made);
     EXPECT_EQ(made.x, cx);
     EXPECT_EQ(made.z, cz);
     EXPECT_EQ(made.sections_count, Terrain::kSections);

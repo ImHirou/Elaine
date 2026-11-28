@@ -215,7 +215,7 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
         for (i32 dz = -1; dz <= 1; ++dz)
             for (i32 dx = -1; dx <= 1; ++dx) {
                 owned.push_back(std::make_unique<world::GenChunk>());
-                generator.make_base(cx + dx, cz + dz, *owned.back());
+                generator.make_base(cx + dx, cz + dz, world::GenAround{}, *owned.back());
                 nine[(dx + 1) + (dz + 1) * 3] = owned.back().get();
             }
         Region region(*work, generator.world(), nine, cx - 1, cz - 1, 3, 3);
@@ -376,7 +376,7 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
             world::GenChunk* sixteen[16];
             for (i32 i = 0; i < 16; ++i) {
                 owned.push_back(std::make_unique<world::GenChunk>());
-                generator.make_base(x0 + (i & 3), z0 + (i >> 2), *owned.back());
+                generator.make_base(x0 + (i & 3), z0 + (i >> 2), world::GenAround{}, *owned.back());
                 sixteen[i] = owned.back().get();
             }
             Region region(*work, generator.world(), sixteen, x0, z0, 4, 4);
@@ -412,10 +412,10 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
             if (everything) {
                 for (i32 i = 0; i < 16; ++i) {
                     again.push_back(std::make_unique<world::GenChunk>());
-                    generator.make_base(x0 + (i & 3), z0 + (i >> 2), *again.back());
+                    generator.make_base(x0 + (i & 3), z0 + (i >> 2), world::GenAround{}, *again.back());
                     task[i] = again.back().get();
                 }
-                generator.decorate(task, x0, z0, 1);
+                generator.decorate(task, x0, z0, 1, world::GenAround{});
             }
             for (i32 i = 0; i < 16; ++i) {
                 const world::GenChunk& c = *sixteen[i];
@@ -464,7 +464,7 @@ TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
             world::GenChunk* nine[9];
             for (i32 i = 0; i < 9; ++i) {
                 owned.push_back(std::make_unique<world::GenChunk>());
-                generator.make_base(cx - 1 + i % 3, cz - 1 + i / 3, *owned.back());
+                generator.make_base(cx - 1 + i % 3, cz - 1 + i / 3, world::GenAround{}, *owned.back());
                 nine[i] = owned.back().get();
             }
             Region region(*work, generator.world(), nine, cx - 1, cz - 1, 3, 3);

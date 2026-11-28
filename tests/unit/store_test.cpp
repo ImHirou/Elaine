@@ -661,7 +661,7 @@ namespace {
 // elsewhere.
 struct Stages final : ChunkGenerator {
     bool staged() const override { return true; }
-    void make_base(i32 cx, i32 cz, GenChunk& out) override {
+    void make_base(i32 cx, i32 cz, const GenAround&, GenChunk& out) override {
         out.x = cx;
         out.z = cz;
         out.sections_count = static_cast<u8>(kOverworld.sections);
@@ -675,7 +675,7 @@ struct Stages final : ChunkGenerator {
         for (auto& map : out.height) std::fill(std::begin(map), std::end(map), i16{0});
         made.fetch_add(1);
     }
-    void decorate(GenChunk* const* area, i32, i32, u32 pass) override {
+    void decorate(GenChunk* const* area, i32, i32, u32 pass, const GenAround&) override {
         for (i32 i = 0; i < 4; ++i) {
             const i32 cx = 1 + (i & 1), cz = 1 + (i >> 1);
             const GenChunk& centre = *area[cx + cz * 4];
@@ -719,7 +719,7 @@ std::map<Place, std::vector<BlockState>> stages_the_long_way(i32 r) {
         for (i32 x = -r - kMargin; x <= r + kMargin; ++x) {
             auto& c = chunks[{x, z}];
             c = std::make_unique<GenChunk>();
-            gen.make_base(x, z, *c);
+            gen.make_base(x, z, GenAround{}, *c);
         }
     for (u32 pass = 1; pass <= GenPipeline::kPasses; ++pass)
         for (i32 b = GenPipeline::area_b(pass, -r - kMargin) - 1; b <= GenPipeline::area_b(pass, r + kMargin) + 1; ++b)
@@ -732,7 +732,7 @@ std::map<Place, std::vector<BlockState>> stages_the_long_way(i32 r) {
                     whole = it != chunks.end() && it->second->version == pass - 1;
                     if (whole) area[i] = it->second.get();
                 }
-                if (whole) gen.decorate(area, GenPipeline::area_x0(pass, a), GenPipeline::area_z0(pass, b), pass);
+                if (whole) gen.decorate(area, GenPipeline::area_x0(pass, a), GenPipeline::area_z0(pass, b), pass, GenAround{});
             }
     std::map<Place, std::vector<BlockState>> out;
     for (i32 z = -r; z <= r; ++z)
@@ -768,7 +768,7 @@ TEST(ChunkBytes, WhatWasKeptWaitsForBlocksMadeInStages) {
     EXPECT_EQ(gen.made.load(), 0u);
     ASSERT_EQ(lc.chunk.keep.len, sizeof tags);
     GenChunk blocks;
-    gen.make_base(3, -2, blocks);
+    gen.make_base(3, -2, GenAround{}, blocks);
     const std::vector<BlockState> want = blocks_of(blocks.sections);
     made_chunk(blocks, kOverworld, lc);
     EXPECT_FALSE(lc.unmade);

@@ -32,6 +32,13 @@
 // then it goes, and is made again if it is ever needed - the same, to the bit (a build with
 // DCHECKs compares whatever it makes twice).
 //
+// A generator of structures (ChunkGenerator::has_starts) has one thing more to make, before any
+// terrain: what starts in each square of chunks (world/gen_starts.hpp). The terrain of a chunk and
+// the decoration of an area wait for the squares a structure could reach them from - those of the
+// chunks within eight - and are handed them to read. A square is made once and read by many tasks
+// at a time, which is why it is never changed; it is counted, kept and thrown away with the chunks,
+// except while a task that was handed it is out or a node that is wanted waits for it.
+//
 // Tick thread only; the workers see nothing of it but the chunks of their task.
 #pragma once
 
@@ -81,8 +88,10 @@ class GenPipeline {
     u32 running() const { return running_; }            // tasks out with the workers
     usize kept_bytes() const { return kept_bytes_; }    // of chunks that wait here, wanted or not
     usize kept_chunks() const { return kept_chunks_; }
-    u64 terrains_made() const { return terrains_; }  // tasks done so far: chunks of terrain...
-    u64 areas_made() const { return areas_; }        // ...and areas decorated
+    u64 terrains_made() const { return terrains_; }     // tasks done so far: chunks of terrain...
+    u64 areas_made() const { return areas_; }           // ...and areas decorated...
+    u64 squares_made() const { return squares_made_; }  // ...and squares of starts
+    usize kept_squares() const { return kept_squares_; }
 
     // The geometry (tests, and whoever wants to know what a request costs). A pass is 1 .. 4; an
     // area of it is named by (a, b) and holds the chunks x0 .. x0 + 3, z0 .. z0 + 3.
@@ -105,21 +114,38 @@ class GenPipeline {
         i32 a = 0, b = 0;
         u8 pass = 0;
         State state = kFree;
-        bool wanted = false;  // a chunk that is asked for is made of it
-        u16 have = 0;         // which of in[] are here
-        u16 making = 0;       // pass 1: whose terrain is out with a worker
-        u16 asked = 0;        // pass 5: which are asked for and not here
-        u64 seq = 0;          // the request it is first wanted by
-        u64 touched = 0;      // when a chunk last came to it or was asked of it
+        bool wanted = false;   // a chunk that is asked for is made of it
+        bool counted = false;  // ...and the squares around it know that it waits for them
+        u16 have = 0;          // which of in[] are here
+        u16 making = 0;        // pass 1: whose terrain is out with a worker
+        u16 asked = 0;         // pass 5: which are asked for and not here
+        u64 seq = 0;           // the request it is first wanted by
+        u64 touched = 0;       // when a chunk last came to it or was asked of it
         GenChunk* in[16] = {};
     };
-    struct Entry {  // something to start: an area's task (slot kWhole), or the terrain of one of its chunks
+    // What starts in a square of chunks (world/gen_starts.hpp), or the wish for it.
+    struct Square {
+        enum State : u8 { kFree, kAbsent, kQueued, kRunning, kHere };
+        u64 key = 0;
+        u32 index = 0;  // its place in squares_
+        i32 sx = 0, sz = 0;
+        State state = kFree;
+        u32 pins = 0;     // tasks that are out and were handed it
+        u32 wanters = 0;  // nodes that are wanted and have it around them
+        u64 seq = 0;      // the request it was first wanted by
+        u64 touched = 0;
+        GenStarts* starts = nullptr;
+        std::vector<u32> waiting;  // nodes to look at again when it is here
+    };
+    struct Entry {  // something to start: an area's task (slot kWhole), the terrain of one of its chunks, or (kSquare) a square
         u64 seq, order, key;
         u32 node;
         u32 slot;
     };
     struct AreaJob;
-    static constexpr u32 kWhole = 16, kOutput = kPasses + 1;
+    struct TerrainJob;
+    struct StartsJob;
+    static constexpr u32 kWhole = 16, kSquare = 17, kOutput = kPasses + 1;
 
     static u64 key_of(u32 pass, i32 a, i32 b);
     Node* find(u32 pass, i32 a, i32 b);
@@ -127,7 +153,16 @@ class GenPipeline {
     void free_node(Node& n);
     void drop(Node& n);
     void want(Node& n, u64 seq);
+    void advance(Node& n);
     void queue(Node& n, u32 slot);
+    Square* find_square(i32 sx, i32 sz);
+    Square& square(i32 sx, i32 sz);
+    void count(Node& n, bool on);
+    bool ready(Node& n);
+    void around(const Node& n, GenAround& out);
+    void pin(const GenAround& around, bool on);
+    void drop_square(Square& s);
+    static usize bytes_of(const GenStarts& s) { return sizeof(GenStarts) + s.bytes.capacity(); }
     Node& give(u32 pass, GenChunk* g);
     void settle(Node& n);
     void start();
@@ -139,6 +174,8 @@ class GenPipeline {
     static void terrain_done(base::Task& t);
     static void area_work(base::Task& t);
     static void area_done(base::Task& t);
+    static void starts_work(base::Task& t);
+    static void starts_done(base::Task& t);
 
     base::Workers& workers_;
     ChunkGenerator& gen_;
@@ -148,15 +185,22 @@ class GenPipeline {
     std::vector<u32> free_;
     std::unordered_map<u64, u32> index_;     // looked at a few times a task, never per tick
     std::unordered_map<u64, u64> requests_;  // the chunks asked for, and each one's turn
-    std::vector<Entry> heap_;                // what can be started, the earliest request's first
+    const bool has_starts_;
+    std::deque<Square> squares_;
+    std::vector<u32> free_squares_;
+    std::unordered_map<u64, u32> square_index_;
+#ifndef NDEBUG
+    std::unordered_map<u64, u64> square_hash_;  // what each square was when it was last made: made again, it is the same
+#endif
+    std::vector<Entry> heap_;  // what can be started, the earliest request's first
     u64 order_ = 0;
     u32 running_ = 0, cap_ = 2;
     bool held_ = false, stopped_ = false, stale_ = false;
     u64 now_ = 0, swept_ = 0;
     u64 keep_ = 12000;                 // ten minutes of ticks
     usize budget_ = usize{256} << 20;  // (chosen without a measurement)
-    usize kept_bytes_ = 0, kept_chunks_ = 0;
-    u64 terrains_ = 0, areas_ = 0;
+    usize kept_bytes_ = 0, kept_chunks_ = 0, kept_squares_ = 0;
+    u64 terrains_ = 0, areas_ = 0, squares_made_ = 0;
 };
 
 }  // namespace world

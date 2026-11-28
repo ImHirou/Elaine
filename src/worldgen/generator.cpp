@@ -58,7 +58,7 @@ bool OverworldGenerator::spawn_origin(i32& x, i32& z) {
     return true;
 }
 
-void OverworldGenerator::make_base(i32 cx, i32 cz, world::GenChunk& out) {
+void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround&, world::GenChunk& out) {
     namespace wg = proto::gen::worldgen;
     namespace hm = world::heightmap;
     Work& w = work_for(world_);
@@ -100,9 +100,10 @@ void OverworldGenerator::make_base(i32 cx, i32 cz, world::GenChunk& out) {
     out.fluid_ticks.clear();
     out.block_entities.clear();
     out.tags.clear();
+    out.notes.clear();
 }
 
-void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass) {
+void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround&) {
     // What a thread decorates with: three megabytes of blocks spread out, kept from one area to the next.
     struct Decoration {
         RegionWork region;
@@ -125,7 +126,7 @@ void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, 
 bool OverworldGenerator::generate_whole(world::LoadedChunk& out) {
     DCHECK(out.chunk.sections_count == Terrain::kSections);
     world::GenChunk made;
-    make_base(out.chunk.x, out.chunk.z, made);
+    make_base(out.chunk.x, out.chunk.z, world::GenAround{}, made);
     world::finish_chunk(made, out);
     return true;
 }

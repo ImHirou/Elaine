@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "world/chunk.hpp"
+#include "world/gen_starts.hpp"
 
 namespace world {
 
@@ -27,13 +28,20 @@ class ChunkGenerator {
     // a chunk is of itself, read from no other chunk - then, area by area, what the features of the
     // chunks put into each other.
     virtual bool staged() const { return false; }
-    // The chunk at (cx, cz) as it is before any feature: version 0.
-    virtual void make_base(i32 /*cx*/, i32 /*cz*/, GenChunk& /*out*/) {}
+    // Whether anything starts anywhere (world/gen_starts.hpp): a generator of structures makes what
+    // starts in a square of chunks before the terrain of any chunk within reach of it.
+    virtual bool has_starts() const { return false; }
+    // What starts in the square (sx, sz): a function of the square, read from no chunk. The
+    // caller's, to delete.
+    virtual GenStarts* make_starts(i32 /*sx*/, i32 /*sz*/) { return nullptr; }
+    // The chunk at (cx, cz) as it is before any feature: version 0. `around`: what starts within
+    // reach of it (all null for a generator without starts).
+    virtual void make_base(i32 /*cx*/, i32 /*cz*/, const GenAround& /*around*/, GenChunk& /*out*/) {}
     // One step of the features (world/gen_pipeline.hpp): `area` is 4 x 4 chunks, by x + z * 4, the
     // first at (x0, z0), all at version `pass` - 1. The four in the middle are decorated - (1, 1),
     // (2, 1), (1, 2), (2, 2), in that order, each reading and writing the nine around it - and all
     // sixteen leave at version `pass`. One virtual call a task.
-    virtual void decorate(GenChunk* const* /*area*/, i32 /*x0*/, i32 /*z0*/, u32 /*pass*/) {}
+    virtual void decorate(GenChunk* const* /*area*/, i32 /*x0*/, i32 /*z0*/, u32 /*pass*/, const GenAround& /*around*/) {}
     // Where a world of this generator begins: the block its players are to appear around, if the
     // generator has a say in that (a world of terrain: where the climate is right). False: it has none.
     virtual bool spawn_origin(i32& /*x*/, i32& /*z*/) { return false; }

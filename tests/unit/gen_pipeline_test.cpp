@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,32 +34,153 @@ u64 mix(u64 h, u64 v) {
 // each of the nine what it read, mixed with what was there. A chunk that is decorated out of
 // turn, or twice, or beside the wrong version of a neighbour, comes out as other numbers - and so
 // does every chunk made of it afterwards.
+//
+// With `structures` it has those too. One starts in every fifth chunk or so and is one piece, which
+// stands in the chunk and - as its numbers say - in the chunks beside it: one to three chunks a
+// side. The terrain of a chunk is made of the pieces that stand in it; and a piece is placed in each
+// of its chunks as the chunk is decorated, and learns while it is: the first chunk it is placed in
+// gives it a "height" made of what that chunk is then, and some later chunk may set its "flag". What
+// it knows goes into every chunk it is placed in afterwards. A piece is one thing for all its
+// chunks: in vanilla an object they share (`shared`, where the test wants it that way), here notes
+// that travel with the chunks.
 class Mixer final : public ChunkGenerator {
   public:
     static constexpr u32 kNumbers = 8;
 
+    struct Piece {
+        i32 x, z;            // the chunk it starts in
+        i32 x0, z0, x1, z1;  // the chunks it stands in
+    };
+    struct Knows {
+        i32 height = 0, flag = 0;
+    };
+
+    explicit Mixer(bool structures = false, std::map<std::pair<i32, i32>, Knows>* shared = nullptr)
+        : structures(structures), shared(shared) {}
+
+    static bool starts_at(i32 cx, i32 cz, Piece& p) {
+        const u64 h = mix(mix(0x57a27, static_cast<u32>(cx)), static_cast<u32>(cz));
+        if (h % 5 != 0) return false;
+        p = {cx,
+             cz,
+             cx - static_cast<i32>(h >> 8 & 1),
+             cz - static_cast<i32>(h >> 9 & 1),
+             cx + static_cast<i32>(h >> 10 & 1),
+             cz + static_cast<i32>(h >> 11 & 1)};
+        return true;
+    }
+
     bool staged() const override { return true; }
-    void make_base(i32 cx, i32 cz, GenChunk& out) override {
+    bool has_starts() const override { return structures; }
+    GenStarts* make_starts(i32 sx, i32 sz) override {
+        auto* s = new GenStarts{sx, sz, {}};
+        for (i32 x = sx << kStartsShift; x < (sx + 1) << kStartsShift; ++x)
+            for (i32 z = sz << kStartsShift; z < (sz + 1) << kStartsShift; ++z) {
+                Piece piece;
+                if (!starts_at(x, z, piece)) continue;
+                const u8* bytes = reinterpret_cast<const u8*>(&piece);
+                s->bytes.insert(s->bytes.end(), bytes, bytes + sizeof piece);
+            }
+        squares.fetch_add(1, std::memory_order_relaxed);
+        return s;
+    }
+    // The pieces that stand in a chunk, by where they start - x, then z - as the squares around say;
+    // every square a structure could reach the chunk from must have been handed over.
+    void pieces_at(const GenAround& around, i32 cx, i32 cz, std::vector<Piece>& out) {
+        out.clear();
+        if (!structures) return;
+        for (i32 x = cx - kStartsReach; x <= cx + kStartsReach; x += kStartsReach)
+            for (i32 z = cz - kStartsReach; z <= cz + kStartsReach; z += kStartsReach) {
+                const GenStarts* s = around.square_of(x, z);
+                if (!s || s->sx != x >> kStartsShift || s->sz != z >> kStartsShift) bad.store(true);
+            }
+        for (const GenStarts* s : around.squares) {
+            if (!s) continue;
+            for (usize at = 0; at + sizeof(Piece) <= s->bytes.size(); at += sizeof(Piece)) {
+                Piece piece;
+                std::memcpy(&piece, s->bytes.data() + at, sizeof piece);
+                if (cx >= piece.x0 && cx <= piece.x1 && cz >= piece.z0 && cz <= piece.z1) out.push_back(piece);
+            }
+        }
+        std::sort(out.begin(), out.end(), [](const Piece& a, const Piece& b) { return a.x != b.x ? a.x < b.x : a.z < b.z; });
+        // (...and they are the ones that start around it.)
+        u32 expected = 0;
+        for (i32 x = cx - 1; x <= cx + 1; ++x)
+            for (i32 z = cz - 1; z <= cz + 1; ++z) {
+                Piece piece;
+                expected += starts_at(x, z, piece) && cx >= piece.x0 && cx <= piece.x1 && cz >= piece.z0 && cz <= piece.z1;
+            }
+        if (expected != out.size()) bad.store(true);
+    }
+    void make_base(i32 cx, i32 cz, const GenAround& around, GenChunk& out) override {
         out.x = cx;
         out.z = cz;
         out.sections_count = 1;
         out.version = 0;
         out.decorated = false;
+        out.notes.clear();
         for (u32 k = 0; k < kNumbers; ++k)
             out.cells[k] = static_cast<u16>(mix(mix(static_cast<u32>(cx), static_cast<u32>(cz)), k));
+        std::vector<Piece> pieces;
+        pieces_at(around, cx, cz, pieces);
+        for (const Piece& piece : pieces)  // (the ground gives way to what stands in it)
+            for (u32 k = 0; k < kNumbers; ++k)
+                out.cells[k] = static_cast<u16>(mix(mix(out.cells[k], static_cast<u32>(piece.x)), static_cast<u32>(piece.z)));
         const std::lock_guard<std::mutex> lock(mutex);  // (a test's own bookkeeping)
         again += !made.insert({cx, cz}).second;
     }
-    void decorate(GenChunk* const* area, i32 x0, i32 z0, u32 pass) override {
+    // A piece placed in the chunk at (cx, cz) - `chunks(x, z)` is the chunk there, for the nine around.
+    template <class Chunks>
+    void place(Chunks&& chunks, i32 cx, i32 cz, const Piece& piece) {
+        GenChunk& centre = *chunks(cx, cz);
+        const GenNote key{piece.x, piece.z, 0, 0, 0, {0, 0}};
+        const GenNote* found = nullptr;
+        Knows knows;
+        bool first;
+        if (shared) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            const auto it = shared->find({piece.x, piece.z});
+            first = it == shared->end();
+            if (!first) knows = it->second;
+        } else {
+            found = latest_note(chunks, cx, cz, key, piece.x0, piece.z0, piece.x1, piece.z1);
+            first = !found;
+            if (found) knows = {found->words[0], found->words[1]};
+        }
+        bool changed = first;
+        if (first) knows.height = 1 + centre.cells[0] % 1000;  // what the first chunk it is placed in is like
+        if (!knows.flag && mix(centre.cells[1], static_cast<u32>(piece.x)) % 3 == 0) {  // a draw of this chunk's
+            knows.flag = 1 + (cx & 0xFFF) * 4096 + (cz & 0xFFF);
+            changed = true;
+        }
+        if (shared) {
+            const std::lock_guard<std::mutex> lock(mutex);
+            (*shared)[{piece.x, piece.z}] = knows;
+        } else {
+            GenNote now = key;
+            now.seq = (found ? found->seq : 0) + (changed ? 1 : 0);
+            now.words[0] = knows.height;
+            now.words[1] = knows.flag;
+            put_note(chunks, cx, cz, now, piece.x0, piece.z0, piece.x1, piece.z1);
+        }
+        for (u32 k = 0; k < kNumbers; ++k)
+            centre.cells[k] =
+                static_cast<u16>(mix(mix(centre.cells[k], static_cast<u32>(knows.height)), static_cast<u32>(knows.flag)));
+    }
+    void decorate(GenChunk* const* area, i32 x0, i32 z0, u32 pass, const GenAround& around) override {
         for (i32 i = 0; i < 16; ++i)
             if (area[i]->x != x0 + (i & 3) || area[i]->z != z0 + (i >> 2) || area[i]->version != pass - 1) bad.store(true);
         if (x0 != GenPipeline::area_x0(pass, GenPipeline::area_a(pass, x0)) ||
             z0 != GenPipeline::area_z0(pass, GenPipeline::area_b(pass, z0)))
             bad.store(true);
+        std::vector<Piece> pieces;
         for (i32 i = 0; i < 4; ++i) {
             const i32 cx = 1 + (i & 1), cz = 1 + (i >> 1);
             GenChunk& centre = *area[cx + cz * 4];
             if (centre.decorated) bad.store(true);
+            pieces_at(around, centre.x, centre.z, pieces);
+            for (const Piece& piece : pieces)
+                place([&](i32 x, i32 z) { return area[(x - x0) + (z - z0) * 4]; }, centre.x, centre.z, piece);
             u64 read = 0;
             for (i32 dz = -1; dz <= 1; ++dz)
                 for (i32 dx = -1; dx <= 1; ++dx)
@@ -78,7 +200,9 @@ class Mixer final : public ChunkGenerator {
     i32 spawn_height() const override { return 64; }
     bool is_flat() const override { return false; }
 
-    std::atomic<u64> areas{0};
+    const bool structures;
+    std::map<std::pair<i32, i32>, Knows>* const shared;
+    std::atomic<u64> areas{0}, squares{0};
     std::atomic<bool> bad{false};
     std::mutex mutex;
     std::set<std::pair<i32, i32>> made;  // the chunks whose terrain was made...
@@ -90,15 +214,38 @@ using Numbers = std::array<u16, Mixer::kNumbers>;
 // The same world the long way: a square of terrain, then every area of pass 1 that lies in it,
 // every area of pass 2 whose chunks have all been through pass 1, and so on. What has been
 // through all four is what a chunk is.
-std::map<At, Numbers> the_long_way(i32 x0, i32 z0, i32 x1, i32 z1) {
+// What starts around, for whoever makes chunks without a pipeline: every square, made when it is first needed.
+struct Squares {
+    explicit Squares(Mixer& gen) : gen(gen) {}
+    GenAround around(i32 x0, i32 z0) {  // of the area of 4 x 4 that begins there (or of a chunk)
+        GenAround out;
+        if (!gen.has_starts()) return out;
+        out.sx0 = (x0 - kStartsReach) >> kStartsShift;
+        out.sz0 = (z0 - kStartsReach) >> kStartsShift;
+        for (i32 sz = out.sz0; sz <= (z0 + 3 + kStartsReach) >> kStartsShift; ++sz)
+            for (i32 sx = out.sx0; sx <= (x0 + 3 + kStartsReach) >> kStartsShift; ++sx) {
+                auto& s = made[{sx, sz}];
+                if (!s) s.reset(gen.make_starts(sx, sz));
+                out.squares[(sx - out.sx0) + (sz - out.sz0) * 3] = s.get();
+            }
+        return out;
+    }
+    Mixer& gen;
+    std::map<At, std::unique_ptr<GenStarts>> made;
+};
+
+// (With structures: a piece is what vanilla's is, one thing that every chunk it stands in changes.)
+std::map<At, Numbers> the_long_way(i32 x0, i32 z0, i32 x1, i32 z1, bool structures = false) {
     constexpr i32 kMargin = 12;
-    Mixer gen;
+    std::map<At, Mixer::Knows> pieces;
+    Mixer gen(structures, &pieces);
+    Squares squares(gen);
     std::map<At, std::unique_ptr<GenChunk>> chunks;
     for (i32 z = z0 - kMargin; z <= z1 + kMargin; ++z)
         for (i32 x = x0 - kMargin; x <= x1 + kMargin; ++x) {
             auto& c = chunks[{x, z}];
             c = std::make_unique<GenChunk>();
-            gen.make_base(x, z, *c);
+            gen.make_base(x, z, squares.around(x, z), *c);
         }
     for (u32 pass = 1; pass <= GenPipeline::kPasses; ++pass) {
         for (i32 b = GenPipeline::area_b(pass, z0 - kMargin) - 1; b <= GenPipeline::area_b(pass, z1 + kMargin) + 1; ++b)
@@ -111,7 +258,9 @@ std::map<At, Numbers> the_long_way(i32 x0, i32 z0, i32 x1, i32 z1) {
                     whole = it != chunks.end() && it->second->version == pass - 1;
                     if (whole) area[i] = it->second.get();
                 }
-                if (whole) gen.decorate(area, GenPipeline::area_x0(pass, a), GenPipeline::area_z0(pass, b), pass);
+                if (whole)
+                    gen.decorate(area, GenPipeline::area_x0(pass, a), GenPipeline::area_z0(pass, b), pass,
+                                 squares.around(GenPipeline::area_x0(pass, a), GenPipeline::area_z0(pass, b)));
             }
     }
     EXPECT_FALSE(gen.bad.load());
@@ -130,7 +279,8 @@ std::map<At, Numbers> the_long_way(i32 x0, i32 z0, i32 x1, i32 z1) {
 
 // A pipeline, its workers, and what it has made.
 struct Stand {
-    explicit Stand(u32 threads) : workers(threads), pipeline(workers, gen, &made, this) {}
+    explicit Stand(u32 threads, bool structures = false)
+        : gen(structures), workers(threads), pipeline(workers, gen, &made, this) {}
     ~Stand() {
         pipeline.stop();
         workers.drain();
@@ -199,15 +349,21 @@ TEST(GenPipeline, OneChunkIsMadeOfItsCone) {
     EXPECT_EQ(s.pipeline.waiting(), 0u);
 }
 
-TEST(GenPipeline, AWorldIsTheSameWhoeverMakesIt) {
+class GenPipelineOf : public testing::TestWithParam<bool> {};  // (whether the world has structures)
+INSTANTIATE_TEST_SUITE_P(Worlds, GenPipelineOf, testing::Bool(),
+                         [](const auto& info) { return info.param ? "WithStructures" : "Plain"; });
+
+TEST_P(GenPipelineOf, AWorldIsTheSameWhoeverMakesIt) {
+    const bool structures = GetParam();
     const i32 x0 = -7, z0 = 3, x1 = 4, z1 = 13;
-    const std::map<At, Numbers> want = the_long_way(x0, z0, x1, z1);
+    const std::map<At, Numbers> want = the_long_way(x0, z0, x1, z1, structures);
+    if (structures) EXPECT_NE(want, the_long_way(x0, z0, x1, z1, false));
     std::vector<At> all;
     for (i32 z = z0; z <= z1; ++z)
         for (i32 x = x0; x <= x1; ++x) all.push_back({x, z});
     for (const u32 threads : {0u, 1u, 4u}) {
         for (u32 order = 0; order < 3; ++order) {
-            Stand s(threads);
+            Stand s(threads, structures);
             std::vector<At> asked = all;
             if (order == 1) std::reverse(asked.begin(), asked.end());
             if (order == 2) std::shuffle(asked.begin(), asked.end(), std::mt19937(threads * 7 + 1));
@@ -219,17 +375,22 @@ TEST(GenPipeline, AWorldIsTheSameWhoeverMakesIt) {
             EXPECT_EQ(s.gen.again, 0u);
             EXPECT_EQ(s.gen.made.size(), s.pipeline.terrains_made());
             EXPECT_EQ(s.gen.areas.load(), s.pipeline.areas_made());
+            // ...and every square of starts once: the squares within reach of what was made.
+            EXPECT_EQ(s.gen.squares.load(), s.pipeline.squares_made());
+            EXPECT_EQ(s.pipeline.kept_squares(), s.pipeline.squares_made());
+            EXPECT_EQ(s.pipeline.squares_made() != 0, structures);
         }
     }
 }
 
 // With no room to keep anything, whatever nobody waits for goes at every look - and is made again
 // when the next chunk is asked for. The chunks are the same.
-TEST(GenPipeline, WhatIsThrownAwayIsMadeAgainTheSame) {
+TEST_P(GenPipelineOf, WhatIsThrownAwayIsMadeAgainTheSame) {
+    const bool structures = GetParam();
     const i32 x0 = 0, z0 = 0, x1 = 6, z1 = 6;
-    const std::map<At, Numbers> want = the_long_way(x0, z0, x1, z1);
+    const std::map<At, Numbers> want = the_long_way(x0, z0, x1, z1, structures);
     for (const u32 threads : {0u, 3u}) {
-        Stand s(threads);
+        Stand s(threads, structures);
         s.pipeline.set_budget(0);
         u64 now = 0;
         for (i32 z = z0; z <= z1; ++z)
@@ -238,12 +399,16 @@ TEST(GenPipeline, WhatIsThrownAwayIsMadeAgainTheSame) {
                 s.finish();
                 s.pipeline.tick(now += 20);
                 EXPECT_EQ(s.pipeline.kept_chunks(), 0u);
+                EXPECT_EQ(s.pipeline.kept_squares(), 0u);
                 EXPECT_EQ(s.pipeline.kept_bytes(), 0u);
             }
         EXPECT_FALSE(s.gen.bad.load());
         EXPECT_EQ(s.got, want) << threads << " threads";
         EXPECT_EQ(s.pipeline.terrains_made(), u64{96} * want.size());  // every chunk from nothing
         EXPECT_GT(s.gen.again, 0u);
+        if (structures)
+            EXPECT_GT(s.pipeline.squares_made(),
+                      4u * want.size());  // ...and every square (the build with DCHECKs holds each to what it was)
     }
     // ...and what has lain long enough goes too, however much room there is.
     Stand s(0);
@@ -258,10 +423,11 @@ TEST(GenPipeline, WhatIsThrownAwayIsMadeAgainTheSame) {
 
 // A chunk nobody waits for any more is not made - what was begun for it comes back and is kept -
 // and asked for again it is the chunk it would have been.
-TEST(GenPipeline, AForgottenChunkIsNotMade) {
-    const std::map<At, Numbers> want = the_long_way(-2, -2, 9, 9);
+TEST_P(GenPipelineOf, AForgottenChunkIsNotMade) {
+    const bool structures = GetParam();
+    const std::map<At, Numbers> want = the_long_way(-2, -2, 9, 9, structures);
     for (const u32 threads : {0u, 4u}) {
-        Stand s(threads);
+        Stand s(threads, structures);
         for (i32 z = -2; z <= 9; ++z)
             for (i32 x = -2; x <= 9; ++x) s.request(x, z);
         std::set<At> forgotten;
@@ -283,6 +449,63 @@ TEST(GenPipeline, AForgottenChunkIsNotMade) {
     }
 }
 
+// With structures the cone has what starts around it in front: the squares within reach of its 96 chunks.
+TEST(GenPipeline, OneChunkWithStructuresWaitsForWhatStartsAround) {
+    Stand s(0, true);
+    s.request(5, -3);
+    s.finish();
+    ASSERT_EQ(s.got.size(), 1u);
+    EXPECT_EQ(s.pipeline.terrains_made(), 96u);
+    EXPECT_EQ(s.pipeline.areas_made(), 13u);
+    EXPECT_GE(s.pipeline.squares_made(), 4u);
+    EXPECT_LE(s.pipeline.squares_made(), 9u);
+    EXPECT_FALSE(s.gen.bad.load());
+    EXPECT_EQ(s.got.begin()->second, (the_long_way(5, -3, 5, -3, true)[{5, -3}]));
+}
+
+// What a piece learns where it is placed reaches every chunk it is placed in afterwards - whatever
+// the order chunks are decorated in, one after the other: the notes that travel with the chunks say
+// what vanilla's one object would.
+TEST(GenPipeline, NotesAreWhatASharedPieceWouldKnow) {
+    constexpr i32 kSide = 14;
+    for (u32 round = 0; round < 40; ++round) {
+        std::mt19937 random(round * 31 + 5);
+        std::vector<At> order;
+        for (i32 z = 1; z < kSide - 1; ++z)
+            for (i32 x = 1; x < kSide - 1; ++x) order.push_back({x, z});
+        std::shuffle(order.begin(), order.end(), random);
+        std::map<At, Numbers> results[2];
+        for (u32 way = 0; way < 2; ++way) {
+            std::map<At, Mixer::Knows> pieces;
+            Mixer gen(true, way == 0 ? &pieces : nullptr);
+            Squares squares(gen);
+            std::vector<std::unique_ptr<GenChunk>> grid(kSide * kSide);
+            for (i32 z = 0; z < kSide; ++z)
+                for (i32 x = 0; x < kSide; ++x) {
+                    grid[x + z * kSide] = std::make_unique<GenChunk>();
+                    gen.make_base(x, z, squares.around(x, z), *grid[x + z * kSide]);
+                }
+            std::vector<Mixer::Piece> at;
+            for (const At& c : order) {
+                gen.pieces_at(squares.around(c.first, c.second), c.first, c.second, at);
+                for (const Mixer::Piece& piece : at) {
+                    // (a piece that stands beyond the grid is none of this test's)
+                    if (piece.x0 < 0 || piece.z0 < 0 || piece.x1 >= kSide || piece.z1 >= kSide) continue;
+                    gen.place([&](i32 x, i32 z) { return grid[x + z * kSide].get(); }, c.first, c.second, piece);
+                }
+            }
+            EXPECT_FALSE(gen.bad.load());
+            for (const At& c : order) {
+                Numbers n;
+                std::copy(grid[c.first + c.second * kSide]->cells, grid[c.first + c.second * kSide]->cells + Mixer::kNumbers,
+                          n.begin());
+                results[way][c] = n;
+            }
+        }
+        EXPECT_EQ(results[0], results[1]) << "round " << round;
+    }
+}
+
 TEST(GenPipeline, NothingIsStartedWhileItIsHeld) {
     Stand s(2);
     s.pipeline.hold(true);
@@ -300,11 +523,12 @@ TEST(GenPipeline, NothingIsStartedWhileItIsHeld) {
 
 // Requests, second thoughts, polls and looks at what is kept in any order: every chunk that is
 // handed out is the chunk it is, and each request is answered once.
-TEST(GenPipeline, AnyOrderOfEventsMakesTheSameChunks) {
+TEST_P(GenPipelineOf, AnyOrderOfEventsMakesTheSameChunks) {
+    const bool structures = GetParam();
     const i32 lo = -6, hi = 9;
-    const std::map<At, Numbers> want = the_long_way(lo, lo, hi, hi);
+    const std::map<At, Numbers> want = the_long_way(lo, lo, hi, hi, structures);
     for (const u32 threads : {0u, 4u}) {
-        Stand s(threads);
+        Stand s(threads, structures);
         s.pipeline.set_budget(usize{300} * 1024);  // a few chunks
         std::mt19937 random(threads + 99);
         std::set<At> waiting;

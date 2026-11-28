@@ -2750,13 +2750,51 @@ once, or five stages would take five ticks with the workers idle in between. Wha
 read, never made again; beyond the saved chunks a world goes on as the same world, their part
 in the chunks beside them made from the seed like everything else.
 
+**What starts around.** A generator of structures (`ChunkGenerator::has_starts`) has one thing
+more to make, and before any terrain: what starts in a chunk reaches into the chunks around - a
+village into the hundred around its meeting point - and each of those needs to know of it before
+its ground is made (the ground gives way to a structure) and again when it is decorated. Vanilla
+asks for the `structure_starts` of the chunks within eight before a chunk's terrain or features;
+what starts in a chunk reads nothing of the world there, so it is a function of the seed and the
+chunk. Here it is made a square of 16 x 16 chunks at a time (`world::GenStarts`,
+`ChunkGenerator::make_starts`), by one task, and then only read: the terrain of a chunk and the
+task of an area are handed the squares a structure could reach them from - nine at most, three a
+side (`world::GenAround`) - and wait until all of them are there. A square is the first thing
+here that several tasks read at once, which is why nothing changes it once it is made; who holds
+it is counted on the tick thread (`Square::pins` for the tasks that are out, `wanters` for the
+nodes that are wanted and have it around them), and a square nobody holds is kept, counted and
+thrown away with the chunks. A per-thread cache inside the generator would have needed none of
+this - and would have had every worker assemble the same village.
+
+**What a piece remembers.** In vanilla a piece of a structure is one object for all the chunks
+it stands in, and placing it changes it: the first chunk a temple is placed in finds the height
+it stands at, a corridor of a mineshaft remembers that it has its spider. The chunks of a piece
+are decorated by tasks that share nothing, so what one leaves in the piece for the next is left
+in the chunks (`world::GenNote`): with the chunk that was decorated and with those of the eight
+around it that the piece stands in too (`put_note`). The next chunk the piece is placed in looks
+for it in its own nine, among the chunks of the piece, and takes the one written last
+(`latest_note`). For a piece that stands in no more than three chunks a side that is what
+vanilla's one object would say, whatever the order chunks are decorated in one after the other:
+any two chunks of such a piece have a chunk of the piece beside both, so the later of them sees
+what the earlier left, or something newer. And in the order of the passes no two tasks that run
+at once decorate chunks of one such piece - the middles of two areas of a pass lie two chunks
+apart. (The census of vanilla's structures found no piece with such state wider than 28 blocks;
+the tables' generator refuses one that would be.) What starts stays what it was made as.
+
 **Held to** the long way (`tests/unit/gen_pipeline_test.cpp`): a generator whose "features" mix
 what they read in the nine chunks into what they write - any chunk decorated out of turn, twice,
 or beside the wrong version of a neighbour comes out as other numbers, and so does everything
 made of it - against the same world made by plain loops, pass by pass. With no worker thread, one
 and four; asked in three orders; with nothing kept at all (every chunk from nothing, 96 terrains
 each); with requests taken back and made again; and with four thousand requests, second thoughts,
-polls and sweeps in an order drawn at random. The same through a `Dimension` with a directory
+polls and sweeps in an order drawn at random. All of it a second time for a generator with
+structures: one starts in every fifth chunk or so and stands in one to three chunks a side, the
+terrain of a chunk is made of what stands in it (a square that was not handed over, or the wrong
+one, shows), and a piece learns as it is placed - a "height" from the first chunk, a "flag" from
+whichever chunk's draw sets it - and puts what it knows into every chunk after; the long way
+keeps a piece as vanilla does, one object, and the pipeline's notes must come to the same chunks.
+That the notes say what one object would for *any* order of decoration is a test of its own
+(`NotesAreWhatASharedPieceWouldKnow`: forty orders drawn at random). The same through a `Dimension` with a directory
 (`store_test.cpp`: order of arrival, a chunk that is forgotten, a world that is read back and
 goes on). And `a_world_is_the_same_whoever_makes_it`: two servers of one seed, one with three
 workers and one with all there are, send their clients the same bytes. The task itself - the

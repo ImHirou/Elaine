@@ -12,6 +12,7 @@
 // until the next stage - and travels by pointer; its sections live in an arena of its own.
 #pragma once
 
+#include <algorithm>
 #include <vector>
 
 #include "world/chunk_io.hpp"
@@ -33,6 +34,29 @@ enum : u32 { kWorldSurfaceWg, kWorldSurface, kOceanFloorWg, kOceanFloor, kMotion
 struct GenBlockEntity {
     u32 at;        // (y - min_y) << 8 | z << 4 | x
     u32 tag, len;  // in GenChunk::tags: one nameless NBT compound; len 0: nothing is known of it
+};
+
+// What a piece of a structure learned while it was placed in a chunk, for the chunks it is placed in
+// afterwards. In vanilla a piece is one object for all the chunks it stands in, and placing it
+// changes it: the first chunk a temple is placed in finds the height it stands at, a corridor of a
+// mineshaft remembers that it has its spider. Here the chunks of a piece are decorated by tasks
+// that share nothing, so what one leaves in the piece for the next is left in the chunks: with the
+// chunk that was decorated and with those of the eight around it that the piece stands in too. The
+// next chunk the piece is placed in finds it in one of its own nine (latest_note) - always, for a
+// piece that stands in no more than three chunks a side: any two chunks of such a piece have one
+// of its chunks beside both. That is the state of vanilla's one object for any order chunks are
+// decorated in one after the other; and in the order of world/gen_pipeline.hpp no two tasks that run
+// at once decorate chunks of one such piece (the middles of two areas of a pass are two chunks apart).
+struct GenNote {
+    i32 start_x, start_z;  // the chunk the structure starts in
+    u16 structure, piece;  // which structure, and which of its pieces (the generator's numbers)
+    u32 seq;               // how often it was written: of two that are seen, the later is the one that holds
+    i32 words[2];          // what the piece knows (the generator's)
+
+    bool of(const GenNote& o) const {
+        return start_x == o.start_x && start_z == o.start_z && structure == o.structure && piece == o.piece;
+    }
+    bool operator==(const GenNote&) const = default;
 };
 
 struct GenChunk {
@@ -61,7 +85,39 @@ struct GenChunk {
     std::vector<SavedTick> block_ticks, fluid_ticks;
     std::vector<GenBlockEntity> block_entities;
     std::vector<u8> tags;
+    std::vector<GenNote> notes;
 };
+
+// The note of the piece `key` names, as the chunk at (cx, cz) finds it when the piece is placed
+// there: the latest among the chunks around it that the piece stands in - (cx0, cz0) .. (cx1, cz1),
+// in chunks. Null: the piece has not been placed anywhere yet. `chunks(x, z)` is the chunk there
+// (a GenChunk*), for the nine around (cx, cz) at least.
+template <class Chunks>
+const GenNote* latest_note(Chunks&& chunks, i32 cx, i32 cz, const GenNote& key, i32 cx0, i32 cz0, i32 cx1, i32 cz1) {
+    DCHECK(cx1 - cx0 <= 2 && cz1 - cz0 <= 2);  // (wider, and a chunk of the piece could miss what another left)
+    const GenNote* latest = nullptr;
+    for (i32 z = std::max(cz - 1, cz0); z <= std::min(cz + 1, cz1); ++z)
+        for (i32 x = std::max(cx - 1, cx0); x <= std::min(cx + 1, cx1); ++x)
+            for (const GenNote& note : chunks(x, z)->notes)
+                if (note.of(key) && (!latest || note.seq > latest->seq)) latest = &note;
+    return latest;
+}
+
+// ...and what the piece is after it was placed there, left where the next chunk will look.
+template <class Chunks>
+void put_note(Chunks&& chunks, i32 cx, i32 cz, const GenNote& note, i32 cx0, i32 cz0, i32 cx1, i32 cz1) {
+    for (i32 z = std::max(cz - 1, cz0); z <= std::min(cz + 1, cz1); ++z)
+        for (i32 x = std::max(cx - 1, cx0); x <= std::min(cx + 1, cx1); ++x) {
+            std::vector<GenNote>& notes = chunks(x, z)->notes;
+            bool there = false;
+            for (GenNote& old : notes)
+                if (old.of(note)) {
+                    if (old.seq < note.seq) old = note;
+                    there = true;
+                }
+            if (!there) notes.push_back(note);
+        }
+}
 
 // What `out` is made of when generation is over: the chunk's blocks (what its arena holds changes
 // hands - `g` is empty afterwards), its biomes as a section's palette, what is left to be done when

@@ -169,8 +169,11 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               way it runs, for what is in it: getFlow), chunk_io.* (a
               chunk as bytes, and the chunk a worker makes of them), region.* (region files), store.* (which chunk is
               where on disk, what waits to be written: the tick thread's side of the workers), generator.*, gen_chunk.* (a chunk
-              while it is generated: what a ProtoChunk is between its terrain and the world), gen_pipeline.* (chunks made in
-              stages: the one order features are placed in, as tasks for the workers; what is kept of it), block.* (state/item
+              while it is generated: what a ProtoChunk is between its terrain and the world; the notes a piece of a structure
+              leaves for the next chunk it is placed in), gen_starts.hpp (what starts in a square of chunks, as a generator of
+              structures holds it), gen_pipeline.* (chunks made in
+              stages: the one order features are placed in, as tasks for the workers; the squares of starts they wait for;
+              what is kept of it), block.* (state/item
               tables), collide.* (a box against the blocks: Entity.collide with every shape and the step up, the block
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
               pool.hpp, bits.hpp
@@ -243,8 +246,10 @@ region files, inflating, deflating, generating. They share nothing mutable.
     on the tick thread): bytes to deflate, a file descriptor and where to read, a chunk outside the world
     (`world::LoadedChunk`, in an arena of its own), the sixteen chunks of an area that is decorated
     (`world::GenChunk`s, which are in one place at a time) - never the world, a pool, or anything the tick thread goes
-    on using. What the files hold is known to the tick thread alone (`world::ChunkStore`); one write per region
-    at a time owns that region's `RegionFile`.
+    on using. What several tasks read at once is made by one task first and never changed afterwards: what starts
+    in a square of chunks (`world::GenStarts`, handed to the tasks of every chunk a structure can reach from there;
+    which task holds which is counted on the tick thread). What the files hold is known to the tick thread alone
+    (`world::ChunkStore`); one write per region at a time owns that region's `RegionFile`.
 11. **A chunk enters and leaves the world through `world::Dimension`** (`request` / `pump`, `save`, `unload`; `forget`
     for one that was asked for and is wanted no more), and
     the game is told (`adopted()`, `ready()`, `stopped()`): what it keeps per chunk - block entities, entities -
@@ -254,7 +259,10 @@ region files, inflating, deflating, generating. They share nothing mutable.
 12. **A generated chunk is a function of the seed and its place** - not of who asked, when, in which order, or how
     many workers there are. The order features are placed in is `world::GenPipeline`'s and is fixed (four passes over
     areas of 4 x 4 chunks); everything it holds is a cache that may be thrown away and made again, the same to the
-    bit. Nothing a generator does may read the world, the clock, or a chunk it was not handed.
+    bit. Nothing a generator does may read the world, the clock, or a chunk it was not handed. What a piece of a
+    structure learns while it is placed in one chunk and needs in the next (vanilla keeps it in the piece, one object
+    for all its chunks) is left in the chunks (`world::GenNote`, `latest_note` / `put_note`) - never in what starts
+    there, and never in anything two tasks share.
 
 ## Performance rules
 

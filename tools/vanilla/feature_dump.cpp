@@ -121,7 +121,7 @@ int main(int argc, char** argv) {
             auto& chunk = chunks[{x, z}];
             if (chunk) continue;
             chunk = std::make_unique<world::GenChunk>();
-            generator.make_base(x, z, *chunk);
+            generator.make_base(x, z, world::GenAround{}, *chunk);
         } else if (what == 'L') {
             lighting.insert({x, z});
         } else if (what == 'F') {
