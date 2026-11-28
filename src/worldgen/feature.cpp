@@ -8,6 +8,7 @@
 #include "worldgen/jmath.hpp"
 #include "worldgen/material.hpp"
 #include "worldgen/mth.hpp"
+#include "worldgen/pieces.hpp"
 #include "worldgen/survive.hpp"
 
 namespace worldgen {
@@ -1427,6 +1428,8 @@ void Decorator::decorate() {
     biomes[0] &= ft::kPossibleBiomes[0];
     biomes[1] &= ft::kPossibleBiomes[1];
     for (u32 step = 0; step < ft::kSteps; ++step) {
+        // The structures of the step come before its features.
+        if (starts_ && !record_) place_structures(region, random, decoration_seed, step, *starts_);
         // The features of every biome that is somewhere in the nine chunks, each once, by index.
         u64 has[ft::kStepWords] = {};
         for (u32 half = 0; half < 2; ++half)

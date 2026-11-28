@@ -14,6 +14,7 @@
 
 #include <vector>
 
+#include "world/shapes.hpp"
 #include "worldgen/props.hpp"
 #include "worldgen/survive.hpp"
 
@@ -244,6 +245,56 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
                 return now == kErupting ? state : prop::with(state, Prop::kPotentSulfurState, kDormant);
             }
             return prop::with(state, Prop::kPotentSulfurState, kWet);
+        }
+        case ShapeOp::kStairs: {
+            // StairBlock: the corner is looked at again when a block beside the stairs changes.
+            namespace shapes = world::shapes;
+            const world::BlockInfo& info = world::block_info(block);
+            if (shapes::flag(state, info, shapes::props::stairs::kWaterloggedStride)) water_tick();
+            if (direction < world::kNorth) return state;
+            const shapes::Stairs stairs = shapes::stairs_of(state, info);
+            return shapes::with_stairs_shape(state, info, shapes::stairs_shape(stairs.facing, stairs.top, [&](u32 d) {
+                                                 return level.block(x + world::kStepX[d], y + world::kStepY[d],
+                                                                    z + world::kStepZ[d]);
+                                             }));
+        }
+        case ShapeOp::kFence: {
+            // FenceBlock: the arm on that side, to what stands there now.
+            namespace shapes = world::shapes;
+            const world::BlockInfo& info = world::block_info(block);
+            if (shapes::flag(state, info, shapes::props::cross::kWaterloggedStride)) water_tick();
+            if (direction < world::kNorth) return state;
+            return shapes::with_flag(state, info, shapes::kCrossStride[direction],
+                                     shapes::connects(info.kind, state, neighbour, direction));
+        }
+        case ShapeOp::kChest: {
+            // ChestBlock: a single chest becomes the other half of a half that reaches for it, and a
+            // half whose other half is gone a single chest.
+            namespace shapes = world::shapes;
+            enum : u32 { kSingle, kLeft, kRight };
+            constexpr u32 kClockwise[6] = {0, 0, world::kEast, world::kWest, world::kNorth, world::kSouth};
+            const u32 first = world::block_info(block).first_state;
+            const auto type_of = [&](u32 s) {
+                return (s - first) % shapes::props::chest::kFacingStride / shapes::props::chest::kTypeStride;
+            };
+            const auto facing_of = [&](u32 s) { return world::kNorth + (s - first) / shapes::props::chest::kFacingStride; };
+            const auto with_type = [&](u32 type) {
+                return static_cast<u16>(state + (static_cast<i32>(type) - static_cast<i32>(type_of(state))) *
+                                                    static_cast<i32>(shapes::props::chest::kTypeStride));
+            };
+            // getConnectedDirection: where a half's other half is.
+            const auto connected = [&](u32 s) {
+                return type_of(s) == kLeft ? kClockwise[facing_of(s)] : shapes::kCounterClockwise[facing_of(s)];
+            };
+            if (shapes::flag(state, world::block_info(block), shapes::props::chest::kWaterloggedStride)) water_tick();
+            if (world::block_of(neighbour) == block && direction >= world::kNorth) {
+                const u32 other = type_of(neighbour);
+                if (type_of(state) == kSingle && other != kSingle && facing_of(state) == facing_of(neighbour) &&
+                    connected(neighbour) == world::opposite(direction))
+                    return with_type(other == kLeft ? kRight : kLeft);
+                return state;
+            }
+            return connected(state) == direction ? with_type(kSingle) : state;
         }
         case ShapeOp::kUnported: break;
     }

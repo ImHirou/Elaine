@@ -3,9 +3,11 @@
 """Are the structures of a world the ones a vanilla server puts there?
 
     structure_probe.py run [-k WORD]... [--stops=X:Z,...] [--keep=DIR]   # vanilla, the jar's own classes in its order, their diff
-    structure_probe.py vanilla <out.json> [-k WORD]... [--stops=X:Z,...]  # runs vanilla in a world of this probe's own
+    structure_probe.py vanilla <out.json> [-k WORD]... [--stops=X:Z,...] [--ported=<exe>]  # runs vanilla in a world of this probe's own
     structure_probe.py jar <out.bin> <vanilla.json>                       # the jar's classes without a server, in that order
+    structure_probe.py ours <exe> <out.bin> <vanilla.json>                # src/worldgen, the same (build/<preset>/feature_dump)
     structure_probe.py diff <vanilla.json> <out.bin>
+    structure_probe.py ported [-k WORD]... [--keep=DIR] <exe>             # vanilla with the ported structures only, src/worldgen, their diff
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
 
 feature_probe.py with the world's structures in it (WorldOptions.generateStructures): the same
@@ -21,6 +23,16 @@ there for why a server's order is needed at all. What a structure adds:
     their tags. An entity has things no generator decides - an id drawn from a source of its own -
     so what is compared is which entities there are, and where; what else differs is counted by the
     key it is under, so that it can be seen to be that and nothing more.
+
+`run` is the probe's own soundness: the jar's classes on a stand against the server they come
+from, every structure in the world. What holds src/worldgen to the server is `ported` (and
+`compare.py structure_probe`, which is the same): the server's world has a data pack that gives the
+structures src/worldgen does not make no biome to start in (`--ported=<exe>`: the tags
+`has_structure/*` of those, emptied) - the world src/worldgen makes of the same seed - the player is
+taken to starts of the ported structures only, and feature_dump replays the server's order. A start
+is compared as the tag it is saved as; src/worldgen's is the start as it was made, and a server
+saves one with what placing left in it (the height a hut found, the chest it has set): those entries
+are told apart and counted, not held equal. An entity is compared by what it is and where.
 
 `attempts` holds src/worldgen (build/<preset>/structure_dump, built beside the server `exe`) to the
 recording's `minecraft.StructureGeneration`: every attempt at a start a server made, and how it
@@ -66,20 +78,20 @@ WORLD = "structure-probe"
 WORK = ROOT / ".cache" / "mc" / mc.META["version"] / "worldgen"
 
 
-def census_stops(words: list[str]) -> list[tuple[int, int, str]]:
-    """Where the census found a start of each structure (the first of each), as the chunk three east of it."""
+def census_stops(words: list[str], per: int = 1, beside: int = 3) -> list[tuple[int, int, str]]:
+    """Where the census found a start of each structure (the first `per` of each), as the chunk `beside` east of it."""
     path = WORK / "structure_census.json"
     if not path.exists():
         raise SystemExit(f"{path} is missing - run: python3 tools/mcgen/mcgen.py worldgen structure_census   (or give --stops)")
     census = json.loads(path.read_text())
     if census["seed"] != SEED:
         raise SystemExit(f"the census is of seed {census['seed']}, this probe's world of {SEED}")
-    stops, seen = [], set()
+    stops, seen = [], {}
     for site in census["sites"]:
-        if site["structure"] in seen or (words and not any(w in site["structure"] for w in words)):
+        if seen.get(site["structure"], 0) >= per or (words and not any(w in site["structure"] for w in words)):
             continue
-        seen.add(site["structure"])
-        stops.append((site["x"] + 3, site["z"], site["structure"]))
+        seen[site["structure"]] = seen.get(site["structure"], 0) + 1
+        stops.append((site["x"] + beside, site["z"], site["structure"]))
     if not stops:
         raise SystemExit("the census has no structure that is named so")
     return stops
@@ -117,7 +129,48 @@ def structures_of(tag: dict) -> dict | None:
     return out or None
 
 
-def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name: str | None = None) -> None:
+def ported_structures(exe: str) -> list[str]:
+    """The structures src/worldgen makes (build/<preset>/structure_dump beside the server `exe`)."""
+    tool = Path(exe).resolve().parent / "structure_dump"
+    built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "structure_dump"], cwd=ROOT, capture_output=True, text=True)
+    if built.returncode != 0 or not tool.exists():
+        raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
+    return subprocess.run([str(tool), "ported"], capture_output=True, text=True, check=True).stdout.split()
+
+
+def isolation_pack(ported: list[str]):
+    """Writes a data pack in which every structure but `ported` has no biome to start in: the tag its `biomes` names, emptied."""
+    def write(path: Path) -> None:
+        import zipfile
+        jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
+        data = json.loads(jar.read("version.json"))["pack_version"]["data_major"]
+        prefix = "data/minecraft/worldgen/structure/"
+        tags: dict[str, set[str]] = {}
+        for entry in jar.namelist():
+            if not entry.startswith(prefix) or not entry.endswith(".json"):
+                continue
+            name = entry[len(prefix):-5]
+            biomes = json.loads(jar.read(entry))["biomes"]
+            if not isinstance(biomes, str) or not biomes.startswith("#minecraft:"):
+                raise SystemExit(f"the structure {name} names its biomes as {biomes!r}: this probe empties a tag")
+            tags.setdefault(biomes[len("#minecraft:"):], set()).add(name)
+        for name in ported:
+            if not any(name in of for of in tags.values()):
+                raise SystemExit(f"the jar has no structure {name}")
+        for tag, of in sorted(tags.items()):
+            if of <= set(ported):
+                continue
+            if of & set(ported):
+                raise SystemExit(f"the biome tag {tag} is that of {sorted(of)}: of structures that are ported and of ones that are not")
+            file = path / "data" / "minecraft" / "tags" / "worldgen" / "biome" / f"{tag}.json"
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(json.dumps({"replace": True, "values": []}))
+        (path / "pack.mcmeta").write_text(json.dumps({"pack": {"description": "structure_probe.py: only some structures", "min_format": data, "max_format": data}}))
+    return write
+
+
+def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name: str | None = None, ported: list[str] | None = None) -> None:
+    """`ported`: the structures the world has (None: the game's own, all of them)."""
     world = SERVER_DIR / WORLD
     if world.exists():
         shutil.rmtree(world)
@@ -126,7 +179,7 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
     before = set(debug.glob("*.jfr")) if debug.exists() else set()
     t0 = time.time()
     try:
-        write_world(world, seed, pack=None, structures=True)
+        write_world(world, seed, pack=None if ported is None else isolation_pack(ported), pack_name="only-some-structures", structures=True)
         v = Vanilla(WORLD, log, ("--jfrProfile",))
         try:
             v.until(r"Done \(")
@@ -172,7 +225,7 @@ def record_vanilla(out: str, seed: int, stops: list[tuple[int, int, str]], name:
                 if of:
                     of["status"] = tag["Status"].removeprefix("minecraft:")
                     structures[key] = of
-        Path(out).write_text(json.dumps({"seed": seed, "kept": None, "structures": True, "stops": stops, "events": events, "attempts": attempts,
+        Path(out).write_text(json.dumps({"seed": seed, "kept": None, "structures": True, "only": ported, "stops": stops, "events": events, "attempts": attempts,
                                          "chunks": chunks, "of": structures, "statuses": status_of}))
         print(f"vanilla was taken to {len(stops)} places in {time.time() - t0:.0f} s and saved {sum(statuses.values())} chunks: "
               + ", ".join(f"{n} {s.removeprefix('minecraft:')}" for s, n in sorted(statuses.items(), key=lambda kv: fp.rank(kv[0].removeprefix("minecraft:")))))
@@ -209,10 +262,42 @@ def record_jar(out: str, vanilla_path: str) -> None:
         print(f"read further off than a decoration writes: {far}")
 
 
+def record_ours(exe: str, out: str, vanilla_path: str) -> None:
+    """src/worldgen (tools/vanilla/feature_dump.cpp --structures) in the server's order, in a world of the structures it makes."""
+    theirs = json.loads(Path(vanilla_path).read_text())
+    if theirs.get("only") is None:
+        raise SystemExit(f"{vanilla_path} is of a world with every structure: src/worldgen is held to one that has the ported ones (vanilla --ported=<exe>)")
+    if sorted(theirs["only"]) != sorted(ported_structures(exe)):
+        raise SystemExit(f"{vanilla_path} is of a world with {theirs['only']}: src/worldgen makes {ported_structures(exe)} now")
+    tool = fp.dump_tool(exe)
+    early = "".join(f"{'S' if status == 'structure_starts' else 'R'} {key.replace(',', ' ')}\n" for key, status in theirs["statuses"].items()
+                    if fp.rank(status) < fp.rank("terrain") and status != "empty")
+    asked = "".join(f"{what} {x} {z}\n" for what, x, z in fp.steps(theirs["events"])) + early
+    t0 = time.time()
+    made = subprocess.run([str(tool), str(theirs["seed"]), out, "--structures"], input=asked, text=True, capture_output=True)
+    if made.returncode != 0:
+        raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
+    r = fp.In(Path(out).read_bytes())
+    assert r.bytes(8) == b"FEATDMP2"
+    _, count, *counted = r.take("qI6Q")
+    print(f"src/worldgen: {sum(1 for what, _, _ in fp.steps(theirs['events']) if what == 'F')} chunks decorated in the server's order, {count} with terrain, "
+          f"in {time.time() - t0:.0f} s -> {out}")
+    for n, what in zip(counted, ("reads beyond the nine chunks of a decoration", "writes refused there", "marks beyond them", "ticks beyond them",
+                                 "blocks set outside the world's height", "block updates of a class that has no rule (worldgen/shape.hpp)")):
+        if n:
+            print(f"  {n} {what}")
+    if counted[5]:
+        raise SystemExit("a block beside a tree or a template is of a class whose updateShape is not ported: its rule goes into src/worldgen/shape.hpp")
+
+
 def read_structures(path: str) -> dict:
-    """replay.structures.bin (WorldgenStructures.saved), in the shape structures_of gives vanilla's."""
+    """replay.structures.bin (WorldgenStructures.saved), in the shape structures_of gives vanilla's - or what
+    feature_dump --structures writes, which is the same but for its counts (and says "made": the starts are as
+    they were made, not as placing left them)."""
     r = fp.In(Path(path).read_bytes())
-    assert r.bytes(8) == b"WGSTRU00", "not what a replay with structures writes"
+    magic = r.bytes(8)
+    assert magic in (b"WGSTRU00", b"WGSTRUD0"), "not what a replay with structures writes"
+    made = magic == b"WGSTRUD0"
 
     def tag():
         raw = r.bytes(r.take("i"))
@@ -240,7 +325,36 @@ def read_structures(path: str) -> dict:
             c["entities"] = [mc.snbt(e) for e in entities]
             c["entity_tags"] = entities
         chunks[f"{x},{z}"] = c
+    if made:
+        chunks["made"] = True
     return chunks
+
+
+# What placing a piece leaves in it, by the piece's id: the entries of its tag a server saves otherwise than
+# the piece was made with. ("BB": the box, which a piece that finds its own height moves.)
+PLACED = {
+    "minecraft:btp": {"BB"},
+    "minecraft:tesh": {"BB", "HPos", "Witch", "Cat"},
+    "minecraft:tejp": {"BB", "HPos", "placedMainChest", "placedHiddenChest", "placedTrap1", "placedTrap2"},
+    "minecraft:tedp": {"BB", "HPos", "hasPlacedChest0", "hasPlacedChest1", "hasPlacedChest2", "hasPlacedChest3"},
+}
+
+
+def placed(saved: dict, made: dict) -> bool:
+    """Whether a start a server saved is the one src/worldgen made, but for what placing its pieces left in them."""
+    a, b = dict(saved), dict(made)
+    ca, cb = a.pop("Children", []), b.pop("Children", [])
+    if mc.snbt(a) != mc.snbt(b) or len(ca) != len(cb):
+        return False
+    for x, y in zip(ca, cb):
+        left = PLACED.get(x.get("id"), set())
+        if mc.snbt({k: v for k, v in x.items() if k not in left}) != mc.snbt({k: v for k, v in y.items() if k not in left}):
+            return False
+        if "BB" in left:      # (a box is moved up and down, or shrunk to the block the piece came to: never moved aside)
+            bx, by = [int(v) for v in x["BB"]], [int(v) for v in y["BB"]]
+            if not (by[0] <= bx[0] <= bx[3] <= by[3] and by[2] <= bx[2] <= bx[5] <= by[5]):
+                return False
+    return True
 
 
 def entity_keys(a: dict, b: dict, path: str, out: dict) -> None:
@@ -248,7 +362,8 @@ def entity_keys(a: dict, b: dict, path: str, out: dict) -> None:
     for key in sorted(set(a) | set(b)):
         here = f"{path}{key}"
         if key not in a or key not in b:
-            out[here + (" (only vanilla's)" if key in a else " (only the replay's)")] = out.get(here, 0) + 1
+            here += " (only vanilla's)" if key in a else " (only the replay's)"
+            out[here] = out.get(here, 0) + 1
         elif isinstance(a[key], dict) and isinstance(b[key], dict):
             entity_keys(a[key], b[key], here + ".", out)
         elif mc.snbt(a[key]) != mc.snbt(b[key]):
@@ -284,7 +399,9 @@ def diff(a_path: str, b_path: str) -> int:
     failed = fp.diff(a_path, b_path)
     theirs = json.loads(Path(a_path).read_text())
     their, ours = theirs["of"], read_structures(b_path + ".structures")
-    counts = {"starts": 0, "bad_starts": 0, "reloaded": 0, "references": 0, "bad_references": 0, "order": 0, "entities": 0, "bad_entities": 0, "chunks_with_entities": 0}
+    made = ours.pop("made", False)
+    counts = {"starts": 0, "bad_starts": 0, "reloaded": 0, "placed": 0, "references": 0, "bad_references": 0, "order": 0, "entities": 0, "bad_entities": 0,
+              "chunks_with_entities": 0}
     kinds, keys = {}, {}
     for key in sorted(theirs["statuses"], key=lambda k: tuple(int(v) for v in k.split(","))):
         # (What vanilla did not save, it did not get to; what it saved without a word of structures has none.)
@@ -299,6 +416,9 @@ def diff(a_path: str, b_path: str) -> int:
             if sa != sb and sa is not None and sb is not None and "start_tags" in a \
                     and reloaded(mc.Reader(base64.b64decode(a["start_tags"][name])).nbt(), b["start_tags"][name]):
                 counts["reloaded"] += 1
+            elif sa != sb and sa is not None and sb is not None and made and "start_tags" in a \
+                    and placed(mc.Reader(base64.b64decode(a["start_tags"][name])).nbt(), b["start_tags"][name]):
+                counts["placed"] += 1
             elif sa != sb:
                 counts["bad_starts"] += 1
                 if counts["bad_starts"] <= 8:
@@ -334,7 +454,8 @@ def diff(a_path: str, b_path: str) -> int:
                     entity_keys(x, y, f"{x.get('id', '?').removeprefix('minecraft:')}: ", keys)
     print(f"{counts['starts']} starts in chunks vanilla saved ({', '.join(f'{n} {s.removeprefix(chr(109) + 'inecraft:')}' for s, n in sorted(kinds.items()))}): "
           f"{counts['bad_starts']} differ"
-          + (f"; {counts['reloaded']} more are the same but for a box that reading a start back makes smaller" if counts["reloaded"] else ""))
+          + (f"; {counts['reloaded']} more are the same but for a box that reading a start back makes smaller" if counts["reloaded"] else "")
+          + (f"; {counts['placed']} more are the same but for what placing their pieces left in them" if counts["placed"] else ""))
     print(f"{counts['references']} lists of references: {counts['bad_references']} differ, {counts['order']} more are the same in another order")
     print(f"{counts['entities']} entities in {counts['chunks_with_entities']} chunks that were not chunks of the world yet: {counts['bad_entities']} chunks differ "
           "in which entities there are, or where")
@@ -356,7 +477,8 @@ def attempts(exe: str, vanilla_path: str) -> int:
     chunks = sorted({(e["x"], e["z"]) for e in theirs["events"] if e["status"] == "structure_starts"} | set(tried))
     asked = "".join(f"{x} {z} {''.join('1' if a['success'] else '0' for a in tried.get((x, z), [])) or '-'}\n" for x, z in chunks)
     t0 = time.time()
-    ran = subprocess.run([str(tool), "attempts", str(theirs["seed"])], input=asked, capture_output=True, text=True)
+    ran = subprocess.run([str(tool), "attempts", str(theirs["seed"])] + (["ported"] if theirs.get("only") is not None else []),
+                         input=asked, capture_output=True, text=True)
     if ran.returncode != 0:
         raise SystemExit(f"structure_dump failed:\n{ran.stdout[-2000:]}{ran.stderr[-2000:]}")
     differ, total, by_structure = [], 0, {}
@@ -391,8 +513,33 @@ def main() -> int:
         return census_stops(words)
 
     keep = option("keep")
+
+    def ported_stops(ported: list[str]):
+        # (the places of the ported structures only: the others are not in the world)
+        if option("stops"):
+            return stops()
+        # Five chunks beside each: with a view of two chunks a server makes the chunks within four of a player
+        # chunks of the world and decorates the ring around them - where the chunk a small structure stands in
+        # is saved as its decoration left it, its entities with it.
+        return [stop for stop in census_stops(words, per=2, beside=5) if stop[2] in ported]
+
     if len(args) >= 2 and args[0] == "vanilla":
-        record_vanilla(args[1], seed, stops(), args[2] if len(args) > 2 else None)
+        ported = ported_structures(option("ported")) if option("ported") else None
+        record_vanilla(args[1], seed, stops() if ported is None else ported_stops(ported), args[2] if len(args) > 2 else None, ported)
+    elif len(args) >= 4 and args[0] == "ours":
+        record_ours(args[1], args[2], args[3])
+    elif len(args) >= 2 and args[0] == "ported":
+        work = Path(keep) if keep else Path(tempfile.mkdtemp(prefix="structure-probe-"))
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            ported = ported_structures(args[1])
+            record_vanilla(str(work / "vanilla.json"), seed, ported_stops(ported), None, ported)
+            record_ours(args[1], str(work / "ours.bin"), str(work / "vanilla.json"))
+            failed = diff(str(work / "vanilla.json"), str(work / "ours.bin"))
+            return attempts(args[1], str(work / "vanilla.json")) or failed
+        finally:
+            if not keep:
+                shutil.rmtree(work, ignore_errors=True)
     elif len(args) >= 3 and args[0] == "jar":
         record_jar(args[1], args[2])
     elif len(args) >= 3 and args[0] == "diff":

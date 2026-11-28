@@ -100,6 +100,12 @@ SHAPES = {
     "BrushableBlock": "kTick",
     "PotentSulfurBlock": "kPotentSulfur",
     "SpeleothemBlock": "kSpeleothem",
+    # What a structure is built of, where a tree or a template comes to stand against it. The rules of these
+    # are the game's too (world/shapes.hpp).
+    "StairBlock": "kStairs",
+    "FenceBlock": "kFence",
+    "ChestBlock": "kChest",
+    "FlowerPotBlock": "kNone",        # (it goes when it cannot stay, and a pot can stay anywhere)
 }
 # Which of them ask BlockState.canSurvive.
 SHAPES_THAT_SURVIVE = {"kSurviveOrAir", "kDoublePlant", "kSeagrass", "kCocoa", "kShelfMushroom", "kMangrovePropagule", "kSurviveOrTick",

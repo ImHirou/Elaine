@@ -9,6 +9,7 @@
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/material.hpp"
+#include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
 
 namespace worldgen {
@@ -24,7 +25,7 @@ struct Work {
     Sampler biomes, terrain_sampler, uncached;
     // What starts in a chunk asks the climate through one context (ChunkGenerator.createStructures);
     // the search for a stronghold's place has its own, and may come between two such questions.
-    Sampler starts;
+    Sampler starts, column;
     RingSearch rings;
     Terrain terrain;
     BiomeGrid grid;
@@ -37,6 +38,7 @@ struct Work {
           terrain_sampler(w.noises()),
           uncached(w.noises(), false),
           starts(w.noises()),
+          column(w.noises()),
           rings(w.noises()) {}
 };
 
@@ -72,19 +74,16 @@ bool OverworldGenerator::spawn_origin(i32& x, i32& z) {
 world::GenStarts* OverworldGenerator::make_starts(i32 sx, i32 sz) {
     Work& w = work_for(world_);
     StartsBuilder made;
-    struct Chunk {
-        StartsBuilder& made;
-        StartClimate climate;
-        i32 cx, cz;
-    };
     for (i32 x = 0; x < 1 << world::kStartsShift; ++x)
         for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
+            // ChunkGenerator.createStructures: one climate sampler for everything the chunk tries.
             w.starts.reset();
-            Chunk chunk{made, StartClimate{w.starts}, (sx << world::kStartsShift) + x, (sz << world::kStartsShift) + z};
+            StartClimate climate{w.starts};
+            StartContext chunk{
+                world_, placements_, climate, w.column, (sx << world::kStartsShift) + x, (sz << world::kStartsShift) + z, made};
             create_structures(
                 placements_, world_.seed(), chunk.cx, chunk.cz, w.rings,
-                // (No structure is made yet: the sets are tried, and nothing starts.)
-                [](void*, u32) { return false; }, &chunk);
+                [](void* ctx, u32 structure) { return make_start(*static_cast<StartContext*>(ctx), structure); }, &chunk);
         }
     auto* square = new world::GenStarts{sx, sz, {}};
     if (!made.empty()) square->bytes = made.finish();
@@ -134,20 +133,30 @@ void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround&, worl
     out.block_entities.clear();
     out.tags.clear();
     out.notes.clear();
+    out.entities.clear();
+    out.entity_count = 0;
 }
 
-void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround&) {
+void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) {
     // What a thread decorates with: three megabytes of blocks spread out, kept from one area to the next.
     struct Decoration {
         RegionWork region;
         FeatureWork features;
+        References starts;
     };
     thread_local std::unique_ptr<Decoration> work;
     if (!work) work = std::make_unique<Decoration>();
     Region region(work->region, world_, area, x0, z0, 4, 4);
     for (i32 i = 0; i < 4; ++i) {
-        region.begin(x0 + 1 + (i & 1), z0 + 1 + (i >> 1));
-        Decorator(region, work->features).decorate();
+        const i32 cx = x0 + 1 + (i & 1), cz = z0 + 1 + (i >> 1);
+        region.begin(cx, cz);
+        Decorator decorator(region, work->features);
+        if (placements_.any()) {
+            // (The `structure_references` status: what the chunk refers to follows from what starts around it.)
+            work->starts.collect(around, cx, cz);
+            decorator.set_starts(&work->starts);
+        }
+        decorator.decorate();
     }
     region.commit();
     for (u32 i = 0; i < 16; ++i) {

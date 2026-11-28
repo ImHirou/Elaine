@@ -427,8 +427,11 @@ public final class WorldgenRef {
         Files.createDirectories(dir);
         JsonObject files = new JsonObject();
         World w = world(registries, SEED_A);
+        // WORLDGEN_GOLDEN=structures,features: only those files are written again (the others stay as they were).
+        String only = System.getenv("WORLDGEN_GOLDEN");
         for (Map.Entry<String, WorldgenGolden.Writer> e : WorldgenGolden.FILES.entrySet())
-            files.addProperty(e.getKey() + ".bin", e.getValue().write(dir.resolve(e.getKey() + ".bin"), w));
+            if (only == null || List.of(only.split(",")).contains(e.getKey()))
+                files.addProperty(e.getKey() + ".bin", e.getValue().write(dir.resolve(e.getKey() + ".bin"), w));
         JsonObject root = new JsonObject();
         root.addProperty("version", SharedConstants.getCurrentVersion().name());
         root.add("files", files);

@@ -38,6 +38,7 @@ namespace ft = proto::gen::worldgen::feature;
 
 // The source a chunk's decoration draws from (WorldgenRandom over a Xoroshiro source).
 using FeatureRandom = WorldgenRandom<XoroshiroRandom>;
+struct References;
 using Pos = Region::Pos;
 
 // What a thread places features with, kept from one chunk to the next.
@@ -141,6 +142,9 @@ class Decorator {
         i64 next;
     };
     void set_trace(std::vector<Trace>* trace) { trace_ = trace; }
+    // The starts the chunk refers to (worldgen/starts.hpp): their pieces are placed before the
+    // features of each step. None: a decoration without structures.
+    void set_starts(const References* starts) { starts_ = starts; }
 
   private:
     bool place_feature(u32 feature, FeatureRandom& random, Pos at);
@@ -183,6 +187,7 @@ class Decorator {
 
     Region& region_;
     FeatureWork& work_;
+    const References* starts_ = nullptr;
     std::span<const u8> only_;
     std::vector<Pos>* record_ = nullptr;
     std::vector<Top>* log_ = nullptr;

@@ -115,7 +115,7 @@ class Server:
 SELF_STARTING = {"block_probe", "terrain_probe"}
 # ...and one whose second recording is made from the first: `vanilla <out> --ported=<exe>`, then
 # `ours <exe> <out> <vanilla's recording>` - vanilla's world, and the order it was made in.
-IN_TURN = {"feature_probe"}
+IN_TURN = {"feature_probe", "structure_probe"}
 
 
 def report(probe: str, recordings: dict, work: Path, verbose: bool, took: float, kind: str = "") -> int:

@@ -12,11 +12,15 @@
 #include <string_view>
 #include <vector>
 
+#include "golden_chunk.hpp"
+#include "nbt/nbt.hpp"
+#include "nbt/snbt.hpp"
 #include "world/block.hpp"
 #include "worldgen/beard.hpp"
 #include "worldgen/density.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/java_hash.hpp"
+#include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
 #include "worldgen/structure.hpp"
 
@@ -114,10 +118,11 @@ struct Golden {
     std::vector<Order> orders;
     u64 kernel_hash = 0;
     std::vector<Beard> beards;
+    const unsigned char* sites = nullptr;  // where the sites of the ported structures begin: read by their test
 
     Golden() {
         In in;
-        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGSTRU01");
+        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGSTRU02");
         in.p += 8;
         worlds.resize(in.num<u32>());
         for (World& w : worlds) {
@@ -219,7 +224,7 @@ struct Golden {
                 v.bent = in.num<i32>();
             }
         }
-        EXPECT_EQ(in.p, in.end);
+        sites = in.p;
     }
 };
 
@@ -532,6 +537,176 @@ TEST(Structure, ABeardIsAddedToTheFinalDensity) {
     for (u32 i = 0; i < v.size(); ++i) ASSERT_EQ(std::bit_cast<u32>(with[i]), std::bit_cast<u32>(without[i])) << i;
 }
 
+// The structures that are ported, each where it starts (WorldgenStructures.sites): in a world
+// that has those structures and no other, what starts in the squares around a site is what
+// vanilla starts there, piece for piece as the tag a chunk saves; and the area of 4 x 4 chunks
+// about the start, its inner four decorated - structures, then features, step by step - is
+// vanilla's: blocks, heightmaps, marks, ticks, block entities with their tags, the entities with
+// their places, and the region's source after each chunk as far on as vanilla's.
+TEST(Structure, PortedStructuresAreVanillas) {
+    In in;
+    in.p = golden().sites;
+    std::vector<std::string> ported(in.num<u32>());
+    u64 mask = 0;
+    for (std::string& name : ported) {
+        name = in.str();
+        const u32 id = find_structure(name);
+        ASSERT_NE(id, ~0u) << name;
+        mask |= u64{1} << id;
+    }
+    ASSERT_EQ(mask, ported_structures())
+        << "the script was written for other structures than are ported now: mcgen.py worldgen golden --emit";
+    const u32 sites = in.num<u32>();
+    ASSERT_TRUE(sites != 0 || ported.empty());
+    const auto region_work = std::make_unique<RegionWork>();
+    FeatureWork feature_work;
+    std::unique_ptr<OverworldGenerator> generator;
+    u32 starts_seen = 0, entities_seen = 0;
+    for (u32 site = 0; site < sites; ++site) {
+        const i64 seed = in.num<i64>();
+        const std::string name = in.str();
+        const i32 cx = in.num<i32>(), cz = in.num<i32>(), x0 = cx - 1, z0 = cz - 1;
+        const std::string where =
+            name + " at " + std::to_string(cx) + ", " + std::to_string(cz) + " of the world " + std::to_string(seed);
+        if (!generator || generator->world().seed() != seed) generator = std::make_unique<OverworldGenerator>(seed, ~u64{0});
+        ASSERT_TRUE(generator->has_starts());
+
+        // What starts in the squares a task there is handed.
+        const i32 sx0 = in.num<i32>(), sz0 = in.num<i32>(), sx1 = in.num<i32>(), sz1 = in.num<i32>();
+        ASSERT_EQ(sx0, (x0 - 8) >> 4);
+        ASSERT_EQ(sz0, (z0 - 8) >> 4);
+        ASSERT_LE(sx1 - sx0, 2);
+        ASSERT_LE(sz1 - sz0, 2);
+        std::vector<std::unique_ptr<world::GenStarts>> squares;
+        world::GenAround around;
+        around.sx0 = sx0;
+        around.sz0 = sz0;
+        std::vector<std::string> made;
+        for (i32 sx = sx0; sx <= sx1; ++sx)
+            for (i32 sz = sz0; sz <= sz1; ++sz) {
+                squares.emplace_back(generator->make_starts(sx, sz));
+                around.squares[(sx - sx0) + (sz - sz0) * 3] = squares.back().get();
+                const Starts square(*squares.back());
+                i32 last_x = INT32_MIN, last_z = INT32_MIN;
+                u32 last_structure = 0;
+                for (const Start& start : square) {
+                    // (chunk by chunk - x, then z - and in a chunk by structure, as the script lists them)
+                    ASSERT_TRUE(
+                        start.cx > last_x ||
+                        (start.cx == last_x && (start.cz > last_z || (start.cz == last_z && start.structure > last_structure))))
+                        << where;
+                    last_x = start.cx, last_z = start.cz, last_structure = start.structure;
+                    ASSERT_EQ(start.cx >> 4, sx);
+                    ASSERT_EQ(start.cz >> 4, sz);
+                    base::ByteBuf tag;
+                    nbt::Writer w(tag);
+                    w.root(nbt::kCompound);
+                    write_start_tag(w, start, square.base);
+                    nbt::Doc doc;
+                    ASSERT_EQ(doc.parse({tag.data, tag.len}), nbt::Error::kNone);
+                    std::string text =
+                        std::to_string(start.cx) + " " + std::to_string(start.cz) + " " + std::to_string(start.structure) + " ";
+                    nbt::print_snbt(doc.root(), text);
+                    made.push_back(std::move(text));
+                }
+            }
+        std::vector<std::string> want(in.num<u32>());
+        for (std::string& text : want) {
+            const i32 x = in.num<i32>(), z = in.num<i32>(), structure = in.num<i32>();
+            text = std::to_string(x) + " " + std::to_string(z) + " " + std::to_string(structure) + " " + in.str();
+        }
+        ASSERT_EQ(made, want) << where << ": what starts around it";
+        starts_seen += static_cast<u32>(made.size());
+
+        // The area, as a decoration's own steps - with what the region's source has come to after each chunk...
+        std::vector<std::unique_ptr<world::GenChunk>> owned;
+        world::GenChunk* sixteen[16];
+        for (i32 i = 0; i < 16; ++i) {
+            owned.push_back(std::make_unique<world::GenChunk>());
+            generator->make_base(x0 + (i & 3), z0 + (i >> 2), around, *owned.back());
+            sixteen[i] = owned.back().get();
+        }
+        {
+            Region region(*region_work, generator->world(), sixteen, x0, z0, 4, 4);
+            References references;
+            for (i32 i = 0; i < 4; ++i) {
+                const i32 x = x0 + 1 + (i & 1), z = z0 + 1 + (i >> 1);
+                region.begin(x, z);
+                references.collect(around, x, z);
+                if (i == 0) {
+                    ASSERT_FALSE(references.list.empty()) << where;
+                }
+                Decorator decorator(region, feature_work);
+                decorator.set_starts(&references);
+                decorator.decorate();
+                ASSERT_EQ(region.random().next_long(), in.num<i64>())
+                    << where << ": the region's source after chunk " << x << ", " << z;
+            }
+            EXPECT_EQ(region.counts().far_reads, 0u) << where;
+            EXPECT_EQ(region.counts().refused_writes, 0u) << where;
+            EXPECT_EQ(region.counts().far_entities, 0u) << where;
+            EXPECT_EQ(region.counts().unported_shapes, 0u) << where;
+            region.commit();
+        }
+        // ...and as one task of the generator's: the same chunks.
+        std::vector<std::unique_ptr<world::GenChunk>> again;
+        world::GenChunk* task[16];
+        for (i32 i = 0; i < 16; ++i) {
+            again.push_back(std::make_unique<world::GenChunk>());
+            generator->make_base(x0 + (i & 3), z0 + (i >> 2), around, *again.back());
+            task[i] = again.back().get();
+        }
+        generator->decorate(task, x0, z0, 1, around);
+        for (i32 i = 0; i < 16; ++i) {
+            const world::GenChunk& c = *sixteen[i];
+            const world::GenChunk& t = *task[i];
+            u32 differ = 0;
+            for (u32 si = 0; si < c.sections_count; ++si)
+                for (u32 b = 0; b < 4096; ++b) differ += t.sections[si].get(b) != c.sections[si].get(b);
+            EXPECT_EQ(differ, 0u) << where << ": chunk " << c.x << ", " << c.z << " as a task of the generator's";
+            EXPECT_EQ(t.entities, c.entities);
+            EXPECT_EQ(t.tags, c.tags);
+            expect_chunk(in, c, where);
+            // The entities: what each is, where it stands and how it is turned.
+            const u32 entities = in.num<u32>();
+            ASSERT_EQ(c.entity_count, entities) << where << ": the entities of chunk " << c.x << ", " << c.z;
+            const u8* p = c.entities.data();
+            for (u32 e = 0; e < entities; ++e) {
+                const u32 len = load_le<u32>(p);
+                nbt::Doc doc;
+                ASSERT_EQ(doc.parse({p + 4, len}), nbt::Error::kNone);
+                p += 4 + len;
+                const nbt::Tag tag = doc.root();
+                const std::string id = in.str();
+                EXPECT_EQ(tag.get("id").str(), id) << where;
+                u32 at = 0;
+                for (const nbt::Tag v : tag.get("Pos").elements()) {
+                    const double want_at = in.num<double>();
+                    EXPECT_EQ(v.as_double(), want_at) << where << ": where the " << id << " stands (" << at << ")";
+                    ++at;
+                }
+                EXPECT_EQ(at, 3u);
+                at = 0;
+                for (const nbt::Tag v : tag.get("Rotation").elements()) {
+                    const float want_turn = in.num<float>();
+                    EXPECT_EQ(static_cast<float>(v.as_double()), want_turn)
+                        << where << ": how the " << id << " is turned (" << at << ")";
+                    ++at;
+                }
+                EXPECT_EQ(at, 2u);
+                ++entities_seen;
+            }
+        }
+    }
+    EXPECT_EQ(in.p, in.end);
+    if (!ported.empty()) {
+        EXPECT_GT(starts_seen, 0u);
+    }
+    if (ported_structures() >> find_structure("swamp_hut") & 1) {
+        EXPECT_GT(entities_seen, 0u);
+    }
+}
+
 // A world without structures has no square to wait for, and a square of a world none of whose
 // structures is made yet is empty.
 TEST(Structure, NothingStartsWhereNothingIsMade) {
@@ -542,7 +717,9 @@ TEST(Structure, NothingStartsWhereNothingIsMade) {
     EXPECT_EQ(all.has_starts(), ported_structures() != 0);
     const std::unique_ptr<world::GenStarts> square(all.make_starts(-3, 5));
     ASSERT_TRUE(square);
-    if (ported_structures() == 0) EXPECT_EQ(Starts(*square).count, 0u);
+    if (ported_structures() == 0) {
+        EXPECT_EQ(Starts(*square).count, 0u);
+    }
 }
 
 // The tables: every structure of the registry with a place in its decoration step, every set of
@@ -560,6 +737,8 @@ TEST(Structure, TablesAreWhole) {
         ASSERT_GT(s.entries, 0u) << s.name;
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
             ASSERT_LT(st::kEntries[e].structure, st::kStructureCount);
-        if (s.exclusion_set >= 0) EXPECT_NE(static_cast<u32>(s.exclusion_set), set);
+        if (s.exclusion_set >= 0) {
+            EXPECT_NE(static_cast<u32>(s.exclusion_set), set);
+        }
     }
 }

@@ -208,6 +208,29 @@ void Region::mark_post_process(i32 x, i32 y, i32 z) {
                                    (static_cast<u32>(z) & 15) << 8);
 }
 
+void Region::add_entity(i32 x, i32 z, std::span<const u8> tag) {
+    const u32 slot = slot_of(x >> 4, z >> 4);
+    if (UNLIKELY(slot == kNoSlot)) {
+        ++counts_.far_entities;
+        return;
+    }
+    world::GenChunk& c = *chunks_[slot];
+    const u32 len = static_cast<u32>(tag.size());
+    const u8* bytes = reinterpret_cast<const u8*>(&len);
+    c.entities.insert(c.entities.end(), bytes, bytes + 4);
+    c.entities.insert(c.entities.end(), tag.begin(), tag.end());
+    ++c.entity_count;
+}
+
+const world::GenNote* Region::latest_note(const world::GenNote& key, i32 cx0, i32 cz0, i32 cx1, i32 cz1) {
+    return world::latest_note([&](i32 x, i32 z) { return chunks_[slot_of(x, z)]; }, center_x_, center_z_, key, cx0, cz0, cx1,
+                              cz1);
+}
+
+void Region::put_note(const world::GenNote& note, i32 cx0, i32 cz0, i32 cx1, i32 cz1) {
+    world::put_note([&](i32 x, i32 z) { return chunks_[slot_of(x, z)]; }, center_x_, center_z_, note, cx0, cz0, cx1, cz1);
+}
+
 bool Region::tick_is_new(u64 key) {
     std::vector<u64>& table = work_.ticks;
     if (UNLIKELY((work_.tick_count + 1) * 2 > table.size())) {

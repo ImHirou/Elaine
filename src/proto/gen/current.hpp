@@ -37,6 +37,8 @@
     "proto/gen/v777/worldgen_structures.hpp"  // ...its structures and structure sets (worldgen/structure.cpp only)
 #define PROTO_GEN_WORLDGEN_BEARD_HPP \
     "proto/gen/v777/worldgen_beard.hpp"  // ...the kernel the ground gives way to a structure by (worldgen/beard.cpp only)
+#define PROTO_GEN_WORLDGEN_TURNS_HPP \
+    "proto/gen/v777/worldgen_turns.hpp"  // ...every block state turned and mirrored (worldgen/pieces.cpp only)
 
 namespace proto {
 namespace ids = gen::ids;

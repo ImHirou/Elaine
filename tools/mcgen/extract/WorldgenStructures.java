@@ -442,6 +442,28 @@ final class WorldgenStructures {
         root.add("structures", structures);
         root.add("sets", possible);
         root.addProperty("beard_kernel", floats.length);
+        // The types of structure piece, in the order of their registry, each by the name of the constant
+        // the game's code has for it (StructurePieceType.BURIED_TREASURE_PIECE) and the id a saved piece carries.
+        JsonArray pieces = new JsonArray();
+        Map<Object, String> constants = new IdentityHashMap<>();
+        for (Field f : net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType.class.getDeclaredFields())
+            if (Modifier.isStatic(f.getModifiers()) && net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType.class.isAssignableFrom(f.getType()))
+                constants.put(f.get(null), f.getName());
+        for (var type : BuiltInRegistries.STRUCTURE_PIECE) {
+            JsonObject j = new JsonObject();
+            j.addProperty("constant", constants.get(type));
+            j.addProperty("id", BuiltInRegistries.STRUCTURE_PIECE.getKey(type).toString());
+            pieces.add(j);
+        }
+        root.add("piece_types", pieces);
+        // The loot tables the game's code names (BuiltInLootTables): a chest a piece sets names one of these.
+        JsonObject loot = new JsonObject();
+        for (Field f : net.minecraft.world.level.storage.loot.BuiltInLootTables.class.getDeclaredFields())
+            if (Modifier.isStatic(f.getModifiers()) && f.getType() == net.minecraft.resources.ResourceKey.class) {
+                f.setAccessible(true);
+                loot.addProperty(f.getName(), ((net.minecraft.resources.ResourceKey<?>) f.get(null)).identifier().toString());
+            }
+        root.add("loot_tables", loot);
         return root;
     }
 
@@ -466,7 +488,7 @@ final class WorldgenStructures {
         RegistryAccess registries = world.registries();
         java.util.Random script = new java.util.Random(0x57A27);
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("WGSTRU01");
+        o.magic("WGSTRU02");
         Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
         var setRegistry = registries.lookupOrThrow(Registries.STRUCTURE_SET);
         var noise = world.settings().noiseSettings();
@@ -692,7 +714,132 @@ final class WorldgenStructures {
         System.err.println("worldgen: golden structures: " + placed + " chunks where a structure may start, " + columns.size() + " columns (" + whole
             + " whole), " + scripts * questions + " questions about biomes (" + biomeNames.size() + " biomes; " + yes[0] + " columns that could), " + orders
             + " sets of chunks, " + beards + " beards");
+        sites(o, registries);
         return o.save(file);
+    }
+
+    /** The structures src/worldgen makes (ported_structures.txt, which `mcgen.py generate` writes), and the sets that are made of them. */
+    static java.util.Set<String> portedSets(RegistryAccess registries, List<String> ported) throws Exception {
+        java.util.Set<String> sets = new java.util.TreeSet<>();
+        registries.lookupOrThrow(Registries.STRUCTURE_SET).listElements().forEach(set -> {
+            boolean all = true;
+            for (var entry : set.value().structures()) all &= ported.contains(strip(entry.structure().getRegisteredName()));
+            if (all) sets.add(set.getRegisteredName());
+        });
+        return sets;
+    }
+
+    /**
+     * The structures that are ported, each where it starts, in a world that has those and no other
+     * (a set that is not ported is none of the world's: Stand.onlySets) - for two seeds, the first
+     * starts of each structure in rings around the origin. Of every site:
+     *   - what starts in the squares of 16 x 16 chunks a task at the site is handed (the chunks eight
+     *     before and eleven behind the area's first): every start as the tag a chunk saves it as, as text
+     *   - the area of 4 x 4 chunks with the start's chunk at (1, 1): its terrain, then its inner four
+     *     decorated - (1, 1), (2, 1), (1, 2), (2, 2), the order of src/worldgen - by the generator's own
+     *     applyBiomeDecoration, structures and features - and after each, the next long of the region's
+     *     source (WorldGenRegion.getRandom); then what each of the sixteen chunks has become
+     *     (WorldgenFeatures.chunkState) and the entities put into it: what each is, and where.
+     */
+    static void sites(WorldgenGolden.Out o, RegistryAccess registries) throws Exception {
+        java.nio.file.Path list = WorldgenRef.out.resolve("ported_structures.txt");
+        List<String> ported = java.nio.file.Files.exists(list) ? java.nio.file.Files.readAllLines(list) : List.of();
+        o.i32(ported.size());
+        for (String name : ported) o.str(name);
+        if (ported.isEmpty()) {
+            o.i32(0);
+            return;
+        }
+        java.util.Set<String> sets = portedSets(registries, ported);
+        Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
+        final int per = WorldgenFeatures.env("WORLDGEN_SITES", 2), radius = WorldgenFeatures.env("WORLDGEN_RADIUS", 1200);
+        long[] seeds = {WorldgenRef.SEED_A, WorldgenRef.SEED_B};
+        List<Object[]> found = new ArrayList<>();  // seed, structure, cx, cz
+        for (long seed : seeds) {
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
+            stand.onlySets = sets;
+            stand.starts(0, 0);
+            Map<String, Integer> have = new TreeMap<>();
+            for (int ring = 0; ring <= radius && have.values().stream().filter(n -> n >= per).count() < ported.size(); ++ring)
+                for (int x = -ring; x <= ring; ++x)
+                    for (int z = -ring; z <= ring; ++z) {
+                        if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
+                        boolean any = false;
+                        for (Holder<StructureSet> set : stand.state.possibleStructureSets()) any |= set.value().placement().isStructureChunk(stand.state, x, z);
+                        if (!any) continue;
+                        for (var e : stand.starts(x, z).getAllStarts().entrySet()) {
+                            if (!e.getValue().isValid()) continue;
+                            String name = strip(registry.getKey(e.getKey()).toString());
+                            if (have.merge(name, 1, Integer::sum) <= per) found.add(new Object[] {seed, name, x, z});
+                        }
+                    }
+            for (String name : ported)
+                if (have.getOrDefault(name, 0) < per)
+                    WorldgenRef.problem("within " + radius + " chunks of the origin of the world " + seed + " there are " + have.getOrDefault(name, 0) + " starts of " + name);
+        }
+        o.i32(found.size());
+        int starts = 0, entities = 0;
+        for (Object[] site : found) {
+            long seed = (Long) site[0];
+            int cx = (Integer) site[2], cz = (Integer) site[3], x0 = cx - 1, z0 = cz - 1;
+            // (a stand a site: what it made for one is no use to the next)
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
+            stand.onlySets = sets;
+            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(WorldgenFeatures.resources,
+                registries, stand.level.server.templates);
+            o.i64(seed);
+            o.str((String) site[1]);
+            o.i32(cx);
+            o.i32(cz);
+            int sx0 = (x0 - 8) >> 4, sx1 = (x0 + 11) >> 4, sz0 = (z0 - 8) >> 4, sz1 = (z0 + 11) >> 4;
+            for (int v : new int[] {sx0, sz0, sx1, sz1}) o.i32(v);
+            WorldgenGolden.Out squares = new WorldgenGolden.Out();
+            int count = 0;
+            for (int sx = sx0; sx <= sx1; ++sx)
+                for (int sz = sz0; sz <= sz1; ++sz)
+                    for (int x = sx * 16; x < sx * 16 + 16; ++x)
+                        for (int z = sz * 16; z < sz * 16 + 16; ++z) {
+                            ProtoChunk chunk = stand.starts(x, z);
+                            List<Map.Entry<Structure, StructureStart>> here = new ArrayList<>();
+                            for (var e : chunk.getAllStarts().entrySet())
+                                if (e.getValue().isValid()) here.add(e);
+                            here.sort(Comparator.comparingInt(e -> registry.getId(e.getKey())));
+                            for (var e : here) {
+                                squares.i32(x);
+                                squares.i32(z);
+                                squares.i32(registry.getId(e.getKey()));
+                                squares.str(e.getValue().createTag(context, chunk.getPos()).toString());
+                                ++count;
+                            }
+                        }
+            o.i32(count);
+            for (byte b : squares.bytes()) o.u8(b);
+            starts += count;
+            for (int dz = 0; dz < 4; ++dz)
+                for (int dx = 0; dx < 4; ++dx) stand.terrain(x0 + dx, z0 + dz);
+            for (int i = 0; i < 4; ++i) {
+                stand.decorate(x0 + 1 + (i & 1), z0 + 1 + (i >> 1));
+                // (where the region's source stands after it: whatever a decoration drew from it - for the
+                // mobs it made too - the next thing to ask would go on from here)
+                o.i64(stand.last.getRandom().nextLong());
+            }
+            for (int dz = 0; dz < 4; ++dz)
+                for (int dx = 0; dx < 4; ++dx) {
+                    ProtoChunk chunk = stand.chunks.get(WorldgenFeatures.Stand.key(x0 + dx, z0 + dz));
+                    WorldgenFeatures.chunkState(o, stand, chunk);
+                    o.i32(chunk.getEntities().size());
+                    for (net.minecraft.nbt.CompoundTag entity : chunk.getEntities()) {
+                        o.str(entity.getStringOr("id", ""));
+                        var pos = entity.getListOrEmpty("Pos");
+                        for (int i = 0; i < 3; ++i) o.f64(pos.getDoubleOr(i, Double.NaN));
+                        var rotation = entity.getListOrEmpty("Rotation");
+                        for (int i = 0; i < 2; ++i) o.f32(rotation.getFloatOr(i, Float.NaN));
+                        ++entities;
+                    }
+                }
+            System.err.println("worldgen: golden structures: " + site[1] + " at " + cx + ", " + cz + " of the world " + seed + ": " + count + " starts around");
+        }
+        System.err.println("worldgen: golden structures: " + found.size() + " sites of " + ported.size() + " structures, " + starts + " starts, " + entities + " entities");
     }
 
     // ------------------------------------------------------------------------------- what a server saves of it

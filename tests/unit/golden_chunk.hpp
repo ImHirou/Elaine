@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A chunk in the making against what a script of the jar's classes says of it
+// (WorldgenFeatures.chunkState): for the tests of features and of structures.
+#pragma once
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "nbt/nbt.hpp"
+#include "nbt/snbt.hpp"
+#include "world/gen_chunk.hpp"
+#include "worldgen/region.hpp"
+
+// A chunk as the script has it (WorldgenFeatures.chunkState): its blocks, the four heightmaps it
+// keeps, its marks section by section - each as one number - and how many ticks and block entities.
+template <class In>
+void expect_chunk(In& in, const world::GenChunk& c, const std::string& name) {
+    namespace hm = world::heightmap;
+    using worldgen::Region;
+    constexpr u64 kFnv = 0xcbf29ce484222325ull;
+    const auto fnv = [](u64 h, u32 v) {
+        for (u32 i = 0; i < 4; ++i) h = (h ^ ((v >> (8 * i)) & 0xFF)) * 0x100000001b3ull;
+        return h;
+    };
+    u64 blocks = kFnv;
+    for (u32 si = 0; si < c.sections_count; ++si)
+        for (u32 b = 0; b < 4096; ++b) blocks = fnv(blocks, c.sections[si].get(b));
+    EXPECT_EQ(blocks, in.template num<u64>()) << name << ": the blocks of chunk " << c.x << ", " << c.z;
+    u64 heights = kFnv;
+    for (const u32 map : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
+        for (u32 column = 0; column < 256; ++column)
+            heights = fnv(heights, static_cast<u32>(c.height[map][column] + Region::kMinY));
+    EXPECT_EQ(heights, in.template num<u64>()) << name << ": the heightmaps of chunk " << c.x << ", " << c.z;
+    std::vector<u32> marks = c.marks;
+    std::stable_sort(marks.begin(), marks.end(), [](u32 a, u32 b) { return a >> 12 < b >> 12; });
+    u64 marked = kFnv;
+    for (const u32 mark : marks) marked = fnv(marked, mark);
+    EXPECT_EQ(marks.size(), in.template num<u32>()) << name << ": the marks of chunk " << c.x << ", " << c.z;
+    EXPECT_EQ(marked, in.template num<u64>()) << name << ": the marks of chunk " << c.x << ", " << c.z;
+    EXPECT_EQ(c.block_ticks.size(), in.template num<u32>()) << name << ": the block ticks of chunk " << c.x << ", " << c.z;
+    EXPECT_EQ(c.fluid_ticks.size(), in.template num<u32>()) << name << ": the fluid ticks of chunk " << c.x << ", " << c.z;
+    EXPECT_EQ(c.block_entities.size(), in.template num<u32>()) << name << ": the block entities of chunk " << c.x << ", " << c.z;
+    // The block entities from the bottom up: where each is and its tag as text - of a placeholder, vanilla's.
+    std::vector<world::GenBlockEntity> entities = c.block_entities;
+    std::sort(entities.begin(), entities.end(),
+              [](const world::GenBlockEntity& a, const world::GenBlockEntity& b) { return a.at < b.at; });
+    u64 tags = kFnv;
+    std::string said;
+    for (const world::GenBlockEntity& e : entities) {
+        tags = fnv(tags, e.at);
+        std::string text;
+        if (e.len == 0) {
+            text = "{id:\"DUMMY\",x:" + std::to_string(c.x * 16 + static_cast<i32>(e.at & 15)) +
+                   ",y:" + std::to_string(static_cast<i32>(e.at >> 8) + Region::kMinY) +
+                   ",z:" + std::to_string(c.z * 16 + static_cast<i32>(e.at >> 4 & 15)) + "}";
+        } else {
+            nbt::Doc doc;
+            ASSERT_EQ(doc.parse({c.tags.data() + e.tag, e.len}), nbt::Error::kNone);
+            nbt::print_snbt(doc.root(), text);
+        }
+        for (const char ch : text) tags = fnv(tags, static_cast<u32>(static_cast<unsigned char>(ch)));
+        said += text + "\n";
+    }
+    EXPECT_EQ(tags, in.template num<u64>()) << name << ": the tags of the block entities of chunk " << c.x << ", " << c.z << ":\n"
+                                            << said;
+}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// feature_dump <seed> <out> [--only <file>], the steps to take on stdin: chunks of the overworld made
+// feature_dump <seed> <out> [--only <file>] [--structures], the steps to take on stdin: chunks of the overworld made
 // and decorated by src/worldgen in an order it is given - for tools/vanilla/feature_probe.py, which
 // takes the order a vanilla server decorated its chunks in out of the server's flight recording and
 // holds what comes of the same order here against what the server saved.
@@ -11,6 +11,12 @@
 //            making asks are written down)
 //
 // --only <file>: of the features of the biomes, only the ones named there (a line each) are placed.
+// --structures: the world has the structures src/worldgen makes (tools/vanilla/structure_probe.py), and
+// two steps more - "S x z", "R x z": the chunk got as far as its starts, or as what it refers to, and
+// no further. Beside <out> then lies <out>.structures: "WGSTRUD0", u32 chunks; of each chunk that was
+// named in a step i32 x, z; u32 n and n of {str name; u32 bytes; the start as NbtIo writes a tag}; u32 n
+// and n of {str name; u32 k; i64 chunk[k]}: what it refers to, by structure, in the order a decoration
+// walks them; u32 n and n of {u32 bytes; the tag}: its entities. (str: u32 length, the bytes.)
 // feature_dump --ported: every feature of a biome by name, and whether src/worldgen places it.
 //
 // The file, little-endian: "FEATDMP2", i64 seed, u32 chunks, u64 far reads, refused writes, marks
@@ -35,10 +41,14 @@
 #include <string>
 #include <vector>
 
+#include "base/buf.hpp"
+#include "nbt/nbt.hpp"
 #include "world/gen_chunk.hpp"
 #include "world/region.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
+#include "worldgen/pieces.hpp"
+#include "worldgen/starts.hpp"
 
 using namespace worldgen;
 
@@ -74,11 +84,17 @@ int main(int argc, char** argv) {
                         ft::kPlaced[i].ported ? 1 : 0);
         return 0;
     }
+    bool structures = false;
+    if (argc > 3 && std::strcmp(argv[argc - 1], "--structures") == 0) {
+        structures = true;
+        --argc;
+    }
     if (argc != 3 && !(argc == 5 && std::strcmp(argv[3], "--only") == 0)) {
-        std::fprintf(stderr,
-                     "usage: %s <seed> <out> [--only <file of names>]   (steps on stdin: \"T x z\", \"F x z\", \"L x z\")\n      "
-                     " %s --ported\n",
-                     argv[0], argv[0]);
+        std::fprintf(
+            stderr,
+            "usage: %s <seed> <out> [--only <file of names>] [--structures]   (steps on stdin: \"T x z\", \"F x z\", \"L x z\")\n"
+            "       %s --ported\n",
+            argv[0], argv[0]);
         return 2;
     }
     const i64 seed = std::strtoll(argv[1], nullptr, 10);
@@ -108,7 +124,24 @@ int main(int argc, char** argv) {
         }
     }
 
-    OverworldGenerator generator(seed);
+    OverworldGenerator generator(seed, structures ? ~u64{0} : 0);
+    // What starts in a square of chunks, made when a chunk within reach of it is first named.
+    std::map<At, std::unique_ptr<world::GenStarts>> squares;
+    const auto around_of = [&](i32 x, i32 z) {
+        world::GenAround around;
+        if (!generator.has_starts()) return around;
+        around.sx0 = (x - world::kStartsReach) >> world::kStartsShift;
+        around.sz0 = (z - world::kStartsReach) >> world::kStartsShift;
+        for (i32 sz = around.sz0; sz <= (z + world::kStartsReach) >> world::kStartsShift; ++sz)
+            for (i32 sx = around.sx0; sx <= (x + world::kStartsReach) >> world::kStartsShift; ++sx) {
+                auto& square = squares[{sx, sz}];
+                if (!square) square.reset(generator.make_starts(sx, sz));
+                around.squares[(sx - around.sx0) + (sz - around.sz0) * 3] = square.get();
+            }
+        return around;
+    };
+    std::set<At> started, referenced;
+    References references;
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     std::map<At, std::unique_ptr<world::GenChunk>> chunks;
@@ -117,11 +150,16 @@ int main(int argc, char** argv) {
     Region::Counts counts;
     char what;
     for (int x, z; std::scanf(" %c %d %d", &what, &x, &z) == 3;) {
-        if (what == 'T') {
+        if (what == 'S' && structures) {
+            started.insert({x, z});
+        } else if (what == 'R' && structures) {
+            referenced.insert({x, z});
+        } else if (what == 'T') {
             auto& chunk = chunks[{x, z}];
             if (chunk) continue;
             chunk = std::make_unique<world::GenChunk>();
-            generator.make_base(x, z, world::GenAround{}, *chunk);
+            generator.make_base(x, z, around_of(x, z), *chunk);
+            referenced.insert({x, z});
         } else if (what == 'L') {
             lighting.insert({x, z});
         } else if (what == 'F') {
@@ -146,6 +184,10 @@ int main(int argc, char** argv) {
             region.begin(x, z);
             Decorator decorator(region, feature_work);
             if (!only.empty()) decorator.set_only(only);
+            if (generator.has_starts()) {
+                references.collect(around_of(x, z), x, z);
+                decorator.set_starts(&references);
+            }
             decorator.decorate();
             region.commit();
             const Region::Counts& c = region.counts();
@@ -155,6 +197,7 @@ int main(int argc, char** argv) {
             counts.far_ticks += c.far_ticks;
             counts.outside_height += c.outside_height;
             counts.unported_shapes += c.unported_shapes;
+            counts.far_entities += c.far_entities;
             for (const Pos& p : asked) {
                 const i32 cx = p.x >> 4, cz = p.z >> 4;
                 bool lit = false;
@@ -214,6 +257,85 @@ int main(int argc, char** argv) {
     std::FILE* f = std::fopen(argv[2], "wb");
     if (!f || std::fwrite(out.data(), 1, out.size(), f) != out.size() || std::fclose(f) != 0) {
         std::fprintf(stderr, "cannot write %s\n", argv[2]);
+        return 1;
+    }
+    if (!structures) return 0;
+    if (counts.far_entities) {
+        std::fprintf(stderr, "%llu entities were put beyond the nine chunks of a decoration\n",
+                     static_cast<unsigned long long>(counts.far_entities));
+        return 1;
+    }
+
+    // What the chunks say of structures.
+    std::set<At> named = started;
+    named.insert(referenced.begin(), referenced.end());
+    out.clear();
+    out.insert(out.end(), {'W', 'G', 'S', 'T', 'R', 'U', 'D', '0'});
+    put(out, static_cast<u32>(named.size()));
+    const auto put_str = [&](std::string_view text) {
+        put(out, static_cast<u32>(text.size()));
+        put(out, text.data(), text.size());
+    };
+    for (const At& at : named) {
+        const i32 place[2] = {at.first, at.second};
+        put(out, place, 2);
+        const world::GenAround around = around_of(at.first, at.second);
+        // Its starts, in the order of the registry.
+        std::vector<std::pair<const Start*, const u8*>> here;
+        if (const world::GenStarts* square = around.square_of(at.first, at.second)) {
+            const Starts starts(*square);
+            for (const Start& start : starts)
+                if (start.cx == at.first && start.cz == at.second) here.push_back({&start, starts.base});
+        }
+        std::sort(here.begin(), here.end(), [](const auto& a, const auto& b) { return a.first->structure < b.first->structure; });
+        put(out, static_cast<u32>(here.size()));
+        for (const auto& [start, base] : here) {
+            put_str("minecraft:" + std::string(structure_name(start->structure)));
+            base::ByteBuf tag;
+            nbt::Writer w(tag);
+            w.root(nbt::kCompound, "");
+            write_start_tag(w, *start, base);
+            put(out, tag.len);
+            put(out, tag.data, tag.len);
+        }
+        // What it refers to, if it got that far.
+        u32 groups = 0;
+        const usize groups_at = out.size();
+        put(out, groups);
+        if (referenced.count(at)) {
+            references.collect(around, at.first, at.second);
+            for (usize from = 0; from < references.list.size();) {
+                usize to = from;
+                while (to < references.list.size() &&
+                       references.list[to].start->structure == references.list[from].start->structure)
+                    ++to;
+                put_str("minecraft:" + std::string(structure_name(references.list[from].start->structure)));
+                put(out, static_cast<u32>(to - from));
+                for (usize i = from; i < to; ++i)
+                    put(out, pack_chunk(references.list[i].start->cx, references.list[i].start->cz));
+                ++groups;
+                from = to;
+            }
+            std::memcpy(out.data() + groups_at, &groups, 4);
+        }
+        // Its entities: each as NbtIo writes a tag (a root with a name of no length).
+        const auto chunk = chunks.find(at);
+        const u32 entities = chunk == chunks.end() ? 0 : chunk->second->entity_count;
+        put(out, entities);
+        const u8* p = entities ? chunk->second->entities.data() : nullptr;
+        for (u32 e = 0; e < entities; ++e) {
+            const u32 len = load_le<u32>(p);
+            put(out, len + 2);
+            put(out, p + 4, 1);
+            put(out, static_cast<u16>(0));
+            put(out, p + 5, len - 1);
+            p += 4 + len;
+        }
+    }
+    const std::string beside = std::string(argv[2]) + ".structures";
+    f = std::fopen(beside.c_str(), "wb");
+    if (!f || std::fwrite(out.data(), 1, out.size(), f) != out.size() || std::fclose(f) != 0) {
+        std::fprintf(stderr, "cannot write %s\n", beside.c_str());
         return 1;
     }
     return 0;

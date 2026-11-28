@@ -64,7 +64,7 @@ class Region {
     };
     // What happened that vanilla's features do not do (and what a stand reports).
     struct Counts {
-        u64 far_reads = 0, refused_writes = 0, far_marks = 0, far_ticks = 0, outside_height = 0;
+        u64 far_reads = 0, refused_writes = 0, far_marks = 0, far_ticks = 0, outside_height = 0, far_entities = 0;
         u64 unported_shapes = 0;  // BlockState.updateShape of a class worldgen/shape.hpp has no rule for
     };
 
@@ -180,6 +180,16 @@ class Region {
     // WorldGenRegion.getRandom: one source for the whole decoration of a chunk, made from where the
     // chunk is ("worldgen_region_random").
     XoroshiroRandom& random() { return random_; }
+
+    // WorldGenRegion.addFreshEntity: an entity, as the tag it is to be made of (one nameless NBT
+    // compound), into the chunk the block (x, z) is in.
+    void add_entity(i32 x, i32 z, std::span<const u8> tag);
+    // What a piece of a structure knows from the chunks it was placed in before (world::GenNote):
+    // the latest among the nine chunks that the piece stands in - (cx0, cz0) .. (cx1, cz1), in
+    // chunks - or null; and what it knows now, left in those chunks for the next (its `seq` one more
+    // than that of the note it found, whenever what it knows has changed).
+    const world::GenNote* latest_note(const world::GenNote& key, i32 cx0, i32 cz0, i32 cx1, i32 cz1);
+    void put_note(const world::GenNote& note, i32 cx0, i32 cz0, i32 cx1, i32 cz1);
 
   private:
     static constexpr u32 kNoSlot = ~0u;

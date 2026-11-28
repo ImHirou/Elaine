@@ -2894,6 +2894,70 @@ kernel itself. Nothing makes a `Beard` of a chunk's starts yet - no structure ha
 the terrain is what it was: the golden chunks, and the 352 a vanilla server saved
 (`compare.py terrain_probe`), do not differ.
 
+**Structures made by code** (`pieces.*`). The first two are in the world: buried treasure and
+the swamp hut. A structure of this kind is two things. How it starts (`make_start`, which is
+`Structure.generate`): a source of its own from the seed and the chunk, the class's
+`findGenerationPoint` - is one of its biomes anywhere in the column at the chunk's middle, how
+high is the sea's floor or the ground there - then the biome of the place it found, and only
+then its pieces, so that what they draw (the way a hut is turned) is drawn last. And what
+placing a piece in a chunk does (`StructurePiece.postProcess` of its class), written on
+`Placing`, which is what `StructurePiece` gives its classes to build with: a box, a direction,
+coordinates of the piece's own that the direction turns into the world's, `placeBlock` -
+which sets nothing outside the chunk that is being decorated (`getWritableArea`: the chunk,
+from one block over the world's floor), mirrors and turns the state (left for right when the
+piece looks south or west, a quarter clockwise when it looks west or east: tables of every
+state, taken from the JVM), lets a fluid that is there run and marks a fence or a torch to take
+its shape later - `generateBox`, `fillColumnDown`, `createChest` with `reorient`. The treasure
+looks down from the sea's floor for a block on stone or sandstone and packs the chest in sand;
+the hut finds its height as the mean of the ground under it and stands on logs that go down to
+it.
+
+A piece here is what its structure made it, and never changes: what vanilla's piece learns when
+it is placed - its height, that its chest is set - would have to travel with the chunks as a
+note (above), and these two need none, for each stands in one chunk. (A hut is 7 by 9 at its
+chunk's corner.) Their pieces are saved by vanilla with what placing left in them; the tag
+`write_start_tag` writes is the piece as it was made, which is what a chunk that is not
+decorated yet has, and what the jar's classes are compared with.
+
+**Mobs.** A hut makes a witch and a cat. Nothing here makes an entity of them: each is put into
+its chunk as the tag it is to be made of - what it is, where it stands, that it stays
+(`Region::add_entity`, `GenChunk::entities`) - and goes with what the chunk keeps unread
+(`Chunk::keep`), as the entities of an imported world do, until mobs live. One thing of making
+them is done all the same: `Mob.finalizeSpawn` draws from the *region's* source - how far the
+mob follows, whether it is left-handed; a cat then its look, among the variants a cat in a hut
+can be, and its voice - and that source is one for the whole decoration of a chunk. A patch of
+sculk under the swamp asks it later. So the draws are made where vanilla makes them
+(`finalize_mob`), and the script holds the source after every chunk to vanilla's.
+
+**Where a tree meets a wall.** A tree tells the blocks at its edge that it is there
+(`updateShapeAtEdge`), and so does a template. Until now nothing stood in a world that such a
+block's class had more to say about than "leaves keep their distance"; a hut's roof is stairs
+and its porch a fence. Stairs look at their corner again, a fence grows an arm to a log, a chest
+joins a half that reaches for it: three rules more in `worldgen/shape.hpp`, the first two the
+game's own (`world/shapes.hpp`: one port of `StairBlock.getStairsShape` and of
+`FenceBlock.connectsTo` for both), all three held to the methods in worlds drawn at random with
+the rest.
+
+**Held to the jar** (`WorldgenStructures.sites`): of each ported structure the first two starts
+around the origin of two worlds - worlds that have the ported structures and no other, which is
+what a stand of fewer structure sets is. Of every site, what starts in the squares of 16 x 16
+chunks a task there is handed, each start as the text of its tag; then the area of 4 x 4 chunks
+with the start's chunk at (1, 1): its terrain, its inner four decorated by the game's own
+`applyBiomeDecoration`, structures and features - and of the sixteen chunks the blocks,
+heightmaps, marks, ticks, the block entities with their tags, the entities with their places,
+and after each chunk the next long of the region's source. The test makes the same twice: by a
+decoration's own steps, and as one task of the generator's. **And to a vanilla server**
+(`structure_probe.py ported`, `compare.py structure_probe`): a world whose data pack leaves the
+structures that are not ported without a biome, the player five chunks beside each start, the
+server's order replayed - 442 chunks saved before they were chunks of the world, none
+different; four starts, the same but for what placing left in their pieces; the witches and the
+cats where the server put them; and the 43 attempts of that world's chunks, the same.
+
+**In the game.** Nothing new is needed for a chest - a block entity generation made is the
+game's when its chunk arrives, as a monster room's chest is - and a chest that names its loot is
+kept as its tag until loot is drawn (`a_structure_is_in_the_world`: the treasure four chunks
+from where a world begins, at the block vanilla buries it).
+
 **A world has the structures it was made with.** `generate-structures` (vanilla's
 `WorldOptions.generateStructures`) says whether a world that is made new has structures: the ones
 this server makes on that day, by name in `world.json`. The world has those ever after - a
@@ -2944,7 +3008,8 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: structures - where they would start is known (above), none is made. Beyond those:
+Not there yet: the structures but buried treasure and the swamp hut - where the others would start
+is known (above). Beyond those:
 only the overworld, only the preset `normal`; an imported vanilla world does not go on with this
 generator yet.
 

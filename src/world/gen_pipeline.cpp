@@ -30,7 +30,8 @@ bool same(const GenChunk& a, const GenChunk& b) {
     for (u32 map = 0; map < heightmap::kCount; ++map)
         if (!std::equal(std::begin(a.height[map]), std::end(a.height[map]), std::begin(b.height[map]))) return false;
     return a.marks == b.marks && a.block_ticks.size() == b.block_ticks.size() && a.fluid_ticks.size() == b.fluid_ticks.size() &&
-           a.block_entities.size() == b.block_entities.size() && a.tags == b.tags && a.notes == b.notes;
+           a.block_entities.size() == b.block_entities.size() && a.tags == b.tags && a.notes == b.notes &&
+           a.entities == b.entities;
 }
 
 u64 hash_of(const GenStarts& s) {

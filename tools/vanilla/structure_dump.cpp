@@ -3,7 +3,9 @@
 // tools/vanilla/structure_probe.py, which holds it against what a vanilla server's flight
 // recording and its saved chunks say.
 //
-//   structure_dump attempts <seed>      chunks on stdin, a line each: "x z flags" - the chunk, and
+//   structure_dump ported               the structures src/worldgen makes, a name a line
+//   structure_dump attempts <seed> [ported]
+//                                       chunks on stdin, a line each: "x z flags" - the chunk, and
 //                                       how each attempt at a structure ended there on the server,
 //                                       in its order ("1" a start, "0" none; "-": none was tried).
 //                                       Prints "x z name name ...": what src/worldgen tries in
@@ -11,7 +13,8 @@
 //                                       (ChunkGenerator.createStructures). An attempt the server
 //                                       did not make is printed with a "?" and taken for one that failed.
 //
-// Every structure counts as one the world has: the server's world is one without a data pack.
+// Every structure counts as one the world has - the server's world is one without a data pack -
+// or, with `ported`, the ones src/worldgen makes: a world whose data pack gave the others no biome.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -27,9 +30,9 @@ namespace st = proto::gen::worldgen::structure;
 
 namespace {
 
-int attempts(i64 seed) {
+int attempts(i64 seed, bool ported) {
     const Overworld world(seed);
-    const StructurePlacements placements(world, (u64{1} << st::kStructureCount) - 1);
+    const StructurePlacements placements(world, ported ? ported_structures() : (u64{1} << st::kStructureCount) - 1);
     RingSearch search(world.noises());
     struct Told {
         const char* next;
@@ -59,7 +62,15 @@ int attempts(i64 seed) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc == 3 && std::strcmp(argv[1], "attempts") == 0) return attempts(std::strtoll(argv[2], nullptr, 10));
-    std::fprintf(stderr, "usage: %s attempts <seed>   (chunks on stdin: \"x z flags\")\n", argv[0]);
+    if (argc == 2 && std::strcmp(argv[1], "ported") == 0) {
+        for (u32 i = 0; i < structure_count(); ++i)
+            if (ported_structures() >> i & 1)
+                std::printf("%.*s\n", static_cast<int>(structure_name(i).size()), structure_name(i).data());
+        return 0;
+    }
+    if (argc >= 3 && std::strcmp(argv[1], "attempts") == 0)
+        return attempts(std::strtoll(argv[2], nullptr, 10), argc > 3 && std::strcmp(argv[3], "ported") == 0);
+    std::fprintf(stderr, "usage: %s attempts <seed> [ported]   (chunks on stdin: \"x z flags\")\n       %s ported\n", argv[0],
+                 argv[0]);
     return 2;
 }

@@ -86,6 +86,12 @@ struct GenChunk {
     std::vector<GenBlockEntity> block_entities;
     std::vector<u8> tags;
     std::vector<GenNote> notes;
+    // The entities generation put into the chunk - the witch of a hut, a village's people - each as
+    // the tag it is to be made of (four bytes of its length, then one nameless NBT compound: what
+    // it is, where it stands, which way it looks). Nothing here makes an entity of one: they go
+    // with the chunk as tags (Chunk::keep), as an imported world's entities do.
+    std::vector<u8> entities;
+    u32 entity_count = 0;
 };
 
 // The note of the piece `key` names, as the chunk at (cx, cz) finds it when the piece is placed

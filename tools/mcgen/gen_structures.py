@@ -40,7 +40,44 @@ REDUCTIONS = {"default": "kDefault", "legacy_type_1": "kLegacyType1", "legacy_ty
 SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 
 # The structures src/worldgen makes, by name. Every other is in the tables and never starts.
-PORTED_STRUCTURES: set[str] = set()
+PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut"}
+
+# The loot tables the pieces name, by the constant BuiltInLootTables has for each.
+PIECE_LOOT = ["BURIED_TREASURE"]
+
+# The block states the pieces set, by a name of our own: a block, and the properties that are not
+# its default's (BlockState.setValue). src/worldgen/pieces.cpp names no state any other way.
+PIECE_STATES = {
+    "kAir": "air",
+    "kSand": "sand",
+    "kWater": "water",
+    "kLava": "lava",
+    "kChest": "chest",
+    "kSprucePlanks": "spruce_planks",
+    "kOakLog": "oak_log",
+    "kOakFence": "oak_fence",
+    "kPottedRedMushroom": "potted_red_mushroom",
+    "kCraftingTable": "crafting_table",
+    "kCauldron": "cauldron",
+    "kSpruceStairsNorth": "spruce_stairs[facing=north]",
+    "kSpruceStairsEast": "spruce_stairs[facing=east]",
+    "kSpruceStairsWest": "spruce_stairs[facing=west]",
+    "kSpruceStairsSouth": "spruce_stairs[facing=south]",
+    "kSpruceStairsNorthOuterRight": "spruce_stairs[facing=north,shape=outer_right]",
+    "kSpruceStairsNorthOuterLeft": "spruce_stairs[facing=north,shape=outer_left]",
+    "kSpruceStairsSouthOuterLeft": "spruce_stairs[facing=south,shape=outer_left]",
+    "kSpruceStairsSouthOuterRight": "spruce_stairs[facing=south,shape=outer_right]",
+}
+# Sets of block states a piece asks about (a tag or a list in vanilla's code): a name, the blocks.
+PIECE_SETS = {
+    # StructurePiece.SHAPE_CHECK_BLOCKS: what is marked to take its shape once the chunk is a chunk of the world.
+    "kSetShapeCheck": ["nether_brick_fence", "torch", "wall_torch", "oak_fence", "spruce_fence", "dark_oak_fence", "pale_oak_fence", "acacia_fence",
+                       "birch_fence", "jungle_fence", "ladder", "iron_bars"],
+    # BuriedTreasurePiece: what a chest is buried on.
+    "kSetTreasureFloor": ["sandstone", "stone", "andesite", "granite", "diorite"],
+    # StructurePiece.isReplaceableByStructures, beyond air and liquids.
+    "kSetReplaceablePlants": ["glow_lichen", "seagrass", "tall_seagrass"],
+}
 
 
 def strip(name: str) -> str:
@@ -155,7 +192,89 @@ class StructureTables:
                 preferred, first, len(listed))
 
 
-def emit(hdr: str, version: str, vanilla, possible: list[str]) -> dict:
+def piece_state(blocks, text: str) -> int:
+    """`block[property=value,...]`: the state of that block with those properties, the rest as its default has them."""
+    name, _, rest = text.partition("[")
+    properties = dict(pair.split("=") for pair in rest.rstrip("]").split(",")) if rest else {}
+    block = blocks.blocks.get("minecraft:" + name)
+    if block is None:
+        die(f"gen_structures: PIECE_STATES names the block {name}, which there is none of")
+    for key, value in properties.items():
+        if value not in block.get("properties", {}).get(key, []):
+            die(f"gen_structures: PIECE_STATES: {name} has no {key}={value}")
+    return blocks.state({"id": "minecraft:" + name, "properties": properties})
+
+
+def cat_draws(vanilla) -> tuple[int, int]:
+    """What a cat that a swamp hut makes draws from the region's source for what it looks and sounds like: among
+    how many variants (PriorityProvider.pick of data/minecraft/cat_variant/ - the ones of the highest priority whose
+    condition holds for a cat that stands in the hut), and among how many sound variants."""
+    def tagged(tag: str) -> set[str]:
+        path = f"data/minecraft/tags/worldgen/structure/{strip(tag)}.json"
+        if path not in vanilla.names:
+            die(f"gen_structures: a cat variant asks for the structures #{tag}, which is no tag")
+        return {strip(v) for v in json.loads(vanilla.zip.read(path))["values"]}
+
+    found: list[tuple[int, str]] = []   # (priority, variant) of every selector that holds in the hut
+    for name in vanilla.entries("cat_variant"):
+        value = json.loads(vanilla.zip.read(f"data/minecraft/cat_variant/{strip(name)}.json"))
+        for selector in value["spawn_conditions"]:
+            condition = selector.get("condition")
+            if condition is None:
+                found.append((selector["priority"], name))
+            elif strip(condition["type"]) == "structure":
+                structures = condition["structures"]
+                names = tagged(structures[1:]) if isinstance(structures, str) and structures.startswith("#") else {strip(n) for n in ([structures] if isinstance(structures, str) else structures)}
+                if "swamp_hut" in names:
+                    found.append((selector["priority"], name))
+            elif strip(condition["type"]) == "moon_brightness":
+                found.append((selector["priority"], "?"))   # (whether it holds is the night's: it must not be what decides)
+            else:
+                die(f"gen_structures: the cat variant {name} is conditioned on {condition['type']}: src/worldgen knows structures and the moon")
+    top = max(priority for priority, _ in found)
+    of_top = [name for priority, name in found if priority == top]
+    if "?" in of_top:
+        die("gen_structures: which variant a swamp hut's cat is depends on the moon: the draw is among a number src/worldgen cannot know")
+    return len(of_top), len(vanilla.entries("cat_sound_variant"))
+
+
+def emit_turns(hdr: str, version: str, blocks) -> dict:
+    """BlockState.rotate and BlockState.mirror of every state: five states a state."""
+    made = worldgen.load(version, "features")
+    if "mirrors" not in made:
+        die("gen_structures: worldgen/features.json has no mirrors - run: mcgen.py worldgen")
+    states = 1 + max(s["id"] for b in blocks.blocks.values() for s in b["states"])
+    table = [[i] * 5 for i in range(states)]
+    for state, quarter, half, three in made["rotations"]:
+        table[state][0:3] = [quarter, half, three]
+    for state, left_right, front_back in made["mirrors"]:
+        table[state][3:5] = [left_right, front_back]
+    for row in table:
+        if not all(0 <= to < states for to in row):
+            die("gen_structures: a state turns into one there is none of")
+    blob = b"".join(struct.pack("<5H", *row) for row in table)
+    header = hdr + f"""
+// BlockState.rotate and BlockState.mirror of every block state (mcgen.py worldgen): what a state
+// becomes turned clockwise a quarter, a half and three quarters, and mirrored left for right
+// (Mirror.LEFT_RIGHT: north and south change places) and front for back. Included by
+// src/worldgen/pieces.cpp only.
+
+#include "base/types.hpp"
+
+namespace proto::gen::worldgen::structure {{
+
+inline constexpr u32 kTurnStates = {states};
+enum Turn : u32 {{ kClockwise90, kClockwise180, kCounterclockwise90, kMirrorLeftRight, kMirrorFrontBack, kTurns }};
+alignas(2) inline constexpr unsigned char kTurnBytes[] = {{
+#embed "worldgen_turns.bin"
+}};
+
+}}  // namespace proto::gen::worldgen::structure
+"""
+    return {"worldgen_turns.hpp": header, "worldgen_turns.bin": blob}
+
+
+def emit(hdr: str, version: str, vanilla, possible: list[str], blocks) -> dict:
     t = StructureTables(version, vanilla, possible)
     beard = vdir(version) / "worldgen" / "beard.bin"
     if not beard.exists() or beard.stat().st_size != 24 * 24 * 24 * 4:
@@ -244,8 +363,43 @@ inline constexpr Set kSets[kSetCount] = {{
     out.append(f"}};\ninline constexpr Entry kEntries[{len(t.entries)}] = {{\n")
     for structure, weight in t.entries:
         out.append(f"    {{{structure}, {weight}}},  // {t.structures[structure][0]}\n")
-    out.append("""};
-
+    out.append("};\n")
+    # Piece types, loot tables, states.
+    types = t.made["piece_types"]
+    if any(not p.get("constant") for p in types) or len(types) > 255:
+        die("gen_structures: a type of structure piece without a constant in StructurePieceType, or more than a byte counts")
+    camel = lambda constant: "".join(part.capitalize() for part in constant.lower().split("_"))
+    out.append("\n// StructurePieceType, in the order of its registry, and the id a saved piece carries.\nenum class PieceType : u8 {\n")
+    for p in types:
+        out.append(f"    k{camel(p['constant'])},  // {p['id']}\n")
+    out.append(f"}};\ninline constexpr std::string_view kPieceIds[{len(types)}] = {{\n")
+    out.append("".join(f"    {cstr(p['id'])},\n" for p in types))
+    out.append("};\n\n// The loot tables the pieces name (BuiltInLootTables).\nnamespace loot {\n")
+    for constant in PIECE_LOOT:
+        if constant not in t.made["loot_tables"]:
+            die(f"gen_structures: PIECE_LOOT names {constant}, which BuiltInLootTables does not have")
+        out.append(f"inline constexpr std::string_view k{camel(constant)} = {cstr(t.made['loot_tables'][constant])};\n")
+    out.append("}  // namespace loot\n\n// The block states the pieces set.\nnamespace ps {\n")
+    for name, text in PIECE_STATES.items():
+        out.append(f"inline constexpr u16 {name} = {piece_state(blocks, text)};  // {text}\n")
+    out.append("}  // namespace ps\n\n// Sets of block states the pieces ask about: a bit a state.\n")
+    states = 1 + max(s["id"] for b in blocks.blocks.values() for s in b["states"])
+    for name, names in PIECE_SETS.items():
+        bits = [0] * ((states + 63) // 64)
+        for block in names:
+            if "minecraft:" + block not in blocks.blocks:
+                die(f"gen_structures: {name} names the block {block}, which there is none of")
+            for state in blocks.blocks["minecraft:" + block]["states"]:
+                bits[state["id"] >> 6] |= 1 << (state["id"] & 63)
+        out.append(f"inline constexpr u64 {name}[{len(bits)}] = {{{', '.join(f'0x{w:x}ull' for w in bits)}}};\n")
+    variants, sounds = cat_draws(vanilla)
+    out.append(f"""
+// What the cat of a swamp hut is drawn from, by the region's source: so many variants a cat that
+// stands in the hut can be (data/minecraft/cat_variant/: the ones of the highest priority there),
+// and so many sound variants.
+inline constexpr i32 kHutCatVariants = {variants}, kCatSoundVariants = {sounds};
+""")
+    out.append("""
 }  // namespace proto::gen::worldgen::structure
 """)
     kernel = hdr + """
@@ -262,4 +416,5 @@ alignas(4) inline constexpr unsigned char kBeardKernel[] = {
 """
     (vdir(version) / "worldgen" / "ported_structures.txt").write_text("".join(f"{name}\n" for name in sorted(PORTED_STRUCTURES)))
     return {"worldgen_structures.hpp": "".join(out), "worldgen_beard.hpp": kernel, "worldgen_beard.bin": beard.read_bytes(),
+            **emit_turns(hdr, version, blocks),
             "_stats": {"structures": len(t.structures), "structures_ported": len(PORTED_STRUCTURES), "structure_sets": len(t.sets)}}

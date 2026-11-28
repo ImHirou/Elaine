@@ -415,6 +415,32 @@ def a_world_of_terrain(srv: Server):
     assert len(seen) > 1 and "minecraft:the_void" not in seen, seen
 
 
+@test(alone=True, level_type="minecraft:normal", level_seed=20261123)
+def a_structure_is_in_the_world(srv):
+    """A world of terrain has the structures the server makes (generate-structures, vanilla's default):
+    what starts around a chunk is made before the chunk's terrain, and its pieces are placed when the
+    chunk is decorated. Four chunks from where this world begins a treasure is buried - vanilla's,
+    for this seed: the chest at the block vanilla puts it, naming the loot it will hold - and the
+    world says which structures it has."""
+    srv.console("tick freeze")          # (water that an aquifer left standing would run, and say so)
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    j = join(c, "Alice", view=4)
+    assert j["center"] == (-17, -1), j["center"]
+    c.send("player_loaded")
+    collect(c, ticks=4)
+    x, y, z = -295, 61, 57
+    chest = mc.chunk_block(c.chunks[(x >> 4, z >> 4)], x & 15, y, z & 15)
+    assert mc.BLOCK["kChest"] - 1 <= chest <= mc.BLOCK["kChest"] + 22, chest   # (a chest, turned some way: 24 states)
+    at = len(srv.read_log())
+    srv.console(f"data get block {x} {y} {z}")
+    said = srv.wait_log(f"{x}, {y}, {z} has the following block data", since=at)[at:]
+    assert 'LootTable: "minecraft:chests/buried_treasure"' in said and "LootTableSeed: " in said, said
+    with open(os.path.join(srv.world, "world.json")) as f:
+        structures = json.load(f)["generator"]["structures"]
+    assert "minecraft:buried_treasure" in structures and "minecraft:swamp_hut" in structures, structures
+
+
 @test(alone=True)
 def a_world_is_the_same_whoever_makes_it():
     """A chunk of terrain is made in stages on the workers - its features reach into the chunks around

@@ -11,6 +11,7 @@
 #include <bit>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <variant>
 #include <vector>
@@ -792,11 +793,32 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     made.tags.assign(std::begin(tag), std::end(tag));
     made.block_entities.push_back({0x1234, 0, 0});
     made.block_entities.push_back({0x0421, 0, sizeof tag});
+    // (...and two entities, as a structure leaves them: each the tag it is to be made of. They go with what
+    // the chunk keeps unread - behind the one an import had left there.)
+    const u8 witch[] = {10, 8, 0, 2, 'i', 'd', 0, 1, 'w', 0}, cat[] = {10, 0};
+    for (const std::span<const u8> entity : {std::span<const u8>(witch), std::span<const u8>(cat)}) {
+        const u32 len = static_cast<u32>(entity.size());
+        made.entities.insert(made.entities.end(), reinterpret_cast<const u8*>(&len), reinterpret_cast<const u8*>(&len) + 4);
+        made.entities.insert(made.entities.end(), entity.begin(), entity.end());
+        ++made.entity_count;
+    }
+    //   version 1; 3 bytes of the chunk's other entries; one entity of 2 bytes
+    u8 imported[] = {1, 3, 0, 0, 0, 10, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 10, 0};
     world::LoadedChunk out;
     out.chunk.x = cx;
     out.chunk.z = cz;
     out.chunk.sections_count = static_cast<u8>(Terrain::kSections);
+    out.chunk.keep = {sizeof imported, imported};
     world::finish_chunk(made, out);
+    {
+        const world::KeptData kept = out.chunk.keep;
+        ASSERT_EQ(kept.len, sizeof imported + made.entities.size());
+        EXPECT_EQ(std::memcmp(kept.bytes, imported, 8), 0);  // the version, and the other entries as they were
+        EXPECT_EQ(load_le<u32>(kept.bytes + 8), 3u);         // three entities now
+        EXPECT_EQ(std::memcmp(kept.bytes + 12, imported + 12, 6), 0);
+        EXPECT_EQ(std::memcmp(kept.bytes + 18, made.entities.data(), made.entities.size()), 0);
+        out.chunk.keep = {};  // (the test's own bytes, not the arena's)
+    }
     const std::span<const u8> handed_on = out.parts.made_block_entities;
     ASSERT_EQ(handed_on.size(), 8 + 8 + sizeof tag);
     EXPECT_EQ(load_le<u32>(handed_on.data()), 0x1234u);

@@ -21,6 +21,7 @@ section into .cache/mc/<version>/worldgen/:
             and what their pieces do that needs a rule (far reads, entities, the region's random, a piece's own state)
   golden    what vanilla computes, as the scripts the unit tests of src/worldgen replay - written
             only when asked for (`worldgen golden`); `--emit` copies them into tests/unit/data/
+            (WORLDGEN_GOLDEN=structures,features in the environment: only those files again)
 
 The JSON under data/minecraft/worldgen/ in the jar says what a world is made of; these files say
 what vanilla made of that - which is what decides the bits (a division by a constant compiled into

@@ -596,6 +596,9 @@ final class WorldgenFeatures {
         final WorldOptions options;
         /** With structures: the statuses before `biomes` are run too, and a decoration places what starts around it. */
         final boolean structures;
+        // Of the world's structure sets, the ones it has (null: all). A set that is left out is one whose
+        // structures a data pack gave no biome: ChunkGeneratorStructureState does not hold it.
+        java.util.Set<String> onlySets;
         net.minecraft.world.level.chunk.ChunkGeneratorStructureState state;
         final Map<Long, ProtoChunk> started = new HashMap<>();  // at `structure_starts`, at least (with structures)
         final java.util.Set<Long> referenced = new java.util.HashSet<>();
@@ -610,6 +613,7 @@ final class WorldgenFeatures {
          */
         boolean live;
         Region region;
+        Region last;  // the region of the chunk that was decorated last
         int terrains, decorated, entities;
         /** While `logging`: every block set in a chunk of this stand - where, and to what - folded into `writes`. */
         boolean logging;
@@ -734,7 +738,16 @@ final class WorldgenFeatures {
             ProtoChunk chunk = started.get(key(cx, cz));
             if (chunk == null) {
                 if (state == null) {
-                    state = maker.generator.createState(world.registries().lookupOrThrow(Registries.STRUCTURE_SET), world.state(), world.seed());
+                    var sets = world.registries().lookupOrThrow(Registries.STRUCTURE_SET);
+                    net.minecraft.core.HolderLookup<net.minecraft.world.level.levelgen.structure.StructureSet> lookup = sets;
+                    if (onlySets != null) {
+                        java.util.Set<Object> kept = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+                        sets.listElements().forEach(set -> {
+                            if (onlySets.contains(set.getRegisteredName())) kept.add(set.value());
+                        });
+                        lookup = sets.filterElements(kept::contains);
+                    }
+                    state = maker.generator.createState(lookup, world.state(), world.seed());
                     state.ensureStructuresGenerated();
                 }
                 ProtoChunk made = empty(cx, cz);
@@ -843,6 +856,7 @@ final class WorldgenFeatures {
             ProtoChunk center = chunks.get(key(cx, cz));
             if (center.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) throw new IllegalStateException("chunk " + cx + ", " + cz + " is decorated twice");
             region = made;
+            last = made;
             if (watch != null) watch.begin(made, center);
             try {
                 maker.generator.applyBiomeDecoration(region, center, new StructureManager(region, options, null));
@@ -2068,6 +2082,21 @@ final class WorldgenFeatures {
             rotations.add(row);
         }
         root.add("rotations", rotations);
+        // ...and BlockState.mirror, which a piece of a structure does to a state before it turns it:
+        // left for right, and front for back.
+        JsonArray mirrors = new JsonArray();
+        for (int id = 0; id < net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size(); ++id) {
+            BlockState state = net.minecraft.world.level.block.Block.stateById(id);
+            int leftRight = net.minecraft.world.level.block.Block.getId(state.mirror(net.minecraft.world.level.block.Mirror.LEFT_RIGHT));
+            int frontBack = net.minecraft.world.level.block.Block.getId(state.mirror(net.minecraft.world.level.block.Mirror.FRONT_BACK));
+            if (leftRight == id && frontBack == id) continue;
+            JsonArray row = new JsonArray();
+            row.add(id);
+            row.add(leftRight);
+            row.add(frontBack);
+            mirrors.add(row);
+        }
+        root.add("mirrors", mirrors);
     }
 
     static java.lang.reflect.Field field(Class<?> owner, String name) throws Exception {

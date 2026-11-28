@@ -31,6 +31,19 @@ struct Start {
     Box box;
 };
 
+// A StructurePiece, as a start holds it: `Start::data` is where its pieces are, one after the
+// other. What every piece has, and four numbers that are its class's own (worldgen/pieces.cpp says
+// which). It is the piece as its structure made it - what placing it in a chunk teaches it, it
+// leaves in the chunks (world::GenNote).
+struct Piece {
+    Box box;         // boundingBox
+    u8 type;         // proto::gen::worldgen::structure::PieceType
+    i8 orientation;  // a Direction - 2 north, 3 south, 4 west, 5 east - or -1: it has none
+    u16 spare;
+    i32 gen_depth;  // genDepth
+    i32 own[4];
+};
+
 // A square as it is read.
 struct Starts {
     const u8* base = nullptr;  // the beginning of the square: what `Start::data` counts from
@@ -42,6 +55,8 @@ struct Starts {
     const Start* begin() const { return first; }
     const Start* end() const { return first + count; }
 };
+// The pieces of a start of the square whose bytes begin at `base`.
+inline const Piece* pieces_of(const Start& start, const u8* base) { return reinterpret_cast<const Piece*>(base + start.data); }
 
 // A square as it is made: its starts in the order they are added - the caller's, chunk by chunk.
 class StartsBuilder {
