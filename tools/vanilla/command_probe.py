@@ -64,7 +64,7 @@ from pace import Lockstep, console_of  # noqa: E402
 LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "player_look_at", "sound", "stop_sound", "add_entity",
           "remove_entities", "entity_event", "commands", "disconnect", "set_entity_data", "container_set_slot",
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
-          "set_held_slot"}
+          "set_held_slot", "game_event", "player_abilities", "player_info_update"}
 # The sounds a recording keeps beside the one of an item given: what a lock and a sign say.
 SIGN_SOUNDS = {mc.SOUND[k]: k for k in ("kBlockChestLocked", "kItemDyeUse", "kItemInkSacUse", "kItemGlowInkSacUse",
                                         "kItemHoneycombWaxOn", "kBlockSignWaxedInteractFail")}
@@ -108,7 +108,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "permissions")
+            "tick", "gamemode", "permissions")
 
 
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
@@ -882,6 +882,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("A asks what could follow: " + line, lambda line=line: a.suggest(line), ticks=0)
     on_tick_console("tick freeze")
 
+    # ---- game modes: /gamemode, /defaultgamemode, the switcher (F3 + F4)
+    section("gamemode")
+    run("gamemode survival")
+    run("gamemode survival")                          # that already: nothing, and nothing said
+    run("data get entity @s abilities")
+    run("data get entity @s playerGameType")
+    run("data get entity @s previousPlayerGameType")
+    run("gamemode spectator")                         # B sees it go
+    run("data get entity @s abilities")
+    run("gamemode creative")                          # on the ground: it flies no more
+    run(f"gamemode adventure {name_b}")
+    run(f"gamemode adventure {name_b}")
+    run("data get entity @p[gamemode=adventure] playerGameType")
+    run("data get entity @p[gamemode=!creative] previousPlayerGameType")
+    run("gamemode survival @a")
+    run("gamemode sideways")
+    run("gamemode")
+    run("gamemode creative Nobody")
+    run("gamemode creative", b)                       # not an operator's
+    step("A switches to adventure", lambda: a.c.send("change_game_mode", mc.varint(2)))
+    step("B switches to creative, and may not", lambda: b.c.send("change_game_mode", mc.varint(1)))
+    run("defaultgamemode creative")
+    run("defaultgamemode nonsense")
+    run("gamemode creative @a")
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -1289,6 +1314,21 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     # in the order of its maps; this server keeps one form of each - docs/architecture.md.)
                     container, _state, slot = r.varint(), r.varint(), r.i16()
                     rows.append((name, f"container {container} slot {slot} {_canonical(mc.read_item(r))}"))
+            elif name in ("game_event", "player_abilities", "player_info_update", "set_entity_data") and st.get("section") != "gamemode":
+                continue
+            elif name == "game_event":
+                rows.append((name, f"{r.u8()} with {r.f32()}"))
+            elif name == "player_abilities":
+                rows.append((name, f"flags {r.u8()} flying at {round(r.f32(), 4)} walking at {round(r.f32(), 4)}"))
+            elif name == "player_info_update":
+                if r.u8() == 0b100:     # UPDATE_GAME_MODE alone
+                    names = {mc.offline_uuid(n): "AB"[i] for i, n in enumerate(rec["names"][:2])}
+                    rows.append((name, ", ".join(f"{names[r.uuid()]} is in mode {r.varint()}" for _ in range(r.varint()))))
+            elif name == "set_entity_data":
+                eid = r.varint()
+                data = mc.read_entity_data(r)
+                if 0 in data:           # Entity.DATA_SHARED_FLAGS_ID: 0x20 is "invisible"
+                    rows.append((name, f"{'its own' if eid == own_id else 'another'} flags {data[0][1]}"))
             elif name == "commands":
                 tree = parse_tree(r)
                 rows.append(("  (not compared)", f"a command tree: {sorted(tree['children'])}"))

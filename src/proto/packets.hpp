@@ -562,6 +562,15 @@ struct PlayerInfoAdd {
         return p;
     }
 };
+// player_info_update with UPDATE_GAME_MODE alone: the mode of one player who is in the list.
+struct PlayerInfoGameMode {
+    static constexpr u32 kId = ids::play::cb::kPlayerInfoUpdate;
+    static constexpr u8 kActions = 1 << 2;
+    Uuid uuid;
+    u8 game_mode;
+    usize bound() const { return 1 + 1 + 16 + 1; }
+    u8* encode(u8* p) const { return put_varint(put_uuid(put_varint(put_u8(p, kActions), 1), uuid), game_mode); }
+};
 struct PlayerInfoRemove {
     static constexpr u32 kId = ids::play::cb::kPlayerInfoRemove;
     Uuid uuid;
@@ -1549,6 +1558,13 @@ struct PlayerAbilities {
     static constexpr u8 kFlying = 2;
     u8 flags;
     static PlayerAbilities decode(Reader& r) { return {r.u8v()}; }
+};
+
+// change_game_mode: the game mode switcher (F3 + F4). GameType.STREAM_CODEC: a VarInt, and an
+// id there is no mode of is survival.
+struct ChangeGameMode {
+    u32 mode;
+    static ChangeGameMode decode(Reader& r) { return {r.varint()}; }
 };
 
 // move_player_pos / _pos_rot / _rot / _status_only share one shape; flags: bit0 on ground,

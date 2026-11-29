@@ -32,6 +32,48 @@ constexpr double kDeflate = 1.0e-7;       // canPlayerFitWithinBlocksAndEntities
 constexpr double kShapeEpsilon = 1.0e-7;  // Shapes.joinIsNotEmpty: thinner overlaps do not count
 }  // namespace
 
+// ServerPlayerGameMode.isInRangeOfGround: something in the player's box, or less than a block of
+// room under it. (Blocks only: nothing else collides here.)
+bool Game::in_range_of_ground(u32 pi) const {
+    const u32 pose_now = ents_.pose[pi];
+    const float height = pose_now == pose::kStanding    ? kStandingHeight
+                         : pose_now == pose::kCrouching ? kCrouchingHeight
+                                                        : kSwimmingHeight;
+    const world::Aabb box = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kWidth, height);
+    if (!world::no_collision(world_, box)) return true;
+    // Entity.getAvailableSpaceBelow(1): how far the box can go down, of one block.
+    const double down[3] = {0.0, -1.0, 0.0};
+    double left[3];
+    world::CollideScratch scratch;
+    world::collide(world_, box, down, 0.0f, false, left, scratch);
+    return -left[1] < 1.0;
+}
+
+// ServerPlayer.onUpdateAbilities: the client is told, and who watches a game is not seen.
+void Game::send_abilities(u32 pi) {
+    const Player& p = players_[pi];
+    send(pi, cb::PlayerAbilities{p.abilities().flags});
+    ents_.set_shared_flag(pi, shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus: there are no effects
+}
+
+// ServerPlayer.setGameMode, with ServerPlayerGameMode.changeGameModeForPlayer in it, in their
+// order. False, and nothing sent: it is that mode already.
+bool Game::set_game_mode(u32 pi, GameType mode) {
+    Player& p = players_[pi];
+    if (mode == p.mode) return false;
+    p.prev_mode = static_cast<i8>(p.mode);
+    p.mode = mode;
+    p.flying = (p.abilities().flags & Abilities::kFlying) != 0;  // GameType.updatePlayerAbilities
+    // Whoever flew and may go on flying comes down if it is at the ground.
+    if (p.flying && mode != GameType::kSpectator && in_range_of_ground(pi)) p.flying = false;
+    send_abilities(pi);
+    broadcast(cb::PlayerInfoGameMode{p.uuid, static_cast<u8>(mode)});
+    send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
+    send_abilities(pi);
+    touch_inventory(pi);  // what a menu does with a click is the mode's
+    return true;
+}
+
 // handleAcceptTeleportPacket: the answer to the last teleport, and with it where the client is
 // now and how it is turned - taken as a movement of its own (handlePlayerPositionChange, neither
 // on the ground nor against a wall). So whatever turned the player after the teleport was sent

@@ -28,12 +28,12 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
                   "minecraft:block_state", "minecraft:block_predicate", "minecraft:item_stack",
                   "minecraft:item_predicate", "minecraft:message", "minecraft:rotation", "minecraft:resource_location",
                   "minecraft:entity_anchor", "minecraft:resource", "minecraft:time", "minecraft:nbt_compound_tag",
-                  "minecraft:nbt_tag", "minecraft:nbt_path", "minecraft:component"]
+                  "minecraft:nbt_tag", "minecraft:nbt_path", "minecraft:component", "minecraft:gamemode"]
 
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.
 LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "chat", "multiplayer", "disconnect", "entity",
-                 "item", "block", "permissions", "snbt")
+                 "item", "block", "permissions", "snbt", "gameMode", "spectator")
 
 RARITIES = ["common", "uncommon", "rare", "epic"]  # Rarity, in ordinal order
 

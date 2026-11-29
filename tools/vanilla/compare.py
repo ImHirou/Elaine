@@ -70,6 +70,14 @@ SERVER_DIR = ROOT / ".cache" / "vanilla-server"
 JAVA = "/usr/lib/jvm/java-25-openjdk/bin/java"
 
 
+def game_mode_options() -> list[str]:
+    """What the reference server's properties say of game modes, for ours: the mode a newcomer is in
+    and whether it is forced decide what /gamemode and /defaultgamemode do."""
+    props = dict(line.split("=", 1) for line in (SERVER_DIR / "server.properties").read_text().splitlines()
+                 if "=" in line and not line.startswith("#"))
+    return [f"--{key}={props[key]}" for key in ("gamemode", "force-gamemode") if key in props]
+
+
 def vanilla_port() -> int:
     """The port of the reference server (the probes that start it themselves use it; a session's
     server has one of its own), after checking that it may be run and is not exposed."""
@@ -458,7 +466,7 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
     vanilla = Vanilla()
     ours = Server("ours", [args.exe, "--server-ip=127.0.0.1", f"--server-port={our_port}", "--online-mode=false", "--view-distance=2",
                            "--max-players=20", f"--ops-file={work / 'ops.json'}", f"--level-name={world}", "--random-tick-speed=0",
-                           "--level-type=minecraft:flat"],
+                           "--level-type=minecraft:flat", *game_mode_options()],
                   work, "listening on", work)
     out = {}
     try:

@@ -4557,8 +4557,8 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["data", "deop", "fill", "give", "help", "kick", "kill", "list", "me", "msg", "op", "playsound", "say",
-                            "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
+    assert sorted(tree) == ["data", "defaultgamemode", "deop", "fill", "gamemode", "give", "help", "kick", "kill", "list", "me", "msg",
+                            "op", "playsound", "say", "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
     # copied by a click (ComponentUtils.copyOnClickText).
@@ -6376,6 +6376,143 @@ def a_newcomer_has_the_servers_game_mode(srv: Server):
     assert ja["login"]["game_mode"] == 0 and ja["abilities"][0] == 0, (ja["login"], ja["abilities"])
 
 
+def mode_packets(c: Client, ticks: int = 3) -> list:
+    """Let `ticks` server ticks pass; what they brought of a game mode, in order: ("abilities",
+    flags), ("tab", uuid, mode) - a player_info_update with UPDATE_GAME_MODE alone - and
+    ("event", type, param). Chat goes into the client's model."""
+    out = []
+    for i in range(ticks):
+        c.send("ping_request", struct.pack(">q", 0x90DE + i))
+        while True:
+            name, r = c.recv()
+            if name == "pong_response":
+                assert r.i64() == 0x90DE + i
+                break
+            if name == "player_abilities":
+                flags, fly, walk = r.u8(), r.f32(), r.f32()
+                assert (round(fly, 4), round(walk, 4)) == (0.05, 0.1)
+                out.append(("abilities", flags))
+            elif name == "player_info_update":
+                assert (r.u8(), r.varint()) == (0b100, 1)
+                out.append(("tab", r.uuid(), r.varint()))
+            elif name == "game_event":
+                out.append(("event", r.u8(), r.f32()))
+            else:
+                raise AssertionError(f"unexpected {name}")
+            r.done()
+    return out
+
+
+def mode_change(who: str, mode: int, flags: int) -> list:
+    """ServerPlayer.setGameMode, as its own client is told: the abilities, the tab list's entry,
+    the game event, the abilities once more."""
+    return [("abilities", flags), ("tab", mc.offline_uuid(who), mode), ("event", 3, float(mode)), ("abilities", flags)]
+
+
+@test()
+def game_modes_change(srv: Server):
+    """/gamemode, /defaultgamemode and the game mode switcher: who is told what in which order
+    (ServerPlayer.setGameMode), what is said, what becomes of flying, and that both modes are
+    there when the player is back."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    node = a.commands["children"]["gamemode"]["children"]["gamemode"]
+    assert node["parser"] == "kGamemode" and node["executable"] and list(node["children"]) == ["target"], node
+    INVULNERABLE, FLYING, MAY_FLY, INSTABUILD = 1, 2, 4, 8
+    survival = tr("gameMode.survival")
+
+    def command(line):
+        mark = len(a.chat)
+        a.send("chat_command", mc.mc_str(line))
+        got = mode_packets(a)
+        return got, a.said(mark)
+
+    # Alice herself: to survival. Bob, no operator, sees her entry change and reads nothing.
+    mark_b = len(b.chat)
+    assert command("gamemode survival") == (mode_change("Alice", 0, 0), [tr("commands.gamemode.success.self", survival)])
+    assert mode_packets(b) == [("tab", mc.offline_uuid("Alice"), 0)] and b.said(mark_b) == []
+    # The mode she is in: nothing happens and nothing is said.
+    assert command("gamemode survival") == ([], [])
+    line = "gamemode sideways"
+    assert command(line) == ([], [failure(tr("argument.gamemode.invalid", "sideways")), here(line, len(line))])
+
+    # Bob, by Alice: he is told so, she is told that she did it. A spectator flies.
+    spectator = INVULNERABLE | FLYING | MAY_FLY
+    got, said = command("gamemode spectator Bob")
+    assert got == [("tab", mc.offline_uuid("Bob"), 3)], got
+    assert said == [tr("commands.gamemode.success.other", player_name("Bob"), tr("gameMode.spectator"))], said
+    assert mode_packets(b) == mode_change("Bob", 3, spectator)
+    assert b.said(mark_b) == [tr("gameMode.changed", tr("gameMode.spectator"))], b.said(mark_b)
+    # Back to creative on the ground: who flew comes down (isInRangeOfGround)...
+    command("gamemode creative Bob")
+    assert mode_packets(b) == mode_change("Bob", 1, INVULNERABLE | MAY_FLY | INSTABUILD)
+    # ...and goes on flying in the air.
+    command("gamemode spectator Bob")
+    mode_packets(b)
+    b.send("move_player_pos", struct.pack(">dddB", SPAWN[0], SPAWN[1] + 10, SPAWN[2], 0))
+    settle(b)
+    command("gamemode creative Bob")
+    assert mode_packets(b) == mode_change("Bob", 1, INVULNERABLE | FLYING | MAY_FLY | INSTABUILD)
+    command("gamemode adventure Bob")
+    assert mode_packets(b) == mode_change("Bob", 2, 0)
+
+    # The game mode switcher (F3 + F4): the command, for who may use it.
+    mark = len(a.chat)
+    a.send("change_game_mode", varint(1))
+    assert mode_packets(a) == mode_change("Alice", 1, INVULNERABLE | MAY_FLY | INSTABUILD)
+    assert a.said(mark) == [tr("commands.gamemode.success.self", tr("gameMode.creative"))]
+    b.send("change_game_mode", varint(1))
+    assert mode_packets(b) == [("tab", mc.offline_uuid("Alice"), 1)] and mode_packets(a) == []
+
+    # Bob comes back as he left: an adventurer who was creative before.
+    b.close()
+    a.expect("player_info_remove")
+    b = srv.client()
+    jb = join(b, "Bob")
+    assert (jb["login"]["game_mode"], jb["login"]["previous_game_mode"]) == (2, 1), jb["login"]
+    assert jb["abilities"][0] == 0 and [e["game_mode"] for e in jb["tab"]] == [1, 2], (jb["abilities"], jb["tab"])
+    a.expect("player_info_update")
+
+    # /defaultgamemode: what a newcomer is from now on. Nobody who is here changes.
+    got, said = command("defaultgamemode spectator")
+    assert got == [] and said == [tr("commands.defaultgamemode.success", tr("gameMode.spectator"))], (got, said)
+    c = srv.client()
+    jc = join(c, "Carol")
+    assert jc["login"]["game_mode"] == 3 and jc["abilities"][0] == spectator, (jc["login"], jc["abilities"])
+
+
+@test(force_gamemode="true", gamemode="adventure")
+def a_game_mode_is_forced(srv: Server):
+    """force-gamemode: whoever joins is in the server's mode whatever it was in before, and
+    /defaultgamemode puts everyone into the new one (enforceGameTypeForPlayers)."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    assert ja["login"]["game_mode"] == 2
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    a.send("chat_command", mc.mc_str("gamemode creative"))
+    assert mode_packets(a) == mode_change("Alice", 1, 1 | 4 | 8)
+    a.close()
+    time.sleep(0.05)
+    a = srv.client()
+    ja = join(a, "Alice")
+    assert (ja["login"]["game_mode"], ja["login"]["previous_game_mode"]) == (2, -1), ja["login"]
+    a.send("player_loaded")
+    settle(a)
+    assert a.permission_level == 4
+    mark = len(a.chat)
+    a.send("chat_command", mc.mc_str("defaultgamemode survival"))
+    assert mode_packets(a) == mode_change("Alice", 0, 0)
+    assert a.said(mark) == [tr("commands.defaultgamemode.success", tr("gameMode.survival"))]
+
+
 @test()
 def block_entity_tags():
     """A block entity out of a tag: /setblock and /fill with {...}, a filter that asks for one; a
@@ -7278,7 +7415,10 @@ def a_vanilla_world_is_imported():
             for name in names:
                 with open(os.path.join(root, name), "rb") as f:
                     vanilla[os.path.join(root, name)] = f.read()
-        srv = Server(EXE, world=world, start_timeout=30)
+        # (Vanilla's rate: the blast furnace it brings burns from the server's first tick, and the
+        # ticks until it is looked at are counted below - at a hundred a second, beside thirty other
+        # servers, a build with sanitizers was too late for that in two full runs of two.)
+        srv = Server(EXE, world=world, start_timeout=30, tick_rate=20)
         log = srv.read_log()
         assert "imported 10 chunks" in log and "(1 more were not finished" in log, log
         assert "4 chests and furnaces, 2 other block entities and 1 entities kept" in log, log

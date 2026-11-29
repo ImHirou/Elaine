@@ -95,6 +95,7 @@ enum class Type : u8 {
     kNbtTag,          // nbt_tag: any tag as text (NbtTagArgument)
     kNbtPath,         // nbt_path: Items[{Slot:0b}].id
     kComponent,       // component: a text component as SNBT - "hi", {text:"hi",color:"red"}
+    kGamemode,        // gamemode: survival, creative, adventure or spectator (the id in `integer`)
     kStorage,         // storage: the identifier of a command storage; the server suggests those there are
 };
 

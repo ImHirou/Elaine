@@ -110,6 +110,30 @@ TEST(Wire, JsonEscape) {
     EXPECT_EQ(out, "a\\\"b\\\\c\\n\\u0001");
 }
 
+// ClientboundPlayerInfoUpdatePacket with UPDATE_GAME_MODE alone: the actions as one byte, the
+// number of entries, and per entry its UUID and the mode as a VarInt.
+TEST(Packets, PlayerInfoGameModeLayout) {
+    const cb::PlayerInfoGameMode pkt{Uuid{0x0102030405060708ull, 0x090A0B0C0D0E0F10ull}, 3};
+    u8 buf[64];
+    const u8* end = pkt.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), pkt.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.u8v(), 0b100);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.be64(), 0x0102030405060708ull);
+    EXPECT_EQ(r.be64(), 0x090A0B0C0D0E0F10ull);
+    EXPECT_EQ(r.varint(), 3u);
+    EXPECT_TRUE(r.done());
+}
+
+// ServerboundChangeGameModePacket: GameType.STREAM_CODEC, a VarInt.
+TEST(Packets, ChangeGameModeLayout) {
+    const u8 bytes[] = {0x02};
+    Reader r(bytes, sizeof bytes);
+    EXPECT_EQ(sb::ChangeGameMode::decode(r).mode, 2u);
+    EXPECT_TRUE(r.done() && r.ok);
+}
+
 TEST(Packets, LoginPlayLayout) {
     // Field-by-field check of the 26.3 layout (see ClientboundLoginPacket / CommonPlayerSpawnInfo).
     const std::string_view dims[] = {"minecraft:overworld"};

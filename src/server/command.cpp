@@ -16,6 +16,7 @@
 #include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/clock.hpp"
+#include "server/game_mode.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
@@ -202,6 +203,7 @@ constexpr TypeName kTypes[] = {
     {"nbt_path", Type::kNbtPath},
     {"component", Type::kComponent},
     {"storage", Type::kStorage},
+    {"gamemode", Type::kGamemode},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -613,6 +615,16 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             break;
         }
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
+        case Type::kGamemode: {  // GameModeArgument.parse: the error stands behind the word
+            const std::string_view name = read_unquoted(r);
+            GameType mode;
+            if (!game_type_by_name(name, mode)) {
+                err = error_at(r, Text::translatable("argument.gamemode.invalid").arg(name));
+                return false;
+            }
+            out.integer = static_cast<i32>(mode);
+            break;
+        }
         case Type::kAnchor: {  // EntityAnchorArgument.parse
             const u32 start = r.at;
             const std::string_view name = read_unquoted(r);
@@ -873,6 +885,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kSummonable: p = put_str(put_varint(p, argument::kResource), "minecraft:entity_type"); break;
                 case Type::kMessage: p = put_varint(p, argument::kMessage); break;
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
+                case Type::kGamemode: p = put_varint(p, argument::kGamemode); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));

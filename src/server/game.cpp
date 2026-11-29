@@ -521,6 +521,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     login.enforces_secure_chat = false;
     send(pi, login);
 
+    ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus
     send(pi, cb::PlayerAbilities{p.abilities().flags});
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     // What a client's screens ask about recipes: which items a furnace takes (the shift-click
@@ -744,6 +745,21 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kClientInformation: {
             const auto info = sb::ClientInformation::decode(rd);
             if (rd.ok) on_client_information(pi, info);
+            break;
+        }
+        case sbid::kChangeGameMode: {  // handleChangeGameMode: as the command, of who may use that
+            const auto c = sb::ChangeGameMode::decode(rd);
+            if (!rd.ok) break;
+            if (p.level < cmd::kGamemasters) {
+                LOG_WARN("Player %s tried to change game mode without required permissions", p.name.c_str());
+                break;
+            }
+            const GameType mode = game_type_by_id(c.mode);
+            if (set_game_mode(pi, mode))
+                command_success(source_of(pi),
+                                Text::translatable("commands.gamemode.success.self")
+                                    .arg(Text::translatable(std::string("gameMode.") + std::string(name_of(mode)))),
+                                true);
             break;
         }
         case sbid::kPlayerAbilities: {

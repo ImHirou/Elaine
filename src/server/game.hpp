@@ -335,6 +335,9 @@ class Game {
     void on_container_close(u32 pi);
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
+    bool set_game_mode(u32 pi, GameType mode);
+    void send_abilities(u32 pi);
+    bool in_range_of_ground(u32 pi) const;
     void sync_menus();
     void show_equipment(u32 pi);
     void apply_effects(u32 pi);

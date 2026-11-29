@@ -1549,6 +1549,48 @@ struct Game::Commands {
         return static_cast<i32>(slots.size());
     }
 
+    // ---- /gamemode <gamemode> [<target>], /defaultgamemode <gamemode>
+    static Text mode_name(GameType mode) { return tr(std::string("gameMode.") + std::string(name_of(mode))); }
+    // GameModeCommand.setGameMode + logGamemodeChange: nothing is said of a player who is in that mode.
+    static bool set_mode(Invocation& in, u32 pi, GameType mode) {
+        Game& g = in.game;
+        if (!g.set_game_mode(pi, mode)) return false;
+        if (g.player_of(in.source) == pi) {
+            in.success(tr("commands.gamemode.success.self").arg(mode_name(mode)));
+        } else {
+            g.system_message(pi, tr("gameMode.changed").arg(mode_name(mode)));  // (sendCommandFeedback: no game rules)
+            in.success(tr("commands.gamemode.success.other").arg(g.display_name(pi)).arg(mode_name(mode)));
+        }
+        return true;
+    }
+    static i32 gamemode(Invocation& in) {
+        Game& g = in.game;
+        const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
+        std::vector<u32> slots;
+        if (in.has("target")) {
+            if (!players(in, "target", slots)) return 0;
+        } else {
+            u32 slot;
+            if (!self(in, slot, true)) return 0;
+            slots.push_back(slot);
+        }
+        i32 count = 0;
+        for (const u32 slot : slots) count += set_mode(in, g.ents_.by_slot(slot), mode);
+        return count;
+    }
+    // DefaultGameModeCommands.setMode: what a newcomer is from now on - and, where the mode is
+    // forced, what everyone is (MinecraftServer.enforceGameTypeForPlayers; nothing is said to them).
+    static i32 defaultgamemode(Invocation& in) {
+        Game& g = in.game;
+        const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
+        g.default_mode_ = mode;
+        i32 count = 0;
+        if (g.s_.force_gamemode)
+            for (u32 pi = 0; pi < g.players_.size(); ++pi) count += g.set_game_mode(pi, mode);
+        in.success(tr("commands.defaultgamemode.success").arg(mode_name(mode)));
+        return count;
+    }
+
     // ---- /op <targets>, /deop <targets>
     struct Profile {
         Uuid uuid;
@@ -1647,6 +1689,8 @@ void Game::init_commands() {
         "[(outline|hollow|destroy|strict)]]",
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
+    r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
+    r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
