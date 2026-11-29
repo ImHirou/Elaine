@@ -44,14 +44,21 @@ timings go wrong, scenarios fail that would not have).
 - All scenarios, sixteen at a time and the longest first (as long as they took the last time:
   `build/<preset>/integration-times.json`), their servers at a hundred ticks a second. A scenario waits for ticks,
   not for a core, so `full` puts the release and the dev scenarios in one pool, beside the unit tests' shards: about
-  40 s for all of it when there is nothing to build (four cores; it was four minutes). The ones marked
-  `alone=True` (the crowds of `--slow`) measure ticks and run after the rest, by themselves.
+  two minutes for all of it when there is nothing to build (four cores, 186 scenarios, 2026-11-30: ten minutes of
+  CPU, so it is the cores that are waited for now - nothing else belongs on the machine while it runs). The ones
+  marked `alone=True` - the worlds of terrain, `many_players`, the crowds of `--slow` - fill the cores or measure
+  ticks and run after the rest, by themselves: a minute of those two.
+- A client gives a silent server thirty seconds (`Client`'s timeout). It was five, and a `full` run failed two times
+  in three on the dev build: the first stack with components there costs the tick thread up to a second, and beside
+  thirty servers that was more than five. A scenario that times out now has a server that hangs.
 - A scenario that fails at a hundred ticks a second and passes at twenty waits a number of ticks for something
   that is not counted in ticks (a worker, the clock, a slow client): make it wait for the thing.
 - A file of the game (one that includes `server/game.hpp`) compiles in about a second with the precompiled header
   (`MC_PCH`, on by default); an edit of a header under `game.hpp` rebuilds the header first (3 s), then every such
   file.
-- `mcgen.py generate` rewrites only tables whose content changed; what includes them is recompiled.
+- `mcgen.py generate` rewrites only tables whose content changed; what includes them is recompiled. It takes
+  7 s (it was 86: every `javap` answer is kept under `.cache/mc/<version>/javap/`, and so is what `pseudo` and
+  `javap` are asked by hand - the second reading of a class costs nothing).
 
 ## Reading a failure
 

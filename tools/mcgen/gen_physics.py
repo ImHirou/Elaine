@@ -22,11 +22,10 @@ from the boxes: the extractor writes each shape's own coordinates and cells (blo
 from __future__ import annotations
 
 import re
-import subprocess
 import zipfile
 
 import mcgen
-from mcgen import die, jar_for, version_info
+from mcgen import die, jar_for
 
 # Block hooks that act on an entity. A placeable block may only override them in a class listed
 # here: (hook, declaring class) -> the Material field that stands for it, or None when what the
@@ -158,12 +157,8 @@ def simulation_declarations(version: str) -> set[str]:
     with zipfile.ZipFile(jar_for(version, client=False)) as z:
         names = [n[:-6].replace("/", ".") for n in z.namelist()
                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"getMoveSimulationType" in z.read(n)]
-    tool = mcgen.find_tool("javap", version_info(version)["java_version"])
-    res = subprocess.run([tool, "-p", "-cp", str(jar_for(version, client=False)), *sorted(names)], capture_output=True, text=True)
-    if res.returncode != 0:
-        die(f"javap failed: {res.stderr.strip()}")
     out, current = set(), None
-    for line in res.stdout.splitlines():
+    for line in mcgen.javap_text(version, ["-p"], sorted(names)).splitlines():
         m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
         if m:
             current = m.group(1).rsplit(".", 1)[1]
@@ -182,13 +177,9 @@ def living_declarations(version: str, classes: set[str]) -> dict[str, set[str]]:
         if len(found) != 1:
             die(f"entity class {short}: {len(found)} classes of that name in the jar")
         full[found[0]] = short
-    tool = mcgen.find_tool("javap", version_info(version)["java_version"])
-    res = subprocess.run([tool, "-p", "-cp", str(jar_for(version, client=False)), *sorted(full)], capture_output=True, text=True)
-    if res.returncode != 0:
-        die(f"javap failed: {res.stderr.strip()}")
     out: dict[str, set[str]] = {}
     current = None
-    for line in res.stdout.splitlines():
+    for line in mcgen.javap_text(version, ["-p"], sorted(full)).splitlines():
         m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
         if m:
             current = full.get(m.group(1))

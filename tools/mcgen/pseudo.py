@@ -487,11 +487,5 @@ def pseudo(text: str, method_rx: str | None, fields: bool = True) -> str:
 
 
 def cmd_pseudo(args) -> None:
-    import subprocess
-    from mcgen import die, find_tool, jar_for, version_info
-    tool = find_tool("javap", version_info(args.version)["java_version"])
-    res = subprocess.run([tool, "-v", "-p", "-c", "-l", "-constants", "-cp", str(jar_for(args.version, args.client)), *args.classes],
-                         capture_output=True, text=True)
-    if res.returncode != 0:
-        die(f"javap failed: {res.stderr.strip()}")
-    sys.stdout.write(pseudo(res.stdout, args.method) + "\n")
+    from mcgen import JAVAP_CODE, javap_text
+    sys.stdout.write(pseudo(javap_text(args.version, JAVAP_CODE, args.classes, args.client), args.method) + "\n")

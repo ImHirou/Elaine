@@ -36,6 +36,7 @@ execute downloaded code (the sha1-verified official jar). The first two only bui
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -148,8 +149,10 @@ def version_info(version: str) -> dict:
     return json.loads(p.read_text())
 
 
+@functools.cache
 def find_tool(name: str, need_major: int) -> str:
-    """Locate a JDK tool whose major version is >= need_major (class files are that new)."""
+    """Locate a JDK tool whose major version is >= need_major (class files are that new). Asked once
+    a run: every candidate is started to say its version, a tenth of a second each."""
     cands = []
     if os.environ.get("JAVA_HOME"):
         cands.append(Path(os.environ["JAVA_HOME"]) / "bin" / name)
@@ -222,13 +225,34 @@ def write_stamp(version: str, step: str) -> None:
 
 # ----------------------------------------------------------------------------- javap
 
-def javap(version: str, classes: list[str], client: bool = False) -> str:
+def javap_text(version: str, flags: list[str], classes: list[str], client: bool = False) -> str:
+    """What `javap <flags>` prints of these classes of the jar. Kept under .cache/mc/<version>/javap/: a
+    jar never changes, starting a JVM takes most of a second, and `generate` asks some 170 times - 72 of
+    its 86 s were javap (2026-11-30), and it is 14 s with every answer kept. The key is the jar as it
+    lies there and the question; a JDK that prints a class another way prints what was kept until
+    the directory is removed."""
+    jar = jar_for(version, client)
+    st = jar.stat()
+    key = hashlib.sha256("\0".join([jar.name, str(st.st_size), str(st.st_mtime_ns), *flags, "", *classes]).encode()).hexdigest()
+    kept = vdir(version) / "javap" / key
+    if kept.is_file():
+        return kept.read_text()
     tool = find_tool("javap", version_info(version)["java_version"])
-    out = subprocess.run([tool, "-p", "-c", "-constants", "-cp", str(jar_for(version, client)), *classes],
-                         capture_output=True, text=True)
+    out = subprocess.run([tool, *flags, "-cp", str(jar), *classes], capture_output=True, text=True)
     if out.returncode != 0:
         die(f"javap failed: {out.stderr.strip()}")
+    kept.parent.mkdir(exist_ok=True)
+    tmp = kept.with_name(f"{key}.{os.getpid()}.tmp")    # whole or not there: two runs may ask the same thing
+    tmp.write_text(out.stdout)
+    tmp.replace(kept)
     return out.stdout
+
+
+JAVAP_CODE = ["-v", "-p", "-c", "-l", "-constants"]     # what pseudo.py reads: code, local names, constants
+
+
+def javap(version: str, classes: list[str], client: bool = False) -> str:
+    return javap_text(version, ["-p", "-c", "-constants"], classes, client)
 
 
 _NOISE = re.compile(

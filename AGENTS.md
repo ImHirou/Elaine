@@ -49,7 +49,7 @@ ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   
 build/release/unit_tests --gtest_filter='Cfb8*'            # one unit suite
 python3 tests/integration/run.py build/release/elaine -k join   # one scenario; --slow adds the timer tests (15 s .. 5 min);
                                                            # -j 0: sixteen side by side, the longest first (all of them:
-                                                           # 40 s, not five minutes); several binaries are one pool
+                                                           # 50 s, not five minutes); several binaries are one pool
 python3 tests/integration/run.py build/release/elaine -k crowd_500 --slow   # 500 bots in sight of each other: tick time, bytes
 build/release/bench [filter]                               # micro-benchmarks (release/native builds only); `bench tracker` = entities,
                                                            # `bench item` / `bench menu` / `bench pickup` = items, `bench nbt` / `bench text`,

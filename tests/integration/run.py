@@ -116,7 +116,7 @@ class Server:
         if begins:
             self.wait_log("the world begins at", timeout=180)
 
-    def client(self, timeout: float = 5.0) -> Client:
+    def client(self, timeout: float = 30.0) -> Client:
         return Client("127.0.0.1", self.port, timeout)
 
     def cpu_seconds(self) -> float:
@@ -135,7 +135,7 @@ class Server:
         self.proc.stdin.write(line.encode() + b"\n")
         self.proc.stdin.flush()
 
-    def wait_log(self, text: str, timeout: float = 5.0, since: int = 0) -> str:
+    def wait_log(self, text: str, timeout: float = 30.0, since: int = 0) -> str:
         """The server's log once `text` is in it - after its first `since` characters, for a line
         that may be there already."""
         deadline = time.time() + timeout
@@ -6083,8 +6083,10 @@ def crowd_500_online():
         assert code == 0, f"server exit code {code}\n{srv.read_log()[-2000:]}"
 
 
-# (As crowd: the server's cost is printed, not asserted.)
-@test(max_players=400, tick_rate=20)
+# (As crowd: the server's cost is printed, not asserted.) Alone: two hundred clients in Python are a
+# core for six seconds by themselves and were forty-six beside fifteen other scenarios - longer than
+# the server waits for a keep-alive's answer, so the first of them were gone when the last had joined.
+@test(alone=True, max_players=400, tick_rate=20)
 def many_players(srv: Server):
     n = 200
     errors = []

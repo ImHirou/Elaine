@@ -588,14 +588,9 @@ def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) 
 
 def classes_declaring(version: str, classes: set[str], method: str) -> set[str]:
     """Which of `classes` declare `method` themselves (javap -p: static, nothing is executed)."""
-    import subprocess
-    tool = mcgen.find_tool("javap", version_info(version)["java_version"])
-    res = subprocess.run([tool, "-p", "-cp", str(jar_for(version, client=False)), *sorted(classes)], capture_output=True, text=True)
-    if res.returncode != 0:
-        die(f"javap failed: {res.stderr.strip()}")
     out: set[str] = set()
     current = None
-    for line in res.stdout.splitlines():
+    for line in mcgen.javap_text(version, ["-p"], sorted(classes)).splitlines():
         m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
         if m:
             current = m.group(1)
@@ -2111,28 +2106,17 @@ struct Keyframe {
 
 def pseudo_of(version: str, classes: list[str], method_rx: str | None) -> str:
     """Pseudo-code of some methods (tools/mcgen/pseudo.py); static, like javap()."""
-    import subprocess
-
     import pseudo
-    tool = mcgen.find_tool("javap", version_info(version)["java_version"])
-    res = subprocess.run([tool, "-v", "-p", "-c", "-l", "-constants", "-cp", str(jar_for(version, client=False)), *classes],
-                         capture_output=True, text=True)
-    if res.returncode != 0:
-        die(f"javap failed: {res.stderr.strip()}")
-    return pseudo.pseudo(res.stdout, method_rx)
+    return pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, classes), method_rx)
 
 
 def class_parents(version: str, classes: set[str]) -> dict[str, str]:
     """{class: superclass} for `classes` and everything above them, from javap class headers."""
-    import subprocess
-    tool = mcgen.find_tool("javap", version_info(version)["java_version"])
     parents: dict[str, str] = {}
     todo = set(classes)
     while todo:
-        res = subprocess.run([tool, "-p", "-cp", str(jar_for(version, client=False)), *sorted(todo)], capture_output=True, text=True)
-        if res.returncode != 0:
-            die(f"javap failed: {res.stderr.strip()}")
-        for m in re.finditer(r"^(?:public |abstract |final )*class ([\w.$]+)(?:<.*?>)?(?: extends ([\w.$]+))?", res.stdout, re.M):
+        text = mcgen.javap_text(version, ["-p"], sorted(todo))
+        for m in re.finditer(r"^(?:public |abstract |final )*class ([\w.$]+)(?:<.*?>)?(?: extends ([\w.$]+))?", text, re.M):
             parents[m.group(1)] = m.group(2) or ""  # no extends clause: a root (java.lang.Object)
         missing = todo - set(parents)
         if missing:

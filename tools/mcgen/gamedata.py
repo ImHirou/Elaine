@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from mcgen import ROOT, die, find_tool, jar_for, vdir, version_info, write_stamp
+from mcgen import JAVAP_CODE, ROOT, die, find_tool, javap_text, vdir, version_info, write_stamp
 
 SECTIONS = ("states", "blocks", "fluids", "items", "entities", "registries", "enums", "statics", "menus")
 
@@ -107,12 +107,7 @@ def add_entity_data_defaults(version: str) -> None:
     path = out_dir(version) / "entities.json"
     root = json.loads(path.read_text())
     classes = root["classes"]
-    tool = find_tool("javap", version_info(version)["java_version"])
-    res = subprocess.run([tool, "-v", "-p", "-c", "-l", "-constants", "-cp", str(jar_for(version, client=False)), *classes],
-                         capture_output=True, text=True)
-    if res.returncode != 0:
-        die(f"javap failed: {res.stderr.strip()}")
-    text = pseudo.pseudo(res.stdout, r"defineSynchedData\(|\.Entity\(", fields=False)
+    text = pseudo.pseudo(javap_text(version, JAVAP_CODE, classes), r"defineSynchedData\(|\.Entity\(", fields=False)
     defaults: dict[str, dict[str, str]] = {}
     cur = None
     for line in text.splitlines():
