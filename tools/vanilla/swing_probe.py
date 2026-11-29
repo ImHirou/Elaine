@@ -236,6 +236,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("honeycomb on the right chest: both halves are waxed", lambda: (b.select(6), b.use_on(spots["right"])))
     step("the axe on the left one: the wax is off both", lambda: (b.select(7), b.use_on(spots["left"])))
     step("B stands up; slot 0", lambda: (sneak(False), b.select(0)))
+
+    # Who is not creative uses up what it uses (ItemStack.consume, ItemUtils.createFilledResult):
+    # the console makes B a survivor. (It breaks nothing and wears no axe here: mining over time
+    # and hurtAndBreak are not implemented, and are not played.)
+    step("the console makes B a survivor", lambda: lock.console(f"gamemode survival {name_b}"))
+    step("a stone placed by a survivor: one less", lambda: b.use_on(ground(-1, -1)))
+    step("a stack out of nothing: not a survivor's", lambda: b.c.send(
+        "set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(mc.ITEM["kDiamond"], 1)))
+    step("its water bucket poured out: an empty bucket in the hand", lambda: (b.look(*beside), b.select(3), b.use()))
+    step("...and filled again", b.use)
+    step("honeycomb on the old copper: waxed, and one less", lambda: (b.select(6), b.use_on(spots["old"])))
+    step("the console makes B an adventurer", lambda: lock.console(f"gamemode adventure {name_b}"))
+    step("a stone placed by an adventurer: nothing", lambda: (b.select(0), b.use_on(ground(1, -1))))
+    step("its bucket: nothing", lambda: (b.select(3), b.use()))
+    step("the console makes B creative again", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
     lock.close()

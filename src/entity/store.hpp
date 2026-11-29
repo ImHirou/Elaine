@@ -58,6 +58,9 @@ inline constexpr u16 kPrecise = 1 << 7;              // Entity.requiresPrecisePo
 inline constexpr u16 kHorizontalCollision = 1 << 8;  // Entity.horizontalCollision, verticalCollision: what its last move ran
 inline constexpr u16 kVerticalCollision = 1 << 9;    // into (an item against a block is not shown rounded into it)
 inline constexpr u16 kSyncPosition = 1 << 10;        // Entity.syncPosition: it bounced - its viewers hear where it is at once
+inline constexpr u16 kSpectator = 1 << 11;           // ServerPlayer.isSpectator: shown to no player who is none itself
+inline constexpr u16 kCameraAway = 1 << 12;          // a player whose camera is another entity: shown to no spectator
+                                                     // (both count when a pair is next looked at: kMoved)
 }  // namespace flag
 
 // Entity.DATA_SHARED_FLAGS_ID bits (Entity.FLAG_*).

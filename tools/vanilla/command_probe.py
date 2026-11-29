@@ -889,9 +889,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("data get entity @s abilities")
     run("data get entity @s playerGameType")
     run("data get entity @s previousPlayerGameType")
-    run("gamemode spectator")                         # B sees it go
+    run("gamemode spectator")                         # B sees it turn invisible...
+    step("A, a spectator, moves a little: B is shown it no more", lambda: a.move(dx=0.25, ground=False))
     run("data get entity @s abilities")
     run("gamemode creative")                          # on the ground: it flies no more
+    step("A moves back: B is shown it again", lambda: a.move(dx=-0.25))
     run(f"gamemode adventure {name_b}")
     run(f"gamemode adventure {name_b}")
     run("data get entity @p[gamemode=adventure] playerGameType")
@@ -1298,6 +1300,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 pos = tuple(round(v - o, 3) for v, o in zip((r.f64(), r.f64(), r.f64()), origin))
                 if etype == mc.ENTITY_TYPE["kArmorStand"]:
                     appeared.append((name, f"armor stand at {pos}"))
+                elif st.get("section") == "gamemode" and etype == mc.ENTITY_TYPE["kPlayer"]:
+                    appeared.append((name, f"a player at {pos}"))     # who was a spectator, shown again
                 elif st.get("section") == "eggs" and etype in EGG_KINDS:
                     # What an egg made: where, and that it looks straight ahead with its head the
                     # way its body looks - which way that is was drawn at random. (Not what a
@@ -1329,6 +1333,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 data = mc.read_entity_data(r)
                 if 0 in data:           # Entity.DATA_SHARED_FLAGS_ID: 0x20 is "invisible"
                     rows.append((name, f"{'its own' if eid == own_id else 'another'} flags {data[0][1]}"))
+            elif name == "remove_entities" and st.get("section") == "gamemode":
+                rows.append((name, f"{r.varint()} of them"))            # a player who became a spectator
             elif name == "commands":
                 tree = parse_tree(r)
                 rows.append(("  (not compared)", f"a command tree: {sorted(tree['children'])}"))

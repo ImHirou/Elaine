@@ -64,6 +64,11 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     p.prev_mode = static_cast<i8>(p.mode);
     p.mode = mode;
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;  // GameType.updatePlayerAbilities
+    // Who is shown it, and whom it is shown, is another matter now (ServerPlayer.broadcastToPlayer) -
+    // which is asked when one of the two next moves, as in vanilla (ChunkMap.move), not here: a
+    // spectator that stands still is still there for those who saw it, invisible.
+    ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kSpectator) |
+                                       (mode == GameType::kSpectator ? entity::flag::kSpectator : 0));
     // Whoever flew and may go on flying comes down if it is at the ground.
     if (p.flying && mode != GameType::kSpectator && in_range_of_ground(pi)) p.flying = false;
     send_abilities(pi);
@@ -175,6 +180,7 @@ void Game::tick_players() {
     // it. (Only asked while there is anything but players to push.)
     if (UNLIKELY(push_grid_.size() > n)) {
         for (u32 pi = 0; pi < n; ++pi) {
+            if (players_[pi].spectator()) continue;  // Player.aiStep: a spectator touches nothing
             const u8 pose_now = ents_.pose[pi];
             push_entities(pi, kWidth,
                           pose_now == pose::kStanding    ? kStandingHeight
@@ -228,6 +234,10 @@ void Game::update_pose(u32 pi) {
         return;
     }
     const u8 desired = static_cast<u8>(crouching(players_[pi]) ? pose::kCrouching : pose::kStanding);
+    if (UNLIKELY(players_[pi].spectator())) {  // ...whose pose is the one it wants, wherever it is
+        if (fits(pi, kSwimmingHeight)) ents_.set_pose(pi, desired);
+        return;
+    }
     // The standing box contains the two smaller ones: where it fits, vanilla's three checks pass.
     if (LIKELY(fits(pi, kStandingHeight))) {
         ents_.set_pose(pi, desired);

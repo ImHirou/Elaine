@@ -452,7 +452,8 @@ Game::Used Game::use_sign(u32 pi, BlockPos pos, BlockState state, const ItemStac
         if (applied) {
             sign_changed(data);
             click_commands();
-            return Used::kSuccess;  // (itemStack.consume: nothing is taken from a creative player)
+            consume(pi, hand);  // itemStack.consume
+            return Used::kSuccess;
         }
     }
     // ---- TRY_WITH_EMPTY_HAND: useWithoutItem, which is the main hand's

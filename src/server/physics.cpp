@@ -317,8 +317,9 @@ void Game::wake_touching(const world::Aabb& box, u32 but) {
 void Game::wake_at_players() {
     const u32 np = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < np; ++pi)
-        wake_touching(world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, player_height(ents_.pose[pi])),
-                      kNone);
+        if (!players_[pi].spectator())  // (it pushes nothing: Player.aiStep)
+            wake_touching(world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, player_height(ents_.pose[pi])),
+                          kNone);
 }
 
 // LivingEntity.pushEntities: whatever can be pushed and touches this entity's box pushes it,
@@ -340,6 +341,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         if (other == row) continue;
         float w, h;
         if (other < np) {
+            if (players_[other].spectator()) continue;  // EntitySelector.pushableBy: NO_SPECTATORS
             w = kPlayerWidth, h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not

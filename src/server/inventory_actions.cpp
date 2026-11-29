@@ -59,6 +59,7 @@ u64 Game::carried_heavy(const Player& p) {
 // learns what is in a slot, or that a stack was thrown out of the window (a negative slot).
 void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported) {
     Player& p = players_[pi];
+    if (!p.instabuild()) return;  // hasInfiniteMaterials: of anyone else it is passed over
     const bool valid_slot = slot >= 1 && slot <= menu_slot::kOffhand;
     // More heavy stacks than a player may bring into being: refused like one that is not read.
     if (!unsupported && valid_slot && !may_carry(p, stack)) unsupported = true;
@@ -95,6 +96,10 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     Player& p = players_[pi];
     Menu& menu = p.menu;
     if (c.container_id != menu.container_id()) return;  // not the menu that is open
+    if (p.spectator()) {                                // a spectator's click does nothing: the menu is sent as it is
+        menu.send_all(out(pi), p.threshold, containers(p));
+        return;
+    }
     // containerMenu.stillValid: a click on a chest that is out of reach by now does nothing.
     if (menu.kind() != Menu::Kind::kInventory && !menu_still_valid(pi)) return;
     // AbstractContainerMenu.isValidSlotIndex: -1 and -999 pass by name, the other negatives by oversight.
@@ -266,6 +271,15 @@ void Game::fake_item(u32 pi, ItemStack stack) {
     double v[3];
     throw_velocity(pi, v);
     spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], kNever, 5999);
+}
+
+// GiveCommand, of what the inventory had no room for: Player.createItemStackToDrop like any drop -
+// nobody's arm swings - and setNoPickUpDelay.
+void Game::drop_at_feet(u32 pi, ItemStack stack) {
+    const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
+    double v[3];
+    throw_velocity(pi, v);
+    spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 0);
 }
 
 // handlePunch: the left mouse button, whatever it hit - the air, a block (the block itself is

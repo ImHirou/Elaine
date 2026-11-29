@@ -34,7 +34,6 @@ namespace st = world::state;
 
 namespace {
 
-constexpr double kReach = 4.5 + 0.5;  // Player.blockInteractionRange: the attribute's 4.5, and half a block more in creative
 // Avatar.POSES: the eyes of each pose (EntityDimensions.eyeHeight)
 constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 
@@ -50,7 +49,8 @@ world::ClipHit Game::pov_hit(u32 pi, world::ClipFluid fluid_mode) const {
     const float y_cos = phys::mth_cos(static_cast<double>(real_y)), y_sin = phys::mth_sin(static_cast<double>(real_y));
     const float x_cos = phys::mth_cos(static_cast<double>(real_x)), x_sin = phys::mth_sin(static_cast<double>(real_x));
     const double view[3] = {static_cast<double>(y_sin * x_cos), static_cast<double>(-x_sin), static_cast<double>(y_cos * x_cos)};
-    const double to[3] = {from[0] + view[0] * kReach, from[1] + view[1] * kReach, from[2] + view[2] * kReach};
+    const double reach = block_reach(pi);  // Player.blockInteractionRange
+    const double to[3] = {from[0] + view[0] * reach, from[1] + view[1] * reach, from[2] + view[2] * reach};
     return world::clip_outline(world_, from, to, fluid_mode);
 }
 
@@ -58,7 +58,27 @@ world::ClipHit Game::pov_hit(u32 pi, world::ClipFluid fluid_mode) const {
 // stopping the look of an empty bucket and nothing but blocks that of a full one - the bucket is
 // emptied into the block that was met if that holds water by itself, else against the side
 // that was met; or, empty, filled from the block that was met.
-Game::Used Game::use_bucket(u32 pi, const ItemStack& held) {
+// ItemUtils.createFilledResult(the stack in the hand, player, `made`): one of the stack is used up
+// and `made` takes its place - in the hand if that was the last, else in the inventory, or on the
+// ground. A creative player keeps what it held, and gets `made` if it has none like it.
+void Game::filled_result(u32 pi, u32 hand, ItemStack made) {
+    Player& p = players_[pi];
+    Inventory& inv = p.menu.inv;
+    ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    if (p.instabuild()) {
+        bool has = false;  // Inventory.contains
+        for (const ItemStack& s : inv.items) has = has || (!s.empty() && item::same_item_same_components(s, made));
+        if (!has) inv.add(-1, made, true);
+        return;
+    }
+    stack.shrink(1);
+    if (stack.empty())
+        stack = std::move(made);
+    else if (!inv.add(-1, made, false) || !made.empty())
+        drop(pi, std::move(made), false, true);  // Prediction.PREDICTED
+}
+
+Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
     const u32 item = held.item();
     const u32 content = item == fluid::kBucket[fluid::kWater]  ? fluid::kWater
                         : item == fluid::kBucket[fluid::kLava] ? fluid::kLava
@@ -71,24 +91,21 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held) {
     const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
     if (content != fluid::kEmpty) {
         const BlockPos into = (st::kFluidFacts[clicked] & st::kFluidContainer) && content == fluid::kWater ? pos : beside;
-        // ItemUtils.createFilledResult(stack, player, the stack itself): a creative player's bucket is as it was.
         // (FAIL where it went nowhere: to the server that is what PASS is - no arm swings.)
-        return empty_bucket(pi, content, into, &hit) ? Used::kSuccess : Used::kPass;
+        if (!empty_bucket(pi, content, into, &hit)) return Used::kPass;
+        // createFilledResult(stack, player, getEmptySuccessItem): an empty bucket - or, for a
+        // creative player, the stack itself: its bucket is as it was.
+        if (!players_[pi].instabuild()) filled_result(pi, hand, ItemStack(gen::item::kBucket, 1));
+        return Used::kSuccess;
     }
     // BucketPickup.pickupBlock: what the block gives - a source its whole self, a block that
     // holds water its water.
-    const u32 taken = pickup_block(pos, clicked, true);
+    const u32 taken = pickup_block(pos, clicked, players_[pi].instabuild());
     if (!taken) return Used::kPass;
     // getPickupSound, as Player.playSound: where the player is, to everyone else.
     play_sound(taken == fluid::kBucket[fluid::kLava] ? gen::sound::kItemBucketFillLava : gen::sound::kItemBucketFill,
                cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
-    // createFilledResult in creative: the hand keeps its bucket, and the full one is added if
-    // there is none like it anywhere in the inventory (Inventory.contains).
-    Inventory& inv = players_[pi].menu.inv;
-    ItemStack full(taken, 1);
-    bool has = false;
-    for (const ItemStack& s : inv.items) has = has || (!s.empty() && item::same_item_same_components(s, full));
-    if (!has) inv.add(-1, full, true);
+    filled_result(pi, hand, ItemStack(taken, 1));
     return Used::kSuccess;
 }
 
@@ -103,7 +120,8 @@ bool Game::empty_bucket(u32 pi, u32 content, BlockPos pos, const world::ClipHit*
     const bool container = (facts & st::kFluidContainer) != 0;
     // LiquidBlockContainer.canPlaceLiquid: a block that holds water takes a source of it (a
     // barrier from a player in creative mode: everyone here) - of the classes that are ported.
-    const bool takes = container && content == fluid::kWater && (facts & (st::kTakesWater | st::kCreativeOnly));
+    const bool takes = container && content == fluid::kWater &&
+                       (facts & (st::kTakesWater | (players_[pi].instabuild() ? st::kCreativeOnly : 0)));
     const bool place = may_replace || takes;
     const bool sneaking = players_[pi].shift;  // Entity.isShiftKeyDown
     if (!(world::is_air(state) || (place && (!sneaking || hit == nullptr)))) {

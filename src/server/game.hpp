@@ -150,6 +150,7 @@ class Game {
         u32 container_counter = 0;
         proto::BlockPos open_pos{};
         u32 open_data[2] = {kNone, kNone};
+        bool open_counted = false;  // ...and whether they count it among their openers (startOpen: not a spectator)
         // What is on disk of this player (save_player): the tick it was last looked at for
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
@@ -336,6 +337,18 @@ class Game {
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
+    // ItemStack.consume(1, player) of what a hand holds: one less, unless its holder has no end of them.
+    void consume(u32 pi, u32 hand) {
+        Player& p = players_[pi];
+        if (p.instabuild()) return;
+        ItemStack& stack = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+        if (!stack.empty()) stack.shrink(1);
+        touch_inventory(pi);
+    }
+    // Player.blockInteractionRange / entityInteractionRange: the attribute, and what ServerPlayer
+    // adds for a creative player (CREATIVE_BLOCK_INTERACTION_RANGE_MODIFIER, ..._ENTITY_...).
+    double block_reach(u32 pi) const { return players_[pi].instabuild() ? 4.5 + 0.5 : 4.5; }
+    double entity_reach(u32 pi) const { return players_[pi].instabuild() ? 3.0 + 2.0 : 3.0; }
     void send_abilities(u32 pi);
     bool in_range_of_ground(u32 pi) const;
     void sync_menus();
@@ -344,6 +357,7 @@ class Game {
     void drop(u32 pi, ItemStack stack, bool thrown, bool predicted);
     void throw_velocity(u32 pi, double v[3]);
     void fake_item(u32 pi, ItemStack stack);
+    void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
     bool swing(u32 pi, u32 hand, proto::Swing how, bool to_self);
     void play_sound(u32 sound, double x, double y, double z);
@@ -611,7 +625,8 @@ class Game {
     enum class Used : u8 { kPass, kSuccess, kSuccessServer };
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     // ---- buckets (server/buckets.cpp)
-    Used use_bucket(u32 pi, const ItemStack& held);
+    Used use_bucket(u32 pi, const ItemStack& held, u32 hand);
+    void filled_result(u32 pi, u32 hand, ItemStack made);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
     // ---- a block made another by an item: wax, an axe (server/transformers.cpp)

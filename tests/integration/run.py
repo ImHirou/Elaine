@@ -6487,6 +6487,185 @@ def game_modes_change(srv: Server):
     assert jc["login"]["game_mode"] == 3 and jc["abilities"][0] == spectator, (jc["login"], jc["abilities"])
 
 
+def change_mode(c: Client, line: str) -> None:
+    """A /gamemode line of an operator's, and the ticks that tell of it."""
+    c.send("chat_command", mc.mc_str(line))
+    assert mode_packets(c), line
+
+
+@test()
+def a_survivor_uses_up_what_it_uses(srv: Server):
+    """Who is not creative has one less of what it used (ItemStack.consume): a block that was
+    placed, an egg; a bucket becomes the other bucket (ItemUtils.createFilledResult). It makes no
+    stacks (set_creative_mode_slot is passed over), reaches half a block less, and breaks no block
+    yet - mining is not implemented, and the client is told the block is still there."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    stone, water, air = mc.BLOCK["kStone"], mc.BLOCK["kWater"], 0
+    for slot, (item, count) in enumerate((("kStone", 2), ("kWaterBucket", 1), ("kBucket", 2), ("kPigSpawnEgg", 1))):
+        give(a, 36 + slot, I[item], count)
+    settle(a)
+    change_mode(a, "gamemode survival")
+    feet, DOWN_AT_FEET = (8, -60, 8), (0.0, 90.0)
+
+    # Two stones, placed: one less each time, and then there is nothing to place.
+    collect(a)
+    click(a, (10, -61, 8), 1, seq=1)
+    assert collect(a)[(10, -60, 8)] == stone
+    assert server_menu(a)[36] == plain("kStone", 1)
+    click(a, (10, -60, 8), 1, seq=2)
+    assert collect(a)[(10, -59, 8)] == stone
+    assert server_menu(a)[36] is None
+    click(a, (10, -59, 8), 1, seq=3)
+    assert collect(a)[(10, -58, 8)] == air
+    give(a, 36, I["kStone"], 1)        # passed over: it has no end of nothing
+    settle(a)
+    assert server_menu(a)[36] is None
+    # It breaks nothing: the block is there, and the client is told so.
+    dig(a, (10, -60, 8), seq=4)
+    assert collect(a) == {(10, -60, 8): stone}
+    dig(a, (10, -60, 8), seq=5, action=2)      # STOP_DESTROY_BLOCK: "done", says the client
+    assert collect(a) == {(10, -60, 8): stone}
+
+    # The bucket of water, emptied: an empty bucket in the hand.
+    hold(a, 1)
+    use(a, 6, *DOWN_AT_FEET)
+    assert collect(a, ticks=2) == {feet: water}
+    assert server_menu(a)[37] == plain("kBucket")
+    # One of two buckets, filled: one is left in the hand, the full one goes where there is room.
+    hold(a, 2)
+    use(a, 7, *DOWN_AT_FEET)
+    assert collect(a)[feet] == air     # (and what had begun to flow from it)
+    menu = server_menu(a)
+    assert menu[38] == plain("kBucket") and menu[36] == plain("kWaterBucket"), menu[36:40]
+    # The egg: a pig, and no egg.
+    hold(a, 3)
+    click(a, (8, -61, 10), 1, seq=8)
+    collect(a)
+    assert len(of_type(a, "kPig")) == 1 and server_menu(a)[39] is None
+
+    # /give: what the inventory has no room for lies at its feet (and is not shown flying in).
+    filled = sum(s is not None for s in server_menu(a)[9:45])
+    got = run_command(a, "give @s diamond_sword 40")
+    assert [m["translate"] for m in got["said"]] == ["commands.give.success.single"], got["said"]
+    settle(a)
+    menu = server_menu(a)
+    assert sum(s == plain("kDiamondSword") for s in menu[9:45]) == 36 - filled, menu
+    lying = [e for e in of_type(a, "kItem").values() if e.data[D_ITEM][1] == plain("kDiamondSword")]
+    assert len(lying) == 40 - (36 - filled), len(lying)
+
+
+@test()
+def who_may_not_build_builds_nothing(srv: Server):
+    """An adventurer and a spectator place nothing, break nothing and pour nothing out
+    (ItemStack.useOn and Player.mayUseItemAt: mayBuild; Player.blockActionRestricted), and keep
+    what they held."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    for slot, item in enumerate(("kStone", "kWaterBucket", "kPigSpawnEgg")):
+        give(a, 36 + slot, I[item])
+    settle(a)
+    grass = mc.BLOCK["kGrassBlock"]
+    for mode in ("adventure", "spectator"):
+        change_mode(a, f"gamemode {mode}")
+        hold(a, 0)
+        click(a, (10, -61, 8), 1, seq=1)
+        assert collect(a) == {(10, -61, 8): grass, (10, -60, 8): 0}, mode
+        dig(a, (10, -61, 8), seq=2)
+        assert collect(a) == {(10, -61, 8): grass}, mode
+        hold(a, 1)
+        use(a, 3, 0.0, 90.0)
+        assert collect(a) == {}, mode
+        hold(a, 2)
+        click(a, (8, -61, 10), 1, seq=4)
+        collect(a)
+        use(a, 5, 0.0, 90.0)
+        collect(a)
+        assert not of_type(a, "kPig"), mode
+        assert server_menu(a)[36:39] == [plain("kStone"), plain("kWaterBucket"), plain("kPigSpawnEgg")], mode
+    # ...and a creative player is itself again.
+    change_mode(a, "gamemode creative")
+    hold(a, 0)
+    click(a, (10, -61, 8), 1, seq=6)
+    assert collect(a)[(10, -60, 8)] == mc.BLOCK["kStone"]
+    dig(a, (10, -60, 8), seq=7)
+    assert collect(a) == {(10, -60, 8): 0}
+
+
+@test()
+def a_spectator_is_not_there(srv: Server):
+    """A spectator is shown to nobody who is none (ServerPlayer.broadcastToPlayer) and sees
+    everyone; it is invisible to itself, picks nothing up, is in the way of no block, and looks
+    into a chest - whose lid stays shut, and which its clicks leave as it is."""
+    a, b = srv.client(), srv.client()
+    ja = join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    ida, idb = ja["login"]["entity_id"], jb["login"]["entity_id"]
+    b.send("move_player_pos", struct.pack(">dddB", 12.5, -60.0, 8.5, 1))
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    assert idb in a.entities and ida in b.entities
+
+    a.send("chat_command", mc.mc_str("gamemode spectator Bob"))
+    assert mode_packets(a) == [("tab", mc.offline_uuid("Bob"), 3)]
+    assert mode_packets(b) == mode_change("Bob", 3, 1 | 2 | 4)
+    settle(a, b)
+    assert b.own_data[D_FLAGS] == (BYTE, 0x20), b.own_data          # Entity.FLAG_INVISIBLE
+    # Until one of them moves Alice still has him, invisible (who sees whom is asked on a move).
+    assert a.entities[idb].data[D_FLAGS] == (BYTE, 0x20) and ida in b.entities
+    b.send("move_player_pos", struct.pack(">dddB", 12.5, -60.0, 8.5, 0))
+    settle(a, b)
+    assert idb not in a.entities and ida in b.entities
+
+    # A diamond at his feet: it lies there.
+    run_command(a, 'summon item 12.5 -60 8.5 {Item:{id:"diamond",count:1},PickupDelay:0}')
+    settle(a, b, ticks=6)
+    assert len(of_type(a, "kItem")) == 1 and all(s is None for s in server_menu(b)[9:45])
+    # A block where he stands: he is not in its way.
+    give(a, 36, I["kStone"])
+    click(a, (12, -61, 8), 1, seq=1)
+    assert collect(a)[(12, -60, 8)] == mc.BLOCK["kStone"]
+    # He places and breaks nothing himself.
+    dig(b, (12, -60, 8), seq=1)
+    assert collect(b) == {(12, -60, 8): mc.BLOCK["kStone"]}
+
+    # A chest: it opens to him with what it holds, its lid does not move, and a click takes nothing.
+    run_command(a, 'setblock 12 -60 10 chest{Items:[{Slot:0b,id:"stone",count:5}]}')
+    collect(b)
+    lids = len(a.block_events)
+    click(b, (12, -60, 10), 1, seq=2)
+    collect(b)
+    settle(a)
+    assert b.window and b.window["type"] == "kGeneric9x3" and b.window["slots"][0] == plain("kStone", 5), b.window
+    assert len(a.block_events) == lids and len(b.block_events) == lids
+    menu_click(b, 0, 0, PICKUP)
+    settle(b, ticks=2)
+    assert b.cursor is None and b.window["slots"][0] == plain("kStone", 5), (b.cursor, b.window["slots"][0])
+    close_window(b)
+    settle(a, b)
+    assert len(a.block_events) == lids
+
+    # Creative again: Alice is shown him, visible. (The diamond goes first: he would take it
+    # before he moves, and Alice be told of a collector she is not shown yet.)
+    run_command(a, "kill @e[type=item]")
+    a.send("chat_command", mc.mc_str("gamemode creative Bob"))
+    mode_packets(a)
+    mode_packets(b)
+    b.send("move_player_pos", struct.pack(">dddB", 12.5, -60.0, 8.5, 0))
+    settle(a, b)
+    assert idb in a.entities and b.own_data[D_FLAGS] == (BYTE, 0), b.own_data
+    assert a.entities[idb].data.get(D_FLAGS, (BYTE, 0)) == (BYTE, 0), a.entities[idb].data
+
+
 @test(force_gamemode="true", gamemode="adventure")
 def a_game_mode_is_forced(srv: Server):
     """force-gamemode: whoever joins is in the server's mode whatever it was in before, and

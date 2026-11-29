@@ -471,6 +471,10 @@ void Tracker::full_row(u32 w, base::ByteBuf& out) {
     visible_words(s_.x, s_.z, range2_, pwords, s_.x[w], s_.z[w], view2_[w], vis_.data());
     vis_[w >> 6] &= ~(1ull << (w & 63));                                       // nobody is shown itself
     if (scanned == n && (n & 63)) vis_[pwords - 1] &= (1ull << (n & 63)) - 1;  // rows past the end
+    if (UNLIKELY(hiding_)) {                                                   // ...and no player that is not shown to this one
+        for (u32 e = 0, np = s_.players(); e < np; ++e)
+            if (!shown_to(w, e)) vis_[e >> 6] &= ~(1ull << (e & 63));
+    }
     if (UNLIKELY(pending_ && pending_[w].count)) {  // ...and nobody that stands in a chunk still to come
         for (u32 k = 0; k < pwords; ++k) {
             for (u64 bits = vis_[k]; bits; bits &= bits - 1) {
@@ -691,6 +695,9 @@ void Tracker::tick(base::ByteBuf* const* outs) {
     // A. Which pairs have to be looked at: ChunkMap.tick re-evaluates an entity when its section
     // changed, ChunkMap.move when a player sent a movement packet; both are in kMoved or found here.
     changed_.clear();
+    u32 player_flags = 0;
+    for (u32 e = 0; e < np; ++e) player_flags |= s_.flags[e];
+    hiding_ = (player_flags & (flag::kSpectator | flag::kCameraAway)) != 0;
     for (u32 e = 0; e < n; ++e) {
         const u64 sec = section_of(s_.x[e], s_.y[e], s_.z[e]);
         if (UNLIKELY((sec != section_[e]) | ((s_.flags[e] & flag::kMoved) != 0))) {

@@ -522,6 +522,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     send(pi, login);
 
     ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus
+    if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
     send(pi, cb::PlayerAbilities{p.abilities().flags});
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     // What a client's screens ask about recipes: which items a furnace takes (the shift-click
@@ -599,7 +600,7 @@ void Game::remove_player(u32 pi) {
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
     apply_effects(pi);
-    if (chest_open) {
+    if (chest_open && p.open_counted) {
         for (const u32 chest : p.open_data)
             if (chest != kNone && chests_[chest].alive) chest_closed(chest);
     }

@@ -240,12 +240,20 @@ std::span<const u8> nameless(nbt::Tag entry, base::ByteBuf& scratch);
 // true when the click was the block's (InteractionResult.SUCCESS).
 Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
     Player& p = players_[pi];
-    switch (world::block_info_of(state).kind) {
+    // A spectator's click opens what has a menu (BlockState.getMenuProvider) and does nothing
+    // else. It needs no key (LockCode.canUnlock), and is none of a chest's openers (startOpen).
+    const bool watching = p.spectator();
+    const u32 block_kind_now = world::block_info_of(state).kind;
+    if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
+        block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest)
+        return Used::kPass;
+    switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
             if (held.item() != gen::item::kFlintAndSteel && held.item() != gen::item::kFireCharge) return Used::kPass;
             prime_tnt(pos, 80, true);
             set_block(pos, world::kAir);
-            // hurtAndBreak / consume: neither takes anything from a creative player.
+            // consume: the charge is used up. (hurtAndBreak of the flint and steel: nothing wears yet.)
+            if (held.item() == gen::item::kFireCharge) consume(pi, hand);
             return Used::kSuccess;
         case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
@@ -273,7 +281,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             base::ByteBuf named;
             const nbt::Tag name = kept_entry(furnaces_[data].keep, "CustomName", kept);
             const std::span<const u8> title = name ? nameless(name, named) : plain;
-            if (!unlocks(furnaces_[data].keep,
+            if (!watching &&
+                !unlocks(furnaces_[data].keep,
                          p.menu.inv.selected_item())) {  // BaseContainerBlockEntity.createMenu: canOpen, or the rattle
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title) : text::Text::translatable(key));
@@ -295,13 +304,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             base::ByteBuf named;
             const nbt::Tag name = kept_entry(chests_[barrel].keep, "CustomName", kept);
             const std::span<const u8> title = name ? nameless(name, named) : std::span<const u8>(title_barrel_);
-            if (!unlocks(chests_[barrel].keep, p.menu.inv.selected_item())) {
+            if (!watching && !unlocks(chests_[barrel].keep, p.menu.inv.selected_item())) {
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title) : text::Text::translatable("container.barrel"));
                 return Used::kSuccess;
             }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
-            chest_opened(barrel);  // Container.startOpen comes before the screen opens
+            if (!watching) chest_opened(barrel);  // Container.startOpen comes before the screen opens
+            p.open_counted = !watching;
             open_menu(pi, Menu::Kind::kChest, gen::menu::kGeneric9x3, title, 3);
             p.open_pos = pos;
             p.open_data[0] = barrel;
@@ -343,8 +353,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                                               : second == kNone ? std::span<const u8>(title_chest_)
                                                                 : std::span<const u8>(title_double_chest_);
             // createMenu: both halves have to open (canOpen), or it rattles - from between them.
-            if (!unlocks(chests_[first].keep, p.menu.inv.selected_item()) ||
-                (second != kNone && !unlocks(chests_[second].keep, p.menu.inv.selected_item()))) {
+            if (!watching && (!unlocks(chests_[first].keep, p.menu.inv.selected_item()) ||
+                              (second != kNone && !unlocks(chests_[second].keep, p.menu.inv.selected_item())))) {
                 const Chest& a = chests_[first];
                 const double dx = second == kNone ? 0.0 : (chests_[second].x - a.x) / 2.0,
                              dz = second == kNone ? 0.0 : (chests_[second].z - a.z) / 2.0;
@@ -355,8 +365,11 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             // new ChestMenu: Container.startOpen comes before the screen opens.
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
-            chest_opened(first);
-            if (second != kNone) chest_opened(second);
+            if (!watching) {
+                chest_opened(first);
+                if (second != kNone) chest_opened(second);
+            }
+            p.open_counted = !watching;
             open_menu(pi, Menu::Kind::kChest, second == kNone ? gen::menu::kGeneric9x3 : gen::menu::kGeneric9x6, title,
                       second == kNone ? 3 : 6);
             p.open_pos = pos;
@@ -640,7 +653,7 @@ void Game::close_menu(u32 pi, bool tell_client) {
     p.menu.close(menu_ctx(pi));
     p.open_data[0] = p.open_data[1] = kNone;
     apply_effects(pi);
-    if (kind == Menu::Kind::kChest) {  // ChestMenu.removed: container.stopOpen, each half for itself
+    if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
             if (c != kNone && chests_[c].alive) chest_closed(c);
     }

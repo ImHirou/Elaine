@@ -197,7 +197,7 @@ void Game::explode(double x, double y, double z, float radius) {
         const float eye = pose_now == pose::kStanding ? kEyeStanding : pose_now == pose::kCrouching ? kEyeCrouching : kEyeLow;
         const Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, height), ents_.x[pi], ents_.y[pi],
                           ents_.z[pi], ents_.y[pi] + static_cast<double>(eye));
-        if (!h.in_reach || players_[pi].flying) continue;
+        if (!h.in_reach || players_[pi].flying || players_[pi].spectator()) continue;  // (Level.getEntities: NO_SPECTATORS)
         knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
     }
     // Primed TNT: never hurt, pushed (Entity.pushFromExplosion: the velocity, and viewers hear it at once).

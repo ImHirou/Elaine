@@ -29,10 +29,9 @@ namespace item_flag = world::item_flag;
 
 namespace {
 
-// Attributes.BLOCK_INTERACTION_RANGE is 4.5; ServerPlayer adds 0.5 in creative. The server then
-// checks with some slack (isWithinBlockInteractionRange(pos, buffer)): one block for a click,
-// four for a menu that is open on a block.
-constexpr double kReach = 4.5 + 0.5;
+// Attributes.BLOCK_INTERACTION_RANGE is 4.5; ServerPlayer adds 0.5 in creative (Game::block_reach).
+// The server then checks with some slack (isWithinBlockInteractionRange(pos, buffer)): one block
+// for a click, four for a menu that is open on a block.
 // Avatar.POSES: the two poses a creative player on foot can be in. Floats, widened exactly as
 // vanilla does (EntityDimensions.makeBoundingBox, Entity.getEyeY).
 constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f;
@@ -57,7 +56,8 @@ bool Game::within_reach(u32 pi, BlockPos pos, double buffer) const {
     const double dx = std::max(std::max(pos.x - ex, ex - (pos.x + 1.0)), 0.0);
     const double dy = std::max(std::max(pos.y - ey, ey - (pos.y + 1.0)), 0.0);
     const double dz = std::max(std::max(pos.z - ez, ez - (pos.z + 1.0)), 0.0);
-    return dx * dx + dy * dy + dz * dz < (kReach + buffer) * (kReach + buffer);
+    const double reach = block_reach(pi) + buffer;
+    return dx * dx + dy * dy + dz * dz < reach * reach;
 }
 
 // Direction.fromYRot: the horizontal direction a yaw looks in (Entity.getDirection).
@@ -90,6 +90,7 @@ bool Game::obstructed(BlockState s, BlockPos pos) const {
     };
     const double w = static_cast<double>(kHalfWidth);
     for (u32 i = 0; i < players_.size(); ++i) {
+        if (players_[i].spectator()) continue;  // EntityGetter.getEntities(except, box): NO_SPECTATORS
         const double h = static_cast<double>(crouching(players_[i]) ? kHeightCrouching : kHeightStanding);
         const double lo[3] = {ents_.x[i] - w, ents_.y[i], ents_.z[i] - w};
         const double hi[3] = {ents_.x[i] + w, ents_.y[i] + h, ents_.z[i] + w};
@@ -139,10 +140,15 @@ void Game::find_viewers(i32 cx, i32 cz, bool want_border) {
 
 // ---------------------------------------------------------------------------- breaking
 
-// handlePlayerAction + ServerPlayerGameMode.handleBlockBreakAction, for a creative player.
+// handlePlayerAction + ServerPlayerGameMode.handleBlockBreakAction - of which mining a block over
+// time is not here: only who breaks blocks at once (a creative player) breaks any.
 void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
     using A = sb::PlayerAction;
     if (!client_loaded(players_[pi])) return;
+    // (A spectator's drops, swaps and stabs are passed over.)
+    if (players_[pi].spectator() && a.action != A::kStartDestroyBlock && a.action != A::kAbortDestroyBlock &&
+        a.action != A::kStopDestroyBlock)
+        return;
     switch (a.action) {
         case A::kDropItem: return on_drop_key(pi, false);
         case A::kDropAllItems: return on_drop_key(pi, true);
@@ -156,6 +162,12 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
     if (a.sequence < 0) return;
     if (within_reach(pi, a.pos)) {
         if (a.pos.y > world_.max_y()) {
+            send(pi, cb::BlockUpdate{a.pos.x, a.pos.y, a.pos.z, state_for_client(a.pos)});
+        } else if (!players_[pi].instabuild()) {
+            // Player.blockActionRestricted: a spectator breaks nothing, and an adventurer nothing
+            // either (no stack has a can_break here) - they are told what is there. So is a
+            // survivor, of every step of its mining: that is not implemented, and its client
+            // takes the block away when it thinks it is done.
             send(pi, cb::BlockUpdate{a.pos.x, a.pos.y, a.pos.z, state_for_client(a.pos)});
         } else if (a.action == A::kStartDestroyBlock) {
             // "creative destroy": the block goes at once. When it does not, the client is told what
@@ -227,17 +239,27 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // swing again in the same tick, which no client can tell from one.
         last_use_face_ = u.direction;
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand) : Used::kPass;
+        // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
+        // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
+        if (p.spectator()) used = Used::kPass;
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
-        if (used == Used::kPass && !unknown && !held.empty()) {
-            if (held.info().kind == gen::item_kind::kSpawnEgg)
+        // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
+        // can_place_on here). What was used is used up (ItemStack.consume, in each of them), but
+        // for a creative player; a tool that wears (hurtAndBreak: the axe) does not wear yet.
+        if (used == Used::kPass && !unknown && !held.empty() && p.may_build()) {
+            if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);
-            else if (held.info().kind == gen::item_kind::kHoneycomb)
+                if (used != Used::kPass) consume(pi, u.hand);
+            } else if (held.info().kind == gen::item_kind::kHoneycomb) {
                 used = use_honeycomb(pi, u);
-            else if (place_block(pi, u, held))
+                if (used != Used::kPass) consume(pi, u.hand);
+            } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
-            else
+                consume(pi, u.hand);
+            } else {
                 used = transform_block(pi, u, held);
+            }
         }
         // (SUCCESS_SERVER: the client did not know it would - a sign whose editor opens - and is
         // shown its own arm with everybody else.)
@@ -267,13 +289,17 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // may give the inventory another.) Nothing else implemented answers anything but PASS.
     const ItemStack held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     const u32 kind = held.info().kind;
-    const Used used = kind == gen::item_kind::kBucket     ? use_bucket(pi, held)
+    // (ServerPlayerGameMode.useItem: PASS for a spectator, before anything. Both ask Player.mayUseItemAt of what they look at,
+    // and FAIL: who may not build uses neither.)
+    if (!p.may_build()) return;
+    const Used used = kind == gen::item_kind::kBucket     ? use_bucket(pi, held, u.hand)
                       : kind == gen::item_kind::kSpawnEgg ? use_spawn_egg(pi, held)
                                                           : Used::kPass;
     if (used == Used::kPass) return;
+    if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
     swing(pi, u.hand, {}, used == Used::kSuccessServer);
     // Player.inventoryMenu.broadcastChanges comes with the player's tick; what the hand holds is
-    // what it held (a creative player keeps its bucket: ItemUtils.createFilledResult).
+    // what the use made of it (a creative player keeps its bucket: ItemUtils.createFilledResult).
     p.menu.send_changes(out(pi), p.threshold);
     dirty_[pi] |= kEquipDirty;
 }
@@ -456,7 +482,7 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
         return;
     }
     if (block.item == 0) return;  // air, and what has no item: an empty stack, nothing to pick
-    // With ctrl a creative player also gets the block entity's data; there are no block entities.
+    // (With ctrl a creative player also gets the block entity's data: not here.)
     pick_item(pi, ItemStack(block.item, 1));
 }
 
@@ -486,8 +512,8 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
         const double d = std::max(std::max(box.min[a] - eye[a], eye[a] - box.max[a]), 0.0);
         d2 += d * d;
     }
-    constexpr double kRange = 3.0 + 2.0 + 3.0;
-    if (!(d2 < kRange * kRange)) return;
+    const double range = entity_reach(pi) + 3.0;
+    if (!(d2 < range * range)) return;
     pick_item(pi, ItemStack(item, 1));
 }
 
@@ -495,7 +521,7 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
 // further back, or (creative) making one - and the client told.
 void Game::pick_item(u32 pi, const ItemStack& stack) {
     Player& p = players_[pi];
-    p.menu.pick(stack, true);  // everyone is creative
+    p.menu.pick(stack, p.instabuild());
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     p.menu.send_changes(out(pi), p.threshold);
     dirty_[pi] |= kEquipDirty;

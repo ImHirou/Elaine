@@ -990,9 +990,14 @@ struct Game::Commands {
                 const i32 size = std::min(max_stack, remaining);
                 remaining -= size;
                 ItemStack stack = prototype.with_count(static_cast<u32>(size));
-                // Everyone is creative: what does not fit is swallowed, and the stack counts as
-                // given - the branch of vanilla's that shows an item flying into the player.
-                if (!p.menu.inv.add(-1, stack, true) || !stack.empty()) continue;
+                // What went in whole is shown flying into the player (into a creative player
+                // everything goes: what does not fit is gone). The rest lies at its feet, to be
+                // picked up at once (setNoPickUpDelay; setTarget - only by it - is not here).
+                if (!p.menu.inv.add(-1, stack, p.instabuild()) || !stack.empty()) {
+                    g.dirty_[pi] |= kMenuDirty | kEquipDirty;
+                    g.drop_at_feet(pi, std::move(stack));
+                    continue;
+                }
                 g.fake_item(pi, prototype);
                 // SoundEvents.ITEM_PICKUP: ((random - random) * 0.7 + 1) * 2
                 g.play_sound(gen::sound::kEntityItemPickup, cb::Sound::kSourcePlayers, g.ents_.x[pi], g.ents_.y[pi],

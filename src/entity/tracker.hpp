@@ -133,9 +133,17 @@ class Tracker {
     bool in_range(u32 w, u32 e) const {  // ChunkMap.TrackedEntity.updatePlayer's test, for one pair
         const double dx = s_.x[w] - s_.x[e], dz = s_.z[w] - s_.z[e];
         if (dx * dx + dz * dz > std::min(range2_[e], view2_[w])) return false;
+        if (UNLIKELY(hiding_) && !shown_to(w, e)) return false;
         return LIKELY(!pending_ || pending_[w].count == 0) || chunk_sent(w, e);
     }
     bool chunk_sent(u32 w, u32 e) const;
+    // ServerPlayer.broadcastToPlayer: a spectator is shown to spectators only, and to them nobody
+    // who looks through another's eyes. (Entity's own: everything else is shown to anyone.)
+    bool shown_to(u32 w, u32 e) const {
+        if (e >= s_.players()) return true;
+        return !(s_.flags[e] & ((s_.flags[w] & flag::kSpectator) ? flag::kCameraAway : flag::kSpectator));
+    }
+    bool hiding_ = false;  // some player has kSpectator or kCameraAway (as of this tick's step A)
     void regrid(u32 e, u64 from_section, u64 to_section);
     void partial_row(u32 w, base::ByteBuf& out);
     void pair(u32 w, u32 e, base::ByteBuf& out);
