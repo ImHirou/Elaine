@@ -1755,6 +1755,8 @@ const Defaults& defaults() {
 
 }  // namespace
 
+void load_defaults() { defaults(); }
+
 Default default_of(u32 item, u32 type) {
     const Defaults& d = defaults();
     if (item + 1 >= d.first.size()) return {};

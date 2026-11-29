@@ -10,7 +10,8 @@
 The probes that record a scripted session (command_probe.py, component_probe.py, container_probe.py,
 inventory_probe.py, entity_probe.py, swing_probe.py) take a server that runs already, and its
 console. This starts both servers at once, records each probe on both side by side, and stops
-both at the end, whatever happened. block_probe.py starts its two servers itself; it is run here
+both at the end, whatever happened - and leaves the vanilla server of the next run starting behind
+it (below). block_probe.py starts its two servers itself; it is run here
 on both at once too, before the others (vanilla's port is the same). So is terrain_probe.py, whose
 vanilla runs in a world of terrain and whose other side is no server but the generator.
 
@@ -21,9 +22,16 @@ servers have): a recording is the same script at the same ticks on either, and t
   * The vanilla server is the reference of AGENTS.md: run from .cache/vanilla-server with the
     cached jar, on localhost, and only where its EULA has been accepted (by the person at the
     machine: this script looks, and never writes). It is stopped when the probes are done.
-    It runs in a world of this script's own (`--world compare-probe`), made anew every time and
-    removed at the end: nothing an earlier recording built, dropped or blew up is in the way.
-    An operator a recording that broke off left in its ops.json is taken out again.
+    It runs in a world of this script's own (`--world compare-probe-<stamp>`), made anew every
+    time and removed when its server is gone: nothing an earlier recording built, dropped or blew
+    up is in the way. An operator a recording that broke off left in its ops.json is taken out again.
+  * A vanilla server is ten seconds in starting and four in stopping, and a part of a probe is
+    recorded in six. So a run does not wait for its server to stop, and leaves the next run's
+    behind: a server in a new world of its own, on a port of its own (`--port`: server.properties
+    is not touched), that nobody has joined. The next run takes it as it stands. It is held by a
+    process of this script (`--hold`), which stops it when nobody took it for twenty minutes or
+    when the run that took it is gone, and removes its world. `--stop` stops what is left now;
+    `--no-spare` leaves nothing behind.
   * Ours runs on a free port, in a world of its own that is removed afterwards.
   * The bots get names made of the time, because vanilla keeps what a player it has seen held.
   * `-k word` is handed to the probes that know it (command_probe's and block_probe's sections,
@@ -63,7 +71,8 @@ JAVA = "/usr/lib/jvm/java-25-openjdk/bin/java"
 
 
 def vanilla_port() -> int:
-    """The port of the reference server, after checking that it may be run and is not exposed."""
+    """The port of the reference server (the probes that start it themselves use it; a session's
+    server has one of its own), after checking that it may be run and is not exposed."""
     eula = SERVER_DIR / "eula.txt"
     if not eula.exists() or "eula=true" not in eula.read_text():
         raise SystemExit(f"{eula} is missing or not accepted: that is the user's to do (AGENTS.md)")
@@ -107,6 +116,192 @@ class Server:
                 self.proc.kill()
         os.close(self.fd)
         return self.proc.returncode
+
+
+# ----------------------------------------------------------------------------- the vanilla server of a session
+#
+# One server a session, each in a world nobody has been in. What one process starts another uses:
+# a server is held by a process that outlives the run that started it, and what is known of it lies
+# in SPARE_DIR - <stamp>.json (pids, port, world), .console (the FIFO that is its stdin), .log, and
+# .claim once a run has taken it (that run's pid; made with O_EXCL, so two runs at once take two).
+
+SPARE_DIR = SERVER_DIR / "compare-spare"
+SPARE_IDLE = 20 * 60.0                          # seconds a server waits to be taken
+PROBE_WORLD = "compare-probe"                   # vanilla's world for a session is PROBE_WORLD-<stamp>
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def hold(stamp: str, port: int) -> int:
+    """A vanilla server from its start to its end, and what it leaves removed: the process behind `--hold`."""
+    SPARE_DIR.mkdir(exist_ok=True)
+    console, log, state, claim = (SPARE_DIR / f"{stamp}.{kind}" for kind in ("console", "log", "json", "claim"))
+    world = SERVER_DIR / f"{PROBE_WORLD}-{stamp}"
+    if world.exists() or state.exists():
+        raise SystemExit(f"{world} or {state} is there already")
+    os.mkfifo(console)
+    fd = os.open(console, os.O_RDWR)            # held open: a writer that leaves is no end of file
+    jar = ROOT / ".cache" / "mc" / mc.META["version"] / "server.jar"
+    started = time.time()
+    # A server that waits is memory: 0.7 GB and growing as the JVM starts by itself, 0.5 GB and no
+    # more with a heap it cannot grow past and the collector that keeps nothing aside (2026-11-30).
+    proc = subprocess.Popen([JAVA, "-Xmx1G", "-XX:+UseSerialGC", "-jar", str(jar), "--nogui", "--world", world.name, "--port", str(port)],
+                            cwd=SERVER_DIR, stdin=fd, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    tmp = state.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"stamp": stamp, "holder": os.getpid(), "pid": proc.pid, "port": port, "started": started}))
+    tmp.replace(state)
+    told = None
+    try:
+        while proc.poll() is None:
+            time.sleep(0.5)
+            if told is not None:
+                if time.time() - told > 60:
+                    proc.kill()
+                continue
+            try:
+                taken_by = int(claim.read_text())
+            except (OSError, ValueError):       # (not taken; or taken this instant, the pid not written yet)
+                taken_by = None
+            if (not claim.exists() and time.time() - started > SPARE_IDLE) or (taken_by is not None and not alive(taken_by)):
+                os.write(fd, b"tick unfreeze\ntick rate 20\nstop\n")     # (frozen is how a probe that broke off leaves it)
+                told = time.time()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(fd)
+        shutil.rmtree(world, ignore_errors=True)
+        for path in (console, log, state, claim, SPARE_DIR / f"{stamp}.holder"):
+            path.unlink(missing_ok=True)
+    return 0
+
+
+def held() -> list[dict]:
+    """The servers that are held now, the oldest first. What a holder that was killed left is removed."""
+    out = []
+    for state in sorted(SPARE_DIR.glob("*.json")) if SPARE_DIR.is_dir() else []:
+        try:
+            it = json.loads(state.read_text())
+        except (OSError, ValueError):
+            continue
+        if alive(it["holder"]):
+            out.append(it)
+            continue
+        if alive(it["pid"]):                    # (a pid may be another's by now: only what says it is this server)
+            try:
+                if f"{PROBE_WORLD}-{it['stamp']}".encode() in Path(f"/proc/{it['pid']}/cmdline").read_bytes():
+                    os.kill(it["pid"], 15)
+                    for _ in range(600):
+                        if not alive(it["pid"]):
+                            break
+                        time.sleep(0.1)
+            except OSError:
+                pass
+        shutil.rmtree(SERVER_DIR / f"{PROBE_WORLD}-{it['stamp']}", ignore_errors=True)
+        for kind in ("console", "log", "json", "claim", "holder"):
+            (SPARE_DIR / f"{it['stamp']}.{kind}").unlink(missing_ok=True)
+    return sorted(out, key=lambda it: it["started"])
+
+
+def start_held() -> str:
+    """Start a server and its holder, apart from this process. Returns its stamp."""
+    stamp = format(time.time_ns() // 1000 % 36 ** 8, "x")
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    SPARE_DIR.mkdir(exist_ok=True)
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--hold", stamp, str(port)], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=open(SPARE_DIR / f"{stamp}.holder", "w"), stderr=subprocess.STDOUT)
+    return stamp
+
+
+class Vanilla:
+    """The vanilla server this run has taken: one that stood ready, or a new one."""
+
+    def __init__(self):
+        taken = None
+        for it in held():
+            taken = self.take(it["stamp"])
+            if taken:
+                break
+        self.waited = taken is not None         # (it was there before this run: said in the report of the start)
+        while taken is None:
+            stamp = start_held()
+            end = time.time() + 20
+            while not (SPARE_DIR / f"{stamp}.json").exists():
+                if time.time() > end:
+                    raise SystemExit("the vanilla server's holder did not start:\n" + (SPARE_DIR / f"{stamp}.holder").read_text()[-2000:])
+                time.sleep(0.05)
+            taken = self.take(stamp)
+        self.stamp, self.pid, self.port = taken["stamp"], taken["pid"], taken["port"]
+        self.console = SPARE_DIR / f"{self.stamp}.console"
+        self.log_path = SPARE_DIR / f"{self.stamp}.log"
+        self.fd = os.open(self.console, os.O_RDWR)
+
+    @staticmethod
+    def take(stamp: str) -> dict | None:
+        try:
+            fd = os.open(SPARE_DIR / f"{stamp}.claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return None
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        try:
+            return json.loads((SPARE_DIR / f"{stamp}.json").read_text())
+        except (OSError, ValueError):           # (it ended between the look and the taking)
+            return None
+
+    def log(self) -> str:
+        try:
+            return self.log_path.read_text(errors="replace")
+        except OSError:
+            return ""
+
+    def wait_ready(self, timeout: float) -> None:
+        end = time.time() + timeout
+        while "Done (" not in (log := self.log()):
+            if not alive(self.pid) or time.time() > end:
+                raise SystemExit("the vanilla server did not start:\n" + log[-2000:])
+            time.sleep(0.1)
+
+    def type(self, line: str) -> None:
+        os.write(self.fd, line.encode() + b"\n")
+
+    def release(self, work: Path) -> None:
+        """Told to stop, and not waited for: its holder sees it out and removes its world."""
+        (work / "vanilla.log").write_text(self.log())
+        if alive(self.pid):
+            self.type("tick unfreeze")          # (a probe leaves it so; this is for one that broke off)
+            self.type("tick rate 20")
+            self.type("stop")
+        os.close(self.fd)
+
+
+def stop_held() -> int:
+    """`--stop`: every server that is held and not in use is told to stop, and waited for."""
+    waiting = []
+    for it in held():
+        if Vanilla.take(it["stamp"]):
+            fd = os.open(SPARE_DIR / f"{it['stamp']}.console", os.O_RDWR)
+            os.write(fd, b"stop\n")
+            os.close(fd)
+            waiting.append(it)
+        else:
+            print(f"the server on port {it['port']} is in use (or stopping): left alone")
+    end = time.time() + 90
+    while any(alive(it["holder"]) for it in waiting) and time.time() < end:
+        time.sleep(0.1)
+    left = [it for it in waiting if alive(it["holder"])]
+    print(f"stopped {len(waiting) - len(left)} vanilla server(s)" + (f"; {len(left)} still stopping" if left else ""))
+    return int(bool(left))
 
 
 # Probes that start the two servers themselves - `vanilla <out> <names>`, `ours <exe> <out> <names>` - in
@@ -158,7 +353,7 @@ def both_at_once(record) -> dict:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("probes", nargs="+", help="command_probe, component_probe, container_probe, ..., block_probe, terrain_probe, feature_probe")
+    ap.add_argument("probes", nargs="*", help="command_probe, component_probe, container_probe, ..., block_probe, terrain_probe, feature_probe")
     ap.add_argument("-k", action="append", default=[], metavar="WORD", help="only the parts of a probe named so (repeatable)")
     ap.add_argument("-v", action="store_true", help="print the diffs in full")
     ap.add_argument("--exe", default=str(ROOT / "build" / "release" / "elaine"))
@@ -167,7 +362,17 @@ def main() -> int:
                     help="loops a second of a server whose game stands still: how soon it reads what a probe sends (pace.py)")
     ap.add_argument("--noise", action="store_true",
                     help="record every probe twice on each server, and diff the two of a server as well: what differs there is no difference")
+    ap.add_argument("--no-spare", action="store_true", help="do not leave a vanilla server starting for the next run")
+    ap.add_argument("--stop", action="store_true", help="stop the vanilla server an earlier run left for the next, and do nothing else")
+    ap.add_argument("--hold", nargs=2, metavar=("STAMP", "PORT"), help=argparse.SUPPRESS)   # (the process that holds a server)
     args = ap.parse_args()
+    if args.hold:
+        vanilla_port()
+        return hold(args.hold[0], int(args.hold[1]))
+    if args.stop:
+        return stop_held()
+    if not args.probes:
+        ap.error("which probes?")
     if not 1.0 <= args.tick_rate <= 10000.0:
         ap.error("--tick-rate is vanilla's /tick rate: 1 to 10000")
     for probe in args.probes:
@@ -235,32 +440,22 @@ def record_all(args, work: Path, port: int, env: dict, stamp: str) -> dict:
     return out
 
 
-PROBE_WORLD = "compare-probe"                   # vanilla's world for a session: made anew, removed afterwards
 PROBE_NAME = re.compile(r"[PQ]\d[a-d][0-9a-z]{5}C?")   # a bot of this script
-
-
-def remove_probe_world() -> None:
-    world = SERVER_DIR / PROBE_WORLD
-    if world.exists():
-        if not (world / "level.dat").exists():
-            raise SystemExit(f"{world} is not a world: it is not this script's to remove")
-        shutil.rmtree(world)
 
 
 def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp: str) -> dict:
     """The probes that record a session on a server that runs: both servers up at once, each probe
     recorded on the two side by side, both stopped at the end. Vanilla in a world of its own, new
-    every time: what an earlier recording built or dropped is in nobody's way. Returns, per probe,
-    its two recordings (or None) and the seconds they took."""
+    every time: what an earlier recording built or dropped is in nobody's way - the server an
+    earlier run left ready, if one did, and the next run's is left behind. Returns, per probe, its
+    two recordings (or None) and the seconds they took."""
     with socket.socket() as free:       # a port nothing listens on: reactors bind with SO_REUSEPORT
         free.bind(("127.0.0.1", 0))
         our_port = free.getsockname()[1]
     world = work / "world"
     shutil.rmtree(world, ignore_errors=True)
-    remove_probe_world()
     t0 = time.time()
-    jar = ROOT / ".cache" / "mc" / mc.META["version"] / "server.jar"
-    vanilla = Server("vanilla", [JAVA, "-jar", str(jar), "--nogui", "--world", PROBE_WORLD], SERVER_DIR, "Done (", work)
+    vanilla = Vanilla()
     ours = Server("ours", [args.exe, "--server-ip=127.0.0.1", f"--server-port={our_port}", "--online-mode=false", "--view-distance=2",
                            "--max-players=20", f"--ops-file={work / 'ops.json'}", f"--level-name={world}", "--random-tick-speed=0",
                            "--level-type=minecraft:flat"],
@@ -277,8 +472,8 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
         # Whoever joins stands where our server puts everyone: on the block of the world's spawn.
         vanilla.type("setworldspawn 8 -60 8")
         vanilla.type("gamerule minecraft:respawn_radius 0")
-        print(f"both servers are up after {time.time() - t0:.0f} s")
-        servers = {"vanilla": (vanilla, port), "ours": (ours, our_port)}
+        print(f"both servers are up after {time.time() - t0:.0f} s" + (" (vanilla stood ready)" if vanilla.waited else ""))
+        servers = {"vanilla": (vanilla, vanilla.port), "ours": (ours, our_port)}
         for n, probe in enumerate(probes):
             names = [f"P{n}a{stamp}", f"P{n}b{stamp}"]
             only = [f"--only={','.join(args.k)}"] if args.k else []
@@ -291,11 +486,9 @@ def run_session(probes: list[str], args, work: Path, port: int, env: dict, stamp
             out[probe] = (recordings if recorded(probe, runs, work) else None, time.time() - t1)
     finally:
         code = ours.stop(None)
-        if vanilla.proc.poll() is None:
-            vanilla.type("tick unfreeze")       # (a probe leaves it so; this is for one that broke off)
-            vanilla.type("tick rate 20")
-        vanilla.stop("stop")
-        remove_probe_world()
+        vanilla.release(work)
+        if not args.no_spare:
+            start_held()
         if code not in (0, None):
             print(f"our server exited with {code}:\n" + ours.log_path.read_text()[-1500:])
             out = {probe: (None, 0.0) for probe in probes}

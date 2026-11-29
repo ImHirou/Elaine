@@ -393,9 +393,9 @@ def offline_uuid(name: str) -> str:
 class Client:
     # The timeout is how long a server may say nothing before a scenario gives up on it, not how long
     # a step takes: beside thirty other servers and the unit tests a build with sanitizers has stood
-    # still for more than five seconds (the first stack with components makes the table of every item's
-    # own - 0.4 to 0.9 s of such a build with the cores to itself), and that failed two full runs in
-    # three. A scenario that passes never waits it out.
+    # still for more than five seconds (the first stack with components made the table of every item's
+    # own - 0.4 to 0.9 s of such a build with the cores to itself; the server makes it as it starts
+    # now), and that failed two full runs in three. A scenario that passes never waits it out.
     def __init__(self, host: str, port: int, timeout: float = 30.0):
         self.sock = socket.create_connection((host, port), timeout=timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

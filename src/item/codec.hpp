@@ -69,7 +69,10 @@ void patch_to_nbt(PatchId patch, nbt::Writer& w);
 void patch_to_wire_nbt(PatchId patch, base::ByteBuf& out);
 
 // ---- what an item has of its own (Item.components(): the generated table of every item's
-// default components, read through value_from_nbt when first asked for)
+// default components, read through value_from_nbt)
+// The table is made of some twenty thousand tags. load_defaults() makes it, at startup: left to whoever
+// asks first, that was the tick thread in the middle of a tick, at the first stack with components.
+void load_defaults();
 struct Default {
     bool has = false;           // the item has this component
     bool read = false;          // ...and its value is one this server reads:

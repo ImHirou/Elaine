@@ -12,6 +12,7 @@
 
 #include "base/log.hpp"
 #include "base/workers.hpp"
+#include "item/codec.hpp"
 #include "net/reactor.hpp"
 #include "proto/gen/current.hpp"
 #include "server/console.hpp"
@@ -42,6 +43,8 @@ int main(int argc, char** argv) {
     // The console reads stdin. A background job that tries is stopped by the terminal unless
     // it says it does not mind: then the read fails and the server runs without a console.
     std::signal(SIGTTIN, SIG_IGN);
+
+    item::load_defaults();
 
     // The world before the sockets: opening it may mean importing it, and nobody should be
     // waiting in a login for that. Workers by the machine: half its threads less the tick

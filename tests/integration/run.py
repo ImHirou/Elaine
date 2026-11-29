@@ -38,11 +38,14 @@ from mcproto import Client, META, varint  # noqa: E402
 TESTS = []
 
 
-def test(fn=None, *, slow=False, alone=False, **server_args):
-    """`alone`: the scenario measures the server's ticks or fills the machine's cores by itself, so
-    with -j it runs after the others, with nothing beside it."""
+def test(fn=None, *, slow=False, alone=False, heavy=False, **server_args):
+    """`alone`: the scenario measures the server's ticks, so with -j it runs after the others, with
+    nothing beside it. `heavy`: it fills cores by itself - a world of terrain is three workers making
+    chunks - and measures nothing: after the pool too, as many at a time as the machine has cores
+    for (HEAVY_AT_ONCE). One by one the five of them and many_players, on two builds, were 74 s of a
+    full run's two minutes with half the cores idle."""
     def deco(f):
-        TESTS.append((f, slow, alone, server_args))
+        TESTS.append((f, slow, "alone" if alone else "heavy" if heavy else "", server_args))
         return f
     return deco(fn) if fn else deco
 
@@ -376,12 +379,12 @@ def join_offline_uncompressed(srv: Server):
     assert [t["name"] for t in j["tab"]] == ["Steve"]
 
 
-@test(alone=True, level_type="minecraft:normal", level_seed=20261123)
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
 def a_world_of_terrain(srv: Server):
     """level-type=minecraft:normal: the overworld's terrain, made from the seed - not flat, the sea at
     63, a biome a cell. (What it is block for block is the unit tests' to say, against the jar; this
-    is that a client is sent it, whole. By itself: making terrain takes every core the workers have,
-    and the scenarios beside it are counting ticks.)"""
+    is that a client is sent it, whole. Out of the pool: making terrain takes every core the workers
+    have, and the scenarios of the pool are counting ticks.)"""
     c = srv.client()
     j = join(c, "Steve")
     login = j["login"]
@@ -415,7 +418,7 @@ def a_world_of_terrain(srv: Server):
     assert len(seen) > 1 and "minecraft:the_void" not in seen, seen
 
 
-@test(alone=True, level_type="minecraft:normal", level_seed=20261123)
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
 def a_structure_is_in_the_world(srv):
     """A world of terrain has the structures the server makes (generate-structures, vanilla's default):
     what starts around a chunk is made before the chunk's terrain, and its pieces are placed when the
@@ -441,7 +444,7 @@ def a_structure_is_in_the_world(srv):
     assert "minecraft:buried_treasure" in structures and "minecraft:swamp_hut" in structures, structures
 
 
-@test(alone=True)
+@test(heavy=True)
 def a_world_is_the_same_whoever_makes_it():
     """A chunk of terrain is made in stages on the workers - its features reach into the chunks around
     it, in one order that is the same everywhere (world/gen_pipeline.hpp) - and comes out the same
@@ -491,7 +494,7 @@ def flowing(ch: dict) -> bool:
     return False
 
 
-@test(alone=True)
+@test(heavy=True)
 def a_world_of_terrain_comes_back():
     """A world of terrain that is stopped and started again is the same world, chunk for chunk - it is
     read, not made anew - and what generation left to be done is done once: the water an aquifer left
@@ -585,7 +588,7 @@ def a_world_of_terrain_comes_back():
         shutil.rmtree(world, ignore_errors=True)
 
 
-@test(alone=True)
+@test(heavy=True)
 def potent_sulfur_of_a_spring_is_kept():
     """Generation leaves most block entities as no more than "one is here" (vanilla's DUMMY): the
     potent sulfur of a spring, mostly. The game has no class for it and no tag of it - it is kept as
@@ -6083,10 +6086,10 @@ def crowd_500_online():
         assert code == 0, f"server exit code {code}\n{srv.read_log()[-2000:]}"
 
 
-# (As crowd: the server's cost is printed, not asserted.) Alone: two hundred clients in Python are a
-# core for six seconds by themselves and were forty-six beside fifteen other scenarios - longer than
+# (As crowd: the server's cost is printed, not asserted.) Out of the pool: two hundred clients in Python
+# are a core for six seconds by themselves and were forty-six beside fifteen other scenarios - longer than
 # the server waits for a keep-alive's answer, so the first of them were gone when the last had joined.
-@test(alone=True, max_players=400, tick_rate=20)
+@test(heavy=True, max_players=400, tick_rate=20)
 def many_players(srv: Server):
     n = 200
     errors = []
@@ -7394,11 +7397,17 @@ def run_one(fn, sargs: dict, keep_log: bool, label: str = "") -> bool:
             print(f"    log: {srv.log.name}")
 
 
-def run_apart(pool: list[tuple[str, str]], alone: list[tuple[str, str]], jobs: int, quiet: bool, keep_log: bool,
-              label: dict[str, str]) -> tuple[list[tuple[str, str]], dict[tuple[str, str], float]]:
+# A heavy scenario is a server with three or four threads at work (main.cpp: half the machine's, five
+# at most, less the tick thread's) and a client: one to four of the machine's threads.
+HEAVY_AT_ONCE = max(1, (os.cpu_count() or 1) // 4)
+
+
+def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: list[tuple[str, str]], jobs: int, quiet: bool,
+              keep_log: bool, label: dict[str, str]) -> tuple[list[tuple[str, str]], dict[tuple[str, str], float]]:
     """Every scenario - (binary, name) - in a process of its own, `jobs` at a time and in the order
-    given, then the ones that want the machine to themselves. What a scenario printed comes out in
-    one piece when it is over. Returns who failed, and how long each of the others took."""
+    given, then the heavy ones a few at a time, then the ones that want the machine to themselves.
+    What a scenario printed comes out in one piece when it is over. Returns who failed, and how long
+    each of the others took."""
     failed, took = [], {}
     claims = tempfile.mkdtemp(prefix="ports-")
     env = dict(os.environ, MC_TEST_PORT_CLAIMS=claims)
@@ -7425,9 +7434,10 @@ def run_apart(pool: list[tuple[str, str]], alone: list[tuple[str, str]], jobs: i
             sys.stdout.flush()
 
     try:
-        with concurrent.futures.ThreadPoolExecutor(max(1, jobs)) as threads:
-            for done in concurrent.futures.as_completed([threads.submit(one, job) for job in pool]):
-                report(done.result())
+        for some, at_once in ((pool, jobs), (heavy, HEAVY_AT_ONCE)):
+            with concurrent.futures.ThreadPoolExecutor(max(1, at_once)) as threads:
+                for done in concurrent.futures.as_completed([threads.submit(one, job) for job in some]):
+                    report(done.result())
         for job in alone:
             report(one(job))
     finally:
@@ -7479,14 +7489,14 @@ def main() -> int:
             pass
     chosen = []
     for exe in exes:
-        for fn, slow, alone, sargs in TESTS:
+        for fn, slow, apart, sargs in TESTS:
             name = fn.__name__
             if args.failed:
                 if name not in before[exe] or (args.k and not any(k in name for k in args.k)):
                     continue
             elif (args.k and not any(k in name for k in args.k)) or (slow and not args.slow):
                 continue
-            chosen.append((exe, fn, alone, sargs))
+            chosen.append((exe, fn, apart, sargs))
     if args.failed and not chosen:
         print("OK: nothing failed the last time")
         return 0
@@ -7499,10 +7509,11 @@ def main() -> int:
     if jobs > 1 or args.q or len(exes) > 1:
         # Longest first (as long as they took the last time; one never timed counts as longest): the
         # pool is over when its last scenario is, and a long one that starts last is all of the tail.
-        pool = sorted(((exe, fn.__name__) for exe, fn, alone, _ in chosen if not alone or jobs == 1),
-                      key=lambda job: -times[job[0]].get(job[1], math.inf))
-        apart = [(exe, fn.__name__) for exe, fn, alone, _ in chosen if alone and jobs > 1]
-        failed, took = run_apart(pool, apart, jobs, args.q, args.keep_log, label)
+        longest_first = lambda job: -times[job[0]].get(job[1], math.inf)  # noqa: E731
+        pool = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if not apart or jobs == 1), key=longest_first)
+        heavy = sorted(((exe, fn.__name__) for exe, fn, apart, _ in chosen if apart == "heavy" and jobs > 1), key=longest_first)
+        alone = [(exe, fn.__name__) for exe, fn, apart, _ in chosen if apart == "alone" and jobs > 1]
+        failed, took = run_apart(pool, heavy, alone, jobs, args.q, args.keep_log, label)
     else:
         EXE = exes[0]
         failed, took = [], {}

@@ -409,7 +409,10 @@ upgrade old worlds before importing them. Rules:
   (`tools/vanilla/pace.py`: `Lockstep.sync()`, `run(k)`, `tick()`, `chunks(bot)`), so a recording is the same script at the
   same ticks on either server - all seven probes on both servers in about two minutes, where they took ten. A new step
   says how many ticks it wants, never how many seconds; what no tick brings (chunks, a file) is waited for by its event.
-  The session's vanilla runs in a world of compare.py's own (`--world compare-probe`), new every time. `world_probe.py` starts the servers itself: `build <name>` has vanilla make a world of that name
+  The session's vanilla runs in a world of compare.py's own (`--world compare-probe-<stamp>`), new every time, and on a port of
+  its own (`--port`). A vanilla server is ten seconds in starting and four in stopping, so a run does not wait for its server
+  to stop and leaves the next run's starting behind it, held by a process of compare.py that stops it when nobody took it for
+  twenty minutes and removes its world (`compare.py --stop`: now; `--no-spare`: leave none). `world_probe.py` starts the servers itself: `build <name>` has vanilla make a world of that name
   (`--world <name>`: beside the other probes' world, `server.properties` untouched) and build a fixture in it, `vanilla` and
   `ours` record how each server sends that world once it is read from disk - ours from a copy, which it imports.
   `terrain_probe.py` (`compare.py terrain_probe`) has vanilla make a world of terrain it writes by hand - a seed, no
@@ -452,7 +455,8 @@ upgrade old worlds before importing them. Rules:
   Accepting the EULA is the user's act, not an agent's.
 - `server.properties` there must keep `server-ip=127.0.0.1` and `online-mode=false`, on a port other
   than our own server's. It is never exposed beyond localhost.
-- Stop it when done (`stop` on stdin, or SIGTERM). Do not leave it running between tasks.
+- A server a probe started by hand is stopped by `stop` on stdin, or SIGTERM. The one `compare.py` leaves for its next run
+  stops by itself.
 - A bot that needs to be an operator there is opped from the console *after* it joined, and deopped at the
   end (`command_probe.py` does both, given the console): asked to op a name it has not seen, vanilla looks
   the name up at Mojang - offline mode or not - and ops whoever really has it.
@@ -520,7 +524,8 @@ Java plugin (Bukkit/Paper) compatibility is explicitly out of scope for now.
 - Scenarios run side by side (`run.py -j`, which ctest and `tools/check.py` use), each in a process of its own:
   a scenario shares nothing with another - no fixed port, no file outside its own world - and waits for events
   (`settle()`, `wait_log()`), not for an amount of time. One that measures the server's ticks with every core
-  to itself (the crowds of `--slow`) is `@test(alone=True)` and runs after the rest. A client joins with the smallest view (`join()`'s
+  to itself (the crowds of `--slow`) is `@test(alone=True)` and runs after the rest; one that fills cores and measures nothing
+  (a world of terrain, `many_players`) is `@test(heavy=True)`: after the pool, two at a time on eight threads. A client joins with the smallest view (`join()`'s
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.

@@ -238,6 +238,11 @@ if(MC_SANITIZE)
     src/worldgen/jmath.cpp src/worldgen/tree.cpp src/worldgen/java_hash.cpp src/worldgen/cave.cpp src/worldgen/template.cpp
     src/worldgen/structure.cpp src/worldgen/starts.cpp src/worldgen/beard.cpp src/worldgen/pieces.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")
+  # Every server makes the table of every item's own components before it listens (item::load_defaults:
+  # some twenty thousand tags through the NBT reader and the components' codecs). Unoptimized that was
+  # 0.4 s of each of the two hundred servers the scenarios start on this build; so it is 0.15 s.
+  set_source_files_properties(src/item/codec.cpp src/item/components.cpp src/nbt/nbt.cpp
+    PROPERTIES COMPILE_OPTIONS "-O2")
   # The terrain itself - noise, density, biomes, aquifers, the surface, the carvers - is the larger part
   # by far (a chunk of features needs the terrain of 96): with the sanitizers a new world's first chunk
   # took 9 s where it takes 3 s without them on these seven files, and the scenarios of such worlds,

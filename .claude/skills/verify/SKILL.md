@@ -46,11 +46,15 @@ timings go wrong, scenarios fail that would not have).
   not for a core, so `full` puts the release and the dev scenarios in one pool, beside the unit tests' shards: about
   two minutes for all of it when there is nothing to build (four cores, 186 scenarios, 2026-11-30: ten minutes of
   CPU, so it is the cores that are waited for now - nothing else belongs on the machine while it runs). The ones
-  marked `alone=True` - the worlds of terrain, `many_players`, the crowds of `--slow` - fill the cores or measure
-  ticks and run after the rest, by themselves: a minute of those two.
+  marked `heavy=True` - the worlds of terrain, `many_players` - fill cores and run after the pool, two at a time
+  on eight threads; the ones marked `alone=True` (the crowds of `--slow`) measure ticks and run last, by themselves.
 - A client gives a silent server thirty seconds (`Client`'s timeout). It was five, and a `full` run failed two times
-  in three on the dev build: the first stack with components there costs the tick thread up to a second, and beside
-  thirty servers that was more than five. A scenario that times out now has a server that hangs.
+  in three on the dev build: the first stack with components cost the tick thread up to a second there (the table
+  of every item's own components, which a server makes as it starts now), and beside thirty servers that was more
+  than five. A scenario that times out now has a server that hangs.
+- Comparing with vanilla: `compare.py` leaves the next run's vanilla server starting behind it, so a run of a
+  part of a probe (`-k`) is 5 s where it was 25. It stops by itself after twenty idle minutes; `compare.py --stop`
+  before a `full` run frees its half gigabyte.
 - A scenario that fails at a hundred ticks a second and passes at twenty waits a number of ticks for something
   that is not counted in ticks (a worker, the clock, a slow client): make it wait for the thing.
 - A file of the game (one that includes `server/game.hpp`) compiles in about a second with the precompiled header
