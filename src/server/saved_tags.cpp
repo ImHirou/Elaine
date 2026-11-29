@@ -686,15 +686,18 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         }
         w.put_int("SelectedItemSlot", inv.selected);
         w.begin_compound("abilities");  // Abilities.Packed
-        w.put_byte("invulnerable", 1);
+        const Abilities ab = p.abilities();
+        w.put_byte("invulnerable", (ab.flags & Abilities::kInvulnerable) != 0);
         w.put_byte("flying", p.flying);
-        w.put_byte("mayfly", 1);
-        w.put_byte("instabuild", 1);
-        w.put_byte("mayBuild", 1);
+        w.put_byte("mayfly", (ab.flags & Abilities::kMayFly) != 0);
+        w.put_byte("instabuild", (ab.flags & Abilities::kInstabuild) != 0);
+        w.put_byte("mayBuild", ab.may_build);
         w.put_float("flySpeed", 0.05f);
         w.put_float("walkSpeed", 0.1f);
         w.end_compound();
-        w.put_int("playerGameType", 1);
+        // ServerPlayer.storeGameTypes
+        w.put_int("playerGameType", static_cast<i32>(p.mode));
+        if (p.prev_mode >= 0) w.put_int("previousPlayerGameType", p.prev_mode);
         w.put_string("Dimension", "minecraft:overworld");
         // NbtPredicate.getEntityTagToCompare
         if (!inv.selected_item().empty()) stack("SelectedItem", inv.selected_item());

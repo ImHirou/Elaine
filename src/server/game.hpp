@@ -115,7 +115,15 @@ class Game {
         // (ServerGamePacketListenerImpl.clientLoadedTimeoutTimer).
         u64 loaded_at_tick = 0;
         bool shift = false;   // sneak key held (player_input)
-        bool flying = false;  // creative flight active (player_abilities)
+        bool flying = false;  // Abilities.flying: in flight (player_abilities, and what its mode makes of it)
+        // ServerPlayerGameMode: the game mode, and the one before it (-1: there was none).
+        GameType mode = GameType::kCreative;
+        i8 prev_mode = -1;
+        Abilities abilities() const { return abilities_of(mode, flying); }
+        bool instabuild() const { return mode == GameType::kCreative; }  // hasInfiniteMaterials, preventsBlockDrops
+        bool may_fly() const { return mode == GameType::kCreative || mode == GameType::kSpectator; }
+        bool may_build() const { return abilities().may_build; }
+        bool spectator() const { return mode == GameType::kSpectator; }
         // EntityFluidInteraction, of the one thing a player's is asked for here: was it in
         // water, and were its eyes, when its last tick looked (Game::update_swimming).
         bool in_water = false, eyes_in_water = false;
@@ -337,7 +345,7 @@ class Game {
     bool swing(u32 pi, u32 hand, proto::Swing how, bool to_self);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
-    Menu::Ctx menu_ctx(u32 pi) { return {true, effects_, containers(players_[pi])}; }  // everyone is in creative mode
+    Menu::Ctx menu_ctx(u32 pi) { return {players_[pi].instabuild(), effects_, containers(players_[pi])}; }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
     u64 random() {  // xorshift64*: for what vanilla draws from an entity's RandomSource
@@ -699,6 +707,7 @@ class Game {
     }
 
     const Settings& s_;
+    GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     std::atomic<u32>& online_;
     base::Workers& workers_;

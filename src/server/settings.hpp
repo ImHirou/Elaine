@@ -6,6 +6,7 @@
 #include <string>
 
 #include "base/types.hpp"
+#include "server/game_mode.hpp"
 
 namespace server {
 
@@ -67,6 +68,11 @@ struct Settings {
     // tick-rate: ticks a second, what vanilla's /tick rate sets (1 to 10000) - until there is a /tick.
     // What is counted in seconds (keep-alives, autosaves, chunk-unload-seconds) stays in seconds.
     float tick_rate = 20.0f;
+    // gamemode: what a player who was not here before is (a name or GameType's id, as
+    // DedicatedServerProperties reads it; `/defaultgamemode` changes it). Vanilla's default is
+    // survival: creative here until there is a survival to play.
+    GameType gamemode = GameType::kCreative;
+    bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
 };
 
 // Missing file is not an error (defaults apply). Returns false + err on a malformed value.

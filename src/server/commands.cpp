@@ -54,7 +54,6 @@ namespace {
 constexpr u8 kEventPermissionLevel = 24;       // EntityEvent.PERMISSION_LEVEL_ALL; + the level
 constexpr i32 kMaxBlockModifications = 32768;  // GameRules.MAX_BLOCK_MODIFICATIONS
 constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMSTACKS
-constexpr u8 kCreativeMode = 1;                // GameType.CREATIVE: what everyone is
 // net.minecraft.world.entity.Relative, as the bits of player_position.
 constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
 // SoundSource, by ordinal.
@@ -451,7 +450,7 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                 case cmd::Selector::Test::kTypeTag: is = std::find(t.ids.begin(), t.ids.end(), type) != t.ids.end(); break;
                 case cmd::Selector::Test::kGamemode:  // a predicate only players pass, either way round
                     if (!is_player) return false;
-                    is = t.id == kCreativeMode;
+                    is = t.id == static_cast<u32>(players_[row].mode);
                     break;
                 // tag=x: it has the tag; tag=: it has none (Entity.getTags, which only a tag of NBT fills).
                 case cmd::Selector::Test::kTag: {

@@ -6352,6 +6352,30 @@ def a_player_comes_back(srv: Server):
     assert os.listdir(os.path.join(srv.world, "playerstate")) == [player_file("Bob")]
 
 
+@test(gamemode="survival")
+def a_newcomer_has_the_servers_game_mode(srv: Server):
+    """`gamemode` is what a player who was not here before is: the login says so, the abilities are
+    that mode's, the tab list shows it - and who may not fly is not taken at its word when it says
+    it does (handlePlayerAbilities)."""
+    a = srv.client()
+    ja = join(a, "Alice")
+    assert ja["login"]["game_mode"] == 0 and ja["login"]["previous_game_mode"] == -1, ja["login"]
+    assert ja["abilities"] == (0, 0.05000000074505806, 0.10000000149011612), ja["abilities"]
+    assert [e["game_mode"] for e in ja["tab"]] == [0], ja["tab"]
+    a.send("player_loaded")
+    a.send("player_abilities", b"\x02")    # "flying"
+    settle(a)
+    a.close()
+    b = srv.client()
+    jb = join(b, "Bob")
+    assert [e["game_mode"] for e in jb["tab"]] == [0], jb["tab"]
+    b.close()
+    time.sleep(0.05)
+    a = srv.client()
+    ja = join(a, "Alice")
+    assert ja["login"]["game_mode"] == 0 and ja["abilities"][0] == 0, (ja["login"], ja["abilities"])
+
+
 @test()
 def block_entity_tags():
     """A block entity out of a tag: /setblock and /fill with {...}, a filter that asks for one; a

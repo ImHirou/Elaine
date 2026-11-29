@@ -53,6 +53,10 @@ const Bytes kUsedSpear = vi(1) + vi(it::kWoodenSpear) + vi(1) + vi(0) + vi(comp:
 Bytes head(u8 version, u8 flags, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{version, flags} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
+// Since version 2 the game mode and the one before it (+ 1) stand behind the flags.
+Bytes head2(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    return Bytes{2, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
+}
 // ...and `n` stacks, of which those named are not empty.
 Bytes stacks(u32 n, std::initializer_list<std::pair<u32, Bytes>> filled) {
     Bytes out = vi(n);
@@ -107,12 +111,14 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.on_ground = true;
     d.flying = false;
     d.selected = 3;
+    d.mode = 3;
+    d.prev_mode = 0;
     d.items[0] = item::ItemStack(it::kDirt, 64);
     d.items[inv::kHead] = stack_of(kUsedSpear);
     d.items[inv::kOffhand] = item::ItemStack(it::kStone, 2);
 
     const Bytes expected =
-        head(1, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head2(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}});
     EXPECT_EQ(written(d), expected);
 
@@ -126,6 +132,8 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_TRUE(back.on_ground);
     EXPECT_FALSE(back.flying);
     EXPECT_EQ(back.selected, 3);
+    EXPECT_EQ(back.mode, 3);
+    EXPECT_EQ(back.prev_mode, 0);
     for (u32 i = 0; i < inv::kSize; ++i) EXPECT_TRUE(item::matches(back.items[i], d.items[i])) << "slot " << i;
     EXPECT_EQ(written(back), expected);
 }
@@ -137,6 +145,8 @@ TEST(PlayerData, FlagsAndFewerSlots) {
     ASSERT_TRUE(read_player(head(1, 2, 0, 100, 0, 0, -90.0f, 8) + stacks(2, {{1, plain(it::kStone, 7)}}), d));
     EXPECT_FALSE(d.on_ground);
     EXPECT_TRUE(d.flying);
+    EXPECT_EQ(d.mode, -1) << "a file of version 1 says no game mode";
+    EXPECT_EQ(d.prev_mode, -1);
     EXPECT_EQ(d.selected, 8);
     EXPECT_TRUE(d.items[0].empty());
     EXPECT_EQ(d.items[1].item(), static_cast<u32>(it::kStone));
@@ -152,7 +162,12 @@ TEST(PlayerData, WhatIsNotAPlayerIsRefused) {
     const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
     EXPECT_TRUE(read_player(head(1, 0, 3.0E7, -2.0E7, -3.0E7, 179.0f, 90.0f, 0) + none, d));  // the edges are places
     EXPECT_FALSE(read_player({}, d));
-    EXPECT_FALSE(read_player(head(2, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "a version this server does not know";
+    EXPECT_FALSE(read_player(head(3, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "a version this server does not know";
+    EXPECT_TRUE(read_player(head2(0, 2, 0, 0, 0, 0, 0, 0, 0) + none, d));
+    EXPECT_EQ(d.mode, 2);
+    EXPECT_EQ(d.prev_mode, -1);
+    EXPECT_FALSE(read_player(head2(0, 4, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "there are four game modes";
+    EXPECT_FALSE(read_player(head2(0, 0, 5, 0, 0, 0, 0, 0, 0) + none, d));
     EXPECT_FALSE(read_player(head(0, 0, 0, 0, 0, 0, 0, 0) + none, d));
     EXPECT_FALSE(read_player(head(1, 4, 0, 0, 0, 0, 0, 0) + none, d)) << "a flag this version has not got";
     EXPECT_FALSE(read_player(head(1, 0, nan, 0, 0, 0, 0, 0) + none, d));

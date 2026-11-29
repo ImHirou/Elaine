@@ -12,9 +12,11 @@ constexpr double kMaxHorizontal = 3.0E7, kMaxVertical = 2.0E7;  // where handleM
 }
 
 void write_player(base::ByteBuf& out, const PlayerData& d) {
-    u8* p = out.reserve(2 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
+    u8* p = out.reserve(4 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
     p = proto::put_u8(p, record::kPlayerVersion);
     p = proto::put_u8(p, static_cast<u8>((d.on_ground ? record::kPlayerOnGround : 0) | (d.flying ? record::kPlayerFlying : 0)));
+    p = proto::put_u8(p, static_cast<u8>(d.mode < 0 ? 0 : d.mode));
+    p = proto::put_u8(p, static_cast<u8>(d.prev_mode + 1));
     p = proto::put_f64(p, d.x);
     p = proto::put_f64(p, d.y);
     p = proto::put_f64(p, d.z);
@@ -27,11 +29,19 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
     proto::Reader r(bytes);
-    if (r.u8v() != record::kPlayerVersion) return false;
+    const u8 version = r.u8v();
+    if (version != 1 && version != record::kPlayerVersion) return false;
     const u8 flags = r.u8v();
     if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying)) return false;
     out.on_ground = flags & record::kPlayerOnGround;
     out.flying = flags & record::kPlayerFlying;
+    out.mode = out.prev_mode = -1;
+    if (version >= 2) {
+        const u8 mode = r.u8v(), prev = r.u8v();
+        if (mode > 3 || prev > 4) return false;
+        out.mode = static_cast<i8>(mode);
+        out.prev_mode = static_cast<i8>(prev) - 1;
+    }
     out.x = r.f64();
     out.y = r.f64();
     out.z = r.f64();

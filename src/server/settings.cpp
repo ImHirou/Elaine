@@ -117,6 +117,16 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.lava_source_conversion);
     else if (k == "tick-rate")
         ok = parse_float(v, s.tick_rate, 1.0f, 10000.0f);  // (TickCommand: floatArg(1, 10000))
+    else if (k == "gamemode") {
+        // dispatchNumberOrString(GameType::byId, GameType::byName): an id there is no mode of
+        // and a name there is none of are both survival.
+        u32 id = 0;
+        if (parse_num(v, id, -(1ll << 31), (1ll << 31) - 1))
+            s.gamemode = game_type_by_id(id);
+        else if (!game_type_by_name(v, s.gamemode))
+            s.gamemode = GameType::kSurvival;
+    } else if (k == "force-gamemode")
+        ok = parse_bool(v, s.force_gamemode);
     else
         return true;  // unknown keys (vanilla has many we do not implement yet) are ignored
     if (!ok) err = "invalid value for " + std::string(k) + ": '" + std::string(v) + "'";

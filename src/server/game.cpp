@@ -27,7 +27,6 @@ using text::Text;
 namespace {
 constexpr u64 kKeepAliveEveryNs = 15 * base::kNsPerSec;
 constexpr u64 kKeepAliveTimeoutNs = 30 * base::kNsPerSec;
-constexpr u8 kCreative = 1;
 constexpr std::string_view kOverworld = "minecraft:overworld";
 // ServerGamePacketListenerImpl: a client that never sends player_loaded counts as loaded after 60 ticks.
 constexpr u64 kClientLoadTimeoutTicks = 60;
@@ -89,6 +88,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       rng_(base::now_ns() | 1),
       console_(console) {
     rate_.set_rate(s.tick_rate);
+    default_mode_ = s.gamemode;
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -456,6 +456,13 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     p.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
     if (const u32 op = find_op(p.uuid); op != kNone) p.level = ops_[op].level;  // MinecraftServer.getProfilePermissions
     p.saved_tick = tick_;
+    // ServerPlayer.calculateGameModeForNewPlayer: the forced mode, or the one it had, or the
+    // default. (What it flew as is set below, when the rest of its file is taken.)
+    p.mode = default_mode_;
+    if (saved && saved->mode >= 0 && !s_.force_gamemode) {
+        p.mode = static_cast<GameType>(saved->mode);
+        p.prev_mode = saved->prev_mode;
+    }
     const double spawn_y = spawn_[1];
     // ServerPlayer.load: where it was and how it looked about, or the world's spawn.
     const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_y, z = saved ? saved->z : spawn_[2];
@@ -490,6 +497,8 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         p.menu.inv.selected = saved->selected;
         show_equipment(pi);  // nobody sees it yet: what it wears is known before anybody does
     }
+    // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
+    p.flying = (p.abilities().flags & Abilities::kFlying) != 0;
     LOG_INFO("%s (%s) joined [%zu online]", p.name.c_str(), j.remote.c_str(), players_.size());
 
     // Same order as vanilla's PlayerList.placeNewPlayer, minus what we do not simulate yet.
@@ -503,8 +512,8 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     login.show_death_screen = true;
     login.dimension_type = reg::dimension_type::kOverworld;
     login.dimension = kOverworld;
-    login.game_mode = kCreative;
-    login.previous_game_mode = -1;
+    login.game_mode = static_cast<u8>(p.mode);
+    login.previous_game_mode = p.prev_mode;
     login.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));  // BiomeManager.obfuscateSeed
     login.is_flat = generator_.is_flat();
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
@@ -512,9 +521,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     login.enforces_secure_chat = false;
     send(pi, login);
 
-    send(pi,
-         cb::PlayerAbilities{static_cast<u8>(cb::PlayerAbilities::kInvulnerable | cb::PlayerAbilities::kCanFly |
-                                             cb::PlayerAbilities::kInstabuild | (p.flying ? cb::PlayerAbilities::kFlying : 0))});
+    send(pi, cb::PlayerAbilities{p.abilities().flags});
     send(pi, cb::SetHeldSlot{p.menu.inv.selected});
     // What a client's screens ask about recipes: which items a furnace takes (the shift-click
     // it predicts), and so on. The recipe book stays empty: nothing is unlocked.
@@ -533,10 +540,11 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     if (pi > 0) {
         std::vector<cb::PlayerInfoEntry> others;
         others.reserve(pi);
-        for (u32 i = 0; i < pi; ++i) others.push_back({players_[i].profile_wire, kCreative, true, players_[i].latency_ms});
+        for (u32 i = 0; i < pi; ++i)
+            others.push_back({players_[i].profile_wire, static_cast<u8>(players_[i].mode), true, players_[i].latency_ms});
         send(pi, cb::PlayerInfoAdd{others});
     }
-    const cb::PlayerInfoEntry self{p.profile_wire, kCreative, true, 0};
+    const cb::PlayerInfoEntry self{p.profile_wire, static_cast<u8>(p.mode), true, 0};
     broadcast(cb::PlayerInfoAdd{{&self, 1}});
 
     send_clocks(pi);  // PlayerList.sendLevelInfo: every clock, then the spawn
@@ -648,6 +656,8 @@ void Game::save_player(u32 pi) {
     d.pitch = ents_.pitch[pi];
     d.on_ground = ents_.flags[pi] & entity::flag::kOnGround;
     d.flying = p.flying;
+    d.mode = static_cast<i8>(p.mode);
+    d.prev_mode = p.prev_mode;
     d.selected = p.menu.inv.selected;
     for (u32 i = 0; i < inv::kSize; ++i) d.items[i] = p.menu.inv.items[i];
     player_scratch_.clear();
@@ -738,7 +748,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         }
         case sbid::kPlayerAbilities: {
             const auto a = sb::PlayerAbilities::decode(rd);
-            if (rd.ok) p.flying = (a.flags & sb::PlayerAbilities::kFlying) != 0;  // everyone may fly: all creative
+            // handlePlayerAbilities: only who may fly flies.
+            if (rd.ok) p.flying = (a.flags & sb::PlayerAbilities::kFlying) != 0 && p.may_fly();
             break;
         }
         case sbid::kSetCarriedItem: {  // handleSetCarriedItem
