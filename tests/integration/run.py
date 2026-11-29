@@ -6666,6 +6666,94 @@ def a_spectator_is_not_there(srv: Server):
     assert a.entities[idb].data.get(D_FLAGS, (BYTE, 0)) == (BYTE, 0), a.entities[idb].data
 
 
+def camera_packets(c: Client, ticks: int = 3) -> list:
+    """Let `ticks` server ticks pass; what they brought of a camera: ("at", position, rotation) - a
+    teleport, which is accepted - and ("camera", entity id). What is about a game mode is passed over."""
+    out = []
+    for i in range(ticks):
+        c.send("ping_request", struct.pack(">q", 0xCA3E + i))
+        while True:
+            name, r = c.recv()
+            if name == "pong_response":
+                assert r.i64() == 0xCA3E + i
+                break
+            if name == "player_position":
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                assert tp["relative"] == 0
+                accept_teleport(c, tp)
+                out.append(("at", tp["pos"], tp["rot"]))
+            elif name == "set_camera":
+                out.append(("camera", r.varint()))
+                r.done()
+            else:
+                assert name in ("player_abilities", "player_info_update", "game_event", "system_chat"), name
+    return out
+
+
+@test()
+def a_spectator_looks_through_a_pig(srv: Server):
+    """A spectator that clicks an entity looks through it (handleSpectatorAction ->
+    ServerPlayer.setCamera): it is taken there and told whose eyes are its own now. Sneaking, the
+    entity's end and another game mode give it its own back; nobody else may ask. And it goes to
+    whom it names (teleport_to_entity)."""
+    a, b = srv.client(), srv.client()
+    ja = join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    ida = ja["login"]["entity_id"]
+    b.send("move_player_pos_rot", struct.pack(">dddffB", 5.5, -60.0, 12.5, 45.0, 10.0, 1))
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    run_command(a, "summon pig 10.5 -60 8.5 {NoAI:1b}")
+    settle(a, b)
+    (pig,) = of_type(a, "kPig")
+    there, looks = (10.5, -60.0, 8.5), (0.0, 0.0)
+
+    # Not a spectator: nothing.
+    a.send("spectator_action", varint(pig + 1))
+    assert camera_packets(a) == []
+    a.send("chat_command", mc.mc_str("gamemode spectator"))
+    assert camera_packets(a) == []
+    # A spectator: there, with the pig's eyes. No entity, or one that is none: nothing.
+    a.send("spectator_action", varint(0))
+    a.send("spectator_action", varint(9999 + 1))
+    assert camera_packets(a) == []
+    a.send("spectator_action", varint(pig + 1))
+    assert camera_packets(a) == [("at", there, looks), ("camera", pig)]
+    a.send("spectator_action", varint(pig + 1))          # that already
+    assert camera_packets(a) == []
+    # Sneaking: its own eyes, where it is.
+    a.send("player_input", bytes([0x20]))
+    assert camera_packets(a) == [("at", there, looks), ("camera", ida)]
+    a.send("player_input", bytes([0]))
+    settle(a)
+    # The pig goes while it is looked through.
+    a.send("spectator_action", varint(pig + 1))
+    assert camera_packets(a) == [("at", there, looks), ("camera", pig)]
+    a.send("chat_command", mc.mc_str("kill @e[type=pig]"))
+    assert camera_packets(a) == [("at", there, looks), ("camera", ida)]
+    # Another game mode: its own eyes, between the game event and the abilities.
+    run_command(a, "summon pig 10.5 -60 8.5 {NoAI:1b}")
+    settle(a)
+    (pig,) = of_type(a, "kPig")
+    a.send("spectator_action", varint(pig + 1))
+    assert camera_packets(a) == [("at", there, looks), ("camera", pig)]
+    a.send("chat_command", mc.mc_str("gamemode creative"))
+    assert camera_packets(a) == [("at", there, looks), ("camera", ida)]
+
+    # teleport_to_entity: to Bob, turned as he is - for a spectator.
+    a.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid("Bob")))
+    assert camera_packets(a) == []
+    a.send("chat_command", mc.mc_str("gamemode spectator"))
+    camera_packets(a)
+    a.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid("Bob")))
+    assert camera_packets(a) == [("at", (5.5, -60.0, 12.5), (45.0, 10.0))]
+
+
 @test(force_gamemode="true", gamemode="adventure")
 def a_game_mode_is_forced(srv: Server):
     """force-gamemode: whoever joins is in the server's mode whatever it was in before, and

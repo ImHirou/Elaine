@@ -119,6 +119,9 @@ class Game {
         // ServerPlayerGameMode: the game mode, and the one before it (-1: there was none).
         GameType mode = GameType::kCreative;
         i8 prev_mode = -1;
+        // ServerPlayer.camera: the entity it looks through, as a spectator; kNoCamera: itself.
+        static constexpr entity::Handle kNoCamera = ~0ull;
+        entity::Handle camera = kNoCamera;
         Abilities abilities() const { return abilities_of(mode, flying); }
         bool instabuild() const { return mode == GameType::kCreative; }  // hasInfiniteMaterials, preventsBlockDrops
         bool may_fly() const { return mode == GameType::kCreative || mode == GameType::kSpectator; }
@@ -337,6 +340,11 @@ class Game {
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
+    void set_camera(u32 pi, u32 row);
+    void tick_camera(u32 pi);
+    bool within_entity_reach(u32 pi, u32 row, double buffer) const;
+    void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
+    void on_teleport_to_entity(u32 pi, Uuid uuid);
     // ItemStack.consume(1, player) of what a hand holds: one less, unless its holder has no end of them.
     void consume(u32 pi, u32 hand) {
         Player& p = players_[pi];
@@ -497,7 +505,7 @@ class Game {
     text::Text display_name(u32 row) const;
     static text::Text item_display_name(const ItemStack& stack);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
-    bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch);
+    bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
     // ---- an entity out of a tag (server/entity_tags.cpp)

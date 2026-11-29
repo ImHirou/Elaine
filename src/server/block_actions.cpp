@@ -503,7 +503,13 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
     // Player.isWithinEntityInteractionRange(entity, 3.0): from the eyes to its box, within the
     // entity interaction range (3, and 2 more in creative: ServerPlayer's
     // CREATIVE_ENTITY_INTERACTION_RANGE_MODIFIER) and 3 more.
-    const entity_type::Info& info = entity_type::kInfo[type];
+    if (!within_entity_reach(pi, row, 3.0)) return;
+    pick_item(pi, ItemStack(item, 1));
+}
+
+// Player.isWithinEntityInteractionRange(entity, buffer): from the eyes to the entity's box.
+bool Game::within_entity_reach(u32 pi, u32 row, double buffer) const {
+    const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const world::Aabb box = world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height);
     const double eye[3] = {ents_.x[pi], ents_.y[pi] + static_cast<double>(crouching(players_[pi]) ? kEyeCrouching : kEyeStanding),
                            ents_.z[pi]};
@@ -512,9 +518,8 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
         const double d = std::max(std::max(box.min[a] - eye[a], eye[a] - box.max[a]), 0.0);
         d2 += d * d;
     }
-    const double range = entity_reach(pi) + 3.0;
-    if (!(d2 < range * range)) return;
-    pick_item(pi, ItemStack(item, 1));
+    const double range = entity_reach(pi) + buffer;
+    return d2 < range * range;
 }
 
 // tryPickItem: the stack into the hand - selecting the hotbar slot that has it, fetching it from

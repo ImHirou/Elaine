@@ -560,8 +560,10 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
 // calls it: `x`, `y`, `z` and the rotation are where the entity is to be; `relatives` says
 // which of them its client is to take as an offset from where it is (a player keeps moving
 // through a "~ ~10 ~"). False - and nothing done - outside the world's bounds.
-bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch) {
+bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera) {
     if (!spawnable(x, y, z)) return false;
+    // ServerPlayer.teleportTo(..., resetCamera): who looked through another's eyes looks through its own.
+    if (reset_camera && row < players_.size()) set_camera(row, row);
     // What travels: offsets for the relative parts, the rest as they are.
     const double rx = relatives & kRelX ? x - ents_.x[row] : x;
     const double ry = relatives & kRelY ? y - ents_.y[row] : y;
@@ -1686,6 +1688,7 @@ void Game::init_commands() {
     // the order of ALL_PROVIDERS.
     for (const std::string_view target : {"entity <target:entity>", "block <target:block_pos>", "storage <target:storage>"})
         r.add("data get " + std::string(target) + " [<path:nbt_path> [<scale:double>]]", cmd::kGamemasters, &C::data_get);
+    r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,
           &C::fill);
@@ -1694,7 +1697,6 @@ void Game::init_commands() {
         "[(outline|hollow|destroy|strict)]]",
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
-    r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);

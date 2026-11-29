@@ -748,6 +748,16 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             if (rd.ok) on_client_information(pi, info);
             break;
         }
+        case sbid::kSpectatorAction: {
+            const auto a = sb::SpectatorAction::decode(rd);
+            if (rd.ok) on_spectator_action(pi, a);
+            break;
+        }
+        case sbid::kTeleportToEntity: {
+            const auto t = sb::TeleportToEntity::decode(rd);
+            if (rd.ok) on_teleport_to_entity(pi, t.uuid);
+            break;
+        }
         case sbid::kChangeGameMode: {  // handleChangeGameMode: as the command, of who may use that
             const auto c = sb::ChangeGameMode::decode(rd);
             if (!rd.ok) break;

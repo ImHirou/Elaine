@@ -74,6 +74,7 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     send_abilities(pi);
     broadcast(cb::PlayerInfoGameMode{p.uuid, static_cast<u8>(mode)});
     send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
+    if (mode != GameType::kSpectator) set_camera(pi, pi);
     send_abilities(pi);
     touch_inventory(pi);  // what a menu does with a click is the mode's
     return true;
@@ -189,8 +190,64 @@ void Game::tick_players() {
         }
     }
     for (u32 pi = 0; pi < n; ++pi) {
+        if (UNLIKELY(players_[pi].camera != Player::kNoCamera)) tick_camera(pi);
         update_swimming(pi);
         update_pose(pi);
+    }
+}
+
+// ServerPlayer.setCamera: the entity `pi` looks through from now on - `row`; itself, if that is
+// its own. Where that is another than before, it is taken there and its client told.
+void Game::set_camera(u32 pi, u32 row) {
+    Player& p = players_[pi];
+    const entity::Handle now = row == pi ? Player::kNoCamera : ents_.handle(row);
+    if (now == p.camera) return;
+    p.camera = now;
+    // (ServerPlayer.broadcastToPlayer: a spectator is not shown who looks through another.)
+    ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~flag::kCameraAway) | (row == pi ? 0 : flag::kCameraAway));
+    // teleportTo(camera's place, its own rotation, resetCamera: false) - to where it is, if it is its own again.
+    teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[pi], ents_.pitch[pi], false);
+    send(pi, cb::SetCamera{ents_.net_id(row)});
+}
+
+// ServerPlayer.tick, of who looks through another: it is where that is and turned as that is
+// (absSnapTo: nobody is told), its view of the world follows - until it sneaks, or the other is gone.
+void Game::tick_camera(u32 pi) {
+    Player& p = players_[pi];
+    const u32 row = ents_.resolve(p.camera);
+    if (row == kNone) return set_camera(pi, pi);
+    const double x = ents_.x[row], z = ents_.z[row];
+    ents_.x[pi] = x;
+    ents_.y[pi] = ents_.y[row];
+    ents_.z[pi] = z;
+    ents_.yaw[pi] = ents_.yaw[row];
+    ents_.pitch[pi] = ents_.pitch[row];
+    ents_.flags[pi] |= flag::kMoved;
+    move_in_push_grid(ents_.slot[pi], x, z);
+    const i32 cx = chunk_of(x), cz = chunk_of(z);
+    if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) apply_view(pi, cx, cz, pview_[pi]);  // ChunkMap.move
+    if (p.shift) set_camera(pi, pi);                                                     // wantsToStopRiding
+}
+
+// handleSpectatorAction: a spectator looks through what it clicked - if that is near enough and
+// can be picked (Entity.isPickable: what lives, a primed TNT, a falling block - no item, and no
+// player who is a spectator itself).
+void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
+    Player& p = players_[pi];
+    if (!client_loaded(p) || !p.spectator() || !a.has_entity) return;
+    const u32 row = ents_.by_net_id(a.entity_id);  // Level.getEntityOrPart
+    if (row == kNone || !within_entity_reach(pi, row, 3.0)) return;
+    if (ents_.type[row] == entity_type::kItem || (row < players_.size() && players_[row].spectator())) return;
+    set_camera(pi, row);
+}
+
+// handleTeleportToEntityPacket: a spectator goes to an entity it names, and looks where that looks.
+void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
+    if (!players_[pi].spectator()) return;
+    for (u32 row = 0, n = ents_.size(); row < n; ++row) {
+        if (!(ents_.uuid[row] == uuid)) continue;
+        teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[row], ents_.pitch[row]);
+        return;
     }
 }
 

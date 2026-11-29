@@ -230,8 +230,8 @@ too, which becomes the same block by its own `updateShape`.
 
 A stack's transformer is its item's: `block_transformer` is not a component a patch may set
 here (it may take it away). A rule whose result is a block the server cannot simulate - copper
-doors, trapdoors, bulbs, lightning rods, golem statues - does nothing. Everyone is creative, so
-no honeycomb is used up and no axe wears. Compared with a vanilla 26.3 server by
+doors, trapdoors, bulbs, lightning rods, golem statues - does nothing. A honeycomb is used up
+(but a creative player's); no axe wears yet (`hurtAndBreak`). Compared with a vanilla 26.3 server by
 `tools/vanilla/swing_probe.py`: the blocks, sounds and level events are the same; the one
 difference is the second `swing_animation` vanilla sends for any successful `use_item_on`
 (`handleUseItemOn` holds the branch twice), as for a block that is placed.
@@ -286,6 +286,69 @@ middle click - the same bytes. What differs, and why:
   an egg on a mob of its own kind (a baby: `interact` is not handled); the pick of what this server
   does not simulate (boats, minecarts, item frames, paintings, an end crystal, a leash knot) and,
   with ctrl, the profile of a player.
+
+### Game modes (`server/game_mode.hpp`, `Game::set_game_mode`)
+
+A player has a game mode and the one before it (`ServerPlayerGameMode`): two bytes of `Game::Player`.
+Its abilities are not stored - they are what `GameType.updatePlayerAbilities` makes of the mode
+(`abilities_of`), with the one bit that is the player's own, whether it is flying. Everything a
+handler asks is one of four questions, named as vanilla names them: `instabuild()`
+(`hasInfiniteMaterials`, `preventsBlockDrops`), `may_fly()`, `may_build()`, `spectator()`.
+
+`Game::set_game_mode` is `ServerPlayer.setGameMode` with `changeGameModeForPlayer` in it, packet for
+packet: the abilities (who flew comes down if the ground is within a block: `isInRangeOfGround`),
+`player_info_update` with `UPDATE_GAME_MODE` alone to everyone, the game event, the camera back
+to the player itself, the abilities once more. `/gamemode`, `/defaultgamemode` and the switcher
+(`change_game_mode`, F3 + F4: the command, for who may use it) all end there. A newcomer's mode is
+`calculateGameModeForNewPlayer`: the server's, if it is forced (`force-gamemode`), else the one in
+its file, else the server's (`gamemode`, which `/defaultgamemode` changes until the server stops -
+as on a dedicated vanilla server, whose properties win over the world's at every start).
+
+What the handlers do with the answers:
+
+- **Used up** (`ItemStack.consume`, `Game::consume`): a block that is placed, a spawn egg, a
+  honeycomb, dye and ink on a sign, a fire charge on TNT - one less, but for a creative player. A
+  bucket is `ItemUtils.createFilledResult` (`Game::filled_result`): the other bucket in the hand
+  if that was the last of the stack, else into the inventory, else on the ground.
+- **Made of nothing**: `set_creative_mode_slot` is passed over unless the player has no end of
+  materials; pick block makes a stack only then, `/give` and a pickup destroy what does not fit
+  only then - anyone else's rest stays on the ground.
+- **May not build** (an adventurer, a spectator): `ItemStack.useOn` is not run, a bucket and an
+  egg in the air do nothing (`Player.mayUseItemAt`), no block breaks (`blockActionRestricted`).
+- **A spectator** is shown to spectators only, and to them nobody who looks through another's eyes
+  (`ServerPlayer.broadcastToPlayer`: two flags of the entity, `kSpectator` and `kCameraAway`,
+  which `entity::Tracker` asks wherever it asks whether a pair is in range - so a change shows when
+  one of the two next moves, which is when vanilla asks, `ChunkMap.move`). It has the invisible
+  flag, pushes and wakes nothing, picks nothing up, is in the way of no block and of no explosion.
+  Its click opens what has a menu - without a key (`LockCode.canUnlock`), without the chest
+  counting it among its openers - and does nothing else; a click in a menu sends the menu back.
+- **The camera** (`Game::set_camera`, `tick_camera`: `ServerPlayer.setCamera` and the part of its
+  `tick`): a spectator that clicks an entity (`spectator_action`: near enough, and one that can be
+  picked - not an item, not another spectator) is taken there and told (`set_camera`), is where
+  that entity is every tick after, and has its own eyes back when it sneaks, when the entity is
+  gone, when it is teleported, and when it is a spectator no more. `teleport_to_entity` takes it
+  to whom it names.
+
+Compared with a vanilla 26.3 server: `command_probe.py` (section `gamemode`: every answer, the
+order of the packets, who is shown a spectator when, the camera) and `swing_probe.py` (a survivor
+and an adventurer using things). What differs:
+
+- **`gamemode` is creative unless it is set**, where vanilla's default is survival: there is no
+  survival to play yet.
+- **Mining over time is not there.** A survivor breaks no block: every step of its mining is
+  answered with the block that is there (vanilla starts to count, shows the cracks to others and
+  breaks the block when the client says it is done). Nothing drops from a block a player broke.
+- **Tools do not wear** (`hurtAndBreak`: the axe, flint and steel).
+- **`can_place_on` and `can_break`** are not read (a stack with one is refused), so an adventurer
+  places and breaks nothing at all.
+- A spectator's click on a portal, and the line over the hotbar when a container gives it no menu
+  (`container.spectatorCantOpen`): there are no portals, and every container here has one.
+- `/give` leaves the rest of a stack at the player's feet with no delay, but not for that player
+  alone (`ItemEntity.setTarget`).
+- An entity that changes its data in the tick in which somebody comes to see it: vanilla shows it
+  with the data of its last update (`ServerEntity.trackedDataValues`) and sends what changed
+  behind it; here it is shown as it is. A client ends with the same data. (Seen where a spectator
+  turns creative right after a teleport brought it into view: `flags 32`, then `flags 0`.)
 
 ### What a tick of this costs
 
@@ -343,7 +406,8 @@ Read off a diff against a vanilla 26.3 server (`tools/vanilla/entity_probe.py`: 
 watching the other walk, turn, sneak, sprint, jump, swim, leave and return). Walking, turning, the head
 lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), options, range, leaving: the same bytes. What differs:
 
-- `update_attributes` (a player's own creative reach comes from there too), the locator bar
+- `update_attributes` (a player's own creative reach comes from there too: the server reaches as
+  far as the mode says, `Game::block_reach`, and tells nobody), the locator bar
   (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a player walk).
 - Vanilla 26.x simulates a player's movement on the server as well as on the client. From that it
   knows a player stands on the ground before the client says so, and it infers jumps, which
@@ -552,9 +616,9 @@ Vanilla compares all 46 slots of every player every tick. Here a player whose in
 touched costs one byte test per tick (`Game::dirty_`); one whose inventory was touched costs
 0.2 us for the comparison of its 46 slots and cursor (`bench menu`).
 
-Everyone is in creative mode for now, which decides what reaches this code: the creative
-inventory screen keeps its own copy and reports slots (`set_creative_mode_slot`), and
-`container_click` arrives from the screens a block opens - a chest, a furnace, a crafting table
+A creative player's inventory screen keeps its own copy and reports slots
+(`set_creative_mode_slot`, taken from nobody else); `container_click` arrives from everyone
+else's inventory and from the screens a block opens - a chest, a furnace, a crafting table
 (below: "Blocks that do something"). The 2x2 grid of the inventory crafts like the table's 3x3.
 
 ### Held, worn, dropped
@@ -1368,9 +1432,9 @@ that holds water by itself, else against the side that was met; into the place o
 way to a fluid (`BlockState.canBeReplaced(Fluid)`: replaceable, or not solid), which breaks
 with its drops unless it is a liquid; against the side instead when the player sneaks at what
 would take it. An empty bucket takes what the block gives (`BucketPickup.pickupBlock`: a
-source whole, a block that holds water its water). Everyone is creative, so
-`ItemUtils.createFilledResult` leaves the hand as it was and puts a full bucket into the
-inventory only if there is none. The sounds are vanilla's two: emptying at the block, filling
+source whole, a block that holds water its water). What the hand holds afterwards is
+`ItemUtils.createFilledResult`: a creative player's is as it was, with a full bucket put into the
+inventory only if there is none; anyone else's bucket becomes the other one ("Game modes"). The sounds are vanilla's two: emptying at the block, filling
 at the player, neither to the player itself.
 
 Compared with a vanilla 26.3 server by `tools/vanilla/swing_probe.py` - water and lava poured
@@ -1952,8 +2016,9 @@ a world that is not kept: nothing is written, and no chunk ever leaves memory.
 ### Players (server/player_data.*, server/files.*)
 
 What is kept of a player is one small file, `<level-name>/playerstate/<uuid>.bin`: where it
-stood, how it looked about, whether it was on the ground or flying, the slot in hand and the
-inventory - a version byte, then the fields, the stacks in the form a client sends them in
+stood, how it looked about, whether it was on the ground or flying, its game mode and the one
+before, the slot in hand and the inventory - a version byte (2; a file of version 1, which has
+no game mode, is read), then the fields, the stacks in the form a client sends them in
 (`server/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
 imported world brings along; this directory is ours alone.
 
@@ -3263,8 +3328,8 @@ transcode did not read; they are read now for clients' components too.
 `Game::select` is `EntitySelector.findEntities` / `findPlayers` over the entity table: by name,
 by UUID, or `@p @a @r @s @e @n` with the options `type` (and `#tags`, negated or not), `name`,
 `distance`, `x y z`, `dx dy dz`, `x_rotation`, `y_rotation`, `limit`, `sort`, `gamemode`,
-`level`, `tag`, `team` - the last four against what every entity here has (creative, level 0,
-no tags, no team). Entities are found by a scan of the table's columns, players by a scan of
+`level`, `tag`, `team` - `gamemode` against the player's own, the last three against what every
+entity here has (level 0, no tags, no team). Entities are found by a scan of the table's columns, players by a scan of
 the player rows: no index is kept for a question a person types.
 
 A block argument is a block's name and properties (`chest[facing=east,type=left]`), resolved

@@ -134,6 +134,33 @@ TEST(Packets, ChangeGameModeLayout) {
     EXPECT_TRUE(r.done() && r.ok);
 }
 
+// ClientboundSetCameraPacket: the entity's id, a VarInt. ServerboundSpectatorActionPacket: an
+// OptionalInt as the id + 1, 0 for none. ServerboundTeleportToEntityPacket: a UUID.
+TEST(Packets, SpectatorLayouts) {
+    const cb::SetCamera cam{300};
+    u8 buf[16];
+    const u8* end = cam.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), cam.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_TRUE(r.done());
+
+    const u8 none[] = {0x00}, some[] = {0xAD, 0x02};  // 301: entity 300
+    Reader r0(none, sizeof none), r1(some, sizeof some);
+    EXPECT_FALSE(sb::SpectatorAction::decode(r0).has_entity);
+    const auto act = sb::SpectatorAction::decode(r1);
+    EXPECT_TRUE(act.has_entity);
+    EXPECT_EQ(act.entity_id, 300);
+    EXPECT_TRUE(r0.done() && r1.done());
+
+    const u8 id[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    Reader r2(id, sizeof id);
+    const auto to = sb::TeleportToEntity::decode(r2);
+    EXPECT_EQ(to.uuid.hi, 0x0102030405060708ull);
+    EXPECT_EQ(to.uuid.lo, 0x090A0B0C0D0E0F10ull);
+    EXPECT_TRUE(r2.done());
+}
+
 TEST(Packets, LoginPlayLayout) {
     // Field-by-field check of the 26.3 layout (see ClientboundLoginPacket / CommonPlayerSpawnInfo).
     const std::string_view dims[] = {"minecraft:overworld"};

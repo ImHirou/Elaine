@@ -64,7 +64,7 @@ from pace import Lockstep, console_of  # noqa: E402
 LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "player_look_at", "sound", "stop_sound", "add_entity",
           "remove_entities", "entity_event", "commands", "disconnect", "set_entity_data", "container_set_slot",
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
-          "set_held_slot", "game_event", "player_abilities", "player_info_update"}
+          "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera"}
 # The sounds a recording keeps beside the one of an item given: what a lock and a sign say.
 SIGN_SOUNDS = {mc.SOUND[k]: k for k in ("kBlockChestLocked", "kItemDyeUse", "kItemInkSacUse", "kItemGlowInkSacUse",
                                         "kItemHoneycombWaxOn", "kBlockSignWaxedInteractFail")}
@@ -892,7 +892,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("gamemode spectator")                         # B sees it turn invisible...
     step("A, a spectator, moves a little: B is shown it no more", lambda: a.move(dx=0.25, ground=False))
     run("data get entity @s abilities")
-    run("gamemode creative")                          # on the ground: it flies no more
+    # The camera (handleSpectatorAction, ServerPlayer.setCamera): B's eyes, its own again when it
+    # sneaks, and when it is a spectator no more.
+    sneak = lambda on: a.c.send("player_input", bytes([0x20 if on else 0]))  # noqa: E731
+    step("A looks through B", lambda: a.c.send("spectator_action", mc.varint(b.entity_id + 1)))
+    step("...and through B again: nothing", lambda: a.c.send("spectator_action", mc.varint(b.entity_id + 1)))
+    step("A sneaks: its own eyes", lambda: sneak(True))
+    step("A stands up; it clicks nothing, and something that is not there",
+         lambda: (sneak(False), a.c.send("spectator_action", mc.varint(0)), a.c.send("spectator_action", mc.varint(99999))))
+    step("A goes to B (teleport_to_entity)", lambda: a.c.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid(name_b))))
+    step("A looks through B once more", lambda: a.c.send("spectator_action", mc.varint(b.entity_id + 1)))
+    run("gamemode creative")                          # its own eyes again; on the ground: it flies no more
+    step("A, creative, clicks B: nothing", lambda: a.c.send("spectator_action", mc.varint(b.entity_id + 1)))
     step("A moves back: B is shown it again", lambda: a.move(dx=-0.25))
     run(f"gamemode adventure {name_b}")
     run(f"gamemode adventure {name_b}")
@@ -1332,7 +1343,15 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 eid = r.varint()
                 data = mc.read_entity_data(r)
                 if 0 in data:           # Entity.DATA_SHARED_FLAGS_ID: 0x20 is "invisible"
-                    rows.append((name, f"{'its own' if eid == own_id else 'another'} flags {data[0][1]}"))
+                    row = (name, f"{'its own' if eid == own_id else 'another'} flags {data[0][1]}")
+                    # What a client is left with: vanilla shows an entity with the data of its last
+                    # update (ServerEntity.trackedDataValues) and what changed since behind it; ours
+                    # shows it as it is (docs/architecture.md). Of two in a row the second counts.
+                    if rows and rows[-1][0] == name and rows[-1][1].split(" flags ")[0] == row[1].split(" flags ")[0]:
+                        rows.pop()
+                    rows.append(row)
+            elif name == "set_camera":
+                rows.append((name, "its own eyes" if r.varint() == own_id else "another's"))
             elif name == "remove_entities" and st.get("section") == "gamemode":
                 rows.append((name, f"{r.varint()} of them"))            # a player who became a spectator
             elif name == "commands":

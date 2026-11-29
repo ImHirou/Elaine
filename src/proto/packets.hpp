@@ -257,6 +257,14 @@ struct GameEvent {
     u8* encode(u8* p) const { return put_f32(put_u8(p, event), param); }
 };
 
+// set_camera: whose eyes the client looks through - its own entity's, or another's (a spectator).
+struct SetCamera {
+    static constexpr u32 kId = ids::play::cb::kSetCamera;
+    i32 entity_id;
+    usize bound() const { return 5; }
+    u8* encode(u8* p) const { return put_varint(p, static_cast<u32>(entity_id)); }
+};
+
 // ticking_state (TickRateManager): ticks a second, and whether the world stands still.
 struct TickingState {
     static constexpr u32 kId = ids::play::cb::kTickingState;
@@ -1558,6 +1566,23 @@ struct PlayerAbilities {
     static constexpr u8 kFlying = 2;
     u8 flags;
     static PlayerAbilities decode(Reader& r) { return {r.u8v()}; }
+};
+
+// spectator_action: a spectator's click on an entity, to look through its eyes. An OptionalInt
+// (OPTIONAL_VAR_INT: the id + 1, 0 for none).
+struct SpectatorAction {
+    bool has_entity;
+    i32 entity_id;
+    static SpectatorAction decode(Reader& r) {
+        const u32 v = r.varint();
+        return {v != 0, static_cast<i32>(v - 1)};
+    }
+};
+
+// teleport_to_entity: a spectator's pick in its menu of players - by UUID.
+struct TeleportToEntity {
+    Uuid uuid;
+    static TeleportToEntity decode(Reader& r) { return {r.uuid()}; }
 };
 
 // change_game_mode: the game mode switcher (F3 + F4). GameType.STREAM_CODEC: a VarInt, and an
