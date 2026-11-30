@@ -8,6 +8,7 @@
 #include "world/block.hpp"
 #include "world/fluid.hpp"
 
+#include PROTO_GEN_ATTRIBUTES_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
 namespace phys {
@@ -31,6 +32,13 @@ ALWAYS_INLINE i32 ceil_i(double v) {  // Mth.ceil
     return v > static_cast<double>(i) ? i + 1 : i;
 }
 ALWAYS_INLINE bool mth_equal(double a, double b) { return std::fabs(b - a) < 9.999999747378752e-6; }  // Mth.equal
+// LivingEntity.computeModifiedFriction: "Mth.clamp(1 - ((1 - friction) * modifier), 0, 1)", in floats -
+// with a modifier of one, the friction it was given.
+ALWAYS_INLINE float modified_friction(float friction, float modifier) {
+    const float f = 1.0f - (1.0f - friction) * modifier;
+    if (f < 0.0f) return 0.0f;
+    return f <= 1.0f || f != f ? f : 1.0f;  // Math.min(f, 1): what is no number stays none
+}
 ALWAYS_INLINE const gp::Material& material(BlockState s) { return gp::kMaterials[gp::kState[s] >> gp::kMaterialShift]; }
 ALWAYS_INLINE BlockState block_at(const World& w, BlockXyz p) { return w.open ? world::kAir : w.blocks.block(p.x, p.y, p.z); }
 
@@ -231,7 +239,7 @@ bool contains_liquid(const World& w, const Aabb& box) {
 // the axis that hit, unless something bounces: only a block does (slime), from below, and only
 // what lands harder than gravity alone would bring it down.
 void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_hit, const double mv[3]) {
-    double restitution = 0.0;  // Entity.getEntityBounciness: the bounciness attribute, 0 for every type
+    double restitution = k.bounciness;  // Entity.getEntityBounciness (isSuppressingBounce: who sneaks, and nothing here does)
     const double cur[3] = {m.vel[0], m.vel[1], m.vel[2]};
     double after[3] = {cur[0], cur[1], cur[2]};
     if (x_hit) after[0] = -cur[0] * restitution;
@@ -257,7 +265,8 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
         if (restitution > 0) {
             const double portion = mv[1] / cur[1];
             gravity_back = portion * gravity;
-            drag = 1.0 + portion * (static_cast<double>(0.98f) - 1.0);  // Mth.lerp(portion, 1, getAirDrag())
+            // Mth.lerp(portion, 1, getAirDrag()): 0.98f - a living entity's by its air_drag_modifier
+            drag = 1.0 + portion * (static_cast<double>(modified_friction(0.98f, static_cast<float>(k.air_drag_modifier))) - 1.0);
             bounced = true;
         } else {
             gravity_back = 0;
@@ -437,13 +446,14 @@ void honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
 // order of the steps, and every block that is not air is one, with a fluid or without.
 struct FluidEffects {
     bool counting;  // is there fluid about at all? (Else no step is counted: nothing is collected.)
+    i32 ignite;     // how long lava lights it for (Entity.lavaIgnite)
     i32 last_step = -1;
     u32 lava = 0;        // cells of lava in this step
     bool water = false;  // ...and whether one of water
 };
 ALWAYS_INLINE void flush(FluidEffects& fx, Body& b) {
     if (fx.lava && !b.fire_immune) {
-        if (b.fire_ticks < 300) b.fire_ticks = 300;  // lavaIgnite: igniteForSeconds(15)
+        if (b.fire_ticks < fx.ignite) b.fire_ticks = fx.ignite;  // igniteForTicks
         b.lava_hurts = static_cast<u16>(std::min<u32>(b.lava_hurts + fx.lava, 0xFFFF));
     }
     if (fx.water) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
@@ -555,7 +565,9 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
     // checkInsideBlocks(movements, collector)
     w.scratch.told.clear();
     Seen told{w.scratch.told};
-    FluidEffects fx{(found & world::Dimension::kFluids) != 0};
+    // lavaIgnite: igniteForSeconds(15.0f), which is igniteForTicks(Mth.floor(15.0f * 20.0f)) - and
+    // LivingEntity's igniteForTicks is Mth.ceil((double) ticks * BURNING_TIME) of them.
+    FluidEffects fx{(found & world::Dimension::kFluids) != 0, ceil_i(300.0 * k.burning_time)};
     for (u32 i = 0; i < count; ++i) {
         const Movement& mv = movements[i];
         const double delta[3] = {mv.to[0] - mv.from[0], mv.to[1] - mv.from[1], mv.to[2] - mv.from[2]};
@@ -667,7 +679,10 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     if (!b.in_water && mv[1] < 0) b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(mv[1]));
     if (b.on_ground) b.fall_distance = 0;  // (Block.fallOn first: damage, which nothing takes)
     if ((moved_vertically && b.vertical_collision) || b.horizontal_collision) restitute(w, k, m, b, x_hit, z_hit, mv);
-    const double factor = static_cast<double>(block_speed_factor(w, k, m, b));
+    // LivingEntity.getBlockSpeedFactor: Mth.lerp((float) MOVEMENT_EFFICIENCY, Entity's, 1) - which is
+    // Entity's own for an efficiency of none, to the bit.
+    const float slowed = block_speed_factor(w, k, m, b);
+    const double factor = static_cast<double>(slowed + static_cast<float>(k.movement_efficiency) * (1.0f - slowed));
     m.vel[0] = m.vel[0] * factor, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * factor;
 }
 
@@ -790,6 +805,10 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
     const bool falling = !(m.vel[1] > 0);
     const double old_y = m.pos[1];
     const double gravity = b.no_gravity ? 0.0 : k.gravity;  // getEffectiveGravity
+    // travelInWater: "waterWalker = (float) WATER_MOVEMENT_EFFICIENCY; if (!onGround()) waterWalker *=
+    // 0.5f" - on the ground or not as it is before it moves.
+    float water_walker = static_cast<float>(k.water_efficiency);
+    if (!b.on_ground) water_walker *= 0.5f;
     // moveRelative adds Vec3.ZERO for no input.
     m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.0, m.vel[2] = m.vel[2] + 0.0;
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
@@ -799,8 +818,11 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
             m.vel[0] = m.vel[0] * 0.9, m.vel[1] = m.vel[1] * 0.9, m.vel[2] = m.vel[2] * 0.9;
             return;
         }
-        // (No water_movement_efficiency: mcgen holds every type's default to nothing. No climbing.)
-        const double slow = static_cast<double>(k.water_slow_down);
+        // "if (waterWalker > 0) slowDown += (0.54600006f - slowDown) * waterWalker" (and a speed nobody
+        // steers with). No climbing.
+        float slow_down = k.water_slow_down;
+        if (water_walker > 0.0f) slow_down += (0.54600006f - slow_down) * water_walker;
+        const double slow = static_cast<double>(slow_down);
         const double y = m.vel[1] * 0.800000011920929;
         m.vel[0] = m.vel[0] * slow, m.vel[2] = m.vel[2] * slow;
         m.vel[1] = fluid_falling_adjusted(gravity, falling, y);
@@ -842,19 +864,18 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
         apply_effects_from_blocks(w, k, m, b, old_pos);
         return Fate::kStays;
     }
-    const auto modified = [](float friction, float modifier) {  // LivingEntity.computeModifiedFriction
-        return std::clamp(1.0f - (1.0f - friction) * modifier, 0.0f, 1.0f);
-    };
-    const float block_friction =
-        b.on_ground ? modified(material(block_at(w, on_pos(w, m, b, k.below_offset))).friction, 1.0f) : 1.0f;
+    const float block_friction = b.on_ground ? modified_friction(material(block_at(w, on_pos(w, m, b, k.below_offset))).friction,
+                                                                 static_cast<float>(k.friction_modifier))
+                                             : 1.0f;
     // handleRelativeFrictionAndCalculateMovement: moveRelative adds Vec3.ZERO for no input.
     m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.0, m.vel[2] = m.vel[2] + 0.0;
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
     double y = m.vel[1];
     y -= b.no_gravity ? 0.0 : k.gravity;  // getEffectiveGravity
-    const float air_drag = modified(0.91f, 1.0f);
+    const float drag_modifier = static_cast<float>(k.air_drag_modifier);
+    const float air_drag = modified_friction(0.91f, drag_modifier);
     const float friction = block_friction * air_drag;
-    const float vertical = modified(0.98f, 1.0f);
+    const float vertical = modified_friction(0.98f, drag_modifier);  // (omnidirectionalAirMover: nothing that is moved here)
     m.vel[0] = m.vel[0] * static_cast<double>(friction);
     m.vel[1] = y * static_cast<double>(vertical);
     m.vel[2] = m.vel[2] * static_cast<double>(friction);
@@ -881,17 +902,50 @@ float drew(void* flag) {  // an item at rest draws no random number: only one st
 
 }  // namespace
 
-Kind living_kind(u32 type) {
+AttributeValues default_attributes(u32 type) {
+    namespace attr = proto::gen::attribute;
+    const u8 supplier = attr::kSupplierOf[type];
+    if (supplier == attr::kNoSupplier) return {0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0};  // (not alive: has none)
+    const double* base = attr::kBase[supplier];
+    return {base[attr::kGravity],
+            base[attr::kStepHeight],
+            base[attr::kFrictionModifier],
+            base[attr::kAirDragModifier],
+            base[attr::kBounciness],
+            base[attr::kWaterMovementEfficiency],
+            base[attr::kMovementEfficiency],
+            base[attr::kBurningTime]};
+}
+
+Kind living_kind(u32 type, const AttributeValues& v) {
     const proto::gen::entity_type::Info& info = proto::gen::entity_type::kInfo[type];
     const gp::EntityPhysics& how = gp::kEntity[type];
-    Kind k = living_kind(info.width, info.height, how.step_height, how.gravity);
+    // maxUpStep: "(float) getAttributeValue(STEP_HEIGHT)"
+    Kind k = living_kind(info.width, info.height, static_cast<float>(v.step_height), v.gravity);
     k.pushed_by_fluid = how.pushed_by_fluid;
     k.water_travel = how.water_travel;
     k.water_slow_down = how.water_slow_down;
     k.jump_threshold = how.jump_threshold;
     k.control_in_water = how.control_in_water;
     k.control_off_ground = how.control_off_ground;
+    k.friction_modifier = v.friction_modifier;
+    k.air_drag_modifier = v.air_drag_modifier;
+    k.bounciness = v.bounciness;
+    k.water_efficiency = v.water_movement_efficiency;
+    k.movement_efficiency = v.movement_efficiency;
+    k.burning_time = v.burning_time;
     return k;
+}
+
+const Kind& living_kind(u32 type) {
+    struct Made {
+        Kind of[proto::gen::entity_type::kCount];
+        Made() {
+            for (u32 t = 0; t < proto::gen::entity_type::kCount; ++t) of[t] = living_kind(t, default_attributes(t));
+        }
+    };
+    static const Made made;
+    return made.of[type];
 }
 
 bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) {

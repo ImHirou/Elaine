@@ -60,12 +60,20 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock"]
+# The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
+# call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
+# MOVE_METHODS below, so a class that answers one of them by itself - a squid's gravity - is seen.
+PHYSICS_ATTRIBUTES = ("minecraft:gravity", "minecraft:step_height", "minecraft:friction_modifier", "minecraft:air_drag_modifier",
+                      "minecraft:bounciness", "minecraft:water_movement_efficiency", "minecraft:movement_efficiency",
+                      "minecraft:burning_time", "minecraft:explosion_knockback_resistance")
+
 # Living classes that declare one of MOVE_METHODS, as of the version the port was written
 # against. A class that appears here, disappears, or changes its set stops the generator: read
 # it, then decide whether its types still move as plain LivingEntity.travel does.
 MOVE_METHODS = ("travel", "getDefaultGravity", "maxUpStep", "move", "omnidirectionalAirMover", "pushEntities", "isPushable", "doPush",
                 "push", "getAirDrag", "getEntityBounciness", "getBlockSpeedFactor", "onClimbable", "isEffectiveAi", "isImmobile",
                 "makeBoundingBox", "jumpFromGround", "getJumpPower", "checkFallDamage", "getFlyingSpeed", "isAffectedByFluids",
+                "igniteForTicks",
                 # ...and in a fluid
                 "isPushedByFluid", "travelInFluid", "travelInWater", "travelInLava", "getWaterSlowDown", "canStandOnFluid",
                 "getFluidJumpThreshold", "getLiquidCollisionShape", "updateFluidInteraction", "jumpInLiquid",
@@ -394,31 +402,28 @@ struct Shape {
     for name, t in types.items():
         chain = t["class"]
         attrs = t.get("attributes", {})
-        mover, gravity, step = "kMoverNone", 0.0, 0.0
+        mover = "kMoverNone"
         if chain[0] == "ItemEntity":
-            mover, gravity = "kMoverItem", 0.04            # ItemEntity.getDefaultGravity
+            mover = "kMoverItem"            # (their gravity is a constant of each class: phys::kItem...)
         elif chain[0] == "PrimedTnt":
-            mover, gravity = "kMoverTnt", 0.04             # PrimedTnt.getDefaultGravity
+            mover = "kMoverTnt"
         elif chain[0] == "FallingBlockEntity":
-            mover, gravity = "kMoverFallingBlock", 0.04    # FallingBlockEntity.getDefaultGravity
+            mover = "kMoverFallingBlock"
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"
             elif not set(chain) & OWN_MOVEMENT:
                 mover = "kMoverLiving"
             if mover != "kMoverNone":
-                for key in ("minecraft:gravity", "minecraft:step_height"):
+                # What a tick of physics reads of a living entity's attributes (phys::AttributeValues) is
+                # its own, of its type's supplier until something changes it (gen_attributes.py: attributes.hpp)
+                # - so each of them has to be there. And one it does not read: an entity is the size of its
+                # type, and a type that is another size by itself would be moved as what it is not.
+                for key in PHYSICS_ATTRIBUTES:
                     if key not in attrs:
                         die(f"{name}: no default {key}")
-                gravity, step = attrs["minecraft:gravity"], attrs["minecraft:step_height"]
-                # What the port takes for granted about a living entity: the attributes that
-                # scale friction, drag and bounce are at their defaults.
-                expect = {"minecraft:friction_modifier": 1.0, "minecraft:air_drag_modifier": 1.0, "minecraft:bounciness": 0.0,
-                          "minecraft:movement_efficiency": 0.0, "minecraft:explosion_knockback_resistance": 0.0, "minecraft:scale": 1.0,
-                          "minecraft:water_movement_efficiency": 0.0, "minecraft:burning_time": 1.0}
-                for key, value in expect.items():
-                    if attrs.get(key) != value:
-                        die(f"{name}: default {key} is {attrs.get(key)}, the physics port assumes {value}")
+                if attrs.get("minecraft:scale") != 1.0:
+                    die(f"{name}: default minecraft:scale is {attrs.get('minecraft:scale')}, the physics port moves it at 1")
         # ...and in a fluid: what its classes say (the tables above), each class of the chain that
         # declares a fluid method being one the port knows.
         fluid_methods = set(MOVE_METHODS[MOVE_METHODS.index("isPushedByFluid"):])
@@ -438,7 +443,7 @@ struct Shape {
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
-        rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, gravity, step, bool(set(chain) & CLIENT_SIMULATED),
+        rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
                                                    control, splash, source)
     if sorted(rows) != list(range(len(entity_ids))):
@@ -457,8 +462,6 @@ struct Shape {
     o.append("""struct EntityPhysics {
     unsigned char mover;   // kMover*: whose tick moves it. kMoverNone: nothing here does (it stays where it is put)
     bool simulated;        // Entity.getMoveSimulationType() is SERVER_AND_CLIENT: a client moves it by itself between updates
-    float step_height;     // LivingEntity.maxUpStep(): the step_height attribute's default
-    double gravity;        // Entity.getDefaultGravity(): a constant of its class, or the gravity attribute's default
     // ---- in a fluid
     bool fire_immune;      // EntityType.fireImmune()
     bool pushed_by_fluid;  // Entity.isPushedByFluid(): a current carries it
@@ -475,8 +478,8 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, gravity, step, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source = rows[i]
-        o.append(f"    {{{mover}, {'true' if simulated else 'false'}, {cfloat32(step)}, {cdouble(gravity)}, "
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source = rows[i]
+        o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")

@@ -222,7 +222,7 @@ void Game::push(u32 row, double x, double y, double z) {
 
 // LivingEntity.tick for what has no brain: aiStep's travel, then pushEntities.
 void Game::tick_living(u32 slot, u32 row) {
-    const phys::Kind kind = phys::living_kind(ents_.type[row]);
+    const phys::Kind& kind = phys::living_kind(ents_.type[row]);
     Mover& mv = movers_[slot];
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();

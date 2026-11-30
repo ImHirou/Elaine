@@ -60,6 +60,15 @@ struct Kind {
     // What its MoveControl adds to its vertical velocity every tick, whatever it wants:
     double control_in_water = 0.0;    // ...while it is in water (a frog: up)
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
+    // ---- what its attributes say, as getAttributeValue answers (AttributeValues): a living
+    // entity's own. What is not alive has none, and is moved as by these - which are the values
+    // that change nothing.
+    double friction_modifier = 1.0;    // computeModifiedFriction, of the block it stands on
+    double air_drag_modifier = 1.0;    // ...and of the air's 0.91 and 0.98
+    double bounciness = 0.0;           // Entity.getEntityBounciness()
+    double water_efficiency = 0.0;     // travelInWater: how little water slows it
+    double movement_efficiency = 0.0;  // getBlockSpeedFactor: how little a block's speed factor counts
+    double burning_time = 1.0;         // LivingEntity.igniteForTicks: how long a fire that is lit lasts
 };
 inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};          // EntityTypes.ITEM, ItemEntity
 inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};           // EntityTypes.TNT, PrimedTnt
@@ -68,8 +77,26 @@ inline constexpr Kind kFallingBlock{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
 }
-// ...of an entity type (gen::entity_type): its size, and how its class moves in a fluid.
-Kind living_kind(u32 type);
+// The attributes a tick of a living entity reads (LivingEntity.getAttributeValue, in travel, in
+// Entity.move and in what they call), as plain numbers: whose they are is not physics' business.
+struct AttributeValues {
+    double gravity;                    // GRAVITY: getDefaultGravity
+    double step_height;                // STEP_HEIGHT: maxUpStep
+    double friction_modifier;          // FRICTION_MODIFIER
+    double air_drag_modifier;          // AIR_DRAG_MODIFIER
+    double bounciness;                 // BOUNCINESS
+    double water_movement_efficiency;  // WATER_MOVEMENT_EFFICIENCY
+    double movement_efficiency;        // MOVEMENT_EFFICIENCY
+    double burning_time;               // BURNING_TIME
+    bool operator==(const AttributeValues&) const = default;
+};
+// ...of an entity type as it is made (DefaultAttributes).
+AttributeValues default_attributes(u32 type);
+// A living entity of a type (gen::entity_type) - its size, how its class moves in a fluid - with
+// these attributes: its own, where they are not its type's.
+Kind living_kind(u32 type, const AttributeValues& values);
+// ...and with its type's: made once, for every tick of every entity that is what its type is.
+const Kind& living_kind(u32 type);
 
 // Position and velocity: Entity.position and deltaMovement. Loaded from the entity table's
 // columns before a tick and stored back after it.

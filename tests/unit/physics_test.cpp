@@ -37,6 +37,8 @@
 #include <tuple>
 #include <vector>
 
+#include "entity/attributes.hpp"
+#include "entity/store.hpp"
 #include "phys/physics.hpp"
 #include "proto/frame.hpp"
 #include "world/block.hpp"
@@ -63,6 +65,9 @@ constexpr unsigned char kFallingVectors[] = {
 constexpr unsigned char kFluidVectors[] = {
 #embed "data/physics_fluids.bin"
 };
+constexpr unsigned char kAttributeVectors[] = {
+#embed "data/physics_attributes.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -88,9 +93,10 @@ struct Scenario {
     Kind kind;
     bool on_ground;
     double step_height;
-    u32 type = 0;            // entity_type
-    bool fireproof = false;  // an item's stack does not burn
-    bool burns = false;      // the recording has Fire and Health: they are compared
+    u32 type = 0;                                            // entity_type
+    bool fireproof = false;                                  // an item's stack does not burn
+    bool burns = false;                                      // the recording has Fire and Health: they are compared
+    std::vector<std::pair<std::string, double>> attributes;  // (the third form) what it was summoned with: name, base
     std::vector<BlockAtPos> blocks;
     std::vector<Event> events;
     std::vector<Entity> entities;
@@ -140,7 +146,8 @@ struct Ticking {
 std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned char> vectors = kVectors) {
     VectorReader r(vectors.data(), vectors.size());
     std::vector<Scenario> out;
-    const bool second = std::memcmp(vectors.data(), "PHYSVEC2", 8) == 0;
+    const bool third = std::memcmp(vectors.data(), "PHYSVEC3", 8) == 0;
+    const bool second = third || std::memcmp(vectors.data(), "PHYSVEC2", 8) == 0;
     if (!second && std::memcmp(vectors.data(), "PHYSVEC1", 8) != 0) std::abort();
     for (int i = 0; i < 8; ++i) r.get<u8>();
     ticking.cx = r.get<i32>(), ticking.cz = r.get<i32>(), ticking.distance = r.get<i32>();
@@ -166,6 +173,10 @@ std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned ch
             if (s.type == entity_type::kCount) std::abort();
             s.fireproof = r.get<u8>() != 0;
             s.burns = true;
+            for (u32 n = third ? r.get<u8>() : 0; n > 0; --n) {
+                std::string name = r.str();
+                s.attributes.emplace_back(std::move(name), r.get<double>());
+            }
         } else {
             s.type = kTypes[static_cast<u32>(s.kind)];
         }
@@ -221,10 +232,26 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kPig:
         case Kind::kLiving: break;
     }
-    // What lives, as its type is - but for a step height the scenario gave it (an armor stand's own is none).
-    phys::Kind k = phys::living_kind(s.type);
-    if (s.step_height >= 0) k.max_up_step = static_cast<float>(s.step_height);
-    return k;
+    // What lives, as its type is - but for the attributes the scenario's tag gave it. They go the
+    // way a tag's go in the game: into an entity's AttributeMap (AttributeInstance.apply), and
+    // what a tick reads is what that answers.
+    if (s.step_height < 0 && s.attributes.empty()) return phys::living_kind(s.type);
+    entity::Store store;
+    entity::Store::Moves moved;
+    const u32 slot = store.slot[store.create(s.type, false, Uuid{1, 1}, 0, 0, 0, 0, 0, moved)];
+    entity::Attributes& attributes = store.attrs;
+    namespace attr = entity::attr;
+    if (s.step_height >= 0) attributes.apply(slot, attr::kStepHeight, s.step_height, {});
+    for (const auto& [name, base] : s.attributes) {
+        const u32 a = entity::find_attribute(name);
+        if (a == attr::kCount || !attributes.has(slot, a)) std::abort();
+        attributes.apply(slot, a, base, {});
+    }
+    const auto value = [&](u32 a) { return attributes.value(slot, a); };
+    return phys::living_kind(
+        s.type, {value(attr::kGravity), value(attr::kStepHeight), value(attr::kFrictionModifier), value(attr::kAirDragModifier),
+                 value(attr::kBounciness), value(attr::kWaterMovementEfficiency), value(attr::kMovementEfficiency),
+                 value(attr::kBurningTime)});
 }
 
 float no_random(void*) {
@@ -451,6 +478,34 @@ TEST(Physics, ReplaysTheFallingBlocksAVanillaServerRecorded) {
     }
     EXPECT_GE(landed, 10u) << "hardly any of them came down: the recording is of something else";
     std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// What a living entity's own attributes make of its tick: gravity of every kind, a step that is
+// none or three blocks, friction and drag that count for more or for nothing, one that bounces
+// off the ground, a wall and what is overhead, water and soul sand that slow it less, a fire
+// that lasts as long as its burning_time says.
+TEST(Physics, ReplaysTheAttributesAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kAttributeVectors);
+    ASSERT_GE(scenarios.size(), 50u);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        EXPECT_FALSE(scenarios[i].attributes.empty()) << scenarios[i].name;
+        for (const Entity& e : scenarios[i].entities) states += static_cast<u32>(e.states.size());
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+    // ...and the same with what lies still passed by.
+    std::vector<std::string> rested_diffs;
+    u64 rested = 0;
+    replay(scenarios, ticking, rested_diffs, true, &rested);
+    for (usize i = 0; i < scenarios.size(); ++i)
+        if (!rested_diffs[i].empty()) ADD_FAILURE() << scenarios[i].name << " (at rest): " << rested_diffs[i];
+    EXPECT_GT(rested, 500u);
 }
 
 // What is in water and lava, and on fire: sinking, floating up, carried by a current, lifted out

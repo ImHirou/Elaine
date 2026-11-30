@@ -68,7 +68,7 @@ PORT = 25577
 # The bot stands on the ground in the middle; plots are 7 x 7 platforms on an 8-block grid
 # around it, stacked every 14 blocks, all within its 2-chunk simulation distance.
 BOT_AT = (-992.5, -60.0, 1008.5)
-PLOT_X0, PLOT_Z0, PLOT_Y0, PLOT_DY, PLOT_LEVELS = -993, 1008, -46, 14, 18
+PLOT_X0, PLOT_Z0, PLOT_Y0, PLOT_DY, PLOT_LEVELS = -993, 1008, -46, 14, 22
 
 
 def fixed(v: float) -> str:
@@ -98,6 +98,7 @@ class Sc:
     on_ground: bool = False         # summoned with OnGround:1b (what it is known to stand on is another matter: see emit)
     item: str = "minecraft:stone"   # an item's stack
     fireproof: bool = False         # ...which lava and fire do nothing to (ItemEntity.fireImmune)
+    attributes: tuple = ()          # what lives: (name, base) of attributes it is summoned with ("gravity", 0.02)
 
 
 def column(x, z, y0, y1, block):
@@ -496,6 +497,89 @@ def scenarios() -> list[Sc]:
     fl("drowned_pool", "drowned", (0.5, 3.5, 0.5), blocks=pool(1, 2, walls=5) + roof, nbt=still, ticks=80)
     fl("drowned_drop", "drowned", (0.5, 4.0, 0.5), blocks=roof, nbt=still, ticks=40)
 
+    # ------------------------------------------------------------------ attributes
+    # What a living entity's own attributes do to how it moves: each one alone, where it shows, and
+    # some together. An armor stand mostly - it lives, and wants nothing - and a pig, which is moved
+    # as every mob is: with a speed of none (a mob that strolls is no recording).
+    slime, soul_sand = "minecraft:slime_block", "minecraft:soul_sand"
+
+    def at(name, kind, pos, motion=(0.0, 0.0, 0.0), attributes=(), **kw):
+        if kind != "armor_stand":
+            attributes = (("movement_speed", 0.0),) + tuple(attributes)
+            kw["nbt"] = "PersistenceRequired:1b" + ("," + kw["nbt"] if kw.get("nbt") else "")
+        S.append(Sc("attr_" + name, kind, pos, motion, attributes=tuple(attributes), **kw))
+
+    stand = "armor_stand"
+    # gravity: light, heavy, none, and one that pulls upwards - in the air, in water, in lava
+    at("gravity_light", stand, (0.5, 4.0, 0.5), attributes=(("gravity", 0.02),), ticks=80)
+    at("gravity_heavy", stand, (0.5, 6.0, 0.5), attributes=(("gravity", 1.0),), ticks=30)
+    at("gravity_none", stand, (0.5, 2.0, 0.5), (0.1, 0.2, 0.05), attributes=(("gravity", 0.0),), ticks=80)
+    at("gravity_up", stand, (0.5, 0.0, 0.5), attributes=(("gravity", -0.04),), blocks=((0, 5, 0, stone),), ticks=80)
+    at("gravity_pig", "pig", (0.5, 4.0, 0.5), attributes=(("gravity", 0.03),), ticks=60)
+    at("gravity_pig_thrown", "pig", (-1.5, 0.5, 0.5), (0.2, 0.4, 0.05), attributes=(("gravity", 0.2),), ticks=60)
+    at("gravity_light_water", stand, (0.5, 4.0, 0.5), attributes=(("gravity", 0.02),), blocks=pool(1, 3), ticks=140)
+    at("gravity_up_water", stand, (0.5, 0.0, 0.5), attributes=(("gravity", -0.03),), blocks=pool(1, 3), ticks=140)
+    at("gravity_none_lava", stand, (0.5, 0.6, 0.5), (0.05, 0.1, 0.0), attributes=(("gravity", 0.0),), blocks=pool(1, 2, L), nbt=safe, ticks=80)
+    at("gravity_heavy_lava", stand, (0.5, 3.0, 0.5), attributes=(("gravity", 0.3),), blocks=pool(1, 2, L), nbt=safe, ticks=80)
+    # step_height: none, more than a block, and what a wall of two is to one that steps three
+    slab = "minecraft:stone_slab[type=bottom]"
+    at("step_none_pig", "pig", (-0.8, 0.0, 0.5), (0.4, 0.0, 0.0), attributes=(("step_height", 0.0),), blocks=((0, 0, 0, slab),), ticks=30)
+    at("step_high_pig", "pig", (-1.35, 0.0, 0.5), (0.4, 0.0, 0.0), attributes=(("step_height", 1.5),),
+       blocks=((0, 0, 0, stone), (1, 0, 0, stone), (1, 1, 0, slab)), ticks=40)
+    at("step_tall", stand, (-1.2, 0.0, 0.5), (0.4, 0.0, 0.0), attributes=(("step_height", 3.0),), blocks=column(1, 0, 0, 1, stone), ticks=40)
+    at("step_part", stand, (-1.2, 0.0, 0.5), (0.4, 0.0, 0.05), attributes=(("step_height", 0.75),),
+       blocks=((0, 0, 0, slab), (1, 0, 0, stone)), ticks=40)
+    # friction_modifier: the block under it counts for nothing, for half, for double, for more than there is
+    for name, value, floor in (("none", 0.0, stone), ("half", 0.5, stone), ("double", 2.0, stone), ("stop", 5.0, stone),
+                               ("ice", 0.5, ice), ("ice_more", 30.0, ice), ("slime", 1.7, slime)):
+        at("friction_" + name, stand, (-2.5, 0.0, 0.5), (0.3, 0.0, 0.05), attributes=(("friction_modifier", value),), floor=floor,
+           on_ground=True, ticks=100)
+    at("friction_pig", "pig", (-2.0, 0.0, 0.5), (0.3, 0.0, -0.04), attributes=(("friction_modifier", 0.3),), on_ground=True, ticks=80)
+    # air_drag_modifier: thrown at a wall, so that it stays on its plot
+    for name, value in (("none", 0.0), ("half", 0.5), ("triple", 3.0), ("all", 60.0)):
+        at("drag_" + name, stand, (-2.0, 0.5, 0.5), (0.2, 0.5, 0.03), attributes=(("air_drag_modifier", value),),
+           blocks=column(2, 0, 0, 3, stone), ticks=80)
+    at("drag_pig", "pig", (-2.0, 0.5, 0.5), (0.2, 0.5, 0.03), attributes=(("air_drag_modifier", 1.5),), blocks=column(2, 0, 0, 3, stone), ticks=60)
+    # bounciness: off the ground, off a wall, off what is overhead, on a block that bounces by itself
+    at("bounce_drop", stand, (0.5, 4.0, 0.5), attributes=(("bounciness", 0.6),), ticks=140)
+    at("bounce_full", stand, (0.5, 3.0, 0.5), attributes=(("bounciness", 1.0),), ticks=140)
+    at("bounce_wall", stand, (-1.5, 0.5, 0.5), (0.4, 0.3, 0.1), attributes=(("bounciness", 0.8),), blocks=column(2, 0, 0, 3, stone), ticks=120)
+    at("bounce_ceiling", stand, (0.5, 0.0, 0.5), (0.0, 0.9, 0.0), attributes=(("bounciness", 0.7),), blocks=((0, 3, 0, stone),), ticks=100)
+    at("bounce_slime", stand, (0.5, 4.0, 0.5), attributes=(("bounciness", 0.3),), floor=slime, ticks=140)
+    at("bounce_honey", stand, (0.5, 4.0, 0.5), attributes=(("bounciness", 0.9),), floor="minecraft:honey_block", ticks=100)
+    at("bounce_pig", "pig", (0.5, 4.0, 0.5), attributes=(("bounciness", 0.5),), ticks=100)
+    at("bounce_pig_corner", "pig", (0.0, 0.5, 0.0), (0.3, 0.2, 0.25), attributes=(("bounciness", 1.0),),
+       blocks=column(2, 0, 0, 2, stone) + column(0, 0, 2, 2, stone) + column(2, 0, 2, 2, stone), ticks=100)
+    at("bounce_light", stand, (0.5, 3.0, 0.5), (0.05, 0.0, 0.0), attributes=(("bounciness", 0.9), ("gravity", 0.02)), ticks=140)
+    # water_movement_efficiency: on the bottom all of it counts, off it half
+    at("water_walk", stand, (-0.5, 0.0, 0.3), (0.35, 0.0, 0.1), attributes=(("water_movement_efficiency", 1.0),), blocks=pool(1, 2),
+       on_ground=True, ticks=80)
+    at("water_walk_half", stand, (-0.5, 0.0, 0.3), (0.35, 0.0, 0.1), attributes=(("water_movement_efficiency", 0.5),), blocks=pool(1, 2),
+       on_ground=True, ticks=80)
+    at("water_sink", stand, (0.2, 4.0, 0.5), (0.1, 0.0, 0.02), attributes=(("water_movement_efficiency", 1.0),), blocks=pool(1, 3), ticks=140)
+    at("water_channel", stand, (-1.5, 0.0, 0.5), attributes=(("water_movement_efficiency", 0.7),), blocks=channel(), on_ground=True, ticks=140)
+    at("water_pig", "pig", (2.5, 0.0, -0.5), attributes=(("water_movement_efficiency", 0.6),), blocks=snake(walls=2), ticks=120)
+    # movement_efficiency: how little of a block's slowness is left
+    for name, value, floor in (("soul_all", 1.0, soul_sand), ("soul_half", 0.5, soul_sand), ("honey", 0.75, "minecraft:honey_block")):
+        at("efficient_" + name, stand, (-1.5, 1.5, 0.5), (0.12, 0.0, 0.04), attributes=(("movement_efficiency", value),), floor=floor, ticks=90)
+    at("efficient_pig", "pig", (-1.5, 1.0, 0.5), (0.12, 0.0, 0.04), attributes=(("movement_efficiency", 0.7),), floor=soul_sand, ticks=90)
+    # burning_time: how long lava lights it for - seen once the lava is gone
+    lit = cell + ((0, 0, 0, L),)
+    for name, value in (("long", 2.0), ("short", 0.5), ("none", 0.0), ("third", 0.3333), ("least", 0.001)):
+        at("burn_" + name, stand, (0.5, 0.0, 0.5), attributes=(("burning_time", value),), blocks=lit, nbt=safe,
+           events=((12, 0, 0, 0, "minecraft:air"),), ticks=60)
+    # (No pig here: one that stands in lava - or in water over its knees - floats up by its FloatGoal. A giant wants nothing.)
+    at("burn_giant", "giant", (0.5, 1.0, 0.5), attributes=(("burning_time", 0.25),), blocks=pool(2, 1, L), nbt="Invulnerable:1b", ticks=60)
+    # several at once
+    at("all_stand", stand, (-1.5, 2.0, 0.5), (0.25, 0.3, 0.06),
+       attributes=(("gravity", 0.05), ("friction_modifier", 0.7), ("air_drag_modifier", 1.3), ("bounciness", 0.4), ("step_height", 1.0),
+                   ("movement_efficiency", 0.5)),
+       blocks=((1, 0, 0, stone), (2, 0, 0, stone), (2, 1, 0, slab)), floor=soul_sand, ticks=140)
+    at("all_pig", "pig", (2.5, 0.0, -0.5), (0.0, 0.3, 0.05),
+       attributes=(("gravity", 0.1), ("friction_modifier", 1.4), ("air_drag_modifier", 0.6), ("bounciness", 0.25), ("step_height", 0.3),
+                   ("movement_efficiency", 0.2), ("water_movement_efficiency", 0.4)),
+       blocks=snake(walls=2), ticks=140)
+
     floors = [stone, stone, ice, "minecraft:soul_sand", "minecraft:slime_block", "minecraft:honey_block", "minecraft:packed_ice", "minecraft:mud"]
     obstacles = ["minecraft:stone_slab[type=bottom]", "minecraft:oak_stairs[facing=east,half=bottom]", "minecraft:oak_fence",
                  "minecraft:cobblestone_wall", "minecraft:chest[facing=north]", "minecraft:cobweb", "minecraft:white_carpet",
@@ -784,7 +868,7 @@ def record(out_path: str, only: str | None) -> None:
                     nbt += ['BlockState:"minecraft:sand"', "DropItem:0b"]
                 if sc.on_ground:
                     nbt.append("OnGround:1b")
-                attrs = []
+                attrs = [f'{{id:"minecraft:{name}",base:{fixed(value)}d}}' for name, value in sc.attributes]
                 if sc.step_height is not None:
                     attrs.append(f'{{id:"minecraft:step_height",base:{fixed(sc.step_height)}d}}')
                 extra = sc.nbt
@@ -898,9 +982,9 @@ def record(out_path: str, only: str | None) -> None:
             bot.c.close()
         v.stop()
 
-    out = {"version": VERSION, "format": 2, "scenarios": [
+    out = {"version": VERSION, "format": 3, "scenarios": [
         {"name": sc.name, "kind": sc.kind, "origin": sc.origin, "ticks": sc.ticks, "step_height": sc.step_height, "on_ground": sc.on_ground,
-         "fireproof": sc.fireproof,
+         "fireproof": sc.fireproof, "attributes": [list(a) for a in sc.attributes],
          "blocks": [list(b) for b in sorted(sc.abs_blocks)], "entities": sc.ents,
          "events": [[when, sc.origin[0] + dx, sc.origin[1] + dy, sc.origin[2] + dz, block] for when, dx, dy, dz, block in sc.events]}
         for sc in scs]}
@@ -922,9 +1006,12 @@ def emit(in_path: str, out_path: str) -> None:
     tests/unit/data/physics_falling.bin is how the falling blocks were added beside the rest, and
     `--only '^fluid_|^drowned_'` into physics_fluids.bin what is in water and lava. A recording made
     since then is written in the second form (PHYSVEC2): the type of what was summoned, by name,
-    and with every state how long it still burns (Fire) and, of an item, its health."""
+    and with every state how long it still burns (Fire) and, of an item, its health. The third
+    (PHYSVEC3: `--only '^attr_'` into physics_attributes.bin) has the attributes a scenario's
+    entities were summoned with as well, each by its name with its base."""
     rec = json.load(open(in_path))
     v2 = rec.get("format", 1) >= 2
+    v3 = rec.get("format", 1) >= 3
 
     def text(v: str) -> bytes:
         raw = v.encode()
@@ -937,7 +1024,7 @@ def emit(in_path: str, out_path: str) -> None:
     recorded = [sc for sc in rec["scenarios"] if sc["name"] in known]    # (a scenario taken off the list since is left out)
     distance = int(re.search(r"^simulation-distance=(\d+)$", (SERVER_DIR / "server.properties").read_text(), re.M).group(1))
     forced = sorted({(sc["origin"][0] >> 4, sc["origin"][2] >> 4) for sc in recorded if known[sc["name"]].at is not None})
-    o = bytearray((b"PHYSVEC2" if v2 else b"PHYSVEC1") +
+    o = bytearray((b"PHYSVEC3" if v3 else b"PHYSVEC2" if v2 else b"PHYSVEC1") +
                   struct.pack("<iiiI", int(BOT_AT[0] // 16), int(BOT_AT[2] // 16), distance, len(forced)))
     for cx, cz in forced:
         o += struct.pack("<iiii", cx - 1, cz - 1, cx + 1, cz + 1)
@@ -950,6 +1037,10 @@ def emit(in_path: str, out_path: str) -> None:
         o += text(sc["name"]) + struct.pack("<BBd", KINDS.index(kind), 1 if sc.get("on_ground") else 0, -1.0 if step is None else step)
         if v2:
             o += text(type_of(sc["kind"])) + struct.pack("<B", 1 if sc.get("fireproof") else 0)
+        if v3:
+            o += struct.pack("<B", len(sc["attributes"]))
+            for name, value in sc["attributes"]:
+                o += text("minecraft:" + name) + struct.pack("<d", value)
         o += struct.pack("<I", len(sc["blocks"]))
         for x, y, z, block in sc["blocks"]:
             o += struct.pack("<iii", x, y, z) + text(block)
