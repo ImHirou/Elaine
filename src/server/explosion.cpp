@@ -170,7 +170,7 @@ void Game::explode(double x, double y, double z, float radius) {
     };
     // What ServerExplosion computes for one entity: `origin` is where the push is aimed at
     // (the eyes; the feet for a primed TNT).
-    const auto hit = [&](const Aabb& box, double ex, double ey, double ez, double origin_y) {
+    const auto hit = [&](const Aabb& box, double ex, double ey, double ez, double origin_y, double resistance = 0.0) {
         Hit h;
         if (!intersects(box, area)) return h;
         const double dx = ex - x, dy = ey - y, dz = ez - z;
@@ -181,7 +181,9 @@ void Game::explode(double x, double y, double z, float radius) {
         const double len = std::sqrt(ox * ox + oy * oy + oz * oz);
         if (len >= 1.0e-5) h.dir[0] = ox / len, h.dir[1] = oy / len, h.dir[2] = oz / len;  // Vec3.normalize
         h.exposure = seen_percent(x, y, z, box);
-        h.power = (1.0 - dist) * static_cast<double>(h.exposure);  // knock-back multiplier and resistance: 1 and 0
+        // "(1 - dist) * exposure * knockbackMultiplier * (1 - knockbackResistance)": a multiplier of
+        // one, and what lives resists by its explosion_knockback_resistance.
+        h.power = (1.0 - dist) * static_cast<double>(h.exposure) * (1.0 - resistance);
         return h;
     };
 
@@ -196,7 +198,8 @@ void Game::explode(double x, double y, double z, float radius) {
                                                             : kLowHeight;
         const float eye = pose_now == pose::kStanding ? kEyeStanding : pose_now == pose::kCrouching ? kEyeCrouching : kEyeLow;
         const Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, height), ents_.x[pi], ents_.y[pi],
-                          ents_.z[pi], ents_.y[pi] + static_cast<double>(eye));
+                          ents_.z[pi], ents_.y[pi] + static_cast<double>(eye),
+                          ents_.attrs.value(ents_.slot[pi], entity::attr::kExplosionKnockbackResistance));
         if (!h.in_reach || players_[pi].flying || players_[pi].spectator()) continue;  // (Level.getEntities: NO_SPECTATORS)
         knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
     }
@@ -253,7 +256,8 @@ void Game::explode(double x, double y, double z, float radius) {
             if (row < np) continue;
             const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
             const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
-                              ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
+                              ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height),
+                              ents_.attrs.value(slot, entity::attr::kExplosionKnockbackResistance));
             if (!h.in_reach) continue;
             if (movers_[slot].kind == proto::gen::physics::kMoverArmorStand) {
                 // brokenByAnything (it holds nothing to drop), then kill.

@@ -168,6 +168,7 @@ class Attributes {
     // every one of them dirty. False: bytes this build does not know; nothing was taken then.
     void save(u32 slot, base::ByteBuf& out) const;
     bool load(u32 slot, proto::Reader& r);
+    static bool readable(std::span<const u8> bytes);  // are these such bytes, whole and nothing more?
 
     const Instance* instance(u32 slot, u32 a) const;  // null: its supplier's (or the bonus alone)
 

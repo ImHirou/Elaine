@@ -20,7 +20,7 @@
 //                      kind 4 sign:    u8 flags (1 waxed, 2 allow_op_features), its front text and its
 //                                      back text (VarInt n + n bytes each: SignText.STREAM_CODEC, n = 0
 //                                      for an empty side), then a kept tag. Of any of the four signs
-//   entities         u8 version (3; 2 has no tag behind a record, 1 no kind 4 either), then until the end
+//   entities         u8 version (4; 3 has no attributes, 2 no tag behind a record either, 1 no kind 4), then until the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
 //                      float yaw, pitch, head yaw, u8 flags (1 on the ground, 2 no gravity),
 //                      double fall distance
@@ -28,6 +28,8 @@
 //                      kind 2 tnt:     i16 fuse
 //                      kind 3 other:   nothing more
 //                      kind 4 falling: VarInt block state, i32 time, u8 flags (1 DropItem, 2 CancelDrop)
+//                      then what a tag said of it (VarInt n + n bytes: a compound, n = 0 for nothing),
+//                      and - of kind 3 - its attributes (VarInt n + n bytes: entity::Attributes::save)
 //   a stack          as a client sends one (ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC), and read
 //                    by the same reader: a file is trusted no further than a client.
 //
@@ -380,12 +382,20 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
         }
         // What a tag said of it, as a tag (write_cold_tag): VarInt n + n bytes, n = 0 for nothing.
         base::ByteBuf told;
-        if (ents_.cold(row) || (ents_.shared_flags[row] & ((1u << 5) | (1u << 6))) || fire_of(row) != 0) {
+        const bool living = entity_type::kInfo[type].living;
+        if (ents_.cold(row) || (ents_.shared_flags[row] & ((1u << 5) | (1u << 6))) || fire_of(row) != 0 ||
+            (living && max_health(row) != type_health(type))) {
             nbt::Writer w(told);
             w.root(nbt::kCompound);
             write_cold_tag(row, w);
             w.end_compound();
         }
+        put_counted(out, {told.data, told.len});
+        // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
+        // for what has none or was never asked for one.
+        if (is_item || is_falling || type == entity_type::kTnt) continue;
+        told.clear();
+        if (living && (ents_.attrs.touched(slot) || ents_.attrs.implicit_bonus(slot))) ents_.attrs.save(slot, told);
         put_counted(out, {told.data, told.len});
     }
 }
@@ -426,6 +436,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             r.ok = false;
         }
         const std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
+        const std::span<const u8> attributes = version >= 4 && record == kOther ? r.bytes(r.varint()) : std::span<const u8>{};
         if (!r.ok || type >= entity_type::kCount || ents_.size() >= entity::kMaxEntities) break;
         // Numbers that are none put an entity nowhere: such a record is passed over (Entity.load
         // refuses a position that is not finite).
@@ -463,9 +474,19 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             } else if (mover == gp::kMoverLiving || mover == gp::kMoverArmorStand) {
                 start_ticking(slot, mover);
                 enter_push_grid(slot, x, z, entity_type::kInfo[type].width);
+            } else if (entity_type::kInfo[type].living) {
+                attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
             }
         }
         if (slot == kNone) continue;
+        // Its attributes, before what a tag said of it: its health is held to what they allow.
+        // (AttributeMap.apply: all of them are dirty - whoever sees it is told again.)
+        if (!attributes.empty()) {
+            Reader kept(attributes);
+            if (!ents_.attrs.load(slot, kept) || !kept.done())
+                LOG_ERROR("chunk %d, %d: an entity's attributes are not ones this server reads", c.x, c.z);
+            attributes_loaded(ents_.by_slot(slot));
+        }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
         if (flags & kNoGravity) {

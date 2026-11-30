@@ -113,8 +113,26 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     // ---- LivingEntity, Mob, AgeableMob
     if (info.living) {
-        if (const nbt::Tag health = tag.get("Health"); health.numeric())  // setHealth: clamped to what it may have
-            c.health = std::clamp(static_cast<float>(health.as_double()), 0.0f, info.max_health);
+        // LivingEntity.readAdditionalSaveData: its attributes, then its health - which is held to
+        // what the attributes say it may have, when the tag is put on the entity.
+        read_attributes_tag(tag.get("attributes"), out.attributes);
+        u32 weight = 0;
+        for (const TagAttribute& a : out.attributes) {
+            if (attribute_refused(a.attribute, a.base, false, why)) return false;
+            if (a.attribute == entity::attr::kScale && !a.modifiers.empty()) {
+                why = "Entities of another size";
+                return false;
+            }
+            for (const entity::Modifier& m : a.modifiers) weight += static_cast<u32>(m.id().size()) + 24;
+        }
+        if (weight > kMaxModifierBytes) {
+            why = "Entities with that many attribute modifiers";
+            return false;
+        }
+        if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
+            out.health = static_cast<float>(health.as_double());
+            out.has_health = true;
+        }
         if (const nbt::Tag worn = tag.get("equipment"); worn.type == nbt::kCompound) {  // EntityEquipment.CODEC
             for (u32 slot = 0; slot < equip::kCount; ++slot) {
                 const nbt::Tag stack = worn.get(kSlotNames[slot]);
@@ -207,8 +225,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.drop_item = !tag.get("DropItem") || flag(tag, "DropItem");
         out.cancel_drop = flag(tag, "CancelDrop");
     }
-    out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.health >= 0.0f || c.age || c.forced_age ||
-                   c.air != 300 || c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed ||
+    out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != 300 ||
+                   c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -234,10 +252,28 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         // Entity.load: onGround is what the tag says - what it stands on, its first move finds.
         if (t.on_ground) movers_[slot].body.on_ground = true;
     }
-    if (!t.has_cold) return;
+    // LivingEntity.readAdditionalSaveData: "getAttributes().apply(...)" - an attribute its type
+    // has not is passed over - then "setHealth(input.getFloatOr("Health", getMaxHealth()))": a
+    // health that is held to what it may be now, and is all of that where the tag names none.
+    bool healthy = false;
+    float health = 0.0f;
+    if (entity_type::kInfo[ents_.type[row]].living) {
+        if (!t.attributes.empty()) {
+            for (const TagAttribute& a : t.attributes)
+                if (ents_.attrs.has(slot, a.attribute)) ents_.attrs.apply(slot, a.attribute, a.base, a.modifiers);
+            attributes_loaded(row);
+        }
+        const float most = max_health(row);
+        if (t.has_health)
+            health = std::clamp(t.health, 0.0f, most), healthy = true;
+        else if (most != type_health(ents_.type[row]))
+            health = most, healthy = true;
+    }
+    if (!t.has_cold && !healthy) return;
     const bool worn = std::any_of(std::begin(t.cold.worn), std::end(t.cold.worn), [](const ItemStack& s) { return !s.empty(); });
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
+    if (healthy) c.health = health;
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) tracker_.show_equipment(row, c.worn, out_.data());
@@ -277,8 +313,12 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (ents_.type[row] == entity_type::kArmorStand && (ents_.shared_flags[row] & (1u << 5))) w.put_byte("Invisible", 1);
     if (const i32 fire = fire_of(row)) w.put_short("Fire", static_cast<i16>(fire));
     const entity::Cold* c = ents_.cold(row);
-    if (!c) return;
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+    // Its health - also where nothing ever set it, but it may have more or less than its type:
+    // read back without one, it would be given all it may have (apply_entity_tag).
+    if (info.living && !(c && c->health >= 0.0f) && row >= players_.size() && max_health(row) != type_health(ents_.type[row]))
+        w.put_float("Health", type_health(ents_.type[row]));
+    if (!c) return;
     if (!c->name.empty()) w.put_raw("CustomName", static_cast<nbt::Type>(c->name[0]), {c->name.data() + 1, c->name.size() - 1});
     if (c->bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c->bits & cold::kSilent) w.put_byte("Silent", 1);

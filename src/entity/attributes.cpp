@@ -467,24 +467,31 @@ void Attributes::save(u32 slot, base::ByteBuf& out) const {
     }
 }
 
-bool Attributes::load(u32 slot, proto::Reader& r) {
-    struct Read {
+namespace {
+struct Loaded {
+    struct One {
         u8 attribute;
         double base;
         std::vector<Modifier> modifiers;
     };
-    const u8 flags = r.u8v();
     u64 touched = 0;
-    if (!read_varlong(r, touched) || (flags & ~kSavedBonus) || (touched >> attr::kCount)) return r.ok = false;
+    bool bonus = false;
+    std::vector<One> said;
+};
+
+bool read_saved(proto::Reader& r, Loaded& out) {
+    const u8 flags = r.u8v();
+    if (!read_varlong(r, out.touched) || (flags & ~kSavedBonus) || (out.touched >> attr::kCount)) return r.ok = false;
+    out.bonus = (flags & kSavedBonus) != 0;
     const u32 n = r.varint();
     if (!r.ok || n > attr::kCount) return r.ok = false;
-    std::vector<Read> read(n);
+    out.said.resize(n);
     u64 named = 0;
-    for (Read& in : read) {
+    for (Loaded::One& in : out.said) {
         in.attribute = r.u8v();
         in.base = r.f64();
         const u32 k = r.varint();
-        if (!r.ok || in.attribute >= attr::kCount || !((touched >> in.attribute) & 1) || ((named >> in.attribute) & 1) ||
+        if (!r.ok || in.attribute >= attr::kCount || !((out.touched >> in.attribute) & 1) || ((named >> in.attribute) & 1) ||
             k > kSavedModifiers)
             return r.ok = false;
         named |= 1ull << in.attribute;
@@ -499,20 +506,33 @@ bool Attributes::load(u32 slot, proto::Reader& r) {
             in.modifiers.push_back(make_modifier(id, amount, op));
         }
     }
+    return true;
+}
+}  // namespace
+
+bool Attributes::readable(std::span<const u8> bytes) {
+    proto::Reader r(bytes);
+    Loaded loaded;
+    return read_saved(r, loaded) && r.done();
+}
+
+bool Attributes::load(u32 slot, proto::Reader& r) {
+    Loaded loaded;
+    if (!read_saved(r, loaded)) return false;
     if (!living(slot)) return true;  // (nothing of it is this entity's: it has no attributes)
     Head& h = head_[slot];
-    const u64 mine = attr::kHas[h.supplier];
+    const u64 mine = loaded.touched & attr::kHas[h.supplier];
     // AttributeMap.apply: every instance the tag names - which is every one that existed.
     for (u32 a = 0; a < attr::kCount; ++a) {
-        if (!((touched & mine) >> a & 1)) continue;
-        const auto it = std::find_if(read.begin(), read.end(), [&](const Read& in) { return in.attribute == a; });
-        if (it != read.end())
+        if (!((mine >> a) & 1)) continue;
+        const auto it =
+            std::find_if(loaded.said.begin(), loaded.said.end(), [&](const Loaded::One& in) { return in.attribute == a; });
+        if (it != loaded.said.end())
             apply(slot, a, it->base, it->modifiers);
         else
             apply(slot, a, attr::kBase[h.supplier][a], {});
     }
-    if ((flags & kSavedBonus) && ((touched & mine) >> attr::kFollowRange & 1) && !instance(slot, attr::kFollowRange))
-        h.implicit_bonus = 1;
+    if (loaded.bonus && ((mine >> attr::kFollowRange) & 1) && !instance(slot, attr::kFollowRange)) h.implicit_bonus = 1;
     return true;
 }
 

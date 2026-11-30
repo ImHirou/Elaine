@@ -189,6 +189,8 @@ void Game::on_swap_hands(u32 pi) {
 void Game::sync_menus() {
     const u32 n = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < n; ++pi) {
+        // (ServerPlayer.tick ends with updatePlayerAttributes: here, where its tick is.)
+        if (UNLIKELY(dirty_[pi] & kAttrDirty)) update_player_attributes(pi);
         if (LIKELY(!(dirty_[pi] & kMenuDirty))) continue;
         dirty_[pi] &= static_cast<u8>(~kMenuDirty);
         Player& p = players_[pi];

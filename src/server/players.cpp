@@ -5,14 +5,14 @@
 //   ServerGamePacketListenerImpl.handleMovePlayer / handlePlayerPositionChange / handlePlayerCommand
 //   / handleClientInformation, Entity.absSnapTo / absSnapRotationTo, Player.aiStep / updatePlayerPose
 //
-// What is NOT here yet, all of it physics or attributes:
+// What is NOT here yet, all of it physics:
 //   * movement checks ("moved too quickly", "moved wrongly", flying);
 //   * the server's own simulation of the player. In 26.x a player's movement is simulated on both
 //     sides (Player.getMoveSimulationType() is AUTHORITATIVE_SIDE_AND_SERVER): vanilla knows a
 //     player is on the ground before the client says so, and infers jumps (Player.jumpFromGround
 //     gives a velocity that viewers get as set_entity_motion). Here "on the ground" is the flag of
-//     the client's last movement packet, and a player's velocity stays zero;
-//   * attributes: sprinting adds a speed modifier that travels as update_attributes.
+//     the client's last movement packet, and a player's velocity stays zero.
+// (Its attributes are server/attributes.cpp's: who sprints has the modifier vanilla gives it.)
 #include <algorithm>
 #include <cmath>
 
@@ -76,7 +76,8 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
     if (mode != GameType::kSpectator) set_camera(pi, pi);
     send_abilities(pi);
-    touch_inventory(pi);  // what a menu does with a click is the mode's
+    touch_inventory(pi);       // what a menu does with a click is the mode's
+    dirty_[pi] |= kAttrDirty;  // ...and how far it reaches (update_player_attributes, with its next tick)
     return true;
 }
 
@@ -140,9 +141,9 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot) 
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
     if (c.action == sb::PlayerCommand::kStartSprinting)
-        ents_.set_shared_flag(pi, shared_flag::kSprinting, true);
+        set_sprinting(pi, true);
     else if (c.action == sb::PlayerCommand::kStopSprinting)
-        ents_.set_shared_flag(pi, shared_flag::kSprinting, false);
+        set_sprinting(pi, false);
 }
 
 // handleClientInformation -> ServerPlayer.updateOptions: the part other players can see, and the
@@ -165,6 +166,13 @@ void Game::tick_players() {
         if (ack_[pi] >= 0) {
             send(pi, cb::BlockChangedAck{ack_[pi]});
             ack_[pi] = -1;
+        }
+        // LivingEntity.aiStep, of a player's first tick: removeFrost asks for its speed, and from
+        // then on that attribute is one it has (and is told of).
+        if (UNLIKELY(dirty_[pi] & kAttrFresh)) {
+            dirty_[pi] &= static_cast<u8>(~kAttrFresh);
+            change_attribute(pi, entity::attr::kMovementSpeed,
+                             [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
         }
         // LivingEntity.tick: detectEquipmentUpdates, before aiStep. Only for those whose
         // inventory something touched since the last look.
@@ -192,7 +200,10 @@ void Game::tick_players() {
     for (u32 pi = 0; pi < n; ++pi) {
         if (UNLIKELY(players_[pi].camera != Player::kNoCamera)) tick_camera(pi);
         update_swimming(pi);
+        const u8 pose_before = ents_.pose[pi];
         update_pose(pi);
+        // ServerPlayer.updatePlayerAttributes asks whether it crouches: with its next tick.
+        if (UNLIKELY((pose_before == pose::kCrouching) != (ents_.pose[pi] == pose::kCrouching))) dirty_[pi] |= kAttrDirty;
     }
 }
 

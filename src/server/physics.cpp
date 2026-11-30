@@ -140,6 +140,7 @@ void Game::stop_ticking(u32 slot) {
 void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
+    refresh_pending_attributes();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
@@ -222,8 +223,13 @@ void Game::push(u32 row, double x, double y, double z) {
 
 // LivingEntity.tick for what has no brain: aiStep's travel, then pushEntities.
 void Game::tick_living(u32 slot, u32 row) {
-    const phys::Kind& kind = phys::living_kind(ents_.type[row]);
     Mover& mv = movers_[slot];
+    // What its attributes say of how it moves: its type's, for nearly every entity - a Kind that
+    // was made once - or its own.
+    phys::Kind own;
+    if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
+    const phys::Kind& kind = UNLIKELY(mv.own_physics) ? own : phys::living_kind(ents_.type[row]);
+    const bool first_tick = mv.body.first_tick;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
@@ -238,10 +244,17 @@ void Game::tick_living(u32 slot, u32 row) {
     }
     const bool same = still && phys::same_state(motion_before, body_before, m, mv.body);
     store_motion(row, m, mv.body);
+    // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
+    // that is asked for is there from then on - told to whom it is told, and saved.
+    if (UNLIKELY(first_tick))
+        change_attribute(row, entity::attr::kMovementSpeed,
+                         [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
     took_fire(row, mv.body, before, true);  // (what burns, burns on: nothing takes damage)
     move_in_push_grid(slot, m.pos[0], m.pos[2]);
     // ArmorStand.pushEntities: minecarts only.
     const bool pushed = mv.kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
+    // LivingEntity.tick ends with refreshDirtyAttributes: what rests on an attribute that changed.
+    if (UNLIKELY(mv.attr_update)) refresh_attributes(row);
     // A tick that left every bit of it as it was, and nobody pushing: the next will too.
     if (same && !pushed) sleep(slot);
 }

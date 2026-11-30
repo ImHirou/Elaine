@@ -2244,8 +2244,7 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         up, attrs = chain(r[8]), game.get("minecraft:" + r[0], {}).get("attributes") or {}
         if r[7] and "minecraft:max_health" not in attrs:
             die(f"gamedata/entities.json: {r[0]} is a LivingEntity without attributes - run: mcgen.py gamedata")
-        saved[i] = (MOB in up, AGEABLE in up and not (no_baby & set(up)), attrs.get("minecraft:max_health", 0.0),
-                    attrs.get("minecraft:movement_speed", 0.0), attrs.get("minecraft:follow_range", 0.0))
+        saved[i] = (MOB in up, AGEABLE in up and not (no_baby & set(up)))
 
     out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
 #include <string_view>
@@ -2268,19 +2267,15 @@ struct Info {
     bool mob;                         // extends Mob
     bool ageable;                     // extends AgeableMob and can be a baby (AgeableMob.canBeABaby): it saves an age
     bool op_only_data;                // EntityType.onlyOpCanSetNbt: a spawn egg's tag is put on it for an operator only
-    float max_health;                 // the default of its max_health attribute: what a fresh one's Health is
-    double movement_speed;            // ...of movement_speed
-    double follow_range;              // ...of follow_range (a Mob's)
 };
 
 inline constexpr Info kInfo[kCount] = {
 """)
     for i in range(len(rows)):
         name, width, height, eye, tracking, interval, deltas, living, _ = rows[i]
-        mob, ageable, health, speed, follow = saved[i]
+        mob, ageable = saved[i]
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
-                   f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
-                   f"{cfloat32(health)}, {speed!r}, {follow!r}}},  // {name}\n")
+                   f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

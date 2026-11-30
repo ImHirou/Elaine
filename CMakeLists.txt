@@ -212,6 +212,7 @@ add_library(core STATIC
   src/item/stack.cpp
   src/item/recipes.cpp
   src/entity/attributes.cpp
+  src/server/attributes.cpp
   src/entity/store.cpp
   src/entity/tracker.cpp
   src/server/prelogin.cpp

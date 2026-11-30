@@ -486,7 +486,9 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     ack_.push_back(-1);
     chat_index_.push_back(0);
     chat_visibility_.push_back(j.chat_visibility);
-    dirty_.push_back(0);
+    // Its attributes are looked at with its first tick (ServerPlayer.tick: how far it reaches;
+    // LivingEntity.aiStep: its speed).
+    dirty_.push_back(kAttrDirty | kAttrFresh);
     out_.push_back(pool_.get(kOutInitial));
     slot_to_player_[ri][h.slot] = pi;
     online_.store(static_cast<u32>(players_.size()), std::memory_order_relaxed);
@@ -496,6 +498,14 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved->items[i]);
         p.menu.inv.selected = saved->selected;
         show_equipment(pi);  // nobody sees it yet: what it wears is known before anybody does
+        // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
+        // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
+        // abilities.getWalkingSpeed())", so the base of a player's speed is its abilities'
+        // 0.1f again with every visit. A modifier on it stays.
+        Reader kept(saved->attributes.data(), saved->attributes.size());
+        if (!saved->attributes.empty()) ents_.attrs.load(ents_.slot[pi], kept);
+        ents_.attrs.set_base(ents_.slot[pi], entity::attr::kMovementSpeed, static_cast<double>(0.1f));
+        attributes_loaded(pi);
     }
     // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;
@@ -662,6 +672,9 @@ void Game::save_player(u32 pi) {
     d.prev_mode = p.prev_mode;
     d.selected = p.menu.inv.selected;
     for (u32 i = 0; i < inv::kSize; ++i) d.items[i] = p.menu.inv.items[i];
+    player_scratch_.clear();
+    ents_.attrs.save(ents_.slot[pi], player_scratch_);  // (borrowed for a moment: AttributeMap.pack)
+    d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     player_scratch_.clear();
     write_player(player_scratch_, d);
     u64 hash = 0xCBF29CE484222325ull;  // FNV-1a: only ever compared with the one before

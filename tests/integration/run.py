@@ -3948,6 +3948,122 @@ def wet_start(srv: Server) -> Client:
 
 
 @test()
+def attributes_come_with_a_tag(srv: Server):
+    """An entity's attributes (AttributeMap): the ones a tag gives it - read as a vanilla server
+    reads them, which was recorded (tools/vanilla/command_probe.py, section attribute) - and the
+    ones it comes to have by itself; a gravity of its own moves it, to the bit; its health is held
+    to the most it may have; what `/data get` shows of all that is what it would save."""
+    a = wet_start(srv)
+
+    def said(line: str) -> dict:
+        got = run_command(a, line)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    def data(selector: str, path: str) -> str:
+        m = said(f"data get entity {selector} {path}")
+        assert m.get("translate") == "commands.data.entity.query", m
+        return shown(m["with"][-1])
+
+    def summon(tag: str, at: str = "8.5 -60 12.5") -> None:
+        assert said(f"summon pig {at} {tag}").get("translate") == "commands.summon.success", tag
+
+    # A mob that a tag describes has what the tag says, and nothing yet by itself: an attribute is
+    # there once it was asked for (AttributeMap.getInstance), and nobody has asked.
+    summon('{Tags:["plain"]}', "8.5 -40 8.5")
+    summon('{Tags:["light"],attributes:[{id:"minecraft:gravity",base:0.02d},{id:"minecraft:nonsense",base:1d},'
+           '{id:"minecraft:attack_damage",base:5d},7,{id:5}]}', "10.5 -40 8.5")     # ...of what is one, and a pig has
+    assert data("@e[tag=plain,limit=1]", "attributes") == "[]"
+    assert data("@e[tag=light,limit=1]", "attributes") == '[{id: "minecraft:gravity", base: 0.02d}]'
+    # Ten ticks of falling: LivingEntity.travelInAir moves it by its velocity, then takes its
+    # gravity off that and nine hundred and eighty thousandths (a float) of the rest stay.
+    step_game(a, 10)
+
+    def fallen(gravity: float) -> float:
+        y, vy = -40.0, 0.0
+        for _ in range(10):
+            y, vy = y + vy, (vy - gravity) * 0.9800000190734863
+        return y
+
+    assert tag_numbers(data("@e[tag=plain,limit=1]", "Pos[1]")) == [fallen(0.08)]
+    assert tag_numbers(data("@e[tag=light,limit=1]", "Pos[1]")) == [fallen(0.02)]
+    # ...and its first tick asked for its speed (LivingEntity.aiStep: removeFrost).
+    assert data("@e[tag=plain,limit=1]", "attributes") == '[{id: "minecraft:movement_speed", base: 0.25d}]'
+    assert data("@e[tag=light,limit=1]", "attributes") == ('[{id: "minecraft:gravity", base: 0.02d}, '
+                                                           '{id: "minecraft:movement_speed", base: 0.25d}]')
+    run_command(a, "kill @e[type=pig]")
+
+    # The tag, as DataFixerUpper takes it: a base that is missing or no number is 0, a modifier
+    # that is not whole is left out and the others stay, an attribute named twice has the later
+    # base and the modifiers of both.
+    def made(attributes: str) -> str:
+        summon(f'{{Tags:["probe"],attributes:{attributes}}}')
+        shown_now = data("@e[tag=probe,limit=1]", "attributes")
+        run_command(a, "kill @e[tag=probe]")
+        return shown_now
+
+    gravity = lambda rest: f'[{{id: "minecraft:gravity", {rest}}}]'    # noqa: E731
+    assert made('[{id:"gravity",base:0.03d}]') == gravity("base: 0.03d")
+    assert made('[{id:"minecraft:gravity"}]') == gravity("base: 0.0d")
+    assert made('[{id:"minecraft:gravity",base:"heavy"}]') == gravity("base: 0.0d")
+    assert made('[{id:"minecraft:gravity",base:1}]') == gravity("base: 1.0d")
+    assert made('[{id:"Minecraft:Gravity",base:1d},{base:0.5d}]') == "[]"
+    assert made('{}') == "[]" and made('5') == "[]" and made('[5]') == "[]"
+    assert made('[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",amount:0.01d,operation:"add_value"},'
+                '{id:"probe:b",amount:1d,operation:"nonsense"},{id:"probe:c",amount:0.03d,operation:"add_value"},'
+                '{id:"probe:d",amount:"much",operation:"add_value"},{amount:1d,operation:"add_value"}]}]') == gravity(
+        'modifiers: [{amount: 0.01d, id: "probe:a", operation: "add_value"}, '
+        '{amount: 0.03d, id: "probe:c", operation: "add_value"}], base: 0.02d')
+    assert made('[{id:"minecraft:armor",base:1d,modifiers:[{id:"probe:x",amount:2d,operation:"add_value"}]},'
+                '{id:"minecraft:armor",base:3d,modifiers:[{id:"y",amount:0.5f,operation:"add_multiplied_total"}]}]') == (
+        '[{id: "minecraft:armor", modifiers: [{amount: 2.0d, id: "probe:x", operation: "add_value"}, '
+        '{amount: 0.5d, id: "minecraft:y", operation: "add_multiplied_total"}], base: 3.0d}]')
+
+    # Health: all it may have where the tag names none, and never more than that.
+    def health(tag: str) -> str:
+        summon(f'{{Tags:["probe"],{tag}}}')
+        shown_now = data("@e[tag=probe,limit=1]", "Health")
+        run_command(a, "kill @e[tag=probe]")
+        return shown_now
+
+    assert health('NoAI:1b') == "10.0f"
+    assert health('attributes:[{id:"minecraft:max_health",base:40d}]') == "40.0f"
+    assert health('attributes:[{id:"minecraft:max_health",base:40d}],Health:30f') == "30.0f"
+    assert health('attributes:[{id:"minecraft:max_health",base:40d}],Health:50f') == "40.0f"
+    assert health('attributes:[{id:"minecraft:max_health",base:4d}]') == "4.0f"
+    assert health('attributes:[{id:"minecraft:max_health",base:4d}],Health:9f') == "4.0f"
+    assert health('attributes:[{id:"minecraft:max_health",base:-60d}],Health:9f') == "1.0f"      # no attribute is less than its least
+
+    # An entity of another size is not moved as one here: refused, as a baby is. A size of one is none.
+    for scale in ('[{id:"minecraft:scale",base:2d}]', '[{id:"minecraft:scale",base:0.5d}]',
+                  '[{id:"minecraft:scale",base:1d,modifiers:[{id:"probe:big",amount:1d,operation:"add_value"}]}]'):
+        assert said(f"summon pig 8.5 -60 12.5 {{attributes:{scale}}}") == failure(
+            "Entities of another size are not supported by this server yet"), scale
+    assert made('[{id:"minecraft:scale",base:1d}]') == '[{id: "minecraft:scale", base: 1.0d}]'
+    many = ",".join(f'{{id:"probe:a_modifier_with_a_long_name_{i}",amount:1d,operation:"add_value"}}' for i in range(150))
+    assert said(f'summon pig 8.5 -60 12.5 {{attributes:[{{id:"minecraft:armor",modifiers:[{many}]}}]}}') == failure(
+        "Entities with that many attribute modifiers are not supported by this server yet")
+
+    # A mob that no tag describes was made as Mob.finalizeSpawn makes it: it follows a little
+    # further, or less far, than its kind - by a modifier that is kept.
+    assert said("summon pig 8.5 -60 12.5").get("translate") == "commands.summon.success"
+    step_game(a, 1)
+    drawn = re.fullmatch(r'\[\{id: "minecraft:follow_range", modifiers: \[\{amount: (-?[0-9.E-]+)d, id: "minecraft:random_spawn_bonus", '
+                         r'operation: "add_multiplied_base"\}\], base: 16\.0d\}, \{id: "minecraft:movement_speed", base: 0\.25d\}\]',
+                         data("@e[type=pig,limit=1]", "attributes"))
+    assert drawn and abs(float(drawn.group(1))) < 0.11485000000000001, data("@e[type=pig,limit=1]", "attributes")
+    run_command(a, "kill @e[type=pig]")
+
+    # A player: its speed since its first tick, and how far it reaches and is seen since its own
+    # tick looked (ServerPlayer.updatePlayerAttributes) - the bases alone: what a creative player
+    # reaches further by is a modifier that is not kept.
+    assert data("@s", "attributes") == ('[{id: "minecraft:block_interaction_range", base: 4.5d}, '
+                                        '{id: "minecraft:entity_interaction_range", base: 3.0d}, '
+                                        '{id: "minecraft:movement_speed", base: 0.10000000149011612d}, '
+                                        '{id: "minecraft:waypoint_transmit_range", base: 6.0E7d}]')
+
+
+@test()
 def water_spreads(srv: Server):
     """Water flows (FlowingFluid.tick): from a source a block every five game ticks, a level less
     each block, seven blocks far on flat ground - a diamond of 113 cells. With the source gone it
@@ -7388,6 +7504,16 @@ def the_world_is_kept():
         a.send("move_player_pos_rot", struct.pack(">dddffB", *stood, *looked, 1))
         hers = list(server_menu(a))
         assert any(hers), hers
+        # A mob with attributes of its own - a gravity, and more health than its kind with a modifier
+        # on top - and one that was made as mobs are, with what it drew for itself.
+        srv.console('summon pig 20.5 -60 20.5 {Tags:["kept"],PersistenceRequired:1b,Health:33f,attributes:['
+                    '{id:"minecraft:gravity",base:0.02d},{id:"minecraft:max_health",base:40d,modifiers:['
+                    '{id:"test:more",amount:0.5d,operation:"add_multiplied_base"}]}]}')
+        srv.console("summon cow 22.5 -60 20.5")
+        settle(a, ticks=3)
+        srv.console("data get entity @e[type=cow,limit=1] attributes")
+        cows = re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1)
+        assert "minecraft:random_spawn_bonus" in cows and "minecraft:movement_speed" in cows, cows
         # ...and what time it is: a clock that was set and stopped, the ticks of the world.
         srv.console("time pause")
         srv.console("time set 5000")
@@ -7437,6 +7563,17 @@ def the_world_is_kept():
         assert w["slots"][0] == plain("kPorkchop", 1) and w["data"][3] == 100, (w["slots"][:3], w["data"])
         close_window(c)
         settle(c)
+        # The mobs are what they were: the attributes that were their own, the health under them,
+        # the very bonus the cow had drawn.
+        srv.console("data get entity @e[tag=kept,limit=1] attributes")
+        pigs = re.search(r"Pig has the following entity data: (.*)", srv.wait_log("Pig has the following entity data")).group(1)
+        assert pigs == ('[{id: "minecraft:gravity", base: 0.02d}, {id: "minecraft:max_health", modifiers: [{amount: 0.5d, '
+                        'id: "test:more", operation: "add_multiplied_base"}], base: 40.0d}, '
+                        '{id: "minecraft:movement_speed", base: 0.25d}]'), pigs
+        srv.console("data get entity @e[tag=kept,limit=1] Health")
+        srv.wait_log("Pig has the following entity data: 33.0f")
+        srv.console("data get entity @e[type=cow,limit=1] attributes")
+        assert re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1) == cows
         # Alice is back where she stood, with what she had; Bob too, and he had nothing.
         a = srv.client()
         ja = join(a, "Alice", view=3)

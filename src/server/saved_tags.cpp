@@ -546,51 +546,13 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.end_compound();
     };
     if (info.living) {  // ---- LivingEntity.addAdditionalSaveData
-        w.put_float("Health", c.health >= 0.0f ? c.health : info.max_health);
+        // (A player's: what it is made with, and nothing takes any of it yet.)
+        w.put_float("Health", is_player ? 20.0f : c.health >= 0.0f ? c.health : type_health(type));
         w.put_short("HurtTime", 0);
         w.put_short("DeathTime", 0);
         w.put_float("AbsorptionAmount", 0.0f);
         w.put_int("current_impulse_context_reset_grace_time", 0);
-        // AttributeMap.pack: the attributes that were asked for by now. Of a fresh entity those
-        // are its speed and - a Mob's, Mob.finalizeSpawn - how far it follows, with the bonus
-        // every mob is given at random; of a player in creative mode, these four.
-        const auto attribute = [&](std::string_view id, double base) {
-            w.put_string("id", id);
-            w.put_double("base", base);
-        };
-        if (is_player) {
-            w.begin_list("attributes", nbt::kCompound, 4);
-            attribute("minecraft:waypoint_transmit_range", 6.0E7);
-            w.end_compound();
-            attribute("minecraft:movement_speed", info.movement_speed);
-            w.end_compound();
-            attribute("minecraft:entity_interaction_range", 3.0);
-            w.end_compound();
-            attribute("minecraft:block_interaction_range", 4.5);
-            w.end_compound();
-        } else {
-            w.begin_list("attributes", nbt::kCompound, info.mob ? 2 : 1);
-            attribute("minecraft:movement_speed", info.movement_speed);
-            w.end_compound();
-            if (info.mob) {
-                attribute("minecraft:follow_range", info.follow_range);
-                // RandomSource.triangle(0, 0.11485): nothing here follows anything, so the bonus
-                // is not kept - it is made of the entity's UUID, the same every time it is asked.
-                const Uuid id = ents_.uuid[row];
-                const auto unit = [](u64 x) {  // splitmix64, to [0, 1)
-                    x += 0x9E3779B97F4A7C15ull;
-                    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
-                    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
-                    return static_cast<double>((x ^ (x >> 31)) >> 11) * 0x1.0p-53;
-                };
-                w.begin_list("modifiers", nbt::kCompound, 1);
-                w.put_string("id", "minecraft:random_spawn_bonus");
-                w.put_double("amount", 0.11485000000000001 * (unit(id.hi) - unit(id.lo)));
-                w.put_string("operation", "add_multiplied_base");
-                w.end_compound();
-                w.end_compound();
-            }
-        }
+        write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         w.put_byte("FallFlying", 0);
         w.begin_compound("Brain");
         w.begin_compound("memories");

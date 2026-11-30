@@ -656,6 +656,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
     } else if (!entity_type::kInfo[type].living) {
         ents_.set_no_gravity(row, true);
+    } else {
+        attr_pending_.push_back(ents_.handle(row));  // it lives, and nothing here ticks it: refresh_pending_attributes
     }
     return slot;
 }
@@ -1115,6 +1117,7 @@ struct Game::Commands {
         }
         if (g.ents_.size() >= entity::kMaxEntities) return in.fail(tr("commands.summon.failed"));
         const u32 slot = g.summon(type, at[0], at[1], at[2]);
+        g.finalize_spawn(slot);  // SummonCommand.createEntity: Mob.finalizeSpawn, for one that no tag describes
         in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));
         return 1;
     }

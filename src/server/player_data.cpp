@@ -3,6 +3,7 @@
 
 #include <cmath>
 
+#include "entity/attributes.hpp"
 #include "proto/wire.hpp"
 
 namespace server {
@@ -25,12 +26,16 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_u8(p, d.selected);
     out.commit(proto::put_varint(p, inv::kSize));
     for (const ItemStack& s : d.items) item::write_untrusted(out, s);
+    p = out.reserve(proto::kVarIntMaxBytes + d.attributes.size());
+    p = proto::put_varint(p, static_cast<u32>(d.attributes.size()));
+    if (!d.attributes.empty()) p = proto::put_bytes(p, d.attributes.data(), d.attributes.size());
+    out.commit(p);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
     proto::Reader r(bytes);
     const u8 version = r.u8v();
-    if (version != 1 && version != record::kPlayerVersion) return false;
+    if (version < 1 || version > record::kPlayerVersion) return false;
     const u8 flags = r.u8v();
     if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying)) return false;
     out.on_ground = flags & record::kPlayerOnGround;
@@ -60,6 +65,12 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         if (v == item::Verdict::kUnsupported) out.items[i] = {};
     }
     for (u32 i = n; i < inv::kSize; ++i) out.items[i] = {};
+    out.attributes.clear();
+    if (version >= 3) {
+        const std::span<const u8> attributes = r.byte_array(record::kPlayerAttributeBytes);
+        if (!r.ok || (!attributes.empty() && !entity::Attributes::readable(attributes))) return false;
+        out.attributes.assign(attributes.begin(), attributes.end());
+    }
     return r.done();
 }
 

@@ -82,6 +82,8 @@ class Game {
     // dirty_ bits: what a player's tick has to look at again.
     static constexpr u8 kMenuDirty = 1;   // slots may differ from what the client was told (Menu::send_changes)
     static constexpr u8 kEquipDirty = 2;  // hands or armour may differ from what viewers were told
+    static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
+    static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
 
     // How a block is set: the flags of Level.setBlock that mean something here (Block.UPDATE_*).
     static constexpr u32 kUpdateNeighbors = 1;       // the six neighbours hear neighborChanged
@@ -353,10 +355,10 @@ class Game {
         if (!stack.empty()) stack.shrink(1);
         touch_inventory(pi);
     }
-    // Player.blockInteractionRange / entityInteractionRange: the attribute, and what ServerPlayer
-    // adds for a creative player (CREATIVE_BLOCK_INTERACTION_RANGE_MODIFIER, ..._ENTITY_...).
-    double block_reach(u32 pi) const { return players_[pi].instabuild() ? 4.5 + 0.5 : 4.5; }
-    double entity_reach(u32 pi) const { return players_[pi].instabuild() ? 3.0 + 2.0 : 3.0; }
+    // Player.blockInteractionRange / entityInteractionRange: the attribute - with what ServerPlayer
+    // adds to it for a creative player, a modifier like any other (update_player_attributes).
+    double block_reach(u32 pi) const { return ents_.attrs.value(ents_.slot[pi], entity::attr::kBlockInteractionRange); }
+    double entity_reach(u32 pi) const { return ents_.attrs.value(ents_.slot[pi], entity::attr::kEntityInteractionRange); }
     void send_abilities(u32 pi);
     bool in_range_of_ground(u32 pi) const;
     void sync_menus();
@@ -405,6 +407,11 @@ class Game {
         u8 patience = 0;      // an item that was asked whether it rests and did not: how long until it is asked again
         u32 cell = 0;         // its place in its cell of push_grid_, which is cell (gx, gz)
         i32 gx = 0, gz = 0;
+        // What lives: are the attributes its tick reads its own (else: its type's, and a Kind
+        // that was made once), and has one changed that its tick is to look at
+        // (LivingEntity.refreshDirtyAttributes)? Both are attribute_changed()'s to set.
+        bool own_physics = false;
+        bool attr_update = false;
         u64 retry = 0;  // ...not before this tick
         phys::Body body;
     };
@@ -448,6 +455,41 @@ class Game {
     void leave_push_grid(u32 slot);
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
+
+    // ---- attributes (server/attributes.cpp). An entity's are entity::Attributes' (ents_.attrs),
+    // which anybody reads; whoever writes one writes it here, because more follows from a write
+    // than the value: who is told, whose tick reads it, what rests on it.
+    // What a tag or a command may put on one entity, in bytes of modifiers as a packet carries
+    // them (entity::Attributes::weight): vanilla has no end to it, and one update_attributes
+    // has to fit a frame. (Chosen without a measurement.)
+    static constexpr u32 kMaxModifierBytes = 8192;
+    // `write(attributes, slot)` changes attribute `a` of the entity in `row`; then what follows.
+    template <class F>
+    void change_attribute(u32 row, u32 a, F&& write) {
+        write(ents_.attrs, ents_.slot[row]);
+        attribute_changed(row, a);
+    }
+    void attribute_changed(u32 row, u32 a);
+    void attributes_loaded(u32 row);
+    phys::AttributeValues physics_values(u32 slot) const;
+    void refresh_attributes(u32 row);
+    void refresh_pending_attributes();
+    void finalize_spawn(u32 slot);
+    void set_sprinting(u32 pi, bool on);
+    void update_player_attributes(u32 pi);
+    float max_health(u32 row) const;
+    static float type_health(u32 type);
+    void set_health(u32 row, float health);
+    // An attribute this server does not act on, with the value it would get: refused, in `why`.
+    static bool attribute_refused(u32 a, double value, bool player, std::string& why);
+    // The attributes a tag gives an entity (AttributeInstance.Packed.LIST_CODEC), read.
+    struct TagAttribute {
+        u8 attribute;
+        double base;
+        std::vector<entity::Modifier> modifiers;
+    };
+    static void read_attributes_tag(nbt::Tag list, std::vector<TagAttribute>& out);
+    void write_attributes_tag(u32 row, nbt::Writer& w) const;
 
     // ---- the world's clocks (server/time.cpp)
     void tick_clocks(bool runs);
@@ -512,6 +554,9 @@ class Game {
     struct EntityTag {
         entity::Cold cold;
         bool has_cold = false;
+        std::vector<TagAttribute> attributes;  // `attributes`
+        bool has_health = false;               // `Health`, as the tag has it: what it may be is the attribute's to say
+        float health = 0;
         double motion[3] = {0, 0, 0};
         bool has_motion = false, has_rotation = false;
         float yaw = 0, pitch = 0;
@@ -892,6 +937,9 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
+    // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
+    // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
+    std::vector<entity::Handle> attr_pending_;
     std::vector<u32> push_scratch_;
     std::vector<world::BlockAt> blown_;  // explode(): the blocks one explosion reaches
     world::BlastScratch blast_scratch_;

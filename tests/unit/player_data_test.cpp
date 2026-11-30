@@ -13,6 +13,7 @@
 #include <limits>
 
 #include "base/workers.hpp"
+#include "entity/store.hpp"
 #include "proto/wire.hpp"
 #include "server/files.hpp"
 #include "server/player_data.hpp"
@@ -57,6 +58,24 @@ Bytes head(u8 version, u8 flags, double x, double y, double z, float yaw, float 
 Bytes head2(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{2, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
+// Version 3: the same head, and behind the stacks the player's attributes.
+Bytes head3(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 3;
+    return out;
+}
+Bytes vl(u64 v) {  // a VarLong
+    Bytes out;
+    for (; v >= 0x80; v >>= 7) out.push_back(static_cast<u8>(v | 0x80));
+    out.push_back(static_cast<u8>(v));
+    return out;
+}
+Bytes str(std::string_view s) { return vi(static_cast<u32>(s.size())) + Bytes(s.begin(), s.end()); }
+// Attributes as entity::Attributes keeps them (src/entity/attributes.cpp): no flags; gravity (18),
+// luck (21) and movement_speed (26) exist; of them luck is not what a player is made with - a
+// base of 2.5, and one permanent modifier, probe:x, 0.5, add_multiplied_base (1).
+const Bytes kAttributes = Bytes{0} + vl((1ull << 18) | (1ull << 21) | (1ull << 26)) + vi(1) + Bytes{21} + f64(2.5) + vi(1) +
+                          str("probe:x") + f64(0.5) + Bytes{1};
 // ...and `n` stacks, of which those named are not empty.
 Bytes stacks(u32 n, std::initializer_list<std::pair<u32, Bytes>> filled) {
     Bytes out = vi(n);
@@ -116,10 +135,12 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.items[0] = item::ItemStack(it::kDirt, 64);
     d.items[inv::kHead] = stack_of(kUsedSpear);
     d.items[inv::kOffhand] = item::ItemStack(it::kStone, 2);
+    d.attributes = kAttributes;
 
     const Bytes expected =
-        head2(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
-        stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}});
+        head3(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
+        vi(static_cast<u32>(kAttributes.size())) + kAttributes;
     EXPECT_EQ(written(d), expected);
 
     PlayerData back;
@@ -135,7 +156,54 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.mode, 3);
     EXPECT_EQ(back.prev_mode, 0);
     for (u32 i = 0; i < inv::kSize; ++i) EXPECT_TRUE(item::matches(back.items[i], d.items[i])) << "slot " << i;
+    EXPECT_EQ(back.attributes, kAttributes);
     EXPECT_EQ(written(back), expected);
+}
+
+// The attributes of a file are an entity's when they are put on one: the instances that existed,
+// the base and the modifier that were its own.
+TEST(PlayerData, ItsAttributesAreAnEntitys) {
+    entity::Store store;
+    entity::Store::Moves moved;
+    const u32 slot = store.slot[store.create(proto::gen::entity_type::kPlayer, true, Uuid{1, 2}, 0, 0, 0, 0, 0, moved)];
+    proto::Reader r(kAttributes.data(), kAttributes.size());
+    ASSERT_TRUE(store.attrs.load(slot, r));
+    EXPECT_TRUE(r.done());
+    namespace attr = entity::attr;
+    EXPECT_EQ(store.attrs.touched(slot), (1ull << attr::kGravity) | (1ull << attr::kLuck) | (1ull << attr::kMovementSpeed));
+    EXPECT_EQ(store.attrs.base(slot, attr::kLuck), 2.5);
+    EXPECT_EQ(store.attrs.value(slot, attr::kLuck), 2.5 + 2.5 * 0.5);
+    EXPECT_TRUE(store.attrs.has_modifier(slot, attr::kLuck, "probe:x"));
+    EXPECT_EQ(store.attrs.value(slot, attr::kGravity), 0.08);
+    base::ByteBuf again;
+    store.attrs.save(slot, again);
+    EXPECT_EQ(Bytes(again.data, again.data + again.len), kAttributes);
+}
+
+TEST(PlayerData, AnOlderFileHasNoAttributes) {
+    PlayerData d;
+    d.attributes = kAttributes;  // must not survive the read
+    ASSERT_TRUE(read_player(head2(0, 1, 0, 0, 64, 0, 0, 0, 0) + stacks(1, {}), d));
+    EXPECT_TRUE(d.attributes.empty());
+    // ...and one of this version has them, be it none.
+    ASSERT_TRUE(read_player(head3(0, 1, 0, 0, 64, 0, 0, 0, 0) + stacks(1, {}) + vi(0), d));
+    EXPECT_TRUE(d.attributes.empty());
+    EXPECT_FALSE(read_player(head3(0, 1, 0, 0, 64, 0, 0, 0, 0) + stacks(1, {}), d)) << "cut off before them";
+    // Bytes that are no attributes: an attribute nobody has, an operation there is none of, more behind them.
+    const auto with = [&](const Bytes& attributes) {
+        return read_player(
+            head3(0, 1, 0, 0, 64, 0, 0, 0, 0) + stacks(1, {}) + vi(static_cast<u32>(attributes.size())) + attributes, d);
+    };
+    EXPECT_TRUE(with(kAttributes));
+    EXPECT_FALSE(with(Bytes{0} + vl(1ull << 40) + vi(0)));
+    EXPECT_FALSE(with(Bytes{2} + vl(0) + vi(0)));
+    EXPECT_FALSE(with(Bytes{0} + vl(1ull << 21) + vi(1) + Bytes{21} + f64(1.0) + vi(1) + str("probe:x") + f64(0.5) + Bytes{3}));
+    EXPECT_FALSE(with(Bytes{0} + vl(1ull << 21) + vi(1) + Bytes{21} + f64(1.0) + vi(1) + str("Probe:X") + f64(0.5) + Bytes{1}));
+    EXPECT_FALSE(with(Bytes{0} + vl(1ull << 21) + vi(1) + Bytes{18} + f64(1.0) + vi(0))) << "an instance that does not exist";
+    EXPECT_FALSE(with(kAttributes + Bytes{0}));
+    Bytes cut = kAttributes;
+    cut.pop_back();
+    EXPECT_FALSE(with(cut));
 }
 
 TEST(PlayerData, FlagsAndFewerSlots) {
@@ -162,7 +230,7 @@ TEST(PlayerData, WhatIsNotAPlayerIsRefused) {
     const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
     EXPECT_TRUE(read_player(head(1, 0, 3.0E7, -2.0E7, -3.0E7, 179.0f, 90.0f, 0) + none, d));  // the edges are places
     EXPECT_FALSE(read_player({}, d));
-    EXPECT_FALSE(read_player(head(3, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "a version this server does not know";
+    EXPECT_FALSE(read_player(head(4, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "a version this server does not know";
     EXPECT_TRUE(read_player(head2(0, 2, 0, 0, 0, 0, 0, 0, 0) + none, d));
     EXPECT_EQ(d.mode, 2);
     EXPECT_EQ(d.prev_mode, -1);

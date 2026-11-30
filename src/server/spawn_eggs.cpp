@@ -145,10 +145,14 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     }
     if (ents_.size() >= entity::kMaxEntities) return Used::kPass;
     std::string why;
-    if (summon(type, x, y, z, tag, why, yaw) == kNone) {
+    const u32 made = summon(type, x, y, z, tag, why, yaw);
+    if (made == kNone) {
         LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", players_[pi].name.c_str(), why.c_str());
         return Used::kPass;
     }
+    // EntityType.create: Mob.finalizeSpawn - of which there is, here, the bonus on how far it
+    // follows - before the stack's tag is put on it. (After, here: one the tag gave it stays.)
+    finalize_spawn(made);
     // (Level.gameEvent ENTITY_PLACE: there is nothing that listens. ItemStack.consume is the
     // caller's: a creative player keeps the egg.)
     return Used::kSuccess;
