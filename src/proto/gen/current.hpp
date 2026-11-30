@@ -28,6 +28,7 @@
 #define PROTO_GEN_ATTRIBUTES_HPP \
     "proto/gen/v777/attributes.hpp"  // entity attributes and every type's supplier (through entity/attributes.hpp)
 #define PROTO_GEN_MINING_HPP "proto/gen/v777/mining.hpp"  // destroy times, the tools of items (item/tool.cpp only)
+#define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"      // the loot tables of blocks (server/loot.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)
 #define PROTO_GEN_WORLDGEN_CLIMATE_HPP \

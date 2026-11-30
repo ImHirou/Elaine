@@ -101,13 +101,15 @@ class Hands(Actor):
 
     # What a survivor's client sends of a block it mines (MultiPlayerGameMode): the start and the
     # end are predictions, with a sequence; giving up is not.
-    def start_destroy(self, pos: tuple, face: int = UP) -> None:
+    def destroy_packet(self, action: int, pos: tuple, face: int = UP) -> tuple:
         self.sequence += 1
-        self.c.send("player_action", varint(START_DESTROY) + mc.pack_block_pos(*pos) + bytes([face]) + varint(self.sequence))
+        return ("player_action", varint(action) + mc.pack_block_pos(*pos) + bytes([face]) + varint(self.sequence))
+
+    def start_destroy(self, pos: tuple, face: int = UP) -> None:
+        self.c.send(*self.destroy_packet(START_DESTROY, pos, face))
 
     def stop_destroy(self, pos: tuple, face: int = UP) -> None:
-        self.sequence += 1
-        self.c.send("player_action", varint(STOP_DESTROY) + mc.pack_block_pos(*pos) + bytes([face]) + varint(self.sequence))
+        self.c.send(*self.destroy_packet(STOP_DESTROY, pos, face))
 
     def abort_destroy(self, pos: tuple) -> None:
         self.c.send("player_action", varint(ABORT_DESTROY) + mc.pack_block_pos(*pos) + bytes([DOWN]) + varint(0))
@@ -326,10 +328,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
         def start():
             at.update(pos=spot(dx, what))
+            lock.sync()
             b.select(slot)
             lock.sync()
-            b.start_destroy(at["pos"])
-            b.punch()
+            # (In one write: the arm swings in the tick the block is begun in, on either server.)
+            b.c.send_together(b.destroy_packet(START_DESTROY, at["pos"]), ("punch",))
         return start, until, {"stop": lambda: b.stop_destroy(at["pos"]), "abort": lambda: b.abort_destroy(at["pos"]),
                               "none": None}[end]
 
@@ -337,10 +340,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         """...or lets go in the tick it began: too early, and the block goes a tick later."""
         def start():
             pos = spot(dx, what)
+            lock.sync()
             b.select(slot)
             lock.sync()
-            b.start_destroy(pos)
-            b.stop_destroy(pos)
+            b.c.send_together(b.destroy_packet(START_DESTROY, pos), b.destroy_packet(STOP_DESTROY, pos))
         return (start,)
 
     PICK, DIAMOND, SHEARS, SWORD, SILK, WORN, LASTING, FAST, HAND = range(9)
@@ -364,7 +367,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     mine("stone with an iron pickaxe: cobblestone", *at_once("stone", PICK))
     mine("stone with silk touch: stone", *at_once("stone", SILK))
     mine("stone with a sword: it wears by two, nothing drops", *at_once("stone", SWORD))
-    mine("leaves with shears: at once, and leaves", *hold("oak_leaves[persistent=true]", 0, SHEARS, "none"))
+    mine("grass with shears: at once, and the grass", *hold("short_grass", 0, SHEARS, "none"))
     mine("glass with a pickaxe: nothing", *at_once("glass", PICK))
     mine("glass with silk touch", *at_once("glass", SILK))
     mine("a pickaxe with one use left: it breaks", *at_once("stone", WORN))
@@ -377,11 +380,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # the ground a tick later; one that says so every tick is late for a loop now and then.)
     # A second block begun while the first is counted: the first is told again, the second counts.
     mine("stone begun, then a log beside it, which is held until it gives",
-         lambda: (hold("stone", 0, HAND, dx=0)[0](), spot(1, "oak_log")), 20, lambda: b.start_destroy(above(ground(1, -2))),
+         lambda: (spot(1, "oak_log"), lock.sync(), hold("stone", 0, HAND, dx=0)[0]()), 20,
+         lambda: b.start_destroy(above(ground(1, -2))),
          48, lambda: b.stop_destroy(above(ground(1, -2))))
     mine("a block that is out of reach", lambda: b.start_destroy(above(ground(40, 0))))
     mine("a block that is none", lambda: (lock.console("setblock {} {} {} minecraft:air".format(*above(ground(0, -2)))),
-                                          lock.sync(), b.start_destroy(above(ground(0, -2))), b.stop_destroy(above(ground(0, -2)))))
+                                          lock.sync(), b.c.send_together(b.destroy_packet(START_DESTROY, above(ground(0, -2))),
+                                                                         b.destroy_packet(STOP_DESTROY, above(ground(0, -2))))))
     step("the console makes B an adventurer to mine", lambda: lock.console(f"gamemode adventure {name_b}"))
     mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop"))
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))

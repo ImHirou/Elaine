@@ -215,6 +215,7 @@ add_library(core STATIC
   src/entity/attributes.cpp
   src/server/attributes.cpp
   src/server/mining.cpp
+  src/server/loot.cpp
   src/entity/store.cpp
   src/entity/tracker.cpp
   src/server/prelogin.cpp
@@ -294,6 +295,7 @@ if(MC_TESTS)
       tests/unit/attributes_test.cpp
       tests/unit/item_test.cpp
       tests/unit/mining_test.cpp
+      tests/unit/loot_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp

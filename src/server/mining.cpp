@@ -225,14 +225,20 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
         if (!p.may_build()) return false;  // blockActionRestricted
     }
     const BlockState adjusted = player_will_destroy(pi, pos, state);
+    const bool creative = players_[pi].instabuild();                         // Player.preventsBlockDrops
+    const ItemStack destroyed_with = players_[pi].menu.inv.selected_item();  // as it is before it wears
+    const bool can_destroy = !creative && has_correct_tool(pi, adjusted);
+    // Block.getDrops, for playerDestroy below: asked here, while the block entity is there to be
+    // asked for its name (vanilla keeps the block entity in hand past the block's removal).
+    mined_.clear();
+    if (can_destroy) block_drops(adjusted, pos, destroyed_with, true, mined_);
     // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
     const bool changed = remove_block(pos);
     // (Block.destroy: MovingPistonBlock's alone.)
-    if (players_[pi].instabuild()) return true;                              // Player.preventsBlockDrops
-    const ItemStack destroyed_with = players_[pi].menu.inv.selected_item();  // as it was before it wore
-    const bool can_destroy = has_correct_tool(pi, adjusted);
+    if (creative) return true;
     mine_block(pi, adjusted);
     if (changed && can_destroy) player_destroy(pi, pos, adjusted, destroyed_with);
+    mined_.clear();
     return true;
 }
 
@@ -251,7 +257,18 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
 // ItemStack.mineBlock: the tool wears.
 void Game::mine_block(u32 /*pi*/, BlockState /*state*/) {}
 
-// Block.playerDestroy: what the block drops for this tool. (The statistic and the exhaustion: there are neither.)
-void Game::player_destroy(u32 /*pi*/, BlockPos pos, BlockState state, const ItemStack& /*tool*/) { drop_resources(state, pos); }
+// Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,
+// then its spawnAfterBreak; the statistic and the exhaustion - there are neither) - and the classes
+// that have their own.
+void Game::player_destroy(u32 /*pi*/, BlockPos pos, BlockState state, const ItemStack& tool) {
+    for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
+    mined_.clear();
+    spawn_after_break(state, pos, tool);
+    // IceBlock: water where the ice was, if what is under it is something to lie on or a liquid -
+    // unless the tool keeps ice whole. (Where water evaporates there is none: not in this dimension.)
+    if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&
+        item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
+        set_block(pos, static_cast<BlockState>(gen::block::kWater));
+}
 
 }  // namespace server

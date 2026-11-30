@@ -612,8 +612,12 @@ class Game {
     bool set_block(proto::BlockPos pos, world::BlockState state, u32 flags = kUpdateAll, i32 limit = kUpdateLimit);
     bool remove_block(proto::BlockPos pos);
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit);
-    void drop_resources(world::BlockState state, proto::BlockPos pos);
-    ItemStack block_drop(world::BlockState state);
+    // ---- what a block drops (server/loot.cpp)
+    void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
+                     std::vector<ItemStack>& out);
+    void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
+    void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
+    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
@@ -978,7 +982,9 @@ class Game {
         ItemStack stack;
     };
     std::vector<Collected> collected_;
-    struct Knock {  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
+    std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
+    std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
+    struct Knock {                  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
         bool hit = false;
         double v[3] = {0, 0, 0};
     };

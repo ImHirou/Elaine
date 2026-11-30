@@ -6889,6 +6889,7 @@ def a_survivor_uses_up_what_it_uses(srv: Server):
 
 
 START_DESTROY, ABORT_DESTROY, STOP_DESTROY = 0, 2, 3     # ServerboundPlayerActionPacket.Action
+ENCHANTMENT = {name: i for i, name in enumerate(mc.load_registry("enchantment"))}   # minecraft:enchantment ids
 MINING_EVENTS = (2019, 2020)    # LevelEvent.PARTICLES_DESTROY_PROGRESS, ...AND_SOUND_...: one a tick of mining, to the miner too
 
 
@@ -7052,6 +7053,87 @@ def a_survivor_mines(srv: Server):
     hold(a, 1)
     dig(a, rock, next(seq))
     assert ticks() == {rock: stone}
+
+
+def enchantments(**levels) -> dict:
+    """An ENCHANTMENTS component for item_stack(): ItemEnchantments.STREAM_CODEC, a map of enchantment to level."""
+    ids = sorted((ENCHANTMENT["minecraft:" + name], level) for name, level in levels.items())
+    return {"kEnchantments": varint(len(ids)) + b"".join(varint(i) + varint(level) for i, level in ids)}
+
+
+def give_stack(c: Client, slot: int, item: str, components: dict) -> None:
+    c.send("set_creative_mode_slot", struct.pack(">h", slot) + mc.item_stack(I[item], 1, components))
+
+
+@test()
+def what_a_mined_block_gives(srv: Server):
+    """Block.getDrops for the tool in the miner's hand (server/loot.cpp runs the jar's tables): silk
+    touch takes the block as it is, shears the grass, the wrong tool nothing; a double slab is two,
+    a chest keeps its name - and the classes with a word of their own to say when a player has
+    broken them: ice leaves water, an infested stone a silverfish."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    PICK, SILK, SHEARS, HAND = 0, 1, 2, 8
+    give(a, 36 + PICK, I["kIronPickaxe"])
+    give_stack(a, 36 + SILK, "kIronPickaxe", enchantments(silk_touch=1))
+    give(a, 36 + SHEARS, I["kShears"])
+    settle(a)
+    change_mode(a, "gamemode survival")
+    a.send("move_player_status_only", b"\x01")
+    collect(a)
+    air, seq = 0, iter(range(1, 200))
+    spot = iter((x, -60, z) for z in (6, 10) for x in range(4, 13))
+
+    def mined(what: str, slot: int, wait: int) -> tuple:
+        """A block of `what` set and mined with hotbar `slot`: where it was, and what Alice was told
+        of blocks afterwards. `wait`: the ticks to hold on for - 0 for what goes at once."""
+        pos = next(spot)
+        run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:{what}")
+        hold(a, slot)
+        dig(a, pos, next(seq))
+        if wait:
+            mine_for(a, pos, wait)
+            dig(a, pos, next(seq), STOP_DESTROY)
+        return pos, collect(a)
+
+    def gave(what: str, slot: int, wait: int) -> list:
+        pos, told = mined(what, slot, wait)
+        assert told == {pos: air}, (what, told)
+        return items_at(a, pos)
+
+    # Stone is a tenth of a block a tick to a pickaxe (0.7 of it is enough), glass a ninth to anything.
+    assert gave("stone", PICK, 6) == [(I["kCobblestone"], 1)]
+    assert gave("stone", SILK, 6) == [(I["kStone"], 1)]
+    assert gave("glass", PICK, 7) == []
+    assert gave("glass", SILK, 7) == [(I["kGlass"], 1)]
+    assert gave("short_grass", SHEARS, 0) == [(I["kShortGrass"], 1)]
+    assert gave("stone_slab[type=double]", PICK, 12) == [(I["kStoneSlab"], 2)]
+    assert gave("pink_petals[flower_amount=3]", HAND, 0) == [(I["kPinkPetals"], 3)]
+    assert gave("diamond_ore", PICK, 12) == [(I["kDiamond"], 1)]
+    assert gave("diamond_ore", SILK, 12) == [(I["kDiamondOre"], 1)]
+    # A chest that was given a name drops as a chest of that name.
+    pos = next(spot)
+    run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:chest{{CustomName:Loot}}")
+    hold(a, HAND)
+    dig(a, pos, next(seq))
+    mine_for(a, pos, 60)        # 2.5 to break: a 75th a tick by hand
+    dig(a, pos, next(seq), STOP_DESTROY)
+    assert collect(a) == {pos: air}
+    chest, = [e for e in of_type(a, "kItem").values() if all(pos[i] <= e.spawned[0][i] < pos[i] + 1 for i in range(3))]
+    stack = chest.data[mc.ITEM_DATA["kItem"]][1]
+    assert stack[:2] == (I["kChest"], 1) and plain_text(stack[2]["kCustomName"]) == "Loot", stack
+
+    # An infested stone drops nothing and lets a silverfish out - but not to silk touch.
+    # (What silk touch takes of it is the stone it looks like.)
+    assert gave("infested_stone", SILK, 17) == [(I["kStone"], 1)] and not of_type(a, "kSilverfish")
+    assert gave("infested_stone", HAND, 17) == [] and len(of_type(a, "kSilverfish")) == 1
+    # Ice gives nothing and leaves water where it stood on something; silk touch takes the ice.
+    assert gave("ice", SILK, 12) == [(I["kIce"], 1)]
+    pos, told = mined("ice", HAND, 12)
+    assert told[pos] == mc.BLOCK["kWater"] and items_at(a, pos) == [], told
 
 
 @test()

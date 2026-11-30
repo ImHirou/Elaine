@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mining: what a block asks of whoever breaks it, and what a tool answers.
 
-Emitted file:
+Emitted files:
   mining.hpp          by block: its destroy time (BlockBehaviour.Properties.destroyTime) and whether it drops only
                       to the right tool (requiresCorrectToolForDrops); the hook of its class that a player's
                       breaking runs, where the server has a word for it. By item: its default TOOL component as
                       rows - the rules in their order, each over a set of blocks (a tag or a list, flattened into
                       bits by block id). Include through src/item/tool.hpp.
+  loot.hpp            the loot table of every block, as rows: pools, entries, conditions, functions
+                      (LootCompiler). server/loot.cpp only.
 
 Inputs: gamedata/states.json and blocks.json, items.json (`mcgen.py gamedata`), reports/item_components
-(`mcgen.py reports`), the jar's block tags.
+(`mcgen.py reports`), the jar's block, item and enchantment tags, its loot tables and predicates.
 """
 from __future__ import annotations
+
+import json
 
 from mcgen import die
 
@@ -53,7 +57,9 @@ def _bits(members, words: int) -> str:
 FLOAT_MAX = "3.4028235e+38"
 
 
-def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placeable: set, flatten_tags, cfloat32) -> dict:
+def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placeable: set, flatten_tags, cfloat32,
+         enchantments: list) -> dict:
+    """`enchantments`: minecraft:enchantment in the order of the registry - a synchronized one, so the order of its files."""
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
 
     def lit(x: float) -> str:
@@ -109,6 +115,25 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
         return sets.index(members)
 
     fire = block_set("#minecraft:fire", "ShearsItem.mineBlock")
+    # IceBlock.playerDestroy: what ice over it turns to water - a tag, or anything BlockState.liquid() says yes for.
+    melts_over = block_set("#minecraft:ice_melts_when_destroyed_above", "IceBlock.playerDestroy")
+    liquid = set()
+    for name in names:
+        gb = game["blocks"][name]
+        of_states = {cols["liquid"][s] for s in range(gb["first_state"], gb["first_state"] + gb["state_count"])}
+        if len(of_states) != 1:
+            die(f"{name}: BlockState.liquid() is not one answer for the whole block")
+        if of_states.pop():
+            liquid.add(name)
+    liquids = block_set(sorted(liquid), "BlockState.liquid")
+    # EnchantmentHelper.hasTag(tool, ...): the enchantments that keep a block's own hook from running.
+    enchantment_ids = {name: i for i, name in enumerate(enchantments)}
+    enchantment_tags = flatten_tags(vanilla.tags("enchantment"), enchantment_ids, "minecraft:enchantment")
+
+    def enchantment_tag(tag: str) -> str:
+        if f"minecraft:{tag}" not in enchantment_tags:
+            die(f"enchantment tag #{tag} is missing: re-read the class that asks for it")
+        return ", ".join(map(str, sorted(enchantment_tags[f"minecraft:{tag}"])))
     tools: list[tuple] = [((), 1.0, 0, True, False, "no TOOL component")]
     tool_of = [0] * len(item_ids)
     for name in sorted(item_ids, key=item_ids.get):
@@ -164,7 +189,12 @@ namespace proto::gen::mining {
              f"inline constexpr unsigned long long kBlockSets[{len(sets)}][kBlockWords] = {{\n")
     for members, label in zip(sets, set_names):
         o.append(f"    {_bits(members, words)},  // {label}\n")
-    o.append(f"}};\ninline constexpr unsigned kFireSet = {fire};  // #minecraft:fire: what shears do not wear on\n\n"
+    o.append(f"}};\ninline constexpr unsigned kFireSet = {fire};  // #minecraft:fire: what shears do not wear on\n"
+             f"inline constexpr unsigned kIceMeltsOverSet = {melts_over};  // #minecraft:ice_melts_when_destroyed_above\n"
+             f"inline constexpr unsigned kLiquidSet = {liquids};  // BlockState.liquid()\n"
+             "// Enchantment tags a block's hook asks the tool for (EnchantmentHelper.hasTag), as enchantment ids.\n"
+             f"inline constexpr unsigned short kPreventsIceMelting[] = {{{enchantment_tag('prevents_ice_melting')}}};\n"
+             f"inline constexpr unsigned short kPreventsInfestedSpawns[] = {{{enchantment_tag('prevents_infested_spawns')}}};\n\n"
              "// Tool.Rule: `speed` 0 and `correct` -1 are a rule that does not say.\n"
              "struct Rule {\n    unsigned char set;\n    signed char correct;\n    float speed;\n};\n"
              "// Tool, and what the item's class adds: ShearsItem.mineBlock wears on anything but fire.\n"
@@ -188,4 +218,368 @@ namespace proto::gen::mining {
     o.append("};\n// Items whose class says no to Item.canDestroyBlock, whoever holds them (DebugStickItem).\n"
              f"inline constexpr unsigned short kNeverDestroys[{len(never)}] = {{{', '.join(map(str, never))}}};\n\n"
              "}  // namespace proto::gen::mining\n")
-    return {"mining.hpp": "".join(o)}
+    loot = LootCompiler(vanilla, game, block_ids, item_ids, flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item"),
+                        enchantments)
+    tables = [loot.table(name, game["blocks"][name].get("loot_table")) for name in names]
+    return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, cfloat32)}
+
+
+# ----------------------------------------------------------------------------- loot
+
+# LootItemFunctions that copy what a block entity holds onto the stack it drops as. The game's own block
+# entities have a name to give (CopyComponentsFunction with minecraft:custom_name alone: every container that
+# is ported); these are of block entities the game keeps as a tag it does not read - a shulker box with what
+# is in it, a banner with its patterns - and a block of theirs drops as a plain stack (docs/architecture.md,
+# "Mining"). A set that is not here stops the generator.
+UNREAD_COPIES = [
+    ["minecraft:custom_name", "minecraft:container", "minecraft:lock", "minecraft:container_loot"],   # shulker boxes
+    ["minecraft:custom_name", "minecraft:item_name", "minecraft:tooltip_display", "minecraft:banner_patterns",
+     "minecraft:rarity"],                                                                              # banners
+    ["minecraft:bees"],                                                                                # bee nests, beehives
+    ["minecraft:pot_decorations"],                                                                     # the decorated pot
+    ["minecraft:profile", "minecraft:note_block_sound", "minecraft:custom_name"],                      # the player head
+]
+# ...and CopyBlockState, which writes properties of the block into the stack's BLOCK_STATE: of blocks whose
+# class is not ported, by property.
+UNREAD_STATES = {"honey_level", "copper_golem_pose"}
+# LootPoolEntries that are made by the block entity (DynamicLoot): the sherds of a decorated pot.
+UNREAD_DYNAMIC = {"minecraft:sherds"}
+
+COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBlock", "kMatchTool", "kTableBonus",
+              "kRandomChance", "kLocationCheck", "kEntity"]
+FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCopyName", "kCopyUnread"]
+NUMBER_KINDS = ["kConstant", "kUniform", "kBinomial"]
+FORMULAS = {"minecraft:ore_drops": "kOreDrops", "minecraft:uniform_bonus_count": "kUniformBonus",
+            "minecraft:binomial_with_bonus_count": "kBinomialBonus"}
+ENTRY_KINDS = ["kItem", "kAlternatives", "kDynamic"]
+NONE = 0xFFFF
+
+
+class LootCompiler:
+    """The jar's loot tables of blocks as rows a small evaluator runs (server/loot.cpp): pools, entries,
+    conditions and functions keep their names and their order - which is the order the draws are made in -
+    and every one of them is a kind the evaluator has a case for. Anything else stops the generator."""
+
+    def __init__(self, vanilla, game: dict, block_ids: dict, item_ids: dict, item_tags: dict, enchantments: list):
+        self.vanilla, self.game, self.block_ids, self.item_ids, self.item_tags = vanilla, game, block_ids, item_ids, item_tags
+        self.enchantment_ids = {name: i for i, name in enumerate(enchantments)}
+        self.conds, self.funcs, self.entries, self.pools, self.tables = [], [], [], [], [(0, 0, 0, 0)]
+        self.refs, self.floats, self.item_sets, self.set_items, self.enchanted = [], [], [], [], []
+        self.block = ""
+        self.where = ""
+
+    # ---- small things
+    def read(self, kind: str, name: str):
+        path = f"data/minecraft/{kind}/{name.split(':', 1)[1]}.json"
+        if path not in self.vanilla.names:
+            die(f"{self.where}: {path} is not in the jar")
+        return json.loads(self.vanilla.zip.read(path))
+
+    def keys(self, obj: dict, allowed: set, what: str) -> None:
+        if set(obj) - allowed:
+            die(f"{self.where}: {what} with {sorted(set(obj) - allowed)}, which server/loot.cpp has no word for")
+
+    def intern(self, rows: list, row: tuple) -> int:
+        if row not in rows:
+            rows.append(row)
+        if len(rows) >= NONE:
+            die("more loot rows than 16 bits name")
+        return rows.index(row)
+
+    def run(self, rows: list, items: list) -> int:
+        """Where `items` stand in a row in `rows`: an earlier place if there is one."""
+        n = len(items)
+        for at in range(len(rows) - n + 1):
+            if rows[at:at + n] == items:
+                return at
+        rows.extend(items)
+        return len(rows) - n
+
+    def number(self, x: float) -> int:
+        return self.run(self.floats, [float(x)])
+
+    def enchantment(self, name: str) -> int:
+        if name not in self.enchantment_ids:
+            die(f"{self.where}: {name} is no enchantment of the jar")
+        return self.enchantment_ids[name]
+
+    def state_test(self, block: str, state: dict) -> int:
+        """BlockPredicate's StatePropertiesPredicate over one block: the cond that holds for a state of it."""
+        tests = []
+        for prop, value in state.items():
+            p = next((p for p in self.game["blocks"][block]["properties"] if p["name"] == prop), None)
+            if p is None or not isinstance(value, str) or value not in p["values"]:
+                die(f"{self.where}: {block} has no property {prop} that can be {value!r}")
+            tests.append(self.intern(self.conds, ("kMatchBlock", 0, p["stride"], len(p["values"]), p["values"].index(value))))
+        if len(tests) == 1:
+            return tests[0]
+        return self.intern(self.conds, ("kAllOf", len(tests), self.run(self.refs, tests), 0, 0))
+
+    # ---- conditions
+    def cond(self, c) -> int:
+        if c is None:
+            return NONE
+        if isinstance(c, list):  # a list is all of them (LootItemCondition's codec)
+            terms = [self.cond(t) for t in c]
+            return terms[0] if len(terms) == 1 else self.intern(self.conds, ("kAllOf", len(terms), self.run(self.refs, terms), 0, 0))
+        if isinstance(c, str):   # a predicate file by name
+            return self.cond(self.read("predicate", c))
+        kind = c.get("type") or c.get("condition")
+        if kind in ("minecraft:all_of", "minecraft:any_of"):
+            self.keys(c, {"type", "terms"}, kind)
+            terms = [self.cond(t) for t in c["terms"]]
+            return self.intern(self.conds, ("kAllOf" if kind.endswith("all_of") else "kAnyOf", len(terms), self.run(self.refs, terms), 0, 0))
+        if kind == "minecraft:inverted":
+            self.keys(c, {"type", "term"}, kind)
+            return self.intern(self.conds, ("kInverted", 0, self.cond(c["term"]), 0, 0))
+        if kind == "minecraft:survives_explosion":
+            self.keys(c, {"type"}, kind)
+            return self.intern(self.conds, ("kSurvivesExplosion", 0, 0, 0, 0))
+        if kind == "minecraft:match_block":
+            # MatchBlock asks about the block that drops; every table asks about its own.
+            self.keys(c, {"type", "blocks", "state"}, kind)
+            if c["blocks"] != self.block:
+                die(f"{self.where}: match_block of {c['blocks']} - a table is compiled for the block it is of")
+            return self.state_test(self.block, c["state"])
+        if kind == "minecraft:match_tool":
+            self.keys(c, {"type", "predicate"}, kind)
+            p = c["predicate"]
+            self.keys(p, {"items", "predicates"}, "an item predicate")
+            self.keys(p.get("predicates", {}), {"minecraft:enchantments"}, "an item predicate")
+            items = NONE
+            if "items" in p:
+                spec = p["items"]
+                if isinstance(spec, str) and spec.startswith("#"):
+                    tag = spec[1:] if ":" in spec else "minecraft:" + spec[1:]
+                    if tag not in self.item_tags:
+                        die(f"{self.where}: #{tag} is no item tag of the jar")
+                    members = sorted(self.item_tags[tag])
+                else:
+                    members = sorted(self.item_ids[n] for n in ([spec] if isinstance(spec, str) else spec))
+                items = self.intern(self.item_sets, (self.run(self.set_items, members), len(members)))
+            wanted = []
+            for e in p.get("predicates", {}).get("minecraft:enchantments", []):
+                # EnchantmentPredicate: one enchantment, at a level from `min` up.
+                self.keys(e, {"enchantments", "levels"}, "an enchantment predicate")
+                levels = e.get("levels", {})
+                if not isinstance(e.get("enchantments"), str) or e["enchantments"].startswith("#") or set(levels) != {"min"}:
+                    die(f"{self.where}: an enchantment predicate that is not 'this one, from a level up': {e}")
+                wanted.append((self.enchantment(e["enchantments"]), int(levels["min"])))
+            return self.intern(self.conds, ("kMatchTool", len(wanted), items, self.run(self.enchanted, wanted) if wanted else 0, 0))
+        if kind == "minecraft:table_bonus":
+            self.keys(c, {"type", "enchantment", "chances"}, kind)
+            chances = [float(x) for x in c["chances"]]
+            return self.intern(self.conds, ("kTableBonus", len(chances), self.enchantment(c["enchantment"]), self.run(self.floats, chances), 0))
+        if kind == "minecraft:random_chance":
+            self.keys(c, {"type", "chance"}, kind)
+            if not isinstance(c["chance"], (int, float)):
+                die(f"{self.where}: a random_chance that is not a number")
+            return self.intern(self.conds, ("kRandomChance", 0, self.number(c["chance"]), 0, 0))
+        if kind == "minecraft:location_check":
+            # LocationCheck: of the block so far up or down from where the block was - the other half of a plant.
+            self.keys(c, {"type", "offsetY", "predicate"}, kind)
+            self.keys(c["predicate"], {"block"}, "a location predicate")
+            block = c["predicate"]["block"]
+            self.keys(block, {"blocks", "state"}, "a block predicate")
+            if not isinstance(block["blocks"], str) or block["blocks"] not in self.block_ids or not -8 <= c["offsetY"] <= 8:
+                die(f"{self.where}: a location_check that is not of one block above or below")
+            test = self.state_test(block["blocks"], block["state"]) if block.get("state") else NONE
+            return self.intern(self.conds, ("kLocationCheck", 0, c["offsetY"] & 0xFFFF, self.block_ids[block["blocks"]], test))
+        if kind == "minecraft:entity_properties":
+            # An EntityPredicate that asks nothing holds for any entity, and for none without one.
+            if c != {"type": kind, "entity": "this", "predicate": {}}:
+                die(f"{self.where}: an entity_properties that asks more than whether an entity broke the block: {c}")
+            return self.intern(self.conds, ("kEntity", 0, 0, 0, 0))
+        die(f"{self.where}: loot condition {kind} is not one server/loot.cpp knows")
+
+    # ---- functions
+    def func(self, f: dict) -> int:
+        kind = f["type"]
+        cond = self.cond(f.get("condition"))
+        if "conditions" in f:
+            die(f"{self.where}: the loot table format changed (conditions)")
+        if kind == "minecraft:set_count":
+            self.keys(f, {"type", "count", "add", "condition"}, kind)
+            c, add = f["count"], bool(f.get("add", False))
+            if isinstance(c, (int, float)) and c == int(c):
+                row = ("kSetCount", "kConstant", add, cond, int(c), 0, 0)
+            elif isinstance(c, dict) and c.get("type") == "minecraft:uniform" and set(c) == {"type", "min", "max"} and all(
+                    isinstance(c[k], (int, float)) and c[k] == int(c[k]) for k in ("min", "max")):
+                row = ("kSetCount", "kUniform", add, cond, int(c["min"]), int(c["max"]), 0)
+            elif isinstance(c, dict) and c.get("type") == "minecraft:binomial" and set(c) == {"type", "n", "p"} and isinstance(
+                    c["n"], int) and isinstance(c["p"], (int, float)):
+                row = ("kSetCount", "kBinomial", add, cond, c["n"], 0, self.number(c["p"]))
+            else:
+                die(f"{self.where}: set_count {c}")
+        elif kind == "minecraft:apply_bonus":
+            self.keys(f, {"type", "enchantment", "formula", "parameters", "condition"}, kind)
+            formula, params = f["formula"], f.get("parameters", {})
+            if formula == "minecraft:ore_drops" and not params:
+                row = ("kApplyBonus", "kOreDrops", False, cond, 0, self.enchantment(f["enchantment"]), 0)
+            elif formula == "minecraft:uniform_bonus_count" and set(params) == {"bonusMultiplier"}:
+                row = ("kApplyBonus", "kUniformBonus", False, cond, params["bonusMultiplier"], self.enchantment(f["enchantment"]), 0)
+            elif formula == "minecraft:binomial_with_bonus_count" and set(params) == {"extra", "probability"}:
+                row = ("kApplyBonus", "kBinomialBonus", False, cond, params["extra"], self.enchantment(f["enchantment"]),
+                       self.number(params["probability"]))
+            else:
+                die(f"{self.where}: apply_bonus {formula} {params}")
+        elif kind == "minecraft:limit_count":
+            self.keys(f, {"type", "limit", "condition"}, kind)
+            limit = f["limit"]
+            if set(limit) - {"min", "max"} or not all(isinstance(v, int) for v in limit.values()):
+                die(f"{self.where}: limit_count {limit}")
+            row = ("kLimitCount", "kConstant", False, cond, limit.get("min", -32768), limit.get("max", 32767), 0)
+        elif kind == "minecraft:explosion_decay":
+            self.keys(f, {"type", "condition"}, kind)
+            row = ("kExplosionDecay", "kConstant", False, cond, 0, 0, 0)
+        elif kind == "minecraft:copy_components":
+            self.keys(f, {"type", "source", "include", "condition"}, kind)
+            if f["source"] != "block_entity":
+                die(f"{self.where}: copy_components from {f['source']}")
+            if f["include"] == ["minecraft:custom_name"]:
+                row = ("kCopyName", "kConstant", False, cond, 0, 0, 0)
+            elif f["include"] in UNREAD_COPIES:
+                row = ("kCopyUnread", "kConstant", False, cond, 0, 0, 0)
+            else:
+                die(f"{self.where}: copy_components of {f['include']}: has the game come to read that block entity? (UNREAD_COPIES)")
+        elif kind == "minecraft:copy_state":
+            self.keys(f, {"type", "block", "properties", "condition"}, kind)
+            if f["block"] != self.block or set(f["properties"]) - UNREAD_STATES:
+                die(f"{self.where}: copy_state of {f['properties']} (UNREAD_STATES)")
+            row = ("kCopyUnread", "kConstant", False, cond, 0, 0, 0)
+        else:
+            die(f"{self.where}: loot function {kind} is not one server/loot.cpp knows")
+        if not all(-32768 <= v <= 32767 for v in row[4:6]):
+            die(f"{self.where}: {kind} with a number past 16 bits")
+        return self.intern(self.funcs, row)
+
+    def func_list(self, m) -> tuple[int, int]:
+        if m is None:
+            return 0, 0
+        ids = [self.func(f) for f in (m if isinstance(m, list) else [m])]
+        return self.run(self.refs, ids), len(ids)
+
+    # ---- entries, pools, tables
+    def entry(self, e: dict) -> int:
+        kind = e["type"]
+        if "conditions" in e or "functions" in e or e.get("weight", 1) != 1 or e.get("quality", 0) != 0:
+            die(f"{self.where}: an entry with a weight, or the loot table format changed")
+        cond = self.cond(e.get("condition"))
+        if kind == "minecraft:item":
+            self.keys(e, {"type", "name", "condition", "modifier"}, kind)
+            first, n = self.func_list(e.get("modifier"))
+            return self.intern(self.entries, ("kItem", n, cond, self.item_ids[e["name"]], first))
+        if kind == "minecraft:alternatives":
+            self.keys(e, {"type", "children", "condition"}, kind)
+            children = [self.entry(c) for c in e["children"]]
+            return self.intern(self.entries, ("kAlternatives", len(children), cond, 0, self.run(self.refs, children)))
+        if kind == "minecraft:dynamic":
+            self.keys(e, {"type", "name", "condition"}, kind)
+            if e["name"] not in UNREAD_DYNAMIC:
+                die(f"{self.where}: dynamic loot {e['name']} (UNREAD_DYNAMIC)")
+            return self.intern(self.entries, ("kDynamic", 0, cond, 0, 0))
+        die(f"{self.where}: loot entry type {kind}")
+
+    def table(self, block: str, name: str | None) -> int:
+        """The table of a block, 0 for one that drops nothing."""
+        if not name:
+            return 0
+        self.block, self.where = block, f"loot table of {block}"
+        t = self.read("loot_table", name)
+        self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
+        if t.get("type") != "minecraft:block":
+            die(f"{self.where}: a table of type {t.get('type')}")
+        pools = []
+        for p in t.get("pools", []):
+            # One roll, one entry (which may be a choice of alternatives): no weights are drawn.
+            self.keys(p, {"rolls", "entries", "condition", "modifier"}, "a pool")
+            if p["rolls"] != 1 or len(p["entries"]) != 1:
+                die(f"{self.where}: a pool of {p['rolls']} rolls over {len(p['entries'])} entries - LootPool.addRandomItem draws then")
+            first, n = self.func_list(p.get("modifier"))
+            pools.append((self.cond(p.get("condition")), self.entry(p["entries"][0]), first, n))
+        if not pools:
+            return 0
+        first, n = self.func_list(t.get("modifier"))
+        row = (self.run(self.pools, pools), first, len(pools), n)
+        return self.intern(self.tables, row)
+
+    def emit(self, hdr: str, tables: list[int], cfloat32) -> str:
+        o = [hdr, """
+// The loot tables of blocks (data/minecraft/loot_table/blocks), as rows for server/loot.cpp: a table is pools,
+// a pool one entry behind a condition, an entry an item or the first of its alternatives that holds, and
+// functions shape the stack - the entry's, then the pool's, then the table's. Source: the jar.
+namespace proto::gen::loot {
+
+inline constexpr unsigned short kNone = 0xFFFF;
+inline constexpr unsigned kMaxPools = %d;  // of one table
+""" % max(np for _, _, np, _ in self.tables)]
+        for ns, kinds in (("cond", COND_KINDS), ("func", FUNC_KINDS), ("number", NUMBER_KINDS + list(FORMULAS.values())), ("entry", ENTRY_KINDS)):
+            o.append(f"namespace {ns} {{\n")
+            o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, k in enumerate(kinds))
+            o.append(f"}}  // namespace {ns}\n")
+        o.append("""
+// A condition. kAllOf / kAnyOf: `n` of kRefs from `a`. kInverted: `a`. kMatchBlock: property (stride `a`, `b`
+// values) of the state is its value `c`. kMatchTool: the tool is of item set `a` (kNone: any) and has the `n`
+// of kEnchanted from `b`. kTableBonus: a draw below kFloats[`b` + the level of enchantment `a`, the last of `n`
+// at most]. kRandomChance: a draw below kFloats[`a`]. kLocationCheck: the block (short)`a` up is block `b`, and
+// condition `c` holds for it. kEntity: an entity broke the block.
+struct Cond {
+    unsigned char kind, n;
+    unsigned short a, b, c;
+};
+// A function, behind condition `cond`. kSetCount: a number of kind `how` - `a`; from `a` to `b`; `a` draws
+// below kFloats[`c`] - which is the count, or with `add` is added to it. kApplyBonus: by formula `how`, the
+// level of enchantment `b`, parameter `a` and kFloats[`c`]. kLimitCount: between `a` and `b`.
+struct Func {
+    unsigned char kind, how;
+    bool add;
+    unsigned short cond;
+    short a, b;
+    unsigned short c;
+};
+// An entry. kItem: item `a`, with `n` functions of kRefs from `refs`. kAlternatives: the first of the `n`
+// entries of kRefs from `refs` whose condition holds.
+struct Entry {
+    unsigned char kind, n;
+    unsigned short cond, a, refs;
+};
+struct Pool {
+    unsigned short cond, entry, funcs;  // `nfuncs` of kRefs from `funcs`
+    unsigned char nfuncs;
+};
+struct Table {
+    unsigned short pools, funcs;
+    unsigned char npools, nfuncs;
+};
+struct ItemSet {
+    unsigned short first, n;  // of kSetItems, sorted
+};
+struct Enchanted {
+    unsigned short enchantment, min;
+};
+""")
+        o.append(f"inline constexpr Cond kConds[{max(len(self.conds), 1)}] = {{\n")
+        o.extend(f"    {{cond::{k}, {n}, {a}, {b}, {c}}},\n" for k, n, a, b, c in self.conds)
+        o.append(f"}};\ninline constexpr Func kFuncs[{max(len(self.funcs), 1)}] = {{\n")
+        o.extend(f"    {{func::{k}, number::{how}, {'true' if add else 'false'}, {cond}, {a}, {b}, {c}}},\n"
+                 for k, how, add, cond, a, b, c in self.funcs)
+        o.append(f"}};\ninline constexpr Entry kEntries[{max(len(self.entries), 1)}] = {{\n")
+        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}}},\n" for k, n, cond, a, refs in self.entries)
+        o.append(f"}};\ninline constexpr Pool kPools[{max(len(self.pools), 1)}] = {{\n")
+        o.extend(f"    {{{cond}, {entry}, {funcs}, {n}}},\n" for cond, entry, funcs, n in self.pools)
+        o.append(f"}};\n// [0]: no table, or one without pools.\ninline constexpr Table kTables[{len(self.tables)}] = {{\n")
+        o.extend(f"    {{{pools}, {funcs}, {np}, {nf}}},\n" for pools, funcs, np, nf in self.tables)
+        o.append(f"}};\ninline constexpr unsigned short kRefs[{max(len(self.refs), 1)}] = {{\n")
+        for k in range(0, len(self.refs), 24):
+            o.append("    " + ", ".join(map(str, self.refs[k:k + 24])) + ",\n")
+        o.append(f"}};\ninline constexpr float kFloats[{max(len(self.floats), 1)}] = {{" + ", ".join(cfloat32(x) for x in self.floats) + "};\n")
+        o.append(f"inline constexpr ItemSet kItemSets[{max(len(self.item_sets), 1)}] = {{" +
+                 ", ".join(f"{{{a}, {n}}}" for a, n in self.item_sets) + "};\n")
+        o.append(f"inline constexpr unsigned short kSetItems[{max(len(self.set_items), 1)}] = {{" + ", ".join(map(str, self.set_items)) + "};\n")
+        o.append(f"inline constexpr Enchanted kEnchanted[{max(len(self.enchanted), 1)}] = {{" +
+                 ", ".join(f"{{{e}, {m}}}" for e, m in self.enchanted) + "};\n")
+        o.append(f"// The table of a block, by block id.\ninline constexpr unsigned short kTableOf[{len(tables)}] = {{\n")
+        for k in range(0, len(tables), 24):
+            o.append("    " + ", ".join(map(str, tables[k:k + 24])) + ",\n")
+        o.append("};\n\n}  // namespace proto::gen::loot\n")
+        return "".join(o)

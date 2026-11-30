@@ -17,8 +17,20 @@ namespace item {
 float destroy_time(u32 block);
 // BlockStateBase.requiresCorrectToolForDrops
 bool requires_tool(u32 block);
-// What a player's breaking the block runs of its class: proto::gen::mining::hook::*.
-u32 mining_hook(u32 block);
+// What a player's breaking the block runs of its class (gen_mining.MINING_HOOKS).
+namespace mining_hook {
+inline constexpr u32 kNone = 0;
+inline constexpr u32 kIce = 1;         // IceBlock.playerDestroy: water where it was
+inline constexpr u32 kInfested = 2;    // InfestedBlock.spawnAfterBreak: a silverfish
+inline constexpr u32 kExperience = 3;  // DropExperienceBlock.spawnAfterBreak: orbs, which there are none of
+}  // namespace mining_hook
+u32 mining_hook_of(u32 block);
+// IceBlock.playerDestroy: the block under ice that makes water of it - #ice_melts_when_destroyed_above,
+// or what BlockState.liquid() says yes for.
+bool ice_melts_over(u32 block);
+// EnchantmentHelper.hasTag(tool, PREVENTS_ICE_MELTING / PREVENTS_INFESTED_SPAWNS)
+bool prevents_ice_melting(const ItemStack& tool);
+bool prevents_infested_spawns(const ItemStack& tool);
 
 // Whether the stack has a TOOL component at all.
 bool has_tool(const ItemStack& stack);

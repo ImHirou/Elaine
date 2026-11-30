@@ -38,9 +38,26 @@ bool requires_tool(u32 block) {
     return (mining::kRequiresTool[block >> 6] >> (block & 63)) & 1;
 }
 
-u32 mining_hook(u32 block) {
+static_assert(mining_hook::kNone == mining::hook::kNone && mining_hook::kIce == mining::hook::kIce &&
+              mining_hook::kInfested == mining::hook::kInfested && mining_hook::kExperience == mining::hook::kExperience);
+
+u32 mining_hook_of(u32 block) {
     DCHECK(block < mining::kBlocks);
     return mining::kHook[block];
+}
+
+bool ice_melts_over(u32 block) { return in_set(mining::kIceMeltsOverSet, block) || in_set(mining::kLiquidSet, block); }
+
+bool prevents_ice_melting(const ItemStack& tool) {
+    for (const u16 enchantment : mining::kPreventsIceMelting)
+        if (tool.enchantment_level(enchantment)) return true;
+    return false;
+}
+
+bool prevents_infested_spawns(const ItemStack& tool) {
+    for (const u16 enchantment : mining::kPreventsInfestedSpawns)
+        if (tool.enchantment_level(enchantment)) return true;
+    return false;
 }
 
 bool has_tool(const ItemStack& stack) { return &tool_of(stack) != &mining::kTools[0]; }

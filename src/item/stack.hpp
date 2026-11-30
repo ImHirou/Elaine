@@ -138,6 +138,24 @@ class ItemStack {
         const auto f = patches().find(patch_, component::kEnchantments);
         return f.state == Patches::State::kSet && varint_of(f) > 0;  // the value starts with the entry count
     }
+    // EnchantmentHelper.getItemEnchantmentLevel: the level of an enchantment in its ENCHANTMENTS,
+    // 0 without it. (The value is the count, then (enchantment, level) by enchantment.)
+    u32 enchantment_level(u32 enchantment) const {
+        if (LIKELY(!patch_) || empty()) return 0;
+        const auto f = patches().find(patch_, component::kEnchantments);
+        if (f.state != Patches::State::kSet) return 0;
+        const u8* p = f.value.data();
+        const u8* const end = p + f.value.size();
+        u32 n = 0;
+        p += proto::get_varint_slow(p, end, n);
+        for (u32 i = 0; i < n; ++i) {
+            u32 id = 0, level = 0;
+            p += proto::get_varint_slow(p, end, id);
+            p += proto::get_varint_slow(p, end, level);
+            if (id >= enchantment) return id == enchantment ? level : 0;
+        }
+        return 0;
+    }
     // The slot of its EQUIPPABLE component, kNoEquipSlot without one. (A patch cannot set the
     // component yet - it is not among those the server reads - only remove it.)
     u32 equip_slot() const {

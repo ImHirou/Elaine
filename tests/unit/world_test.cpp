@@ -862,10 +862,6 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         if ((info.flags & block_flag::kInteractive) || info.block_entity != proto::gen::kNoBlockEntity) {
             ASSERT_NE(info.kind, proto::gen::block_kind::kPlain) << block_name(b);
         }
-        // What an explosion leaves of it is an item, or nothing.
-        ASSERT_LT(info.drop[0].item, item_count());
-        ASSERT_LE(info.drop[0].min, info.drop[0].max);
-        ASSERT_TRUE(info.drop_chance > 0.0f && info.drop_chance <= 1.0f) << block_name(b);
         if (kind == block_flag::kPlaceAxis) {
             for (u32 k = 0; k < 3; ++k) ASSERT_EQ(block_of(info.alt[k]), b);
         }
@@ -925,18 +921,8 @@ TEST(Blocks, WhatAStateIsToWhatReachesForIt) {
     const BlockState north_south = static_cast<BlockState>(pane.first_state + 16 + 2 + 1);
     EXPECT_EQ(st::kWallAbove[north_south], st::kCoversNorth | st::kCoversSouth | st::kCoversPost);
 
-    // What breaks leaves what its loot table gives an empty hand: of a mushroom block -6 .. 2
-    // mushrooms, which is none most times (limit_count floors it); of a slab one - its
-    // double is the server's to count (Game::block_drop).
-    const BlockInfo& cap = block_info_of(blk::kBrownMushroomBlock);
-    EXPECT_EQ(cap.drop[0].item, proto::gen::item::kBrownMushroom);
-    EXPECT_EQ(cap.drop[0].min, -6);
-    EXPECT_EQ(cap.drop[0].max, 2);
-    const BlockInfo& oak_slab = block_info_of(blk::kOakSlab);
-    EXPECT_EQ(oak_slab.kind, proto::gen::block_kind::kSlab);
-    EXPECT_EQ(oak_slab.drop[0].min, 1);
-    EXPECT_EQ(oak_slab.drop[0].max, 1);
-    EXPECT_EQ(block_info_of(blk::kGlassPane).drop[0].item, 0u);  // glass breaks to nothing without silk touch
+    // (What breaks leaves what its loot table gives: tests/unit/loot_test.cpp.)
+    EXPECT_EQ(block_info_of(blk::kOakSlab).kind, proto::gen::block_kind::kSlab);
 
     // Collision shapes are vanilla's grids, not the boxes cut again: stairs are two layers of
     // two rows, an outer corner two of four cells.
