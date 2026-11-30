@@ -483,6 +483,7 @@ class Game {
         attribute_changed(row, a);
     }
     void attribute_changed(u32 row, u32 a);
+    void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now);
     void attributes_loaded(u32 row);
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);

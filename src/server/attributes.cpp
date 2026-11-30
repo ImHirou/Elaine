@@ -18,12 +18,14 @@
 //
 // Not here, and refused where it is asked for (attribute_refused): a scale other than 1 - an
 // entity is moved, pushed and hit at the size of its type - and a player's max_health, for a
-// player has no health here yet. Not written by anything here: what equipment and effects add,
+// player has no health here yet. Not written by anything here: what a stack's ATTRIBUTE_MODIFIERS
+// and effects add (the modifiers its enchantments give are: equipment_changed),
 // the powder snow's frost, a zombie's or a horse's own draws in finalizeSpawn, oxygen_bonus
 // (LivingEntity.decreaseAirSupply asks for it under water: nothing here runs out of air).
 #include <algorithm>
 #include <bit>
 
+#include "item/tool.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
 
@@ -156,6 +158,43 @@ void Game::set_sprinting(u32 pi, bool on) {
         at.remove_modifier(slot, attr::kMovementSpeed, attr::kSprinting.id);
         if (on) at.add_modifier(slot, attr::kMovementSpeed, entity::fixed_modifier(attr::kSprinting), false);
     });
+}
+
+// LivingEntity.collectEquipmentChanges, of what it does to attributes: where what an entity holds
+// or wears in a slot is not what it was (`before`: LivingEntity.lastEquipmentItems, or nothing at
+// all for one that has just come), the modifiers the old stack gave go and the new one's come -
+// transient ones, which no file keeps. What gives them are the enchantments' ATTRIBUTES effects
+// (efficiency on the hand that mines, aqua affinity on the head...); the ATTRIBUTE_MODIFIERS
+// component, which is the other half of ItemStack.forEachModifier, is not read here.
+void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* now) {
+    static const ItemStack kNothing;
+    std::vector<item::Given> given;
+    // stopLocationBasedEffects(previous, slot, attributes): of every slot that changed, first.
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
+        const ItemStack& was = before ? before[slot] : kNothing;
+        if (was.empty() || item::matches(was, now[slot])) continue;
+        given.clear();
+        item::enchantment_modifiers(was, slot, given);
+        for (const item::Given& g : given)
+            change_attribute(row, g.attribute, [&](entity::Attributes& at, u32 s) {
+                if (!at.has(s, g.attribute)) return;  // getInstance: none of an attribute it has not
+                at.touch(s, g.attribute);
+                at.remove_modifier(s, g.attribute, g.id);
+            });
+    }
+    // ...then the new stacks': "instance.removeModifier(modifier.id()); instance.addTransientModifier(modifier)".
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot) {
+        const ItemStack& is = now[slot];
+        if (is.empty() || item::matches(before ? before[slot] : kNothing, is) || item::broken(is)) continue;
+        given.clear();
+        item::enchantment_modifiers(is, slot, given);
+        for (const item::Given& g : given)
+            change_attribute(row, g.attribute, [&](entity::Attributes& at, u32 s) {
+                if (!at.has(s, g.attribute)) return;
+                at.remove_modifier(s, g.attribute, g.id);
+                at.add_modifier(s, g.attribute, entity::make_modifier(g.id, g.amount, g.operation), false);
+            });
+    }
 }
 
 // ServerPlayer.updatePlayerAttributes: a creative player reaches further, a crouching one is

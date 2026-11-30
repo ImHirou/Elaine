@@ -53,6 +53,14 @@ def _bits(members, words: int) -> str:
 
 
 LEVEL_VALUES = ["kLinear", "kLevelsSquared", "kFraction"]
+# EquipmentSlot by ordinal (its serialized names), and which of them each EquipmentSlotGroup takes - its
+# predicate, read off the class: `hand` is the slots of type HAND, `armor` EquipmentSlot.isArmor (HUMANOID_ARMOR
+# and ANIMAL_ARMOR).
+EQUIPMENT_SLOTS = ["mainhand", "offhand", "feet", "legs", "chest", "head", "body", "saddle"]
+SLOT_GROUPS = {"any": EQUIPMENT_SLOTS, "mainhand": ["mainhand"], "offhand": ["offhand"], "hand": ["mainhand", "offhand"],
+               "feet": ["feet"], "legs": ["legs"], "chest": ["chest"], "head": ["head"],
+               "armor": ["feet", "legs", "chest", "head", "body"], "body": ["body"], "saddle": ["saddle"]}
+OPERATIONS = ["add_value", "add_multiplied_base", "add_multiplied_total"]   # AttributeModifier.Operation, by id
 
 
 def level_value(v, where: str) -> tuple:
@@ -212,10 +220,34 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
                          level_value(effect["effect"]["chance"], where), name.split(":", 1)[1]))
             wear_items += members
 
+    # ---- the enchantments' ATTRIBUTES effects (EnchantmentHelper.forEachModifier): a modifier on an attribute of
+    # whoever holds or wears the stack, in the slots the enchantment is for.
+    slots_enum = [c["name"].lower() for c in game["enums"]["net.minecraft.world.entity.EquipmentSlot"]]
+    groups_enum = {c["name"].lower() for c in game["enums"]["net.minecraft.world.entity.EquipmentSlotGroup"]}
+    if slots_enum != EQUIPMENT_SLOTS or groups_enum != set(SLOT_GROUPS):
+        die(f"EquipmentSlot is {slots_enum} and EquipmentSlotGroup {sorted(groups_enum)}: gen_mining.SLOT_GROUPS is of others")
+    attribute_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:attribute"]["entries"].items()}
+    gives = []
+    for name in enchantments:
+        e = json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
+        mask = 0
+        for group in e["slots"]:
+            if group not in SLOT_GROUPS:
+                die(f"{name}: a slot group {group}")
+            mask |= sum(1 << EQUIPMENT_SLOTS.index(s) for s in SLOT_GROUPS[group])
+        for effect in e.get("effects", {}).get("minecraft:attributes", []):
+            if set(effect) != {"amount", "attribute", "id", "operation"} or effect["attribute"] not in attribute_ids or effect[
+                    "operation"] not in OPERATIONS or ":" not in effect["id"]:
+                die(f"{name}: an attribute effect the tables have no columns for: {effect}")
+            gives.append((enchantment_ids[name], attribute_ids[effect["attribute"]], OPERATIONS.index(effect["operation"]), mask,
+                          level_value(effect["amount"], f"{name}, attributes"), effect["id"]))
+
     def value_row(v: tuple) -> str:
         return f"{{level_value::{v[0]}, {cfloat32(v[1])}, {cfloat32(v[2])}, {cfloat32(v[3])}, {cfloat32(v[4])}}}"
 
     o = [hdr, """
+#include <string_view>
+
 // What mining goes by: a block's destroy time and need of a tool, an item's default TOOL component.
 // Source: gamedata (mcgen gamedata), reports/item_components, the jar's block tags.
 namespace proto::gen::mining {
@@ -278,6 +310,17 @@ namespace proto::gen::mining {
         o.append(f"    {{{enchantment}, {first_item}, {n}, {'true' if inverted else 'false'}, {value_row(chance)}}},  // {label}\n")
     o.append(f"}};\ninline constexpr unsigned kWearCount = {len(wear)};\n"
              f"inline constexpr unsigned short kWearItems[{max(len(wear_items), 1)}] = {{{', '.join(map(str, wear_items))}}};\n\n"
+             "// The enchantments' ATTRIBUTES effects: who holds or wears a stack with `enchantment` in one of `slots` (a bit\n"
+             "// an EquipmentSlot) has a modifier of `amount` (by level) on `attribute` - its id is `id`, a slash and the\n"
+             "// slot's name (EnchantmentAttributeEffect.idForSlot).\n"
+             "struct Gives {\n    unsigned short enchantment;\n    unsigned char attribute, operation;\n"
+             "    unsigned short slots;\n    LevelValue amount;\n    std::string_view id;\n};\n"
+             f"inline constexpr Gives kGives[{max(len(gives), 1)}] = {{\n")
+    for enchantment, attribute, operation, mask, amount, ident in gives:
+        o.append(f"    {{{enchantment}, {attribute}, {operation}, 0x{mask:02X}, {value_row(amount)}, \"{ident}\"}},\n")
+    o.append(f"}};\ninline constexpr unsigned kGivesCount = {len(gives)};\n"
+             f"inline constexpr std::string_view kSlotNames[{len(EQUIPMENT_SLOTS)}] = {{" +
+             ", ".join(f'"{s}"' for s in EQUIPMENT_SLOTS) + "};  // EquipmentSlot.getSerializedName, by ordinal\n\n"
              "}  // namespace proto::gen::mining\n")
     loot = LootCompiler(vanilla, game, block_ids, item_ids, flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item"),
                         enchantments)

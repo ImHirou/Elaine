@@ -1122,6 +1122,62 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"attribute {name_b} minecraft:jump_strength base set 0.5")
     run(f"attribute {name_b} minecraft:jump_strength base reset")
     run("data get entity @s attributes")
+    # What the enchantments of a stack give whoever holds or wears it (EnchantmentHelper.forEachModifier,
+    # by LivingEntity.collectEquipmentChanges): a modifier for the slot the stack is in, if the
+    # enchantment is for that slot - there with the stack, gone with it, and never saved. (Sticks all:
+    # what a tool or a piece of armour gives by itself is its ATTRIBUTE_MODIFIERS, which our server
+    # does not read yet - docs/architecture.md, "Attributes".)
+    enchantments = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
+
+    def ench(**levels) -> dict:
+        ids = sorted((enchantments["minecraft:" + n], lvl) for n, lvl in levels.items())
+        return {"kEnchantments": mc.varint(len(ids)) + b"".join(mc.varint(i) + mc.varint(lvl) for i, lvl in ids)}
+
+    HEAD, FEET, OFFHAND = 5, 8, 45      # slots of the inventory's own menu
+    fast = "attribute @s minecraft:mining_efficiency"
+    run(f"{fast} get")
+    step("A takes a stick with efficiency V in hand", lambda: (a.give(36, "kStick", 1, ench(efficiency=5)), a.select(0)))
+    run(f"{fast} get")
+    run(f"{fast} modifier value get minecraft:enchantment.efficiency/mainhand")
+    run(f"{fast} base get")
+    step("...and another slot", lambda: a.select(1))
+    run(f"{fast} get")
+    run(f"{fast} modifier value get minecraft:enchantment.efficiency/mainhand")
+    step("the stick again, and one with efficiency II in the other hand: which is no hand it is for",
+         lambda: (a.select(0), a.give(OFFHAND, "kStick", 1, ench(efficiency=2))))
+    run(f"{fast} get")
+    run(f"{fast} modifier value get minecraft:enchantment.efficiency/offhand")
+    step("efficiency III in place of V", lambda: a.give(36, "kStick", 1, ench(efficiency=3)))
+    run(f"{fast} get")
+    step("on its head, aqua affinity and respiration II", lambda: a.give(HEAD, "kStick", 1, ench(aqua_affinity=1, respiration=2)))
+    run("attribute @s minecraft:submerged_mining_speed get")
+    run("attribute @s minecraft:submerged_mining_speed modifier value get minecraft:enchantment.aqua_affinity/head")
+    run("attribute @s minecraft:oxygen_bonus get")
+    step("on its feet, depth strider III, fire protection II and blast protection IV",
+         lambda: a.give(FEET, "kStick", 1, ench(depth_strider=3, fire_protection=2, blast_protection=4)))
+    run("attribute @s minecraft:water_movement_efficiency get")
+    run("attribute @s minecraft:burning_time get")
+    run("attribute @s minecraft:burning_time modifier value get minecraft:enchantment.fire_protection/feet")
+    run("attribute @s minecraft:explosion_knockback_resistance get")
+    step("on its head, fire protection I instead", lambda: a.give(HEAD, "kStick", 1, ench(fire_protection=1)))
+    run("attribute @s minecraft:burning_time get")
+    run("attribute @s minecraft:submerged_mining_speed get")
+    run("attribute @s minecraft:burning_time modifier add minecraft:enchantment.fire_protection/legs -0.5 add_value")   # anybody's, of such a name
+    run("data get entity @s attributes")
+    step("all of it off", lambda: (a.give(HEAD, None), a.give(FEET, None), a.give(OFFHAND, None), a.give(36, None)))
+    run(f"{fast} get")
+    run("attribute @s minecraft:burning_time get")
+    run("attribute @s minecraft:burning_time modifier remove minecraft:enchantment.fire_protection/legs")
+    run("data get entity @s attributes")
+    # ...an armor stand too: it lives, and has the attributes every living thing has.
+    stand = "@e[tag=ap,limit=1]"
+    run('summon armor_stand ~ ~ ~3 {Tags:["ap"],equipment:{feet:{id:"minecraft:stick",components:{'
+        '"minecraft:enchantments":{"minecraft:fire_protection":2,"minecraft:depth_strider":1}}}}}')
+    run(f"attribute {stand} minecraft:burning_time get")
+    run(f"attribute {stand} minecraft:water_movement_efficiency get")
+    run(f"attribute {stand} minecraft:mining_efficiency get")       # it has none
+    run(f"data get entity {stand} attributes")
+    run("kill @e[tag=ap]")
     # what it is not
     run("attribute @s minecraft:nonsense get")
     run("attribute @s Minecraft:Gravity get")

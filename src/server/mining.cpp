@@ -66,7 +66,14 @@ float Game::destroy_progress(u32 pi, BlockState state) {
     m.mining_efficiency = ents_.attrs.value(slot, entity::attr::kMiningEfficiency);
     m.block_break_speed = ents_.attrs.value(slot, entity::attr::kBlockBreakSpeed);
     m.eyes_in_water = p.eyes_in_water;
-    if (m.eyes_in_water) m.submerged_mining_speed = ents_.attrs.value(slot, entity::attr::kSubmergedMiningSpeed);
+    if (m.eyes_in_water) {
+        // "getAttribute(SUBMERGED_MINING_SPEED).getValue()": the one of them that is asked for as
+        // an instance, which is there from then on - told to its client, kept in its file.
+        if (!((ents_.attrs.touched(slot) >> entity::attr::kSubmergedMiningSpeed) & 1))
+            change_attribute(pi, entity::attr::kSubmergedMiningSpeed,
+                             [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kSubmergedMiningSpeed); });
+        m.submerged_mining_speed = ents_.attrs.value(slot, entity::attr::kSubmergedMiningSpeed);
+    }
     // What its client said when it last moved. (A vanilla server moves a player by itself as
     // well, every tick, and asks that: docs/architecture.md, "Mining".)
     m.on_ground = (ents_.flags[pi] & entity::flag::kOnGround) != 0;
@@ -272,14 +279,8 @@ void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
     if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
     if (amount == 0) return;
     // applyDamage: setDamageValue clamps to 0 .. MAX_DAMAGE; isBroken at the end of it.
-    const auto number = [&](u32 type) {
-        const item::Patches::Found f = item::effective(stack, type);
-        u32 v = 0;
-        if (f.state == item::Patches::State::kSet) get_varint_slow(f.value.data(), f.value.data() + f.value.size(), v);
-        return static_cast<i32>(v);
-    };
-    const i32 most = number(item::component::kMaxDamage);
-    const i32 now = std::clamp(std::clamp(number(item::component::kDamage), 0, most) + amount, 0, most);
+    const i32 most = item::max_damage(stack);
+    const i32 now = std::clamp(item::damage_value(stack) + amount, 0, most);
     if (now >= most) {
         // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
         // everyone who sees the player, and the player: the crack, and the pieces flying.

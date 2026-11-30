@@ -215,6 +215,8 @@ void Game::show_equipment(u32 pi) {
     now[equip::kHead] = inv.items[inv::kHead];
     now[equip::kBody] = inv.items[inv::kBody];
     now[equip::kSaddle] = inv.items[inv::kSaddle];
+    // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
+    equipment_changed(pi, tracker_.shown_equipment(pi), now);
     tracker_.show_equipment(pi, now, out_.data());
 }
 

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "item/codec.hpp"
 #include "proto/gen/current.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -106,6 +107,38 @@ float level_value(const mining::LevelValue& v, i32 level) {
 }
 
 }  // namespace
+
+namespace {
+
+// getOrDefault(type, 0) of a component that is a number.
+i32 number_of(const ItemStack& stack, u32 type) {
+    if (stack.empty()) return 0;
+    const Patches::Found f = effective(stack, type);
+    u32 v = 0;
+    if (f.state == Patches::State::kSet) proto::get_varint_slow(f.value.data(), f.value.data() + f.value.size(), v);
+    return static_cast<i32>(v);
+}
+
+}  // namespace
+
+i32 max_damage(const ItemStack& stack) { return number_of(stack, component::kMaxDamage); }
+i32 damage_value(const ItemStack& stack) { return std::clamp(number_of(stack, component::kDamage), 0, max_damage(stack)); }
+bool broken(const ItemStack& stack) { return stack.damageable() && damage_value(stack) >= max_damage(stack); }
+
+void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
+    if (LIKELY(!stack.enchanted())) return;
+    for (u32 i = 0; i < mining::kGivesCount; ++i) {
+        const mining::Gives& g = mining::kGives[i];
+        if (!((g.slots >> slot) & 1)) continue;  // Enchantment.matchingSlot
+        const u32 level = stack.enchantment_level(g.enchantment);
+        if (!level) continue;
+        std::string id(g.id);
+        id += '/';
+        id += mining::kSlotNames[slot];
+        out.push_back(
+            {g.attribute, std::move(id), static_cast<double>(level_value(g.amount, static_cast<i32>(level))), g.operation});
+    }
+}
 
 i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user) {
     if (LIKELY(!stack.enchanted())) return amount;

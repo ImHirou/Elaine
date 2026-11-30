@@ -8,6 +8,9 @@
 // patch but whether it removed the component.
 #pragma once
 
+#include <string>
+#include <vector>
+
 #include "base/types.hpp"
 #include "item/stack.hpp"
 
@@ -45,6 +48,22 @@ bool can_destroy_block(const ItemStack& stack, bool instabuild);
 // Item.mineBlock and ShearsItem.mineBlock: what breaking this block wears off the stack
 // (hurtAndBreak's amount); 0: nothing.
 u32 mining_wear(const ItemStack& stack, u32 block);
+
+// ItemStack.getMaxDamage / getDamageValue / isBroken.
+i32 max_damage(const ItemStack& stack);
+i32 damage_value(const ItemStack& stack);
+bool broken(const ItemStack& stack);
+
+// EnchantmentHelper.forEachModifier(stack, slot, consumer): the attribute modifiers the stack's
+// enchantments give whoever has it in EquipmentSlot `slot` - f(attribute, id, amount, operation),
+// the id as Identifier.toString writes it.
+struct Given {
+    u32 attribute;
+    std::string id;
+    double amount;
+    u32 operation;
+};
+void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out);
 
 // EnchantmentHelper.processDurabilityChange: what `amount` points of wear come to for the stack's
 // enchantments (unbreaking lets some off, each at a chance). `next_float`: RandomSource.nextFloat.

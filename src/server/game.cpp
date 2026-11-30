@@ -508,7 +508,6 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         p.flying = saved->flying;
         for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved->items[i]);
         p.menu.inv.selected = saved->selected;
-        show_equipment(pi);  // nobody sees it yet: what it wears is known before anybody does
         // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
         // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
         // abilities.getWalkingSpeed())", so the base of a player's speed is its abilities'
@@ -517,6 +516,9 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         if (!saved->attributes.empty()) ents_.attrs.load(ents_.slot[pi], kept);
         ents_.attrs.set_base(ents_.slot[pi], entity::attr::kMovementSpeed, static_cast<double>(0.1f));
         attributes_loaded(pi);
+        // Nobody sees it yet: what it wears is known before anybody does - and what that gives
+        // its attributes comes over the ones it was saved with (detectEquipmentUpdates, in its first tick).
+        show_equipment(pi);
     }
     // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;

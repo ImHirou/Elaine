@@ -7163,6 +7163,18 @@ def what_a_mined_block_gives(srv: Server):
     collect(a)
     assert gave("stone", 3, 6) == [(I["kCobblestone"], 1)] and server_menu(a)[36 + 3][2] == {"kUnbreakable": True}
     assert gave("stone", 4, 6) == [(I["kCobblestone"], 1)] and server_menu(a)[36 + 4] is None
+    # What a stack's enchantments give the hand that holds it (EnchantmentHelper.forEachModifier):
+    # efficiency V is 26 on mining_efficiency while the pickaxe is in the main hand, and no longer.
+    change_mode(a, "gamemode creative")
+    give_stack(a, 36 + 7, "kDiamondPickaxe", enchantments(efficiency=5))
+    change_mode(a, "gamemode survival")
+    efficiency = lambda: run_command(a, "attribute @s minecraft:mining_efficiency get")["said"][-1]["with"][-1]   # noqa: E731
+    hold(a, 7)
+    collect(a)
+    assert efficiency() == 26.0, efficiency()
+    hold(a, HAND)
+    collect(a)
+    assert efficiency() == 0.0, efficiency()
     # The axe wears by what its transform says (BlockTransformer: one a log stripped), flint and steel by one a TNT lit.
     pos = next(spot)
     run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:oak_log")
