@@ -53,6 +53,7 @@ import worldgen
 import gen_attributes
 import gen_commands
 import gen_game
+import gen_mining
 import gen_physics
 import gen_worldgen
 import mcgen
@@ -537,7 +538,6 @@ EXCEPTIONS_FOR_CONNECTION = ("minecraft:barrier", "minecraft:carved_pumpkin", "m
 
 ITEM_FLAGS = [
     ("kPlainBlockItem", 0x1, "the item class is exactly BlockItem (no place() override)"),
-    ("kDestroysInCreative", 0x2, "Item.canDestroyBlock() in creative: no TOOL component, or can_destroy_blocks_in_creative"),
     ("kHasMaxDamage", 0x4, "default components hold MAX_DAMAGE"),
     ("kHasDamage", 0x8, "default components hold DAMAGE (always 0 there)"),
     ("kEquipRestricted", 0x10, "its EQUIPPABLE lists allowed_entities, and players are not among them"),
@@ -1727,7 +1727,6 @@ namespace proto::gen {
     for name in sorted(item_ids, key=item_ids.get):
         it = ext_items[name]
         comps = item_default_components(name)
-        tool = comps.get("minecraft:tool")
         kind = gen_game.ported_item(game["items"][name])
         # BucketItem.content: the fluid whose bucket the item is (Fluid.getBucket) - nothing, of the
         # empty one. The server reads it off fluid::kBucket, so the two have to say the same.
@@ -1754,7 +1753,6 @@ namespace proto::gen {
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
         f = itf["kPlainBlockItem"] if it["class"] == "BlockItem" else 0
         f |= itf["kStandingAndWall"] if it["class"] in ("StandingAndWallBlockItem", "HangingSignItem") else 0
-        f |= itf["kDestroysInCreative"] if (tool is None or tool.get("can_destroy_blocks_in_creative", True)) else 0
         blk = block_ids[it["block"]] if "block" in it else 0xFFFF
         stack = comps.get("minecraft:max_stack_size", 1)
         if not 1 <= stack <= 99:
@@ -1939,6 +1937,7 @@ namespace proto::gen {
     physics_stats = physics.pop("_physics_stats")
     files.update(physics)
     files["_stats"] = {"placeable": sum(kinds[1:]), "blocks": len(ext_blocks), **physics_stats}
+    files["_placeable"] = placeable_names
     return files
 
 
@@ -2423,6 +2422,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     game = gen_game.load_gamedata(d)
     tables = build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
     stats.update(tables.pop("_stats"))
+    placeable = tables.pop("_placeable")
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])
     item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
     comp_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:data_component_type"]["entries"].items()}
@@ -2433,6 +2433,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["command_data.hpp"] = gen_commands.emit_command_data(hdr, d, static_regs, blocks)
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)
     tables["attributes.hpp"] = gen_attributes.emit(hdr, d, static_regs, game)
+    tables.update(gen_mining.emit(hdr, data, game, static_regs,
+                                  lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
+                                  placeable, flatten_tags, cfloat32))
     tables.update(gen_worldgen.emit(hdr, version, data))
     stats.update(tables.pop("_stats"))
     for name, content in tables.items():

@@ -140,14 +140,13 @@ void Game::find_viewers(i32 cx, i32 cz, bool want_border) {
 
 // ---------------------------------------------------------------------------- breaking
 
-// handlePlayerAction + ServerPlayerGameMode.handleBlockBreakAction - of which mining a block over
-// time is not here: only who breaks blocks at once (a creative player) breaks any.
+// handlePlayerAction. What becomes of a block that is being broken is server/mining.cpp's.
 void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
     using A = sb::PlayerAction;
     if (!client_loaded(players_[pi])) return;
     // (A spectator's drops, swaps and stabs are passed over.)
     if (players_[pi].spectator() && a.action != A::kStartDestroyBlock && a.action != A::kAbortDestroyBlock &&
-        a.action != A::kStopDestroyBlock)
+        a.action != A::kStopDestroyBlock && a.action != A::kChangeDestroyDirection)
         return;
     switch (a.action) {
         case A::kDropItem: return on_drop_key(pi, false);
@@ -160,42 +159,10 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
         default: break;  // the four that are about breaking a block
     }
     if (a.sequence < 0) return;
-    if (within_reach(pi, a.pos)) {
-        if (a.pos.y > world_.max_y()) {
-            send(pi, cb::BlockUpdate{a.pos.x, a.pos.y, a.pos.z, state_for_client(a.pos)});
-        } else if (!players_[pi].instabuild()) {
-            // Player.blockActionRestricted: a spectator breaks nothing, and an adventurer nothing
-            // either (no stack has a can_break here) - they are told what is there. So is a
-            // survivor, of every step of its mining: that is not implemented, and its client
-            // takes the block away when it thinks it is done.
-            send(pi, cb::BlockUpdate{a.pos.x, a.pos.y, a.pos.z, state_for_client(a.pos)});
-        } else if (a.action == A::kStartDestroyBlock) {
-            // "creative destroy": the block goes at once. When it does not, the client is told what
-            // is really there, because it already removed the block on its side.
-            if (!destroy_block(pi, a.pos)) send(pi, cb::BlockUpdate{a.pos.x, a.pos.y, a.pos.z, state_for_client(a.pos)});
-        }
-        // Change direction / abort / stop only mean something while a block is being mined over
-        // time, which a creative player never does.
-    }
+    handle_block_break_action(pi, a);
+    // ackBlockChangesUpTo: whatever came of it. What the server did not confirm with a block of
+    // its own, the client takes back when the ack arrives.
     ack(pi, a.sequence);
-}
-
-// ServerPlayerGameMode.destroyBlock
-bool Game::destroy_block(u32 pi, BlockPos pos) {
-    const Player& p = players_[pi];
-    const BlockState state = world_.block(pos.x, pos.y, pos.z);
-    // ItemStack.canDestroyBlock: swords, the trident and the mace do not break blocks in creative.
-    const ItemStack& hand = p.menu.inv.selected_item();
-    if (!hand.empty() && !(hand.info().flags & item_flag::kDestroysInCreative)) return false;
-    // Command blocks and the like need operator rights; nobody is an operator yet.
-    if (world::block_info_of(state).flags & block_flag::kGameMaster) return false;
-    // Block.playerWillDestroy -> spawnDestroyByEntityParticles: the others see and hear it break
-    // (its own client did that by itself). Of air too, as vanilla sends it.
-    // (TntBlock.playerWillDestroy primes an `unstable` TNT - but not for a creative player.)
-    level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state), pi);
-    // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
-    remove_block(pos);
-    return true;
 }
 
 // ---------------------------------------------------------------------------- placing

@@ -231,6 +231,7 @@ void Game::run(const std::atomic<bool>& stop) {
             entities_ticked_ = false;
         }
         move_ns += base::now_ns() - t_entities;
+        tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities

@@ -6832,8 +6832,7 @@ def change_mode(c: Client, line: str) -> None:
 def a_survivor_uses_up_what_it_uses(srv: Server):
     """Who is not creative has one less of what it used (ItemStack.consume): a block that was
     placed, an egg; a bucket becomes the other bucket (ItemUtils.createFilledResult). It makes no
-    stacks (set_creative_mode_slot is passed over), reaches half a block less, and breaks no block
-    yet - mining is not implemented, and the client is told the block is still there."""
+    stacks (set_creative_mode_slot is passed over) and reaches half a block less."""
     a = srv.client()
     join(a, "Alice")
     a.send("player_loaded")
@@ -6859,11 +6858,7 @@ def a_survivor_uses_up_what_it_uses(srv: Server):
     give(a, 36, I["kStone"], 1)        # passed over: it has no end of nothing
     settle(a)
     assert server_menu(a)[36] is None
-    # It breaks nothing: the block is there, and the client is told so.
-    dig(a, (10, -60, 8), seq=4)
-    assert collect(a) == {(10, -60, 8): stone}
-    dig(a, (10, -60, 8), seq=5, action=2)      # STOP_DESTROY_BLOCK: "done", says the client
-    assert collect(a) == {(10, -60, 8): stone}
+    # (What it breaks, it mines: a_survivor_mines.)
 
     # The bucket of water, emptied: an empty bucket in the hand.
     hold(a, 1)
@@ -6891,6 +6886,172 @@ def a_survivor_uses_up_what_it_uses(srv: Server):
     assert sum(s == plain("kDiamondSword") for s in menu[9:45]) == 36 - filled, menu
     lying = [e for e in of_type(a, "kItem").values() if e.data[D_ITEM][1] == plain("kDiamondSword")]
     assert len(lying) == 40 - (36 - filled), len(lying)
+
+
+START_DESTROY, ABORT_DESTROY, STOP_DESTROY = 0, 2, 3     # ServerboundPlayerActionPacket.Action
+MINING_EVENTS = (2019, 2020)    # LevelEvent.PARTICLES_DESTROY_PROGRESS, ...AND_SOUND_...: one a tick of mining, to the miner too
+
+
+def mining_ticks(c: Client, pos: tuple, since: int = 0) -> int:
+    return sum(1 for kind, at, _, _ in c.level_events[since:] if kind in MINING_EVENTS and at == pos)
+
+
+def mine_for(c: Client, pos: tuple, ticks: int, limit: int = 2000) -> dict:
+    """Hold on until the server has counted `ticks` ticks of mining at `pos` since now. The block
+    changes that came meanwhile."""
+    since, changes = len(c.level_events), {}
+    for _ in range(limit):
+        if mining_ticks(c, pos, since) >= ticks:
+            return changes
+        changes.update(collect(c, ticks=1))
+    raise AssertionError(f"{mining_ticks(c, pos, since)} ticks of mining at {pos}, {ticks} were to come")
+
+
+def items_at(c: Client, pos: tuple) -> list:
+    """The stacks that were dropped in a block's cell, as this client was shown them: (item, count)."""
+    out = []
+    for e in of_type(c, "kItem").values():
+        if all(pos[i] <= e.spawned[0][i] < pos[i] + 1 for i in range(3)):
+            stack = e.data[mc.ITEM_DATA["kItem"]][1]
+            out.append((stack[0], stack[1]))
+    return sorted(out)
+
+
+@test()
+def a_survivor_mines(srv: Server):
+    """ServerPlayerGameMode: a survivor's client says where it began and when it thinks it is done,
+    and the server counts the ticks between. The others are shown the cracks, stage by stage, and
+    hear the block go; the miner is told nothing but the ack - and the block, where the server does
+    not agree. A block gives what its loot table gives the hand that broke it."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for c in (a, b):
+        c.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kIronPickaxe"])
+    settle(a)
+    change_mode(a, "gamemode survival")
+    hold(a, 8)      # an empty hand
+    # A client says whether it stands on something whenever that changes, and where it is once a
+    # second at least: the server has it from there (off the ground a block takes five times as long).
+    a.send("move_player_status_only", b"\x01")
+    collect(a)
+    collect(b)
+    alice = next(iter(b.entities.values())).id
+    grass, stone, air = mc.BLOCK["kGrassBlock"], mc.BLOCK["kStone"], 0
+    seq = iter(range(1, 100))
+
+    def ticks(n: int = 4) -> dict:
+        """What the next ticks tell Alice of blocks; Bob keeps up."""
+        told = collect(a, n)
+        collect(b, n)
+        return told
+
+    # The ground beside it, by hand: 0.6 to break, an 18th a tick. Bob sees it crack from the
+    # first packet on, both are told of every tick, and when the client says "done" after
+    # twenty of them the block goes, drops its dirt, and the cracks with it.
+    pos = (10, -61, 8)
+    dig(a, pos, next(seq))
+    assert mine_for(a, pos, 20) == {}
+    collect(b)
+    assert b.crack_log[0] == (alice, pos, 0) and not a.crack_log, (b.crack_log[:2], a.crack_log)
+    assert mining_ticks(b, pos) >= 20 and all(data == 1 for kind, _, data, _ in b.level_events if kind in MINING_EVENTS)
+    stages = [stage for eid, at, stage in b.crack_log if at == pos]
+    assert stages == sorted(stages) and stages[0] == 0 and stages[-1] >= 9, stages
+    events = len(b.level_events)
+    dig(a, pos, next(seq), STOP_DESTROY)
+    assert ticks() == {pos: air}
+    assert alice not in b.cracks and b.crack_log[-1] == (alice, pos, 255), b.crack_log[-3:]
+    assert (2001, pos, grass, False) in b.level_events[events:] and all(kind != 2001 for kind, *_ in a.level_events)
+    assert items_at(a, pos) == items_at(b, pos) == [(I["kDirt"], 1)], (items_at(a, pos), items_at(b, pos))
+    assert not a.cracks and not a.crack_log
+
+    # Given up: the cracks go, the block stays.
+    pos = (10, -61, 10)
+    dig(a, pos, next(seq))
+    mine_for(a, pos, 4)
+    collect(b)
+    assert b.cracks[alice][0] == pos
+    dig(a, pos, 0, ABORT_DESTROY, face=0)
+    assert ticks() == {} and alice not in b.cracks
+    quiet = mining_ticks(a, pos)
+    assert ticks(6) == {} and mining_ticks(a, pos) == quiet, "a block that was given up is still being mined"
+
+    # Called done in the tick it was begun: too early, and the client's block is not taken back
+    # by word - the server goes on counting by itself (with the tick it began at where the
+    # ticks spent are meant: vanilla's slip), and the block goes a tick later.
+    dig(a, pos, next(seq))
+    dig(a, pos, next(seq), STOP_DESTROY)
+    assert ticks() == {pos: air}
+    assert items_at(a, pos) == [(I["kDirt"], 1)] and alice not in b.cracks
+
+    # What takes no time goes with the first packet: a torch.
+    torch = (11, -60, 10)
+    run_command(a, "setblock 11 -60 10 minecraft:torch")
+    dig(a, torch, next(seq))
+    assert ticks() == {torch: air}
+    assert items_at(a, torch) == [(I["kTorch"], 1)] and mining_ticks(a, torch) == 0
+
+    # Stone wants a pickaxe: the hand breaks it and gets nothing, the pickaxe gets cobblestone.
+    rock = (11, -60, 7)
+    # (A 150th a tick by hand, two fifteenths with the pickaxe; 0.7 of the block is enough.)
+    for slot, wait, drops in ((8, 110, []), (0, 6, [(I["kCobblestone"], 1)])):
+        run_command(a, "setblock 11 -60 7 minecraft:stone")
+        hold(a, slot)
+        dig(a, rock, next(seq))
+        mine_for(a, rock, wait)
+        collect(b)
+        dig(a, rock, next(seq), STOP_DESTROY)
+        assert ticks() == {rock: air}, slot
+        assert items_at(a, rock) == drops, (slot, items_at(a, rock))
+    hold(a, 8)
+
+    # Off the ground a block takes five times as long (Player.getDestroySpeed): stone by hand
+    # is at the first stage of its cracks after fifteen ticks, and after seventy-five in the air.
+    run_command(a, "setblock 11 -60 7 minecraft:stone")
+    for ground, least, most in ((True, 12, 18), (False, 70, 80)):
+        a.send("move_player_status_only", bytes([1 if ground else 0]))
+        ticks()
+        mark, since = len(b.crack_log), len(a.level_events)
+        dig(a, rock, next(seq))
+        for _ in range(400):
+            ticks(1)
+            if any(stage == 1 for _, _, stage in b.crack_log[mark:]):
+                break
+        took = mining_ticks(a, rock, since)
+        assert least <= took <= most, (ground, took)
+        dig(a, rock, 0, ABORT_DESTROY, face=0)
+        ticks()
+    a.send("move_player_status_only", bytes([1]))
+
+    # A second block begun while the first is counted: the client is told the first is still
+    # there, and the cracks move.
+    dig(a, rock, next(seq))
+    mine_for(a, rock, 3)
+    other = (10, -61, 7)
+    dig(a, other, next(seq))
+    assert ticks() == {rock: stone}
+    assert b.cracks[alice][0] == other
+    dig(a, other, 0, ABORT_DESTROY, face=0)
+    assert ticks() == {}
+
+    # Out of reach: not a word - the ack alone takes the client's guess back.
+    dig(a, (40, -61, 8), next(seq))
+    assert ticks() == {}
+    # A creative player breaks at once, and gets nothing for it.
+    change_mode(a, "gamemode creative")
+    dig(a, rock, next(seq))
+    assert ticks() == {rock: air}
+    assert items_at(a, rock) == [(I["kCobblestone"], 1)]     # (the one from before: nothing new)
+    # ...but not with a sword in hand: the block is told again.
+    run_command(a, "setblock 11 -60 7 minecraft:stone")
+    give(a, 37, I["kIronSword"])
+    hold(a, 1)
+    dig(a, rock, next(seq))
+    assert ticks() == {rock: stone}
 
 
 @test()

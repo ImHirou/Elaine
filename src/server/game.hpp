@@ -129,6 +129,19 @@ class Game {
         bool may_fly() const { return mode == GameType::kCreative || mode == GameType::kSpectator; }
         bool may_build() const { return abilities().may_build; }
         bool spectator() const { return mode == GameType::kSpectator; }
+        // ServerPlayerGameMode, of the block it is mining (server/mining.cpp): the fields are
+        // vanilla's, and so is what they are when nothing was ever mined.
+        struct Mining {
+            u32 ticks = 0;                  // gameTicks: the ticks this player has had
+            u32 start = 0;                  // destroyProgressStart: the tick the block was begun at
+            u32 delayed_start = 0;          // delayedTickStart
+            i32 last_stage = -1;            // lastSentState: the cracks the others were shown last
+            proto::BlockPos pos{};          // destroyPos
+            proto::BlockPos delayed_pos{};  // delayedDestroyPos
+            u8 direction = 0;               // destroyDirection: the face it is mined from
+            bool destroying = false;        // isDestroyingBlock
+            bool delayed = false;           // hasDelayedDestroy: let go of too early, and counted on
+        } mining;
         // EntityFluidInteraction, of the one thing a player's is asked for here: was it in
         // water, and were its eyes, when its last tick looked (Game::update_swimming).
         bool in_water = false, eyes_in_water = false;
@@ -751,7 +764,19 @@ class Game {
     bool crouching(const Player& p) const { return p.shift && !p.flying; }
     bool within_reach(u32 pi, proto::BlockPos pos, double buffer = 1.0) const;
     static u32 horizontal_direction(float yaw);
+    // ---- mining (server/mining.cpp)
+    bool has_correct_tool(u32 pi, world::BlockState state) const;
+    float destroy_progress(u32 pi, world::BlockState state);
+    void destroy_block_progress(u32 pi, proto::BlockPos pos, i32 progress);
+    void handle_block_break_action(u32 pi, const proto::sb::PlayerAction& a);
+    void abort_destroy_block(u32 pi, proto::BlockPos pos);
+    float increment_destroy_progress(u32 pi, world::BlockState state, proto::BlockPos pos, i32 ticks);
+    void tick_mining();
+    void destroy_and_ack(u32 pi, proto::BlockPos pos);
     bool destroy_block(u32 pi, proto::BlockPos pos);
+    world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
+    void mine_block(u32 pi, world::BlockState state);
+    void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
     bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     world::BlockState state_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                           proto::BlockPos at, bool replacing_clicked) const;

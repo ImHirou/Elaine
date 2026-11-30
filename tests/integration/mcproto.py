@@ -432,6 +432,10 @@ class Client:
         self.window = None
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
+        # The cracks on the blocks others are mining (LevelRenderer.destroyBlockProgress): one
+        # block a miner, {entity id: ((x, y, z), stage 0..9)} - and every stage it was told of.
+        self.cracks: dict[int, tuple] = {}
+        self.crack_log: list[tuple] = []       # (entity id, (x, y, z), stage as it came: 255 = none)
         self.block_entity_data: list[tuple] = []   # ((x, y, z), block entity type, its update tag)
         self.sign_editor = None                # ((x, y, z), front): the sign whose editor the server opened last
         self.transient_blocks: list[tuple] = []  # add_transient_block: ((x, y, z), state)
@@ -925,7 +929,8 @@ class ChunkCache(dict):
 
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
-                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor"}
+                "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
+                "block_destruction"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu.
 WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10}
@@ -1183,6 +1188,16 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "level_event":   # ClientboundLevelEventPacket: int type, BlockPos, int data, boolean globalEvent
         kind = r.i32()
         self.level_events.append((kind, unpack_block_pos(r.u64()), r.i32(), r.bool()))
+    elif name == "block_destruction":   # ClientboundBlockDestructionPacket: VarInt id, BlockPos, unsigned byte progress
+        eid = r.varint()
+        pos = unpack_block_pos(r.u64())
+        stage = r.u8()
+        assert eid != self.entity_id, "a miner is shown its own cracks: its client draws them by itself"
+        self.crack_log.append((eid, pos, stage))
+        if stage < 10:     # ClientLevel.destroyBlockProgress: 0..9 are cracks, anything else takes them away
+            self.cracks[eid] = (pos, stage)
+        else:
+            self.cracks.pop(eid, None)
     elif name == "block_entity_data":   # ClientboundBlockEntityDataPacket: BlockPos, the block entity's type, its update tag
         pos = unpack_block_pos(r.u64())
         kind = r.varint()

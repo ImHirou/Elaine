@@ -10,7 +10,9 @@
 what a client's left and right mouse buttons do - punches the air, punches again before and after
 the first swing is half over, hits A, places blocks with either hand, clicks where nothing can be
 placed, breaks the blocks again, drops items around a punch, punches and stabs with a spear,
-empties buckets of water and lava beside itself and fills them again.
+empties buckets of water and lava beside itself and fills them again - and, as a survivor, mines:
+holds the button down on a block until the server has counted so many ticks, lets go too early,
+changes its mind, with a tool, with the wrong one, with one that is nearly worn out.
 Every packet either of them receives about B's arm, about a block or as a sound is logged per
 step with its bytes. `diff` lines two recordings up step by step.
 
@@ -31,6 +33,12 @@ Reading the diff:
     entity ids and seeds differ by nature and are cut.
   * A vanilla flat world has animals in it: what happens to blocks further than four blocks
     from B (a sheep eating grass) and the sounds of anything but players and blocks are left out.
+  * Mining (`--only=mine` records that part alone): a tick of it is a level event of the miner's
+    own (2019 / 2020), which is how the script counts - B lets go when it has seen so many, and
+    what it sends is read one to three ticks later. So the runs of those events are shown as one
+    row, and every case ends in the middle of a stage of the cracks. A block that is let go of
+    too early goes a tick later, and the others are shown cracks of a stage that is the low byte
+    of a tick count ("over"; a recording in twenty has one that reads as a stage - run it again).
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): what a hit does besides the swing, the spear.
 """
@@ -53,11 +61,14 @@ from mcproto import varint  # noqa: E402
 ARM = {"swing_animation", "entity_event", "animate", "hurt_animation", "damage_event", "set_equipment"}
 WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruction", "sound", "sound_entity"}
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
-LOGGED = ARM | WORLD | ITEMS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text"}
+LOGGED = ARM | WORLD | ITEMS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
+                                "block_changed_ack", "set_entity_data"}
 
 # ServerboundPlayerActionPacket.Action
-START_DESTROY, DROP_ONE, STAB = 0, 5, 8
-UP = 1
+START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, STAB = 0, 2, 3, 5, 8
+DOWN, UP = 0, 1
+MINING_EVENTS = (2019, 2020)   # LevelEvent.PARTICLES_DESTROY_PROGRESS, PARTICLES_AND_SOUND_DESTROY_PROGRESS
+ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 
 
 class Hands(Actor):
@@ -88,12 +99,26 @@ class Hands(Actor):
         self.c.send("player_action", varint(START_DESTROY) + mc.pack_block_pos(*pos) + bytes([UP]) + varint(self.sequence))
         self.punch()
 
+    # What a survivor's client sends of a block it mines (MultiPlayerGameMode): the start and the
+    # end are predictions, with a sequence; giving up is not.
+    def start_destroy(self, pos: tuple, face: int = UP) -> None:
+        self.sequence += 1
+        self.c.send("player_action", varint(START_DESTROY) + mc.pack_block_pos(*pos) + bytes([face]) + varint(self.sequence))
 
-def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> None:
+    def stop_destroy(self, pos: tuple, face: int = UP) -> None:
+        self.sequence += 1
+        self.c.send("player_action", varint(STOP_DESTROY) + mc.pack_block_pos(*pos) + bytes([face]) + varint(self.sequence))
+
+    def abort_destroy(self, pos: tuple) -> None:
+        self.c.send("player_action", varint(ABORT_DESTROY) + mc.pack_block_pos(*pos) + bytes([DOWN]) + varint(0))
+
+
+def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set = frozenset()) -> None:
     """The game stands still all the while (pace.py). An arm is a player's, and players tick in a
     frozen game as in any - once a loop of the server, which is what a "tick" is here."""
     steps: list[dict] = []
     lock = Lockstep(console_of(console))
+    section = ["setup"]   # the part of the script a step belongs to (--only): "setup" is always played
     a = Hands(port, name_a)
     a.begin(lock)
     lock.place((a,), "swing " + name_a + name_b)
@@ -102,6 +127,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True):
         """`actions`: what B does at the start of which client tick - one callable for
         tick 0, or {tick: callable}. Then log what arrived."""
+        if only and section[0] not in only and section[0] != "setup":
+            return
         if callable(actions):
             actions = {0: actions}
         actions = actions or {}
@@ -116,6 +143,34 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             lock.mark()
         lock.sync()
         steps.append({"step": name, "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
+
+    def mining_ticks(since: int) -> int:
+        return sum(1 for name, h in b.log[since:] if name == "level_event" and int(h[:8], 16) in MINING_EVENTS)
+
+    def mine(name: str, start, *then, ticks: int = 8):
+        """B's left button on a block: `start` is what it sends first. Then the server counts - a
+        tick of mining is a level event of B's own - and B goes by that count: `then` is pairs of
+        how many more of them are to come and what B does when they have."""
+        if only and section[0] not in only:
+            return
+        mark_a, mark_b = len(a.log), len(b.log)
+        start()
+        for until, action in zip(then[::2], then[1::2]):
+            since, marks = len(b.log), 0
+            while mining_ticks(since) < until:
+                b.tick_end()
+                lock.mark()
+                marks += 1
+                if marks > 3 * until + 100:
+                    raise SystemExit(f"{name}: {mining_ticks(since)} ticks of mining in {marks} loops, {until} were to come")
+            if action:
+                action()
+        for _ in range(ticks):
+            b.tick_end()
+            lock.mark()
+        lock.sync()
+        steps.append({"step": name, "section": "mine", "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def join_b():
@@ -142,6 +197,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("B joins", join_b, ticks=20)
     step("B walks to six blocks from A", stand_apart)
     step("B looks straight down", lambda: b.look(0.0, 90.0))
+    section[0] = "arm"
     step("64 stone into hotbar slot 0", lambda: b.give(36, "kStone", 64))
 
     # ---- the left button
@@ -251,6 +307,87 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("a stone placed by an adventurer: nothing", lambda: (b.select(0), b.use_on(ground(1, -1))))
     step("its bucket: nothing", lambda: (b.select(3), b.use()))
     step("the console makes B creative again", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
+
+    # ---- mining (ServerPlayerGameMode): B is given its tools while it may make them, then is a
+    # survivor again. The console stands each block north of B; how long B holds on is counted in
+    # the server's own ticks of mining (mine()), and every count ends inside a stage of the cracks.
+    section[0] = "mine"
+
+    def ench(**levels) -> dict:
+        ids = sorted((ENCHANTMENT["minecraft:" + n], lvl) for n, lvl in levels.items())
+        return {"kEnchantments": varint(len(ids)) + b"".join(varint(i) + varint(lvl) for i, lvl in ids)}
+
+    def spot(dx: int, what: str) -> tuple:
+        return stands(dx, -2, what)
+
+    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0):
+        """B mines a block of `what` with what is in hotbar `slot` for `until` ticks, then ends it."""
+        at = {}
+
+        def start():
+            at.update(pos=spot(dx, what))
+            b.select(slot)
+            lock.sync()
+            b.start_destroy(at["pos"])
+            b.punch()
+        return start, until, {"stop": lambda: b.stop_destroy(at["pos"]), "abort": lambda: b.abort_destroy(at["pos"]),
+                              "none": None}[end]
+
+    def at_once(what: str, slot: int, dx: int = 0):
+        """...or lets go in the tick it began: too early, and the block goes a tick later."""
+        def start():
+            pos = spot(dx, what)
+            b.select(slot)
+            lock.sync()
+            b.start_destroy(pos)
+            b.stop_destroy(pos)
+        return (start,)
+
+    PICK, DIAMOND, SHEARS, SWORD, SILK, WORN, LASTING, FAST, HAND = range(9)
+    step("B's tools: pickaxes of iron and of diamond, shears, a sword; pickaxes with silk touch, with one use left, "
+         "unbreakable, with efficiency", lambda: (
+             b.give(36, "kIronPickaxe"), b.give(37, "kDiamondPickaxe"), b.give(38, "kShears"), b.give(39, "kIronSword"),
+             b.give(40, "kIronPickaxe", 1, ench(silk_touch=1)), b.give(41, "kIronPickaxe", 1, {"kDamage": varint(249)}),
+             b.give(42, "kIronPickaxe", 1, {"kUnbreakable": b""}), b.give(43, "kDiamondPickaxe", 1, ench(efficiency=5)),
+             b.give(44, None), b.look(0.0, 90.0)))
+    step("the console makes B a survivor to mine", lambda: lock.console(f"gamemode survival {name_b}"))
+    # Stone by hand: a 150th a tick. Held to the 108th tick and three more at most, which is 0.72
+    # of it and stage 7: the server takes the word of a client that says it is done.
+    mine("stone by hand, held until it gives: nothing drops", *hold("stone", 107, HAND))
+    mine("stone by hand, given up at a quarter", *hold("stone", 40, HAND, "abort"))
+    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 40, HAND))
+    mine("a torch: at once, and it drops", *hold("torch", 0, HAND, "none"))
+    mine("a log by hand", *hold("oak_log", 48, HAND))
+    mine("obsidian with a diamond pickaxe: the pickaxe wears", *hold("obsidian", 154, DIAMOND))
+    mine("obsidian with an iron pickaxe: as fast, and a hundredth where it was a thirtieth", *hold("obsidian", 100, PICK, "abort"))
+    mine("obsidian with efficiency V", *hold("obsidian", 35, FAST))
+    mine("stone with an iron pickaxe: cobblestone", *at_once("stone", PICK))
+    mine("stone with silk touch: stone", *at_once("stone", SILK))
+    mine("stone with a sword: it wears by two, nothing drops", *at_once("stone", SWORD))
+    mine("leaves with shears: at once, and leaves", *hold("oak_leaves[persistent=true]", 0, SHEARS, "none"))
+    mine("glass with a pickaxe: nothing", *at_once("glass", PICK))
+    mine("glass with silk touch", *at_once("glass", SILK))
+    mine("a pickaxe with one use left: it breaks", *at_once("stone", WORN))
+    mine("an unbreakable pickaxe", *at_once("stone", LASTING))
+    mine("a torch with the pickaxe: no wear", *hold("torch", 0, PICK, "none"))
+    mine("a torch with shears: wear", *hold("torch", 0, SHEARS, "none"))
+    # (Off the ground a block takes five times as long - and is not played: a vanilla server moves a player by
+    # itself too, every tick (LivingEntity.travel: a player's MoveSimulationType), and whether it is on the ground is
+    # what that found unless a packet of the same tick said otherwise. A bot that says "in the air" and stands is on
+    # the ground a tick later; one that says so every tick is late for a loop now and then.)
+    # A second block begun while the first is counted: the first is told again, the second counts.
+    mine("stone begun, then a log beside it, which is held until it gives",
+         lambda: (hold("stone", 0, HAND, dx=0)[0](), spot(1, "oak_log")), 20, lambda: b.start_destroy(above(ground(1, -2))),
+         48, lambda: b.stop_destroy(above(ground(1, -2))))
+    mine("a block that is out of reach", lambda: b.start_destroy(above(ground(40, 0))))
+    mine("a block that is none", lambda: (lock.console("setblock {} {} {} minecraft:air".format(*above(ground(0, -2)))),
+                                          lock.sync(), b.start_destroy(above(ground(0, -2))), b.stop_destroy(above(ground(0, -2)))))
+    step("the console makes B an adventurer to mine", lambda: lock.console(f"gamemode adventure {name_b}"))
+    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop"))
+    step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
+    mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
+    mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
+    section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
     lock.close()
@@ -291,8 +428,31 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "level_event":
                 kind = r.i32()
                 pos = mc.unpack_block_pos(r.u64())
-                if near(pos):
+                if not near(pos):
+                    continue
+                if kind in MINING_EVENTS:    # one a tick of mining, and how many ticks is the bot's pace
+                    row = (name, f"mining, face {r.i32()}")
+                    if not rows or rows[-1] != row:
+                        rows.append(row)
+                else:
                     rows.append((name, f"{kind} data {r.i32()}"))
+            elif name == "block_destruction":
+                eid = r.varint()
+                pos = mc.unpack_block_pos(r.u64())
+                stage = r.u8()
+                if near(pos):
+                    rows.append((name, f"{ids.get(eid, eid)} {'stage %d' % stage if stage < 10 else 'none' if stage == 255 else 'over'}"))
+            elif name == "block_changed_ack":
+                rows.append((name, str(r.varint())))
+            elif name == "container_set_slot":
+                r.varint(), r.varint()
+                rows.append((name, f"slot {r.i16()}: {mc.read_item(r)}"))
+            elif name == "set_entity_data":
+                eid = r.varint()
+                if ids.get(eid, "").startswith("item"):
+                    stack = mc.read_entity_data(r).get(mc.ITEM_DATA["kItem"])
+                    if stack is not None:
+                        rows.append((name, f"{ids[eid]} is {stack}"))
             elif name == "entity_event":
                 eid = r.i32()
                 if eid in ids:
@@ -316,8 +476,14 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 eid = r.varint()
                 if eid in ids:
                     rows.append((name, f"{ids[eid]} {r.d[r.i:].hex()}"))
-            elif name in ("disconnect", "set_action_bar_text", "block_destruction", "section_blocks_update", "sound_entity"):
+            elif name in ("disconnect", "set_action_bar_text", "section_blocks_update", "sound_entity"):
                 rows.append((name, h[:40]))
+        if st.get("section") == "mine":
+            # A vanilla server shows a new entity to who is near the moment it is made, ours when
+            # its tracker next looks: the same tick, another place among that tick's packets. So
+            # what a step of mining tells of items is compared by itself, after the rest.
+            of_items = [row for row in rows if row[0] in ITEMS or row[0] == "set_entity_data"]
+            rows = [row for row in rows if row not in of_items] + of_items
         out[st["step"]] = rows
     return out
 
@@ -346,7 +512,8 @@ def main() -> int:
     if len(sys.argv) >= 4 and sys.argv[1] == "record":
         if len(sys.argv) < 7:
             raise SystemExit("record <port> <out.json> <name A> <name B> <console>: the console keeps the servers in step - compare.py has one")
-        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
+        only = {w for arg in sys.argv[7:] if arg.startswith("--only=") for w in arg[len("--only="):].split(",") if w}
+        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], only)
         return 0
     if len(sys.argv) == 4 and sys.argv[1] == "diff":
         return 1 if diff(sys.argv[2], sys.argv[3]) else 0

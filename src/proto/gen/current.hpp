@@ -27,6 +27,7 @@
 #define PROTO_GEN_PHYSICS_HPP "proto/gen/v777/physics.hpp"  // what entity physics reads off a block state and an entity type
 #define PROTO_GEN_ATTRIBUTES_HPP \
     "proto/gen/v777/attributes.hpp"  // entity attributes and every type's supplier (through entity/attributes.hpp)
+#define PROTO_GEN_MINING_HPP "proto/gen/v777/mining.hpp"  // destroy times, the tools of items (item/tool.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)
 #define PROTO_GEN_WORLDGEN_CLIMATE_HPP \

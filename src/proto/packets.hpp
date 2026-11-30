@@ -1083,6 +1083,20 @@ struct LevelEvent {
         return put_bool(put_be32(put_be64(put_be32(p, type), pack_block_pos(x, y, z)), static_cast<u32>(data)), global);
     }
 };
+// ClientboundBlockDestructionPacket: the cracks on a block somebody is mining. `id` is the miner's
+// entity id - a client keeps one block's cracks a miner - and `progress` the stage, 0..9: anything
+// else takes the cracks away (the server sends -1, which is 255 as the byte it travels as).
+struct BlockDestruction {
+    static constexpr u32 kId = ids::play::cb::kBlockDestruction;
+    static constexpr i32 kNone = -1;
+    i32 id;
+    i32 x, y, z;
+    i32 progress;  // writeByte: its low eight bits
+    usize bound() const { return 5 + 8 + 1; }
+    u8* encode(u8* p) const {
+        return put_u8(put_be64(put_varint(p, static_cast<u32>(id)), pack_block_pos(x, y, z)), static_cast<u8>(progress));
+    }
+};
 // ClientboundBlockEntityDataPacket: the position, the block entity's type, and its update tag
 // (BlockEntity.getUpdateTag) as a tag in the network form - what a sign reads now.
 struct BlockEntityData {
