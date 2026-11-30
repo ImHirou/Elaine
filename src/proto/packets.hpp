@@ -854,6 +854,34 @@ struct SetEquipment {
     }
 };
 
+// Attributes of a living entity: of each one named, its base and every modifier it has. The
+// client puts them in the place of what it had (handleUpdateAttributes: setBaseValue,
+// removeModifiers, addTransientModifier) - a modifier that is left out is gone there, and an
+// entity that is not alive makes the client throw.
+// ClientboundUpdateAttributesPacket.STREAM_CODEC: VAR_INT entity, then AttributeSnapshot as
+// list(128): the attribute (holderRegistry: its id in minecraft:attribute), DOUBLE base, and a
+// collection of (Identifier id, DOUBLE amount, the operation's id as a VarInt).
+struct UpdateAttributes {
+    static constexpr u32 kId = ids::play::cb::kUpdateAttributes;
+    i32 id;
+    u32 count;                    // snapshots in `entries`: at most 128
+    std::span<const u8> entries;  // ...each a put_attribute, then its put_attribute_modifier's
+    // (Exact: a packet about one attribute is under 126 bytes, and its frame's length one byte.)
+    usize bound() const { return varint_size(static_cast<u32>(id)) + varint_size(count) + entries.size(); }
+    u8* encode(u8* p) const {
+        p = put_varint(put_varint(p, static_cast<u32>(id)), count);
+        return put_bytes(p, entries.data(), entries.size());
+    }
+};
+inline constexpr usize kAttributeBound = kVarIntMaxBytes + 8 + kVarIntMaxBytes;
+ALWAYS_INLINE u8* put_attribute(u8* p, u32 attribute, double base, u32 modifiers) {
+    return put_varint(put_f64(put_varint(p, attribute), base), modifiers);
+}
+ALWAYS_INLINE usize attribute_modifier_bound(std::string_view id) { return str_bound(id) + 8 + 1; }
+ALWAYS_INLINE u8* put_attribute_modifier(u8* p, std::string_view id, double amount, u32 operation) {
+    return put_varint(put_f64(put_str(p, id), amount), operation);
+}
+
 // The collect animation: `item_id` flies into `collector_id`. The client then takes `amount` off
 // its copy of the item entity and removes it once nothing is left (handleTakeItemEntity).
 struct TakeItemEntity {

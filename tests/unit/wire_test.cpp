@@ -429,6 +429,37 @@ TEST(Packets, TeleportEntityLayout) {
     EXPECT_TRUE(r.done());
 }
 
+TEST(Packets, UpdateAttributesLayout) {
+    // ClientboundUpdateAttributesPacket.STREAM_CODEC: VAR_INT entity, then AttributeSnapshot as
+    // list(128) - the attribute (holderRegistry: a VarInt registry id), DOUBLE base, a collection of
+    // (Identifier id, DOUBLE amount, AttributeModifier.Operation by its id).
+    u8 entries[160];
+    u8* p = cb::put_attribute(entries, 26, 0.10000000149011612, 1);  // movement_speed, with one modifier
+    p = cb::put_attribute_modifier(p, "minecraft:sprinting", 0.30000001192092896, 2);
+    p = cb::put_attribute(p, 130, -7.25, 0);  // (an id of two bytes: the registry has fewer, the layout does not care)
+    const cb::UpdateAttributes u{300, 2, {entries, static_cast<usize>(p - entries)}};
+    u8 buf[200];
+    const u8* end = u.encode(buf);
+    ASSERT_EQ(static_cast<usize>(end - buf), u.bound());  // exact: a small one gets a frame length of one byte
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_EQ(r.varint(), 2u);
+    EXPECT_EQ(r.varint(), 26u);
+    EXPECT_EQ(r.f64(), 0.10000000149011612);
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.str(64), "minecraft:sprinting");
+    EXPECT_EQ(r.f64(), 0.30000001192092896);
+    EXPECT_EQ(r.varint(), 2u);  // add_multiplied_total
+    EXPECT_EQ(r.varint(), 130u);
+    EXPECT_EQ(r.f64(), -7.25);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_TRUE(r.done());
+    EXPECT_LE(static_cast<usize>(p - entries), 2 * cb::kAttributeBound + cb::attribute_modifier_bound("minecraft:sprinting"));
+    // What a player is told when it starts to sprint: 45 bytes, and with the packet's id under 126.
+    const cb::UpdateAttributes one{7, 1, {entries, 39}};
+    EXPECT_EQ(one.bound(), 41u);
+}
+
 TEST(Packets, PlayerLookAtLayout) {
     // ClientboundPlayerLookAtPacket.write: writeEnum fromAnchor, three doubles, writeBoolean
     // atEntity, and only then writeVarInt entity, writeEnum toAnchor.

@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "base/types.hpp"
+#include "entity/attributes.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -61,6 +62,8 @@ inline constexpr u16 kSyncPosition = 1 << 10;        // Entity.syncPosition: it 
 inline constexpr u16 kSpectator = 1 << 11;           // ServerPlayer.isSpectator: shown to no player who is none itself
 inline constexpr u16 kCameraAway = 1 << 12;          // a player whose camera is another entity: shown to no spectator
                                                      // (both count when a pair is next looked at: kMoved)
+inline constexpr u16 kAttrSync = 1 << 13;            // AttributeMap.attributesToSync is not empty: with its next update
+                                                     // those who are to know are told (Attributes::to_sync)
 }  // namespace flag
 
 // Entity.DATA_SHARED_FLAGS_ID bits (Entity.FLAG_*).
@@ -138,6 +141,9 @@ class Store {
         return s < cold_of_slot_.size() && cold_of_slot_[s] ? &cold_[cold_of_slot_[s] - 1] : nullptr;
     }
     Cold& make_cold(u32 ei);
+    // ...and what every living entity has, most of them only as their type has it: attributes,
+    // by slot too. Read them freely; write them through the game (server/attributes.cpp).
+    Attributes attrs{*this};
 
     Handle handle(u32 ei) const { return (static_cast<u64>(slot_gen_[slot[ei]]) << kSlotBits) | slot[ei]; }
     // The row a handle refers to, kNone if that entity is gone.

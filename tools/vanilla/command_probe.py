@@ -4,6 +4,7 @@
 
     command_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=section,...]
     command_probe.py diff <vanilla.json> <ours.json> [-v]
+    command_probe.py vectors <vanilla.json> <attribute_sums.bin>     # what vanilla summed, for the unit test
     tools/vanilla/compare.py command_probe [-k section ...]     # both servers at once, and the diff
 
 `record` joins two bots (tests/integration/mcproto.py, offline mode, creative). A has to be an
@@ -108,7 +109,129 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "permissions")
+            "tick", "gamemode", "attribute", "permissions")
+
+
+# ----------------------------------------------------------------------------- the sums of an attribute
+#
+# An attribute's value is three sums over its modifiers (AttributeInstance.calculateValue), each in
+# the order a hash map of fastutil hands its values out - and in floating point the order shows.
+# This is a script of modifiers that are added and removed so that the order is put to the test:
+# ids that want the same slot of the map's 32, a chain that wraps from the last slot to the first,
+# removals that move the keys behind them back, as many of one operation as make the table grow
+# to 64 and to 128 slots, and few enough again that it shrinks. The probe plays it on a player's
+# luck (which nothing else touches, and whose range the sums stay inside); `vectors` writes what
+# vanilla answered out for tests/unit/attributes_test.cpp to replay.
+
+def _java_hash(s: str) -> int:
+    h = 0
+    for ch in s:
+        h = (31 * h + ord(ch)) & 0xFFFFFFFF
+    return h
+
+
+def _slot(identifier: str, slots: int = 32) -> int:
+    """Where Object2ObjectOpenHashMap first looks for an Identifier: HashCommon.mix(hashCode()) & mask."""
+    namespace, path = identifier.split(":")
+    h = ((31 * _java_hash(namespace) + _java_hash(path)) * 0x9E3779B9) & 0xFFFFFFFF
+    return (h ^ (h >> 16)) & (slots - 1)
+
+
+def _ids_at(slot: int, count: int, letter: str) -> list[str]:
+    out, i = [], 0
+    while len(out) < count:
+        if _slot(f"probe:{letter}{i}") == slot:
+            out.append(f"probe:{letter}{i}")
+        i += 1
+    return out
+
+
+def attribute_sums() -> list[tuple]:
+    """("base", "1.5") | ("add", id, amount, operation) | ("remove", id) | ("get",) - amounts as the
+    command spells them (Brigadier reads no exponent)."""
+    from decimal import Decimal
+    amounts = ["0.1", "0.7", "0.000000001", "12.345", "0.0000003", "-0.3", "0.000123", "0.000025", "7.0", "-1.75",
+               "0.2", "0.3", "0.00001", "5.5", "0.011"]
+    ops: list[tuple] = [("base", "1.5")]
+    used = [0]
+    get = ("get",)
+
+    def add(name: str, operation: str = "add_value", scale: str = "1") -> None:
+        amount = Decimal(amounts[used[0] % len(amounts)]) * Decimal(scale)
+        used[0] += 1
+        ops.append(("add", name, format(amount.normalize(), "f"), operation))
+
+    # Three that want slot 10, with one of slot 11 and one of 12 between them; the first goes, and comes back.
+    a, b, c = _ids_at(10, 3, "a"), _ids_at(11, 1, "b")[0], _ids_at(12, 1, "c")[0]
+    for name in (a[0], b, a[1], c, a[2]):
+        add(name)
+    ops.append(get)
+    ops += [("remove", a[0]), get]
+    add(a[0])
+    ops.append(get)
+    # Three that want the last slot and one that wants the first: the chain wraps.
+    w, x = _ids_at(31, 3, "w"), _ids_at(0, 1, "x")[0]
+    for name in (w[0], w[1], x, w[2]):
+        add(name)
+    ops.append(get)
+    ops += [("remove", w[0]), get]
+    # The other two operations, each with keys that collide.
+    m, t = _ids_at(5, 3, "m") + _ids_at(6, 1, "n"), _ids_at(20, 3, "t") + _ids_at(21, 1, "u")
+    for name in m:
+        add(name, "add_multiplied_base", "0.01")
+    ops.append(get)
+    for name in t:
+        add(name, "add_multiplied_total", "0.004")
+    ops.append(get)
+    ops += [("remove", m[0]), ("remove", t[1]), get]
+    # add_value holds 8 by now. The 25th makes its table 64 slots, the 49th 128.
+    grown = [f"probe:g{i}" for i in range(48)]
+    for i, name in enumerate(grown):
+        add(name)
+        if i in (15, 16, 39, 40, 47):
+            ops.append(get)
+    # ...and back: under 24 it is 64 slots again, under 12 it is 32 - filled from the old table's
+    # last slot down, which is no order anything was put in.
+    for i in range(48):
+        ops.append(("remove", grown[7 * i % 48]))
+        if i in (31, 32, 33, 43, 44, 45, 47):
+            ops.append(get)
+    add(_ids_at(10, 4, "a")[3])
+    ops.append(get)
+    return ops
+
+
+def vectors(recording: str, out_path: str) -> None:
+    """What a vanilla server answered to the script above, as tests/unit/data/attribute_sums.bin:
+    per step a byte - 0 the base (a double follows), 1 a modifier added (a byte of length, its id,
+    a double, a byte for the operation), 2 one removed (length, id), 3 the value asked (a double:
+    what vanilla said) - doubles as their bits, big-endian."""
+    rec = json.load(open(recording))
+    told = [st for st in rec["steps"] if st.get("section") == "attribute" and st["step"].startswith("/attribute @s minecraft:luck ")]
+    script = attribute_sums()
+    if len(told) < len(script):
+        sys.exit(f"{recording}: {len(told)} steps about luck, the script has {len(script)}")
+    operations = {"add_value": 0, "add_multiplied_base": 1, "add_multiplied_total": 2}
+    success = {"base": "commands.attribute.base_value.set.success", "add": "commands.attribute.modifier.add.success",
+               "remove": "commands.attribute.modifier.remove.success", "get": "commands.attribute.value.get.success"}
+    out = bytearray()
+    for op, st in zip(script, told):
+        said = [mc.Reader(bytes.fromhex(data)).nbt() for kind, data in st["A"] if kind == "system_chat"]
+        if len(said) != 1 or not isinstance(said[0], dict) or said[0].get("translate") != success[op[0]]:
+            sys.exit(f"{st['step']}: answered {said}")
+        if op[0] == "base":
+            out += b"\0" + struct.pack(">d", float(op[1]))
+        elif op[0] == "add":
+            out += b"\1" + bytes([len(op[1])]) + op[1].encode() + struct.pack(">d", float(op[2])) + bytes([operations[op[3]]])
+        elif op[0] == "remove":
+            out += b"\2" + bytes([len(op[1])]) + op[1].encode()
+        else:
+            value = said[0]["with"][2]
+            if not isinstance(value, float):
+                sys.exit(f"{st['step']}: the value came as {value!r}")
+            out += b"\3" + struct.pack(">d", value)
+    Path(out_path).write_bytes(bytes(out))
+    print(f"wrote {out_path}: {len(script)} steps, {sum(op[0] == 'get' for op in script)} values")
 
 
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
@@ -920,6 +1043,183 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("defaultgamemode nonsense")
     run("gamemode creative @a")
 
+    # ---- attributes: /attribute, and what a tag's `attributes` make of an entity
+    section("attribute")
+    luck = "attribute @s minecraft:luck"
+    left = []       # the modifiers the script leaves on A's luck
+    for op in attribute_sums():
+        if op[0] == "base":
+            run(f"{luck} base set {op[1]}", ticks=1)
+        elif op[0] == "add":
+            run(f"{luck} modifier add {op[1]} {op[2]} {op[3]}", ticks=1)
+            left.append(op[1])
+        elif op[0] == "remove":
+            run(f"{luck} modifier remove {op[1]}", ticks=1)
+            left.remove(op[1])
+        else:
+            run(f"{luck} get", ticks=1)
+    # What the server offers for a modifier's id - asked by a line, it makes the instance too.
+    # (One line a step: of several a tick the server answers the last.)
+    for line in (f"/{luck} modifier remove ", f"/{luck} modifier remove probe:a", f"/{luck} modifier value get a",
+                 f"/{luck} modifier value get PROBE:M", "/attribute @s minecraft:armor modifier remove ",
+                 "/attribute @s minecraft:block_interaction_range modifier remove ", "/attribute @s ", "/attribute @s minecraft:gr",
+                 "/attribute @s minecraft:luck modifier add ", "/attribute Nobody minecraft:luck modifier remove ",
+                 "/attribute @s minecraft:follow_range modifier remove ", "/attribute @s minecraft:nonsense modifier remove "):
+        step(f"suggestions: {line!r}", lambda line=line: a.suggest(line))
+    run("data get entity @s attributes")              # armor, too: a line that was asked about made it
+    for name in left:
+        run(f"{luck} modifier remove {name}", ticks=1)
+    run(f"{luck} base reset")
+    run(f"{luck} base reset")                         # as it is: said all the same
+    run(f"{luck} base get")
+    run(f"{luck} get 10")
+    # every way to write it, on what a player has by itself
+    gravity = "attribute @s minecraft:gravity"
+    run(f"{gravity} get")
+    run(f"{gravity} get 1000")
+    run(f"{gravity} get -2.5")
+    run(f"{gravity} base get")
+    run(f"{gravity} base get 100")
+    run("attribute @s gravity base set 0.05")         # the namespace is minecraft's by itself
+    run(f"{gravity} get")
+    run(f"{gravity} base set 5")                      # more than it may be: the base is 5, the value what it may be
+    run(f"{gravity} get")
+    run(f"{gravity} base get")
+    run(f"{gravity} base set -7.25")
+    run(f"{gravity} get")
+    run(f"{gravity} base reset")
+    run(f"{gravity} get")
+    run("attribute @s minecraft:armor modifier add probe:plate 3 add_value")
+    run("attribute @s minecraft:armor modifier add probe:plate 5 add_multiplied_base")    # of that id there is one
+    run("attribute @s minecraft:armor modifier add plate 0.5 add_multiplied_total")       # minecraft:plate
+    run("attribute @s minecraft:armor get")
+    run("attribute @s minecraft:armor modifier value get probe:plate")
+    run("attribute @s minecraft:armor modifier value get probe:plate 10")
+    run("attribute @s minecraft:armor modifier value get probe:none")
+    run("attribute @s minecraft:armor modifier remove probe:plate")
+    run("attribute @s minecraft:armor modifier remove probe:plate")                      # none of that id
+    run("attribute @s minecraft:armor modifier remove minecraft:plate")
+    run("attribute @s minecraft:armor get")
+    # what a player's own tick keeps on it (ServerPlayer.updatePlayerAttributes), and what it is as it joins
+    run("attribute @s minecraft:movement_speed get")
+    run("attribute @s minecraft:movement_speed base get")
+    run("attribute @s minecraft:block_interaction_range get")
+    run("attribute @s minecraft:block_interaction_range modifier value get minecraft:creative_mode_block_range")
+    run("attribute @s minecraft:entity_interaction_range get")
+    run("attribute @s minecraft:waypoint_transmit_range get")
+    run("gamemode survival")
+    run("attribute @s minecraft:block_interaction_range get")
+    run("attribute @s minecraft:entity_interaction_range get")
+    run("attribute @s minecraft:block_interaction_range modifier value get minecraft:creative_mode_block_range")
+    run("gamemode creative")
+    run("attribute @s minecraft:block_interaction_range get")
+    run(f"attribute {name_b} minecraft:jump_strength get")
+    run(f"attribute {name_b} minecraft:jump_strength base set 0.5")
+    run(f"attribute {name_b} minecraft:jump_strength base reset")
+    run("data get entity @s attributes")
+    # what it is not
+    run("attribute @s minecraft:nonsense get")
+    run("attribute @s Minecraft:Gravity get")
+    run("attribute @s minecraft:follow_range get")                # a player has none
+    run("attribute @s minecraft:follow_range base get")
+    run("attribute @s minecraft:follow_range base set 3")
+    run("attribute @s minecraft:follow_range base reset")
+    run("attribute @s minecraft:follow_range modifier add probe:far 1 add_value")
+    run("attribute @s minecraft:follow_range modifier remove probe:far")
+    run("attribute @s minecraft:follow_range modifier value get probe:far")
+    run("attribute @a minecraft:gravity get")                     # one entity, no more
+    run("attribute Nobody minecraft:gravity get")
+    run("attribute @s minecraft:gravity")
+    run("attribute @s minecraft:gravity base set")
+    run("attribute @s minecraft:gravity base set fast")
+    run("attribute @s minecraft:gravity modifier add probe:a 1")
+    run("attribute @s minecraft:gravity modifier add probe:a 1 nonsense")
+    run("attribute @s minecraft:gravity modifier add Probe:A 1 add_value")
+    run("attribute @s minecraft:gravity get", b)                  # not an operator's
+    run('summon item ~ ~ ~3 {Tags:["ap"],Item:{id:"minecraft:stone"},PickupDelay:32767}')
+    run("attribute @e[tag=ap,limit=1] minecraft:gravity get")     # nothing that lives
+    run("attribute @e[tag=ap,limit=1] minecraft:gravity base set 1")
+    run("kill @e[tag=ap]")
+    # a mob: what it has by itself, and its health under the most it may have - which is looked
+    # at when the mob next ticks, not when the command is read
+    pig = "@e[tag=ap,limit=1]"
+    run('summon pig ~ ~ ~3 {Tags:["ap"],NoAI:1b}')
+    run(f"attribute {pig} minecraft:max_health get")
+    run(f"attribute {pig} minecraft:movement_speed get")
+    run(f"attribute {pig} minecraft:follow_range get")
+    run(f"attribute {pig} minecraft:attack_damage get")           # a pig has none
+    run(f"data get entity {pig} attributes")
+    step("a pig's health, as its most is set under it and before it ticks",
+         lambda: a.c.send_together(("chat_command", mc.mc_str(f"attribute {pig} minecraft:max_health base set 4")),
+                                   ("chat_command", mc.mc_str(f"data get entity {pig} Health"))))
+    run(f"data get entity {pig} Health")
+    run(f"attribute {pig} minecraft:max_health base set 40")
+    run(f"data get entity {pig} Health")
+    run(f"attribute {pig} minecraft:max_health modifier add probe:frail -0.5 add_multiplied_total")
+    run(f"data get entity {pig} Health")
+    run(f"attribute {pig} minecraft:max_health modifier add probe:frailer -100 add_value")   # under the least there is
+    run(f"attribute {pig} minecraft:max_health get")
+    run(f"data get entity {pig} Health")
+    run(f"data get entity {pig} attributes")
+    run("kill @e[tag=ap]")
+    run("summon pig ~ ~ ~3")                                       # without a tag: Mob.finalizeSpawn, and its bonus
+    run("attribute @e[type=pig,distance=..6,limit=1] minecraft:follow_range modifier value get minecraft:random_spawn_bonus 0")
+    run("attribute @e[type=pig,distance=..6,limit=1] minecraft:follow_range modifier remove minecraft:random_spawn_bonus")
+    run("attribute @e[type=pig,distance=..6,limit=1] minecraft:follow_range get")
+    run("kill @e[type=pig,distance=..6]")
+    # a tag's `attributes` (AttributeInstance.Packed.LIST_CODEC), right and wrong
+    for tag in ('[{id:"minecraft:gravity",base:0.02d}]',
+                '[{id:"gravity",base:0.03d}]',
+                '[{id:"minecraft:gravity"}]',                                             # no base
+                '[{id:"minecraft:gravity",base:1}]',                                      # a number of another kind
+                '[{id:"minecraft:gravity",base:0.5f}]',
+                '[{id:"minecraft:gravity",base:"heavy"}]',
+                '[{id:"minecraft:nonsense",base:1d},{id:"minecraft:gravity",base:0.02d}]',
+                '[{id:"Minecraft:Gravity",base:1d},{id:"minecraft:gravity",base:0.02d}]',
+                '[{id:"minecraft:attack_damage",base:5d},{id:"minecraft:gravity",base:0.02d}]',   # a pig has no such
+                '[{base:0.5d},{id:"minecraft:gravity",base:0.02d}]',
+                '[{id:"minecraft:gravity",base:0.02d},{id:"minecraft:gravity",base:0.04d}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",amount:0.01d,operation:"add_value"}]}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",amount:0.01d,operation:"nonsense"}]}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",operation:"add_value"}]}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{amount:0.01d,operation:"add_value"}]}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",amount:0.01d,operation:"add_value"},'
+                '{id:"probe:b",amount:1,operation:"add_multiplied_base"},{id:"b",amount:0.5f,operation:"add_multiplied_total"}]}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:{}}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",amount:0.01d,operation:"add_value"},'    # a wrong one among right ones
+                '{id:"probe:b",amount:1d,operation:"nonsense"},{id:"probe:c",amount:0.03d,operation:"add_value"}]}]',
+                '[{id:"minecraft:gravity",base:0.02d,modifiers:[{id:"probe:a",amount:"much",operation:"add_value"}]}]',
+                '[{id:5,base:0.5d},{id:"minecraft:gravity",base:0.02d},7,{id:"minecraft:armor",base:2d}]',
+                '{}', '5', '[]', '[5]'):
+        run(f'summon pig ~ ~ ~3 {{Tags:["ap"],NoAI:1b,attributes:{tag}}}')
+        run(f"attribute {pig} minecraft:gravity get")
+        run(f"data get entity {pig} attributes")
+        run("kill @e[tag=ap]")
+    # One id under two operations, and one attribute named twice: what loading leaves in the maps.
+    run('summon pig ~ ~ ~3 {Tags:["ap"],NoAI:1b,attributes:[{id:"minecraft:armor",base:1d,modifiers:['
+        '{id:"probe:x",amount:0.25d,operation:"add_value"},{id:"probe:x",amount:0.5d,operation:"add_multiplied_base"}]}]}')
+    run(f"attribute {pig} minecraft:armor get")
+    run(f"attribute {pig} minecraft:armor modifier value get probe:x")
+    run(f"data get entity {pig} attributes")
+    run(f"attribute {pig} minecraft:armor modifier remove probe:x")
+    run(f"attribute {pig} minecraft:armor get")
+    run(f"attribute {pig} minecraft:armor modifier remove probe:x")
+    run(f"data get entity {pig} attributes")
+    run("kill @e[tag=ap]")
+    run('summon pig ~ ~ ~3 {Tags:["ap"],NoAI:1b,attributes:[{id:"minecraft:armor",base:1d,modifiers:['
+        '{id:"probe:x",amount:2d,operation:"add_value"}]},{id:"minecraft:armor",base:3d,modifiers:['
+        '{id:"probe:y",amount:0.5d,operation:"add_multiplied_total"}]}]}')
+    run(f"attribute {pig} minecraft:armor get")
+    run(f"data get entity {pig} attributes")
+    run("kill @e[tag=ap]")
+    # Health, beside the most it may be (which a tag reads first)
+    for tag in ('attributes:[{id:"minecraft:max_health",base:40d}]', 'attributes:[{id:"minecraft:max_health",base:40d}],Health:30f',
+                'attributes:[{id:"minecraft:max_health",base:40d}],Health:50f', 'attributes:[{id:"minecraft:max_health",base:4d}]',
+                'attributes:[{id:"minecraft:max_health",base:4d}],Health:9f'):
+        run(f'summon pig ~ ~ ~3 {{Tags:["ap"],NoAI:1b,{tag}}}')
+        run(f"data get entity {pig} Health")
+        run("kill @e[tag=ap]")
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -1096,10 +1396,24 @@ def _canonical(v) -> str:
     return repr(v)
 
 
+def _elements(shown: str) -> list[str]:
+    """The elements of a list as `/data get` shows it."""
+    assert shown.startswith("[") and shown.endswith("]"), shown
+    return [part.strip() for part in _split(shown[1:-1])]
+
+
 def _entries(shown: str) -> dict[str, str]:
     """The entries of a compound as `/data get` shows it: "{a: 1b, b: [x, y], c: {d: "e, f"}}"."""
     assert shown.startswith("{") and shown.endswith("}"), shown
-    out, depth, quote, start, body = {}, 0, None, 0, shown[1:-1]
+    out = {}
+    for part in _split(shown[1:-1]):
+        k, _, v = part.strip().partition(": ")
+        out[k] = v
+    return out
+
+
+def _split(body: str) -> list[str]:
+    depth, quote, start = 0, None, 0
     parts = []
     for i, ch in enumerate(body):
         if quote:
@@ -1116,10 +1430,7 @@ def _entries(shown: str) -> dict[str, str]:
             start = i + 1
     if body[start:].strip():
         parts.append(body[start:])
-    for part in parts:
-        k, _, v = part.strip().partition(": ")
-        out[k] = v
-    return out
+    return parts
 
 
 def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, list], dict]:
@@ -1225,6 +1536,12 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     continue
                 if isinstance(failed, dict) and failed.get("translate") == "arguments.item.component.malformed":
                     rows.append((name, f"arguments.item.component.malformed {failed['with'][0]} (the reason is each server's own)"))
+                    continue
+                if key == "commands.data.entity.query" and st["step"].endswith(" attributes"):
+                    # A map of objects by where the JVM put them, saved in that order: compared as a set.
+                    # (What a mob draws for itself when it is made - Mob.finalizeSpawn - is its own.)
+                    shown = re.sub(r'(id: "minecraft:random_spawn_bonus", amount: )[-0-9.eE]+d', r"\1<drawn>", _plain(value["with"][-1]))
+                    rows.append((name, key + " " + ", ".join(sorted(_elements(shown)))))
                     continue
                 if key == "commands.data.entity.query" and re.fullmatch(r"/data get entity \S+", st["step"]):
                     # An entity as a whole: the entries this server writes are compared, the others listed.
@@ -1427,6 +1744,9 @@ def main() -> int:
         return 0
     if len(sys.argv) >= 4 and sys.argv[1] == "diff":   # -v: every row, and what is not compared
         return 1 if diff(sys.argv[2], sys.argv[3]) else 0
+    if len(sys.argv) == 4 and sys.argv[1] == "vectors":
+        vectors(sys.argv[2], sys.argv[3])
+        return 0
     print(__doc__)
     return 2
 

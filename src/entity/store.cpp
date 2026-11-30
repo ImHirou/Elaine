@@ -71,6 +71,7 @@ u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, doubl
         slot_gen_.push_back(1);  // never 0: a zero handle is nobody
     }
     slot_dense_[s] = ei;
+    attrs.create(s, type_id);
 
     const proto::gen::entity_type::Info& info = proto::gen::entity_type::kInfo[type_id];
     x[ei] = px;
@@ -97,6 +98,7 @@ void Store::destroy(u32 ei, Moves& moved) {
         cold_free_.push_back(cold_of_slot_[s]);
         cold_of_slot_[s] = 0;
     }
+    attrs.destroy(s);
     slot_gen_[s] = (slot_gen_[s] + 1) & kGenMask;
     if (slot_gen_[s] == 0) slot_gen_[s] = 1;
     free_slots_.push_back(s);

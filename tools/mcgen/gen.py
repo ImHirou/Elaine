@@ -26,6 +26,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   lang.hpp            en_us.json's messages, for the console (gen_commands.py; one .cpp includes it)
   physics.hpp         what entity physics reads off a block state (collision shape kind, material)
                       and an entity type; collision shapes as grids of cells (gen_physics.py)
+  attributes.hpp      entity attributes: the registry, each entity type's supplier, the modifiers the
+                      game's code adds (gen_attributes.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -48,6 +50,7 @@ from pathlib import Path
 
 import gamedata
 import worldgen
+import gen_attributes
 import gen_commands
 import gen_game
 import gen_physics
@@ -2434,6 +2437,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["static_ids.hpp"] = gen_game.emit_static_ids(hdr, static_regs)
     tables["command_data.hpp"] = gen_commands.emit_command_data(hdr, d, static_regs, blocks)
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)
+    tables["attributes.hpp"] = gen_attributes.emit(hdr, d, static_regs, game)
     tables.update(gen_worldgen.emit(hdr, version, data))
     stats.update(tables.pop("_stats"))
     for name, content in tables.items():
