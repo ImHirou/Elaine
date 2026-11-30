@@ -16,6 +16,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import http.server
+import itertools
 import json
 import math
 import os
@@ -6908,14 +6909,21 @@ def mine_for(c: Client, pos: tuple, ticks: int, limit: int = 2000) -> dict:
     raise AssertionError(f"{mining_ticks(c, pos, since)} ticks of mining at {pos}, {ticks} were to come")
 
 
-def items_at(c: Client, pos: tuple) -> list:
-    """The stacks that were dropped in a block's cell, as this client was shown them: (item, count)."""
-    out = []
-    for e in of_type(c, "kItem").values():
-        if all(pos[i] <= e.spawned[0][i] < pos[i] + 1 for i in range(3)):
-            stack = e.data[mc.ITEM_DATA["kItem"]][1]
-            out.append((stack[0], stack[1]))
-    return sorted(out)
+def items_at(c: Client, pos: tuple, since: int = 0) -> list:
+    """The stacks that were dropped in a block's cell, as this client was shown them: (item, count).
+    Read off what it was sent (from entry `since` of its log on), so an item that has merged with
+    another since, or was picked up, still counts - and an entity id that came round again counts twice."""
+    stacks: dict = {}
+    for name, eid, what in c.entity_log[since:]:
+        if name == "add_entity" and all(pos[i] <= what[i] < pos[i] + 1 for i in range(3)):
+            stacks[eid] = None
+        elif name == "remove_entities":
+            if eid in stacks and stacks[eid] is not None:
+                stacks[(eid, len(stacks))] = stacks[eid]     # (kept, under a key no entity has)
+            stacks.pop(eid, None)
+        elif name == "set_entity_data" and stacks.get(eid, 0) is None and mc.ITEM_DATA["kItem"] in what:
+            stacks[eid] = what[mc.ITEM_DATA["kItem"]][1]
+    return sorted((stack[0], stack[1]) for stack in stacks.values() if stack is not None)
 
 
 @test()
@@ -7085,12 +7093,15 @@ def what_a_mined_block_gives(srv: Server):
     a.send("move_player_status_only", b"\x01")
     collect(a)
     air, seq = 0, iter(range(1, 200))
-    spot = iter((x, -60, z) for z in (6, 10) for x in range(4, 13))
+    # Two rows, far enough from Alice that what drops there is not picked up; each spot is air again when its turn comes.
+    spot = itertools.cycle([(x, -60, z) for z in (4, 12) for x in range(5, 12)])
+    mark = [0]
 
     def mined(what: str, slot: int, wait: int) -> tuple:
         """A block of `what` set and mined with hotbar `slot`: where it was, and what Alice was told
         of blocks afterwards. `wait`: the ticks to hold on for - 0 for what goes at once."""
         pos = next(spot)
+        mark[0] = len(a.entity_log)
         run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:{what}")
         hold(a, slot)
         dig(a, pos, next(seq))
@@ -7102,12 +7113,15 @@ def what_a_mined_block_gives(srv: Server):
     def gave(what: str, slot: int, wait: int) -> list:
         pos, told = mined(what, slot, wait)
         assert told == {pos: air}, (what, told)
-        return items_at(a, pos)
+        return items_at(a, pos, mark[0])
 
     # Stone is a tenth of a block a tick to a pickaxe (0.7 of it is enough), glass a ninth to anything.
     assert gave("stone", PICK, 6) == [(I["kCobblestone"], 1)]
     assert gave("stone", SILK, 6) == [(I["kStone"], 1)]
+    # ...and a tool wears by a point a block (ItemStack.hurtAndBreak), whatever the block gave it.
+    assert server_menu(a)[36 + PICK] == (I["kIronPickaxe"], 1, {"kDamage": 1})
     assert gave("glass", PICK, 7) == []
+    assert server_menu(a)[36 + PICK][2] == {"kDamage": 2}
     assert gave("glass", SILK, 7) == [(I["kGlass"], 1)]
     assert gave("short_grass", SHEARS, 0) == [(I["kShortGrass"], 1)]
     assert gave("stone_slab[type=double]", PICK, 12) == [(I["kStoneSlab"], 2)]
@@ -7116,24 +7130,56 @@ def what_a_mined_block_gives(srv: Server):
     assert gave("diamond_ore", SILK, 12) == [(I["kDiamondOre"], 1)]
     # A chest that was given a name drops as a chest of that name.
     pos = next(spot)
+    mark[0] = len(a.entity_log)
     run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:chest{{CustomName:Loot}}")
     hold(a, HAND)
     dig(a, pos, next(seq))
     mine_for(a, pos, 60)        # 2.5 to break: a 75th a tick by hand
     dig(a, pos, next(seq), STOP_DESTROY)
     assert collect(a) == {pos: air}
-    chest, = [e for e in of_type(a, "kItem").values() if all(pos[i] <= e.spawned[0][i] < pos[i] + 1 for i in range(3))]
-    stack = chest.data[mc.ITEM_DATA["kItem"]][1]
+    assert items_at(a, pos, mark[0]) == [(I["kChest"], 1)]
+    stack = [e for e in of_type(a, "kItem").values() if e.data[mc.ITEM_DATA["kItem"]][1][0] == I["kChest"]][0].data[mc.ITEM_DATA["kItem"]][1]
     assert stack[:2] == (I["kChest"], 1) and plain_text(stack[2]["kCustomName"]) == "Loot", stack
 
     # An infested stone drops nothing and lets a silverfish out - but not to silk touch.
     # (What silk touch takes of it is the stone it looks like.)
     assert gave("infested_stone", SILK, 17) == [(I["kStone"], 1)] and not of_type(a, "kSilverfish")
     assert gave("infested_stone", HAND, 17) == [] and len(of_type(a, "kSilverfish")) == 1
-    # Ice gives nothing and leaves water where it stood on something; silk touch takes the ice.
+
+    # What breaks at once wears no tool but shears (Item.mineBlock, ShearsItem.mineBlock); what does
+    # not wear at all does not (UNBREAKABLE); and a tool at its last point is gone with the block.
+    assert server_menu(a)[36 + SHEARS][2] == {"kDamage": 1}       # (the grass, above)
+    wear = server_menu(a)[36 + PICK][2]["kDamage"]
+    assert gave("torch", PICK, 0) == [(I["kTorch"], 1)] and server_menu(a)[36 + PICK][2] == {"kDamage": wear}
+    change_mode(a, "gamemode creative")
+    give_stack(a, 36 + 3, "kIronPickaxe", {"kUnbreakable": b""})
+    give_stack(a, 36 + 4, "kIronPickaxe", {"kDamage": varint(249)})       # of 250
+    give(a, 36 + 5, I["kIronAxe"])
+    give(a, 36 + 6, I["kFlintAndSteel"])
+    collect(a)
+    # (A creative player's tool stays whole.)
+    assert gave("stone", 4, 0) == [] and server_menu(a)[36 + 4][2] == {"kDamage": 249}
+    change_mode(a, "gamemode survival")
+    collect(a)
+    assert gave("stone", 3, 6) == [(I["kCobblestone"], 1)] and server_menu(a)[36 + 3][2] == {"kUnbreakable": True}
+    assert gave("stone", 4, 6) == [(I["kCobblestone"], 1)] and server_menu(a)[36 + 4] is None
+    # The axe wears by what its transform says (BlockTransformer: one a log stripped), flint and steel by one a TNT lit.
+    pos = next(spot)
+    run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:oak_log")
+    hold(a, 5)
+    click(a, pos, 1, next(seq))
+    assert collect(a)[pos] == mc.BLOCK["kStrippedOakLog"] and server_menu(a)[36 + 5][2] == {"kDamage": 1}
+    pos = next(spot)
+    run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:tnt")
+    hold(a, 6)
+    click(a, pos, 1, next(seq))
+    assert collect(a)[pos] == air and server_menu(a)[36 + 6][2] == {"kDamage": 1}
+    run_command(a, "kill @e[type=minecraft:tnt]")
+
+    # (Last, for the water runs.) Ice gives nothing and leaves water where it stood on something; silk touch takes the ice.
     assert gave("ice", SILK, 12) == [(I["kIce"], 1)]
     pos, told = mined("ice", HAND, 12)
-    assert told[pos] == mc.BLOCK["kWater"] and items_at(a, pos) == [], told
+    assert told[pos] == mc.BLOCK["kWater"] and items_at(a, pos, mark[0]) == [], told
 
 
 @test()

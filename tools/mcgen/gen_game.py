@@ -423,8 +423,11 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             flags = (1 if tr.get("update_from_neighbors", True) else 0) | (2 if tr.get("transform_type") == "copper_chest" else 0)
             if tr.get("transform_type", "single_block") not in types or tr.get("particle", "none") not in particles:
                 die(f"{where}: a transform type or a particle that is none")
+            damage = tr.get("item_damage_per_use", 0)
+            if not isinstance(damage, int) or not 0 <= damage <= 255:
+                die(f"{where}: item_damage_per_use {damage}")
             transforms.append((start, len(rules) - start, sound(tr["sound"]), particles[tr.get("particle", "none")],
-                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"]))
+                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"], damage))
         transformer_first.append(len(transforms))
     if any(v >= 1 << 16 for tr in transforms for v in tr[:4]) or len(transforms) > 255:
         die("the block transforms do not fit their table")
@@ -438,6 +441,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
          "    unsigned short level_event;        // TransformParticle.levelEvent, 0 = none\n"
          "    unsigned char disallowed_faces;    // a bit a Direction\n"
          "    unsigned char flags;               // kTransformFromNeighbors | kTransformCopperChest\n"
+         "    unsigned char item_damage;         // itemDamagePerUse: what the stack wears by (hurtAndBreak)\n"
          "};\n"
          "inline constexpr unsigned char kTransformFromNeighbors = 1;  // updateFromNeighbors: Block.updateFromNeighbourShapes first\n"
          "inline constexpr unsigned char kTransformCopperChest = 2;    // TransformType.COPPER_CHEST: the other half is shown too\n"
@@ -450,7 +454,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
              f"{', '.join(map(str, transformer_first))}}};\n")
     t.append(f"inline constexpr BlockTransform kTransforms[{max(len(transforms), 1)}] = {{\n")
     for tr in transforms:
-        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}}},  // {tr[6].split(':', 1)[1]}\n")
+        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}, {tr[7]}}},  // {tr[6].split(':', 1)[1]}\n")
     t.append(f"}};\ninline constexpr TransformRule kTransformRules[{max(len(rules), 1)}] = {{\n")
     for r in rules:
         t.append(f"    {{{r[0]}, {r[1]}}},  // {r[2]}\n")

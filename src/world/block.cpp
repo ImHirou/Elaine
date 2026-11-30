@@ -99,8 +99,12 @@ bool block_transform(u32 transformer, u32 block, u32 face, BlockTransform& out) 
         // block it is.
         for (u32 r = transform.first_rule, end = r + transform.rules; r < end; ++r) {
             if (gen::kTransformRules[r].block != block) continue;
-            out = {gen::kTransformRules[r].into, transform.sound, transform.level_event,
-                   (transform.flags & gen::kTransformFromNeighbors) != 0, (transform.flags & gen::kTransformCopperChest) != 0};
+            out = {gen::kTransformRules[r].into,
+                   transform.sound,
+                   transform.level_event,
+                   (transform.flags & gen::kTransformFromNeighbors) != 0,
+                   (transform.flags & gen::kTransformCopperChest) != 0,
+                   transform.item_damage};
             return true;
         }
     }

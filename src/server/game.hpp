@@ -780,6 +780,7 @@ class Game {
     bool destroy_block(u32 pi, proto::BlockPos pos);
     world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
     void mine_block(u32 pi, world::BlockState state);
+    void hurt_and_break(u32 pi, u32 hand, i32 amount);
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
     bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     world::BlockState state_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,

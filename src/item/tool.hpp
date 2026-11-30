@@ -46,4 +46,8 @@ bool can_destroy_block(const ItemStack& stack, bool instabuild);
 // (hurtAndBreak's amount); 0: nothing.
 u32 mining_wear(const ItemStack& stack, u32 block);
 
+// EnchantmentHelper.processDurabilityChange: what `amount` points of wear come to for the stack's
+// enchantments (unbreaking lets some off, each at a chance). `next_float`: RandomSource.nextFloat.
+i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user);
+
 }  // namespace item

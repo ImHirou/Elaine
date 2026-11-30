@@ -212,8 +212,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // ...then the item's useOn: of a block item BlockItem.place, of an egg SpawnEggItem.useOn,
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
         // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
-        // can_place_on here). What was used is used up (ItemStack.consume, in each of them), but
-        // for a creative player; a tool that wears (hurtAndBreak: the axe) does not wear yet.
+        // can_place_on here). What was used is used up (ItemStack.consume, in each of them) and a
+        // tool wears (hurtAndBreak: the axe) - but for a creative player.
         if (used == Used::kPass && !unknown && !held.empty() && p.may_build()) {
             if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/tool.hpp"
 
+#include <algorithm>
 #include <iterator>
 
 #include "proto/gen/current.hpp"
@@ -87,6 +88,42 @@ bool can_destroy_block(const ItemStack& stack, bool instabuild) {
     for (const u16 never : mining::kNeverDestroys)
         if (stack.item() == never) return false;
     return tool_of(stack).destroys_in_creative || !instabuild;
+}
+
+namespace {
+
+// LevelBasedValue.calculate
+float level_value(const mining::LevelValue& v, i32 level) {
+    const float lv = static_cast<float>(level - 1);
+    switch (v.kind) {
+        case mining::level_value::kLevelsSquared: return static_cast<float>(level * level) + v.a;
+        case mining::level_value::kFraction: {
+            const float denominator = v.c + v.d * lv;
+            return denominator == 0.0f ? 0.0f : (v.a + v.b * lv) / denominator;
+        }
+        default: return v.a + v.b * lv;
+    }
+}
+
+}  // namespace
+
+i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user) {
+    if (LIKELY(!stack.enchanted())) return amount;
+    float change = static_cast<float>(amount);
+    for (u32 i = 0; i < mining::kWearCount; ++i) {
+        const mining::Wear& w = mining::kWear[i];
+        const u32 level = stack.enchantment_level(w.enchantment);
+        if (!level) continue;
+        // The effect's requirement: a MatchTool over the stack itself, or its inverse.
+        const u16* items = mining::kWearItems + w.first_item;
+        if (std::binary_search(items, items + w.items, static_cast<u16>(stack.item())) == w.inverted) continue;
+        // RemoveBinomial.process. (Past 128 points it draws once, from a normal distribution: nothing wears by so much.)
+        const float chance = level_value(w.chance, static_cast<i32>(level));
+        i32 drop = 0;
+        for (i32 y = 0; static_cast<float>(y) < change; ++y) drop += next_float(user) < chance;
+        change -= static_cast<float>(drop);
+    }
+    return static_cast<i32>(change);  // MutableFloat.intValue
 }
 
 u32 mining_wear(const ItemStack& stack, u32 block) {

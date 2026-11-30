@@ -910,7 +910,9 @@ struct SwingAnimation {
 struct EntityEvent {
     static constexpr u32 kId = ids::play::cb::kEntityEvent;
     static constexpr u8 kSwapHands = 55;  // LivingEntity.handleHandSwap: main and off hand traded places
-    i32 id;                               // an int here, not a VarInt
+    // LivingEntity.entityEventForEquipmentBreak: what was in that hand broke.
+    static constexpr u8 kMainHandBreak = 47, kOffHandBreak = 48;
+    i32 id;  // an int here, not a VarInt
     u8 event;
     usize bound() const { return 5; }
     u8* encode(u8* p) const { return put_u8(put_be32(p, static_cast<u32>(id)), event); }

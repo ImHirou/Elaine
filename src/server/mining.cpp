@@ -19,6 +19,7 @@
 // is a tick count's low byte.
 #include <cmath>
 
+#include "item/codec.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
 #include "server/mining.hpp"
@@ -254,8 +255,50 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     return state;
 }
 
-// ItemStack.mineBlock: the tool wears.
-void Game::mine_block(u32 /*pi*/, BlockState /*state*/) {}
+// ItemStack.mineBlock: the tool wears - Item.mineBlock's or ShearsItem's rule of when, by the
+// TOOL's damage_per_block. (The statistic that it was used: there are none.)
+void Game::mine_block(u32 pi, BlockState state) {
+    if (const u32 wear = item::mining_wear(players_[pi].menu.inv.selected_item(), world::block_of(state)))
+        hurt_and_break(pi, cb::SwingAnimation::kMainHand, static_cast<i32>(wear));
+}
+
+// ItemStack.hurtAndBreak(amount, owner, slot), of what a player holds in a hand: the stack is
+// `amount` nearer to its end - less what its enchantments let it off - and at its end it is gone.
+void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
+    Player& p = players_[pi];
+    ItemStack& stack = hand == cb::SwingAnimation::kMainHand ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    // processDurabilityChange: what does not wear, and whose things do not (hasInfiniteMaterials).
+    if (!stack.damageable() || p.instabuild()) return;
+    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount == 0) return;
+    // applyDamage: setDamageValue clamps to 0 .. MAX_DAMAGE; isBroken at the end of it.
+    const auto number = [&](u32 type) {
+        const item::Patches::Found f = item::effective(stack, type);
+        u32 v = 0;
+        if (f.state == item::Patches::State::kSet) get_varint_slow(f.value.data(), f.value.data() + f.value.size(), v);
+        return static_cast<i32>(v);
+    };
+    const i32 most = number(item::component::kMaxDamage);
+    const i32 now = std::clamp(std::clamp(number(item::component::kDamage), 0, most) + amount, 0, most);
+    if (now >= most) {
+        // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
+        // everyone who sees the player, and the player: the crack, and the pieces flying.
+        stack.shrink(1);
+        scratch_.clear();
+        write_packet(scratch_, s_.compression_threshold,
+                     cb::EntityEvent{ents_.net_id(pi), hand == cb::SwingAnimation::kMainHand ? cb::EntityEvent::kMainHandBreak
+                                                                                             : cb::EntityEvent::kOffHandBreak});
+        tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
+        out(pi).append(scratch_.data, scratch_.len);
+    } else {
+        u8 value[kVarIntMaxBytes];
+        item::PatchBuilder patch(stack.patch());
+        patch.set(item::component::kDamage, {value, static_cast<usize>(put_varint(value, static_cast<u32>(now)) - value)});
+        item::PatchId id = 0;
+        if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+    }
+    touch_inventory(pi);
+}
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,
 // then its spawnAfterBreak; the statistic and the exhaustion - there are neither) - and the classes

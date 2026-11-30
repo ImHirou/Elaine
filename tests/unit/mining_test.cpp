@@ -6,6 +6,7 @@
 
 #include <cfloat>
 #include <cmath>
+#include <vector>
 
 #include "item/components.hpp"
 #include "item/stack.hpp"
@@ -108,6 +109,48 @@ TEST(Mining, AToolsRulesInTheirOrder) {
     item::patches().retain(bare);
     const ItemStack soft(it::kIronSword, 1, bare);
     EXPECT_TRUE(item::can_destroy_block(soft, true));
+}
+
+// EnchantmentHelper.processDurabilityChange: unbreaking lets a point of wear off at level / (level + 1) -
+// armour at (2 + 2 (level - 1)) / (10 + 5 (level - 1)) - a draw a point, and none without it.
+TEST(Mining, UnbreakingLetsSomeWearOff) {
+    struct Draws {
+        std::vector<float> floats;
+        usize at = 0;
+    };
+    const auto next = [](void* user) {
+        Draws& d = *static_cast<Draws*>(user);
+        EXPECT_LT(d.at, d.floats.size()) << "a draw nobody expected";
+        return d.at < d.floats.size() ? d.floats[d.at++] : 0.0f;
+    };
+    const auto wear = [&](const ItemStack& stack, i32 amount, std::vector<float> floats) {
+        Draws d{std::move(floats)};
+        const i32 got = item::wear_after_enchantments(stack, amount, next, &d);
+        EXPECT_EQ(d.at, d.floats.size()) << "draws that were not made";
+        return got;
+    };
+    const auto enchanted = [](u32 what, u32 enchantment, u32 level) {
+        const u8 value[3] = {1, static_cast<u8>(enchantment), static_cast<u8>(level)};
+        item::PatchBuilder b;
+        b.set(comp::kEnchantments, value);
+        item::PatchId id = 0;
+        EXPECT_EQ(b.build(id), item::Verdict::kOk);
+        return ItemStack(what, 1, id);
+    };
+    namespace ench = proto::gen::reg::enchantment;
+    EXPECT_EQ(wear(ItemStack(it::kIronPickaxe, 1), 2, {}), 2);
+    EXPECT_EQ(wear(enchanted(it::kIronPickaxe, ench::kSilkTouch, 1), 1, {}), 1);
+    const ItemStack lasting = enchanted(it::kIronPickaxe, ench::kUnbreaking, 3);  // three in four
+    EXPECT_EQ(wear(lasting, 1, {0.74f}), 0);
+    EXPECT_EQ(wear(lasting, 1, {0.76f}), 1);
+    EXPECT_EQ(wear(lasting, 2, {0.1f, 0.9f}), 1);
+    EXPECT_EQ(wear(enchanted(it::kIronPickaxe, ench::kUnbreaking, 1), 1, {0.49f}), 0);  // one in two
+    EXPECT_EQ(wear(enchanted(it::kIronPickaxe, ench::kUnbreaking, 1), 1, {0.51f}), 1);
+    const ItemStack plate = enchanted(it::kIronChestplate, ench::kUnbreaking, 1);  // two in ten
+    EXPECT_EQ(wear(plate, 1, {0.19f}), 0);
+    EXPECT_EQ(wear(plate, 1, {0.21f}), 1);
+    EXPECT_EQ(wear(enchanted(it::kIronChestplate, ench::kUnbreaking, 3), 1, {0.29f}), 0);  // six in twenty
+    EXPECT_EQ(wear(enchanted(it::kIronChestplate, ench::kUnbreaking, 3), 1, {0.31f}), 1);
 }
 
 TEST(Mining, HowLongABlockTakes) {

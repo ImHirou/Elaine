@@ -38,7 +38,8 @@ Reading the diff:
     what it sends is read one to three ticks later. So the runs of those events are shown as one
     row, and every case ends in the middle of a stage of the cracks. A block that is let go of
     too early goes a tick later, and the others are shown cracks of a stage that is the low byte
-    of a tick count ("over"; a recording in twenty has one that reads as a stage - run it again).
+    of a tick count ("counted on", whatever it was). Beside a build or a test run a bot is late by
+    more than that now and then, and a step ends a stage further on: run it again.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): what a hit does besides the swing, the spear.
 """
@@ -172,7 +173,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "section": "mine", "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        steps.append({"step": name, "section": "mine", "late": getattr(start, "late", False),
+                      "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def join_b():
@@ -322,8 +324,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def spot(dx: int, what: str) -> tuple:
         return stands(dx, -2, what)
 
-    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0):
-        """B mines a block of `what` with what is in hotbar `slot` for `until` ticks, then ends it."""
+    def hold(what: str, until: int, slot: int, end: str = "stop", dx: int = 0, late: bool = False):
+        """B mines a block of `what` with what is in hotbar `slot` for `until` ticks, then ends it.
+        `late`: it says "done" too early, and the server counts on by itself (the diff is told)."""
         at = {}
 
         def start():
@@ -333,6 +336,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             # (In one write: the arm swings in the tick the block is begun in, on either server.)
             b.c.send_together(b.destroy_packet(START_DESTROY, at["pos"]), ("punch",))
+        start.late = late
         return start, until, {"stop": lambda: b.stop_destroy(at["pos"]), "abort": lambda: b.abort_destroy(at["pos"]),
                               "none": None}[end]
 
@@ -344,6 +348,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             b.select(slot)
             lock.sync()
             b.c.send_together(b.destroy_packet(START_DESTROY, pos), b.destroy_packet(STOP_DESTROY, pos))
+        start.late = True
         return (start,)
 
     PICK, DIAMOND, SHEARS, SWORD, SILK, WORN, LASTING, FAST, HAND = range(9)
@@ -358,7 +363,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # of it and stage 7: the server takes the word of a client that says it is done.
     mine("stone by hand, held until it gives: nothing drops", *hold("stone", 107, HAND))
     mine("stone by hand, given up at a quarter", *hold("stone", 40, HAND, "abort"))
-    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 40, HAND))
+    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 40, HAND, late=True))
     mine("a torch: at once, and it drops", *hold("torch", 0, HAND, "none"))
     mine("a log by hand", *hold("oak_log", 48, HAND))
     mine("obsidian with a diamond pickaxe: the pickaxe wears", *hold("obsidian", 154, DIAMOND))
@@ -379,16 +384,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # what that found unless a packet of the same tick said otherwise. A bot that says "in the air" and stands is on
     # the ground a tick later; one that says so every tick is late for a loop now and then.)
     # A second block begun while the first is counted: the first is told again, the second counts.
-    mine("stone begun, then a log beside it, which is held until it gives",
-         lambda: (spot(1, "oak_log"), lock.sync(), hold("stone", 0, HAND, dx=0)[0]()), 20,
+    # (Stone both, a stage of its cracks fifteen ticks long: a bot that is late for a loop is still in it.)
+    mine("stone begun, then another beside it, which is held until it gives",
+         lambda: (spot(1, "stone"), lock.sync(), hold("stone", 0, HAND, dx=0)[0]()), 20,
          lambda: b.start_destroy(above(ground(1, -2))),
-         48, lambda: b.stop_destroy(above(ground(1, -2))))
+         110, lambda: b.stop_destroy(above(ground(1, -2))))
     mine("a block that is out of reach", lambda: b.start_destroy(above(ground(40, 0))))
     mine("a block that is none", lambda: (lock.console("setblock {} {} {} minecraft:air".format(*above(ground(0, -2)))),
                                           lock.sync(), b.c.send_together(b.destroy_packet(START_DESTROY, above(ground(0, -2))),
                                                                          b.destroy_packet(STOP_DESTROY, above(ground(0, -2))))))
     step("the console makes B an adventurer to mine", lambda: lock.console(f"gamemode adventure {name_b}"))
-    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop"))
+    mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop", late=True))
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
@@ -405,6 +411,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 # ----------------------------------------------------------------------------- diff
 
 SOURCE_BLOCKS, SOURCE_PLAYERS = 4, 7   # SoundSource ordinals
+
+
+def _stack(stack):
+    """A stack with its components in one order: a vanilla server keeps them in the order they came,
+    ours by type (docs/architecture.md, "Items")."""
+    return None if stack is None else (stack[0], stack[1], sorted(stack[2].items(), key=str))
 
 
 def _normalise(rec: dict, who: str) -> dict[str, list]:
@@ -446,12 +458,27 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 pos = mc.unpack_block_pos(r.u64())
                 stage = r.u8()
                 if near(pos):
-                    rows.append((name, f"{ids.get(eid, eid)} {'stage %d' % stage if stage < 10 else 'none' if stage == 255 else 'over'}"))
+                    # A block that is counted on after its miner let go is shown at a stage that is the
+                    # low byte of a tick count: whatever it is, after the first.
+                    shown = "stage %d" % stage if stage < 10 else "none" if stage == 255 else "over"
+                    if st.get("late") and any(row[0] == name for row in rows):
+                        shown = "counted on"
+                    rows.append((name, f"{ids.get(eid, eid)} {shown}"))
             elif name == "block_changed_ack":
                 rows.append((name, str(r.varint())))
             elif name == "container_set_slot":
                 r.varint(), r.varint()
-                rows.append((name, f"slot {r.i16()}: {mc.read_item(r)}"))
+                rows.append((name, f"slot {r.i16()}: {_stack(mc.read_item(r))}"))
+            elif name == "set_equipment":    # the entity, then (slot, stack) until a slot without the high bit
+                eid = r.varint()
+                if eid in ids:
+                    worn = []
+                    while True:
+                        slot = r.u8()
+                        worn.append(f"{slot & 0x7F}: {_stack(mc.read_item(r))}")
+                        if not slot & 0x80:
+                            break
+                    rows.append((name, f"{ids[eid]} {', '.join(worn)}"))
             elif name == "set_entity_data":
                 eid = r.varint()
                 if ids.get(eid, "").startswith("item"):

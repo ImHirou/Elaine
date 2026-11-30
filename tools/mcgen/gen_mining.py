@@ -52,6 +52,26 @@ def _bits(members, words: int) -> str:
     return "{" + ", ".join(f"0x{w:X}ull" for w in out) + "}"
 
 
+LEVEL_VALUES = ["kLinear", "kLevelsSquared", "kFraction"]
+
+
+def level_value(v, where: str) -> tuple:
+    """A LevelBasedValue as a row: (kind, a, b, c, d). kLinear: a + b * (level - 1) - a plain number is that with
+    nothing a level. kLevelsSquared: level * level + a. kFraction: of two that are linear, a and b over c and d."""
+    def linear(x) -> tuple[float, float]:
+        if isinstance(x, (int, float)):
+            return float(x), 0.0
+        if isinstance(x, dict) and x.get("type") == "minecraft:linear" and set(x) == {"type", "base", "per_level_above_first"}:
+            return float(x["base"]), float(x["per_level_above_first"])
+        die(f"{where}: a level-based value {x} where the tables hold a linear one")
+
+    if isinstance(v, dict) and v.get("type") == "minecraft:levels_squared" and set(v) == {"type", "added"}:
+        return ("kLevelsSquared", float(v["added"]), 0.0, 0.0, 0.0)
+    if isinstance(v, dict) and v.get("type") == "minecraft:fraction" and set(v) == {"type", "numerator", "denominator"}:
+        return ("kFraction", *linear(v["numerator"]), *linear(v["denominator"]))
+    return ("kLinear", *linear(v), 0.0, 0.0)
+
+
 # Float.MAX_VALUE as the reports print it (what a sword does to bamboo): the nearest double is above the largest
 # float, and the nearest float to the literal is that float again.
 FLOAT_MAX = "3.4028235e+38"
@@ -166,6 +186,35 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
         die("more than 255 tools or sets of blocks: widen gen::mining")
     never = sorted(item_ids[n] for n, it in game["items"].items() if it["hooks"].get("canDestroyBlock") == "DebugStickItem")
 
+    # ---- wear: the enchantments' ITEM_DAMAGE effects (EnchantmentHelper.processDurabilityChange). Each is a
+    # RemoveBinomial - so many of the points of wear are let off, each at a chance by level - for the items its
+    # requirement names, or for all but those.
+    item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
+    wear, wear_items = [], []
+    for name in enchantments:
+        e = json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
+        for effect in e.get("effects", {}).get("minecraft:item_damage", []):
+            where = f"{name}, item_damage"
+            if set(effect) - {"effect", "requirements"} or effect["effect"].get("type") != "minecraft:remove_binomial" or set(
+                    effect["effect"]) != {"type", "chance"}:
+                die(f"{where}: an effect that is not a RemoveBinomial: {effect}")
+            req, inverted = effect.get("requirements"), False
+            if req is not None and req.get("type") == "minecraft:inverted" and set(req) == {"type", "term"}:
+                req, inverted = req["term"], True
+            members: list[int] = []
+            if req is not None:
+                items = req.get("predicate", {}).get("items")
+                if req.get("type") != "minecraft:match_tool" or set(req) != {"type", "predicate"} or set(req["predicate"]) != {
+                        "items"} or not isinstance(items, str) or not items.startswith("#") or items[1:] not in item_tags:
+                    die(f"{where}: a requirement that is not 'the item is in this tag', or not: {req}")
+                members = sorted(item_tags[items[1:]])
+            wear.append((enchantment_ids[name], len(wear_items), len(members), inverted or req is None,
+                         level_value(effect["effect"]["chance"], where), name.split(":", 1)[1]))
+            wear_items += members
+
+    def value_row(v: tuple) -> str:
+        return f"{{level_value::{v[0]}, {cfloat32(v[1])}, {cfloat32(v[2])}, {cfloat32(v[3])}, {cfloat32(v[4])}}}"
+
     o = [hdr, """
 // What mining goes by: a block's destroy time and need of a tool, an item's default TOOL component.
 // Source: gamedata (mcgen gamedata), reports/item_components, the jar's block tags.
@@ -217,6 +266,18 @@ namespace proto::gen::mining {
         o.append("    " + ", ".join(map(str, tool_of[k:k + 32])) + ",\n")
     o.append("};\n// Items whose class says no to Item.canDestroyBlock, whoever holds them (DebugStickItem).\n"
              f"inline constexpr unsigned short kNeverDestroys[{len(never)}] = {{{', '.join(map(str, never))}}};\n\n"
+             "// LevelBasedValue (gen_mining.level_value).\nnamespace level_value {\n")
+    o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, k in enumerate(LEVEL_VALUES))
+    o.append("}  // namespace level_value\nstruct LevelValue {\n    unsigned char kind;\n    float a, b, c, d;\n};\n"
+             "// The enchantments' ITEM_DAMAGE effects, RemoveBinomial each: of the points a stack is to wear by, each is\n"
+             "// let off at `chance` (by the enchantment's level) - if the item is one of kWearItems[first_item .. +items),\n"
+             "// or, `inverted`, if it is none of them (no items, inverted: any).\n"
+             "struct Wear {\n    unsigned short enchantment, first_item, items;\n    bool inverted;\n    LevelValue chance;\n};\n"
+             f"inline constexpr Wear kWear[{max(len(wear), 1)}] = {{\n")
+    for enchantment, first_item, n, inverted, chance, label in wear:
+        o.append(f"    {{{enchantment}, {first_item}, {n}, {'true' if inverted else 'false'}, {value_row(chance)}}},  // {label}\n")
+    o.append(f"}};\ninline constexpr unsigned kWearCount = {len(wear)};\n"
+             f"inline constexpr unsigned short kWearItems[{max(len(wear_items), 1)}] = {{{', '.join(map(str, wear_items))}}};\n\n"
              "}  // namespace proto::gen::mining\n")
     loot = LootCompiler(vanilla, game, block_ids, item_ids, flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item"),
                         enchantments)
