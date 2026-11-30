@@ -251,6 +251,29 @@ def _varint_at(h: str) -> tuple[int, int]:
             return v, i
 
 
+# What this server tells whoever merely sees an entity of its attributes: the ones a client reads
+# of what it sees (entity::kShown, src/entity/attributes.hpp). Vanilla tells every viewer all of
+# them; of another's attributes the rest is left out of both recordings, on purpose.
+SHOWN = {mc.ATTRIBUTE[k] for k in ("kScale", "kNameTagDistance", "kBelowNameDistance", "kMaxHealth", "kBlockInteractionRange")}
+
+
+def _attributes(body: str, own: bool) -> str | None:
+    """update_attributes behind its entity id, with its attributes in the order of their ids (a
+    vanilla server's is that of a set of objects, another every run); None: nothing left to compare."""
+    r = mc.Reader(bytes.fromhex(body))
+    names = {v: k[1:] for k, v in mc.ATTRIBUTE.items() if k not in ("kCount", "kOperations", "kSuppliers")
+             and not k.startswith("kAdd")}
+    told = {}
+    for _ in range(r.varint()):
+        attribute, base = r.varint(), r.f64()
+        told[attribute] = (base, [(r.str(), r.f64(), r.varint()) for _ in range(r.varint())])
+    r.done()
+    kept = {a: v for a, v in told.items() if own or a in SHOWN}
+    if not kept:
+        return None
+    return "; ".join(f"{names[a]} {base!r} {modifiers}" for a, (base, modifiers) in sorted(kept.items()))
+
+
 def _about_bots(rec: dict, who: str) -> dict[str, list]:
     ids = rec["ids"]
     out = {}
@@ -261,8 +284,14 @@ def _about_bots(rec: dict, who: str) -> dict[str, list]:
                 continue
             body = h[2:] if name == "remove_entities" else h  # skip the count of ids
             eid, n = _varint_at(body)
-            if eid in ids.values():
-                rows.append((name, ("A" if eid == ids["A"] else "B") + ":" + body[2 * n:]))
+            if eid not in ids.values():
+                continue
+            rest = body[2 * n:]
+            if name == "update_attributes":
+                rest = _attributes(rest, eid == ids[who])
+                if rest is None:
+                    continue
+            rows.append((name, ("A" if eid == ids["A"] else "B") + ":" + rest))
         out[st["step"]] = rows
     return out
 

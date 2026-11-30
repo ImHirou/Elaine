@@ -4064,6 +4064,110 @@ def attributes_come_with_a_tag(srv: Server):
 
 
 @test()
+def attributes_are_told(srv: Server):
+    """update_attributes: a player is told its own attributes - all that clients are told of at
+    all - with the update after they changed; who merely sees an entity is told the ones a
+    client reads of what it sees (its size, how far its name shows, the most health it may have,
+    how far it reaches with a brush), with the entity as it appears and when they change; and
+    who looks through an entity is told what the entity's own client is."""
+    A = mc.ATTRIBUTE
+    SPEED, BLOCK_RANGE, ENTITY_RANGE, MAX_HEALTH = A["kMovementSpeed"], A["kBlockInteractionRange"], A["kEntityInteractionRange"], A["kMaxHealth"]
+    walk = 0.10000000149011612
+    sprint = ("minecraft:sprinting", 0.30000001192092896, 2)
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    ida = ja["login"]["entity_id"]
+    settle(a, ticks=6)
+    # Its first ticks: how far a creative player reaches (ServerPlayer.updatePlayerAttributes) and
+    # its speed (LivingEntity.aiStep) - one packet, with its next update. What it transmits to a
+    # locator bar is no client's business.
+    creative = {SPEED: (walk, []), BLOCK_RANGE: (4.5, [("minecraft:creative_mode_block_range", 0.5, 0)]),
+                ENTITY_RANGE: (3.0, [("minecraft:creative_mode_entity_range", 2.0, 0)])}
+    assert a.attribute_log == [(ida, creative, False)], a.attribute_log
+    assert a.own_attributes == creative
+
+    # Bob comes: Alice appears to him with the one of those a client reads of another player.
+    b = srv.client()
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    idb = jb["login"]["entity_id"]
+    settle(a, b, ticks=6)
+    shown_range = {BLOCK_RANGE: creative[BLOCK_RANGE]}
+    assert b.entities[ida].attributes == shown_range and a.entities[idb].attributes == shown_range
+    assert b.attribute_log[0] == (ida, shown_range, True), b.attribute_log        # ...in the bundle she comes in
+    assert [told for told in b.attribute_log if told[0] == idb] == [(idb, creative, False)]
+    # (He appeared to her as he joined, before a tick of his had asked for any attribute: told since.)
+    assert [told for told in a.attribute_log if told[0] == idb] == [(idb, shown_range, False)], a.attribute_log
+
+    # Sprinting: a modifier on her speed, told to her - and to nobody else, who sees her sprint by her flags.
+    def sprints(c: Client, eid: int, on: bool) -> None:
+        c.send("player_command", varint(eid) + varint(1 if on else 2) + varint(0))
+
+    mark_a, mark_b = len(a.attribute_log), len(b.attribute_log)
+    sprints(a, ida, True)
+    settle(a, b, ticks=4)
+    assert a.attribute_log[mark_a:] == [(ida, {SPEED: (walk, [sprint])}, False)], a.attribute_log[mark_a:]
+    assert b.attribute_log[mark_b:] == [] and b.entities[ida].data[D_FLAGS] == (BYTE, 0x08)
+    sprints(a, ida, True)                     # again: setSprinting takes the modifier off and puts it on, and says so
+    settle(a, b, ticks=4)
+    sprints(a, ida, False)
+    settle(a, b, ticks=4)
+    assert a.attribute_log[mark_a + 1:] == [(ida, {SPEED: (walk, [sprint])}, False), (ida, {SPEED: (walk, [])}, False)]
+    assert b.attribute_log[mark_b:] == []
+
+    # Another game mode: she reaches less far, and both are told what each of them reads.
+    mark_a, mark_b = len(a.attribute_log), len(b.attribute_log)
+    def mode(line: str) -> None:        # (camera_packets: ticks that may bring what a game mode brings)
+        srv.console(line)
+        srv.wait_log("game mode to", since=len(srv.read_log()))
+        for cl in (a, b):
+            camera_packets(cl, 6)
+
+    mode("gamemode survival Alice")
+    assert a.attribute_log[mark_a:] == [(ida, {BLOCK_RANGE: (4.5, []), ENTITY_RANGE: (3.0, [])}, False)], a.attribute_log[mark_a:]
+    assert b.attribute_log[mark_b:] == [(ida, {BLOCK_RANGE: (4.5, [])}, False)], b.attribute_log[mark_b:]
+    mode("gamemode creative Alice")
+    assert a.own_attributes == creative and b.entities[ida].attributes == shown_range
+
+    # Mobs. One that is what its kind is puts no attribute on the wire; one with more health than
+    # its kind appears with the most it may have and the health it has - and not with its gravity,
+    # which nobody who sees it needs.
+    mark_a = len(a.attribute_log)
+    srv.console("summon pig 9.5 -60 9.5 {NoAI:1b}")
+    srv.console('summon cow 11.5 -60 9.5 {NoAI:1b,attributes:[{id:"minecraft:max_health",base:40d},{id:"minecraft:gravity",base:0.02d}]}')
+    settle(a, b, ticks=8)
+    (pig,), (cow,) = of_type(a, "kPig"), of_type(a, "kCow")
+    # (Twice, as from a vanilla server: with the cow as it appears - every attribute it has - and
+    # with its next update, for the tag that made it left them changed.)
+    assert a.attribute_log[mark_a:] == [(cow, {MAX_HEALTH: (40.0, [])}, True), (cow, {MAX_HEALTH: (40.0, [])}, False)], a.attribute_log[mark_a:]
+    assert a.entities[cow].data[mc.DATA["kHealth"]] == (FLOAT, 40.0) and mc.DATA["kHealth"] not in a.entities[pig].data
+
+    # Who looks through her - a spectator that clicked her - is told the rest at once, and from
+    # then on what she is: her speed is what the field of view of such a camera is made of.
+    mode("gamemode spectator Bob")
+    mark_b = len(b.attribute_log)
+    b.send("spectator_action", varint(ida + 1))
+    camera_packets(b)
+    settle(a, b, ticks=3)
+    assert b.attribute_log[mark_b:] == [(ida, {SPEED: (walk, []), ENTITY_RANGE: creative[ENTITY_RANGE]}, False)], b.attribute_log[mark_b:]
+    sprints(a, ida, True)
+    settle(a, b, ticks=4)
+    assert b.attribute_log[mark_b + 1:] == [(ida, {SPEED: (walk, [sprint])}, False)], b.attribute_log[mark_b + 1:]
+    assert b.entities[ida].attributes[SPEED] == (walk, [sprint])
+    # ...until he has his own eyes again.
+    b.send("player_input", bytes([0x20]))
+    camera_packets(b)
+    b.send("player_input", bytes([0]))
+    settle(a, b, ticks=3)
+    mark_b = len(b.attribute_log)
+    sprints(a, ida, False)
+    settle(a, b, ticks=4)
+    assert b.attribute_log[mark_b:] == [] and a.own_attributes[SPEED] == (walk, [])
+
+
+@test()
 def water_spreads(srv: Server):
     """Water flows (FlowingFluid.tick): from a source a block every five game ticks, a level less
     each block, seven blocks far on flat ground - a diamond of 113 cells. With the source gone it

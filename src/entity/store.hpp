@@ -197,6 +197,15 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::primed_tnt::kFuse;
         }
     }
+    // LivingEntity.setHealth, of what is no player (a player's is the tracker's constant): kept
+    // with what a tag said of it, and its viewers told (DATA_HEALTH_ID).
+    void set_health(u32 ei, float v) {
+        Cold& c = make_cold(ei);
+        if (v != c.health) {
+            c.health = v;
+            dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kHealth;
+        }
+    }
     // The stack an item entity is (ItemEntity.setItem). Always dirty: vanilla compares the
     // objects, and a stack that was set is never the one that was there.
     void set_item(u32 ei, item::ItemStack v) {

@@ -219,6 +219,11 @@ void Game::set_camera(u32 pi, u32 row) {
     // teleportTo(camera's place, its own rotation, resetCamera: false) - to where it is, if it is its own again.
     teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[pi], ents_.pitch[pi], false);
     send(pi, cb::SetCamera{ents_.net_id(row)});
+    // What a camera reads of the entity it is in - how fast it is (the field of view), how far
+    // behind it the camera hangs - a mere viewer was never told: now, and from now on with the
+    // entity's own client (Tracker::set_cameras).
+    if (row != pi)
+        tracker_.write_attributes(row, ents_.attrs.touched(ents_.slot[row]) & entity::attr::kSyncable & ~entity::kShown, out(pi));
 }
 
 // ServerPlayer.tick, of who looks through another: it is where that is and turned as that is

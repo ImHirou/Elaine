@@ -92,6 +92,15 @@ class Tracker {
     // One entry per player row, read by tick(); null: every chunk counts as sent.
     void set_pending_chunks(const PendingChunks* per_player) { pending_ = per_player; }
 
+    // ServerPlayer.camera, per player row: the row of the entity it looks through, kNone for its
+    // own eyes; null: everybody has their own. Who looks through an entity is told of its
+    // attributes what the entity's own client would be - a camera reads the speed and the
+    // camera distance of what it is in - where a viewer is told what a client reads of
+    // something it merely sees (entity::kShown).
+    void set_cameras(const u32* per_player) { cameras_ = per_player; }
+    // One update_attributes about entity `e`, of these attributes (bit = id), into `to`.
+    void write_attributes(u32 e, u64 attributes, base::ByteBuf& to);
+
     void tick(base::ByteBuf* const* outs);
 
     // LivingEntity.detectEquipmentUpdates: `now` is what entity `e` holds and wears, one stack
@@ -153,11 +162,14 @@ class Tracker {
     u32 non_default(u32 e) const;
     u8* put_data(u8* p, u32 e, u32 mask) const;
     void write_data(u32 e, u32 mask, base::ByteBuf& to);
+    void sync_attributes(u32 e);
+    bool watched(u32 e) const;
     void write_equipment(u32 e, const item::ItemStack* stacks, u32 slots, base::ByteBuf& to);
     void drop_equipment(u32 e);
 
     Store& s_;
     const PendingChunks* pending_ = nullptr;
+    const u32* cameras_ = nullptr;
     i32 threshold_;
     u32 range_percent_;
 
@@ -193,9 +205,11 @@ class Tracker {
     base::ByteBuf arena_;    // step B: this tick's packets, entity after entity
     std::vector<u32> off_;   // entity e's packets are arena_[off_[e], off_[e + 1])
     struct Self {
-        u32 player, off, len;
+        u32 entity, off, len;
+        bool own;  // in own_, not in arena_: what only the entity's own client - and who looks through it - is told
     };
     std::vector<Self> self_;      // packets that also go to the entity's own client
+    base::ByteBuf own_;           // step B: the packets of this tick that no mere viewer gets
     base::ByteBuf bundles_;       // pairing bundles encoded this tick, each once
     std::vector<u32> bundle_at_;  // per entity: offset + 1 in bundles_, 0 = not encoded this tick
     std::vector<u32> bundle_len_;

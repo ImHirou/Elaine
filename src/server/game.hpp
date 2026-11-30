@@ -940,6 +940,7 @@ class Game {
     // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
     // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
     std::vector<entity::Handle> attr_pending_;
+    std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
     std::vector<u32> push_scratch_;
     std::vector<world::BlockAt> blown_;  // explode(): the blocks one explosion reaches
     world::BlastScratch blast_scratch_;

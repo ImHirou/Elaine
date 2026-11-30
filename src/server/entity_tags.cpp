@@ -273,7 +273,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     const bool worn = std::any_of(std::begin(t.cold.worn), std::end(t.cold.worn), [](const ItemStack& s) { return !s.empty(); });
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
-    if (healthy) c.health = health;
+    if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) tracker_.show_equipment(row, c.worn, out_.data());

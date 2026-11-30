@@ -203,11 +203,21 @@ void Game::run(const std::atomic<bool>& stop) {
         tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
         const u64 t1 = base::now_ns();
         pending_views_.resize(players_.size());
+        u32 cameras_away = 0;
         for (u32 pi = 0; pi < players_.size(); ++pi) {
             const ChunkSender& cs = senders_[pi];
             pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
+            cameras_away |= ents_.flags[pi] & entity::flag::kCameraAway;
         }
         tracker_.set_pending_chunks(pending_views_.data());
+        // Who looks through whom, for the tracker - which tells such a one of an entity's
+        // attributes what the entity's own client is told. Looked up only while somebody does.
+        if (UNLIKELY(cameras_away)) {
+            camera_rows_.resize(players_.size());
+            for (u32 pi = 0; pi < players_.size(); ++pi)
+                camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? kNone : ents_.resolve(players_[pi].camera);
+        }
+        tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
         tracker_.tick(out_.data());
         track_ns += base::now_ns() - t1;
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities

@@ -28,8 +28,8 @@ constexpr double kMotionTolerance = 1.0E-7;
 constexpr float kPlayerHealth = 20.0f;
 // The fixed-size values (the longest set is a player's six; a falling block's position fits in two of them); an
 // item stack comes on top.
-// (An armor stand that was posed has the most: three of Entity's, its flags, six rotations of 14 bytes.)
-constexpr usize kDataEntriesMax = 8 * cb::kEntityDataEntryMax + 6 * 14;
+// (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
+constexpr usize kDataEntriesMax = 9 * cb::kEntityDataEntryMax + 6 * 14;
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -227,6 +227,12 @@ u32 Tracker::non_default(u32 e) const {
     if (s_.flags[e] & flag::kNoGravity) mask |= bit_of(ed::entity::kNoGravity);
     if (s_.pose[e] != pose::kStanding) mask |= bit_of(ed::entity::kPose);
     if (const Cold* c = s_.cold(e); UNLIKELY(c != nullptr)) {  // what a tag said of it
+        // LivingEntity.DATA_HEALTH_ID. Vanilla sends it with everything that lives (it is made
+        // with all the health it may have, and the synchronized default is 1); a client makes
+        // the entity the same way, so here it is sent where it is not what its type is made with.
+        if (c->health >= 0.0f && e >= s_.players() && entity_type::kInfo[s_.type[e]].living &&
+            c->health != static_cast<float>(attr::kBase[attr::kSupplierOf[s_.type[e]]][attr::kMaxHealth]))
+            mask |= bit_of(ed::living_entity::kHealth);
         if (!c->name.empty()) mask |= bit_of(ed::entity::kCustomName);
         if (c->bits & cold::kNameVisible) mask |= bit_of(ed::entity::kCustomNameVisible);
         if (c->bits & cold::kSilent) mask |= bit_of(ed::entity::kSilent);
@@ -267,9 +273,13 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     if (mask & bit_of(ed::entity::kNoGravity))
         p = cb::put_entity_bool(p, ed::entity::kNoGravity, (s_.flags[e] & flag::kNoGravity) != 0);
     if (mask & bit_of(ed::entity::kPose)) p = cb::put_entity_varint(p, ed::entity::kPose, ed::serializer::kPose, s_.pose[e]);
+    if (UNLIKELY(c != nullptr) && (mask & bit_of(ed::entity::kTicksFrozen)))
+        p = cb::put_entity_varint(p, ed::entity::kTicksFrozen, ed::serializer::kInt, static_cast<u32>(c->ticks_frozen));
+    // LivingEntity's own come before those of the classes below it: a player's health is what it
+    // is made with (nothing takes any of it yet), anybody else's what was kept of it.
+    if ((mask & bit_of(ed::living_entity::kHealth)) && entity_type::kInfo[s_.type[e]].living)
+        p = cb::put_entity_float(p, ed::living_entity::kHealth, e < s_.players() || !c ? kPlayerHealth : c->health);
     if (UNLIKELY(c != nullptr)) {
-        if (mask & bit_of(ed::entity::kTicksFrozen))
-            p = cb::put_entity_varint(p, ed::entity::kTicksFrozen, ed::serializer::kInt, static_cast<u32>(c->ticks_frozen));
         if (s_.type[e] == entity_type::kArmorStand) {  // ArmorStand.DATA_CLIENT_FLAGS: 4 arms, 8 no base plate, 16 marker
             if (mask & bit_of(ed::armor_stand::kClientFlags))
                 p = cb::put_entity_byte(
@@ -301,12 +311,64 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             p = cb::put_entity_block_pos(p, ed::falling_block::kStartPos, s_.start_pos[e]);
         return p;
     }
-    if (mask & bit_of(ed::living_entity::kHealth)) p = cb::put_entity_float(p, ed::living_entity::kHealth, kPlayerHealth);
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
         p = cb::put_entity_varint(p, ed::avatar::kPlayerMainHand, ed::serializer::kHumanoidArm, s_.main_hand[e]);
     if (mask & bit_of(ed::avatar::kPlayerModeCustomisation))
         p = cb::put_entity_byte(p, ed::avatar::kPlayerModeCustomisation, s_.skin_parts[e]);
     return p;
+}
+
+// ---------------------------------------------------------------------------- attributes
+
+// ClientboundUpdateAttributesPacket of these attributes of `e`: of each its base and every
+// modifier it has, in the order they came (AttributeInstance.getModifiers). The attributes in
+// the order of their ids - vanilla's is that of a set of objects, another every run.
+void Tracker::write_attributes(u32 e, u64 attributes, base::ByteBuf& to) {
+    const Attributes& at = s_.attrs;
+    const u32 slot = s_.slot[e];
+    usize bound = 0;
+    u32 count = 0;
+    for (u64 left = attributes; left; left &= left - 1, ++count) {
+        bound += cb::kAttributeBound;
+        at.each_modifier(slot, static_cast<u32>(std::countr_zero(left)), false,
+                         [&](std::string_view id, double, u32) { bound += cb::attribute_modifier_bound(id); });
+    }
+    if (!count) return;
+    data_.clear();
+    u8* const entries = data_.reserve(bound);
+    u8* p = entries;
+    for (u64 left = attributes; left; left &= left - 1) {
+        const u32 a = static_cast<u32>(std::countr_zero(left));
+        u32 modifiers = 0;
+        at.each_modifier(slot, a, false, [&](std::string_view, double, u32) { ++modifiers; });
+        p = cb::put_attribute(p, a, at.base(slot, a), modifiers);
+        at.each_modifier(slot, a, false,
+                         [&](std::string_view id, double amount, u32 op) { p = cb::put_attribute_modifier(p, id, amount, op); });
+    }
+    write_packet(to, threshold_, cb::UpdateAttributes{s_.net_id(e), count, {entries, static_cast<usize>(p - entries)}});
+}
+
+bool Tracker::watched(u32 e) const {
+    if (LIKELY(!cameras_)) return false;
+    for (u32 w = 0, np = s_.players(); w < np; ++w)
+        if (cameras_[w] == e) return true;
+    return false;
+}
+
+// ServerEntity.sendDirtyEntityData, of the attributes: "attributes = getAttributesToSync(); if
+// (!attributes.isEmpty()) sendToTrackingPlayersAndSelf(new ClientboundUpdateAttributesPacket(id,
+// attributes)); attributes.clear()" - but those who merely see it are told the ones a client
+// reads of what it sees (entity::kShown), and the entity's own client all of them.
+void Tracker::sync_attributes(u32 e) {
+    const u32 slot = s_.slot[e];
+    const u64 dirty = s_.attrs.to_sync(slot);
+    s_.attrs.synced(slot);
+    if (const u64 shown = dirty & kShown; shown && sent_[e].viewers) write_attributes(e, shown, arena_);
+    if (dirty && (e < s_.players() || UNLIKELY(watched(e)))) {
+        const u32 at = own_.len;
+        write_attributes(e, dirty, own_);
+        self_.push_back({e, at, own_.len - at, true});
+    }
 }
 
 void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to) {
@@ -427,6 +489,10 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
             cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw, t.head,
                           s_.type[e] == entity_type::kFallingBlock ? s_.block_state[e] : 0u});  // Entity.getAddEntityPacket
         if (const u32 mask = non_default(e)) write_data(e, mask, bundles_);
+        // sendPairingData: "new ClientboundUpdateAttributesPacket(id, getSyncableAttributes())" -
+        // every instance that exists and clients are told of; of those, what a viewer is told.
+        if (const u64 attributes = s_.attrs.touched(s_.slot[e]) & attr::kSyncable & kShown; UNLIKELY(attributes))
+            write_attributes(e, attributes, bundles_);
         if (equip_[e] != kNone) {  // sendPairingData: every slot that holds something
             const item::ItemStack* shown = equipment_[equip_[e]].slot;
             u32 slots = 0;
@@ -439,6 +505,9 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
         bundled_.push_back(e);
     }
     out.append(bundles_.data + bundle_at_[e] - 1, bundle_len_[e]);
+    // Who looks through it is told the rest as well (see set_cameras).
+    if (UNLIKELY(cameras_ && cameras_[w] == e))
+        write_attributes(e, s_.attrs.touched(s_.slot[e]) & attr::kSyncable & ~kShown, out);
     row(w)[e >> 6] |= 1ull << (e & 63);
     ++sent_[e].viewers;
     ++stats_.added;
@@ -614,7 +683,11 @@ HOT void Tracker::send_changes(u32 e) {
             const u32 at = arena_.len;
             write_data(e, dirty, arena_);
             s_.dirty[e] = 0;
-            if (e < s_.players()) self_.push_back({e, at, arena_.len - at});
+            if (e < s_.players()) self_.push_back({e, at, arena_.len - at, false});
+        }
+        if (UNLIKELY(f & flag::kAttrSync)) {  // ...and its attributes behind its data
+            f = static_cast<u16>(f & ~flag::kAttrSync);
+            sync_attributes(e);
         }
         if (kind == kPos || kind == kPosRot || kind == kSync) {
             t.bx = x;
@@ -637,7 +710,7 @@ HOT void Tracker::send_changes(u32 e) {
         s_.flags[e] &= static_cast<u16>(~flag::kSyncVelocity);
         const u32 at = arena_.len;
         write_packet(arena_, threshold_, cb::SetEntityMotion{s_.net_id(e), s_.vx[e], s_.vy[e], s_.vz[e]});
-        if (e < s_.players()) self_.push_back({e, at, arena_.len - at});
+        if (e < s_.players()) self_.push_back({e, at, arena_.len - at, false});
     }
 }
 
@@ -723,6 +796,7 @@ void Tracker::tick(base::ByteBuf* const* outs) {
 
     // B. Every entity says what changed, once.
     arena_.clear();
+    own_.clear();
     self_.clear();
     off_.resize(n + 1);
     for (u32 e = 0; e < n; ++e) {
@@ -734,9 +808,14 @@ void Tracker::tick(base::ByteBuf* const* outs) {
     arena_.reserve(32);  // fan_out reads fixed 32-byte blocks: keep that much readable past the end
 
     // C. ...and every player gets the bytes of what it sees.
-    if (arena_.len) {
+    if (arena_.len)
         for (u32 w = 0; w < np; ++w) fan_out(row(w), n, *outs[w]);
-        for (const Self& self : self_) outs[self.player]->append(arena_.data + self.off, self.len);
+    for (const Self& self : self_) {
+        const u8* bytes = (self.own ? own_ : arena_).data + self.off;
+        if (self.entity < np) outs[self.entity]->append(bytes, self.len);
+        if (UNLIKELY(self.own && cameras_))  // who looks through it: what its own client is told
+            for (u32 w = 0; w < np; ++w)
+                if (cameras_[w] == self.entity && w != self.entity) outs[w]->append(bytes, self.len);
     }
 }
 

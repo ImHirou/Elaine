@@ -87,6 +87,7 @@ BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
 PARTICLE = _constants("static_ids.hpp", "particle")
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
+ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 
 
 def load_item_table() -> dict[str, dict]:
@@ -410,6 +411,11 @@ class Client:
         self.entities: dict[int, Entity] = {}
         self.own_data: dict[int, tuple] = {}   # set_entity_data about the player itself
         self.entity_log: list[tuple] = []      # (packet name, entity id, details) in arrival order
+        # update_attributes: what the client was last told of its own attributes - {attribute id:
+        # (base, [(modifier id, amount, operation)])} - and every such packet as it came (the
+        # entity's id, what it named, whether it came in a bundle). Others' are with the entity.
+        self.own_attributes: dict[int, tuple] = {}
+        self.attribute_log: list[tuple] = []
         self.in_bundle = False
         self.ignore: set[str] = set()          # play packets recv() skips, for tests with bystanders
         # The player's own menu as the server has described it (InventoryMenu: 46 slots), kept up
@@ -856,7 +862,7 @@ class Client:
 # (ClientPacketListener.handleAddEntity / handleMoveEntity / handleEntityPositionSync / ...,
 # VecDeltaCodec, LpVec3) - not from the server's encoders.
 
-ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "remove_entities", "set_entity_data", "move_entity_pos",
+ENTITY_PACKETS = {"bundle_delimiter", "add_entity", "remove_entities", "set_entity_data", "update_attributes", "move_entity_pos",
                   "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "rotate_head", "set_entity_motion",
                   "set_equipment", "take_item_entity", "swing_animation", "entity_event", "teleport_entity"}
 CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_with_light", "chunk_batch_finished",
@@ -1295,6 +1301,7 @@ class Entity:
         self.bundled = False     # arrived between two bundle delimiters
         self.steps: list[int] = []   # tick counts of the path steps received, in order
         self.equipment: dict[int, tuple] = {}   # EquipmentSlot ordinal -> stack, for the slots that hold something
+        self.attributes: dict[int, tuple] = {}  # attribute id -> (base, [(modifier id, amount, operation)]), as last told
 
     def delta(self, xa: int, ya: int, za: int) -> None:
         """VecDeltaCodec.decode, then the result becomes the new base."""
@@ -1364,6 +1371,30 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
             else:
                 self.entities[eid].equipment[slot] = stack
         log.append((name, eid, changed))
+        return
+    if name == "update_attributes":   # handleUpdateAttributes
+        # ClientboundUpdateAttributesPacket: VarInt entity; then, at most 128 times, an attribute
+        # (its id in minecraft:attribute), a double base, and its modifiers - an identifier, a
+        # double and the operation's id each. The client sets the base and puts these modifiers
+        # in the place of all it had: one that is named twice makes it throw, and so does an
+        # entity that is not alive (which it cannot tell here: the server's tests name mobs).
+        count = r.varint()
+        assert count <= 128, f"update_attributes names {count} attributes"
+        told = {}
+        for _ in range(count):
+            attribute, base = r.varint(), r.f64()
+            modifiers = [(r.str(), r.f64(), r.varint()) for _ in range(r.varint())]
+            assert attribute < ATTRIBUTE["kCount"] and attribute not in told, f"attribute {attribute} in update_attributes"
+            assert len({m[0] for m in modifiers}) == len(modifiers), f"a modifier twice in update_attributes: {modifiers}"
+            assert all(m[2] < 3 for m in modifiers), modifiers
+            told[attribute] = (base, modifiers)
+        r.done()
+        if eid == self.entity_id:
+            self.own_attributes.update(told)
+        else:
+            assert eid in self.entities, f"update_attributes for unknown entity {eid}"
+            self.entities[eid].attributes.update(told)
+        self.attribute_log.append((eid, told, self.in_bundle))
         return
     if name == "add_entity":
         e = Entity(eid, r.uuid(), r.varint(), (r.f64(), r.f64(), r.f64()), read_lp_vec3(r), r.i8(), r.i8(), r.i8(), r.varint())

@@ -109,7 +109,7 @@ void Game::attributes_loaded(u32 row) {
 }
 
 // LivingEntity.setHealth, of what is no player: "Mth.clamp(health, 0, getMaxHealth())".
-void Game::set_health(u32 row, float health) { ents_.make_cold(row).health = std::clamp(health, 0.0f, max_health(row)); }
+void Game::set_health(u32 row, float health) { ents_.set_health(row, std::clamp(health, 0.0f, max_health(row))); }
 
 // LivingEntity.refreshDirtyAttributes at the end of an entity's tick, of what onAttributeUpdated
 // does about the attributes there are here: "if (getHealth() > getMaxHealth()) setHealth(max)".
