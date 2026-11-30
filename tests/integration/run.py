@@ -4218,8 +4218,15 @@ def attribute_command(srv: Server):
     assert said("attribute @s minecraft:scale modifier add probe:tall 1 add_value") == failure(
         "Entities of another size are not supported by this server yet")
     assert said("attribute @s minecraft:scale base set 1") == tr("commands.attribute.base_value.set.success", tr("attribute.name.scale"), alice, 1.0)
-    assert said("attribute @s minecraft:max_health base set 40") == failure(
-        "Players with a health of their own are not supported by this server yet")
+    # The most a player may have of health is an attribute like any other: more of it heals nothing,
+    # less cuts what it has (LivingEntity.onAttributeUpdated, with its next tick).
+    health = tr("attribute.name.max_health")
+    assert said("attribute @s minecraft:max_health base set 40") == tr("commands.attribute.base_value.set.success", health, alice, 40.0)
+    settle(a)
+    assert a.health == 20.0
+    assert said("attribute @s minecraft:max_health base set 12") == tr("commands.attribute.base_value.set.success", health, alice, 12.0)
+    settle(a)
+    assert a.health == 12.0
     for i in range(200):        # (no end of modifiers: one packet names them all)
         line = f"attribute @s minecraft:luck modifier add probe:a_modifier_with_a_long_name_{i} 1 add_value"
         if said(line) != tr("commands.attribute.modifier.add.success", f"probe:a_modifier_with_a_long_name_{i}", tr("attribute.name.luck"), alice):
@@ -4880,7 +4887,7 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "data", "defaultgamemode", "deop", "fill", "gamemode", "give", "help", "kick", "kill", "list", "me", "msg",
+    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "fill", "gamemode", "give", "help", "kick", "kill", "list", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
@@ -5340,10 +5347,10 @@ def command_teleport_give_summon(srv: Server):
     got = run_command(a, "kill @e[type=armor_stand,x=8,dx=0,y=-60,dy=1]")
     assert got["said"] == [tr("commands.kill.success.single", shown)] and eid not in a.entities
     got = run_command(a, "kill @e[type=!player]")
-    assert got["said"] == [tr("commands.kill.success.multiple", 2)] and not of_type(a, "kArmorStand") and not of_type(a, "kCow")
-    settle(b)
-    assert set(b.entities) == {ida}
-    assert run_command(a, "kill")["said"] == [failure("Players cannot be killed on this server yet")]
+    # (The stand is gone at once; the cow dies of it, as of any hit - twenty ticks: a_mob_dies.)
+    assert got["said"] == [tr("commands.kill.success.multiple", 2)] and not of_type(a, "kArmorStand")
+    settle(a, b, ticks=24)
+    assert not of_type(a, "kCow") and set(b.entities) == {ida}
     line = "summon nonsense"
     assert run_command(a, line)["said"] == [failure(tr("argument.resource.not_found", "minecraft:nonsense", "minecraft:entity_type")), here(line, 15)]
     assert run_command(a, "summon player")["said"] == [failure(tr("entity.not_summonable", "minecraft:player"))]
@@ -6636,6 +6643,11 @@ def a_player_comes_back(srv: Server):
     assert b.cursor == plain("kDirt", 3) and b.slots[20] is None
     had = list(b.slots)
     assert not of_type(a, "kItem")
+    # ...and how much health it has left: three points less than all of it.
+    srv.console("damage Bob 3 minecraft:out_of_world")
+    srv.wait_log("Applied 3.0 damage to Bob")
+    settle(a, b)
+    assert b.health == 17.0
     b.close()
     a.expect("player_info_remove")
     settle(a, ticks=6)
@@ -6651,6 +6663,7 @@ def a_player_comes_back(srv: Server):
     settle(a, b)
     assert jb["teleport"]["pos"] == where and jb["teleport"]["rot"] == looks, jb["teleport"]
     assert jb["teleport"]["id"] == 1 and jb["teleport"]["relative"] == 0
+    assert b.health == 17.0 and a.entities[jb["login"]["entity_id"]].data[D_HEALTH] == (mc.SERIALIZER["kFloat"], 17.0)
     assert jb["abilities"][0] == 0x01 | 0x02 | 0x04 | 0x08, jb["abilities"]     # ...and flying
     assert jb["center"] == (0, 0)
     assert b.menu_log[:2] == [("set_held_slot", 1), ("container_set_content", 1)], b.menu_log[:2]
@@ -7027,6 +7040,294 @@ def camera_packets(c: Client, ticks: int = 3) -> list:
     return out
 
 
+def entity_name(e, key: str, kind: str) -> dict:
+    """Entity.getDisplayName of what has no name of its own: its type's, pointing shows the entity."""
+    uuid = "-".join((e.uuid[:8], e.uuid[8:12], e.uuid[12:16], e.uuid[16:20], e.uuid[20:]))
+    return {"translate": key, "insertion": uuid,
+            "hover_event": {"action": "show_entity", "id": kind, "name": tr(key),
+                            "uuid": mc.IntArray(struct.unpack(">4i", bytes.fromhex(e.uuid)))}}
+
+
+def hurt_start(srv: Server) -> tuple:
+    """Alice, an operator, and Bob two blocks east of her, both in a world they can be hurt in."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    b.send("move_player_pos", struct.pack(">dddB", SPAWN[0] + 2, SPAWN[1], SPAWN[2], 1))
+    settle(a, b, ticks=6)
+    make_op(srv, a, "Alice")
+    return a, b, ja["login"]["entity_id"], jb["login"]["entity_id"]
+
+
+def come_back(c: Client) -> dict:
+    """The death screen's button (client_command: PERFORM_RESPAWN) and what answers it, up to the
+    chunks of the new level: the packets that are not the model's, in order, and the teleport."""
+    before = len(c.respawns)
+    c.send("client_command", varint(0))
+    order, tp = [], None
+    while True:
+        name, r = c.recv()
+        order.append(name)
+        if name == "player_abilities":
+            assert len(c.respawns) == before, "the abilities come before the level is made anew (restoreFrom)"
+        elif name == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                  "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            r.done()
+            accept_teleport(c, tp)
+        elif name == "game_event":
+            assert (r.u8(), r.f32()) == (13, 0.0)       # LEVEL_CHUNKS_LOAD_START
+            break
+        else:
+            assert name == "set_default_spawn_position", f"unexpected {name} as a player comes back"
+    assert len(c.respawns) == before + 1
+    c.sync_chunks(2)
+    c.send("move_player_status_only", b"\x00")
+    return {"order": order, "teleport": tp}
+
+
+@test(gamemode="survival")
+def a_hit_hurts(srv: Server):
+    """/damage (DamageCommand), and what a hit is (LivingEntity.hurtServer): health off, told to
+    whoever sees it (damage_event, the sound of its pain, its health) and to the one it hit
+    (set_health, and no sound: its client makes its own); within ten ticks of a hit only what a
+    harder one adds; a blow from somebody throws it back. Who is creative is hurt by what gets by
+    that alone. What a vanilla server sends for every way of writing it is compared by
+    tools/vanilla/command_probe.py (section damage)."""
+    a, b, ida, idb = hurt_start(srv)
+    alice, bob = player_name("Alice"), player_name("Bob")
+    FLOAT = mc.SERIALIZER["kFloat"]
+    T = mc.DAMAGE_TYPE
+    assert (a.health, a.food, a.saturation) == (20.0, 20, 5.0), "a player is told its health with its first tick"
+
+    def said(line: str, ticks: int = 3) -> dict:
+        got = run_command(a, line, ticks)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    # ---- a hit, and who is told what
+    assert said("damage Bob 4") == tr("commands.damage.success", 4.0, bob)
+    settle(a, b)
+    assert b.health == 16.0 and b.own_data[D_HEALTH] == (FLOAT, 16.0)
+    assert a.entities[idb].data[D_HEALTH] == (FLOAT, 16.0)
+    hit = (idb, T["minecraft:generic"], None, None, None)
+    assert a.damage_events == [hit] and b.damage_events == [hit], (a.damage_events, b.damage_events)
+    assert a.sounds == [(mc.SOUND["kEntityPlayerHurt"], 7, (SPAWN[0] + 2, SPAWN[1], SPAWN[2]), 1.0, 1.0)], a.sounds
+    assert not b.sounds, "who is hurt does not hear it from the server"
+    # Entity.markHurt: its velocity, as a server has it of one that stands, to both.
+    rest = (0.0, -0.0784, 0.0)
+    assert [round(v, 4) for v in b.own_velocity] == list(rest) and [round(v, 4) for v in a.entities[idb].velocity] == list(rest)
+    # ---- the cooldown: twenty ticks, of which the first ten take only what is harder
+    settle(a, b, ticks=24)
+    a.send_together(*(("chat_command", mc.mc_str(f"damage Bob {amount}")) for amount in ("1", "2.5", "2")))
+    settle(a, b)
+    assert a.said(len(a.chat) - 3) == [tr("commands.damage.success", 1.0, bob), tr("commands.damage.success", 2.5, bob),
+                                       failure(tr("commands.damage.invulnerable"))], a.chat[-3:]
+    a.mark_chat_read()
+    assert b.health == 13.5 and len(b.damage_events) == 2, "what a harder hit adds is taken without a word"
+    # ---- by the kind of damage: what a player sounds like, and what throws nothing about
+    settle(a, b, ticks=24)
+    assert said("damage Bob 1 minecraft:drown") == tr("commands.damage.success", 1.0, bob)
+    settle(a, b)
+    assert a.sounds[-1][0] == mc.SOUND["kEntityPlayerHurtDrown"] and b.damage_events[-1][1] == T["minecraft:drown"]
+    motions = [e for e in b.entity_log if e[0] == "set_entity_motion" and e[1] == idb]
+    assert len(motions) == 2, "drowning is #no_impact: nobody is told a velocity"
+    # ---- a blow from somebody: thrown back from where that stands, its view tilted that way
+    settle(a, b, ticks=24)
+    assert said("damage Bob 1 minecraft:mob_attack by @s") == tr("commands.damage.success", 1.0, bob)
+    settle(a, b)
+    assert b.damage_events[-1] == (idb, T["minecraft:mob_attack"], ida, ida, None)
+    assert abs(b.hurt_from - 180.0) < 1e-3, b.hurt_from      # (Mth.atan2 is a table: nearly straight behind)
+    assert [round(v, 4) for v in b.own_velocity] == [0.4, 0.3608, 0.0], b.own_velocity
+    # ...and from a place
+    settle(a, b, ticks=24)
+    assert said(f"damage Bob 1 minecraft:explosion at {SPAWN[0]} {SPAWN[1]} {SPAWN[2] + 3}") == tr("commands.damage.success", 1.0, bob)
+    settle(a, b)
+    assert b.damage_events[-1] == (idb, T["minecraft:explosion"], None, None, (SPAWN[0], SPAWN[1], SPAWN[2] + 3))
+    assert b.health == 10.5
+    # ---- what is not a hit
+    assert run_command(a, "damage Bob -1")["said"][0] == failure(tr("argument.float.low", 0.0, -1.0))
+    assert run_command(a, "damage Bob 1 minecraft:nonsense")["said"][0] == failure(
+        tr("argument.resource.not_found", "minecraft:nonsense", "minecraft:damage_type"))
+    assert said("damage Nobody 1") == failure(tr("argument.entity.notfound.entity"))
+    assert said("damage Bob 0") == failure(tr("commands.damage.invulnerable")), "a hit of nothing is none to a player"
+    # ---- creative: invulnerable, but to what gets by that
+    a.send("chat_command", mc.mc_str("gamemode creative"))
+    assert [m[0] for m in mode_packets(a)] == ["abilities", "tab", "event", "abilities"]
+    mode_packets(b)
+    a.mark_chat_read()
+    assert said("damage @s 5") == failure(tr("commands.damage.invulnerable"))
+    assert said("damage @s 5 minecraft:out_of_world") == tr("commands.damage.success", 5.0, alice)
+    settle(a, b)
+    assert a.health == 15.0 and b.entities[ida].data[D_HEALTH] == (FLOAT, 15.0)
+    # ---- the most it may have: one of its attributes now, and its health is held to it
+    assert said("attribute Bob minecraft:max_health base set 6") == tr(
+        "commands.attribute.base_value.set.success", tr("attribute.name.max_health"), bob, 6.0)
+    settle(a, b)
+    assert b.health == 6.0 and a.entities[idb].data[D_HEALTH] == (FLOAT, 6.0)
+
+
+@test(gamemode="survival")
+def a_player_dies_and_comes_back(srv: Server):
+    """A player dies (ServerPlayer.die): its client is shown the death screen with what it died
+    of, everybody reads that, what it carried lies where it fell, it is seen to fall over and -
+    twenty ticks on - is out of the level, seeing nobody. It comes back when its client asks
+    (PlayerList.respawn): a new level for the client, all its health, empty hands, where a
+    newcomer stands. The packets a vanilla server sends, in their order, are compared by
+    tools/vanilla/command_probe.py (section death)."""
+    a, b, ida, idb = hurt_start(srv)
+    bob = player_name("Bob")
+    FLOAT = mc.SERIALIZER["kFloat"]
+    srv.console("give Bob stone 3")
+    settle(a, b)
+    assert b.slots[36] == plain("kStone", 3)
+    where = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+
+    died = tr("death.attack.genericKill", bob)
+    got = run_command(a, "kill Bob")["said"]
+    assert got == [died, tr("commands.kill.success.single", bob)], got
+    settle(a, b)
+    assert b.recv_pending_chat() == [died]
+    assert b.death_message == died and b.health == 0.0
+    assert a.entities[idb].data[D_HEALTH] == (FLOAT, 0.0)
+    assert ("entity_event", idb, 3) in a.entity_log and ("entity_event", idb, 3) in b.entity_log
+    assert a.sounds[-1][0] == mc.SOUND["kEntityPlayerDeath"]
+    stones = [e for e in of_type(a, "kItem").values() if e.data[D_ITEM] == (STACK, plain("kStone", 3))]
+    assert len(stones) == 1, "what it carried lies there"
+    # Dead: nothing it sends moves it, nothing hurts it, and it is killed no more - though the command says so.
+    b.send("move_player_pos", struct.pack(">dddB", where[0] + 1, where[1], where[2], 1))
+    settle(a, b, ticks=24)
+    assert ("entity_event", idb, 60) in a.entity_log and idb not in a.entities, "twenty ticks, a puff, gone"
+    assert not b.entities, ("who is out of the level is shown nothing of it", {i: e.type for i, e in b.entities.items()}, [e for e in b.entity_log if e[0] in ("add_entity", "remove_entities", "entity_event")])
+    assert run_command(a, "damage Bob 1")["said"] == [failure(tr("commands.damage.invulnerable"))]
+    assert run_command(a, "kill Bob")["said"] == [tr("commands.kill.success.single", bob)]
+    got = run_command(a, "data get entity Bob Pos[0]")["said"]
+    assert got[0]["with"][-1]["extra"][0]["text"] == f"{where[0]}", got
+    assert not b.recv_pending_chat()
+
+    # ---- back
+    back = come_back(b)
+    assert back["order"] == ["player_abilities", "player_position", "set_default_spawn_position", "set_default_spawn_position",
+                             "game_event"], back["order"]
+    info = b.respawns[-1]
+    assert (info["dimension"], info["game_mode"], info["previous_game_mode"], info["flat"], info["kept"]) == (
+        "minecraft:overworld", 0, -1, True, 0), info
+    assert info["died_at"] == ("minecraft:overworld", (int(where[0] // 1), int(where[1]), int(where[2] // 1))), info["died_at"]
+    assert back["teleport"]["pos"] == SPAWN and back["teleport"]["id"] == 2, back["teleport"]
+    settle(a, b, ticks=6)
+    assert b.health == 20.0 and b.own_data[D_HEALTH] == (FLOAT, 20.0)
+    assert b.death_message is None
+    assert server_menu(b) == [None] * 46, "it comes back with empty hands"
+    assert b.permission_level == 0 and b.commands is not None
+    # Alice is shown him again, where he stands now; and he her.
+    assert a.entities[idb].pos == SPAWN and a.entities[idb].data[D_HEALTH] == (FLOAT, 20.0)
+    assert ida in b.entities
+    # Until its client says its level is there, nothing hurts it (ServerPlayer.isInvulnerableTo).
+    assert run_command(a, "damage Bob 1")["said"] == [failure(tr("commands.damage.invulnerable"))]
+    b.send("player_loaded")
+    settle(a, b)
+    assert run_command(a, "damage Bob 1")["said"] == [tr("commands.damage.success", 1.0, bob)]
+    settle(a, b)
+    assert b.health == 19.0
+
+    # ---- what it died of is what everybody reads: a blow from Alice, and - a moment after one -
+    # anything else, which is put down to her too.
+    alice = player_name("Alice")
+    got = run_command(a, "damage Bob 100 minecraft:player_attack by @s")["said"]
+    assert got == [tr("death.attack.player", bob, alice), tr("commands.damage.success", 100.0, bob)], got
+    settle(a, b, ticks=24)
+    come_back(b)
+    b.send("player_loaded")
+    settle(a, b)
+    a.send_together(("chat_command", mc.mc_str("damage Bob 1 minecraft:player_attack by @s")),
+                    ("chat_command", mc.mc_str("damage Bob 100 minecraft:lava")))
+    settle(a, b)
+    assert tr("death.attack.lava.player", bob, alice) in a.said(len(a.chat) - 3), a.chat[-3:]
+    a.mark_chat_read()
+    b.mark_chat_read()
+    # Dead is how it leaves, and how it is back: the death screen again, and the button works.
+    b.close()
+    a.expect("player_info_remove")
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    settle(a, b)
+    assert b.health == 0.0
+    come_back(b)
+    settle(a, b)
+    assert b.health == 20.0
+
+
+@test()
+def a_mob_dies(srv: Server):
+    """What lives and is no player dies as LivingEntity.die has it: seen to fall over (entity
+    event 3, the pose), dying for twenty ticks of the game - not to be found by a selector, hurt
+    by nothing - then a puff (event 60) and gone. An invulnerable one is hurt by what gets by
+    that; an item has five points of health; an armor stand is not hurt by nobody."""
+    a = wet_start(srv)
+    FLOAT, POSE_T = mc.SERIALIZER["kFloat"], mc.SERIALIZER["kPose"]
+
+    def said(line: str, ticks: int = 3) -> dict:
+        got = run_command(a, line, ticks)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    def pig(tag: str) -> tuple:
+        before = set(of_type(a, "kPig"))
+        said(f"summon pig ~ ~ ~3 {{NoAI:1b,Tags:[\"{tag}\"]}}")
+        settle(a)
+        (eid,) = set(of_type(a, "kPig")) - before
+        return eid, entity_name(a.entities[eid], "entity.minecraft.pig", "minecraft:pig")
+
+    eid, name = pig("p")
+    hog = "@e[tag=p,limit=1]"
+    assert said(f"damage {hog} 3") == tr("commands.damage.success", 3.0, name)
+    settle(a)
+    assert a.entities[eid].data[D_HEALTH] == (FLOAT, 7.0)
+    sound, source, at, volume, pitch = a.sounds[-1]
+    assert (sound, source, at, volume) == (mc.SOUND["kEntityPigHurt"], 6, (SPAWN[0], SPAWN[1], SPAWN[2] + 3), 1.0) and 0.8 <= pitch <= 1.2
+    assert a.damage_events[-1] == (eid, mc.DAMAGE_TYPE["minecraft:generic"], None, None, None)
+    # The game stands: so does its cooldown. A harder hit adds, a weaker one is none.
+    assert said(f"damage {hog} 5") == tr("commands.damage.success", 5.0, name)
+    assert said(f"damage {hog} 4") == failure(tr("commands.damage.invulnerable"))
+    settle(a)
+    assert a.entities[eid].data[D_HEALTH] == (FLOAT, 5.0) and len(a.damage_events) == 1
+    step_game(a, 2)
+    assert said(f"data get entity {hog} HurtTime")["with"][-1]["extra"][0]["text"] == "8"
+    # ---- it dies
+    step_game(a, 20)
+    assert said(f"kill {hog}") == tr("commands.kill.success.single", name)
+    settle(a)
+    assert a.sounds[-1][0] == mc.SOUND["kEntityPigDeath"]
+    assert ("entity_event", eid, 3) in a.entity_log
+    assert a.entities[eid].data[D_HEALTH] == (FLOAT, 0.0) and a.entities[eid].data[D_POSE] == (POSE_T, mc.POSE["kDying"])
+    assert said(f"kill {hog}") == failure(tr("argument.entity.notfound.entity")), "the dying are nobody's to find"
+    step_game(a, 19)
+    assert eid in a.entities
+    step_game(a, 1)
+    assert eid not in a.entities and ("entity_event", eid, 60) in a.entity_log
+    # ---- invulnerable, but to what gets by that
+    eid, name = pig("i")
+    said('data get entity @e[tag=i,limit=1] Health')
+    run_command(a, "kill @e[tag=i]")
+    step_game(a, 21)
+    assert eid not in a.entities
+    said('summon pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Tags:["v"]}')
+    assert said("damage @e[tag=v,limit=1] 1") == failure(tr("commands.damage.invulnerable"))
+    assert said("damage @e[tag=v,limit=1] 1 minecraft:out_of_world")["translate"] == "commands.damage.success"
+    # ---- what does not live
+    said('summon item ~ ~ ~4 {Tags:["s"],PickupDelay:32767,Item:{id:"minecraft:stone",count:1}}')
+    assert said("damage @e[tag=s,limit=1] 2")["translate"] == "commands.damage.success"
+    assert said("data get entity @e[tag=s,limit=1] Health")["with"][-1]["extra"][0]["text"] == "3"
+    assert said("damage @e[tag=s,limit=1] 4")["translate"] == "commands.damage.success"
+    assert said("data get entity @e[tag=s,limit=1] Health") == failure(tr("argument.entity.notfound.entity"))
+    said('summon armor_stand ~ ~ ~4 {Tags:["s"]}')
+    assert said("damage @e[tag=s,limit=1] 1") == failure(tr("commands.damage.invulnerable"))
+    assert said("kill @e[tag=s]")["translate"] == "commands.kill.success.single"
+
+
 @test()
 def a_spectator_looks_through_a_pig(srv: Server):
     """A spectator that clicks an entity looks through it (handleSpectatorAction ->
@@ -7070,7 +7371,8 @@ def a_spectator_looks_through_a_pig(srv: Server):
     a.send("spectator_action", varint(pig + 1))
     assert camera_packets(a) == [("at", there, looks), ("camera", pig)]
     a.send("chat_command", mc.mc_str("kill @e[type=pig]"))
-    assert camera_packets(a) == [("at", there, looks), ("camera", ida)]
+    assert camera_packets(a) == [("at", there, looks), ("camera", ida)]     # (at once: what dies is not alive)
+    settle(a, ticks=24)                                                     # ...and twenty ticks on it is gone
     # Another game mode: its own eyes, between the game event and the abilities.
     run_command(a, "summon pig 10.5 -60 8.5 {NoAI:1b}")
     settle(a)

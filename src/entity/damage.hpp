@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Being hurt, the arithmetic: what a hit takes of a living entity's health, by the rules of
+// vanilla 26.3 (LivingEntity.hurtServer, calculateFallDamage, ServerExplosion's damage), as pure
+// functions over what LivingEntity keeps about its hits - no entity table, no packets. Whose
+// health it is, who is told and what dies is the game's (server/damage.cpp), which is the only
+// caller; a unit test holds these to what a vanilla server recorded (tests/unit/damage_test.cpp,
+// and physics_test.cpp for everything that comes of a tick).
+//
+// Vanilla's expressions are kept as they are: a float where it has a float, the comparison it
+// makes and not its complement (a NaN goes the way vanilla's goes).
+#pragma once
+
+#include <cmath>
+#include <limits>
+
+#include "base/types.hpp"
+#include "proto/entity_codec.hpp"
+#include "proto/gen/current.hpp"
+
+#include PROTO_GEN_DAMAGE_HPP
+
+namespace entity {
+
+namespace dmg = proto::gen::damage;
+
+// DamageSource: what kind of damage, who it is put down to (getEntity), what hit (getDirectEntity)
+// - entity slots, kNoEntity for nobody - and where it came from, where it came from a place.
+inline constexpr u32 kNoEntity = ~0u;
+struct DamageSource {
+    u32 type = dmg::kGeneric;
+    u32 cause = kNoEntity;
+    u32 direct = kNoEntity;
+    bool has_position = false;  // damageSourcePosition (sourcePositionRaw)
+    double pos[3] = {0, 0, 0};
+    bool is(u64 tag) const { return (dmg::kTypes[type].tags & tag) != 0; }  // DamageSource.is(TagKey)
+    const dmg::Type& kind() const { return dmg::kTypes[type]; }
+};
+constexpr DamageSource damage_of(u32 type) { return DamageSource{type}; }
+
+inline constexpr u8 kDamageCooldown = 20;  // LivingEntity.DAMAGE_COOLDOWN_DURATION
+inline constexpr u8 kHurtDuration = 10;    // HURT_DURATION_TICKS
+inline constexpr u8 kDeathDuration = 20;   // DEATH_DURATION: the ticks something dies for
+inline constexpr u8 kPlayerMemory = 100;   // how long a hit is a player's (resolvePlayerResponsibleForDamage)
+
+// What LivingEntity keeps about being hit, beside its health. All of it at rest - nothing to
+// count down - for nearly every entity nearly always.
+struct Vitals {
+    float last_hurt = 0.0f;  // lastHurt: the damage of the hit its cooldown began with
+    u8 cooldown = 0;         // damageCooldownTime
+    u8 hurt_time = 0;        // hurtTime
+    u8 death_time = 0;       // deathTime
+    u8 by_player_time = 0;   // lastHurtByPlayerMemoryTime
+    bool dead = false;       // LivingEntity.dead: die() ran
+    u64 by_player = 0;       // lastHurtByPlayer: an entity handle, 0 for nobody
+    i64 last_hit = 0;        // ArmorStand.lastHit: the game time it was last shaken at
+    bool at_rest() const { return (cooldown | hurt_time | death_time | by_player_time) == 0 && !dead && by_player == 0; }
+};
+
+// What a hit came to (LivingEntity.hurtServer, from "if (damageCooldownTime > 10 ...").
+enum class Hit : u8 {
+    kNone,  // within ten ticks of a hit that was no weaker: nothing
+    kPart,  // within ten ticks of a weaker one: what this one adds is taken, and nobody is told
+    kFull,  // a hit: the cooldown begins, the entity flinches, its viewers hear of it
+};
+struct Taken {
+    Hit hit;
+    float amount;  // what actuallyHurt is given
+};
+// "if (Float.isNaN(damage) || Float.isInfinite(damage)) damage = Float.MAX_VALUE"
+inline float finite_damage(float damage) {
+    return std::isnan(damage) || std::isinf(damage) ? std::numeric_limits<float>::max() : damage;
+}
+inline Taken take_hit(Vitals& v, float damage, bool bypasses_cooldown) {
+    if (static_cast<float>(v.cooldown) > 10.0f && !bypasses_cooldown) {
+        if (damage <= v.last_hurt) return {Hit::kNone, 0.0f};
+        const float amount = damage - v.last_hurt;
+        v.last_hurt = damage;
+        return {Hit::kPart, amount};
+    }
+    v.last_hurt = damage;
+    v.cooldown = kDamageCooldown;
+    v.hurt_time = kHurtDuration;
+    return {Hit::kFull, damage};
+}
+
+// LivingEntity.calculateFallDamage: "Mth.floor(calculateFallPower(fallDistance) * (double)
+// damageModifier * getAttributeValue(FALL_DAMAGE_MULTIPLIER))", the power being "fallDistance +
+// 1.0E-6 - getAttributeValue(SAFE_FALL_DISTANCE)". (Not asked of what is #fall_damage_immune.)
+inline i32 fall_damage(double fall_distance, float modifier, double safe_fall_distance, double fall_damage_multiplier) {
+    const double power = fall_distance + 1.0E-6 - safe_fall_distance;
+    return proto::floor_int(power * static_cast<double>(modifier) * fall_damage_multiplier);
+}
+
+}  // namespace entity

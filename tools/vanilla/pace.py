@@ -157,6 +157,9 @@ class Lockstep:
                 elif name == "forget_level_chunk":
                     packed = struct.unpack(">Q", body[:8])[0]
                     watch.chunks.discard((_i32(packed & 0xFFFFFFFF), _i32(packed >> 32)))
+                elif name == "respawn":     # a new level: the client has none of the old one's chunks
+                    watch.centre = None
+                    watch.chunks.clear()
                 return name, r
 
         bot.c.recv_any = recv_any

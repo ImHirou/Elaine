@@ -88,6 +88,7 @@ SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server 
 PARTICLE = _constants("static_ids.hpp", "particle")
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
+DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
 
 
 def load_item_table() -> dict[str, dict]:
@@ -468,6 +469,17 @@ class Client:
         self.time_log: list[tuple] = []        # (game time, {clock: (ticks, partial tick, rate)}) in arrival order
         self.chat: list[tuple] = []
         self.chat_index = 0
+        # Its health as the server has said it (set_health), None until it has; the hits it was told
+        # of (damage_event: the entity, the damage type's id, who caused it, what hit - ids, None for
+        # nobody - and where it came from, or None); the tilt of its view from a blow
+        # (hurt_animation); the message of its death screen while it is dead (player_combat_kill),
+        # and how often its level was made anew (respawn: what the packet said, each time).
+        self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
+        self.health = self.food = self.saturation = None
+        self.damage_events: list[tuple] = []
+        self.hurt_from = None
+        self.death_message = None
+        self.respawns: list[dict] = []
         self._chat_read = 0                    # recv_pending_chat(): how far self.chat has been handed out
 
     def close(self) -> None:
@@ -523,8 +535,49 @@ class Client:
                 self.apply_time_packet(r)
             elif name in TICK_PACKETS:
                 self.apply_tick_packet(name, r)
+            elif name in HEALTH_PACKETS:
+                self.apply_health_packet(name, r)
             elif name not in self.ignore:
                 return name, r
+
+    def apply_health_packet(self, name: str, r: Reader) -> None:
+        """handleSetHealth, handleDamageEvent, handleHurtAnimation, handlePlayerCombatKill and
+        handleRespawn: the layouts are the jar's (ClientboundSetHealthPacket and the others)."""
+        if name == "set_health":
+            self.health, self.food, self.saturation = r.f32(), r.varint(), r.f32()
+        elif name == "damage_event":
+            eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
+            at = (r.f64(), r.f64(), r.f64()) if r.bool() else None
+            assert eid == self.entity_id or eid in self.entities, f"damage_event for unknown entity {eid}"
+            self.damage_events.append((eid, kind, None if cause < 0 else cause, None if direct < 0 else direct, at))
+        elif name == "hurt_animation":
+            assert r.varint() == self.entity_id, "hurt_animation is the player's own"
+            self.hurt_from = r.f32()
+        elif name == "player_combat_kill":
+            assert r.varint() == self.entity_id, "player_combat_kill is the player's own"
+            self.death_message = r.nbt()
+        elif name == "player_combat_end":
+            r.varint()
+        elif name == "respawn":
+            # CommonPlayerSpawnInfo, then what is kept. The client makes a new level and a new
+            # player: it holds no chunk and no entity any more, and none of its own data unless
+            # the packet says so (KEEP_ENTITY_DATA 2, KEEP_ATTRIBUTE_MODIFIERS 1).
+            info = {"dimension_type": r.varint(), "dimension": r.str(), "seed": r.i64(), "game_mode": r.varint(),
+                    "previous_game_mode": r.varint() - 1, "debug": r.bool(), "flat": r.bool()}
+            info["died_at"] = (r.str(), unpack_block_pos(r.u64())) if r.bool() else None
+            info["portal_cooldown"], info["sea_level"], info["kept"] = r.varint(), r.varint(), r.u8()
+            self.respawns.append(info)
+            self.entities.clear()
+            self.chunks = ChunkCache()
+            self.chunk_center = None
+            self._batch = None
+            self.chunk_log.append(("respawn",))
+            if not info["kept"] & 2:
+                self.own_data = {}
+            if not info["kept"] & 1:
+                self.own_attributes = {}
+            self.death_message = None
+        r.done()
 
     def apply_tick_packet(self, name: str, r: Reader) -> None:
         """handleTickingState / handleTickingStep: what the client's own TickRateManager is told."""
@@ -869,6 +922,8 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
+HEALTH_PACKETS = {"set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
+                  "respawn"}
 
 
 def read_chat_type(r: "Reader") -> dict:
@@ -1341,6 +1396,11 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         log.append((name, eid, event))
         return
     eid = r.varint()
+    if name == "set_entity_motion" and eid == self.entity_id:   # handleSetEntityMotion: the player's own, of a hit
+        self.own_velocity = read_lp_vec3(r)
+        r.done()
+        log.append((name, eid, self.own_velocity))
+        return
     if name == "take_item_entity":   # handleTakeItemEntity
         collector, amount = r.varint(), r.varint()
         r.done()

@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (3)
+//     u8      version (4)
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -14,6 +14,11 @@
 //     varint  n, at most inv::kSize
 //     n x     a stack of the inventory, by inventory index, in the form item::read_untrusted takes
 //     varint  m, then m bytes: its attributes, as entity::Attributes keeps them      - not before version 3
+//     f32     health                                                                 - this and what follows
+//     i16     air (Entity.airSupply)                                                   not before version 4
+//     i16     the ticks it burns for yet (remainingFireTicks; negative: it does not)
+//     f64     how far it has fallen (fallDistance)
+//     i32     how frozen it is (ticksFrozen)
 //
 // Big-endian, like everything else that is kept (server/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -39,10 +44,16 @@ struct PlayerData {
     u8 selected = 0;
     ItemStack items[inv::kSize];
     std::vector<u8> attributes;  // entity::Attributes::save's bytes; none: of a version before 3
+    // What a hit, the water and a fire left of it. Below 0: the file says nothing of its health
+    // (of a version before 4) - it has all it may have, as one that is new.
+    float health = -1.0f;
+    i16 air = 300, fire = 0;
+    double fall_distance = 0;
+    i32 frozen = 0;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 3;
+inline constexpr u8 kPlayerVersion = 4;
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2;
 }  // namespace record

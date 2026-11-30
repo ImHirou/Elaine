@@ -909,11 +909,113 @@ struct SwingAnimation {
 
 struct EntityEvent {
     static constexpr u32 kId = ids::play::cb::kEntityEvent;
-    static constexpr u8 kSwapHands = 55;  // LivingEntity.handleHandSwap: main and off hand traded places
-    i32 id;                               // an int here, not a VarInt
+    static constexpr u8 kDeath = 3;            // EntityEvent.DEATH: it dies (LivingEntity.die)
+    static constexpr u8 kSwapHands = 55;       // LivingEntity.handleHandSwap: main and off hand traded places
+    static constexpr u8 kPoof = 60;            // EntityEvent.POOF: the cloud something that died leaves (tickDeath)
+    static constexpr u8 kDrownParticles = 67;  // the bubbles of something that drowns
+    i32 id;                                    // an int here, not a VarInt
     u8 event;
     usize bound() const { return 5; }
     u8* encode(u8* p) const { return put_u8(put_be32(p, static_cast<u32>(id)), event); }
+};
+
+// set_health (ClientboundSetHealthPacket): a player's own health and hunger. 26.x: the food is a VarInt.
+struct SetHealth {
+    static constexpr u32 kId = ids::play::cb::kSetHealth;
+    float health;
+    u32 food;
+    float saturation;
+    usize bound() const { return 4 + 5 + 4; }
+    u8* encode(u8* p) const { return put_f32(put_varint(put_f32(p, health), food), saturation); }
+};
+
+// damage_event (ClientboundDamageEventPacket): an entity took a hit - what a client makes its
+// red flash and its own hurt sound of. The damage type by its id in the registry clients were
+// sent (holderRegistry: no + 1); who caused it and what hit, each an entity id + 1 (0: nobody);
+// and where it came from, when it came from a place and no entity (DamageSource.sourcePositionRaw).
+struct DamageEvent {
+    static constexpr u32 kId = ids::play::cb::kDamageEvent;
+    i32 id;
+    u32 type;
+    i32 cause = -1, direct = -1;  // entity ids, -1 for none
+    bool has_position = false;
+    double x = 0, y = 0, z = 0;
+    usize bound() const { return 4 * 5 + 1 + 24; }
+    u8* encode(u8* p) const {
+        p = put_varint(put_varint(p, static_cast<u32>(id)), type);
+        p = put_varint(put_varint(p, static_cast<u32>(cause + 1)), static_cast<u32>(direct + 1));
+        p = put_bool(p, has_position);
+        return has_position ? put_f64(put_f64(put_f64(p, x), y), z) : p;
+    }
+};
+
+// hurt_animation (ClientboundHurtAnimationPacket): a blow threw the player back - the way its
+// view tilts, in degrees from where it looks.
+struct HurtAnimation {
+    static constexpr u32 kId = ids::play::cb::kHurtAnimation;
+    i32 id;
+    float yaw;
+    usize bound() const { return 5 + 4; }
+    u8* encode(u8* p) const { return put_f32(put_varint(p, static_cast<u32>(id)), yaw); }
+};
+
+// player_combat_kill (ClientboundPlayerCombatKillPacket): the player died - its death screen,
+// with the message on it (a text component's tag, TRUSTED_STREAM_CODEC).
+struct PlayerCombatKill {
+    static constexpr u32 kId = ids::play::cb::kPlayerCombatKill;
+    i32 id;
+    std::span<const u8> message;
+    usize bound() const { return 5 + message.size(); }
+    u8* encode(u8* p) const { return put_bytes(put_varint(p, static_cast<u32>(id)), message.data(), message.size()); }
+};
+// player_combat_enter / player_combat_end: something alive began to hurt the player; that is
+// over, after so many ticks (CombatTracker). No client does anything with either.
+struct PlayerCombatEnter {
+    static constexpr u32 kId = ids::play::cb::kPlayerCombatEnter;
+    usize bound() const { return 0; }
+    u8* encode(u8* p) const { return p; }
+};
+struct PlayerCombatEnd {
+    static constexpr u32 kId = ids::play::cb::kPlayerCombatEnd;
+    u32 duration;
+    usize bound() const { return 5; }
+    u8* encode(u8* p) const { return put_varint(p, duration); }
+};
+
+// respawn (ClientboundRespawnPacket): the client makes its level and its player anew.
+// CommonPlayerSpawnInfo as in `login`, with where the player died last (GlobalPos: the
+// dimension, a BlockPos), then what it keeps of the player it was (KEEP_ATTRIBUTE_MODIFIERS 1,
+// KEEP_ENTITY_DATA 2; a death keeps nothing).
+struct Respawn {
+    static constexpr u32 kId = ids::play::cb::kRespawn;
+    u32 dimension_type;
+    std::string_view dimension;
+    u64 hashed_seed;
+    u8 game_mode;
+    i8 previous_game_mode;  // -1 = none
+    bool is_debug;
+    bool is_flat;
+    bool has_death = false;  // lastDeathLocation
+    std::string_view death_dimension;
+    BlockPos death_pos{};
+    u32 portal_cooldown;
+    u32 sea_level;
+    u8 data_to_keep;
+    usize bound() const { return 48 + str_bound(dimension) + str_bound(death_dimension); }
+    u8* encode(u8* p) const {
+        p = put_varint(p, dimension_type);
+        p = put_str(p, dimension);
+        p = put_be64(p, hashed_seed);
+        p = put_varint(p, game_mode);
+        p = put_varint(p, static_cast<u32>(previous_game_mode + 1));
+        p = put_bool(p, is_debug);
+        p = put_bool(p, is_flat);
+        p = put_bool(p, has_death);
+        if (has_death) p = put_be64(put_str(p, death_dimension), pack_block_pos(death_pos.x, death_pos.y, death_pos.z));
+        p = put_varint(p, portal_cooldown);
+        p = put_varint(p, sea_level);
+        return put_u8(p, data_to_keep);
+    }
 };
 
 // A sound at a place. Only sounds of the registry are sent (holder id + 1; 0 would announce an
@@ -1605,6 +1707,14 @@ struct SpectatorAction {
         const u32 v = r.varint();
         return {v != 0, static_cast<i32>(v - 1)};
     }
+};
+
+// client_command (ServerboundClientCommandPacket): one enum - PERFORM_RESPAWN (the death
+// screen's button), REQUEST_STATS, REQUEST_GAMERULE_VALUES.
+struct ClientCommand {
+    static constexpr u32 kPerformRespawn = 0;
+    u32 action;
+    static ClientCommand decode(Reader& r) { return {r.varint()}; }
 };
 
 // teleport_to_entity: a spectator's pick in its menu of players - by UUID.

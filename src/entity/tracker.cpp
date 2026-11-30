@@ -22,10 +22,6 @@ constexpr double kPositionTolerance = 7.62939453125E-6;  // TOLERANCE_LEVEL_POSI
 constexpr u32 kForcedPositionPeriod = 60;                // FORCED_POS_UPDATE_PERIOD, in ticks
 constexpr u32 kForcedTeleportPeriod = 400;               // FORCED_TELEPORT_PERIOD, in updates
 constexpr double kMotionTolerance = 1.0E-7;
-// A player is created with LivingEntity.setHealth(getMaxHealth()), 20 for the max_health attribute
-// default, while the synchronized default is 1: health is always among the values a viewer is
-// sent. Nothing damages a (creative) player yet, so it is a constant.
-constexpr float kPlayerHealth = 20.0f;
 // The fixed-size values (the longest set is a player's six; a falling block's position fits in two of them); an
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
@@ -211,6 +207,30 @@ void Tracker::despawn(u32 e, base::ByteBuf* const* outs, Store::Moves& moved) {
     apply(moved, np);
 }
 
+void Tracker::vanish(u32 player, base::ByteBuf* const* outs) {
+    const u32 np = s_.players();
+    const cb::RemoveEntity gone{s_.net_id(player)};
+    const u64 bit = 1ull << (player & 63);
+    for (u32 p = 0; p < np; ++p) {
+        u64& w = row(p)[player >> 6];
+        if (w & bit) {
+            w &= ~bit;
+            --sent_[player].viewers;
+            write_packet(*outs[p], threshold_, gone);
+        }
+    }
+    u64* r = row(player);
+    for (u32 k = 0; k < words_; ++k) {
+        for (u64 w = r[k]; w; w &= w - 1) {
+            const u32 e = k * 64 + static_cast<u32>(std::countr_zero(w));
+            --sent_[e].viewers;
+            write_packet(*outs[player], threshold_, cb::RemoveEntity{s_.net_id(e)});
+        }
+        r[k] = 0;
+    }
+    s_.flags[player] |= flag::kGone | flag::kMoved;
+}
+
 void Tracker::set_view_distance(u32 player, u32 chunks) {
     const double blocks = static_cast<double>(chunks * 16);
     view2_[player] = blocks * blocks;
@@ -275,10 +295,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     if (mask & bit_of(ed::entity::kPose)) p = cb::put_entity_varint(p, ed::entity::kPose, ed::serializer::kPose, s_.pose[e]);
     if (UNLIKELY(c != nullptr) && (mask & bit_of(ed::entity::kTicksFrozen)))
         p = cb::put_entity_varint(p, ed::entity::kTicksFrozen, ed::serializer::kInt, static_cast<u32>(c->ticks_frozen));
-    // LivingEntity's own come before those of the classes below it: a player's health is what it
-    // is made with (nothing takes any of it yet), anybody else's what was kept of it.
+    // LivingEntity's own come before those of the classes below it. (A player is made with
+    // setHealth(getMaxHealth()) while the synchronized default is 1: its health is always among
+    // the values a viewer is sent.)
     if ((mask & bit_of(ed::living_entity::kHealth)) && entity_type::kInfo[s_.type[e]].living)
-        p = cb::put_entity_float(p, ed::living_entity::kHealth, e < s_.players() || !c ? kPlayerHealth : c->health);
+        p = cb::put_entity_float(p, ed::living_entity::kHealth, s_.health(e));
     if (UNLIKELY(c != nullptr)) {
         if (s_.type[e] == entity_type::kArmorStand) {  // ArmorStand.DATA_CLIENT_FLAGS: 4 arms, 8 no base plate, 16 marker
             if (mask & bit_of(ed::armor_stand::kClientFlags))
@@ -541,8 +562,11 @@ void Tracker::full_row(u32 w, base::ByteBuf& out) {
     vis_[w >> 6] &= ~(1ull << (w & 63));                                       // nobody is shown itself
     if (scanned == n && (n & 63)) vis_[pwords - 1] &= (1ull << (n & 63)) - 1;  // rows past the end
     if (UNLIKELY(hiding_)) {                                                   // ...and no player that is not shown to this one
-        for (u32 e = 0, np = s_.players(); e < np; ++e)
-            if (!shown_to(w, e)) vis_[e >> 6] &= ~(1ull << (e & 63));
+        if (s_.flags[w] & flag::kGone)
+            std::fill_n(vis_.data(), pwords, 0);  // (out of the level: nothing at all - what shares the players' words too)
+        else
+            for (u32 e = 0, np = s_.players(); e < np; ++e)
+                if (!shown_to(w, e)) vis_[e >> 6] &= ~(1ull << (e & 63));
     }
     if (UNLIKELY(pending_ && pending_[w].count)) {  // ...and nobody that stands in a chunk still to come
         for (u32 k = 0; k < pwords; ++k) {
@@ -770,7 +794,7 @@ void Tracker::tick(base::ByteBuf* const* outs) {
     changed_.clear();
     u32 player_flags = 0;
     for (u32 e = 0; e < np; ++e) player_flags |= s_.flags[e];
-    hiding_ = (player_flags & (flag::kSpectator | flag::kCameraAway)) != 0;
+    hiding_ = (player_flags & (flag::kSpectator | flag::kCameraAway | flag::kGone)) != 0;
     for (u32 e = 0; e < n; ++e) {
         const u64 sec = section_of(s_.x[e], s_.y[e], s_.z[e]);
         if (UNLIKELY((sec != section_[e]) | ((s_.flags[e] & flag::kMoved) != 0))) {

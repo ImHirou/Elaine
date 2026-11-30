@@ -484,6 +484,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved);
     DCHECK(ei == pi);
     (void)ei;
+    if (const u32 slot = ents_.slot[pi]; slot < movers_.size()) movers_[slot] = {};  // (whose slot it was is gone)
     enter_push_grid(ents_.slot[pi], x, z, entity_type::kInfo[entity_type::kPlayer].width);
     ents_.set_skin_parts(pi, j.skin_parts);  // ServerPlayer.updateOptions
     ents_.set_main_hand(pi, j.main_hand);
@@ -517,6 +518,11 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         ents_.attrs.set_base(ents_.slot[pi], entity::attr::kMovementSpeed, static_cast<double>(0.1f));
         attributes_loaded(pi);
     }
+    // LivingEntity's constructor: setHealth(getMaxHealth()) - then readAdditionalSaveData: the
+    // health it left with, held to what it may have now. One that left dead comes back dead: its
+    // client shows the death screen, and it waits to be asked back.
+    set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
+    if (health(pi) <= 0.0f) p.dead = true;
     // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;
     LOG_INFO("%s (%s) joined [%zu online]", p.name.c_str(), j.remote.c_str(), players_.size());
@@ -582,6 +588,93 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
+}
+
+// PlayerList.respawn(player, keepAllPlayerData: false, KILLED), with what handleClientCommand
+// does around it: who died is a new player in the old one's place - the same entity id, the game
+// mode it had, the bases of its attributes; nothing else of what it was. Its client makes a new
+// level of the `respawn` packet, so everything it was shown is forgotten here too: the entities
+// (Tracker::vanish, when it was taken out of the level), the chunks of its view (restart_view).
+// It stands where a newcomer does: there are no beds here, and the world's spawn is one block
+// (vanilla draws a spot around it).
+void Game::respawn(u32 pi) {
+    if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
+    const u32 slot = ents_.slot[pi];
+    Player& p = players_[pi];
+    Mover& mv = movers_[slot];
+    // ---- a new ServerPlayer, restoreFrom(old, false)
+    p.flying = (abilities_of(p.mode, false).flags & Abilities::kFlying) != 0;
+    send(pi, cb::PlayerAbilities{p.abilities().flags});  // onUpdateAbilities
+    // AttributeMap.assignBaseValues: the instances it had, each with its base and nothing on it.
+    for (u64 touched = ents_.attrs.touched(slot); touched; touched &= touched - 1) {
+        const u32 a = static_cast<u32>(std::countr_zero(touched));
+        change_attribute(pi, a, [&](entity::Attributes& at, u32 s) {
+            std::vector<std::string> ids;
+            at.each_modifier(s, a, false, [&](std::string_view id, double, u32) { ids.emplace_back(id); });
+            for (const std::string& id : ids) at.remove_modifier(s, a, id);
+            at.resync(s, a);
+        });
+    }
+    mv.vitals = {};
+    mv.body = {};
+    mv.attr_update = false;
+    p.combat.clear();
+    p.taking_damage = p.in_combat = false;
+    p.shift = false;
+    p.in_water = p.eyes_in_water = false;
+    p.sent_health = -1.0f;  // lastSentHealth
+    if (entity::Cold& c = ents_.make_cold(pi); true) c.air = 300, c.ticks_frozen = 0, c.fire = 0;
+    set_health(pi, max_health(pi));
+    // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
+    if (!p.spectator()) p.menu.inv.selected = 0;
+    ents_.shared_flags[pi] = 0;
+    ents_.dirty[pi] |= 1u << proto::gen::entity_data::entity::kSharedFlags;
+    ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());
+    ents_.set_pose(pi, pose::kStanding);
+    p.camera = Player::kNoCamera;
+    ents_.flags[pi] &= static_cast<u16>(
+        ~(entity::flag::kCameraAway | entity::flag::kOnGround | entity::flag::kSyncVelocity | entity::flag::kNeedsSync));
+    // ---- where it stands again (snapTo), and back into the level
+    const double x = spawn_[0], y = spawn_[1], z = spawn_[2];
+    ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
+    ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    ents_.yaw[pi] = ents_.pitch[pi] = ents_.head_yaw[pi] = 0.0f;
+    tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told)
+    cb::Respawn packet{};
+    packet.dimension_type = reg::dimension_type::kOverworld;
+    packet.dimension = kOverworld;
+    packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
+    packet.game_mode = static_cast<u8>(p.mode);
+    packet.previous_game_mode = p.prev_mode;
+    packet.is_flat = generator_.is_flat();
+    packet.has_death = p.has_death_pos;
+    packet.death_dimension = kOverworld;
+    packet.death_pos = p.death_pos;
+    packet.sea_level = static_cast<u32>(generator_.sea_level());
+    packet.data_to_keep = 0;
+    send(pi, packet);
+    ++p.teleport_id;  // connection.teleport
+    p.awaiting_teleport = true;
+    send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, 0.0f, 0.0f, 0});
+    send(pi,
+         cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
+    // (change_difficulty and set_experience: neither is anything here. No effects, no post effects.)
+    send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the level begins to load, how it ticks
+    send(pi,
+         cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
+    send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
+    send(pi, cb::TickingState{rate_.rate, rate_.frozen});
+    send(pi, cb::TickingStep{static_cast<u32>(rate_.frozen_ticks_to_run)});
+    send_permission_level(pi);
+    // ServerLevel.addRespawnedPlayer: seen again, and shown the world around it anew.
+    ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
+    enter_push_grid(slot, x, z, entity_type::kInfo[entity_type::kPlayer].width);
+    restart_view(pi, chunk_of(x), chunk_of(z));
+    p.menu.send_all(out(pi), p.threshold);  // initInventoryMenu
+    dirty_[pi] |= kAttrDirty | kAttrFresh | kEquipDirty;
+    // restartClientLoadTimerAfterRespawn: it waits no more, and nothing hurts it until its client has its level.
+    p.dead = false;
+    p.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
 }
 
 void Game::on_leave(u32 ri, const InHeader& h) {
@@ -685,6 +778,7 @@ void Game::save_player(u32 pi) {
     player_scratch_.clear();
     ents_.attrs.save(ents_.slot[pi], player_scratch_);  // (borrowed for a moment: AttributeMap.pack)
     d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
+    d.health = health(pi);
     player_scratch_.clear();
     write_player(player_scratch_, d);
     u64 hash = 0xCBF29CE484222325ull;  // FNV-1a: only ever compared with the one before
@@ -748,6 +842,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         }
         case sbid::kPlayerLoaded: p.loaded_at_tick = 0; break;
+        case sbid::kClientCommand: {
+            const auto c = sb::ClientCommand::decode(rd);
+            if (rd.ok) on_client_command(pi, c);
+            break;
+        }
         case sbid::kChunkBatchReceived: {
             const auto b = sb::ChunkBatchReceived::decode(rd);
             if (rd.ok) on_chunk_batch_received(pi, b.desired_chunks_per_tick);

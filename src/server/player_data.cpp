@@ -26,9 +26,14 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_u8(p, d.selected);
     out.commit(proto::put_varint(p, inv::kSize));
     for (const ItemStack& s : d.items) item::write_untrusted(out, s);
-    p = out.reserve(proto::kVarIntMaxBytes + d.attributes.size());
+    p = out.reserve(proto::kVarIntMaxBytes + d.attributes.size() + 4 + 2 + 2 + 8 + 4);
     p = proto::put_varint(p, static_cast<u32>(d.attributes.size()));
     if (!d.attributes.empty()) p = proto::put_bytes(p, d.attributes.data(), d.attributes.size());
+    p = proto::put_f32(p, d.health < 0.0f ? 0.0f : d.health);
+    p = proto::put_be16(p, static_cast<u16>(d.air));
+    p = proto::put_be16(p, static_cast<u16>(d.fire));
+    p = proto::put_f64(p, d.fall_distance);
+    p = proto::put_be32(p, static_cast<u32>(d.frozen));
     out.commit(p);
 }
 
@@ -70,6 +75,18 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         const std::span<const u8> attributes = r.byte_array(record::kPlayerAttributeBytes);
         if (!r.ok || (!attributes.empty() && !entity::Attributes::readable(attributes))) return false;
         out.attributes.assign(attributes.begin(), attributes.end());
+    }
+    out.health = -1.0f, out.air = 300, out.fire = 0, out.fall_distance = 0, out.frozen = 0;
+    if (version >= 4) {
+        out.health = r.f32();
+        out.air = static_cast<i16>(r.be16());
+        out.fire = static_cast<i16>(r.be16());
+        out.fall_distance = r.f64();
+        out.frozen = static_cast<i32>(r.be32());
+        // (The comparisons are false for a NaN.)
+        if (!(out.health >= 0.0f && out.health <= 1024.0f) || !(out.fall_distance >= 0.0 && out.fall_distance <= 1.0e9) ||
+            out.frozen < 0)
+            return false;
     }
     return r.done();
 }

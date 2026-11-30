@@ -96,7 +96,7 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
     Player& p = players_[pi];
     Menu& menu = p.menu;
     if (c.container_id != menu.container_id()) return;  // not the menu that is open
-    if (p.spectator()) {                                // a spectator's click does nothing: the menu is sent as it is
+    if (p.spectator() || p.dead) {  // a spectator's click does nothing, nor one of the dead: the menu is sent as it is
         menu.send_all(out(pi), p.threshold, containers(p));
         return;
     }
@@ -247,6 +247,25 @@ void Game::drop(u32 pi, ItemStack stack, bool thrown, bool predicted) {
     throw_velocity(pi, v);
     spawn_item(std::move(stack), ents_.x[pi], y, ents_.z[pi], v[0], v[1], v[2], 40);
     (void)thrown;  // ItemEntity.thrower: only advancement triggers ask who threw it
+}
+
+// Inventory.dropAll (Player.dropEquipment, of one that died): everything it carried and wore
+// lies around where it fell - each stack thrown any way (createItemStackToDrop, "randomly":
+// up to half a block a tick sideways, a fifth up), to be picked up in two seconds.
+void Game::drop_all(u32 pi) {
+    Player& p = players_[pi];
+    const double y = ents_.y[pi] + static_cast<double>(eye_height(ents_.pose[pi])) - kDropBelowEyes;
+    // The items first, then what is worn, in the order of EquipmentSlot (EntityEquipment.dropAll).
+    static constexpr u8 kWorn[] = {inv::kOffhand, inv::kFeet, inv::kLegs, inv::kChest, inv::kHead, inv::kBody, inv::kSaddle};
+    for (u32 i = 0; i < inv::kSize; ++i) {
+        ItemStack& stack = p.menu.inv.items[i < inv::kItems ? i : kWorn[i - inv::kItems]];
+        if (stack.empty()) continue;
+        const float pow = random_float() * 0.5f;
+        const float dir = random_float() * 6.2831855f;
+        spawn_item(stack.take(), ents_.x[pi], y, ents_.z[pi], static_cast<double>(-phys::mth_sin(static_cast<double>(dir)) * pow),
+                   0.20000000298023224, static_cast<double>(phys::mth_cos(static_cast<double>(dir)) * pow), 40);
+    }
+    touch_inventory(pi);
 }
 
 // LivingEntity.createItemStackToDrop, the velocity of what is not dropped "randomly": three

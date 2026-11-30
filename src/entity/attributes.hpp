@@ -160,6 +160,8 @@ class Attributes {
     // AttributeInstance.apply, what loading a tag does: the base as it is written, the modifiers
     // put - as permanent ones - over what is there.
     void apply(u32 slot, u32 a, double base, std::span<const Modifier> modifiers);
+    // An instance that exists is to be told again (a new AttributeMap's, as assignBaseValues leaves it: dirty).
+    void resync(u32 slot, u32 a) { dirty(slot, a); }
     // Mob.finalizeSpawn: follow_range, with the bonus every mob draws.
     void give_spawn_bonus(u32 slot);
 

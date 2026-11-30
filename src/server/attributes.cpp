@@ -17,8 +17,7 @@
 // crouching one transmits; LivingEntity.setSprinting; Mob.finalizeSpawn.
 //
 // Not here, and refused where it is asked for (attribute_refused): a scale other than 1 - an
-// entity is moved, pushed and hit at the size of its type - and a player's max_health, for a
-// player has no health here yet. Not written by anything here: what equipment and effects add,
+// entity is moved, pushed and hit at the size of its type. Not written by anything here: what equipment and effects add,
 // the powder snow's frost, a zombie's or a horse's own draws in finalizeSpawn, oxygen_bonus
 // (LivingEntity.decreaseAirSupply asks for it under water: nothing here runs out of air).
 #include <algorithm>
@@ -83,9 +82,11 @@ void Game::attribute_changed(u32 row, u32 a) {
     if (ents_.attrs.to_sync(slot)) ents_.flags[row] |= entity::flag::kAttrSync;
     if (row < players_.size()) {
         // What ServerPlayer.updatePlayerAttributes keeps - every tick, in vanilla - is looked at
-        // again. (Nothing here moves a player, and it has no health that could be too much.)
+        // again. (Nothing here moves a player; its health is held to what it may have with its
+        // next tick: tick_player_health.)
         if (a == attr::kBlockInteractionRange || a == attr::kEntityInteractionRange || a == attr::kWaypointTransmitRange)
             dirty_[row] |= kAttrDirty;
+        if (a == attr::kMaxHealth && slot < movers_.size()) movers_[slot].attr_update = true;
         return;
     }
     const bool physics = (kPhysics >> a) & 1;
@@ -108,7 +109,8 @@ void Game::attributes_loaded(u32 row) {
         attribute_changed(row, static_cast<u32>(std::countr_zero(touched)));
 }
 
-// LivingEntity.setHealth, of what is no player: "Mth.clamp(health, 0, getMaxHealth())".
+// LivingEntity.setHealth: "Mth.clamp(health, 0, getMaxHealth())". (What takes health off an
+// entity goes through Game::hurt, which ends here: server/damage.cpp.)
 void Game::set_health(u32 row, float health) { ents_.set_health(row, std::clamp(health, 0.0f, max_health(row))); }
 
 // LivingEntity.refreshDirtyAttributes at the end of an entity's tick, of what onAttributeUpdated
@@ -118,9 +120,7 @@ void Game::refresh_attributes(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot < movers_.size()) movers_[slot].attr_update = false;
     const float most = max_health(row);
-    const entity::Cold* c = ents_.cold(row);
-    const float health = c && c->health >= 0.0f ? c->health : type_health(ents_.type[row]);
-    if (health > most) set_health(row, most);
+    if (health(row) > most) set_health(row, most);
 }
 
 // What lives and has no tick here: its first tick's look at its speed, and the refresh above,
@@ -185,10 +185,7 @@ bool Game::attribute_refused(u32 a, double value, bool player, std::string& why)
         why = "Entities of another size";
         return true;
     }
-    if (a == attr::kMaxHealth && player) {
-        why = "Players with a health of their own";
-        return true;
-    }
+    (void)player;
     return false;
 }
 

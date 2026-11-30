@@ -21,11 +21,13 @@
 #include "text/component.hpp"
 
 #include PROTO_GEN_COMMAND_DATA_HPP
+#include PROTO_GEN_DAMAGE_HPP
 
 namespace server::cmd {
 
 using text::Text;
 namespace argument = proto::gen::command::argument;
+namespace damage = proto::gen::damage;
 
 namespace {
 
@@ -206,6 +208,7 @@ constexpr TypeName kTypes[] = {
     {"storage", Type::kStorage},
     {"gamemode", Type::kGamemode},
     {"attribute", Type::kAttribute},
+    {"damage_type", Type::kDamageType},
     {"attribute_modifier", Type::kAttributeModifier},
 };
 
@@ -629,6 +632,17 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
+        case Type::kDamageType: {  // ResourceArgument.parse over minecraft:damage_type
+            if (!read_identifier(r, out.text, err)) return false;
+            u32 id = 0;
+            while (id < damage::kCount && damage::kTypes[id].name != out.text) ++id;
+            if (id == damage::kCount) {
+                err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:damage_type"));
+                return false;
+            }
+            out.integer = static_cast<i32>(id);
+            break;
+        }
         case Type::kGamemode: {  // GameModeArgument.parse: the error stands behind the word
             const std::string_view name = read_unquoted(r);
             GameType mode;
@@ -909,6 +923,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kAttributeModifier:
                 case Type::kTimeMarker: p = put_varint(p, argument::kResourceLocation); break;
                 case Type::kAttribute: p = put_str(put_varint(p, argument::kResource), "minecraft:attribute"); break;
+                case Type::kDamageType: p = put_str(put_varint(p, argument::kResource), "minecraft:damage_type"); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -989,6 +1004,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
         } else if (n.type == Type::kAttribute) {  // ResourceArgument.listSuggestions: the registry's elements
             for (const entity::attr::Info& info : entity::attr::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);
+        } else if (n.type == Type::kDamageType) {
+            for (const damage::Type& kind : damage::kTypes)
+                if (suggests_resource(typed, kind.name)) offer(start, kind.name);
         }
     }
     out = {};

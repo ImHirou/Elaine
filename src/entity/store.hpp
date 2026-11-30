@@ -64,6 +64,8 @@ inline constexpr u16 kCameraAway = 1 << 12;          // a player whose camera is
                                                      // (both count when a pair is next looked at: kMoved)
 inline constexpr u16 kAttrSync = 1 << 13;            // AttributeMap.attributesToSync is not empty: with its next update
                                                      // those who are to know are told (Attributes::to_sync)
+inline constexpr u16 kGone = 1 << 14;                // a player that died, when its death is over (Entity.remove(KILLED)):
+                                                     // out of the level until it comes back - shown to nobody, shown nothing
 }  // namespace flag
 
 // Entity.DATA_SHARED_FLAGS_ID bits (Entity.FLAG_*).
@@ -102,7 +104,8 @@ struct Cold {
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
     float pose[6][3] = {};        // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
     i32 age = 0, forced_age = 0;  // AgeableMob
-    i32 air = 300, portal_cooldown = 0, ticks_frozen = 0;
+    i32 air = 300, portal_cooldown = 0,
+        ticks_frozen = 0;    // (air: Entity.getMaxAirSupply of nearly all; who has more is given it)
     i32 disabled_slots = 0;  // ArmorStand
     i16 fire = 0;
     u16 bits = 0;
@@ -197,8 +200,16 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::primed_tnt::kFuse;
         }
     }
-    // LivingEntity.setHealth, of what is no player (a player's is the tracker's constant): kept
-    // with what a tag said of it, and its viewers told (DATA_HEALTH_ID).
+    // LivingEntity.getHealth: what was kept of it, or - nothing having touched it - what its type
+    // is made with. (A player's is always kept: set as it joins.)
+    float health(u32 ei) const {
+        const Cold* c = cold(ei);
+        if (c && c->health >= 0.0f) return c->health;
+        const u8 supplier = attr::kSupplierOf[type[ei]];
+        return supplier == attr::kNoSupplier ? 0.0f : static_cast<float>(attr::kBase[supplier][attr::kMaxHealth]);
+    }
+    // LivingEntity.setHealth, the value as it is to be (the game clamps it: server/damage.cpp):
+    // kept with what a tag said of the entity, and its viewers told (DATA_HEALTH_ID).
     void set_health(u32 ei, float v) {
         Cold& c = make_cold(ei);
         if (v != c.health) {

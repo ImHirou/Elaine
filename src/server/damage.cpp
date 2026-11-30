@@ -1,0 +1,628 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Health and damage: what a hit does to what lives, and what follows from it. Nothing takes
+// health off anything but through Game::hurt - the port of the chain a hit runs down in vanilla
+// (26.3), each function named after the method it follows:
+//
+//   Entity.isInvulnerableToBase, ServerPlayer.isInvulnerableTo / hurtServer, Player.hurtServer,
+//   LivingEntity.hurtServer (the arithmetic of its cooldown: entity/damage.hpp) and actuallyHurt,
+//   ItemEntity.hurtServer, ArmorStand.hurtServer             ->  hurt()
+//   LivingEntity.knockback, dealDefaultKnockback, ServerPlayer.indicateDamage  ->  knockback()
+//   LivingEntity.die, tickDeath, baseTick's counters          ->  die(), tick_vitals()
+//   ServerPlayer.die, CombatTracker, DamageSource.getLocalizedDeathMessage  ->  player_dies(), death_message()
+//   LivingEntity.kill, Entity.kill, ArmorStand.kill           ->  kill()
+//
+// A hit is told as vanilla tells it: damage_event to whoever sees the entity and to itself, the
+// sound of its pain (its kind's: gen::damage::kEntity) to everyone near but itself if it is a
+// player, its health with its next update (the tracker: DATA_HEALTH_ID), a player's own with
+// set_health. What a hit throws back hears its velocity at once, and a player its hurt_animation.
+//
+// What is NOT here, each left out where vanilla has it:
+//   * armor, enchantments and effects (getDamageAfterArmorAbsorb / MagicAbsorb, fire resistance,
+//     the totem), shields (applyItemBlocking), absorption - a hit takes what it says;
+//   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
+//     it is on normal;
+//   * hunger: a hit costs no exhaustion, and nothing heals by itself (FoodData);
+//   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
+//     they are in a new vanilla world - teams, statistics, advancements, vibrations;
+//   * a mob that minds who hit it (setLastHurtByMob: there is no brain to ask);
+//   * of an armor stand's breaking its particles.
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "phys/mth.hpp"
+#include "server/game.hpp"
+#include "world/block.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using text::Text;
+namespace dmg = proto::gen::damage;
+namespace gp = proto::gen::physics;
+namespace flag = entity::flag;
+namespace attr = entity::attr;
+
+namespace {
+
+Text tr(std::string_view key) { return Text::translatable(key); }
+
+constexpr u8 kEventArmorStandHit = 32;                    // EntityEvent.ARMORSTAND_WOBBLE
+constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
+
+}  // namespace
+
+entity::Vitals& Game::vitals_of(u32 row) {
+    const u32 slot = ents_.slot[row];
+    DCHECK(slot < movers_.size());  // (what lives has a Mover: start_ticking, enter_push_grid, keep_untickable)
+    return movers_[slot].vitals;
+}
+
+// What lives and nothing here ticks (a bat, a fish) has a Mover all the same, for what a hit
+// leaves behind. Not grown where it is asked for: a hit comes while others' Movers are held.
+void Game::keep_untickable(u32 slot) {
+    if (slot >= movers_.size()) movers_.resize(std::max<usize>(ents_.slot_count(), slot + 1));
+    movers_[slot] = {};
+}
+
+bool Game::dead_or_dying(u32 row) const {
+    if (!living(row)) return false;
+    const u32 slot = ents_.slot[row];
+    return health(row) <= 0.0f || (slot < movers_.size() && movers_[slot].vitals.dead);
+}
+
+// LivingEntity.heal: "if (health > 0) setHealth(health + heal)".
+void Game::heal(u32 row, float amount) {
+    const float now = health(row);
+    if (now > 0.0f) set_health(row, now + amount);
+}
+
+// Level.broadcastEntityEvent: to whoever sees the entity, and to itself if it is a player.
+void Game::entity_event(u32 row, u8 event) {
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), event});
+    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+    if (row < players_.size()) out(row).append(scratch_.data, scratch_.len);
+}
+
+// LivingEntity.getHurtSound(source) / getDeathSound(), of the entity as it is: a player's pain
+// sounds like what hurt it (DamageEffects.sound), a few sound another way in water.
+u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
+    const u32 type = ents_.type[row];
+    const dmg::Entity& e = dmg::kEntity[type];
+    if (row < players_.size()) return death ? e.death : dmg::kEffectSound[source.kind().effects];
+    bool wet = false;
+    if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
+        const u32 slot = ents_.slot[row];
+        const entity_type::Info& info = entity_type::kInfo[type];
+        if (e.flags & dmg::kWetByEyes) {  // isUnderWater(): its eyes
+            wet =
+                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
+                                    ents_.x[row], ents_.y[row] + static_cast<double>(info.eye_height), ents_.z[row])
+                    .eyes;
+        } else if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
+            wet = movers_[slot].body.in_water;  // isInWater(), as its last tick found it
+        } else {
+            wet =
+                world::water_around(world_, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height),
+                                    ents_.x[row], ents_.y[row], ents_.z[row])
+                    .in;
+        }
+    }
+    return death ? (wet ? e.death_wet : e.death) : (wet ? e.hurt_wet : e.hurt);
+}
+
+// LivingEntity.makeSound: Entity.playSound(sound, getSoundVolume(), getVoicePitch()) - not of
+// what is silent, and a player does not hear its own (Player.playSound: its client makes it).
+void Game::make_sound(u32 row, u32 sound) {
+    const u32 type = ents_.type[row];
+    const dmg::Entity& e = dmg::kEntity[type];
+    float pitch = 1.0f;
+    if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch; a bat's is 0.95 of it
+        pitch = (random_float() - random_float()) * 0.2f + 1.0f;
+        if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
+    }
+    const entity::Cold* cold = ents_.cold(row);
+    if (cold && (cold->bits & entity::cold::kSilent)) return;
+    const bool player = row < players_.size();
+    play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume, pitch,
+               player ? row : kNone);
+}
+
+// Entity.markHurt: its velocity goes to whoever sees it, and to itself. A player's is what a
+// vanilla server holds for one that stands: this server moves no player, and one on the ground
+// has a tick of gravity in its velocity there - which a client that is told it takes for its own.
+void Game::mark_hurt(u32 row) {
+    if (row < players_.size()) rest_velocity(row);
+    ents_.flags[row] |= flag::kSyncVelocity;
+    wake(ents_.slot[row]);
+}
+
+// What LivingEntity.travelInAir leaves a living entity that stands with: "(0 - gravity) * 0.98f"
+// down, every tick anew. (Taken off again when it has been told: tick_player_health.)
+void Game::rest_velocity(u32 pi) {
+    if (ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) return;
+    if (!(ents_.flags[pi] & flag::kOnGround) || players_[pi].flying) return;
+    ents_.vy[pi] = (0.0 - ents_.attrs.value(ents_.slot[pi], attr::kGravity)) * static_cast<double>(0.98f);
+}
+
+// LivingEntity.knockback(power, xd, zd): thrown away from (xd, zd), half of what it moved by
+// kept, and up if it stands.
+void Game::knockback(u32 row, double power, double xd, double zd) {
+    power = power * (1.0 - ents_.attrs.value(ents_.slot[row], attr::kKnockbackResistance));
+    if (!(power > 0.0)) return;
+    if (row < players_.size()) rest_velocity(row);
+    ents_.flags[row] |= flag::kNeedsSync;
+    while (xd * xd + zd * zd < 9.999999747378752E-6) {  // from nowhere: any way
+        xd = (random_double() - random_double()) * 0.01;
+        zd = (random_double() - random_double()) * 0.01;
+    }
+    const double length = std::sqrt(xd * xd + 0.0 * 0.0 + zd * zd);  // Vec3.normalize().scale(power)
+    const double dx = xd / length * power, dz = zd / length * power;
+    const double vy = ents_.vy[row];
+    ents_.vx[row] = ents_.vx[row] / 2.0 - dx;
+    ents_.vy[row] = (ents_.flags[row] & flag::kOnGround) ? std::min(0.4, vy / 2.0 + power) : vy;
+    ents_.vz[row] = ents_.vz[row] / 2.0 - dz;
+    wake(ents_.slot[row]);
+}
+
+// ---------------------------------------------------------------------------- a hit
+
+// ItemEntity.hurtServer: five points of health, and gone when they are. What its stack resists
+// does not hurt it (ItemStack.canBeHurtBy: DAMAGE_RESISTANT).
+bool Game::hurt_item(u32 row, const DamageSource& source, float damage) {
+    const u32 slot = ents_.slot[row];
+    const ItemStack& stack = ents_.item[row];
+    if (slot >= item_of_slot_.size() || item_of_slot_[slot] == kNone) return false;
+    if (source.is(dmg::kTagIsFire) && stack.resists(world::item_flag::kFireProof)) return false;
+    if (source.is(dmg::kTagIsExplosion) && stack.resists(world::item_flag::kExplosionProof)) return false;
+    ents_.flags[row] |= flag::kSyncVelocity;  // markHurt
+    wake(slot);
+    i8& left = item_health_[item_of_slot_[slot]];
+    left = static_cast<i8>(std::clamp(java_int(static_cast<double>(static_cast<float>(left) - damage)), -128, 127));
+    if (left <= 0) remove_item(slot);
+    return true;
+}
+
+// ArmorStand.hurtServer: nothing takes health off one - it is broken, set alight, or wobbles.
+bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
+    const u32 slot = ents_.slot[row];
+    const entity::Cold* cold = ents_.cold(row);
+    const u32 np = static_cast<u32>(players_.size());
+    const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    const bool by_player = by != kNone && by < np;
+    const bool by_creative = by_player && players_[by].instabuild();
+    const auto broken_by_anything = [&] {  // playBrokenSound, and what it wears pops off above it
+        play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                   1.0f);
+        if (!cold) return;
+        const BlockPos above{floor_int(ents_.x[row]), floor_int(ents_.y[row]) + 1, floor_int(ents_.z[row])};
+        entity::Cold& c = ents_.make_cold(row);
+        for (ItemStack& worn : c.worn)
+            if (!worn.empty()) pop_resource(above, worn.take());
+    };
+    if (source.is(dmg::kTagBypassesInvulnerability)) {
+        remove_entity(slot);  // kill
+        return false;
+    }
+    if (invulnerable_to_base(row, source)) return false;
+    if ((ents_.shared_flags[row] >> entity::shared_flag::kInvisible) & 1) return false;
+    if (cold && (cold->bits & entity::cold::kMarker)) return false;
+    if (source.is(dmg::kTagIsExplosion)) {
+        broken_by_anything();
+        remove_entity(slot);
+        return false;
+    }
+    Mover& mv = movers_[slot];
+    const auto cause_damage = [&](float amount) {  // ArmorStand.causeDamage
+        const float left = health(row) - amount;
+        if (left <= 0.5f) {
+            broken_by_anything();
+            remove_entity(slot);
+        } else {
+            set_health(row, left);
+        }
+    };
+    if (source.is(dmg::kTagIgnitesArmorStands)) {
+        if (mv.body.fire_ticks > 0)  // isOnFire
+            cause_damage(0.15f);
+        else
+            ignite(row, 5.0f);
+        return false;
+    }
+    if (source.is(dmg::kTagBurnsArmorStands) && health(row) > 0.5f) {
+        cause_damage(4.0f);
+        return false;
+    }
+    const bool breaks = source.is(dmg::kTagCanBreakArmorStand), kills = source.is(dmg::kTagAlwaysKillsArmorStands);
+    if (!breaks && !kills) return false;
+    if (by_player && !players_[by].may_build()) return false;
+    if (by_creative) {
+        play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                   1.0f);
+        remove_entity(slot);
+        return true;
+    }
+    // A second hit within five ticks breaks it, and it lies there as an item; a first one shakes it.
+    if (static_cast<i64>(time_) - mv.vitals.last_hit <= 5 || kills) {
+        ItemStack stand(gen::item::kArmorStand, 1);  // brokenByPlayer (its name is not kept on it yet)
+        pop_resource({floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])}, std::move(stand));
+        broken_by_anything();
+        remove_entity(slot);
+    } else {
+        entity_event(row, kEventArmorStandHit);
+        mv.vitals.last_hit = static_cast<i64>(time_);
+    }
+    return true;
+}
+
+// Entity.igniteForSeconds: it burns for at least so long (LivingEntity.igniteForTicks: times its
+// burning_time).
+void Game::ignite(u32 row, float seconds) {
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;  // (nothing ticks its fire)
+    i32 ticks = floor_int(static_cast<double>(seconds * 20.0f));
+    if (living(row)) ticks = java_int(std::ceil(static_cast<double>(ticks) * ents_.attrs.value(slot, attr::kBurningTime)));
+    phys::Body& body = movers_[slot].body;
+    if (body.fire_ticks < ticks) body.fire_ticks = ticks;
+    wake(slot);
+}
+
+// Entity.isInvulnerableToBase.
+bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
+    const u32 type = ents_.type[row];
+    const u32 np = static_cast<u32>(players_.size());
+    if (ents_.flags[row] & flag::kGone) return true;  // isRemoved
+    const entity::Cold* cold = ents_.cold(row);
+    if (cold && (cold->bits & entity::cold::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) {
+        // "...&& !source.isCreativePlayer()": a creative player's hit gets by it
+        const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+        if (!(by != kNone && by < np && players_[by].instabuild())) return true;
+    }
+    if (source.is(dmg::kTagIsFire) && gp::kEntity[type].fire_immune) return true;
+    if (source.is(dmg::kTagIsFall) && (dmg::kEntity[type].flags & dmg::kFallImmune)) return true;
+    return false;
+}
+
+// Entity.hurtServer, of whatever the entity is. True: it was hurt.
+bool Game::hurt(u32 row, const DamageSource& source, float damage) {
+    const u32 type = ents_.type[row];
+    if (!living(row)) {
+        if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
+        return hurt_item(row, source, damage);
+    }
+    if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
+    const u32 np = static_cast<u32>(players_.size());
+    const bool player = row < np;
+    if (invulnerable_to_base(row, source)) return false;
+    if (player) {
+        const Player& p = players_[row];
+        // ServerPlayer.isInvulnerableTo: until its client has its level (hasClientLoaded), which
+        // one that died has no more. (Who may hurt whom - pvp, teams - is anybody, anybody.)
+        if (!client_loaded(p)) return false;
+        // Player.hurtServer
+        if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
+        if (dead_or_dying(row)) return false;
+        if (damage == 0.0f) return false;
+    }
+    // LivingEntity.hurtServer
+    if (dead_or_dying(row)) return false;
+    if (damage < 0.0f) damage = 0.0f;
+    if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
+    damage = entity::finite_damage(damage);
+    const u32 slot = ents_.slot[row];
+    const bool was_at_rest = vitals_of(row).at_rest();
+    const entity::Taken taken = entity::take_hit(vitals_of(row), damage, source.is(dmg::kTagBypassesCooldown));
+    if (taken.hit == entity::Hit::kNone) return false;
+    wake(slot);
+    // What nothing ticks has its counters looked at beside the others' ticks from here on.
+    if (!player && was_at_rest && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
+    actually_hurt(row, source, taken.amount);
+    // resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks.
+    if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause); by != kNone && by < np) {
+        entity::Vitals& v = vitals_of(row);
+        v.by_player = ents_.handle(by);
+        v.by_player_time = entity::kPlayerMemory;
+    }
+    const bool full = taken.hit == entity::Hit::kFull;
+    if (full) {
+        // ServerLevel.broadcastDamageEvent
+        cb::DamageEvent event{ents_.net_id(row), source.type};
+        if (source.cause != entity::kNoEntity) event.cause = static_cast<i32>(source.cause) + 1;
+        if (source.direct != entity::kNoEntity) event.direct = static_cast<i32>(source.direct) + 1;
+        event.has_position = source.has_position;
+        event.x = source.pos[0], event.y = source.pos[1], event.z = source.pos[2];
+        scratch_.clear();
+        write_packet(scratch_, s_.compression_threshold, event);
+        tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+        if (player) out(row).append(scratch_.data, scratch_.len);
+        if (!source.is(dmg::kTagNoImpact)) mark_hurt(row);
+        if (!source.is(dmg::kTagNoKnockback)) {
+            // dealDefaultKnockback: away from where it came from - a place, or what hit
+            double xd = 0.0, zd = 0.0;
+            const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+            if (source.has_position)
+                xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
+            else if (direct != kNone)
+                xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
+            knockback(row, kDefaultKnockback, xd, zd);
+            if (player) {  // ServerPlayer.indicateDamage
+                const float dir =
+                    static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875 - static_cast<double>(ents_.yaw[row]));
+                send(row, cb::HurtAnimation{ents_.net_id(row), dir});
+            }
+        }
+    }
+    if (dead_or_dying(row)) {
+        if (full) make_sound(row, hurt_sound(row, source, true));
+        if (player)
+            player_dies(row, source);
+        else
+            die(row, source);
+    } else if (full) {
+        make_sound(row, hurt_sound(row, source, false));  // playHurtSound
+    }
+    return true;
+}
+
+// LivingEntity.actuallyHurt, of which there is the health here: no armor, no enchantment, no
+// effect and no absorption stands between a hit and it.
+void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
+    if (damage == 0.0f) return;
+    if (row < players_.size()) record_damage(row, source, damage);  // (a mob's CombatTracker is read by nobody)
+    set_health(row, health(row) - damage);
+}
+
+// Entity.kill: what lives dies of it (LivingEntity.kill: a hit of generic_kill that nothing
+// withstands), everything else - an armor stand too - is gone.
+void Game::kill(u32 row) {
+    if (living(row) && ents_.type[row] != entity_type::kArmorStand)
+        hurt(row, entity::damage_of(dmg::kGenericKill), std::numeric_limits<float>::max());
+    else
+        remove_entity(ents_.slot[row]);
+}
+
+// ---------------------------------------------------------------------------- death
+
+// LivingEntity.die, of a mob: it drops what it leaves, is seen to fall over, and lies dying for
+// twenty ticks (tick_vitals).
+void Game::die(u32 row, const DamageSource& source) {
+    entity::Vitals& v = vitals_of(row);
+    if (v.dead) return;
+    v.dead = true;  // handleKillingBlow
+    drop_death_loot(row, source);
+    entity_event(row, cb::EntityEvent::kDeath);
+    ents_.set_pose(row, pose::kDying);
+}
+
+// LivingEntity.baseTick, the end of it: the flinch and the cooldown run down, what is dead dies
+// on (tickDeath: twenty ticks, a puff, gone), a player's hit is forgotten. False: the entity is
+// gone. (A player's cooldown is ServerPlayer.tick's; and one that is dead is taken out of the
+// level, not out of the game: Game::player_gone.)
+bool Game::tick_vitals(u32 row) {
+    const bool player = row < players_.size();
+    entity::Vitals& v = vitals_of(row);
+    if (v.hurt_time > 0) --v.hurt_time;
+    if (v.cooldown > 0 && !player) --v.cooldown;
+    if (dead_or_dying(row) && v.death_time < entity::kDeathDuration && ++v.death_time == entity::kDeathDuration) {
+        entity_event(row, cb::EntityEvent::kPoof);
+        if (!player) {
+            remove_entity(ents_.slot[row]);
+            return false;
+        }
+        player_gone(row);
+    }
+    if (v.by_player_time > 0)
+        --v.by_player_time;
+    else
+        v.by_player = 0;
+    return true;
+}
+
+// The same for what lives and has no tick here: looked at when the entities tick, for as long
+// as there is something to count.
+void Game::tick_untickable_vitals() {
+    if (LIKELY(vitals_pending_.empty())) return;
+    usize kept = 0;
+    for (usize i = 0; i < vitals_pending_.size(); ++i) {
+        const u32 row = ents_.resolve(vitals_pending_[i]);
+        if (row == kNone || !tick_vitals(row)) continue;
+        if (!vitals_of(row).at_rest() || dead_or_dying(row)) vitals_pending_[kept++] = vitals_pending_[i];
+    }
+    vitals_pending_.resize(kept);
+}
+
+// ---------------------------------------------------------------------------- a player's death
+
+// CombatTracker.recordDamage.
+void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
+    recheck_combat(pi);
+    Player& p = players_[pi];
+    const auto handle = [&](u32 slot) -> entity::Handle {
+        const u32 row = slot == entity::kNoEntity ? kNone : ents_.by_slot(slot);
+        return row == kNone ? 0 : ents_.handle(row);
+    };
+    // (FallLocation.getCurrentFallLocation: in water, or nowhere to speak of - nothing climbs here.)
+    p.combat.push_back({source.type, handle(source.cause), handle(source.direct), damage,
+                        static_cast<float>(movers_[ents_.slot[pi]].body.fall_distance), p.in_water});
+    p.last_damage_tick = tick_;
+    p.taking_damage = true;
+    // shouldEnterCombat: something alive did it.
+    const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    if (!p.in_combat && alive(pi) && by != kNone && living(by)) {
+        p.in_combat = true;
+        p.combat_start_tick = p.combat_end_tick = tick_;
+        send(pi, cb::PlayerCombatEnter{});
+    }
+}
+
+// CombatTracker.recheckStatus: a fight is over a while after the last hit - or with a death.
+void Game::recheck_combat(u32 pi) {
+    Player& p = players_[pi];
+    if (!p.taking_damage) return;
+    const u64 reset = p.in_combat ? 300 : 100;
+    if (alive(pi) && tick_ - p.last_damage_tick <= reset) return;
+    const bool was = p.in_combat;
+    p.taking_damage = p.in_combat = false;
+    p.combat_end_tick = tick_;
+    if (was) send(pi, cb::PlayerCombatEnd{static_cast<u32>(p.combat_end_tick - p.combat_start_tick)});
+    p.combat.clear();
+}
+
+// CombatTracker.getDeathMessage.
+Text Game::death_message(u32 pi) {
+    const Player& p = players_[pi];
+    const Text victim = display_name(pi);
+    if (p.combat.empty()) return tr("death.attack.generic").arg(victim);
+    using Entry = Player::CombatEntry;
+    const auto tagged = [](const Entry& e, u64 tag) { return (dmg::kTypes[e.type].tags & tag) != 0; };
+    const auto row_of = [&](entity::Handle h) { return h ? ents_.resolve(h) : kNone; };
+    // What the entity that is named holds in its hand, if that has a name of its own.
+    const auto named_item = [&](u32 row, ItemStack& held) {
+        if (row == kNone || !living(row)) return false;
+        if (row < players_.size()) {
+            held = players_[row].menu.inv.selected_item();
+        } else if (const entity::Cold* c = ents_.cold(row)) {
+            held = c->worn[item::equip::kMainhand];
+        }
+        return !held.empty() && held.patch() &&
+               item::patches().find(held.patch(), item::component::kCustomName).state == item::Patches::State::kSet;
+    };
+    const Entry& killing = p.combat.back();
+    const dmg::Type& type = dmg::kTypes[killing.type];
+    // getMostSignificantFall: the hit before the furthest fall - or, where none was far enough,
+    // the hardest hit taken in water.
+    const Entry* knocked_off = nullptr;
+    {
+        const Entry *result = nullptr, *alternative = nullptr;
+        float alt_damage = 0.0f, best_fall = 0.0f;
+        for (usize i = 0; i < p.combat.size(); ++i) {
+            const Entry& entry = p.combat[i];
+            const bool fake_fall = tagged(entry, dmg::kTagAlwaysMostSignificantFall);
+            const float fall = fake_fall ? std::numeric_limits<float>::max() : entry.fall_distance;
+            if ((tagged(entry, dmg::kTagIsFall) || fake_fall) && fall > 0.0f && (result == nullptr || fall > best_fall)) {
+                result = i > 0 ? &p.combat[i - 1] : &entry;
+                best_fall = fall;
+            }
+            if (entry.in_water && (alternative == nullptr || entry.damage > alt_damage)) {
+                alternative = &entry;
+                alt_damage = entry.damage;
+            }
+        }
+        if (best_fall > 5.0f && result != nullptr)
+            knocked_off = result;
+        else if (alt_damage > 5.0f && alternative != nullptr)
+            knocked_off = alternative;
+    }
+    if (type.death_message == dmg::kMessageFallVariants && knocked_off != nullptr) {  // getFallMessage
+        if (tagged(*knocked_off, dmg::kTagIsFall) || tagged(*knocked_off, dmg::kTagAlwaysMostSignificantFall))
+            return tr(knocked_off->in_water ? "death.fell.accident.water" : "death.fell.accident.generic").arg(victim);
+        const u32 killer = row_of(killing.cause), attacker = row_of(knocked_off->cause);
+        const auto assisted = [&](u32 who, std::string_view with_item, std::string_view without) {
+            ItemStack held;
+            if (named_item(who, held)) return tr(with_item).arg(victim).arg(display_name(who)).arg(item_display_name(held));
+            return tr(without).arg(victim).arg(display_name(who));
+        };
+        if (attacker != kNone && attacker != killer) return assisted(attacker, "death.fell.assist.item", "death.fell.assist");
+        if (killer != kNone) return assisted(killer, "death.fell.finish.item", "death.fell.finish");
+        return tr("death.fell.killer").arg(victim);
+    }
+    std::string key = "death.attack.";
+    key += type.message_id;
+    if (type.death_message == dmg::kMessageIntentionalGameDesign) {
+        Text link = tr("chat.square_brackets").arg(tr(key + ".link"));
+        link.open_url("https://bugs.mojang.com/browse/MCPE-28723").hover_text(Text::literal("MCPE-28723"));
+        return tr(key + ".message").arg(victim).arg(std::move(link));
+    }
+    // DamageSource.getLocalizedDeathMessage
+    const u32 cause = row_of(killing.cause), direct = row_of(killing.direct);
+    if (cause != kNone || direct != kNone) {
+        const Text name = display_name(cause != kNone ? cause : direct);
+        ItemStack held;
+        if (named_item(cause, held)) return tr(key + ".item").arg(victim).arg(name).arg(item_display_name(held));
+        return tr(key).arg(victim).arg(name);
+    }
+    // getKillCredit: whoever hit it last, if that was a player and a while ago at most
+    const entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
+    if (const u32 credit = row_of(v.by_player); credit != kNone && credit < players_.size())
+        return tr(key + ".player").arg(victim).arg(display_name(credit));
+    return tr(key).arg(victim);
+}
+
+// ServerPlayer.die: its client is shown the death screen with what it died of, everyone reads
+// that, what it carried lies where it fell, it is seen to fall over - and from here on it waits
+// for its client to ask for it back (on_client_command).
+void Game::player_dies(u32 pi, const DamageSource&) {
+    const Text message = death_message(pi);
+    text_scratch_.clear();
+    message.encode(text_scratch_);
+    send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
+    broadcast_system(message);
+    if (!players_[pi].spectator()) drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment (and no experience)
+    entity_event(pi, cb::EntityEvent::kDeath);
+    Player& p = players_[pi];
+    phys::Body& body = movers_[ents_.slot[pi]].body;  // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false)
+    body.fire_ticks = 0;
+    ents_.set_shared_flag(pi, entity::shared_flag::kOnFire, false);
+    recheck_combat(pi);
+    p.has_death_pos = true;
+    p.death_pos = {floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])};
+    p.dead = true;  // markClientUnloadedAfterDeath
+}
+
+// Entity.remove(KILLED), of a player whose death is over (LivingEntity.tickDeath): it is out of
+// the level - nobody sees it, it sees nobody - and its menus go with it (Player.remove: what was
+// on a cursor or in a crafting grid falls where it lay, a chest loses an opener).
+void Game::player_gone(u32 pi) {
+    Player& p = players_[pi];
+    const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
+    p.menu.leave(effects_);
+    apply_effects(pi);
+    if (chest_open && p.open_counted) {
+        for (const u32 chest : p.open_data)
+            if (chest != kNone && chests_[chest].alive) chest_closed(chest);
+    }
+    leave_push_grid(ents_.slot[pi]);
+    tracker_.vanish(pi, out_.data());
+}
+
+// A player's own tick, of its health: ServerPlayer.tick counts its cooldown down, LivingEntity's
+// base tick the rest; then (doTick) its client is told its health where that is not what it was
+// told last. Every loop of the server, whether or not the game stands: a player is no frozen
+// entity.
+void Game::tick_player_health(u32 pi) {
+    Player& p = players_[pi];
+    entity::Vitals& v = movers_[ents_.slot[pi]].vitals;
+    if (v.cooldown > 0) --v.cooldown;
+    // LivingEntity.refreshDirtyAttributes: a health that is more than it may have now is cut to that.
+    if (UNLIKELY(movers_[ents_.slot[pi]].attr_update)) refresh_attributes(pi);
+    // What a hit made of its velocity has been told (the tracker took the flags): it has none.
+    if (UNLIKELY(ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) &&
+        !(ents_.flags[pi] & (flag::kSyncVelocity | flag::kNeedsSync)))
+        ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
+    if (UNLIKELY(!v.at_rest() || dead_or_dying(pi))) tick_vitals(pi);
+    if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
+    const float now = health(pi);
+    if (UNLIKELY(now != p.sent_health)) {
+        // FoodData as a new one is made - 20, and 5 of saturation: there is no hunger yet.
+        send(pi, cb::SetHealth{now, 20, 5.0f});
+        p.sent_health = now;
+    }
+}
+
+// LivingEntity.dropAllDeathLoot, of a mob: what its loot table gives, what it wears.
+void Game::drop_death_loot(u32, const DamageSource&) {}
+
+// handleClientCommand: the death screen's button. (The other two - statistics, the game rules -
+// ask for what is not here.)
+void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {
+    if (c.action != sb::ClientCommand::kPerformRespawn) return;
+    if (health(pi) > 0.0f) return;
+    respawn(pi);
+}
+
+}  // namespace server

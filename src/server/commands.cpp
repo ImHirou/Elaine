@@ -461,8 +461,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
                 }
                 // Nothing has a team: an empty name asks for exactly that.
                 case cmd::Selector::Test::kTeam: is = t.text.empty(); break;
-                case cmd::Selector::Test::kAlive: break;  // whatever is in the table is alive
-                case cmd::Selector::Test::kNbt: {         // NbtUtils.compareNbt(tag, what the entity saves as, true)
+                case cmd::Selector::Test::kAlive: is = alive(row) && !(ents_.flags[row] & entity::flag::kGone); break;
+                case cmd::Selector::Test::kNbt: {  // NbtUtils.compareNbt(tag, what the entity saves as, true)
                     base::ByteBuf saved;
                     nbt::Doc asked, actual;
                     is = save_entity(row, saved) == Saved::kOk &&
@@ -657,6 +657,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     } else if (!entity_type::kInfo[type].living) {
         ents_.set_no_gravity(row, true);
     } else {
+        keep_untickable(slot);
         attr_pending_.push_back(ents_.handle(row));  // it lives, and nothing here ticks it: refresh_pending_attributes
     }
     return slot;
@@ -1123,6 +1124,7 @@ struct Game::Commands {
     }
 
     // ---- /kill [<targets>]
+    // KillCommand: Entity.kill of each - what lives dies of it, as of any hit; the rest is gone.
     static i32 kill(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;
@@ -1132,17 +1134,36 @@ struct Game::Commands {
             slots.resize(1);
             if (!self(in, slots[0])) return 0;
         }
-        u32 killed = 0;
-        Text first;
-        for (const u32 slot : slots) {
-            const u32 row = g.ents_.by_slot(slot);
-            if (row < g.players_.size()) continue;  // nobody can die yet: no health, no respawn
-            if (killed++ == 0) first = g.display_name(row);
-            g.remove_entity(slot);
+        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        for (const u32 slot : slots)
+            if (const u32 row = g.ents_.by_slot(slot); row != kNone) g.kill(row);
+        return feedback(in, static_cast<u32>(slots.size()), tr("commands.kill.success.single").arg(first),
+                        tr("commands.kill.success.multiple").arg(static_cast<u32>(slots.size())));
+    }
+
+    // ---- /damage <target> <amount> [<damageType> [at <location> | by <entity> [from <cause>]]]
+    // DamageCommand: one hit of that kind - from a place, or by an entity (what hit) on behalf of
+    // another (who is to blame; the same, unless it says so).
+    static i32 damage(Invocation& in) {
+        Game& g = in.game;
+        u32 target;
+        if (!entity(in, "target", target)) return 0;
+        const float amount = static_cast<float>(in.number("amount"));
+        DamageSource source;
+        source.type = in.has("damageType") ? static_cast<u32>(in.integer("damageType")) : entity::dmg::kGeneric;
+        if (in.has("location")) {
+            source.has_position = true;
+            position(in, in.value("location")->coords, source.pos);
+        } else if (in.has("entity")) {
+            if (!entity(in, "entity", source.direct)) return 0;
+            source.cause = source.direct;
+            if (in.has("cause") && !entity(in, "cause", source.cause)) return 0;
         }
-        if (killed == 0) return in.fail(Text::literal("Players cannot be killed on this server yet"));
-        return feedback(in, killed, tr("commands.kill.success.single").arg(std::move(first)),
-                        tr("commands.kill.success.multiple").arg(killed));
+        const u32 row = g.ents_.by_slot(target);
+        const Text name = g.display_name(row);
+        if (!g.hurt(row, source, amount)) return in.fail(tr("commands.damage.invulnerable"));
+        in.success(tr("commands.damage.success").arg(amount).arg(name));
+        return 1;
     }
 
     // ---- /list [uuids]
@@ -1844,6 +1865,11 @@ void Game::init_commands() {
     // the order of ALL_PROVIDERS.
     for (const std::string_view target : {"entity <target:entity>", "block <target:block_pos>", "storage <target:storage>"})
         r.add("data get " + std::string(target) + " [<path:nbt_path> [<scale:double>]]", cmd::kGamemasters, &C::data_get);
+    // DamageCommand
+    r.add("damage <target:entity> <amount:float(0)> [<damageType:damage_type>]", cmd::kGamemasters, &C::damage);
+    r.add("damage <target:entity> <amount:float(0)> <damageType:damage_type> at <location:vec3>", cmd::kGamemasters, &C::damage);
+    r.add("damage <target:entity> <amount:float(0)> <damageType:damage_type> by <entity:entity> [from <cause:entity>]",
+          cmd::kGamemasters, &C::damage);
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
     r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,

@@ -85,8 +85,8 @@ void Text::write(Loose& l) const {
     if (underlined_) w.put_byte("underlined", 1);
     if (has_click_) {
         w.begin_compound("click_event");
-        w.put_string("action", click_copies_ ? "copy_to_clipboard" : "suggest_command");
-        w.put_string(click_copies_ ? "value" : "command", click_);
+        w.put_string("action", click_copies_ ? "copy_to_clipboard" : click_opens_ ? "open_url" : "suggest_command");
+        w.put_string(click_copies_ ? "value" : click_opens_ ? "url" : "command", click_);
         w.end_compound();
     }
     if (has_insertion_) w.put_string("insertion", insertion_);

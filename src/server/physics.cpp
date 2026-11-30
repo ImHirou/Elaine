@@ -141,6 +141,7 @@ void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
     refresh_pending_attributes();
+    tick_untickable_vitals();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
@@ -255,8 +256,11 @@ void Game::tick_living(u32 slot, u32 row) {
     const bool pushed = mv.kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
     // LivingEntity.tick ends with refreshDirtyAttributes: what rests on an attribute that changed.
     if (UNLIKELY(mv.attr_update)) refresh_attributes(row);
+    // What a hit left to count down, and the dying: LivingEntity.baseTick's end. (Gone: it died out.)
+    const bool hurting = !mv.vitals.at_rest() || dead_or_dying(row);
+    if (UNLIKELY(hurting) && !tick_vitals(row)) return;
     // A tick that left every bit of it as it was, and nobody pushing: the next will too.
-    if (same && !pushed) sleep(slot);
+    if (same && !pushed && !hurting) sleep(slot);
 }
 
 // At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item().

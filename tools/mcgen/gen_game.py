@@ -280,6 +280,10 @@ FAMILY_LAYOUTS = {
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
 SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.generic.explode", "entity.item.pickup",
+          # (what is hurt and what dies: the server takes these from gen_damage's tables, the tests name them)
+          "entity.player.hurt", "entity.player.hurt_on_fire", "entity.player.hurt_drown", "entity.player.death",
+          "entity.player.small_fall", "entity.player.big_fall", "entity.generic.small_fall", "entity.generic.big_fall",
+          "entity.pig.hurt", "entity.pig.death", "entity.zombie.hurt", "entity.zombie.death",
           "entity.armor_stand.break", "block.barrel.open", "block.barrel.close", "block.copper_chest.open",
           "block.sponge.absorb", "block.wet_sponge.dries", "block.glass.place",
           "block.copper_chest.close", "block.copper_chest_weathered.open", "block.copper_chest_weathered.close",

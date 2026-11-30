@@ -64,6 +64,18 @@ Bytes head3(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw,
     out[0] = 3;
     return out;
 }
+// Version 4: the same again, and behind the attributes what a hit, the water and a fire left of it.
+Bytes head4(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 4;
+    return out;
+}
+Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
+// health, air, fire, how far it has fallen, how frozen it is
+Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
+    return f32(health) + be16(static_cast<u16>(air)) + be16(static_cast<u16>(fire)) + f64(fallen) +
+           be32(static_cast<u32>(frozen));
+}
 Bytes vl(u64 v) {  // a VarLong
     Bytes out;
     for (; v >= 0x80; v >>= 7) out.push_back(static_cast<u8>(v | 0x80));
@@ -136,11 +148,16 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.items[inv::kHead] = stack_of(kUsedSpear);
     d.items[inv::kOffhand] = item::ItemStack(it::kStone, 2);
     d.attributes = kAttributes;
+    d.health = 7.5f;
+    d.air = 120;
+    d.fire = -20;
+    d.fall_distance = 3.25;
+    d.frozen = 40;
 
     const Bytes expected =
-        head3(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head4(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
-        vi(static_cast<u32>(kAttributes.size())) + kAttributes;
+        vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40);
     EXPECT_EQ(written(d), expected);
 
     PlayerData back;
@@ -157,7 +174,39 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.prev_mode, 0);
     for (u32 i = 0; i < inv::kSize; ++i) EXPECT_TRUE(item::matches(back.items[i], d.items[i])) << "slot " << i;
     EXPECT_EQ(back.attributes, kAttributes);
+    EXPECT_EQ(back.health, 7.5f);
+    EXPECT_EQ(back.air, 120);
+    EXPECT_EQ(back.fire, -20);
+    EXPECT_EQ(back.fall_distance, 3.25);
+    EXPECT_EQ(back.frozen, 40);
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before there was health says nothing of it: the player has all it may have, as a new
+// one. And what is no health is no file.
+TEST(PlayerData, AnOlderFileHasNoHealth) {
+    PlayerData d;
+    d.health = 3.0f, d.air = 7, d.fire = 9, d.fall_distance = 5.0, d.frozen = 2;  // must not survive the read
+    ASSERT_TRUE(read_player(head3(0, 1, 0, 0, 64, 0, 0, 0, 0) + stacks(1, {}) + vi(0), d));
+    EXPECT_LT(d.health, 0.0f);
+    EXPECT_EQ(d.air, 300);
+    EXPECT_EQ(d.fire, 0);
+    EXPECT_EQ(d.fall_distance, 0.0);
+    EXPECT_EQ(d.frozen, 0);
+    const auto with = [&](const Bytes& tail) {
+        return read_player(head4(0, 1, 0, 0, 64, 0, 0, 0, 0) + stacks(1, {}) + vi(0) + tail, d);
+    };
+    EXPECT_TRUE(with(vitals(0.0f, -20, 0, 0.0, 0))) << "dead, and out of air";
+    EXPECT_EQ(d.health, 0.0f);
+    EXPECT_EQ(d.air, -20);
+    EXPECT_FALSE(with({})) << "cut off before them";
+    EXPECT_FALSE(with(vitals(-1.0f, 300, 0, 0.0, 0)));
+    EXPECT_FALSE(with(vitals(std::numeric_limits<float>::quiet_NaN(), 300, 0, 0.0, 0)));
+    EXPECT_FALSE(with(vitals(2000.0f, 300, 0, 0.0, 0))) << "more than max_health may be";
+    EXPECT_FALSE(with(vitals(20.0f, 300, 0, -1.0, 0)));
+    EXPECT_FALSE(with(vitals(20.0f, 300, 0, std::numeric_limits<double>::infinity(), 0)));
+    EXPECT_FALSE(with(vitals(20.0f, 300, 0, 0.0, -1)));
+    EXPECT_FALSE(with(vitals(20.0f, 300, 0, 0.0, 0) + Bytes{0})) << "more behind them";
 }
 
 // The attributes of a file are an entity's when they are put on one: the instances that existed,
@@ -230,7 +279,7 @@ TEST(PlayerData, WhatIsNotAPlayerIsRefused) {
     const double nan = std::numeric_limits<double>::quiet_NaN(), inf = std::numeric_limits<double>::infinity();
     EXPECT_TRUE(read_player(head(1, 0, 3.0E7, -2.0E7, -3.0E7, 179.0f, 90.0f, 0) + none, d));  // the edges are places
     EXPECT_FALSE(read_player({}, d));
-    EXPECT_FALSE(read_player(head(4, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "a version this server does not know";
+    EXPECT_FALSE(read_player(head(5, 0, 0, 0, 0, 0, 0, 0) + none, d)) << "a version this server does not know";
     EXPECT_TRUE(read_player(head2(0, 2, 0, 0, 0, 0, 0, 0, 0) + none, d));
     EXPECT_EQ(d.mode, 2);
     EXPECT_EQ(d.prev_mode, -1);

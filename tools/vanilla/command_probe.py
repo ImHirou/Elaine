@@ -37,8 +37,7 @@ Reading the diff:
     The command tree is compared command by command, for the commands ours has: every node of
     ours must be vanilla's (type, parser and its properties, runs or not, suggestions); what
     vanilla has more is listed, not counted (-v prints it).
-  * Left out: the death of what /kill kills (ours vanishes at once; the messages are the
-    same), "made the advancement" messages, grass that turns to dirt under
+  * Left out: "made the advancement" messages, grass that turns to dirt under
     a block a command put on it (a random tick, whenever it falls), and the particles and sound
     of a block that /setblock destroy breaks (level_event: block_probe.py records those). An
     entity a command made is listed at the end of its step: vanilla shows it at once, ours with
@@ -60,12 +59,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integrat
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mcproto as mc  # noqa: E402
 from inventory_probe import Actor  # noqa: E402
-from pace import Lockstep, console_of  # noqa: E402
+from pace import VIEW, Lockstep, console_of  # noqa: E402
 
 LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "player_look_at", "sound", "stop_sound", "add_entity",
           "remove_entities", "entity_event", "commands", "disconnect", "set_entity_data", "container_set_slot",
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
-          "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes"}
+          "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
+          "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
+          "respawn", "set_entity_motion"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -114,7 +115,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "attribute", "permissions")
+            "tick", "gamemode", "attribute", "damage", "death", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -1225,6 +1226,145 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         run(f"data get entity {pig} Health")
         run("kill @e[tag=ap]")
 
+    # ---- health and damage: /damage, /kill, what dies
+    def hurting(on: bool) -> None:
+        # Vanilla's test world is peaceful, where a player is hurt by nothing that scales with the
+        # difficulty and heals by itself; and nothing heals here until there is hunger. (Ours has
+        # neither a difficulty nor that rule, and says so on its console.) For both sections, or
+        # the one that is played: what is hurt in the first is to be as hurt in the second.
+        if not only or any(word in name for name in ("damage", "death") for word in only):
+            type_on_console("difficulty normal" if on else "difficulty peaceful")
+            type_on_console(f"gamerule minecraft:natural_health_regeneration {'false' if on else 'true'}")
+
+    def together(*commands: str) -> None:
+        """Lines the server reads in one loop: a player's ticks are its server's loops, which a step does not count."""
+        step(" + ".join("/" + c for c in commands),
+             lambda: a.c.send_together(*(("chat_command", mc.mc_str(c)) for c in commands)), ticks=20)
+
+    home = {a: f"{ox}.5 {oy} {oz}.5 0 0", b: f"{ox + 2}.5 {oy} {oz}.5 0 0"}
+    hog = "@e[tag=dp,limit=1]"
+    section("damage")
+    hurting(True)
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b}')
+    run(f"damage {hog} 3", ticks=2)
+    run(f"data get entity {hog} HurtTime")
+    run(f"data get entity {hog} Health", ticks=20)
+    # Within ten ticks of a hit only what a harder one adds is taken, and one no harder is none.
+    run(f"damage {hog} 1", ticks=1)
+    run(f"damage {hog} 2.5", ticks=1)
+    run(f"damage {hog} 2", ticks=1)
+    run(f"data get entity {hog} Health", ticks=20)
+    for kind in ("minecraft:fall", "minecraft:drown", "minecraft:on_fire", "minecraft:cactus"):
+        run(f"damage {hog} 0.5 {kind}", ticks=20)
+    run(f"damage {hog} 0.5 minecraft:explosion at ~ ~ ~", ticks=20)
+    run(f"damage {hog} 0", ticks=20)                 # a hit of nothing is a hit
+    run(f"data get entity {hog} Health")
+    run("damage @e 1")                                # one entity, no more
+    run(f"damage {hog} -1")
+    run(f"damage {hog} 1 minecraft:nonsense")
+    run("damage Nobody 1")
+    run(f"damage {hog}")
+    run(f"damage {hog} 1 minecraft:arrow by")
+    run(f"damage {hog} 1", b)                         # not an operator's
+    # What is invulnerable, and what gets by that
+    run('summon pig ~ ~ ~4 {Tags:["di"],NoAI:1b,Invulnerable:1b}')
+    run("damage @e[tag=di,limit=1] 1")
+    run("damage @e[tag=di,limit=1] 1 minecraft:out_of_world", ticks=20)
+    run("data get entity @e[tag=di,limit=1] Health")
+    run("kill @e[tag=di]", ticks=5)                   # it dies: for twenty ticks it is there, dying - and nobody's to find
+    run("data get entity @e[tag=di,limit=1] DeathTime")
+    run("kill @e[tag=di]", ticks=20)
+    run(f"damage {hog} 100", ticks=25)                # ...and so does what a hit kills
+    # What is not alive: an item has five points of health, an armor stand is not hurt by nobody
+    run('summon item ~ ~ ~5 {Tags:["dq"],PickupDelay:32767,Item:{id:"minecraft:stone",count:1}}')
+    run("damage @e[tag=dq,limit=1] 2")
+    run("data get entity @e[tag=dq,limit=1] Health")
+    run("damage @e[tag=dq,limit=1] 4")
+    run("data get entity @e[tag=dq,limit=1] Health")
+    run('summon armor_stand ~ ~ ~5 {Tags:["dq"]}')
+    run("damage @e[tag=dq,limit=1] 1")
+    run("kill @e[tag=dq]")
+    # A player: one who is creative is hurt by what gets by that
+    run("damage @s 2")
+    run("damage @s 2 minecraft:out_of_world", ticks=20)
+    run("data get entity @s Health")
+    run(f"gamemode survival {name_b}")
+    run(f"damage {name_b} 4", ticks=20)
+    run(f"data get entity {name_b} Health")
+    together(f"damage {name_b} 1", f"damage {name_b} 2.5", f"damage {name_b} 2")
+    for kind in ("minecraft:on_fire", "minecraft:drown", "minecraft:sweet_berry_bush", "minecraft:freeze", "minecraft:fall"):
+        run(f"damage {name_b} 1 {kind}", ticks=20)
+    run(f"damage {name_b} 1 minecraft:explosion at ~ ~ ~", ticks=20)
+    run(f"damage {name_b} 1 minecraft:mob_attack by @s", ticks=20)         # a blow from somebody: it is thrown back
+    run(f"damage {name_b} 0.5 minecraft:arrow by {hog} from @s", ticks=20)
+    run(f"data get entity {name_b} Health")
+    run(f"tp {name_b} {home[b]}")
+    run("gamemode creative @a")
+    run("kill @e[type=item,distance=..8]")
+
+    # ---- a player dies, and comes back
+    section("death")
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run(f"gamemode survival {name_b}")
+    # (Whose hit a death is put down to is remembered for a hundred ticks - of a player, which are
+    # its server's loops: more of them than that, before anybody dies.)
+    step("a while passes", None, ticks=5, loops=120)
+
+    def gone(log: list) -> bool:    # whoever died is shown no more: the twenty ticks of its death are over
+        return any(x[0] == "entity_event" and bytes.fromhex(x[1])[4] == 60 for x in log)
+
+    def back(bot) -> None:
+        """The death screen's button, and back to where it stood (a server puts who comes back at the
+        world's spawn) - told, as a client tells, when its new level is there: until then nothing hurts it."""
+        step(f"{'A' if bot is a else 'B'} asks to come back", lambda: bot.c.send("client_command", mc.varint(0)))
+        if wanted():
+            lock.chunks(bot)
+        run(f"data get entity {bot.name} Health")
+        # ...its chunks there, and who stands in them shown (a loop or two after the chunk): all in this step.
+        shown = [0]
+
+        def arrived(log: list) -> bool:
+            if bot.watch.centre is None or mc.view_chunks(*bot.watch.centre, VIEW) - bot.watch.chunks:
+                return False
+            if shown[0] == 0:   # (a client says where it is every tick: ours looks at who sees whom when one does)
+                bot.c.send("move_player_status_only", b"\x01")
+            shown[0] += 1
+            return shown[0] > 4
+        step(f"/tp {bot.name} {home[bot]}", lambda: a.say(f"tp {bot.name} {home[bot]}"), until=arrived)
+        step("...and is there", lambda: bot.c.send("player_loaded", b""))
+
+    def dies(*commands: str, bot=b) -> None:
+        if len(commands) == 1:
+            step("/" + commands[0], lambda: a.say(commands[0]), until=gone)
+        else:
+            step(" + ".join("/" + c for c in commands),
+                 lambda: a.c.send_together(*(("chat_command", mc.mc_str(c)) for c in commands)), until=gone)
+        back(bot)
+
+    run(f"give {name_b} stone 3")
+    step(f"/kill {name_b}", lambda: a.say(f"kill {name_b}"), until=gone)      # what it carried lies there
+    run("kill @e[type=item,distance=..8]")
+    run(f"data get entity {name_b} Health")
+    run(f"damage {name_b} 1")                         # nothing hurts the dead
+    run(f"kill {name_b}")                             # ...and nothing kills them, though it says so
+    back(b)
+    dies(f"damage {name_b} 100 minecraft:fall")
+    dies(f"damage {name_b} 100 minecraft:player_attack by @s")
+    dies(f"damage {name_b} 1 minecraft:player_attack by @s", f"damage {name_b} 100 minecraft:lava")   # ...whom the next death is put down to
+    dies(f"damage {name_b} 100 minecraft:bad_respawn_point")
+    dies(f"damage {name_b} 100 minecraft:out_of_world")
+    run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b,CustomName:"Hamlet"}')
+    dies(f"damage {name_b} 100 minecraft:mob_attack by {hog}")
+    dies(f"damage {name_b} 100 minecraft:arrow by {hog} from @s")
+    run("kill @e[tag=dp]", ticks=25)
+    dies("kill @s", bot=a)                            # the creative die of this too
+    run("kill @e[type=item,distance=..8]")
+    run("gamemode creative @a")
+    hurting(False)
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -1438,17 +1578,128 @@ def _split(body: str) -> list[str]:
     return parts
 
 
+# ----------------------------------------------------------------------------- health and damage
+#
+# What the section "damage" compares of the packets a hit, a death and a return bring. None: not
+# one of them - the row is made as in any other section.
+_SOUNDS: dict[int, str] = {}
+
+
+def _sound_names() -> dict[int, str]:
+    """minecraft:sound_event by id, from the data generator's report (the cache a probe runs beside)."""
+    if not _SOUNDS:
+        report = json.loads(next((ROOT / ".cache" / "mc").glob("*/reports/registries.json")).read_text())
+        _SOUNDS.update({v["protocol_id"]: k for k, v in report["minecraft:sound_event"]["entries"].items()})
+    return _SOUNDS
+
+
+def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
+    r = mc.Reader(bytes.fromhex(hexdata))
+    rel = lambda pos, digits=3: tuple(round(v - o, digits) for v, o in zip(pos, origin))  # noqa: E731
+    if name == "set_health":    # (how full it is of what it ate last is not this server's yet: FoodData)
+        return [(name, f"health {r.f32()!r} food {r.varint()}")], []
+    if name == "damage_event":
+        eid, kind = r.varint(), mc.load_registry("damage_type")[r.varint()]
+        cause, direct = r.varint(), r.varint()
+        at = rel((r.f64(), r.f64(), r.f64())) if r.bool() else None
+        r.done()
+        return [(name, f"{whose(eid)}: {kind} cause {whose(cause - 1) if cause else None} "
+                       f"direct {whose(direct - 1) if direct else None} at {at}")], []
+    if name == "hurt_animation":
+        return [(name, f"{whose(r.varint())}: from {round(r.f32(), 3)}")], []
+    if name == "player_combat_kill":
+        return [(name, f"{whose(r.varint())}: {mc.snbt(_text(r.nbt(), bots))}")], []
+    if name == "player_combat_enter":
+        return [(name, "")], []
+    if name == "player_combat_end":
+        return [(name, "(how long is not compared)")], []
+    if name == "respawn":
+        # CommonPlayerSpawnInfo, then what is kept. The seed's hash is each world's own.
+        kind, dimension, _seed = r.varint(), r.str(), r.i64()
+        mode, before, debug, flat = r.varint(), r.varint() - 1, r.bool(), r.bool()
+        died = (r.str(), rel(mc.unpack_block_pos(r.u64()))) if r.bool() else None
+        cooldown, sea, kept = r.varint(), r.varint(), r.u8()
+        r.done()
+        return [(name, f"dimension type {kind} {dimension} mode {mode} before {before} debug {debug} flat {flat} died at {died} "
+                       f"portal {cooldown} sea {sea} kept {kept}")], []
+    if name == "set_entity_motion":
+        # A player's, which a hit sends (Entity.markHurt) and a blow changes. A mob's is how it
+        # falls and what it is pushed by, and an item's how it was thrown: physics_probe.py's.
+        eid = r.varint()
+        if whose(eid) == "another's":
+            return [], []
+        return [(name, f"{whose(eid)}: {tuple(round(v, 4) for v in mc.read_lp_vec3(r))}")], []
+    if name == "entity_event":
+        eid, event = r.i32(), r.u8()
+        return None if 24 <= event <= 28 else ([(name, f"{whose(eid)}: {event}")], [])
+    if name == "set_entity_data":
+        eid = r.varint()
+        data = mc.read_entity_data(r)
+        shown = {mc.DATA["kPose"]: "pose", mc.DATA["kHealth"]: "health", mc.DATA["kAirSupply"]: "air"}
+        # (A mob as it appears: vanilla says how healthy it is, ours where that is not its kind's.)
+        fresh = whose(eid) == "another's" and st["step"].lstrip("/").split(" ")[0] in ("summon", "tp")
+        return [(name, f"{whose(eid)}: {shown[k]} {data[k][1]!r}") for k in sorted(data) if k in shown and not fresh], []
+    if name == "remove_entities":   # (in the order of a set, where they are several: at the end of the step, sorted)
+        return [], [("~" + name, f"{whose(r.varint())}") for _ in range(r.varint())]
+    if name == "sound":
+        holder = r.varint()
+        if holder == 0:
+            return None
+        sound = _sound_names()[holder - 1]
+        if not any(word in sound for word in ("hurt", "death", "fall", "break", "burn")):
+            return [], []       # a sound of the world (footsteps, an item picked up), not of a hit
+        source = r.varint()
+        pos = rel((r.i32() / 8, r.i32() / 8, r.i32() / 8))
+        return [(name, f"{sound} source {source} at {pos} volume {r.f32()} pitch {'<drawn>' if 'player' not in sound else r.f32()}")], []
+    if name == "add_entity":
+        eid = r.varint()
+        r.take(16)
+        etype = r.varint()
+        kind = next(k for k, v in mc.ENTITY_TYPE.items() if v == etype)
+        if kind == "kItem":     # what the dead leave: how it is thrown is drawn
+            return [], [(name, "an item")]
+        if kind == "kPlayer":   # (where: vanilla shows it where it was last told to be, and moves it then)
+            return [], [(name, whose(eid))]
+        return [], [(name, f"{kind} at {rel((r.f64(), r.f64(), r.f64()))}")]
+    if name == "player_position" and "asks to come back" in st["step"]:
+        return [("  (not compared)", "where it comes back: vanilla picks a spot around the world's spawn")], []
+    if name in ("game_event", "player_abilities"):
+        return [(name, f"{r.u8()} with {r.f32()}" if name == "game_event" else f"flags {r.u8()}")], []
+    if name == "ticking_step":      # (what keeps the servers in step takes some of these for its own: pace.py)
+        return [], []
+    if name == "player_info_update":
+        return [], []
+    return None
+
+
 def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, list], dict]:
     origin = rec["origin"]
     bots = {mc.offline_uuid(n) for n in rec["names"]}
     out, tree = {}, None
     own_id = None
+    bot_ids = {}    # the bots this one was shown, by entity id
+    letters = {mc.offline_uuid(n): "ABC"[i] for i, n in enumerate(rec["names"][:3])}
+
+    def whose(eid: int) -> str:
+        return "its own" if eid == own_id else bot_ids.get(eid, "another's")
+
     counted = [0]   # the game time when it was last asked for (the part about /tick)
     for st in rec["steps"]:
         rows, appeared = [], []
         blocks = {}
         for name, hexdata in st.get(who, []):
             r = mc.Reader(bytes.fromhex(hexdata))
+            if name == "add_entity":
+                eid, uuid = r.varint(), r.uuid()
+                if uuid in letters:
+                    bot_ids[eid] = letters[uuid] + "'s"
+                r = mc.Reader(bytes.fromhex(hexdata))
+            if st.get("section") in ("damage", "death") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
+                for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
+                    if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
+                        rows.append(row)
+                appeared.extend(made[1])
+                continue
             if name == "player_chat":
                 # The count of player_chat packets this client was sent (compared: both servers
                 # count from 0), the sender, and a message without a session: index 0, no
@@ -1480,7 +1731,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     # Where a clock that runs has come to is its world's own: the end's, always;
                     # the overworld's until it is stopped, and for whoever joins before that.
                     names = mc.load_registry("world_clock")
-                    running = st["step"] in ("/time pause", "C joins, says something and leaves")
+                    running = st["step"] in ("/time pause", "C joins, says something and leaves") or "asks to come back" in st["step"]
                     rows.append((name, " ".join(
                         f"{names[c]}: {'its own' if running or names[c] != 'minecraft:overworld' else t} ticks + {p} at rate {rate}"
                         for c, (t, p, rate) in sorted(clocks.items()))))
@@ -1703,7 +1954,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
         while key in out:            # a step that is taken more than once is told apart by its turn
             again += 1
             key = f'{st["step"]} ({again})'
-        out[key] = rows + appeared
+        out[key] = rows + sorted(appeared, key=lambda row: (row[0][0] == "~", row[1] if row[0][0] == "~" else ""))    # (stable: what came, then what went)
     return out, tree
 
 

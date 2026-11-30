@@ -161,6 +161,120 @@ TEST(Packets, SpectatorLayouts) {
     EXPECT_TRUE(r2.done());
 }
 
+// What a hit, a death and a return are told with (26.3: ClientboundSetHealthPacket,
+// ClientboundDamageEventPacket, ClientboundHurtAnimationPacket, ClientboundPlayerCombatKillPacket /
+// Enter / End, ClientboundRespawnPacket with its CommonPlayerSpawnInfo, ServerboundClientCommandPacket).
+TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
+    u8 buf[256];
+    const auto encoded = [&](const auto& pkt) {
+        const u8* end = pkt.encode(buf);
+        EXPECT_LE(static_cast<usize>(end - buf), pkt.bound());
+        return Reader(buf, static_cast<usize>(end - buf));
+    };
+    {  // float health, VarInt food, float saturation
+        Reader r = encoded(cb::SetHealth{13.5f, 300, 5.0f});
+        EXPECT_EQ(r.f32(), 13.5f);
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.f32(), 5.0f);
+        EXPECT_TRUE(r.done());
+    }
+    {  // the entity, the type's id in the registry, cause + 1, direct + 1, no place
+        Reader r = encoded(cb::DamageEvent{300, 17, 41, -1});
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.varint(), 17u);
+        EXPECT_EQ(r.varint(), 42u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_TRUE(r.done());
+        cb::DamageEvent from{7, 9};
+        from.has_position = true;
+        from.x = 1.5, from.y = -2.0, from.z = 1.0E6;
+        Reader q = encoded(from);
+        EXPECT_EQ(q.varint(), 7u);
+        EXPECT_EQ(q.varint(), 9u);
+        EXPECT_EQ(q.varint(), 0u);
+        EXPECT_EQ(q.varint(), 0u);
+        EXPECT_TRUE(q.boolean());
+        EXPECT_EQ(q.f64(), 1.5);
+        EXPECT_EQ(q.f64(), -2.0);
+        EXPECT_EQ(q.f64(), 1.0E6);
+        EXPECT_TRUE(q.done());
+    }
+    {
+        Reader r = encoded(cb::HurtAnimation{300, 123.5f});
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.f32(), 123.5f);
+        EXPECT_TRUE(r.done());
+    }
+    {  // the player, then a text component as a tag: here a string tag, "gone"
+        const u8 message[] = {0x08, 0x00, 0x04, 'g', 'o', 'n', 'e'};
+        Reader r = encoded(cb::PlayerCombatKill{300, message});
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.remaining(), sizeof message);
+        EXPECT_EQ(std::memcmp(buf + 2, message, sizeof message), 0);
+    }
+    EXPECT_TRUE(encoded(cb::PlayerCombatEnter{}).done());
+    {
+        Reader r = encoded(cb::PlayerCombatEnd{250});
+        EXPECT_EQ(r.varint(), 250u);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        cb::Respawn pkt{};
+        pkt.dimension_type = 2;
+        pkt.dimension = "minecraft:overworld";
+        pkt.hashed_seed = 0x0102030405060708ull;
+        pkt.game_mode = 2;
+        pkt.previous_game_mode = -1;
+        pkt.is_flat = true;
+        pkt.portal_cooldown = 7;
+        pkt.sea_level = 63;
+        pkt.data_to_keep = 0;
+        Reader r = encoded(pkt);
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.str(64), "minecraft:overworld");
+        EXPECT_EQ(r.be64(), 0x0102030405060708ull);
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.varint(), 0u);  // no game mode before: OPTIONAL_VAR_INT
+        EXPECT_FALSE(r.boolean());  // debug
+        EXPECT_TRUE(r.boolean());   // flat
+        EXPECT_FALSE(r.boolean());  // no death location
+        EXPECT_EQ(r.varint(), 7u);
+        EXPECT_EQ(r.varint(), 63u);
+        EXPECT_EQ(r.u8v(), 0);
+        EXPECT_TRUE(r.done());
+        // ...and with where it died: a GlobalPos - the dimension, a BlockPos
+        pkt.previous_game_mode = 1;
+        pkt.has_death = true;
+        pkt.death_dimension = "minecraft:the_nether";
+        pkt.death_pos = {-5, 70, 12};
+        pkt.data_to_keep = 1;
+        Reader q = encoded(pkt);
+        q.varint();
+        q.str(64);
+        q.be64();
+        q.varint();
+        EXPECT_EQ(q.varint(), 2u);
+        q.boolean();
+        q.boolean();
+        EXPECT_TRUE(q.boolean());
+        EXPECT_EQ(q.str(64), "minecraft:the_nether");
+        const BlockPos at = unpack_block_pos(q.be64());
+        EXPECT_EQ(at.x, -5);
+        EXPECT_EQ(at.y, 70);
+        EXPECT_EQ(at.z, 12);
+        q.varint();
+        q.varint();
+        EXPECT_EQ(q.u8v(), 1);
+        EXPECT_TRUE(q.done());
+    }
+    const u8 respawn[] = {0x00}, stats[] = {0x01};  // ServerboundClientCommandPacket.Action, by ordinal
+    Reader r0(respawn, sizeof respawn), r1(stats, sizeof stats);
+    EXPECT_EQ(sb::ClientCommand::decode(r0).action, sb::ClientCommand::kPerformRespawn);
+    EXPECT_EQ(sb::ClientCommand::decode(r1).action, 1u);
+    EXPECT_TRUE(r0.done() && r1.done());
+}
+
 TEST(Packets, LoginPlayLayout) {
     // Field-by-field check of the 26.3 layout (see ClientboundLoginPacket / CommonPlayerSpawnInfo).
     const std::string_view dims[] = {"minecraft:overworld"};

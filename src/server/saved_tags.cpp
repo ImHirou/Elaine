@@ -546,10 +546,10 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.end_compound();
     };
     if (info.living) {  // ---- LivingEntity.addAdditionalSaveData
-        // (A player's: what it is made with, and nothing takes any of it yet.)
-        w.put_float("Health", is_player ? 20.0f : c.health >= 0.0f ? c.health : type_health(type));
-        w.put_short("HurtTime", 0);
-        w.put_short("DeathTime", 0);
+        const entity::Vitals hit = slot < movers_.size() ? movers_[slot].vitals : entity::Vitals{};
+        w.put_float("Health", health(row));
+        w.put_short("HurtTime", hit.hurt_time);
+        w.put_short("DeathTime", hit.death_time);
         w.put_float("AbsorptionAmount", 0.0f);
         w.put_int("current_impulse_context_reset_grace_time", 0);
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now

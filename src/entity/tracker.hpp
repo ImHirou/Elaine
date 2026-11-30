@@ -77,6 +77,10 @@ class Tracker {
     u32 spawn(u32 type, bool player, Uuid uuid, double x, double y, double z, float yaw, float pitch, Store::Moves& moved);
     // Tells everyone who sees the entity that it is gone (ChunkMap.removeEntity), then frees it.
     void despawn(u32 ei, base::ByteBuf* const* outs, Store::Moves& moved);
+    // A player leaves the level and stays a player (it died: Entity.remove(KILLED), until
+    // PlayerList.respawn): who saw it is told it is gone, and it is told the same of all it saw.
+    // Its row stays; flag::kGone keeps it out of everybody's sight until it is taken off.
+    void vanish(u32 player, base::ByteBuf* const* outs);
 
     // An entity that is created moving, right after spawn(): the ServerEntity constructor takes
     // its velocity as the one viewers know - it is in the add_entity they get.
@@ -148,11 +152,14 @@ class Tracker {
     bool chunk_sent(u32 w, u32 e) const;
     // ServerPlayer.broadcastToPlayer: a spectator is shown to spectators only, and to them nobody
     // who looks through another's eyes. (Entity's own: everything else is shown to anyone.)
+    // And who died and is out of the level (kGone) is shown nothing and to nobody.
     bool shown_to(u32 w, u32 e) const {
+        if (s_.flags[w] & flag::kGone) return false;
         if (e >= s_.players()) return true;
+        if (s_.flags[e] & flag::kGone) return false;
         return !(s_.flags[e] & ((s_.flags[w] & flag::kSpectator) ? flag::kCameraAway : flag::kSpectator));
     }
-    bool hiding_ = false;  // some player has kSpectator or kCameraAway (as of this tick's step A)
+    bool hiding_ = false;  // some player has kSpectator, kCameraAway or kGone (as of this tick's step A)
     void regrid(u32 e, u64 from_section, u64 to_section);
     void partial_row(u32 w, base::ByteBuf& out);
     void pair(u32 w, u32 e, base::ByteBuf& out);

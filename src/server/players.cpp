@@ -118,6 +118,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot) 
     // updateAwaitingTeleport: until the client confirms a teleport, its positions are stale and
     // only the rotation is taken.
     if (p.awaiting_teleport) return;
+    if (UNLIKELY(p.dead)) return;  // (hasClientLoaded: who is dead moves no more)
 
     u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
     if (m.flags & sb::MovePlayer::kOnGround) f |= flag::kOnGround;  // Entity.setOnGroundWithMovement
@@ -167,6 +168,7 @@ void Game::tick_players() {
             send(pi, cb::BlockChangedAck{ack_[pi]});
             ack_[pi] = -1;
         }
+        tick_player_health(pi);
         // LivingEntity.aiStep, of a player's first tick: removeFrost asks for its speed, and from
         // then on that attribute is one it has (and is told of).
         if (UNLIKELY(dirty_[pi] & kAttrFresh)) {
@@ -184,12 +186,13 @@ void Game::tick_players() {
     std::copy_n(ents_.yaw, n, ents_.head_yaw);  // Player.aiStep: yHeadRot = getYRot()
     // ...then it touches what is around it (items), and Player.tick ends with the pose.
     if (UNLIKELY(!item_slot_.empty()))
-        for (u32 pi = 0; pi < n; ++pi) pick_up_items(pi);
+        for (u32 pi = 0; pi < n; ++pi)
+            if (LIKELY(!players_[pi].dead)) pick_up_items(pi);  // Player.aiStep: "if (getHealth() > 0 && !isSpectator())"
     // LivingEntity.aiStep ends with pushEntities: what a player stands in is pushed away from
     // it. (Only asked while there is anything but players to push.)
     if (UNLIKELY(push_grid_.size() > n)) {
         for (u32 pi = 0; pi < n; ++pi) {
-            if (players_[pi].spectator()) continue;  // Player.aiStep: a spectator touches nothing
+            if (players_[pi].spectator() || players_[pi].dead) continue;  // Player.aiStep: a spectator touches nothing
             const u8 pose_now = ents_.pose[pi];
             push_entities(pi, kWidth,
                           pose_now == pose::kStanding    ? kStandingHeight
@@ -231,7 +234,7 @@ void Game::set_camera(u32 pi, u32 row) {
 void Game::tick_camera(u32 pi) {
     Player& p = players_[pi];
     const u32 row = ents_.resolve(p.camera);
-    if (row == kNone) return set_camera(pi, pi);
+    if (row == kNone || !alive(row)) return set_camera(pi, pi);  // "if (camera.isAlive()) ... else setCamera(this)"
     const double x = ents_.x[row], z = ents_.z[row];
     ents_.x[pi] = x;
     ents_.y[pi] = ents_.y[row];

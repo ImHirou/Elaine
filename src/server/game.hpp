@@ -19,6 +19,7 @@
 #include "base/buf.hpp"
 #include "base/workers.hpp"
 #include "crypto/cfb8.hpp"
+#include "entity/damage.hpp"
 #include "entity/grid.hpp"
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
@@ -160,6 +161,27 @@ class Game {
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
         u64 saved_hash = 0;
+        // ---- health and death (server/damage.cpp). Its health is the entity table's, what a
+        // hit leaves behind is its Mover's (Vitals); here is what only a player has.
+        float sent_health = -1.0e8f;  // ServerPlayer.lastSentHealth: what its client was last told (set_health)
+        // It died: its client shows the death screen, and nothing it sends acts until it asks to
+        // come back (ServerGamePacketListenerImpl.waitingForRespawn).
+        bool dead = false;
+        // CombatTracker: the hits it took of late - what a death message is made of - and whether
+        // something alive is hurting it (player_combat_enter / _end).
+        struct CombatEntry {
+            u32 type;                      // the damage type
+            entity::Handle cause, direct;  // DamageSource.getEntity / getDirectEntity, 0 for none
+            float damage;
+            float fall_distance;  // how far it had fallen when it was hit
+            bool in_water;        // FallLocation.WATER (the only one there is here: nothing climbs)
+        };
+        std::vector<CombatEntry> combat;
+        bool taking_damage = false, in_combat = false;
+        u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
+        // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
+        bool has_death_pos = false;
+        proto::BlockPos death_pos{};
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -414,6 +436,9 @@ class Game {
         bool attr_update = false;
         u64 retry = 0;  // ...not before this tick
         phys::Body body;
+        // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
+        // lives, a player too. At rest for nearly all - and what is not, is not asleep.
+        entity::Vitals vitals;
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -455,6 +480,45 @@ class Game {
     void leave_push_grid(u32 slot);
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
+
+    // ---- health and damage (server/damage.cpp). Whatever takes health off anything takes it
+    // through hurt(): what follows from a hit - who is told, what flinches, what dies - follows there.
+    using DamageSource = entity::DamageSource;
+    bool living(u32 row) const { return (ents_.flags[row] & entity::flag::kLiving) != 0; }
+    float health(u32 row) const { return ents_.health(row); }
+    // LivingEntity.isDeadOrDying / Entity.isAlive: what does not live is alive while it is there.
+    bool dead_or_dying(u32 row) const;
+    bool alive(u32 row) const { return !living(row) || health(row) > 0.0f; }
+    entity::Vitals& vitals_of(u32 row);
+    void keep_untickable(u32 slot);
+    bool hurt(u32 row, const DamageSource& source, float damage);
+    bool hurt_item(u32 row, const DamageSource& source, float damage);
+    bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
+    bool invulnerable_to_base(u32 row, const DamageSource& source) const;
+    void actually_hurt(u32 row, const DamageSource& source, float damage);
+    void heal(u32 row, float amount);
+    void kill(u32 row);
+    void ignite(u32 row, float seconds);
+    void die(u32 row, const DamageSource& source);
+    void drop_death_loot(u32 row, const DamageSource& source);
+    void player_dies(u32 pi, const DamageSource& source);
+    void player_gone(u32 pi);
+    bool tick_vitals(u32 row);
+    void tick_untickable_vitals();
+    void knockback(u32 row, double power, double xd, double zd);
+    void mark_hurt(u32 row);
+    void rest_velocity(u32 pi);
+    void entity_event(u32 row, u8 event);
+    void make_sound(u32 row, u32 sound);
+    u32 hurt_sound(u32 row, const DamageSource& source, bool death) const;
+    void record_damage(u32 pi, const DamageSource& source, float damage);
+    void recheck_combat(u32 pi);
+    text::Text death_message(u32 pi);
+    void tick_player_health(u32 pi);
+    void on_client_command(u32 pi, const proto::sb::ClientCommand& c);
+    void respawn(u32 pi);
+    void restart_view(u32 pi, i32 cx, i32 cz);
+    void drop_all(u32 pi);
 
     // ---- attributes (server/attributes.cpp). An entity's are entity::Attributes' (ents_.attrs),
     // which anybody reads; whoever writes one writes it here, because more follows from a write
@@ -747,7 +811,9 @@ class Game {
     void on_pick_block(u32 pi, const proto::sb::PickItemFromBlock& pk);
     void on_pick_entity(u32 pi, const proto::sb::PickItemFromEntity& pk);
     void pick_item(u32 pi, const ItemStack& stack);
-    bool client_loaded(const Player& p) const { return tick_ >= p.loaded_at_tick; }
+    // ServerGamePacketListenerImpl.hasClientLoaded: it said so, or a while has passed - and it is
+    // not dead, waiting to come back.
+    bool client_loaded(const Player& p) const { return !p.dead && tick_ >= p.loaded_at_tick; }
     bool crouching(const Player& p) const { return p.shift && !p.flying; }
     bool within_reach(u32 pi, proto::BlockPos pos, double buffer = 1.0) const;
     static u32 horizontal_direction(float yaw);
@@ -944,6 +1010,8 @@ class Game {
     // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
     // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
     std::vector<entity::Handle> attr_pending_;
+    // ...and what lives, nothing ticks, and was hit: its counters, and its death (tick_untickable_vitals).
+    std::vector<entity::Handle> vitals_pending_;
     std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
     std::vector<u32> push_scratch_;
     std::vector<world::BlockAt> blown_;  // explode(): the blocks one explosion reaches

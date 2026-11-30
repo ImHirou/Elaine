@@ -129,6 +129,12 @@ class Text {
         hover_text_.assign(1, std::move(shown));
         return *this;
     }
+    Text& open_url(std::string_view url) & {  // ClickEvent.OpenUrl
+        has_click_ = click_opens_ = true;
+        click_ = url;
+        return *this;
+    }
+    Text&& open_url(std::string_view url) && { return std::move(open_url(url)); }
     Text&& copy_to_clipboard(std::string_view value) && { return std::move(copy_to_clipboard(value)); }
     Text&& hover_text(Text shown) && { return std::move(hover_text(std::move(shown))); }
     Text& suggest_command(std::string_view command) & {  // ClickEvent.SuggestCommand
@@ -200,7 +206,8 @@ class Text {
     void write(struct Loose& w) const;
 
     bool translate_ = false;
-    bool italic_ = false, underlined_ = false, has_click_ = false, click_copies_ = false, has_insertion_ = false;
+    bool italic_ = false, underlined_ = false, has_click_ = false, click_copies_ = false, click_opens_ = false,
+         has_insertion_ = false;
     Color color_ = Color::kNone;
     Hover hover_ = Hover::kNone;
     u32 hover_count_ = 1;

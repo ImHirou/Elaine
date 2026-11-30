@@ -475,6 +475,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
                 start_ticking(slot, mover);
                 enter_push_grid(slot, x, z, entity_type::kInfo[type].width);
             } else if (entity_type::kInfo[type].living) {
+                keep_untickable(slot);
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
             }
         }

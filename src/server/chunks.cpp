@@ -136,6 +136,21 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
     }
 }
 
+// A player's client has made its level anew (`respawn`): it holds no chunk any more, whatever it
+// was sent. Its view begins again around (cx, cz), every chunk of it to be sent.
+void Game::restart_view(u32 pi, i32 cx, i32 cz) {
+    ChunkSender& cs = senders_[pi];
+    const bool had = cs.has_view;
+    const i32 ocx = pcx_[pi], ocz = pcz_[pi], od = pview_[pi];
+    if (had) move_simulation(true, ocx, ocz, false, 0, 0);
+    cs.has_view = false;
+    cs.pending = 0;
+    cs.side = 0;
+    std::memset(cs.bits, 0, sizeof cs.bits);
+    apply_view(pi, cx, cz, od);
+    if (had) forget_view(ocx, ocz, od);
+}
+
 // A view around (cx, cz) is no more. The chunks it asked for that have not come and that nobody's
 // view holds now are not waited for: one that is still to be made (world::GenPipeline) is not
 // made for the sake of a player who has gone on, ahead of what the player needs where it is now.
