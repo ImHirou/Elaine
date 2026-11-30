@@ -1573,6 +1573,148 @@ struct Game::Commands {
         }
         return true;
     }
+    // ---- /attribute <target> <attribute> (get [<scale>] | base (set <value> | get [<scale>] | reset) |
+    //      modifier (add <id> <value> (add_value|add_multiplied_base|add_multiplied_total) | remove <id> |
+    //      value get <id> [<scale>]))
+    // AttributeCommand. Its messages name the modifier, the attribute and the entity in an order of
+    // each one's own: that of the lambdas behind its exception types, read from the jar.
+    struct Attributed {
+        u32 slot = 0, row = 0, a = 0;
+    };
+    static Text description(u32 a) { return tr(entity::attr::kInfo[a].description); }  // getAttributeDescription
+    // getLivingEntity
+    static bool living(Invocation& in, Attributed& t) {
+        if (!entity(in, "target", t.slot)) return false;
+        t.row = in.game.ents_.by_slot(t.slot);
+        t.a = static_cast<u32>(in.integer("attribute"));
+        if (in.game.ents_.attrs.living(t.slot)) return true;
+        return in.fail(tr("commands.attribute.failed.entity").arg(in.game.display_name(t.row)));
+    }
+    // getEntityWithAttribute: one that has it - of its own, or as its type has it. Nothing is made.
+    static bool with_attribute(Invocation& in, Attributed& t) {
+        if (!living(in, t)) return false;
+        if (in.game.ents_.attrs.has(t.slot, t.a)) return true;
+        return in.fail(tr("commands.attribute.failed.no_attribute").arg(in.game.display_name(t.row)).arg(description(t.a)));
+    }
+    // getAttributeInstance: "getAttributes().getInstance(attribute)", which makes the instance -
+    // whatever the command then comes to. (Whoever is told of attributes is told of this one.)
+    static bool instance(Invocation& in, Attributed& t) {
+        if (!with_attribute(in, t)) return false;
+        const u32 a = t.a;
+        in.game.change_attribute(t.row, a, [a](entity::Attributes& at, u32 slot) { at.touch(slot, a); });
+        return true;
+    }
+    static i32 scaled(double value, double scale) {  // "(int) (result * scale)", as Java casts
+        const double v = value * scale;
+        return v != v ? 0 : v >= 2147483647.0 ? 2147483647 : v <= -2147483648.0 ? -2147483647 - 1 : static_cast<i32>(v);
+    }
+    // What this server would only half do (Game::attribute_refused), said before anything is changed.
+    static bool refused(Invocation& in, const Attributed& t, double value) {
+        std::string why;
+        if (!attribute_refused(t.a, value, t.row < in.game.players_.size(), why)) return false;
+        in.fail(Text::literal(why + " are not supported by this server yet"));
+        return true;
+    }
+    static i32 attribute_get(Invocation& in) {
+        Attributed t;
+        if (!with_attribute(in, t)) return 0;
+        const double result = in.game.ents_.attrs.value(t.slot, t.a);
+        in.success(tr("commands.attribute.value.get.success").arg(description(t.a)).arg(in.game.display_name(t.row)).arg(result),
+                   false);
+        return scaled(result, in.number("scale", 1.0));
+    }
+    static i32 attribute_base_get(Invocation& in) {
+        Attributed t;
+        if (!with_attribute(in, t)) return 0;
+        const double result = in.game.ents_.attrs.base(t.slot, t.a);
+        in.success(
+            tr("commands.attribute.base_value.get.success").arg(description(t.a)).arg(in.game.display_name(t.row)).arg(result),
+            false);
+        return scaled(result, in.number("scale", 1.0));
+    }
+    static i32 attribute_base_set(Invocation& in) {
+        Attributed t;
+        if (!instance(in, t)) return 0;
+        const double value = in.number("value");
+        if (refused(in, t, value)) return 0;
+        const u32 a = t.a;
+        in.game.change_attribute(t.row, a, [a, value](entity::Attributes& at, u32 slot) { at.set_base(slot, a, value); });
+        in.success(
+            tr("commands.attribute.base_value.set.success").arg(description(a)).arg(in.game.display_name(t.row)).arg(value),
+            false);
+        return 1;
+    }
+    // "if (!getAttributes().resetBaseValue(attribute)) throw ERROR_NO_SUCH_ATTRIBUTE": the base of
+    // its type again, of an instance that exists - one that does not is not made.
+    static i32 attribute_base_reset(Invocation& in) {
+        Attributed t;
+        if (!with_attribute(in, t)) return 0;
+        const u32 a = t.a;
+        in.game.change_attribute(t.row, a, [a](entity::Attributes& at, u32 slot) { at.reset_base(slot, a); });
+        in.success(tr("commands.attribute.base_value.reset.success")
+                       .arg(description(a))
+                       .arg(in.game.display_name(t.row))
+                       .arg(in.game.ents_.attrs.base(t.slot, a)),
+                   false);
+        return 1;
+    }
+    static i32 attribute_modifier_add(Invocation& in) {
+        Game& g = in.game;
+        Attributed t;
+        if (!instance(in, t)) return 0;
+        const std::string_view id = in.string("id");
+        const double value = in.number("value");
+        const i32 op = in.which("add_value|add_multiplied_base|add_multiplied_total");
+        if (g.ents_.attrs.has_modifier(t.slot, t.a, id))
+            return in.fail(tr("commands.attribute.failed.modifier_already_present")
+                               .arg(id)
+                               .arg(description(t.a))
+                               .arg(g.display_name(t.row)));
+        // A size of its own by a modifier is one all the same; and a packet of an entity's
+        // modifiers has to fit a frame (Game::kMaxModifierBytes).
+        if (t.a == entity::attr::kScale)
+            return in.fail(Text::literal("Entities of another size are not supported by this server yet"));
+        if (refused(in, t, 0.0)) return 0;
+        if (g.ents_.attrs.weight(t.slot) + id.size() + 24 > kMaxModifierBytes)
+            return in.fail(Text::literal("An entity cannot carry that many attribute modifiers on this server"));
+        const u32 a = t.a;
+        g.change_attribute(t.row, a, [&](entity::Attributes& at, u32 slot) {
+            at.add_modifier(slot, a, entity::make_modifier(id, value, static_cast<u32>(op)), true);  // addPermanentModifier
+        });
+        in.success(tr("commands.attribute.modifier.add.success").arg(id).arg(description(a)).arg(g.display_name(t.row)), false);
+        return 1;
+    }
+    static i32 attribute_modifier_remove(Invocation& in) {
+        Game& g = in.game;
+        Attributed t;
+        if (!instance(in, t)) return 0;
+        const std::string_view id = in.string("id");
+        const u32 a = t.a;
+        bool removed = false;
+        g.change_attribute(t.row, a, [&](entity::Attributes& at, u32 slot) { removed = at.remove_modifier(slot, a, id); });
+        if (!removed)
+            return in.fail(tr("commands.attribute.failed.no_modifier").arg(description(a)).arg(g.display_name(t.row)).arg(id));
+        in.success(tr("commands.attribute.modifier.remove.success").arg(id).arg(description(a)).arg(g.display_name(t.row)),
+                   false);
+        return 1;
+    }
+    static i32 attribute_modifier_value(Invocation& in) {
+        Game& g = in.game;
+        Attributed t;
+        if (!with_attribute(in, t)) return 0;
+        const std::string_view id = in.string("id");
+        double result = 0;
+        if (!g.ents_.attrs.modifier_value(t.slot, t.a, id, result))
+            return in.fail(tr("commands.attribute.failed.no_modifier").arg(description(t.a)).arg(g.display_name(t.row)).arg(id));
+        in.success(tr("commands.attribute.modifier.value.get.success")
+                       .arg(id)
+                       .arg(description(t.a))
+                       .arg(g.display_name(t.row))
+                       .arg(result),
+                   false);
+        return scaled(result, in.number("scale", 1.0));
+    }
+
     static i32 gamemode(Invocation& in) {
         Game& g = in.game;
         const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
@@ -1687,6 +1829,17 @@ void Game::init_commands() {
     cmd::Registry& r = commands_;
     const std::string sources = "(" + std::string(kSoundSources) + ")";
 
+    // AttributeCommand.
+    const std::string attribute = "attribute <target:entity> <attribute:attribute> ";
+    r.add(attribute + "get [<scale:double>]", cmd::kGamemasters, &C::attribute_get);
+    r.add(attribute + "base set <value:double>", cmd::kGamemasters, &C::attribute_base_set);
+    r.add(attribute + "base get [<scale:double>]", cmd::kGamemasters, &C::attribute_base_get);
+    r.add(attribute + "base reset", cmd::kGamemasters, &C::attribute_base_reset);
+    r.add(attribute + "modifier add <id:identifier> <value:double> (add_value|add_multiplied_base|add_multiplied_total)",
+          cmd::kGamemasters, &C::attribute_modifier_add);
+    r.add(attribute + "modifier remove <id:attribute_modifier>", cmd::kGamemasters, &C::attribute_modifier_remove);
+    r.add(attribute + "modifier value get <id:attribute_modifier> [<scale:double>]", cmd::kGamemasters,
+          &C::attribute_modifier_value);
     // DataCommands: of merge, get, modify and remove, the one that only reads. Its targets in
     // the order of ALL_PROVIDERS.
     for (const std::string_view target : {"entity <target:entity>", "block <target:block_pos>", "storage <target:storage>"})

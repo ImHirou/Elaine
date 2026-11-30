@@ -169,7 +169,8 @@ void Game::answer_suggestions() {
         std::string_view line = r.line;
         const u32 slash = line.starts_with('/') ? 1 : 0;
         line.remove_prefix(slash);
-        commands_.suggest(line, players_[pi].level, &ask_server, this, found);
+        AskContext who{this, pi};
+        commands_.suggest(line, players_[pi].level, &ask_server, &who, found);
         // A StringRange counts chars as Java does, and from the slash.
         const u32 start = found.texts.empty() ? 0 : slash + utf16_length(line.substr(0, found.start));
         const u32 length = utf16_length(line.substr(found.start, found.length));
@@ -181,7 +182,34 @@ void Game::answer_suggestions() {
 // What the arguments marked minecraft:ask_server offer. TimeCommand.suggestTimeMarkers: the
 // time markers of the clock the line is about that are meant for commands; suggestTimelines:
 // the timelines that run on it.
-void Game::ask_server(void*, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+//
+// AttributeCommand: the modifiers of the attribute the line names, of the entity it names -
+// "suggestResource(getAttributeModifiers(getEntity(c, "target"), getAttribute(c, "attribute")))",
+// where getAttributeInstance makes the instance that is asked about: a line that was only typed
+// leaves the entity with that attribute. An entity that is none, or has no such attribute,
+// throws there, and nothing is suggested.
+void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+    if (asked.type == cmd::Type::kAttributeModifier) {
+        const AskContext& who = *static_cast<const AskContext*>(ctx);
+        Game& g = *who.game;
+        const cmd::Value* target = nullptr;
+        i32 a = -1;
+        for (const cmd::Parsed::Step& s : asked.steps) {
+            if (s.has_value && s.value.type == cmd::Type::kEntity) target = &s.value;
+            if (s.has_value && s.value.type == cmd::Type::kAttribute) a = s.value.integer;
+        }
+        if (!target || a < 0) return;
+        std::vector<u32> slots;
+        g.select(target->selector, g.source_of(who.player), false, slots);
+        if (slots.size() != 1) return;
+        const u32 slot = slots[0], row = g.ents_.by_slot(slot);
+        if (!g.ents_.attrs.has(slot, static_cast<u32>(a))) return;
+        g.change_attribute(row, static_cast<u32>(a), [a](entity::Attributes& at, u32 s) { at.touch(s, static_cast<u32>(a)); });
+        g.ents_.attrs.each_modifier(slot, static_cast<u32>(a), false, [&](std::string_view id, double, u32) {
+            if (cmd::suggests_resource(asked.typed, id)) out.emplace_back(id);
+        });
+        return;
+    }
     u32 clock = default_clock(reg::dimension_type::kOverworld);  // TimeCommand.getDefaultClock: the source's dimension's
     for (const cmd::Parsed::Step& s : asked.steps)
         if (s.has_value && s.value.type == cmd::Type::kClock) clock = static_cast<u32>(s.value.integer);

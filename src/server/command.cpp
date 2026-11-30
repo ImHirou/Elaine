@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "base/log.hpp"
+#include "entity/attributes.hpp"
 #include "proto/gen/current.hpp"
 #include "proto/identifier.hpp"
 #include "proto/wire.hpp"
@@ -204,6 +205,8 @@ constexpr TypeName kTypes[] = {
     {"component", Type::kComponent},
     {"storage", Type::kStorage},
     {"gamemode", Type::kGamemode},
+    {"attribute", Type::kAttribute},
+    {"attribute_modifier", Type::kAttributeModifier},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -614,7 +617,18 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(id);
             break;
         }
+        case Type::kAttributeModifier:
         case Type::kTimeMarker: ok = read_identifier(r, out.text, err); break;
+        case Type::kAttribute: {  // ResourceArgument.parse over minecraft:attribute
+            if (!read_identifier(r, out.text, err)) return false;
+            const u32 id = entity::find_attribute(out.text);
+            if (id == entity::attr::kCount) {  // (the cursor stays behind the name)
+                err = error_at(r, Text::translatable("argument.resource.not_found").arg(out.text).arg("minecraft:attribute"));
+                return false;
+            }
+            out.integer = static_cast<i32>(id);
+            break;
+        }
         case Type::kGamemode: {  // GameModeArgument.parse: the error stands behind the word
             const std::string_view name = read_unquoted(r);
             GameType mode;
@@ -819,14 +833,14 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
         u8 flags = static_cast<u8>(n.kind);  // TYPE_ROOT, TYPE_LITERAL, TYPE_ARGUMENT
         if (n.run) flags |= 4;               // FLAG_EXECUTABLE
         if (n.redirect != kNone) flags |= 8;
-        const std::string_view suggestions =
-            n.kind != Node::kArgument     ? std::string_view()
-            : !n.offers.empty()           ? "minecraft:ask_server"
-            : n.type == Type::kSound      ? "minecraft:available_sounds"
-            : n.type == Type::kSummonable ? "minecraft:summonable_entities"
-            : n.type == Type::kTimeline || n.type == Type::kTimeMarker || n.type == Type::kStorage
-                ? "minecraft:ask_server"  // (Registry::suggest answers)
-                : std::string_view();
+        const std::string_view suggestions = n.kind != Node::kArgument     ? std::string_view()
+                                             : !n.offers.empty()           ? "minecraft:ask_server"
+                                             : n.type == Type::kSound      ? "minecraft:available_sounds"
+                                             : n.type == Type::kSummonable ? "minecraft:summonable_entities"
+                                             : n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
+                                                     n.type == Type::kStorage || n.type == Type::kAttributeModifier
+                                                 ? "minecraft:ask_server"  // (Registry::suggest answers)
+                                                 : std::string_view();
         if (!suggestions.empty()) flags |= 16;  // FLAG_CUSTOM_SUGGESTIONS
         if (n.level > kAll) flags |= 32;        // FLAG_RESTRICTED: not for a source without permissions
         u32 children = 0;
@@ -892,7 +906,9 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                     break;
                 case Type::kClock: p = put_str(put_varint(p, argument::kResource), "minecraft:world_clock"); break;
                 case Type::kTimeline: p = put_str(put_varint(p, argument::kResource), "minecraft:timeline"); break;
+                case Type::kAttributeModifier:
                 case Type::kTimeMarker: p = put_varint(p, argument::kResourceLocation); break;
+                case Type::kAttribute: p = put_str(put_varint(p, argument::kResource), "minecraft:attribute"); break;
             }
             return suggestions.empty() ? p : put_str(p, suggestions);
         });
@@ -965,10 +981,14 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             const std::string unit = lower(line.substr(r.at));
             for (const std::string_view u : {"d", "s", "t", ""})
                 if (matches_sub_str(unit, u)) offer(r.at, u);
-        } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker) {  // SharedSuggestionProvider.suggestResource
+        } else if (n.type == Type::kTimeline || n.type == Type::kTimeMarker ||
+                   n.type == Type::kAttributeModifier) {  // SharedSuggestionProvider.suggestResource
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);
+        } else if (n.type == Type::kAttribute) {  // ResourceArgument.listSuggestions: the registry's elements
+            for (const entity::attr::Info& info : entity::attr::kInfo)
+                if (suggests_resource(typed, info.name)) offer(start, info.name);
         }
     }
     out = {};

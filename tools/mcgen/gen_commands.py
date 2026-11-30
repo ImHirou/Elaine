@@ -33,7 +33,7 @@ ARGUMENT_TYPES = ["brigadier:bool", "brigadier:float", "brigadier:double", "brig
 # Translation keys by their first part: what commands answer with, what a kick says, and the
 # names of the things those messages mention.
 LANG_PREFIXES = ("commands", "command", "argument", "arguments", "parsing", "chat", "multiplayer", "disconnect", "entity",
-                 "item", "block", "permissions", "snbt", "gameMode", "spectator")
+                 "item", "block", "permissions", "snbt", "gameMode", "spectator", "attribute")
 
 RARITIES = ["common", "uncommon", "rare", "epic"]  # Rarity, in ordinal order
 

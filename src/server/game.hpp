@@ -500,7 +500,11 @@ class Game {
     void find_spawn();
     void on_command_suggestion(u32 pi, const proto::sb::CommandSuggestion& c);
     void answer_suggestions();
-    static void ask_server(void* game, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
+    struct AskContext {  // who asks what a line could go on with
+        Game* game;
+        u32 player;
+    };
+    static void ask_server(void* who, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
     // ---- how fast the game ticks (server/time.cpp): ServerTickRateManager, with who is told
     void set_tick_rate(float rate);
     void set_frozen(bool frozen);

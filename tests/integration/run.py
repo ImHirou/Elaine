@@ -4168,6 +4168,109 @@ def attributes_are_told(srv: Server):
 
 
 @test()
+def attribute_command(srv: Server):
+    """/attribute (AttributeCommand): a base that is set, modifiers that are added and taken off,
+    what each is worth - told to its own client as it changes, reached as far as it says, kept
+    with the player when it leaves (but for the base of its speed, which is its abilities' again
+    with every visit, as on a vanilla server). What a vanilla server answers to every way of
+    writing it, right and wrong, is compared by tools/vanilla/command_probe.py."""
+    A = mc.ATTRIBUTE
+    SPEED, BLOCK_RANGE, LUCK = A["kMovementSpeed"], A["kBlockInteractionRange"], A["kLuck"]
+    walk = 0.10000000149011612
+    a = srv.client()
+    ja = join(a, "Alice")
+    a.send("player_loaded")
+    settle(a, ticks=6)
+    make_op(srv, a, "Alice")
+    alice, speed = player_name("Alice"), tr("attribute.name.movement_speed")
+
+    def said(line: str) -> dict:
+        got = run_command(a, line)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    # How fast she is: the base, as it is given and as her client is told.
+    assert said("attribute @s minecraft:movement_speed get") == tr("commands.attribute.value.get.success", speed, alice, walk)
+    assert said("attribute @s minecraft:movement_speed base set 0.3") == tr("commands.attribute.base_value.set.success", speed, alice, 0.3)
+    assert a.own_attributes[SPEED] == (0.3, [])
+    assert said("attribute @s movement_speed get 10") == tr("commands.attribute.value.get.success", speed, alice, 0.3)
+    # A modifier - permanent: kept with her - and what the attribute is worth with it.
+    fast = ("probe:fast", 1.0, 2)
+    assert said("attribute @s minecraft:movement_speed modifier add probe:fast 1 add_multiplied_total") == tr(
+        "commands.attribute.modifier.add.success", "probe:fast", speed, alice)
+    assert a.own_attributes[SPEED] == (0.3, [fast])
+    assert said("attribute @s minecraft:movement_speed get") == tr("commands.attribute.value.get.success", speed, alice, 0.6)
+    assert said("attribute @s minecraft:movement_speed modifier add probe:fast 2 add_value") == failure(
+        tr("commands.attribute.failed.modifier_already_present", "probe:fast", speed, alice))
+    assert said("attribute @s minecraft:movement_speed modifier value get probe:fast 3") == tr(
+        "commands.attribute.modifier.value.get.success", "probe:fast", speed, alice, 1.0)
+    assert said("attribute @s minecraft:movement_speed modifier remove probe:slow") == failure(
+        tr("commands.attribute.failed.no_modifier", speed, alice, "probe:slow"))
+    assert said("attribute @s minecraft:movement_speed base reset") == tr("commands.attribute.base_value.reset.success", speed, alice, walk)
+    assert a.own_attributes[SPEED] == (walk, [fast])
+    # What a player is not: a mob that follows.
+    assert said("attribute @s minecraft:follow_range get") == failure(
+        tr("commands.attribute.failed.no_attribute", alice, tr("attribute.name.follow_range")))
+    assert run_command(a, "attribute @s minecraft:nonsense get")["said"][0] == failure(
+        tr("argument.resource.not_found", "minecraft:nonsense", "minecraft:attribute"))
+    # ...and what this server would only half do, it does not do.
+    assert said("attribute @s minecraft:scale base set 2") == failure("Entities of another size are not supported by this server yet")
+    assert said("attribute @s minecraft:scale modifier add probe:tall 1 add_value") == failure(
+        "Entities of another size are not supported by this server yet")
+    assert said("attribute @s minecraft:scale base set 1") == tr("commands.attribute.base_value.set.success", tr("attribute.name.scale"), alice, 1.0)
+    assert said("attribute @s minecraft:max_health base set 40") == failure(
+        "Players with a health of their own are not supported by this server yet")
+    for i in range(200):        # (no end of modifiers: one packet names them all)
+        line = f"attribute @s minecraft:luck modifier add probe:a_modifier_with_a_long_name_{i} 1 add_value"
+        if said(line) != tr("commands.attribute.modifier.add.success", f"probe:a_modifier_with_a_long_name_{i}", tr("attribute.name.luck"), alice):
+            assert said(line) == failure("An entity cannot carry that many attribute modifiers on this server")
+            break
+    else:
+        raise AssertionError("no end to the modifiers of one entity")
+    assert 100 < i < 200 and len(a.own_attributes[LUCK][1]) == i
+
+    # How far she reaches is the attribute's to say (ServerGamePacketListenerImpl.handleUseItemOn:
+    # within blockInteractionRange() and one block more): a creative player's, five blocks.
+    give(a, 36, I["kStone"], 64)
+    a.send("move_player_pos_rot", struct.pack(">dddffB", 8.5, -60.0, 8.5, 0.0, 0.0, 1))
+    settle(a)
+    click(a, (8, -61, 13), 1, seq=1)                 # five blocks off: within reach
+    assert collect(a).get((8, -60, 13)) == mc.BLOCK["kStone"]
+    assert said("attribute @s minecraft:block_interaction_range base set 1") == tr(
+        "commands.attribute.base_value.set.success", tr("attribute.name.block_interaction_range"), alice, 1.0)
+    assert a.own_attributes[BLOCK_RANGE] == (1.0, [("minecraft:creative_mode_block_range", 0.5, 0)])
+    click(a, (8, -61, 14), 1, seq=2)                 # ...and no more
+    assert (8, -60, 14) not in collect(a)
+    assert said("attribute @s minecraft:block_interaction_range base set 12") == tr(
+        "commands.attribute.base_value.set.success", tr("attribute.name.block_interaction_range"), alice, 12.0)
+    click(a, (8, -61, 19), 1, seq=3)                 # eleven blocks off
+    assert collect(a).get((8, -60, 19)) == mc.BLOCK["kStone"]
+
+    # A mob: its health under the most it may have, once it has ticked (LivingEntity.onAttributeUpdated).
+    run_command(a, 'summon pig 10.5 -60 8.5 {Tags:["probe"]}')
+    pig, health = "@e[tag=probe,limit=1]", tr("attribute.name.max_health")
+    assert said(f"attribute {pig} minecraft:max_health base set 4")["translate"] == "commands.attribute.base_value.set.success"
+    settle(a, ticks=3)
+    (pig_id,) = of_type(a, "kPig")
+    assert a.entities[pig_id].attributes[A["kMaxHealth"]] == (4.0, []) and a.entities[pig_id].data[D_HEALTH] == (FLOAT, 4.0)
+    assert said(f"attribute {pig} minecraft:max_health base set 40")["with"][0] == health
+    settle(a, ticks=3)
+    assert a.entities[pig_id].attributes[A["kMaxHealth"]] == (40.0, []) and a.entities[pig_id].data[D_HEALTH] == (FLOAT, 4.0)
+    assert said("attribute @e[type=item,limit=1] minecraft:gravity get") == failure(tr("argument.entity.notfound.entity"))
+
+    # She leaves and comes back: the modifiers that were hers are hers, the base of her speed is
+    # her abilities' again - and of what she reaches by, her own.
+    a.close()
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a, ticks=6)
+    assert a.own_attributes[SPEED] == (walk, [fast]), a.own_attributes[SPEED]
+    assert a.own_attributes[BLOCK_RANGE] == (12.0, [("minecraft:creative_mode_block_range", 0.5, 0)])
+    assert len(a.own_attributes[LUCK][1]) == i
+
+
+@test()
 def water_spreads(srv: Server):
     """Water flows (FlowingFluid.tick): from a source a block every five game ticks, a level less
     each block, seven blocks far on flat ground - a diamond of 113 cells. With the source gone it
@@ -4777,7 +4880,7 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["data", "defaultgamemode", "deop", "fill", "gamemode", "give", "help", "kick", "kill", "list", "me", "msg",
+    assert sorted(tree) == ["attribute", "data", "defaultgamemode", "deop", "fill", "gamemode", "give", "help", "kick", "kill", "list", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
@@ -4802,6 +4905,18 @@ def command_tree_and_operators(srv: Server):
     assert pitch["properties"] == {"min": 0.0, "max": 2.0}
     entity = tree["summon"]["children"]["entity"]
     assert (entity["parser"], entity["properties"], entity["suggestions"]) == ("kResource", {"registry": "minecraft:entity_type"}, "minecraft:summonable_entities")
+    # /attribute: the attribute is one of a registry the client has (it completes it itself); the
+    # modifier that is taken off or asked about is the server's to suggest, the one that is added nobody's.
+    attribute = tree["attribute"]["children"]["target"]["children"]["attribute"]
+    assert (attribute["parser"], attribute["properties"], attribute.get("suggestions")) == ("kResource", {"registry": "minecraft:attribute"}, None)
+    assert list(attribute["children"]) == ["get", "base", "modifier"] and attribute["children"]["get"]["executable"]
+    assert list(attribute["children"]["base"]["children"]) == ["set", "get", "reset"]
+    modifier = attribute["children"]["modifier"]["children"]
+    assert list(modifier) == ["add", "remove", "value"]
+    assert (modifier["remove"]["children"]["id"]["parser"], modifier["remove"]["children"]["id"]["suggestions"]) == ("kResourceLocation", "minecraft:ask_server")
+    assert modifier["add"]["children"]["id"].get("suggestions") is None
+    value = modifier["add"]["children"]["id"]["children"]["value"]
+    assert (value["parser"], value["properties"]) == ("kDouble", {}) and list(value["children"]) == ["add_value", "add_multiplied_base", "add_multiplied_total"]
     assert tree["tp"]["redirect"] == "teleport" and not tree["tp"]["children"] and tree["tp"]["restricted"]
     assert list(tree["teleport"]["children"]) == ["location", "destination", "targets"]
     assert tree["teleport"]["children"]["destination"]["properties"] == {"amount": "single", "type": "entities"}

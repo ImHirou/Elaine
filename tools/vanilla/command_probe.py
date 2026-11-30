@@ -65,7 +65,12 @@ from pace import Lockstep, console_of  # noqa: E402
 LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "player_look_at", "sound", "stop_sound", "add_entity",
           "remove_entities", "entity_event", "commands", "disconnect", "set_entity_data", "container_set_slot",
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
-          "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera"}
+          "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes"}
+# What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
+# client reads of what it sees. A vanilla server tells every viewer all of them: of another's
+# attributes the rest is left out of both recordings, on purpose.
+SHOWN_ATTRIBUTES = {mc.ATTRIBUTE[k] for k in ("kScale", "kNameTagDistance", "kBelowNameDistance", "kMaxHealth", "kBlockInteractionRange")}
+ATTRIBUTE_NAMES = {v: k[1:] for k, v in mc.ATTRIBUTE.items() if k not in ("kCount", "kOperations", "kSuppliers") and not k.startswith("kAdd")}
 # The sounds a recording keeps beside the one of an item given: what a lock and a sign say.
 SIGN_SOUNDS = {mc.SOUND[k]: k for k in ("kBlockChestLocked", "kItemDyeUse", "kItemInkSacUse", "kItemGlowInkSacUse",
                                         "kItemHoneycombWaxOn", "kBlockSignWaxedInteractFail")}
@@ -1520,6 +1525,10 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                         value["with"][1].get("translate") == "commands.tick.sprint.report":
                     rows.append((name, f"{key} {_plain(value['with'][0])} commands.tick.sprint.report (how fast is each server's own)"))
                     continue
+                if key == "commands.attribute.modifier.value.get.success" and value["with"][0] == "minecraft:random_spawn_bonus":
+                    # What Mob.finalizeSpawn drew for this mob: each server's own (here it is made of the mob's UUID).
+                    rows.append((name, f"{key} {value['with'][0]} of {mc.snbt(value['with'][1])}: <drawn>"))
+                    continue
                 if key == "commands.seed.success":
                     # The seed is each world's own; how it is said - in brackets, green, copied by a click - is compared.
                     seed = value["with"][0]["with"][0]["text"]
@@ -1669,6 +1678,20 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     rows.append(row)
             elif name == "set_camera":
                 rows.append((name, "its own eyes" if r.varint() == own_id else "another's"))
+            elif name == "update_attributes":
+                # Of each attribute its base and all its modifiers - in the order of the attributes'
+                # ids: a vanilla server's is that of a set of objects, another every run.
+                eid, told = r.varint(), {}
+                for _ in range(r.varint()):
+                    attribute, base = r.varint(), r.f64()
+                    told[attribute] = (base, [(r.str(), r.f64(), r.varint()) for _ in range(r.varint())])
+                r.done()
+                kept = {a: v for a, v in told.items() if eid == own_id or a in SHOWN_ATTRIBUTES}
+                if kept:
+                    # (Another's, as it appears, goes where its add_entity goes: to the end of the step.)
+                    (rows if eid == own_id else appeared).append(
+                        (name, ("its own: " if eid == own_id else "another's: ") +
+                         "; ".join(f"{ATTRIBUTE_NAMES[a]} {base!r} {modifiers}" for a, (base, modifiers) in sorted(kept.items()))))
             elif name == "remove_entities" and st.get("section") == "gamemode":
                 rows.append((name, f"{r.varint()} of them"))            # a player who became a spectator
             elif name == "commands":

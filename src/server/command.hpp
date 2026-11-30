@@ -63,40 +63,42 @@ enum Level : u8 { kAll = 0, kModerators = 1, kGamemasters = 2, kAdmins = 3, kOwn
 
 // What an argument is read as: the argument types of vanilla that have a parser here.
 enum class Type : u8 {
-    kBool,            // bool
-    kInt,             // int, int(min), int(min,max)
-    kFloat,           // float, ...
-    kDouble,          // double, ...
-    kWord,            // word: up to the next space
-    kString,          // string: a word, or "a quoted phrase"
-    kGreedy,          // greedy: the rest of the line
-    kEntity,          // entity: one entity - a name, a UUID or a selector
-    kEntities,        // entities: any number
-    kPlayer,          // player: one player
-    kPlayers,         // players: any number
-    kProfile,         // profile: players by name, online or not (GameProfileArgument)
-    kBlockPos,        // block_pos: "1 2 3", "~ ~1 ~", "^ ^ ^2"
-    kVec3,            // vec3: the same with fractions; whole numbers mean the middle of the block
-    kRotation,        // rotation: yaw and pitch
-    kBlockState,      // block_state: stone, oak_stairs[facing=east]
-    kBlockPredicate,  // block_predicate: the same, or #tag
-    kItem,            // item: stone, diamond_sword[damage=3,!lore]
-    kItemPredicate,   // item_predicate: stone, #tag, *
-    kIdentifier,      // identifier: namespace:path
-    kSound,           // sound: an identifier the client completes from the sounds it has
-    kSummonable,      // summonable: an entity type /summon takes
-    kMessage,         // message: the rest of the line, as chat
-    kAnchor,          // anchor: feet or eyes
-    kTime,            // time, time(min): a number of ticks - "10", "10t", "3s", "1.5d"
-    kClock,           // clock: a world clock (minecraft:world_clock)
-    kTimeline,        // timeline: a timeline (minecraft:timeline); the server suggests them
-    kTimeMarker,      // time_marker: an identifier; the server suggests a clock's time markers
-    kNbtCompound,     // nbt_compound: {a:1b} - a compound tag as text (CompoundTagArgument)
-    kNbtTag,          // nbt_tag: any tag as text (NbtTagArgument)
-    kNbtPath,         // nbt_path: Items[{Slot:0b}].id
-    kComponent,       // component: a text component as SNBT - "hi", {text:"hi",color:"red"}
-    kGamemode,        // gamemode: survival, creative, adventure or spectator (the id in `integer`)
-    kStorage,         // storage: the identifier of a command storage; the server suggests those there are
+    kBool,               // bool
+    kInt,                // int, int(min), int(min,max)
+    kFloat,              // float, ...
+    kDouble,             // double, ...
+    kWord,               // word: up to the next space
+    kString,             // string: a word, or "a quoted phrase"
+    kGreedy,             // greedy: the rest of the line
+    kEntity,             // entity: one entity - a name, a UUID or a selector
+    kEntities,           // entities: any number
+    kPlayer,             // player: one player
+    kPlayers,            // players: any number
+    kProfile,            // profile: players by name, online or not (GameProfileArgument)
+    kBlockPos,           // block_pos: "1 2 3", "~ ~1 ~", "^ ^ ^2"
+    kVec3,               // vec3: the same with fractions; whole numbers mean the middle of the block
+    kRotation,           // rotation: yaw and pitch
+    kBlockState,         // block_state: stone, oak_stairs[facing=east]
+    kBlockPredicate,     // block_predicate: the same, or #tag
+    kItem,               // item: stone, diamond_sword[damage=3,!lore]
+    kItemPredicate,      // item_predicate: stone, #tag, *
+    kIdentifier,         // identifier: namespace:path
+    kSound,              // sound: an identifier the client completes from the sounds it has
+    kSummonable,         // summonable: an entity type /summon takes
+    kMessage,            // message: the rest of the line, as chat
+    kAnchor,             // anchor: feet or eyes
+    kTime,               // time, time(min): a number of ticks - "10", "10t", "3s", "1.5d"
+    kClock,              // clock: a world clock (minecraft:world_clock)
+    kTimeline,           // timeline: a timeline (minecraft:timeline); the server suggests them
+    kTimeMarker,         // time_marker: an identifier; the server suggests a clock's time markers
+    kNbtCompound,        // nbt_compound: {a:1b} - a compound tag as text (CompoundTagArgument)
+    kNbtTag,             // nbt_tag: any tag as text (NbtTagArgument)
+    kNbtPath,            // nbt_path: Items[{Slot:0b}].id
+    kComponent,          // component: a text component as SNBT - "hi", {text:"hi",color:"red"}
+    kGamemode,           // gamemode: survival, creative, adventure or spectator (the id in `integer`)
+    kStorage,            // storage: the identifier of a command storage; the server suggests those there are
+    kAttribute,          // attribute: an entity attribute (minecraft:attribute), its id in `integer`
+    kAttributeModifier,  // attribute_modifier: an identifier; the server suggests the modifiers the line's attribute has
 };
 
 // "~1": relative to where the source is; "^1": along where it looks (all three or none).
