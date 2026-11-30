@@ -208,7 +208,7 @@ whole before an entity is made of it; what this server cannot make is refused in
 own: a baby (`Age` below 0), a small armor stand, a marker - each another body to the physics,
 which has no recording of them - and a name with a part of a text that is not read. Not read
 at all: what a class below those saves (a pig's variant, a villager's trades), `UUID`,
-attributes, effects, passengers. `NoGravity` reaches the body of what moves here (a mob, a primed
+effects, passengers. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of what moves here (a mob, a primed
 TNT, a falling block: `Entity.getGravity` is 0 for it), and stays with its chunk.
 
 ### Wax and the axe (`server/transformers.cpp`)
@@ -350,6 +350,177 @@ and an adventurer using things). What differs:
   behind it; here it is shown as it is. A client ends with the same data. (Seen where a spectator
   turns creative right after a teleport brought it into view: `flags 32`, then `flags 0`.)
 
+### Attributes (`entity::Attributes`, `server/attributes.cpp`)
+
+Every living entity has an `AttributeMap`: forty attributes in 26.3, of which its type's
+supplier gives it some thirty with a base each (`DefaultAttributes`), and on each a base that may
+be set and modifiers that come and go. Nearly every entity is exactly what its supplier makes
+it, and that decides the layout:
+
+- **The tables** are generated (`tools/mcgen/gen_attributes.py`, from what `mcgen.py gamedata`
+  extracted: `attributes.hpp`): the registry in its order - an attribute's id on the wire - with
+  default, range and whether clients are told; the 75 suppliers the 93 living types share, each
+  a row of bases; the modifiers that are static fields of the game's classes. The generator
+  stops at a supplier whose base lies outside its attribute's range: then the base is the value,
+  and a table lookup answers `getAttributeValue` for an entity nobody changed.
+- **`Head`, 16 bytes a slot**: which instances exist (40 bits), where the entity's own are (24),
+  which of them clients are yet to be told (40), its supplier and one flag. Vanilla makes an
+  instance when it is first asked for (`AttributeMap.getInstance`) and from then on tells
+  clients of it and saves it, so "exists" is state of its own - a pig that has ticked once
+  has a `movement_speed`, one that has not has none - and it is all the state most entities
+  ever have.
+- **`Own`**, for the few with an instance that is not its supplier's: a base that was set,
+  modifiers. A player has one (a creative player reaches further by a modifier); a mob that
+  nobody touched has none. The bonus `Mob.finalizeSpawn` puts on every mob's `follow_range`
+  would give every mob one, so it is not kept as a modifier: a flag says it is there, its
+  amount is made of the mob's UUID when it is asked for, and it becomes a modifier like any
+  other when something writes to that instance. Spawning or loading a mob allocates nothing.
+- **Nothing here is walked by a tick.** What every tick reads of every entity comes from its
+  type - a `phys::Kind` made once a type - unless one bit beside the entity's `Mover` says its
+  attributes are its own, and one bit of the entity's `flags` (which the tracker's pass has in
+  a register anyway) says there is something to tell. An entity that is what its type is costs
+  neither pass a byte it did not read before.
+
+**A value, to the bit.** `AttributeInstance.calculateValue` is three sums - the base and what
+`add_value` adds; that times each `add_multiplied_base`, added up; the whole times one plus
+each `add_multiplied_total` - then clamped to the attribute's range (`sanitizeValue`: a NaN is
+the least it may be; the base itself is kept as it was given). Each sum runs over
+`modifiersByOperation.get(op).values()`, and that is an `Object2ObjectOpenHashMap<Identifier,
+AttributeModifier>` of fastutil: the order is the map's - a table of 32 slots, a key at
+`mix(hashCode) & mask` or in the next free slot, walked from the last slot down, grown to 64
+when the 25th key goes in and shrunk again under a quarter full, refilled from the old table's
+last slot down. In floating point the order shows, so `entity::OpMap` is that map, written
+from its bytecode (`put`, `shiftKeys`, `rehash`). It is held to the real thing in two ways: a
+unit test runs it against the map written out with arrays as fastutil has them, under puts and
+removals drawn at random among keys that crowd a few slots; and `command_probe.py` has a script
+(`attribute_sums`) that adds and removes modifiers on a player's luck so that the order is put
+to the test - ids that want the same slot, a chain that wraps from the last slot to the first,
+removals that move keys back, 56 of one operation, then few enough that the table is refilled
+twice - and asks the value 21 times. What a vanilla server answered is
+`tests/unit/data/attribute_sums.bin` (`command_probe.py vectors`); summed in the order the
+modifiers came, 17 of the 21 would differ.
+
+An instance has three maps in vanilla - by id (an array map: the order on the wire), the
+permanent ones (the same: what is saved), and by operation (what is summed) - and they do not
+always hold the same: loading a tag (`AttributeInstance.apply`) puts a modifier into the map of
+its operation without taking one of that id out of another's, so an id that a tag names under
+two operations is summed twice and can be named, and removed, once. They are three here too.
+
+**What follows from a change** is one function's business (`Game::attribute_changed`, which
+`change_attribute` wraps around every write): the flag for the tracker; for a mob, whether the
+attributes its tick reads are still its type's, and that it is not at rest any more - a tick
+that is passed by must be one that changes nothing; and what vanilla does about a changed
+attribute only at the end of the entity's own tick (`LivingEntity.refreshDirtyAttributes` ->
+`onAttributeUpdated`): a health that is more than `max_health` allows now is cut to it then
+- a tick later than the command, and not at all while the game stands still - and raising the
+most a mob may have heals nothing. A living entity nothing here ticks (a bat, a fish) is looked
+at when the entities tick.
+
+The writers vanilla has without anybody asking, each read from its class: `LivingEntity.aiStep`
+asks for the speed in the entity's first tick (the frost of powder snow is taken off it:
+`removeFrost`), which makes that instance; `ServerPlayer.updatePlayerAttributes` asks for a
+player's two reaches and what it transmits to locator bars every tick, and keeps a modifier on
+each for who is creative or crouches - here when the mode, the pose or one of the three changed;
+`LivingEntity.setSprinting` takes `minecraft:sprinting` off the speed and puts it on, whatever
+it was before; `Mob.finalizeSpawn` (a mob that no tag describes: `/summon` without one, an egg).
+
+**A tag's `attributes`** are read by a codec (`AttributeInstance.Packed.LIST_CODEC`), which is
+no layout: what it makes of a list with something wrong in it was asked of a vanilla server
+(`command_probe.py`, section attribute). Of the list, what could be read: an element that is
+no compound, has no id or names no attribute is passed over, and so is an attribute the
+entity's type has not got. A base that is missing or no number is 0. Of the modifiers the ones
+that are whole. An attribute named twice has the later base and the modifiers of both. Health
+is read after the attributes and held to them; where the tag names none it is all the entity
+may have. `/data get` shows what `AttributeMap.pack` would save: every instance that exists
+with its base, its permanent modifiers behind it.
+
+**On disk** an entity's attributes are a block of their own, not a tag (a chunk's entities,
+version 4, behind the record of what can be alive; a player's file, version 3): a flag byte,
+the instances that exist as a VarLong, and those that say more than their supplier - attribute,
+base, permanent modifiers. A mob that is what its kind is costs three to six bytes. Read back,
+every instance is dirty, as after `AttributeMap.apply`: whoever sees the entity is told again.
+A player's `movement_speed` has the base of its abilities - 0.1f - again with every visit
+(`Player.readAdditionalSaveData`): a speed that is to last is a modifier.
+
+**Who is told** (`Tracker::sync_attributes`, `pair`; `cb::UpdateAttributes`). Vanilla sends
+`update_attributes` from two places of `ServerEntity`: with the entity as it appears, in its
+bundle behind its data, every instance that exists and is one clients are told of
+(`getSyncableAttributes`); and, behind the data of an update, the ones that changed since
+(`getAttributesToSync`) - to everybody who sees the entity and to its own client. An attribute
+that changed waits for an update: the interval, a velocity, or data that changed. The packet
+carries the base and all modifiers of each attribute it names, and the client puts them in the
+place of what it had. All of that is so here, but for who gets what:
+
+- the entity's **own client**: everything, as in vanilla (a client moves its own player by its
+  speed, its gravity, its step, and reaches as far as it is told);
+- who **merely sees** it: the attributes a client reads of what it sees, `entity::kShown` -
+  `scale` (`LivingEntityRenderer.extractRenderState`, `refreshDimensions`),
+  `name_tag_distance` and `below_name_distance` (`LivingEntityRenderer.extractNameTags`: the
+  named entity's own), `max_health` (`Wolf.getTailAngle`, `IronGolem.getCrackiness`) and
+  `block_interaction_range` (`BrushItem.onUseTick`, which a client runs for every player it
+  sees using one);
+- who **looks through** it (a spectator's camera): what its own client is told - at once when
+  the camera is set, and from then on. A camera reads the speed of the player it is in for
+  its field of view (`Camera.tickFov`) and how far behind it hangs (`camera_distance`).
+
+That list was read off the 26.3 client: every class of it that names an attribute or one of
+the getters that read one, and on whose entity each can run - the local player, the camera's
+entity, what the local player rides, or anything it sees. A remote player's `aiStep` is
+`RemotePlayer`'s own, which travels nowhere; a mob is moved by a client only while that client
+rides it (nothing is ridden here: when something is, its rider is told as a camera is). What
+vanilla's way costs is the reason: every time anybody starts or stops sprinting, 45 bytes to
+everyone who sees it - 22 KiB a keypress in a crowd of 500 - and with every mob that appears
+its speed, which no client that does not ride it reads. Here a mob that is what its kind is
+puts no attribute on the wire at all, and a player that appears brings its block reach.
+`entity_probe.py` and `command_probe.py` leave what a viewer is not told out of both
+recordings, and put a packet's attributes in the order of their ids (vanilla's is that of a
+set of objects, another every run); what is left is the same on both servers.
+
+A mob's health is shown with it where it is not what its kind is made with, and again when it
+changes (`DATA_HEALTH_ID`; vanilla sends it with everything that lives, and a client makes the
+mob with the same health by itself).
+
+**What it costs.** Numbers of 2026-11-30 (release build, i5-9300H), taken while the machine
+was in use for other things: read them to ten per cent or worse, and as what to measure again
+when all the benchmarks are. `bench attributes`: a value of an entity that is what its type
+is, about 2.5 ns - of its own, about the same; a base that is set with four modifiers to sum
+again, some 40 ns; a sprint switched on and off, some 120 ns; the `Kind` of a tick from an
+entity's own attributes, 5 ns, where its type's is 3 ns; `update_attributes` of a sprinting
+player written and framed, some 26 ns. Against the commit before attributes (`bench tracker`
+and `bench physics`, three times each on either binary, turn by turn): the tracker's pass over
+a crowd of 500 and over 20 000 mobs came out the same (0.16 ms, 1.6 ms), a tick of physics
+within 5 % either way by row and in no direction - which is what two runs of one binary
+differed by. The crowd of 500 over real sockets (`run.py -k crowd_500 --slow`) sent the same
+bytes a tick; its tick times scattered by a fifth between runs of either binary, the tracker's
+part between 0.33 and 0.43 ms before and 0.35 and 0.51 ms after: no difference that this
+measurement can show, and none that it can rule out.
+
+**Not as vanilla, or not there.**
+
+- A `scale` other than 1 is refused - by `/attribute`, in a tag, of an egg. An entity is
+  moved, pushed and hit at the size of its type; one of another size would be shown as what it
+  is not here. (Its size is `EntityDimensions.scale`, and a mob that grows is moved clear of
+  the blocks around it: `Entity.fudgePositionAfterSizeChange`, a search over voxel shapes.)
+- A player's `max_health` is refused: a player has no health here yet.
+- More than 8 KiB of modifiers on one entity are refused (`Game::kMaxModifierBytes`: the ids
+  and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
+  a frame.
+- What nobody writes: the modifiers of what is worn and held (the `attribute_modifiers`
+  component is not read) and of enchantments, effects (which are permanent modifiers there),
+  the frost of powder snow on the speed, what a zombie, a horse or a slime draws or sets for
+  itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`,
+  `AbstractCubeMob.setSize`), a baby's speed. `oxygen_bonus` is asked for when a mob's eyes are
+  under water and it cannot breathe there (`LivingEntity.decreaseAirSupply`): no air is counted
+  here, so that instance is not made.
+- What nobody reads yet is kept, shown and told all the same: `safe_fall_distance` and
+  `fall_damage_multiplier` (no fall damage), `knockback_resistance`, the attack and mining
+  attributes, `armor`, the waypoint ranges (no locator bar), `jump_strength` and a mob's
+  `movement_speed`, `follow_range`, `tempt_range` and `flying_speed` (no brain).
+- `ServerPlayer.updatePlayerAttributes` runs when something it asks about changed, not every
+  tick: the same modifiers at the same ticks, for everything a command or the game can do.
+- The amount of a mob's spawn bonus is made of its UUID, not drawn.
+- The order of attributes in a packet and in what `/data get` shows is that of their ids.
+
 ### What a tick of this costs
 
 `bench tracker` (i5-9300H, `release`), every player walking and turning every tick:
@@ -406,9 +577,9 @@ Read off a diff against a vanilla 26.3 server (`tools/vanilla/entity_probe.py`: 
 watching the other walk, turn, sneak, sprint, jump, swim, leave and return). Walking, turning, the head
 lagging a tick, sneaking, sprinting flags, swimming (the flag and the pose), options, range, leaving: the same bytes. What differs:
 
-- `update_attributes` (a player's own creative reach comes from there too: the server reaches as
-  far as the mode says, `Game::block_reach`, and tells nobody), the locator bar
-  (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a player walk).
+- The locator bar (`waypoint`): not sent. Nor are footsteps (`sound`, to those who hear a
+  player walk). (`update_attributes` is sent, and compared: "Attributes", above - with what a
+  viewer is not told of another's left out of both recordings.)
 - Vanilla 26.x simulates a player's movement on the server as well as on the client. From that it
   knows a player stands on the ground before the client says so, and it infers jumps, which
   viewers get as `set_entity_motion`. We take the on-ground flag from the client's packets and
@@ -2017,9 +2188,10 @@ a world that is not kept: nothing is written, and no chunk ever leaves memory.
 
 What is kept of a player is one small file, `<level-name>/playerstate/<uuid>.bin`: where it
 stood, how it looked about, whether it was on the ground or flying, its game mode and the one
-before, the slot in hand and the inventory - a version byte (2; a file of version 1, which has
-no game mode, is read), then the fields, the stacks in the form a client sends them in
-(`server/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
+before, the slot in hand and the inventory, its attributes - a version byte (3; a file of
+version 2, which has no attributes, and one of version 1, which has no game mode either, are
+read), then the fields, the stacks in the form a client sends them in, the attributes as
+`entity::Attributes` writes them (`server/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
 imported world brings along; this directory is ours alone.
 
 **Written** when the player leaves, whichever way (`Game::remove_player`: `PlayerList.remove`
@@ -3418,8 +3590,9 @@ None of it is touched unless a command runs.
   stand's; of what the server does not keep, the value a fresh one has. Not written: the
   entries of the classes below those (a pig's `variant`, an animal's `InLove`); of a player
   everything about what does not exist here (food, experience, the recipe book, the ender
-  chest). `attributes` are a fresh entity's - its speed, and a mob's follow range with the
-  bonus `Mob.finalizeSpawn` draws, made of its UUID here instead of kept. A mob is never
+  chest). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
+  where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
+  follow range is made of its UUID here. A mob is never
   left-handed (one in twenty is). A player's `Motion` is zero where vanilla's stands under one
   tick of gravity.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
@@ -3702,6 +3875,9 @@ LuaJIT, one state, tick thread only. The intended shape:
   hooks sit at the two choke points that already exist (`Game::on_packet` for inbound, `write_packet`
   callers for outbound).
 - Lua errors never unwind through C++ frames (no exceptions here): all calls go through `lua_pcall`.
+- An entity's attributes are read by value (`entity::Attributes::value(slot, attribute)`: plain numbers by
+  integer ids) and written through the game's one way in (`Game::change_attribute`), which is what a
+  binding has to call: a write past it tells no client and wakes nothing.
 - Commands are the first piece of this that exists: `Game::commands()` takes a syntax line, a C
   function and a pointer (see "Commands"), and the handler reads typed values by name. A plugin's
   `register_command("heal <targets:players> [<amount:int(1,20)>]", fn)` is that call with a
@@ -3716,8 +3892,9 @@ Roughly in dependency order:
    it - and with it the first lighting of a chunk on a worker -
    the players of an imported world, the update tags of the block entities that are kept as tags,
    export to Anvil.
-2. **Entities**: the table, the tracker and physics exist (see "Entities", "Physics"). Next:
-   attributes, the inferred jump, then mobs - spawning, AI; fluids. Known headroom in the tracker at 20 000 mobs: a
+2. **Entities**: the table, the tracker, physics and attributes exist (see "Entities", "Physics"). Next:
+   an entity of another size (`scale`: its box everywhere, and vanilla's search for room when it grows), what
+   equipment adds to attributes, the inferred jump, then mobs - spawning, AI. Known headroom in the tracker at 20 000 mobs: a
    summary bitmap over each row (the fan-out and the "what do I see" walk scan 320 mostly-zero words
    per player: 17 % and part of 53 % of that tick).
 3. (Chunk pacing is there: `PlayerChunkSender`.)

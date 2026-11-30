@@ -23,6 +23,7 @@
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
 #include "entity/visibility.hpp"
+#include "phys/physics.hpp"
 
 namespace benchmark {
 
@@ -140,7 +141,74 @@ void scenario(const char* name, Sim& sim, u32 mob_every) {
 
 }  // namespace
 
+// Attributes (entity::Attributes): what it costs to ask one - of an entity that is what its type
+// is, and of one with a base and modifiers of its own - to change one, to make the Kind a tick of
+// physics takes from an entity's own, and to write what a sprinting player's client is told.
+void attribute_benchmarks() {
+    namespace attr = entity::attr;
+    if (!selected("attributes")) return;
+    Store store;
+    Tracker tracker(store, 256);
+    Store::Moves mv;
+    constexpr u32 kEntities = 4096;
+    std::vector<u32> slots;
+    for (u32 i = 0; i < kEntities; ++i)
+        slots.push_back(store.slot[tracker.spawn(i < 64 ? et::kPlayer : et::kPig, i < 64, Uuid{7, i}, i, 64, 0, 0, 0, mv)]);
+    entity::Attributes& at = store.attrs;
+    u32 i = 0;
+    double sum = 0;
+    bench("attributes: a value, as its type has it", 1, "M/s", [&] {
+        i = (i + 1) & (kEntities - 1);
+        sum += at.value(slots[i], attr::kGravity);
+    });
+    // Half of them with a gravity of their own, and four modifiers on it.
+    for (u32 k = 64; k < kEntities; k += 2) {
+        at.set_base(slots[k], attr::kGravity, 0.02);
+        for (const char* id : {"bench:a", "bench:b", "bench:c", "bench:d"})
+            at.add_modifier(slots[k], attr::kGravity, entity::make_modifier(id, 0.001, attr::kAddValue), true);
+    }
+    bench("attributes: a value, its own", 1, "M/s", [&] {
+        i = (i + 2) & (kEntities - 1);
+        sum += at.value(slots[i | 64], attr::kGravity);
+    });
+    u32 sets = 0;
+    constexpr u32 kOwn = (kEntities - 64) / 2;
+    bench("attributes: a base set (four modifiers summed)", 1, "M/s", [&] {
+        // (Another base every time round: one that is the base already is not set.)
+        at.set_base(slots[64 + 2 * (sets % kOwn)], attr::kGravity, ((sets / kOwn) & 1) ? 0.03 : 0.04);
+        ++sets;
+    });
+    bench("attributes: sprinting on and off", 1, "M/s", [&] {  // LivingEntity.setSprinting, twice
+        i = (i + 1) & 63;
+        at.remove_modifier(slots[i], attr::kMovementSpeed, attr::kSprinting.id);
+        at.add_modifier(slots[i], attr::kMovementSpeed, entity::fixed_modifier(attr::kSprinting), false);
+        at.remove_modifier(slots[i], attr::kMovementSpeed, attr::kSprinting.id);
+    });
+    // What Game::tick_living does for an entity whose attributes are its own, before it ticks.
+    bench("attributes: a tick's Kind, of an entity's own", 1, "M/s", [&] {
+        i = (i + 2) & (kEntities - 1);
+        const u32 slot = slots[i | 64];
+        const phys::Kind kind =
+            phys::living_kind(et::kPig, {at.value(slot, attr::kGravity), at.value(slot, attr::kStepHeight),
+                                         at.value(slot, attr::kFrictionModifier), at.value(slot, attr::kAirDragModifier),
+                                         at.value(slot, attr::kBounciness), at.value(slot, attr::kWaterMovementEfficiency),
+                                         at.value(slot, attr::kMovementEfficiency), at.value(slot, attr::kBurningTime)});
+        sum += kind.gravity;
+    });
+    bench("attributes: a tick's Kind, of its type", 1, "M/s", [&] { sum += phys::living_kind(et::kPig).gravity; });
+    // update_attributes of a player that sprints: its speed with the modifier, framed.
+    for (u32 k = 0; k < 64; ++k) at.add_modifier(slots[k], attr::kMovementSpeed, entity::fixed_modifier(attr::kSprinting), false);
+    base::ByteBuf out(1 << 16);
+    bench("attributes: update_attributes, a sprinting player's", 1, "M/s", [&] {
+        i = (i + 1) & 63;
+        if (out.len > (1u << 15)) out.clear();
+        tracker.write_attributes(i, 1ull << attr::kMovementSpeed, out);
+    });
+    g_sink = static_cast<u64>(sum) + out.len;
+}
+
 void entity_benchmarks() {
+    attribute_benchmarks();
     std::mt19937 rng(4);
     const auto uniform = [&](double span) { return (static_cast<double>(rng() % 100000) / 100000.0 - 0.5) * span; };
 

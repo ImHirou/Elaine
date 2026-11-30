@@ -82,6 +82,7 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `ClientboundPlayerChatPacket` | VarInt global index (the server's count per recipient, from 0), sender UUID, VarInt index, optional 256-byte signature (no length), `SignedMessageBody.Packed` (content of 256 chars, long ms, long salt, VarInt count of at most 20 packed signatures: VarInt id + 1, or 0 and the 256 bytes), optional component, `FilterMask` (VarInt type; 2 is followed by a `BIT_SET`), `ChatType.Bound` (holder: registry id + 1; the name; an optional target name) - `proto::cb::PlayerChatTail` |
 | `ClientboundSetTimePacket` | long game time, then a map: VarInt count x (VarInt `world_clock` id, `ClockNetworkState`: **VarLong** total ticks, float partial tick, float rate - 0 for a clock that stands). No day time, no "tick day time" flag: 26.x has clocks - `proto::cb::SetTime` |
 | `ClientboundCommandSuggestionsPacket` | VarInt id, VarInt start, VarInt length (chars, in the line as the client sent it), VarInt count x (string, optional tooltip component) |
+| `ClientboundUpdateAttributesPacket` | VarInt entity, VarInt count (at most 128) x (`AttributeSnapshot`: the attribute's id in `minecraft:attribute` as a VarInt, double base, VarInt n x (identifier, double amount, VarInt operation id)) - the base and *all* modifiers of each attribute named; the client replaces what it had, and throws for an entity that is not alive - `proto::cb::UpdateAttributes` |
 | `ServerboundChatCommandSignedPacket` | command, long timestamp, long salt, up to 8 x (argument name of 16 chars, 256-byte signature), then `LastSeenMessages.Update`: VarInt offset, 20 bits as 3 bytes, a checksum byte |
 
 All rows above were read from the 26.3 jar. If you meet a codec that is not in the table, read its
@@ -174,6 +175,20 @@ pseudo-code did not). Where a counter's first value matters, read the `dup_x1` i
   In src/worldgen, `Math.sin` / `cos` are `jmath::sin` / `cos` (never `std::sin`): exact wherever the argument comes
   from a float, once the formula it is made by is a domain in `tools/mcgen/extract/WorldgenMath.java` (`mcgen.py
   worldgen math` asks the JVM about every such argument).
+- **Attributes** (`net.minecraft.world.entity.ai.attributes`): an `AttributeInstance` is made when it is first
+  asked for (`AttributeMap.getInstance` - `getValue` and `getBaseValue` fall back on the type's supplier and make
+  nothing), and from then on it is what clients are told of and what is saved: who calls `getAttribute(...)`, and
+  when, is behaviour (every living entity's first `aiStep`, `ServerPlayer.tick`, a command's suggestions). The three
+  sets of an `AttributeMap` hash their keys by identity, so the order of attributes in a packet or a saved list is
+  another every run - but the modifiers of one operation are summed in the order of an
+  `Object2ObjectOpenHashMap<Identifier, ...>`, which is the same every run and decides the last bit
+  (`entity::OpMap`). fastutil is not in the server jar: `javap -p -c -cp
+  .cache/mc/<version>/datagen/libraries/it/unimi/dsi/fastutil/*/fastutil-*.jar it.unimi.dsi.fastutil.objects.<Class>`.
+  `onAttributeUpdated` runs at the end of the entity's own tick (`refreshDirtyAttributes`), not where the attribute
+  changed. Only `ServerEntity` sends `update_attributes` (`sendPairingData`, `sendDirtyEntityData`); what a *client*
+  reads of another entity's attributes is in the client jar (`LivingEntityRenderer`, `Camera`, `BrushItem`,
+  `Wolf`, `IronGolem`). What a codec makes of a wrong `attributes` tag (DataFixerUpper keeps what of a list it could
+  read; a base of the wrong type is 0) is not in the bytecode: `tools/vanilla/command_probe.py -k attribute` asks.
 - **Collision shapes** are `VoxelShape`s: coordinates per axis and a bit a cell. `mcgen.py blockdata` writes both the
   boxes and that grid (`collision_grids`); most joined shapes have exactly the lines their boxes' faces cut, 42 of
   330 have more (a piston's head, a straw bed). `getFaceShape(direction)` is the layer of cells at 1e-7 inside
