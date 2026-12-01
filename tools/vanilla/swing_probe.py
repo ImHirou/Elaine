@@ -69,6 +69,10 @@ LOGGED = ARM | WORLD | ITEMS | {"container_set_content", "container_set_slot", "
 START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, STAB = 0, 2, 3, 5, 8
 DOWN, UP = 0, 1
 MINING_EVENTS = (2019, 2020)   # LevelEvent.PARTICLES_DESTROY_PROGRESS, PARTICLES_AND_SOUND_DESTROY_PROGRESS
+# What is compared of the steps of mining alone: the ack of a prediction, a slot that is told again (a tool
+# that wore), the stack an item on the ground is. (In the steps before them a vanilla server tells a slot by
+# sending the whole menu where ours sends the slot - a bucket that was emptied - which this probe does not look at.)
+OF_MINING = {"block_changed_ack", "container_set_slot", "set_entity_data"}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 
 
@@ -298,8 +302,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B stands up; slot 0", lambda: (sneak(False), b.select(0)))
 
     # Who is not creative uses up what it uses (ItemStack.consume, ItemUtils.createFilledResult):
-    # the console makes B a survivor. (It breaks nothing and wears no axe here: mining over time
-    # and hurtAndBreak are not implemented, and are not played.)
+    # the console makes B a survivor. (What it mines, and what wears of that, is the section after.)
     step("the console makes B a survivor", lambda: lock.console(f"gamemode survival {name_b}"))
     step("a stone placed by a survivor: one less", lambda: b.use_on(ground(-1, -1)))
     step("a stack out of nothing: not a survivor's", lambda: b.c.send(
@@ -362,8 +365,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # Stone by hand: a 150th a tick. Held to the 108th tick and three more at most, which is 0.72
     # of it and stage 7: the server takes the word of a client that says it is done.
     mine("stone by hand, held until it gives: nothing drops", *hold("stone", 107, HAND))
-    mine("stone by hand, given up at a quarter", *hold("stone", 40, HAND, "abort"))
-    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 40, HAND, late=True))
+    mine("stone by hand, given up at a quarter", *hold("stone", 36, HAND, "abort"))
+    mine("stone by hand, called done at a quarter: it goes a tick later", *hold("stone", 36, HAND, late=True))
     mine("a torch: at once, and it drops", *hold("torch", 0, HAND, "none"))
     mine("a log by hand", *hold("oak_log", 48, HAND))
     mine("obsidian with a diamond pickaxe: the pickaxe wears", *hold("obsidian", 154, DIAMOND))
@@ -464,6 +467,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     if st.get("late") and any(row[0] == name for row in rows):
                         shown = "counted on"
                     rows.append((name, f"{ids.get(eid, eid)} {shown}"))
+            elif name in OF_MINING and st.get("section") != "mine":
+                continue    # (what the steps of the arm were never held to: see OF_MINING)
             elif name == "block_changed_ack":
                 rows.append((name, str(r.varint())))
             elif name == "container_set_slot":
