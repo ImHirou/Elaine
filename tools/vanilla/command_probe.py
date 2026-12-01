@@ -24,8 +24,11 @@ server suggests for the lines a client asks it about - and health (sections dama
 every way of writing `/damage`, what a hit sends to whom, the cooldown of hits, what is
 invulnerable, a mob's death, a player's with the message everyone reads, the death screen and
 all that comes back with it, and the falls a bot takes by its own packets. For those two
-sections the world is one a player can be hurt in: on a vanilla server the probe puts the
-difficulty up and the regeneration of health off, and back afterwards. A player's ticks are its
+sections the world is one a player can be hurt in: the probe puts the difficulty up and the
+regeneration of health off, and back afterwards - and hunger (sections difficulty and food):
+`/difficulty` and the one game rule, what a sprint, a jump and a hit cost a player (its four
+numbers read after each), how one that is full heals, how one with nothing starves on each
+difficulty, what a peaceful world gives back. A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
 `diff` lines two recordings up step by step.
@@ -1864,6 +1867,8 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         shown = {mc.DATA["kPose"]: "pose", mc.DATA["kHealth"]: "health", mc.DATA["kAirSupply"]: "air"}
         # (A mob as it appears: vanilla says how healthy it is, ours where that is not its kind's.)
         fresh = whose(eid) == "another's" and st["step"].lstrip("/").split(" ")[0] in ("summon", "tp")
+        if "peaceful, and it does" in st["step"]:     # (the health on the way to whole: see set_health)
+            shown.pop(mc.DATA["kHealth"])
         return [(name, f"{whose(eid)}: {shown[k]} {data[k][1]!r}") for k in sorted(data) if k in shown and not fresh], []
     if name == "remove_entities":   # (in the order of a set, where they are several: at the end of the step, sorted)
         return [], [("~" + name, f"{whose(r.varint())}") for _ in range(r.varint())]

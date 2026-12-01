@@ -12,7 +12,9 @@ the first swing is half over, hits A, places blocks with either hand, clicks whe
 placed, breaks the blocks again, drops items around a punch, punches and stabs with a spear,
 empties buckets of water and lava beside itself and fills them again - and, as a survivor, mines:
 holds the button down on a block until the server has counted so many ticks, lets go too early,
-changes its mind, with a tool, with the wrong one, with one that is nearly worn out.
+changes its mind, with a tool, with the wrong one, with one that is nearly worn out - and eats
+(`--only=eat`): an apple, a stew, honey, milk, chorus fruit, a slice of cake, with either hand,
+and every way of stopping half way.
 Every packet either of them receives about B's arm, about a block or as a sound is logged per
 step with its bytes. `diff` lines two recordings up step by step.
 
@@ -40,6 +42,9 @@ Reading the diff:
     too early goes a tick later, and the others are shown cracks of a stage that is the low byte
     of a tick count ("counted on", whatever it was). Beside a build or a test run a bot is late by
     more than that now and then, and a step ends a stage further on: run it again.
+  * Eating: how loud and how high a bite sounds is each server's own draw, and so is where a
+    chorus fruit takes its eater - the rows say which sound and that it went. A vanilla server
+    swings the arm twice for a slice of cake (one row).
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
     vanilla"): what a hit does besides the swing, the spear.
 """
@@ -406,6 +411,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # B is given its food while it may make it. (Who is full eats what can always be eaten: to be
     # hungry takes a long run - tools/vanilla/command_probe.py, section food.)
     section[0] = "eat"
+    stood = tuple(b.pos)      # (where the chorus fruit takes it from, and the console back to)
     step("B is given food", lambda: (b.give(36, "kApple", 3), b.give(37, "kSuspiciousStew"), b.give(38, "kHoneyBottle", 2),
                                      b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
                                      b.give(42, None), b.give(45, None), b.select(0)))
@@ -435,7 +441,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # everyone with the particles of the way (entity event 46, level event 2017) and a sound; and
     # not again for a second (cooldown, which runs out by itself). The console takes B back.
     step("chorus fruit takes its eater elsewhere", {0: lambda: b.select(5), 3: b.use, 40: b.use}, ticks=75)
-    step("the console takes B back", lambda: lock.console("tp {} {} {} {}".format(name_b, *b.pos)), ticks=10)
+    step("the console takes B back", lambda: lock.console("tp {} {} {} {}".format(name_b, *stood)), ticks=10)
     step("the console makes B creative after eating", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)

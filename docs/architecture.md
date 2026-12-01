@@ -789,7 +789,8 @@ what it cannot vouch for. Read today:
   again (`item::tag_component`: every compound in the order of its HashMap).
 
 That is 93 of the 122. Not read: the behaviour components - what an item *does* (food,
-consumable, tool, weapon, equippable, attribute modifiers, death protection, what it may be
+consumable, tool, weapon, equippable - an item's own food, consumable and tool are tables the
+server reads, a stack's own is refused; attribute modifiers, death protection, what it may be
 placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
 entry written out in place of its name (a trim material, an instrument); and in a text the
 parts listed under "Text components".
@@ -2298,8 +2299,10 @@ and a return bring to the one it happens to and to one who watches. They are the
   body at rest (`Game::rest_velocity`: -0.0784, as a vanilla server has it of one that stands);
 - `forceSendPlayerSupportBlocks`: vanilla sends the blocks under a player again when its client
   says it stands where the server's own body does not. A movement check, and not here;
-- the saturation a client is told (vanilla's falls as it heals; nothing heals here), and a
-  world that is peaceful: the probe puts vanilla's difficulty up and its regeneration off;
+- the saturation a client is told, in these two sections: a peaceful world - the one the other
+  sections are played in - adds a point of it every twentieth tick a player has had, which is as
+  many as each server took. (Hunger has sections of its own: "Hunger and eating".) For both, the
+  probe puts the difficulty up and the regeneration of health off, on either server;
 - two positions in one loop are a kick on a vanilla server; here they are two legs. And vanilla
   takes no move at all of a client that has not said its level is there (`player_loaded`), for
   sixty ticks at most; here only the dead do not move.
@@ -2309,13 +2312,107 @@ it expects, never for a number of ticks.
 
 ### What is not there
 
-Attack and armor (the user's scope); enchantments and effects on a hit; a difficulty (damage that
-scales with it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
-everything that can hurt does); hunger and regeneration; experience; a mob's own `drop_chances` and `DeathLootTable`, and what
+Attack and armor (the user's scope); enchantments and effects on a hit; damage that scales with
+the difficulty (it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
+everything that can hurt does); experience; a mob's own `drop_chances` and `DeathLootTable`, and what
 nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
 rider, a raid's captain - which is as the mob is made; who lit a
 TNT; an open trapdoor over a ladder as something to climb; fire as a block, lightning, anvils,
 stalactites, the world border, a wither's or a warden's own; statistics and advancements.
+
+## Hunger and eating (src/server/food.hpp, eating.cpp, src/item/food.*, tools/mcgen/gen_food.py)
+
+### Four numbers, and one tick
+
+A player's hunger is `FoodData`'s four fields - food, saturation, exhaustion, a timer - and
+`server/food.hpp` is the class as pure functions over them: `food_add` (clamped as vanilla clamps,
+saturation never above the food), `food_exhaust` (no more than forty), `food_tick`, which says
+what the tick asks of the player (a heal of so much, a hit of starvation) and leaves doing it to
+the game. The expressions are vanilla's, in float; `tests/unit/food_test.cpp` walks every branch.
+
+It is ticked where `ServerPlayer.doTick` ticks it - after the body's tick, before the client is
+told its health (`Game::tick_player_health`): first what the player is using (`tick_use`), then a
+peaceful world's regeneration (`ServerPlayer.tickRegeneration`: by the player's own `tickCount`),
+then `FoodData.tick`. A player's ticks are the server's loops, frozen game or not. `set_health`
+goes out when the health, the food, or *whether there is any saturation* is another than the
+client was told - not when the saturation changes: a client that is full knows how much it has
+left only at the moment it has none.
+
+What tires a player comes through `Game::cause_exhaustion`, which is `Player.causeFoodExhaustion`
+- nothing, for one nothing hurts:
+
+- a way (`Game::moved_so_far`: `ServerPlayer.checkMovementStatistics`), by the centimetre and
+  rounded as Java rounds: swimming, or with its eyes or body in water, a hundredth of a point a
+  block; sprinting on the ground a tenth; walking nothing;
+- a jump: a packet that says "in the air" and is higher than the one before, from a player that
+  was on the ground (`handlePlayerPositionChange`) - a twentieth, a fifth when sprinting;
+- a mined block (`Block.playerDestroy`), and a hit, by what its damage type says (most nothing,
+  lava and an explosion a tenth: `gen::damage::kTypes`).
+
+The difficulty is the world's (`Game::difficulty_`: the setting, `/difficulty`) and everyone is
+told it (`change_difficulty`). A dedicated vanilla server sets its world's difficulty from
+`server.properties` with every start; so it is a setting here and not kept in `world.json`.
+Hunger is all that asks it yet.
+
+### An item that is used over time
+
+Eating was the first use of an item that lasts (`server/eating.cpp`). In 26.x no item class
+has a part in it: `Item.use` asks the stack's `consumable` component, which starts
+`LivingEntity`'s "using item" - a stack, a hand and a count of ticks - and when the count runs
+out the component's listeners hear of it, `food` among them. Here that state is three fields of
+the player (`Player::use`: the item, the hand, the ticks left) and one byte of the entity table
+(`entity::Store::living_flags`, LivingEntity's flags: 1 using, 2 with the off hand), which the
+tracker sends like any other synchronized value.
+
+What an item is to eat is a row of a table (`gen::food::kEdibles`, made by
+`tools/mcgen/gen_food.py` of the items' own components: how long, which sound, drink or bite,
+what it feeds, what is left of it, how long before the next, whether it takes its eater
+elsewhere). A patch can only take a component away - one that sets `food` or `consumable` is
+refused where every behaviour component is (`item/components.cpp`) - so `item::edible_of` reads
+the row and asks the patch what it removed.
+
+The order of a use is vanilla's: `use_item` -> not a spectator's, not on its cooldown ->
+`Consumable.canConsume` (`Player.canEat`: whom nothing hurts, what can always be eaten, who is
+hungry) -> `startUsingItem`: whoever sees the player is sent what that hand holds once more
+(`set_equipment`) and the flags. No arm swings (the result is CONSUME), and nothing of its menu is
+sent while it eats. Every tick of the player's after that asks whether the hand still holds that
+item - the item, whatever became of the stack - plays the munching to the others every fourth
+tick once seven have passed (`shouldEmitParticlesAndSounds`), and counts down. At nothing:
+entity event 9 to the eater alone, the bite once more to the others, then - the food's part -
+the bite for everyone, what it feeds, the burp; the effects; one off the stack, unless its
+holder has no end of them; what is left of it, in the hand if that was the last, else with the
+rest or on the ground; the cooldown.
+
+### What is left out
+
+There are no effects on this server. An item that gives some (a golden apple, rotten flesh, a
+spider's eye, suspicious stew) is eaten for the rest of what it is; one that takes them away
+(honey: poison; milk: all of them) does all it would, there being none; and what is consumed for
+the effects it gives and nothing else - a potion, the ominous bottle - is not used at all
+(`UNPORTED_CONSUMABLES`). How loud and how high a bite sounds is drawn from the game's source,
+not the entity's own sequence. A candle on a whole cake makes a candle cake in vanilla; that
+block's class is not ported, and the click does nothing.
+
+### Compared with vanilla
+
+`command_probe.py`, section `food`: a bot sprints, jumps, is hit, heals, runs until it has
+nothing and starves, on normal, easy and hard, and comes back; after every step its four numbers
+are read (`/data get`), and every `set_health` is compared with its saturation. Section
+`difficulty`: `/difficulty` and the game rule, every answer. They are the same, but for:
+
+- a jump. A vanilla server moves a player's body by itself as well (see "A player's body"), and
+  that body is in the air for some ticks after a jump whatever the client says: a second packet
+  "up from the ground" within them is no jump there. Here the client's word is taken. A client
+  cannot jump again before it has landed; a bot can, so the probe lets a while pass;
+- the velocity a jump has on a vanilla server (0.42 up, told to the others) and the blocks under
+  a player that are sent again: both of that same body, both in "Health and damage";
+- a peaceful world heals by the player's `tickCount` and FoodData by a timer of its own: how
+  the two fall together is each run's chance, so of that step only "healed whole" is compared.
+
+`swing_probe.py`, section `eat`: an apple by a creative player, what a full survivor may and may
+not eat, a stew, honey, milk, every way a use ends, the off hand, an adventurer, a cake, chorus
+fruit with its teleport and cooldown. No step differs. (Vanilla swings the arm twice for a slice
+of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
 
 ## The world's life cycle (src/world/dimension.*, store.*, region.*, chunk_io.*, src/base/workers.*, src/server/chunks.cpp, persist.cpp, import.cpp)
 
@@ -2450,9 +2547,10 @@ a world that is not kept: nothing is written, and no chunk ever leaves memory.
 
 What is kept of a player is one small file, `<level-name>/playerstate/<uuid>.bin`: where it
 stood, how it looked about, whether it was on the ground or flying, its game mode and the one
-before, the slot in hand and the inventory, its attributes - a version byte (3; a file of
-version 2, which has no attributes, and one of version 1, which has no game mode either, are
-read), then the fields, the stacks in the form a client sends them in, the attributes as
+before, the slot in hand and the inventory, its attributes, its health with what a fire and the
+water left of it, its hunger - a version byte (5; the files of the versions before, each of which
+has less to say, are read: a player has all the health and food a new one has where its file
+says nothing of them), then the fields, the stacks in the form a client sends them in, the attributes as
 `entity::Attributes` writes them (`server/player_data.hpp` has the layout). Vanilla keeps its own under `players/`, which an
 imported world brings along; this directory is ours alone.
 
@@ -2575,7 +2673,7 @@ What does differ, and is a gap rather than a difference of the import:
 
 - **Players of an imported world.** `players/` of a vanilla world is left alone: whoever played
   there starts anew here. Of our own players, what is not kept is what does not exist yet -
-  health, food, experience, effects, a game mode, an ender chest.
+  experience, effects, an ender chest.
 - **A whole terrain generator.** Flat ground, the overworld's bare rock ("World generation"), or
   nothing.
 - **Export** back to Anvil; a converter for worlds saved by another data version.
