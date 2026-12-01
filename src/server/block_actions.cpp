@@ -264,16 +264,6 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!p.spectator() && !on_cooldown(p, held)) use_consumable(pi, held, u.hand);
         return;
     }
-    // ...a weapon that is held out (KINETIC_WEAPON: a spear) is held out - "player.startUsingItem(hand);
-    // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down. (After
-    // what is worn, and what blocks, in Item.use; no item is two of them.)
-    if (const item::combat::Kinetic* k = item::kinetic_of(held); k && held.equip_slot() == item::kNoEquipSlot) {
-        if (p.spectator() || on_cooldown(p, held)) return;
-        start_using(pi, u.hand, 72000);  // Item.getUseDuration
-        if (k->sound != item::combat::kNoSound)
-            play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
-        return;
-    }
     // ...then what is worn goes on (Equippable.swapWithEquipmentSlot), in the place of what was.
     if (held.equip_slot() != item::kNoEquipSlot && item::swappable(held)) {
         if (p.spectator() || on_cooldown(p, held)) return;
@@ -286,6 +276,20 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         else
             p.menu.send_changes(out(pi), p.threshold);
         dirty_[pi] |= kEquipDirty;
+        return;
+    }
+    // ...what blocks is held up (BLOCKS_ATTACKS: a shield) - "player.startUsingItem(hand); return CONSUME" -
+    if (item::blocks_of(held)) {
+        if (!p.spectator() && !on_cooldown(p, held)) start_using(pi, u.hand, 72000);  // Item.getUseDuration
+        return;
+    }
+    // ...a weapon that is held out (KINETIC_WEAPON: a spear) is held out - "player.startUsingItem(hand);
+    // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down.
+    if (const item::combat::Kinetic* k = item::kinetic_of(held)) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        start_using(pi, u.hand, 72000);  // Item.getUseDuration
+        if (k->sound != item::combat::kNoSound)
+            play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
     }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,

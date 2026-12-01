@@ -21,7 +21,11 @@
 // it), then the enchantments of that armor (getDamageAfterMagicAbsorb: DAMAGE_PROTECTION).
 //
 // What is NOT here, each left out where vanilla has it:
-//   * effects (resistance, fire resistance), the totem, shields (applyItemBlocking), absorption;
+// Before any of it, what a player holds up may take the hit (apply_item_blocking: a shield's
+// BLOCKS_ATTACKS).
+//
+// What is NOT here, each left out where vanilla has it:
+//   * effects (resistance, fire resistance), the totem, absorption;
 //   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
 //     it is on normal;
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
@@ -328,6 +332,16 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     // LivingEntity.hurtServer
     if (dead_or_dying(row)) return false;
     if (damage < 0.0f) damage = 0.0f;
+    // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
+    // as it was held when the hit came, whatever the hit then did to it.
+    const item::combat::Blocks* shield = nullptr;
+    float kept_off = 0.0f;
+    if (player && UNLIKELY(players_[row].use.remaining > 0)) {
+        shield = item::blocks_of(equipment(row, players_[row].use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand));
+        if (shield) kept_off = apply_item_blocking(row, source, damage);
+    }
+    damage = damage - kept_off;
+    const bool blocked = kept_off > 0.0f;
     if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
     // What comes down on a head (an anvil, a stalactite) wears what is on it, and takes a quarter less.
     if (UNLIKELY(source.is(dmg::kTagDamagesHelmet)) && !equipment(row, item::equip::kHead).empty()) {
@@ -351,18 +365,27 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     }
     const bool full = taken.hit == entity::Hit::kFull;
     if (full) {
-        // ServerLevel.broadcastDamageEvent
-        cb::DamageEvent event{ents_.net_id(row), source.type};
-        if (source.cause != entity::kNoEntity) event.cause = static_cast<i32>(source.cause) + 1;
-        if (source.direct != entity::kNoEntity) event.direct = static_cast<i32>(source.direct) + 1;
-        event.has_position = source.has_position;
-        event.x = source.pos[0], event.y = source.pos[1], event.z = source.pos[2];
-        scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, event);
-        tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
-        if (player) out(row).append(scratch_.data, scratch_.len);
-        if (!source.is(dmg::kTagNoImpact)) mark_hurt(row);
-        if (!source.is(dmg::kTagNoKnockback)) {
+        if (blocked && shield) {
+            // BlocksAttacks.onBlocked: the hit on the shield is heard, at a pitch that is drawn - and
+            // that is told in the place of the hit.
+            if (shield->block_sound != item::combat::kNoSound)
+                play_sound(shield->block_sound, cb::Sound::kSourcePlayers, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                           0.8f + random_float() * 0.4f);
+        } else {
+            // ServerLevel.broadcastDamageEvent
+            cb::DamageEvent event{ents_.net_id(row), source.type};
+            if (source.cause != entity::kNoEntity) event.cause = static_cast<i32>(source.cause) + 1;
+            if (source.direct != entity::kNoEntity) event.direct = static_cast<i32>(source.direct) + 1;
+            event.has_position = source.has_position;
+            event.x = source.pos[0], event.y = source.pos[1], event.z = source.pos[2];
+            scratch_.clear();
+            write_packet(scratch_, s_.compression_threshold, event);
+            tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+            if (player) out(row).append(scratch_.data, scratch_.len);
+        }
+        if (!source.is(dmg::kTagNoImpact) && (!blocked || damage > 0.0f)) mark_hurt(row);
+        // (A hit that was kept off whole throws nobody.)
+        if (!source.is(dmg::kTagNoKnockback) && !(blocked && damage <= 0.0f)) {
             // dealDefaultKnockback: away from where it came from - a place, or what hit
             double xd = 0.0, zd = 0.0;
             const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
@@ -371,7 +394,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
             else if (direct != kNone)
                 xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];
             knockback(row, kDefaultKnockback, xd, zd);
-            if (player) {  // ServerPlayer.indicateDamage
+            if (player && !blocked) {  // ServerPlayer.indicateDamage
                 const float dir =
                     static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875 - static_cast<double>(ents_.yaw[row]));
                 send(row, cb::HurtAnimation{ents_.net_id(row), dir});
@@ -391,7 +414,77 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
         play_sound(gen::sound::kEnchantThornsHit, player ? cb::Sound::kSourcePlayers : cb::Sound::kSourceHostile, ents_.x[row],
                    ents_.y[row], ents_.z[row], 1.0f, 1.0f);
-    return true;
+    return !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
+}
+
+// LivingEntity.applyItemBlocking, of a player (nothing else uses an item): how much of a hit what
+// it holds up takes. A stack with BLOCKS_ATTACKS that has been up for its delay blocks what does
+// not get by it (bypassed_by) and comes from before its holder - within the angle of each of its
+// reductions, measured on the ground from where the head looks to where the hit came from - and
+// wears for it. A blow by something alive that is not kept off whole throws the holder (blockedByItem),
+// and a weapon that disables blocking - an axe - puts the shield down for its seconds (BlocksAttacks.disable).
+float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage) {
+    if (!(damage > 0.0f)) return 0.0f;
+    Player& p = players_[pi];
+    const u32 slot = p.use.hand == 0 ? item::equip::kMainhand : item::equip::kOffhand;
+    const item::combat::Blocks* b = item::blocks_of(equipment(pi, slot));
+    // getItemBlockingWith: "getUseDuration() - useItemRemaining >= blocksAttacks.blockDelayTicks()"
+    if (!b || 72000 - p.use.remaining < static_cast<i32>(std::lround(b->block_delay_seconds * 20.0f))) return 0.0f;
+    if (b->bypassed_by && source.is(b->bypassed_by)) return 0.0f;
+    // DamageSource.getSourcePosition: the place it names, or where what hit is.
+    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+    double angle = 3.1415927410125732;  // (double) (float) Math.PI: from nowhere is from behind
+    if (source.has_position || direct != kNone) {
+        const double sx = source.has_position ? source.pos[0] : ents_.x[direct],
+                     sz = source.has_position ? source.pos[2] : ents_.z[direct];
+        // "calculateViewVector(0.0f, getYHeadRot())", and "new Vec3(to.x, 0.0, to.z).normalize()"
+        const float real_y = -ents_.head_yaw[pi] * 0.017453292f;
+        const double vx = static_cast<double>(phys::mth_sin(static_cast<double>(real_y)) * phys::mth_cos(0.0)),
+                     vz = static_cast<double>(phys::mth_cos(static_cast<double>(real_y)) * phys::mth_cos(0.0));
+        double tx = sx - ents_.x[pi], tz = sz - ents_.z[pi];
+        const double length = std::sqrt(tx * tx + tz * tz);
+        if (length < 1.0E-5)
+            tx = tz = 0.0;
+        else
+            tx /= length, tz /= length;
+        angle = std::acos(tx * vx + tz * vz);
+    }
+    // BlocksAttacks.resolveBlockedDamage
+    float kept_off = 0.0f;
+    for (u32 i = 0; i < b->reductions; ++i) {
+        const item::combat::Reduction& r = item::combat::kReductions[b->first_reduction + i];
+        if (angle > static_cast<double>(0.017453292f * r.horizontal_blocking_angle)) continue;
+        kept_off = kept_off + hit::clamp(r.base + r.factor * damage, 0.0f, damage);
+    }
+    kept_off = hit::clamp(kept_off, 0.0f, damage);
+    // hurtBlockingItem: ItemDamageFunction.apply - nothing for less than its threshold.
+    if (kept_off >= b->wear_threshold) {
+        const i32 by = floor_int(static_cast<double>(b->wear_base + b->wear_factor * kept_off));
+        if (by > 0) wear(pi, slot, by);
+    }
+    if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
+        // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
+        if (!(kept_off >= damage)) knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
+        // Player.blockUsingItem: what the attacker's weapon says of blocking (LivingEntity.getSecondsToDisableBlocking:
+        // the WEAPON of the stack it holds).
+        const float seconds = item::weapon_of(equipment(direct, item::equip::kMainhand)).disables_blocking;
+        const float cooldown = seconds * b->disable_cooldown_scale;
+        if (seconds > 0.0f && cooldown > 0.0f) {
+            const u32 ticks = static_cast<u32>(std::lround(cooldown * 20.0f));
+            const u16 what = static_cast<u16>(equipment(pi, slot).item());
+            if (ticks > 0 && !equipment(pi, slot).empty()) {
+                // ItemCooldowns.addCooldown, LivingEntity.stopUsingItem, and the sound of it
+                std::erase_if(p.cooldowns, [&](const Player::Cooldown& c) { return c.item == what; });
+                p.cooldowns.push_back({what, p.ticks + ticks});
+                send(pi, cb::Cooldown{world::item_name(what), ticks});
+                stop_using(pi);
+                if (b->disabled_sound != item::combat::kNoSound)
+                    play_sound(b->disabled_sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.8f,
+                               0.8f + random_float() * 0.4f);
+            }
+        }
+    }
+    return kept_off;
 }
 
 // EnchantmentHelper.isImmuneToDamage: an enchantment of what it holds or wears, in the slot the

@@ -306,7 +306,7 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
           "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
           "item.armor.equip_iron", "entity.wind_charge.wind_burst", "item.spear.hit", "item.spear.attack", "item.spear.use",
-          "item.spear.lunge_1"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
+          "item.spear.lunge_1", "item.shield.block", "item.shield.break"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator"]
 
 

@@ -574,6 +574,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("an axe on A in iron: nine come to less, and both pieces wear by two", {0: lambda: b.select(AXE), 30: lambda: hit(a.entity_id)},
          ticks=40)
     step("a tired fist on A in iron: of a light hit armor keeps more", lambda: tired_hit(a.entity_id), ticks=24)
+    # A shield (BLOCKS_ATTACKS): held up for a quarter of a second it takes what comes from before its
+    # holder - heard, at a pitch that is drawn - wears by what it took of three points and more, and
+    # an axe puts it down for five seconds. A is given one while it may make it, and looks at B.
+    step("A is given a shield, and is a survivor again", {
+        0: lambda: lock.console(f"gamemode creative {name_a}"),
+        4: lambda: (a.give(45, "kShield"), a.look(EAST, 0.0)),
+        8: lambda: lock.console(f"gamemode survival {name_a}")}, ticks=14)
+    step("A raises it; a fist on it: kept off, and heard", {0: lambda: (a.use(1), b.select(FIST)), 20: lambda: hit(a.entity_id)}, ticks=30)
+    step("a sword on it: six kept off, and the shield wears by seven", {0: lambda: b.select(SWORD_), 20: lambda: hit(a.entity_id)}, ticks=30)
+    step("an axe on it: the shield is down, and not to be raised for five seconds",
+         {0: lambda: b.select(AXE), 30: lambda: hit(a.entity_id), 34: lambda: a.use(1)}, ticks=40)
+    step("...which pass", ticks=110)
+    step("A turns its back and raises the shield: a fist from behind is a fist",
+         {0: lambda: (a.look(90.0, 0.0), b.select(FIST)), 2: lambda: a.use(1), 20: lambda: hit(a.entity_id),
+          26: lambda: a.action(RELEASE_USE)}, ticks=32)
     step("A is creative for the rest", lambda: lock.console(f"gamemode creative {name_a}"), ticks=6)
     step("B looks east again", lambda: (b.select(FIST), b.look(EAST, 0.0)), ticks=6)
     # The mace (MaceItem): a blow that comes down on its victim is harder by how far - four points a block
@@ -771,7 +786,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     if not mine or event.endswith((".ambient", ".step")) or not (
                             (abs(x - bx) <= 4 and abs(z - bz) <= 4) or (abs(x - ax) <= 1 and abs(z - az) <= 1)):
                         continue
-                    if event.startswith(("entity.player.attack.", "item.")):
+                    if event.startswith("item.shield."):       # (at a pitch the server draws)
+                        rows.append((name, f"{event} source {source} volume {r.f32():g}"))
+                    elif event.startswith(("entity.player.attack.", "item.")):
                         rows.append((name, f"{event} source {source} volume {r.f32():g} pitch {r.f32():g}"))
                     else:
                         rows.append((name, f"{event} source {source}"))

@@ -7937,6 +7937,66 @@ def a_spear(srv: Server):
     assert b.slots[37][2]["kDamage"] == 2, "a point for the hit, a point for the lunge"
 
 
+@test(gamemode="survival")
+def a_shield(srv: Server):
+    """BLOCKS_ATTACKS (the shield's component; LivingEntity.applyItemBlocking): held up for a quarter
+    of a second it takes what comes from before its holder - no hit is told, the block is heard,
+    whoever dealt it hears that it did nothing - and wears by what it took of three points and more.
+    From behind it takes nothing. An axe puts it down, and it cannot be raised for five seconds."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_axe")
+    S = mc.SOUND
+    USING = mc.DATA["kLivingEntityFlags"]
+    BYTE = mc.SERIALIZER["kByte"]
+    seq = iter(range(1, 100))
+    run_command(a, "give Alice shield")
+    settle(a, b)
+
+    def raise_it(yaw: float) -> None:
+        use(a, next(seq), yaw, 0.0)
+        collect(a)
+        settle(a, b, ticks=10)
+
+    # Alice looks east, at Bob, and raises it; Bob, two blocks off, looks west at her.
+    raise_it(-90.0)
+    assert b.entities[ida].data[USING] == (BYTE, 1), "LivingEntity's flags: using an item"
+    b.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    settle(a, b, ticks=30)
+    mark = (len(a.sounds), len(a.damage_events))
+    strike(srv, a, b, ida)
+    assert a.health == 20.0 and len(a.damage_events) == mark[1], (a.health, a.damage_events[mark[1]:])
+    heard = [s[0] for s in a.sounds[mark[0]:]]
+    assert S["kItemShieldBlock"] in heard and S["kEntityPlayerAttackNodamage"] in heard, a.sounds[mark[0]:]
+    assert a.slots[36] == (I["kShield"], 1, {}), "less than three points wear nothing"
+    # Five points by Bob's doing: kept off, and the shield six nearer its end ("base 1 + factor 1 x damage").
+    run_command(a, "damage Alice 5 minecraft:mob_attack by Bob")
+    settle(a, b, ticks=24)
+    assert a.health == 20.0 and a.slots[36] == (I["kShield"], 1, {"kDamage": 6}), (a.health, a.slots[36])
+    # What comes from nowhere comes from behind.
+    run_command(a, "damage Alice 1 minecraft:mob_attack")
+    settle(a, b, ticks=24)
+    assert a.health == 19.0
+    # ...and so does Bob, when she turns her back on him.
+    a.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    settle(a, b, ticks=4)
+    strike(srv, a, b, ida)
+    assert a.health == 18.0, a.health
+    # ---- an axe: the hit is kept off, the shield is down - and stays down for a hundred ticks
+    a.send("move_player_rot", struct.pack(">ffB", -90.0, 0.0, 1))
+    hold(b, 0)
+    settle(a, b, ticks=40)
+    mark = (len(a.sounds), len(a.cooldowns))
+    strike(srv, a, b, ida)
+    assert a.health == 18.0
+    assert a.cooldowns[mark[1]:] == [("minecraft:shield", 100)], a.cooldowns[mark[1]:]
+    assert S["kItemShieldBreak"] in [s[0] for s in a.sounds[mark[0]:]]
+    assert b.entities[ida].data[USING] == (BYTE, 0), "LivingEntity.stopUsingItem"
+    raise_it(-90.0)
+    assert b.entities[ida].data[USING] == (BYTE, 0), "not while it is on its cooldown"
+    settle(a, b, ticks=30)
+    strike(srv, a, b, ida)
+    assert a.health < 18.0, "nine points of an axe, with nothing before them"
+
+
 @test(gamemode="survival", pvp="false")
 def no_pvp(srv: Server):
     """The game rule pvp (the setting of that name): where it is off, a player's hit on a player is

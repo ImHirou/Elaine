@@ -557,6 +557,7 @@ class Game {
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     bool immune_to(u32 row, const DamageSource& source) const;
+    float apply_item_blocking(u32 pi, const DamageSource& source, float damage);
     void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
     float after_armor(u32 row, const DamageSource& source, float damage);
     float after_magic(u32 row, const DamageSource& source, float damage) const;
