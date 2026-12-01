@@ -22,6 +22,14 @@ entities and their state after every tick, doubles as their eight bytes. The uni
 (tests/unit/physics_test.cpp) builds the same blocks at the same coordinates, runs this
 server's physics and compares bits.
 
+The scenarios are in lots, each a recording of its own (`--only '^hurt_'`, then `emit` into its
+file): the plain ones (physics_vectors.bin), falling blocks, what is in a fluid or on fire, what
+has attributes of its own, and - physics_hurt.bin - what a tick takes of something that has
+health: there every state has `Health`, `Air`, `HurtTime` and `DeathTime` too, the mobs are
+summoned so that nothing but the world hurts them, and one that dies is gone from the recording
+in that tick (no selector finds the dying). Where the world is peaceful the probe puts the
+difficulty up for the length of a recording.
+
 What the recording does not see: an entity's id (the bot is shown it, or it is counted from a
 neighbour's - `/summon` hands ids out in order), and what happens inside a tick. Nothing here is
 random: scenarios that would draw from an entity's RandomSource (an item pushed out of a block

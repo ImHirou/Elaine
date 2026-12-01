@@ -20,7 +20,15 @@ that appear, the command tree - and chat: what the two type and what the command
 compared as "now"), with the chat shown, cut down to system messages and hidden, and a third
 bot that joins, says a word and leaves - and the time: `/time` on a clock that is stopped for it
 (so that it is where each command puts it), every set_time that names a clock, and what the
-server suggests for the lines a client asks it about. `diff` lines two recordings up step by step.
+server suggests for the lines a client asks it about - and health (sections damage and death):
+every way of writing `/damage`, what a hit sends to whom, the cooldown of hits, what is
+invulnerable, a mob's death, a player's with the message everyone reads, the death screen and
+all that comes back with it, and the falls a bot takes by its own packets. For those two
+sections the world is one a player can be hurt in: on a vanilla server the probe puts the
+difficulty up and the regeneration of health off, and back afterwards. A player's ticks are its
+server's loops, which a step does not count: what belongs together is sent in one write
+(`together`), and a step that waits for a player waits for what it expects (`until=`).
+`diff` lines two recordings up step by step.
 
 The reference is the vanilla server, run under the rules in AGENTS.md (gamemode=creative, level-type=flat, spawn-protection=0).
 tools/vanilla/compare.py starts it and ours and hands `record` the console of each: the probe
@@ -43,7 +51,7 @@ Reading the diff:
     entity a command made is listed at the end of its step: vanilla shows it at once, ours with
     the tick's other entities.
   * `list` names the most players a server takes: start ours with vanilla's max-players.
-  * Known differences are listed in docs/architecture.md ("Commands").
+  * Known differences are listed in docs/architecture.md ("Commands", "Health and damage").
 """
 from __future__ import annotations
 

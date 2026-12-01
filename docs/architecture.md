@@ -501,7 +501,6 @@ measurement can show, and none that it can rule out.
   moved, pushed and hit at the size of its type; one of another size would be shown as what it
   is not here. (Its size is `EntityDimensions.scale`, and a mob that grows is moved clear of
   the blocks around it: `Entity.fudgePositionAfterSizeChange`, a search over voxel shapes.)
-- A player's `max_health` is refused: a player has no health here yet.
 - More than 8 KiB of modifiers on one entity are refused (`Game::kMaxModifierBytes`: the ids
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
@@ -1171,8 +1170,8 @@ differs:
   by them: `BlockItem.place`'s sound.)
 - a furnace gives no experience when it is emptied, ores blown up by a player's TNT none
   either: there are no experience orbs;
-- an explosion hurts nothing but items (nothing else has health): a mob is thrown and lives,
-  an armor stand breaks with its sound but without its particles.
+- an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
+  it is never a `player_explosion`; an armor stand breaks with its sound but without its particles.
 
 ## Block updates (src/server/block_updates.cpp, block_shapes.cpp, falling.cpp, src/world/ticks.*, dimension.*)
 
@@ -2034,7 +2033,7 @@ latter, and one cache miss an item was two thirds of the pass.
   block is not there). The strider, which walks on lava, and the turtle, whose `MoveControl`
   gives it a speed of its own in water and out of it (a turtle cannot be made to stand still
   on a vanilla server, so there is nothing to record), are among those that are not moved.
-  Nobody drowns, and no air is counted. What is heard: the splash of what goes into water,
+  What is heard: the splash of what goes into water,
   the hiss of a fire going out, an item burning up in lava - each compared with vanilla's
   (`block_probe.py`, `afloat`) - but not a player's splash, which is as loud as a velocity the
   server does not know, nor anything swimming. Particles: none anywhere.
@@ -2045,15 +2044,150 @@ latter, and one cache miss an item was two thirds of the pass.
 - A brain. `living_tick` is `LivingEntity.travel` with no input: a mob falls, slides, steps
   where it is pushed, and stands. The classes that move in a way of their own - what flies,
   swims, hangs, climbs or flops (`gen_physics.OWN_MOVEMENT`) - are not moved at all.
-- Damage: no fall damage, no suffocation, nothing from fire or lava but to an item; what falls
-  out of the world is removed at once.
+- What a tick takes of what lives - a fall, a wall, its breath, fire, lava, the void - is the
+  game's, by what `phys` says of the tick: "Health and damage".
 - A player is moved by its client. It pushes the mobs it walks into, and is not pushed back
   here (vanilla gives it a velocity that its viewers are told).
 - With several neighbours at once, `pushEntities` adds their pushes in the order of our grid's
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
-- Entities that collide with each other (boats, shulkers), the world border, pistons, powder
-  snow, climbing.
+- Entities that collide with each other (boats, shulkers), the world border, pistons, climbing.
+  Powder snow holds and freezes what is in it, but has no shape for anybody: to what has fallen
+  more than two and a half blocks, and to what walks in leather boots, vanilla's has one. Pointed
+  dripstone, whose shape is offset by where it stands, has none either.
+
+## Health and damage (src/entity/damage.hpp, src/server/damage.cpp, tools/mcgen/gen_damage.py)
+
+What lives has health, and everything that takes of it goes one way. This is vanilla 26.3's
+`LivingEntity.hurtServer` with `Player`'s and `ServerPlayer`'s in front of it - without attack,
+armor, enchantments, effects, shields, totems and absorption, which are not here and are left
+out whole.
+
+### One way down (`Game::hurt`)
+
+`Game::hurt(row, source, amount)` is the only thing that lowers a health. A `DamageSource` is a
+damage type (the jar's `damage_type/*.json`, as `gen::damage::kTypes`: message id, effects,
+exhaustion, and a bit a tag for every damage type tag), who it is put down to and what hit - as
+entity slots - and a place, where it came from one. In vanilla's order:
+
+- what is not alive: an item has five points (`ItemEntity.hurtServer`), an armor stand breaks
+  as `ArmorStand.hurtServer` has it, anything else takes nothing;
+- `Entity.isInvulnerableToBase` (`Invulnerable` unless the type is `#bypasses_invulnerability`
+  or a creative player did it; fire to what is fire immune; a fall to `#fall_damage_immune`),
+  and of a player: abilities that say invulnerable, and a client that has not loaded its level
+  (`hasClientLoaded`: sixty ticks after it appears or `player_loaded`, and never while dead);
+- the cooldown, as pure arithmetic over what `LivingEntity` keeps about its hits
+  (`entity::Vitals`, `entity::take_hit`): twenty ticks, in the first ten of which a hit no
+  harder than the last is nothing and a harder one takes the difference, telling nobody;
+- `actuallyHurt`: the health, and a player's `CombatTracker` (below);
+- a full hit is told: `damage_event` to who sees it and to itself, its velocity unless the type
+  is `#no_impact` (`Entity.markHurt`), the push away from where it came (`dealDefaultKnockback`,
+  less its `knockback_resistance`; `hurt_animation` to a player), and the sound - a mob's
+  `getHurtSound` or `getDeathSound` at the pitch its class draws, a player's by the damage type's
+  `effects`, to everyone but the player itself;
+- at no health: `die`.
+
+What vanilla asks of a damage type's tags is asked of the tags. `gen_damage.py` reads the sounds
+off the classes (`getHurtSound`: a `getstatic SoundEvents.X; areturn`, or by hand where a class
+computes one) and stops at a class that answers a question of this section in a way it has no
+word for.
+
+### Dying, and coming back
+
+A mob (`LivingEntity.die`, `tickDeath`): entity event 3, the pose, and twenty ticks of dying in
+which no selector finds it (`isAlive`), nothing pushes it and nothing hurts it; then event 60 and
+it is removed. What it drops is not here yet.
+
+A player (`ServerPlayer.die`): its death message - `CombatTracker.getDeathMessage` over the hits
+it took since its fight began: the killing hit's type, who and what did it, a named item in a
+hand, the kill credit of a player's hit in the last hundred ticks, and for a fall where it fell
+from (`FallLocation`: what it last climbed, water, or nowhere) and who knocked it off - goes to
+its own client (`player_combat_kill`, the death screen) and to everyone; what it carried falls
+(`Inventory.dropAll`; a spectator keeps its own); event 3; and after twenty ticks it is out of
+the level (`flag::kGone`: `Tracker::vanish`, nobody sees it and it sees nobody, it is in no grid).
+Nothing its client sends acts until `client_command` asks for it back. `Game::respawn` is
+`PlayerList.respawn`: the same entity id, the attributes with their bases and no modifiers
+(`AttributeMap.assignBaseValues`), full health, the world's spawn, and the packets in vanilla's
+order - abilities before `respawn`, then the position, the spawn, the clocks, game event 13, the
+tick state, the permission level, the inventory - after which the tracker and the chunk view
+begin for it as for one that joins (`restart_view`). `set_health` follows with its next tick.
+
+### What a tick takes (`Game::tick_health`)
+
+`src/phys` hurts nothing. A tick of it says what happened to a body - `Body::hurts` (its head is
+in a wall, its eyes are in water, it is below the world, it stands on magma, it is in a cactus or
+moved in a berry bush), `landed` (on which block, from how far), `burned`, `lava_hurts`, `freezes`,
+`melted` - and the game takes that in the order vanilla's tick deals it out, which is what decides
+which hit the cooldown lets through: `Entity.baseTick` (the fire it is on, the void),
+`LivingEntity.baseTick` (a wall, its breath, then the counters of its hits and its death), `aiStep`
+(the fall, the floor, the blocks it is in, lava, frost), `pushEntities` (cramming). A recording
+confirms it: a hit of the base tick reads `HurtTime` 9 in the same tick, one of `aiStep` 10.
+
+What hurts is in the tables for every block, placeable or not - the generator puts a cactus where
+no command can: `Material::fall` (`Block.fallOn`: hay and honey a fifth, slime none, a bed's
+`fallDistanceReduction`, a stalagmite's tip), `kHotFloor`, `Material::inside`, and
+`BlockState.isSuffocating` as a bit a state.
+
+- A fall: `LivingEntity.calculateFallDamage` (`entity::fall_damage`), the thud of its kind, the
+  sound of the block (`BlockInfo::fall_sound`), then the hit.
+- Breath (`Game::breathe`): `Air` is kept with what a tag says of an entity (`Cold::air`, a
+  sentinel for "all it can have": nearly every entity) and told to the entity's own client and to
+  who looks through it, nobody else - the one reader a client has for it is the bubbles of the
+  player it shows, and a mob under water would cost a packet a tick a viewer.
+- Frost (`Game::tick_frost`): powder snow's effects are effects of a *step* of the entity's way
+  (`InsideBlockEffectType`, in its order: FREEZE, LAVA_IGNITE, EXTINGUISH - with the block gone
+  first if what is in it burns). Which block an entity's feet are "in" (`Entity.getInBlockState`)
+  is asked once a tick and kept, and what travels through the air asks before it moves: `phys`
+  is given that place.
+- An entity that something hurts, that holds its breath or has frost on it is not at rest: a
+  tick that is skipped must be one that changes nothing.
+
+`tests/unit/physics_test.cpp` replays a recording of its own (`physics_hurt.bin`: health, air and
+flinch after every tick of 35 scenarios on a vanilla server) with a mirror of `tick_health` over
+the same arithmetic. In a recording an entity is gone from the tick it dies in: no selector finds
+the dying.
+
+### A player's body
+
+A player is moved by its client. Vanilla 26.x also lets every player's body travel by itself each
+tick (`Player.getMoveSimulationType`, `LivingEntity.travel` with no input) and then puts it back
+where the client had it (`ServerGamePacketListenerImpl.tickPlayer`); what stays of that is a
+velocity of the server's own. This server does not do that, and takes what vanilla takes from it
+by rule (`Game::on_move`, `Game::tick_player_body`, `phys::player_moved`, `phys::player_tick`):
+
+- a fall is its packets' (`handleMovePlayer` -> `doCheckFallDamage`: down is further, up is over,
+  "on the ground" ends it - in a packet that names no place too), and is over on something to
+  climb (`handleOnClimbable`), in water, in a cobweb, half as long in lava;
+- its own tick, which is a loop of the server and goes on while the game is frozen, is the base
+  ticks and `applyEffectsFromBlocks` over the legs its packets made;
+- the ground is where the client says; honey is asked about the velocity that travel would have
+  left a body that moved as its client did.
+
+### Compared with vanilla
+
+`tools/vanilla/command_probe.py`, sections `damage` and `death`: every packet that a hit, a death
+and a return bring to the one it happens to and to one who watches. They are the same, but for:
+
+- what a mob drops when it dies, and the items that then lie about;
+- the velocity of a player. Vanilla sends what its own travel made of it - 0.42 up when a client
+  leaves the ground, and after a hit whatever that body was doing - where ours sends that of a
+  body at rest (`Game::rest_velocity`: -0.0784, as a vanilla server has it of one that stands);
+- `forceSendPlayerSupportBlocks`: vanilla sends the blocks under a player again when its client
+  says it stands where the server's own body does not. A movement check, and not here;
+- the saturation a client is told (vanilla's falls as it heals; nothing heals here), and a
+  world that is peaceful: the probe puts vanilla's difficulty up and its regeneration off;
+- two positions in one loop are a kick on a vanilla server; here they are two legs.
+
+A player's ticks are loops: the probe sends what belongs together in one write and waits for what
+it expects, never for a number of ticks.
+
+### What is not there
+
+Attack and armor (the user's scope); enchantments and effects on a hit; a difficulty (damage that
+scales with it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
+everything that can hurt does); hunger and regeneration; experience; what a mob drops; who lit a
+TNT; an open trapdoor over a ladder as something to climb; fire as a block, lightning, anvils,
+stalactites, the world border, a wither's or a warden's own; statistics and advancements.
 
 ## The world's life cycle (src/world/dimension.*, store.*, region.*, chunk_io.*, src/base/workers.*, src/server/chunks.cpp, persist.cpp, import.cpp)
 
@@ -3604,8 +3738,8 @@ None of it is touched unless a command runs.
   here moves and a client would let fall by itself - a falling block, an arrow - is flagged
   `NO_GRAVITY`. `/summon item` makes an item without a stack, which its first tick discards,
   as in vanilla.
-- `/kill`: the entity is gone at once - no death animation, no drops - and a player cannot be
-  killed: there is no health and no respawn.
+- `/kill`: what lives dies of it as of any hit ("Health and damage") - with nothing dropped by a
+  mob, yet.
 - `/teammsg` answers what vanilla answers a player who is in no team: there are no teams.
 - `/op` of someone who is not online works by name only in offline mode (the name is its own
   profile); in online mode Mojang would have to be asked.
