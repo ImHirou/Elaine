@@ -54,6 +54,7 @@ import gamedata
 import worldgen
 import gen_attributes
 import gen_damage
+import gen_food
 import gen_commands
 import gen_game
 import gen_mining
@@ -2426,6 +2427,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))
+    tables["food.hpp"] = gen_food.emit(hdr, data, game, static_regs,
+                                       lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
+                                       flatten_tags, cfloat32)
     tables.update(gen_worldgen.emit(hdr, version, data))
     stats.update(tables.pop("_stats"))
     for name, content in tables.items():

@@ -66,7 +66,7 @@ LOGGED = ARM | WORLD | ITEMS | {"container_set_content", "container_set_slot", "
                                 "block_changed_ack", "set_entity_data"}
 
 # ServerboundPlayerActionPacket.Action
-START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, STAB = 0, 2, 3, 5, 8
+START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
 DOWN, UP = 0, 1
 MINING_EVENTS = (2019, 2020)   # LevelEvent.PARTICLES_DESTROY_PROGRESS, PARTICLES_AND_SOUND_DESTROY_PROGRESS
 # What is compared of the steps of mining alone: the ack of a prediction, a slot that is told again (a tool
@@ -401,6 +401,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
+    # ---- eating (Consumable, LivingEntity's "using item"): thirty-two of the eater's ticks - forty
+    # for honey - with the hand state shown, the munching heard, and at the end what is left of it.
+    # B is given its food while it may make it. (Who is full eats what can always be eaten: to be
+    # hungry takes a long run - tools/vanilla/command_probe.py, section food.)
+    section[0] = "eat"
+    step("B is given food", lambda: (b.give(36, "kApple", 3), b.give(37, "kSuspiciousStew"), b.give(38, "kHoneyBottle", 2),
+                                     b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(45, None), b.select(0)))
+    step("a creative player eats an apple, and has as many", b.use, ticks=45)
+    step("the console makes B a survivor to eat", lambda: lock.console(f"gamemode survival {name_b}"))
+    step("full: an apple is not begun", b.use, ticks=12)
+    step("a golden apple can always be eaten", lambda: (b.select(3), b.use()), ticks=45)
+    step("a stew leaves its bowl where it was", lambda: (b.select(1), b.use()), ticks=45)
+    step("honey: forty ticks, and a bottle beside the other", lambda: (b.select(2), b.use()), ticks=55)
+    step("milk is drunk for its bucket", lambda: (b.select(4), b.use()), ticks=45)
+    step("another slot ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.select(0)}, ticks=45)
+    step("letting go ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(RELEASE_USE)}, ticks=45)
+    step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
+    step("eaten with the off hand", lambda: b.use(1), ticks=45)
+    step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1)}, ticks=48)
+    step("the console makes B creative after eating", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
 
@@ -413,7 +433,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
 # ----------------------------------------------------------------------------- diff
 
-SOURCE_BLOCKS, SOURCE_PLAYERS = 4, 7   # SoundSource ordinals
+SOURCE_BLOCKS, SOURCE_NEUTRAL, SOURCE_PLAYERS = 4, 6, 7   # SoundSource ordinals
+# What eating sounds like: a bite is loud or half as loud and of a pitch about one, a gulp and a
+# burp nearly one - each drawn anew (Consumable.emitParticlesAndSounds, FoodProperties.onConsume).
+EATING = {mc.SOUND[k]: k for k in ("kEntityGenericEat", "kEntityGenericDrink", "kEntityPlayerBurp", "kItemHoneyBottleDrink")}
 
 
 def _stack(stack):
@@ -439,7 +462,11 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             if name == "sound":
                 holder, source = r.varint(), r.varint()
                 r.take(12)
-                if source in (SOURCE_BLOCKS, SOURCE_PLAYERS):
+                if holder - 1 in EATING:
+                    volume, pitch = r.f32(), r.f32()
+                    assert volume in (0.5, 1.0) and 0.6 <= pitch <= 1.4, (volume, pitch)
+                    rows.append((name, f"{EATING[holder - 1]} source {source}"))
+                elif source in (SOURCE_BLOCKS, SOURCE_PLAYERS):
                     rows.append((name, f"event {holder - 1} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "block_update":
                 pos = mc.unpack_block_pos(r.u64())
@@ -490,6 +517,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     stack = mc.read_entity_data(r).get(mc.ITEM_DATA["kItem"])
                     if stack is not None:
                         rows.append((name, f"{ids[eid]} is {stack}"))
+                elif eid in ids:    # LivingEntity's flags: 1 using an item, 2 with the off hand
+                    using = mc.read_entity_data(r).get(mc.DATA["kLivingEntityFlags"])
+                    if using is not None:
+                        rows.append((name, f"{ids[eid]} uses: {using[1]}"))
             elif name == "entity_event":
                 eid = r.i32()
                 if eid in ids:
@@ -552,7 +583,7 @@ def main() -> int:
         only = {w for arg in sys.argv[7:] if arg.startswith("--only=") for w in arg[len("--only="):].split(",") if w}
         record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], only)
         return 0
-    if len(sys.argv) == 4 and sys.argv[1] == "diff":
+    if len(sys.argv) >= 4 and sys.argv[1] == "diff":    # (compare.py says --only= here too: the steps are the recording's)
         return 1 if diff(sys.argv[2], sys.argv[3]) else 0
     print(__doc__)
     return 2

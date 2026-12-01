@@ -23,6 +23,7 @@
 #include "entity/grid.hpp"
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
+#include "item/food.hpp"
 #include "net/reactor.hpp"
 #include "phys/physics.hpp"
 #include "proto/frame.hpp"
@@ -185,6 +186,19 @@ class Game {
         i32 sent_food = -99999999;
         bool sent_saturation_zero = true;
         u32 ticks = 0;  // Entity.tickCount, of the ticks this body has had: what a peaceful world's regeneration goes by
+        // ---- what it is using (server/eating.cpp). LivingEntity.useItem, useItemRemaining and the hand:
+        // the item it began with, and the ticks left - none: it uses nothing.
+        struct Use {
+            u16 item = 0;
+            u8 hand = 0;
+            i32 remaining = 0;
+        } use;
+        // ItemCooldowns: the items it may not use until its tick `end` (a group is its item here).
+        struct Cooldown {
+            u16 item;
+            u32 end;
+        };
+        std::vector<Cooldown> cooldowns;
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
@@ -527,6 +541,14 @@ class Game {
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
+    bool on_cooldown(const Player& p, const ItemStack& stack) const;
+    void use_consumable(u32 pi, const ItemStack& held, u32 hand);
+    void start_using(u32 pi, u32 hand, u32 ticks);
+    void stop_using(u32 pi);
+    void use_sound(u32 pi, const item::Edible& e);
+    void tick_use(u32 pi);
+    void finish_using(u32 pi, const item::Edible& e);
+    void teleport_randomly(u32 pi, float diameter);
     void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
     void tick_food(u32 pi);
     void set_difficulty(Difficulty difficulty);

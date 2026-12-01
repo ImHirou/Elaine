@@ -165,6 +165,7 @@ void Game::on_container_close(u32 pi) { close_menu(pi, false); }
 
 // handlePlayerAction DROP_ITEM / DROP_ALL_ITEMS -> ServerPlayer.drop(all): the Q key.
 void Game::on_drop_key(u32 pi, bool all) {
+    if (players_[pi].use.remaining > 0) stop_using(pi);  // ServerPlayer.drop(all): "if (!useItem.isEmpty()) stopUsingItem()"
     drop(pi, players_[pi].menu.take_from_hand(all), true, true);
     dirty_[pi] |= kEquipDirty;
 }
@@ -174,6 +175,7 @@ void Game::on_swap_hands(u32 pi) {
     players_[pi].menu.swap_hands(menu_ctx(pi));
     apply_effects(pi);
     touch_inventory(pi);
+    stop_using(pi);  // "player.stopUsingItem()", whatever it was doing
 }
 
 // ---------------------------------------------------------------------------- per tick

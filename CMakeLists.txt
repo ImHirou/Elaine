@@ -212,10 +212,12 @@ add_library(core STATIC
   src/item/stack.cpp
   src/item/recipes.cpp
   src/item/tool.cpp
+  src/item/food.cpp
   src/entity/attributes.cpp
   src/server/attributes.cpp
   src/server/damage.cpp
   src/server/mining.cpp
+  src/server/eating.cpp
   src/server/loot.cpp
   src/entity/store.cpp
   src/entity/tracker.cpp

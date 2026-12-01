@@ -178,6 +178,12 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::entity::kPose;
         }
     }
+    void set_living_flags(u32 ei, u8 v) {
+        if (v != living_flags[ei]) {
+            living_flags[ei] = v;
+            dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kLivingEntityFlags;
+        }
+    }
     void set_skin_parts(u32 ei, u8 v) {
         if (v != skin_parts[ei]) {
             skin_parts[ei] = v;
@@ -266,6 +272,8 @@ class Store {
     u32* dirty = nullptr;                                // synchronized data to send: bit = accessor id
     u8* shared_flags = nullptr;                          // Entity.DATA_SHARED_FLAGS_ID
     u8* pose = nullptr;                                  // Entity.DATA_POSE
+    u8* living_flags = nullptr;                          // LivingEntity.DATA_LIVING_ENTITY_FLAGS: 1 using an item, 2 with
+                                                         // the off hand (players: nothing else uses one yet)
     u8* skin_parts = nullptr;                            // Avatar.DATA_PLAYER_MODE_CUSTOMISATION (players)
     u8* main_hand = nullptr;                             // Avatar.DATA_PLAYER_MAIN_HAND (players)
     item::ItemStack* item = nullptr;                     // ItemEntity.DATA_ITEM (item entities); change the count in place
@@ -281,7 +289,8 @@ class Store {
     template <class F>
     void each_column(F&& f) {
         f(x), f(y), f(z), f(vx), f(vy), f(vz), f(yaw), f(pitch), f(head_yaw);
-        f(flags), f(type), f(slot), f(dirty), f(shared_flags), f(pose), f(skin_parts), f(main_hand), f(item), f(fuse), f(uuid);
+        f(flags), f(type), f(slot), f(dirty), f(shared_flags), f(pose), f(living_flags), f(skin_parts), f(main_hand), f(item),
+            f(fuse), f(uuid);
         f(block_state), f(start_pos);
     }
     void grow(u32 cap);

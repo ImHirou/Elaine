@@ -3,7 +3,11 @@
 // (FoodData.add / eat / addExhaustion / tick, ServerPlayer.tickRegeneration), worked out by hand.
 #include <gtest/gtest.h>
 
+#include "item/food.hpp"
+#include "proto/gen/current.hpp"
 #include "server/food.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
 
 namespace {
 
@@ -158,6 +162,46 @@ TEST(Food, APeacefulWorldFeeds) {
     EXPECT_EQ(f.saturation, 20.5f);
     EXPECT_TRUE(server::food_peaceful(f, 60));
     EXPECT_EQ(f.level, 20);
+}
+
+// The items' own components, as the data generator's report has them (reports/item_components):
+// consumable {consume_seconds 1.6, animation eat, sound entity.generic.eat} unless it says otherwise.
+TEST(Food, WhatIsEatenIsTheItemsOwnComponents) {
+    namespace it = proto::gen::item;
+    const auto of = [](u32 item) { return item::edible_of(item::ItemStack(item, 1)); };
+    const item::Edible apple = of(it::kApple);
+    EXPECT_EQ(apple.ticks, 32u);
+    EXPECT_TRUE(apple.food);
+    EXPECT_FALSE(apple.always);
+    EXPECT_FALSE(apple.drink);
+    EXPECT_EQ(apple.nutrition, 4u);
+    EXPECT_EQ(apple.saturation, 2.4f);
+    EXPECT_EQ(apple.remainder, item::kNoRemainder);
+    EXPECT_EQ(apple.cooldown, 0u);
+    EXPECT_EQ(apple.teleport, 0.0f);
+    EXPECT_EQ(of(it::kDriedKelp).ticks, 16u);  // consume_seconds 0.8
+    const item::Edible honey = of(it::kHoneyBottle);
+    EXPECT_EQ(honey.ticks, 40u);
+    EXPECT_TRUE(honey.drink && honey.always);
+    EXPECT_EQ(honey.remainder, static_cast<u32>(it::kGlassBottle));
+    EXPECT_NE(honey.sound, apple.sound);
+    const item::Edible stew = of(it::kRabbitStew);
+    EXPECT_EQ(stew.nutrition, 10u);
+    EXPECT_EQ(stew.saturation, 12.0f);
+    EXPECT_EQ(stew.remainder, static_cast<u32>(it::kBowl));
+    const item::Edible chorus = of(it::kChorusFruit);
+    EXPECT_TRUE(chorus.always);
+    EXPECT_EQ(chorus.teleport, 16.0f);
+    EXPECT_EQ(chorus.cooldown, 20u);
+    const item::Edible milk = of(it::kMilkBucket);  // consumed, and no food
+    EXPECT_TRUE(milk.consumed() && milk.drink);
+    EXPECT_FALSE(milk.food);
+    EXPECT_EQ(milk.remainder, static_cast<u32>(it::kBucket));
+    // Not consumed: what has no such component, what is consumed for its effects alone (not used
+    // here), and a bucket of fish - which has food and nothing to eat it by.
+    for (const u32 item : {it::kStone, it::kPotion, it::kOminousBottle, it::kCodBucket})
+        EXPECT_FALSE(of(item).consumed()) << item;
+    EXPECT_FALSE(item::edible_of(item::ItemStack()).consumed());
 }
 
 }  // namespace

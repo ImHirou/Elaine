@@ -267,6 +267,7 @@ u32 Tracker::non_default(u32 e) const {
     }
     if (e < s_.players()) {
         mask |= bit_of(ed::living_entity::kHealth);
+        if (s_.living_flags[e]) mask |= bit_of(ed::living_entity::kLivingEntityFlags);
         if (s_.main_hand[e] != kMainHandRight) mask |= bit_of(ed::avatar::kPlayerMainHand);
         if (s_.skin_parts[e]) mask |= bit_of(ed::avatar::kPlayerModeCustomisation);
     } else if (s_.type[e] == entity_type::kItem) {
@@ -300,6 +301,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     // LivingEntity's own come before those of the classes below it. (A player is made with
     // setHealth(getMaxHealth()) while the synchronized default is 1: its health is always among
     // the values a viewer is sent.)
+    if (UNLIKELY(mask & bit_of(ed::living_entity::kLivingEntityFlags)) && entity_type::kInfo[s_.type[e]].living)
+        p = cb::put_entity_byte(p, ed::living_entity::kLivingEntityFlags, s_.living_flags[e]);
     if ((mask & bit_of(ed::living_entity::kHealth)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_float(p, ed::living_entity::kHealth, s_.health(e));
     if (UNLIKELY(c != nullptr)) {

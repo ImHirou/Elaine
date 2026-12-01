@@ -7849,6 +7849,149 @@ def a_player_hungers(srv: Server):
 
 
 @test(gamemode="survival")
+def a_player_eats(srv: Server):
+    """An item with a `consumable` component is used over time (server/eating.cpp: LivingEntity's
+    "using item", Consumable, FoodProperties): begun by use_item if its holder may eat it, shown
+    to the others - the hand state, the munching - and after its thirty-two ticks eaten: entity
+    event 9 to the eater, the last bite and the burp to everyone, the food to its FoodData, one off
+    the stack - unless it is a creative player's - and what is left of it (a bowl) in its place.
+    Another slot, the Q key, the F key and letting go end it; chorus fruit takes its eater elsewhere
+    and may not be eaten again at once. Compared with a vanilla server by tools/vanilla/swing_probe.py
+    (section eat)."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    EAT, BURP = mc.SOUND["kEntityGenericEat"], mc.SOUND["kEntityPlayerBurp"]
+    HOTBAR = 36
+    seq = [100]
+
+    def eat(hand: int = 0) -> None:
+        seq[0] += 1
+        use(b, seq[0], 0.0, 0.0, hand)
+
+    def finished() -> int:
+        return sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))
+
+    def until(what, ticks: int = 400) -> int:
+        for i in range(ticks):
+            if what():
+                return i
+            settle(a, b, ticks=1)
+        raise AssertionError(f"it never came: food {b.food}, saturation {b.saturation}")
+
+    def using():
+        return a.entities[idb].data.get(D_USING, (BYTE, 0))[1]
+
+    for line in ("give Bob apple 3", "give Bob suspicious_stew", "give Bob golden_apple 2", "give Bob chorus_fruit 2"):
+        said_one(a, line)
+    settle(a, b)
+    assert [b.slots[HOTBAR + i] for i in range(4)] == [plain("kApple", 3), plain("kSuspiciousStew"), plain("kGoldenApple", 2),
+                                                       plain("kChorusFruit", 2)]
+    # ---- who is full eats no apple
+    eat()
+    settle(a, b, ticks=50)
+    assert finished() == 0 and using() == 0 and server_menu(b)[HOTBAR] == plain("kApple", 3)
+    # ---- hungry: thirty-two ticks, seen and heard by the other
+    b.send("player_command", varint(idb) + varint(1) + varint(0))
+    for i in range(400):
+        if b.food is not None and b.food < 20:
+            break
+        b.send("move_player_pos", struct.pack(">dddB", bx + (9.0 if i % 2 == 0 else 0.0), by, bz, 1))
+        settle(a, b, ticks=1)
+    b.send("player_command", varint(idb) + varint(2) + varint(0))
+    b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+    settle(a, b)
+    assert (b.food, b.saturation) == (19, 0.0)
+    heard_a, heard_b, shown = len(a.sounds), len(b.sounds), len(a.entity_log)
+    eat()
+    settle(a, b, ticks=3)
+    assert using() == 1, "LivingEntity's flags: using an item, with the main hand"
+    assert ("set_equipment", {0: plain("kApple", 3)}) in log_of(a, idb, shown), log_of(a, idb, shown)
+    took = 3 + until(lambda: finished() == 1, ticks=60)
+    assert 30 <= took <= 36, took
+    settle(a, b)
+    assert (b.food, b.saturation) == (20, 2.4000000953674316), (b.food, b.saturation)
+    assert b.slots[HOTBAR] == plain("kApple", 2) and using() == 0
+    # The others hear it munch - seven times: six on the way and the last bite - and everyone the bite
+    # that FoodProperties plays, and the burp; the eater hears those two alone from the server.
+    munching = [x for x in a.sounds[heard_a:] if x[0] == EAT]
+    assert len(munching) == 8 and [x[1] for x in munching].count(7) == 7 and munching[-1][1] == 6, munching
+    assert [x[0] for x in a.sounds[heard_a:]][-1] == BURP
+    assert [(x[0], x[1]) for x in b.sounds[heard_b:]] == [(EAT, 6), (BURP, 7)], b.sounds[heard_b:]
+    assert ("entity_event", 9) not in log_of(a, idb), "entity event 9 is the eater's own"
+    # ---- what can always be eaten is; and what is left of a stew is a bowl, where the stew was
+    b.send("set_carried_item", struct.pack(">h", 1))
+    eat()
+    until(lambda: finished() == 2, ticks=60)
+    settle(a, b)
+    assert b.slots[HOTBAR + 1] == plain("kBowl"), b.slots[HOTBAR + 1]
+    # (Its client is told nothing: the food is what it was, and there was saturation before.)
+    assert said_one(a, "data get entity Bob foodSaturationLevel")["with"][1]["extra"][0]["text"] == "9.6"
+    # ---- another slot ends it, and so do the Q key, the F key and letting go
+    b.send("set_carried_item", struct.pack(">h", 2))
+    eat()
+    settle(a, b, ticks=10)
+    assert using() == 1
+    b.send("set_carried_item", struct.pack(">h", 0))
+    settle(a, b, ticks=40)
+    assert using() == 0 and finished() == 2 and server_menu(b)[HOTBAR + 2] == plain("kGoldenApple", 2)
+    b.send("set_carried_item", struct.pack(">h", 2))
+    for stop in (varint(6), varint(5), varint(7)):               # RELEASE_USE_ITEM, DROP_ITEM, SWAP_ITEM_WITH_OFFHAND
+        eat(1 if server_menu(b)[HOTBAR + 2] is None else 0)
+        settle(a, b, ticks=10)
+        assert using() & 1
+        b.send("player_action", stop + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        settle(a, b, ticks=40)
+        assert not using() & 1 and finished() == 2
+    # (One was thrown away, the other is in the off hand now: eaten from there, the flags name that hand.)
+    assert server_menu(b)[45] == plain("kGoldenApple", 1)
+    eat(1)
+    settle(a, b, ticks=3)
+    assert using() == 3
+    until(lambda: finished() == 3, ticks=60)
+    settle(a, b)
+    assert server_menu(b)[45] is None and using() == 2, "the hand it used stays the one the flags name"
+    # ---- chorus fruit: somewhere else within eight blocks, and not again for a second
+    b.send("set_carried_item", struct.pack(">h", 3))
+    eat()
+    seen = []
+    for _ in range(60):
+        b.send("ping_request", struct.pack(">q", 7))
+        while True:
+            name, r = b.recv()
+            if name == "pong_response":
+                break
+            seen.append((name, r))
+        settle(a, ticks=1)
+        if finished() == 4:
+            break
+    moved = [r for name, r in seen if name == "player_position"]
+    assert len(moved) == 1 and finished() == 4, [name for name, _r in seen]
+    r = moved[0]
+    tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
+    assert (x, y, z) != (bx, by, bz) and abs(x - bx) <= 8 and abs(z - bz) <= 8 and abs(y - by) <= 8, (x, y, z)
+    b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, 0.0, 0.0))
+    settle(a, b)
+    assert b.cooldowns == [("minecraft:chorus_fruit", 20)], b.cooldowns
+    assert a.sounds[-1][0] == mc.SOUND["kItemChorusFruitTeleport"]
+    eat()
+    settle(a, b, ticks=8)
+    assert using() & 1 == 0, "on its cooldown: not begun"
+    until(lambda: len(b.cooldowns) == 2, ticks=60)
+    assert b.cooldowns[1] == ("minecraft:chorus_fruit", 0)
+    # ---- a creative player eats whatever it likes, and has as much as before
+    a.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    said_one(a, "gamemode creative Bob")
+    b.send("set_carried_item", struct.pack(">h", 0))
+    settle(a, b)
+    eat()
+    until(lambda: finished() == 5, ticks=60)
+    settle(a, b)
+    assert server_menu(b)[HOTBAR] == plain("kApple", 2)
+
+
+@test(gamemode="survival")
 def hunger_is_kept(srv: Server):
     """What a player has eaten and spent is in its file (server/player_data.hpp, version 5): one
     that leaves and comes back has the exhaustion it left with."""

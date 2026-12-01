@@ -76,7 +76,11 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     send_abilities(pi);
     broadcast(cb::PlayerInfoGameMode{p.uuid, static_cast<u8>(mode)});
     send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
-    if (mode != GameType::kSpectator) set_camera(pi, pi);
+    if (mode != GameType::kSpectator)
+        set_camera(pi, pi);
+    else
+        stop_using(pi);  // (a spectator uses nothing: "stopUsingItem()")
+
     send_abilities(pi);
     touch_inventory(pi);       // what a menu does with a click is the mode's
     dirty_[pi] |= kAttrDirty;  // ...and how far it reaches (update_player_attributes, with its next tick)

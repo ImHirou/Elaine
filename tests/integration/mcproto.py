@@ -482,6 +482,7 @@ class Client:
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
         self.difficulty = None                 # change_difficulty: (id, locked)
+        self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
         self.damage_events: list[tuple] = []
         self.hurt_from = None
         self.death_message = None
@@ -552,6 +553,8 @@ class Client:
         if name == "set_health":
             self.health, self.food, self.saturation = r.f32(), r.varint(), r.f32()
             self.health_log.append((self.health, self.food, self.saturation))
+        elif name == "cooldown":            # handleItemCooldown: Identifier cooldownGroup, VarInt duration (0: over)
+            self.cooldowns.append((r.str(), r.varint()))
         elif name == "change_difficulty":   # handleChangeDifficulty: Difficulty.STREAM_CODEC (its id), locked
             self.difficulty = (r.varint(), r.bool())
         elif name == "damage_event":
@@ -931,7 +934,7 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
-HEALTH_PACKETS = {"set_health", "change_difficulty", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
+HEALTH_PACKETS = {"set_health", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}
 
 

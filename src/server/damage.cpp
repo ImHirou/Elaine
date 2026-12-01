@@ -768,6 +768,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
     broadcast_system(message);
+    stop_using(pi);                               // LivingEntity.die
     if (!players_[pi].spectator()) drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment (and no experience)
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
@@ -819,6 +820,7 @@ void Game::tick_player_health(u32 pi) {
         tick_vitals(pi);
     if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
     ++p.ticks;
+    if (UNLIKELY(p.use.remaining > 0 || !p.cooldowns.empty())) tick_use(pi);
     tick_food(pi);
     // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);

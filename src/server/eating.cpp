@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Eating: an item that is used over time and is gone at the end of it. In 26.x no class but
+// the stack's `consumable` component (item/food.hpp), and what its use runs through is
+// LivingEntity's "using item" - each function here named after the method it follows:
+//
+//   Item.use -> Consumable.startConsuming, canConsume, Player.canEat      ->  use_consumable()
+//   LivingEntity.startUsingItem, stopUsingItem, releaseUsingItem           ->  start_using(), stop_using()
+//   LivingEntity.updatingUsingItem, updateUsingItem, ItemStack.onUseTick,
+//   Consumable.shouldEmitParticlesAndSounds, emitParticlesAndSounds        ->  tick_use()
+//   ServerPlayer.completeUsingItem, Consumable.onConsume, FoodProperties.onConsume,
+//   ItemStack.applyAfterUseComponentSideEffects (UseRemainder, UseCooldown) ->  finish_using()
+//   ItemCooldowns                                                           ->  on_cooldown(), tick_use()
+//
+// What a client is told is little: who sees the eater its hand state (LivingEntity's flags:
+// using, and which hand) and what it holds once more as it begins; the others the munching,
+// every fourth tick once it is under way; at the end the eater entity event 9, and everyone
+// the last bite and the burp. The crumbs are the clients' own (Level.addParticle does nothing
+// on a server).
+//
+// What is NOT here:
+//   * effects: what an item gives of them (a golden apple, rotten flesh) is left out, the rest
+//     of it is eaten - what it takes of them (honey, milk) there is nothing to take of; what is
+//     consumed for the effects it gives alone - a potion, the ominous bottle - is not used
+//     (gen_food.UNPORTED_CONSUMABLES);
+//   * vanilla's own sequence of draws: how loud and how high a bite sounds is drawn from the
+//     game's source, not from the entity's;
+//   * statistics, advancements, vibrations (ITEM_INTERACT_START / FINISH, EAT, DRINK).
+#include <algorithm>
+#include <cmath>
+
+#include "item/food.hpp"
+#include "server/game.hpp"
+#include "world/collide.hpp"
+
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+
+namespace {
+
+constexpr u8 kEventUseFinished = 9;  // EntityEvent.USE_ITEM_COMPLETE: Player.handleEntityEvent -> completeUsingItem
+// LivingEntity.DATA_LIVING_ENTITY_FLAGS
+constexpr u8 kUsingItem = 1, kOffHand = 2;
+// Relative, of what a teleport leaves as it is (PositionMoveRotation; Game::teleport): the bits of player_position.
+constexpr u32 kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
+
+}  // namespace
+
+// ItemCooldowns.isOnCooldown, of the stack's group - its item's own id: no use_cooldown names another.
+bool Game::on_cooldown(const Player& p, const ItemStack& stack) const {
+    for (const Player::Cooldown& c : p.cooldowns)
+        if (c.item == stack.item()) return true;
+    return false;
+}
+
+// Consumable.startConsuming: who may eat it (Player.canEat: whom nothing hurts, what can always
+// be eaten, who is hungry) begins to.
+void Game::use_consumable(u32 pi, const ItemStack& held, u32 hand) {
+    Player& p = players_[pi];
+    const item::Edible e = item::edible_of(held);
+    if (e.food && !((p.abilities().flags & Abilities::kInvulnerable) || e.always || p.food.needs_food())) return;
+    start_using(pi, hand, e.ticks);
+}
+
+// LivingEntity.startUsingItem.
+void Game::start_using(u32 pi, u32 hand, u32 ticks) {
+    Player& p = players_[pi];
+    if (p.use.remaining > 0) return;  // isUsingItem
+    const Inventory& inv = p.menu.inv;
+    const ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    if (stack.empty()) return;
+    p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), static_cast<i32>(ticks)};
+    // updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more.
+    const cb::EquipmentEntry entry{static_cast<u8>(hand == 0 ? item::equip::kMainhand : item::equip::kOffhand),
+                                   item::view(stack)};
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::SetEquipment{ents_.net_id(pi), {&entry, 1}});
+    tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
+    ents_.set_living_flags(pi, static_cast<u8>(kUsingItem | (hand == 0 ? 0 : kOffHand)));
+}
+
+// LivingEntity.stopUsingItem: the hand it used stays the one its flags name.
+void Game::stop_using(u32 pi) {
+    players_[pi].use = {};
+    ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] & ~kUsingItem));
+}
+
+// Consumable.emitParticlesAndSounds: Entity.playSound - which of a player nobody hears from the
+// server but the others. A bite is loud or not and of a pitch about one, a gulp half as loud.
+void Game::use_sound(u32 pi, const item::Edible& e) {
+    const float eat_volume = (random() >> 63) ? 0.5f : 1.0f;                  // "random.nextBoolean() ? 0.5f : 1.0f"
+    const float eat_pitch = 1.0f + 0.2f * (random_float() - random_float());  // random.triangle(1.0f, 0.2f)
+    const float drink_pitch = random_float() * (1.0f - 0.9f) + 0.9f;          // Mth.randomBetween(random, 0.9f, 1.0f)
+    play_sound(e.sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], e.drink ? 0.5f : eat_volume,
+               e.drink ? drink_pitch : eat_pitch, pi);
+}
+
+// A player's own tick, of what it is using (LivingEntity.updatingUsingItem) and of what it may
+// not use yet (ItemCooldowns.tick, later in Player.tick).
+void Game::tick_use(u32 pi) {
+    Player& p = players_[pi];
+    if (UNLIKELY(p.use.remaining > 0)) {
+        const Inventory& inv = p.menu.inv;
+        const ItemStack& stack = p.use.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+        // "ItemStack.isSameItem(getItemInHand(getUsedItemHand()), useItem)": the item, whatever became of the stack.
+        if (stack.empty() || stack.item() != p.use.item) {
+            stop_using(pi);
+        } else {
+            const item::Edible e = item::edible_of(stack);
+            if (!e.consumed()) {  // (its components are others now: nothing to go on with)
+                stop_using(pi);
+            } else {
+                // ItemStack.onUseTick: "consumeTicks - remaining > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
+                const i32 total = static_cast<i32>(e.ticks), left = p.use.remaining;
+                if (total - left > static_cast<i32>(static_cast<float>(total) * 0.21875f) && left % 4 == 0) use_sound(pi, e);
+                if (--p.use.remaining == 0) finish_using(pi, e);
+            }
+        }
+    }
+    if (UNLIKELY(!p.cooldowns.empty())) {
+        usize kept = 0;
+        for (usize i = 0; i < p.cooldowns.size(); ++i) {
+            const Player::Cooldown c = p.cooldowns[i];
+            if (c.end > p.ticks) {
+                p.cooldowns[kept++] = c;
+            } else {  // ServerItemCooldowns.onCooldownEnded
+                send(pi, cb::Cooldown{world::item_name(c.item), 0});
+            }
+        }
+        p.cooldowns.resize(kept);
+    }
+}
+
+// ServerPlayer.completeUsingItem -> ItemStack.finishUsingItem: it is eaten.
+void Game::finish_using(u32 pi, const item::Edible& e) {
+    Player& p = players_[pi];
+    const u32 hand = p.use.hand;
+    send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
+    // Consumable.onConsume: the last bite as the ones before it, then what hears of it - the food:
+    // the bite once more, for everyone, and the burp (FoodProperties.onConsume).
+    use_sound(pi, e);
+    if (e.food) {
+        const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
+        play_sound(e.sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
+        food_add(p.food, static_cast<i32>(e.nutrition), e.saturation);
+        play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
+                   random_float() * (1.0f - 0.9f) + 0.9f);
+    }
+    if (e.teleport > 0.0f) teleport_randomly(pi, e.teleport);
+    // "stack.consume(1, user)", and what the stack as it was says of afterwards: what is left of it
+    // (UseRemainder.convertIntoRemainder: in the hand if that was the last, else with the rest of
+    // what it carries, or on the ground), and how long before the next (UseCooldown.apply).
+    Inventory& inv = p.menu.inv;
+    ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    const u32 item = stack.item();
+    if (!p.instabuild()) {
+        stack.shrink(1);
+        if (e.remainder != item::kNoRemainder) {
+            ItemStack left(e.remainder, 1);
+            if (stack.empty())
+                stack = std::move(left);
+            else if (!inv.add(-1, left, false) || !left.empty())
+                drop(pi, std::move(left), false, true);  // Prediction.PREDICTED
+        }
+    }
+    if (e.cooldown) {  // ItemCooldowns.addCooldown: "cooldowns.put(group, ...)", and its client is told
+        std::erase_if(players_[pi].cooldowns, [&](const Player::Cooldown& c) { return c.item == item; });
+        players_[pi].cooldowns.push_back({static_cast<u16>(item), players_[pi].ticks + e.cooldown});
+        send(pi, cb::Cooldown{world::item_name(item), e.cooldown});
+    }
+    stop_using(pi);
+    touch_inventory(pi);
+}
+
+// TeleportRandomlyConsumeEffect.apply, of a player: sixteen tries at a place within `diameter` of
+// where it stands, each LivingEntity.randomTeleport(x, y, z, true, #consumable_does_not_teleport_to -
+// a tag with nothing in it): down from there to the first block that can be stood on
+// (#entities_can_teleport_to), and there if its body fits in and is in no liquid.
+void Game::teleport_randomly(u32 pi, float diameter) {
+    constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT: the particles along its way
+    constexpr u32 kLevelEventTeleport = 2017;  // LevelEvent.PARTICLES_TELEPORT_TRAIL: from the block it left, by where it went
+    const u8 pose_now = ents_.pose[pi];
+    const float height = pose_now == pose::kStanding ? 1.8f : pose_now == pose::kCrouching ? 1.5f : 0.6f;  // Avatar.POSES
+    const double x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
+    for (u32 attempt = 0; attempt < 16; ++attempt) {
+        const double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);
+        const double drawn = y0 + (random_double() - 0.5) * static_cast<double>(diameter);
+        // "Mth.clamp(..., level.getMinY(), level.getMinY() + level.getLogicalHeight() - 1)"
+        double y = std::clamp(drawn, static_cast<double>(world_.min_y()), static_cast<double>(world_.max_y()));
+        const double zz = z0 + (random_double() - 0.5) * static_cast<double>(diameter);
+        // randomTeleport. (No world border to hold it to; and where no chunk is there is air all the way down.)
+        const i32 bx = floor_int(xx), bz = floor_int(zz);
+        bool landed = false;
+        for (i32 by = floor_int(y); by > world_.min_y(); y = y - 1.0) {
+            --by;
+            if (!item::teleports_onto(world::block_of(world_.block(bx, by, bz)))) continue;
+            // checkPositionAndTeleport: this one, or none of this try.
+            const world::Aabb box = world::entity_box(xx, y, zz, 0.6f, height);
+            if (!world::no_collision(world_, box)) break;
+            bool liquid = false;  // containsAnyLiquid: a block the box reaches into that holds a fluid
+            for (i32 cy = floor_int(box.min[1]); cy <= floor_int(box.max[1]) && !liquid; ++cy)
+                for (i32 cz = floor_int(box.min[2]); cz <= floor_int(box.max[2]) && !liquid; ++cz)
+                    for (i32 cx = floor_int(box.min[0]); cx <= floor_int(box.max[0]) && !liquid; ++cx)
+                        liquid = world::fluid_of(world_.block(cx, cy, cz)) != 0;
+            landed = !liquid;
+            break;
+        }
+        if (!landed) continue;
+        // ServerPlayer.teleportTo(x, y, z): there, turned as it is and moving as it does.
+        if (!teleport(pi, xx, y, zz, kRelDeltaX | kRelDeltaY | kRelDeltaZ | kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi],
+                      false))
+            continue;
+        entity_event(pi, kEventTeleport);
+        play_sound(gen::sound::kItemChorusFruitTeleport, cb::Sound::kSourcePlayers, xx, y, zz, 1.0f, 1.0f);
+        // BlockUtil.clampedPackDifferenceInPosition(origin, target, 127, 127, 127)
+        const BlockPos origin{floor_int(x0), floor_int(y0), floor_int(z0)};
+        const auto packed = [](i32 from, i32 to) { return (std::clamp(to - from, -127, 127) + 127) & 255; };
+        level_event(
+            kLevelEventTeleport, origin,
+            packed(origin.x, floor_int(xx)) << 16 | packed(origin.y, floor_int(y)) << 8 | packed(origin.z, floor_int(zz)));
+        movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
+        return;
+    }
+}
+
+}  // namespace server

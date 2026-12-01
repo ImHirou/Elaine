@@ -152,9 +152,10 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
         case A::kDropItem: return on_drop_key(pi, false);
         case A::kDropAllItems: return on_drop_key(pi, true);
         case A::kSwapItemWithOffhand: return on_swap_hands(pi);
-        // Using an item, and the attack of a spear (PiercingWeapon.attack: a hit along the look,
-        // a sound, and the arm swing others would see): nothing they would act on exists yet.
-        case A::kReleaseUseItem:
+        // "player.releaseUsingItem()": what is eaten is let go of (ItemStack.releaseUsing does nothing of it).
+        case A::kReleaseUseItem: return stop_using(pi);
+        // The attack of a spear (PiercingWeapon.attack: a hit along the look, a sound, and the arm
+        // swing others would see): nothing it would act on exists yet.
         case A::kStab: return;
         default: break;  // the four that are about breaking a block
     }
@@ -256,7 +257,14 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // may give the inventory another.) Nothing else implemented answers anything but PASS.
     const ItemStack held = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     const u32 kind = held.info().kind;
-    // (ServerPlayerGameMode.useItem: PASS for a spectator, before anything. Both ask Player.mayUseItemAt of what they look at,
+    // ServerPlayerGameMode.useItem: PASS for a spectator and for what is on its cooldown, before
+    // anything. Then Item.use, which asks the components first: what is consumed is begun on -
+    // CONSUME, which swings no arm; and while it is used its client is sent nothing of its menu.
+    if (item::edible_of(held).consumed()) {
+        if (!p.spectator() && !on_cooldown(p, held)) use_consumable(pi, held, u.hand);
+        return;
+    }
+    // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;
     const Used used = kind == gen::item_kind::kBucket     ? use_bucket(pi, held, u.hand)

@@ -292,7 +292,10 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           "item.axe.strip", "item.axe.scrape", "item.axe.wax_off", "block.sign.waxed_interact_fail",
           "entity.generic.splash", "entity.hostile.splash", "entity.axolotl.splash", "entity.generic.extinguish_fire",
           "entity.generic.burn", "item.bucket.fill", "item.bucket.empty", "item.bucket.fill_lava", "item.bucket.empty_lava",
-          "block.fire.extinguish"]
+          "block.fire.extinguish",
+          # (eating: the sound of a consumable is its row's, gen_food; these are the game's own and the tests')
+          "entity.generic.eat", "entity.player.burp", "item.chorus_fruit.teleport", "item.honey_bottle.drink",
+          "entity.generic.drink"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke"]
 
 

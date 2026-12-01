@@ -650,6 +650,9 @@ void Game::respawn(u32 pi) {
     p.sent_food = -1;       // lastSentFood
     p.sent_saturation_zero = true;
     p.ticks = 0;
+    p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
+    p.cooldowns.clear();
+    ents_.set_living_flags(pi, 0);
     ents_.set_air(pi, ents_.max_air(pi));
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
@@ -942,6 +945,8 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kSetCarriedItem: {  // handleSetCarriedItem
             const auto c = sb::SetCarriedItem::decode(rd);
             if (rd.ok && c.slot >= 0 && c.slot < static_cast<i16>(inv::kHotbarSize)) {
+                // "if (selected != slot && getUsedItemHand() == MAIN_HAND) stopUsingItem()"
+                if (p.menu.inv.selected != c.slot && p.use.remaining > 0 && p.use.hand == 0) stop_using(pi);
                 p.menu.inv.selected = static_cast<u8>(c.slot);
                 dirty_[pi] |= kEquipDirty;  // another stack is in hand
             }
