@@ -523,6 +523,15 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     // client shows the death screen, and it waits to be asked back.
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
+    // Entity.load: the breath it had left, the fire it was on (a player's rest at -getFireImmuneTicks()),
+    // how far it had fallen.
+    {
+        phys::Body& body = movers_[ents_.slot[pi]].body;
+        body.fire_ticks = saved ? saved->fire : -20;
+        body.fall_distance = saved ? saved->fall_distance : 0.0;
+        body.on_ground = saved && saved->on_ground;
+        ents_.set_air(pi, saved ? std::min<i32>(saved->air, ents_.max_air(pi)) : ents_.max_air(pi));
+    }
     // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;
     LOG_INFO("%s (%s) joined [%zu online]", p.name.c_str(), j.remote.c_str(), players_.size());
@@ -617,7 +626,10 @@ void Game::respawn(u32 pi) {
     }
     mv.vitals = {};
     mv.body = {};
+    mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.attr_update = false;
+    p.leg_count = 0, p.climbed = 0;
+    p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
     p.taking_damage = p.in_combat = false;
     p.shift = false;
@@ -780,6 +792,12 @@ void Game::save_player(u32 pi) {
     ents_.attrs.save(ents_.slot[pi], player_scratch_);  // (borrowed for a moment: AttributeMap.pack)
     d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     d.health = health(pi);
+    {
+        const phys::Body& body = movers_[ents_.slot[pi]].body;
+        d.air = static_cast<i16>(ents_.air(pi));
+        d.fire = static_cast<i16>(body.fire_ticks);
+        d.fall_distance = body.fall_distance;
+    }
     player_scratch_.clear();
     write_player(player_scratch_, d);
     u64 hash = 0xCBF29CE484222325ull;  // FNV-1a: only ever compared with the one before

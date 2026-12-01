@@ -209,6 +209,33 @@ void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body&
 
 enum class Fate : u8 { kStays, kGone };  // kGone: discarded (it fell out of the world)
 
+// ---- a player's body
+//
+// A player is moved by its client: the server takes every position it is sent (no movement is
+// checked here), and what is left for it to do is ask what that did to the body - where it
+// landed and from how far, what it stands on and in, whether it burns, breathes, is in a wall.
+// Vanilla does more: every tick it lets the body travel by itself (LivingEntity.travel, with no
+// input) and then puts it back where the client had it (ServerGamePacketListenerImpl.tickPlayer:
+// absSnapTo(firstGood...)). What is left of that is a velocity of the server's own - which this
+// server does not keep: `m.vel` is not changed by either function. What vanilla takes from that
+// travel, and is done by rule here: see Game::tick_player_body.
+
+// The legs a body is asked about in one tick: more packets than this in a tick are one leg.
+inline constexpr u32 kPlayerLegs = 4;
+
+// ServerGamePacketListenerImpl.handleMovePlayer, what of it is the body's: the player was at
+// `from`, and its client says it is at m.pos now, on the ground or not. Entity.move's look ahead
+// of a fast fall, the leg (Entity.movementThisTick: `leg`), setOnGroundWithMovement, and
+// doCheckFallDamage - a fall that ended is in Body::landed - and no fall is left to one that
+// went up.
+void player_moved(World& w, const Kind& k, const Motion& m, Body& b, const double from[3], bool on_ground, Movement& leg);
+
+// ServerPlayer.doTick -> LivingEntity.tick, what of it is not its movement: Entity.baseTick and
+// LivingEntity's (Body::hurts, burned), and of aiStep applyEffectsFromBlocks over the legs its
+// packets made since the last tick (lava_hurts, hurts). `known`: ServerPlayer.getKnownMovement,
+// the last of them - what a berry bush asks.
+void player_tick(World& w, const Kind& k, Motion& m, Body& b, const Movement* legs, u32 count, const double known[3]);
+
 // ItemEntity.tick: gravity - or the way up, in a fluid - the way out of a block it is stuck in,
 // the move, friction. Not the stack's business (merging, age, pickup, what lava does to it). `tick_count`: Entity.tickCount, 1 in
 // its first tick; `id`: Entity.getId() - an item at rest only moves every fourth tick, and which is its id's.

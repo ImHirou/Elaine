@@ -7062,6 +7062,13 @@ def hurt_start(srv: Server) -> tuple:
     return a, b, ja["login"]["entity_id"], jb["login"]["entity_id"]
 
 
+def said_one(c: Client, line: str, ticks: int = 3) -> dict:
+    """What the one answer to a command was."""
+    got = run_command(c, line, ticks)["said"]
+    assert len(got) == 1, (line, got)
+    return got[0]
+
+
 def come_back(c: Client) -> dict:
     """The death screen's button (client_command: PERFORM_RESPAWN) and what answers it, up to the
     chunks of the new level: the packets that are not the model's, in order, and the teleport."""
@@ -7361,10 +7368,12 @@ def the_world_hurts(srv: Server):
     step_game(a, 25)
     assert health("ten") == 3.0
     assert a.damage_events[-1] == (eid, T["minecraft:fall"], None, None, None)
-    assert a.sounds[-2][0] == mc.SOUND["kEntityGenericBigFall"] and a.sounds[-1][0] == mc.SOUND["kEntityPigHurt"], a.sounds[-2:]
+    # ...the thud of what fell, the block it fell on as that sounds (playBlockFallSound: half as loud, lower), its pain
+    assert a.sounds[-3][0] == mc.SOUND["kEntityGenericBigFall"] and a.sounds[-1][0] == mc.SOUND["kEntityPigHurt"], a.sounds[-3:]
+    assert a.sounds[-2][3:] == (0.5, 0.75) and a.sounds[-2][0] not in (a.sounds[-3][0], a.sounds[-1][0]), a.sounds[-2]
     eid = pig("four", 14, -56.0)
     step_game(a, 15)
-    assert health("four") == 9.0 and a.sounds[-2][0] == mc.SOUND["kEntityGenericSmallFall"]
+    assert health("four") == 9.0 and a.sounds[-3][0] == mc.SOUND["kEntityGenericSmallFall"]
     eid = pig("far", 16, -47.0)
     step_game(a, 25)
     assert health("far") is None and ("entity_event", eid, 3) in a.entity_log and a.sounds[-1][0] == mc.SOUND["kEntityPigDeath"]
@@ -7422,6 +7431,194 @@ def the_world_hurts(srv: Server):
     assert health("void") == 6.0 and a.damage_events[-1][:2] == (eid, T["minecraft:out_of_world"])
     step_game(a, 20)
     assert health("void") is None
+
+
+@test(gamemode="survival")
+def the_world_hurts_a_player(srv: Server):
+    """A player's body is its client's to move and the server's to hurt (Game::tick_player_body,
+    Game::on_move): a fall is counted by its packets - down is further, up is over, "on the
+    ground" ends it, with nothing for the first three blocks - and by its own tick the lava it is
+    in and the fire that leaves, a wall around its head, the breath it holds, the void; and an
+    explosion, which says what blew up. A player's ticks are the server's loops, so nothing here
+    is counted in ticks: what is asked is which hits came, and that its health is what they left."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_update", "section_blocks_update", "light_update"}
+    T = mc.DAMAGE_TYPE
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+
+    def at(y: float, on_ground: bool, x: float = bx) -> None:
+        b.send("move_player_pos", struct.pack(">dddB", x, y, bz, 1 if on_ground else 0))
+
+    def hits(kind: str) -> int:
+        return sum(1 for e in b.damage_events if e[:2] == (idb, T[kind]))
+
+    def until(what, ticks: int = 400) -> None:
+        for _ in range(ticks):
+            if what():
+                return
+            settle(a, b, ticks=1)
+        raise AssertionError("it never came")
+
+    def calm() -> None:        # the cooldown of a hit is over: the next one counts in full
+        settle(a, b, ticks=24)
+
+    # ---- a fall: ten blocks down in one packet, and "on the ground" in it
+    at(by + 10, False)
+    at(by, True)
+    settle(a, b)
+    assert b.health == 13.0 and b.damage_events[-1] == (idb, T["minecraft:fall"], None, None, None), (b.health, b.damage_events)
+    assert [a.sounds[-3][0], a.sounds[-1][0]] == [mc.SOUND["kEntityPlayerBigFall"], mc.SOUND["kEntityPlayerHurt"]], a.sounds
+    assert a.sounds[-2][3:] == (0.5, 0.75), "the block it fell on, as that sounds"
+    assert not b.sounds, "its own client makes the thud"
+    calm()
+    # ...in steps, and the ground said by a packet that names no place
+    at(by + 5, False)
+    at(by + 2, False)
+    at(by, False)
+    settle(a, b)
+    assert b.health == 13.0, "it has not landed"
+    b.send("move_player_status_only", b"\x01")
+    settle(a, b)
+    assert b.health == 11.0 and hits("minecraft:fall") == 2          # five blocks: two points
+    calm()
+    # ...and whoever goes up has fallen no way; three blocks are nothing
+    at(by + 6, False)
+    at(by + 2.5, False)
+    at(by + 2.6, False)
+    at(by, True)
+    at(by + 3, False)
+    at(by, True)
+    settle(a, b)
+    assert b.health == 11.0 and hits("minecraft:fall") == 2
+
+    # ---- lava: four points a hit, and the fire it lights goes on for a point a second
+    run_command(a, f"fill {int(bx) - 1} {int(by) - 1} {int(bz) - 1} {int(bx) + 1} {int(by) - 1} {int(bz) + 1} stone")
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} lava")
+    until(lambda: hits("minecraft:lava") >= 1)
+    assert b.own_data[D_FLAGS][1] & 0x01 and a.entities[idb].data[D_FLAGS][1] & 0x01, "it burns, and both see it"
+    assert mc.SOUND["kEntityGenericBurn"] in [s[0] for s in b.sounds], "the hiss of lava is the server's, for it too"
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} air")
+    until(lambda: hits("minecraft:on_fire") >= 1)
+    assert b.health == 20.0 - 7 - 2 - 4 * hits("minecraft:lava") - hits("minecraft:on_fire"), (b.health, b.damage_events)
+    # ...until water puts it out
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
+    until(lambda: not b.own_data[D_FLAGS][1] & 0x01)
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} air")
+    run_command(a, "kill @e[type=item]")
+    calm()
+    assert said_one(a, "data get entity Bob Fire")["with"][-1]["extra"][0]["text"] == "-20"     # Player.getFireImmuneTicks
+
+    # ---- a wall around its head (and its feet: with room to, a player lies down instead - Player.updatePlayerPose)
+    before = b.health
+    run_command(a, f"fill {int(bx)} {int(by)} {int(bz)} {int(bx)} {int(by) + 1} {int(bz)} stone")
+    until(lambda: hits("minecraft:in_wall") >= 2)
+    run_command(a, f"fill {int(bx)} {int(by)} {int(bz)} {int(bx)} {int(by) + 1} {int(bz)} air")
+    settle(a, b)
+    assert b.health == before - hits("minecraft:in_wall")
+    # (What follows wants a whole player: this one dies, and comes back.)
+    run_command(a, "kill Bob")
+    until(lambda: b.death_message is not None)
+    come_back(b)
+    b.send("player_loaded")
+    at(by, True)
+    settle(a, b, ticks=70)          # ...and is hurt again once its client has had its time to load
+    assert b.health == 20.0
+
+    # ---- its breath: told to its own client alone, a point a tick - and four back out of the water
+    D_AIR = mc.DATA["kAirSupply"]
+    run_command(a, f"setblock {int(bx)} {int(by) + 1} {int(bz)} water")
+    until(lambda: D_AIR in b.own_data and b.own_data[D_AIR][1] < 290)
+    assert D_AIR not in a.entities[idb].data, "nobody else is told a player's breath"
+    run_command(a, f"setblock {int(bx)} {int(by) + 1} {int(bz)} air")
+    until(lambda: b.own_data[D_AIR][1] == 300, ticks=40)
+    assert hits("minecraft:drown") == 0
+
+    # ---- an explosion: what blew up is named, and a pig beside it is hurt too
+    settle(a, b, ticks=60)              # (the water has run off: it carries pigs away)
+    assert run_command(a, f'summon pig {bx} {by} {bz + 5} {{NoAI:1b,Tags:["near"]}}')["said"]
+    settle(a, b)
+    before = b.health
+    tnt_before = set(of_type(a, "kTnt"))
+    run_command(a, f"summon tnt {bx + 6} {by} {bz} {{fuse:40}}")
+    (tnt,) = set(of_type(a, "kTnt")) - tnt_before
+    until(lambda: hits("minecraft:explosion") >= 1)
+    assert (idb, T["minecraft:explosion"], None, tnt, None) in b.damage_events[-2:], b.damage_events[-2:]
+    assert before - 9.75 - 1e-3 <= b.health < before - 1.0, (before, b.health)       # at six blocks, by how much of it was seen
+    settle(a, b)
+    pig = float(said_one(a, "data get entity @e[tag=near,limit=1] Health")["with"][-1]["extra"][0]["text"])
+    assert 0.0 < pig < 10.0, pig
+    run_command(a, "kill @e[type=!player]")
+    calm()
+
+    # ---- the void: four points whenever a hit counts, to the end - and what everyone reads of it
+    at(-140.0, False)
+    until(lambda: b.death_message is not None)
+    assert hits("minecraft:out_of_world") >= 1 and b.health == 0.0, (b.health, b.damage_events[-4:])
+    assert b.death_message == {"translate": "death.attack.outOfWorld", "with": [player_name("Bob")]}, b.death_message
+    come_back(b)
+    settle(a, b)
+    assert b.health == 20.0
+
+
+@test()
+def a_player_falls_off_a_ladder():
+    """What a player has fallen is over where there is something to climb (LivingEntity.
+    handleOnClimbable, by its own tick) - and a death by a fall from there says so. A fall goes
+    with a player that leaves, and is taken up where it left off. (No command sets a ladder yet:
+    it stands in an imported world.)"""
+    world = tempfile.mkdtemp(prefix="world-ladder-")
+    srv = None
+    try:
+        anvil_world(world, extra={(6, 4, 6): "minecraft:ladder"})
+        srv = Server(EXE, world=world, start_timeout=30, gamemode="survival")
+        a, b = srv.client(), srv.client()
+        join(a, "Alice")
+        join(b, "Bob")
+        a.expect("player_info_update")
+        a.ignore = {"player_info_update", "player_info_remove"}
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b, ticks=6)
+        bx, by, bz = 6.5, -60.0, 6.5
+
+        def at(y: float, on_ground: bool, z: float = bz) -> None:
+            b.send("move_player_pos", struct.pack(">dddB", bx, y, z, 1 if on_ground else 0))
+
+        # Down thirty blocks into a ladder: nothing.
+        at(by + 30, False)
+        at(by + 0.5, False)
+        settle(a, b, ticks=3)
+        at(by, True)
+        settle(a, b)
+        assert b.health == 20.0 and not b.damage_events
+        # Off it, with a fall that is deadly: it fell off a ladder.
+        at(by + 0.5, False)
+        settle(a, b, ticks=3)
+        at(by + 40, False, bz + 3)          # (up: no fall yet)
+        at(by, True, bz + 3)
+        settle(a, b)
+        assert b.health == 0.0
+        assert b.death_message == {"translate": "death.fell.accident.ladder", "with": [player_name("Bob")]}, b.death_message
+        come_back(b)
+        settle(a, b)
+
+        # A fall that is not over goes with who leaves: five blocks of it, ended when it is back.
+        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 6, 3.5, 0))
+        b.send("move_player_pos", struct.pack(">dddB", 3.5, by + 1, 3.5, 0))
+        settle(a, b)
+        b.close()
+        settle(a, ticks=6)
+        c = srv.client()
+        join(c, "Bob")
+        c.send("player_loaded")
+        settle(a, c, ticks=6)
+        c.send("move_player_pos", struct.pack(">dddB", 3.5, by, 3.5, 1))
+        settle(a, c)
+        assert c.health == 17.0, c.health            # six blocks in all: three points
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
@@ -8039,7 +8236,7 @@ def spawn_eggs(srv: Server):
     made = [e for i, e in b.entities.items() if i not in before]
     assert len(made) == 1 and made[0].type == mc.ENTITY_TYPE["kPig"], made
     assert made[0].spawned[0] == (cell[0] + 0.5, float(cell[1]), cell[2] + 0.5), (made[0].spawned, cell)
-    run_command(a, "kill @e[type=pig]")
+    run_command(a, "kill @e[type=pig]", ticks=25)       # (it dies for twenty ticks, and is gone)
     # A block that only holds water is no LiquidBlock: the look meets it, and nothing is made.
     run_command(a, "setblock ~ ~ ~ oak_slab[waterlogged=true]")
     collect(b)

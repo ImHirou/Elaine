@@ -114,8 +114,10 @@ void Game::tick_tnt(u32 slot, u32 row) {
     // discard(), then explode() a sixteenth of its height up.
     const double x = m.pos[0], z = m.pos[2];
     const double y = m.pos[1] + static_cast<double>(entity_type::kInfo[entity_type::kTnt].height) * 0.0625;
+    // (Here the other way round: what it hurts is told what blew up, which is this entity still.
+    // It is no part of its own explosion either way - Level.getEntities(source, ...).)
+    explode(x, y, z, kPower, slot);
     remove_entity(slot);
-    explode(x, y, z, kPower);
 }
 
 // ---------------------------------------------------------------------------- the explosion
@@ -148,7 +150,8 @@ float Game::seen_percent(double cx, double cy, double cz, const Aabb& box) const
 // Level.explode(source, x, y, z, radius, false, ExplosionInteraction.TNT) -> ServerLevel.explode
 // -> ServerExplosion.explode: which blocks go, what it does to the entities around, the blocks
 // and what they drop, and the packet that makes a client see and feel it.
-void Game::explode(double x, double y, double z, float radius) {
+// `source`: the slot of the entity that blows up (Explosion.getDirectSourceEntity), if one does.
+void Game::explode(double x, double y, double z, float radius, u32 source) {
     const u64 began = base::now_ns();
     // ---- calculateExplodedPositions (world::blast_positions): the rays, each with a strength
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
@@ -167,7 +170,16 @@ void Game::explode(double x, double y, double z, float radius) {
         bool in_reach = false;
         double power = 0, dir[3] = {0, 0, 0};
         float exposure = 0;
+        float damage = 0;  // ExplosionDamageCalculator.getEntityDamageAmount
     };
+    // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and nothing
+    // here has an owner (who lit a TNT is not kept), so it is never a player_explosion.
+    entity::DamageSource blast = entity::damage_of(gen::damage::kExplosion);
+    blast.direct = source == kNone ? entity::kNoEntity : source;
+    // What lives is hurt when everything has been thrown: a hit may drop things, and what an
+    // explosion finds is what was there when it began (the list of Level.getEntities).
+    auto& struck = blast_struck_;
+    struck.clear();
     // What ServerExplosion computes for one entity: `origin` is where the push is aimed at
     // (the eyes; the feet for a primed TNT).
     const auto hit = [&](const Aabb& box, double ex, double ey, double ez, double origin_y, double resistance = 0.0) {
@@ -183,12 +195,14 @@ void Game::explode(double x, double y, double z, float radius) {
         h.exposure = seen_percent(x, y, z, box);
         // "(1 - dist) * exposure * knockbackMultiplier * (1 - knockbackResistance)": a multiplier of
         // one, and what lives resists by its explosion_knockback_resistance.
+        const double pow = (1.0 - dist) * static_cast<double>(h.exposure);
+        h.damage = static_cast<float>((pow * pow + pow) / 2.0 * 7.0 * reach + 1.0);
         h.power = (1.0 - dist) * static_cast<double>(h.exposure) * (1.0 - resistance);
         return h;
     };
 
-    // Players: no damage in creative mode; the push goes into the packet below, for those who
-    // are not flying (ServerExplosion.hitPlayers).
+    // Players: hurt (Game::hurt knows who cannot be), and the push goes into the packet below, for
+    // those who are not flying (ServerExplosion.hitPlayers). Not who is a spectator, or dead and gone.
     const u32 np = static_cast<u32>(players_.size());
     knock_.assign(np, Knock{});
     for (u32 pi = 0; pi < np; ++pi) {
@@ -200,11 +214,16 @@ void Game::explode(double x, double y, double z, float radius) {
         const Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, height), ents_.x[pi], ents_.y[pi],
                           ents_.z[pi], ents_.y[pi] + static_cast<double>(eye),
                           ents_.attrs.value(ents_.slot[pi], entity::attr::kExplosionKnockbackResistance));
-        if (!h.in_reach || players_[pi].flying || players_[pi].spectator()) continue;  // (Level.getEntities: NO_SPECTATORS)
+        if (!h.in_reach || players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone))
+            continue;  // (Level.getEntities: NO_SPECTATORS)
+        struck.emplace_back(ents_.handle(pi), h.damage);
+        // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying))"
+        if (players_[pi].flying && players_[pi].mode == GameType::kCreative) continue;
         knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
     }
     // Primed TNT: never hurt, pushed (Entity.pushFromExplosion: the velocity, and viewers hear it at once).
     for (const u32 slot : tnt_) {
+        if (slot == source) continue;
         const u32 row = ents_.by_slot(slot);
         const Hit h = hit(tnt_box(ents_, row), ents_.x[row], ents_.y[row], ents_.z[row], ents_.y[row]);
         if (h.in_reach) push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
@@ -266,9 +285,12 @@ void Game::explode(double x, double y, double z, float radius) {
                 remove_entity(slot);
             } else {
                 push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+                struck.emplace_back(ents_.handle(row), h.damage);
             }
         }
     }
+    for (usize i = 0; i < struck.size(); ++i)  // (by index: an explosion a hit sets off would use the list)
+        if (const u32 row = ents_.resolve(struck[i].first); row != kNone) hurt(row, blast, struck[i].second);
 
     const u64 entities_done = base::now_ns();
 

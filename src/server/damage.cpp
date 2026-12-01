@@ -427,20 +427,36 @@ bool Game::tick_vitals(u32 row) {
 
 // ---------------------------------------------------------------------------- what a tick does to it
 
+// FallLocation, as Player::CombatEntry::location and Player::climbed keep it (0: none).
+constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines = 4, kFallTwistingVines = 5, kFallScaffolding = 6,
+             kFallOtherClimbable = 7;
+
 // LivingEntity.causeFallDamage: a fall of so far hurts by the blocks past what is safe
 // (calculateFallDamage), with the thud of its kind - a small one, or a big one for more than
-// four points. (Not the sound of the block it fell on, playBlockFallSound: no footsteps here.)
+// four points - and with the sound of the block it fell on (playBlockFallSound).
 void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
     if (e.flags & dmg::kFallImmune) return;
+    // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
+    if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
     const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                            ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     if (damage <= 0) return;
     const entity::Cold* cold = ents_.cold(row);
-    if (!(cold && (cold->bits & entity::cold::kSilent)))
-        play_sound(damage > 4 ? e.fall_big : e.fall_small, gp::kEntity[kind].sound_source, ents_.x[row], ents_.y[row],
-                   ents_.z[row], 1.0f, 1.0f, row < players_.size() ? row : kNone);
+    if (!(cold && (cold->bits & entity::cold::kSilent))) {
+        const u32 but = row < players_.size() ? row : kNone;  // (Player.playSound: its own client makes its own)
+        const u32 source = gp::kEntity[kind].sound_source;
+        play_sound(damage > 4 ? e.fall_big : e.fall_small, source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f, 1.0f, but);
+        // playBlockFallSound: and the block under it, as that sounds when it is landed on.
+        const world::BlockState under =
+            world_.block(floor_int(ents_.x[row]), floor_int(ents_.y[row] - 0.20000000298023224), floor_int(ents_.z[row]));
+        if (!world::is_air(under)) {
+            const world::BlockInfo& on = world::block_info_of(under);
+            play_sound(on.fall_sound, source, ents_.x[row], ents_.y[row], ents_.z[row], on.sound_volume * 0.5f,
+                       on.sound_pitch * 0.75f, but);
+        }
+    }
     hurt(row, entity::damage_of(type), static_cast<float>(damage));
 }
 
@@ -512,7 +528,6 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const double landed_distance = body.landed_distance;
     body.hurts = 0, body.landed = false;  // (and `body` is not touched again: a hit may make entities, and move the Movers)
     const entity::Handle self = ents_.handle(row);
-    const bool player = row < players_.size();
     // A hit may be the end of what breaks of one (an armor stand): then there is no entity to go on with.
     const auto strike = [&](u32 type, float amount) {
         hurt(row, entity::damage_of(type), amount);
@@ -525,10 +540,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         if ((hurts & phys::kHurtInWall) && !strike(dmg::kInWall, 1.0f)) return false;
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }
-    if (!player) {  // (a player's are counted by its own tick, every loop: tick_player_health)
-        const entity::Vitals& v = vitals_of(row);
-        if ((!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
-    }
+    if (const entity::Vitals& v = vitals_of(row); (!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
     if (landed) {
         fall_on(row, landed_on, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
@@ -570,9 +582,12 @@ void Game::record_damage(u32 pi, const DamageSource& source, float damage) {
         const u32 row = slot == entity::kNoEntity ? kNone : ents_.by_slot(slot);
         return row == kNone ? 0 : ents_.handle(row);
     };
-    // (FallLocation.getCurrentFallLocation: in water, or nowhere to speak of - nothing climbs here.)
-    p.combat.push_back({source.type, handle(source.cause), handle(source.direct), damage,
-                        static_cast<float>(movers_[ents_.slot[pi]].body.fall_distance), p.in_water});
+    // FallLocation.getCurrentFallLocation: what it last climbed, or else the water it is in.
+    const phys::Body& body = movers_[ents_.slot[pi]].body;
+    p.combat.push_back({source.type, handle(source.cause), handle(source.direct), damage, static_cast<float>(body.fall_distance),
+                        p.climbed       ? p.climbed
+                        : body.in_water ? kFallWater
+                                        : u8{0}});
     p.last_damage_tick = tick_;
     p.taking_damage = true;
     // shouldEnterCombat: something alive did it.
@@ -632,7 +647,7 @@ Text Game::death_message(u32 pi) {
                 result = i > 0 ? &p.combat[i - 1] : &entry;
                 best_fall = fall;
             }
-            if (entry.in_water && (alternative == nullptr || entry.damage > alt_damage)) {
+            if (entry.location && (alternative == nullptr || entry.damage > alt_damage)) {
                 alternative = &entry;
                 alt_damage = entry.damage;
             }
@@ -643,8 +658,13 @@ Text Game::death_message(u32 pi) {
             knocked_off = alternative;
     }
     if (type.death_message == dmg::kMessageFallVariants && knocked_off != nullptr) {  // getFallMessage
-        if (tagged(*knocked_off, dmg::kTagIsFall) || tagged(*knocked_off, dmg::kTagAlwaysMostSignificantFall))
-            return tr(knocked_off->in_water ? "death.fell.accident.water" : "death.fell.accident.generic").arg(victim);
+        if (tagged(*knocked_off, dmg::kTagIsFall) || tagged(*knocked_off, dmg::kTagAlwaysMostSignificantFall)) {
+            static constexpr std::string_view kWhere[] = {"generic",       "water",          "ladder",      "vines",
+                                                          "weeping_vines", "twisting_vines", "scaffolding", "other_climbable"};
+            std::string key = "death.fell.accident.";
+            key += kWhere[knocked_off->location];
+            return tr(key).arg(victim);
+        }
         const u32 killer = row_of(killing.cause), attacker = row_of(knocked_off->cause);
         const auto assisted = [&](u32 who, std::string_view with_item, std::string_view without) {
             ItemStack held;
@@ -728,7 +748,12 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) &&
         !(ents_.flags[pi] & (flag::kSyncVelocity | flag::kNeedsSync)))
         ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
-    if (UNLIKELY(!v.at_rest() || dead_or_dying(pi))) tick_vitals(pi);
+    // doTick -> LivingEntity.tick: its base tick, and what the blocks do to it. One that is dead and
+    // out of the level has its counters alone.
+    if (LIKELY(!(ents_.flags[pi] & flag::kGone)))
+        tick_player_body(pi);
+    else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi)))
+        tick_vitals(pi);
     if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
     const float now = health(pi);
     if (UNLIKELY(now != p.sent_health)) {
@@ -736,6 +761,60 @@ void Game::tick_player_health(u32 pi) {
         send(pi, cb::SetHealth{now, 20, 5.0f});
         p.sent_health = now;
     }
+}
+
+// A player's own tick, of its body (ServerPlayer.doTick -> Player.tick -> LivingEntity.tick):
+// Entity.baseTick - the fluids it is in, the fire it is on, the void - LivingEntity's - a wall
+// around its head, its breath, the counters of its hits - and of aiStep what the blocks it stands
+// on and passed through do to it: magma, a cactus, berries, lava.
+//
+// Vanilla's aiStep also lets the body travel by itself, and puts it back afterwards (see
+// phys::player_tick). This server does not; what vanilla takes from that travel is done by rule:
+//  - the ground under it is where its client says it is (vanilla asks its own collision as well);
+//  - on something to climb its fall is over (LivingEntity.handleOnClimbable), in the air alone
+//    (travelInAir) - but an open trapdoor over a ladder is nothing to climb here yet;
+//  - what vanilla's body runs into ahead of its client - lava, a tick sooner - is met when the
+//    client gets there.
+void Game::tick_player_body(u32 pi) {
+    Player& p = players_[pi];
+    const u32 slot = ents_.slot[pi];
+    phys::Body& body = movers_[slot].body;
+    const bool spectator = p.spectator();
+    body.no_physics = spectator;  // ServerPlayer.tick: "noPhysics = isSpectator()"
+    const phys::Kind kind = player_kind(pi);
+    phys::Motion m = motion_of(pi);
+    {
+        phys::World w = phys_world();
+        phys::player_tick(w, kind, m, body, p.legs, p.leg_count, p.known);
+    }
+    p.leg_count = 0;
+    p.known[0] = p.known[1] = p.known[2] = 0;  // tickPlayer: no packet in a tick is no movement
+    if (p.flying) {
+        body.fall_distance = 0;  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
+    } else if (!spectator && !body.in_water && !(body.lava_height > 0)) {
+        // LivingEntity.onClimbable, as travelInAir asks: the block its feet are in.
+        const world::BlockState in = world_.block(floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2]));
+        if (UNLIKELY(in != world::kAir) && (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable)) {
+            body.fall_distance = 0;
+            const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
+                return block == world::block_of(static_cast<world::BlockState>(state));
+            };
+            namespace gb = gen::block;
+            p.climbed = is(gb::kLadder)                                         ? kFallLadder
+                        : is(gb::kVine)                                         ? kFallVines
+                        : is(gb::kWeepingVines) || is(gb::kWeepingVinesPlant)   ? kFallWeepingVines
+                        : is(gb::kTwistingVines) || is(gb::kTwistingVinesPlant) ? kFallTwistingVines
+                        : is(gb::kScaffolding)                                  ? kFallScaffolding
+                                                                                : kFallOtherClimbable;
+        }
+    }
+    body.splashed = 0, body.splash_volume = 0;  // (a player's splash is its client's to make)
+    const Burnt burnt = took_fire(pi, body, m.pos, true);
+    // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
+    if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && movers_[slot].vitals.at_rest() &&
+               ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi)))
+        return;
+    tick_health(pi, body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), p.shift);
 }
 
 // LivingEntity.dropAllDeathLoot, of a mob: what its loot table gives, what it wears.

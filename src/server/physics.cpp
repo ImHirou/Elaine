@@ -106,9 +106,9 @@ Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool
         const double now[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         if (b.splashed == phys::kSplashedBefore) splash(before);
         if (b.splashed == phys::kSplashedAfter && living) splash(now);
-        if (b.extinguished)  // (this one asks nobody whether it is silent)
+        if (b.extinguished)  // (this one asks nobody whether it is silent; a player's own client makes its own: Player.playSound)
             play_sound(gen::sound::kEntityGenericExtinguishFire, how.sound_source, now[0], now[1], now[2], 0.7f,
-                       1.6f + (random_float() - random_float()) * 0.4f);
+                       1.6f + (random_float() - random_float()) * 0.4f, row < players_.size() ? row : kNone);
         if (b.splashed == phys::kSplashedAfter && !living) splash(now);
     }
     b.burned = b.extinguished = false, b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0;
@@ -119,8 +119,9 @@ Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool
 // Entity.remainingFireTicks: of what ticks, its body's; of what does not, what its tag said.
 i32 Game::fire_of(u32 row) const {
     const u32 slot = ents_.slot[row];
-    if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone && movers_[slot].kind != kMoverEmptyItem)
-        return movers_[slot].body.fire_ticks;
+    if (slot < movers_.size() &&
+        ((movers_[slot].kind != gp::kMoverNone && movers_[slot].kind != kMoverEmptyItem) || row < players_.size()))
+        return movers_[slot].body.fire_ticks;  // (a player's body is ticked by its connection: tick_player_body)
     const entity::Cold* c = ents_.cold(row);
     return c ? c->fire : 0;
 }

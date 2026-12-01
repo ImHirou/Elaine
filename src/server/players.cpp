@@ -99,12 +99,14 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
     // of the player has it land again in the tick; this server moves no player, so the ground a
     // teleport put it on stays under it.
     const u16 on_ground = ents_.flags[pi] & flag::kOnGround;
-    on_move(pi, sb::MovePlayer{a.x, a.y, a.z, a.yaw, a.pitch, 0}, true, true);
+    on_move(pi, sb::MovePlayer{a.x, a.y, a.z, a.yaw, a.pitch, 0}, true, true, false);
     ents_.flags[pi] |= on_ground;
 }
 
 // handleMovePlayer, for all four move_player_* packets: `m` holds what the packet carried.
-void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot) {
+// `body`: the packet is the client's word on where its body went - a fall is counted, the leg
+// is kept for the blocks on it (not so the answer to a teleport, which is where it was put).
+void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, bool body) {
     Player& p = players_[pi];
     if (UNLIKELY((has_pos && (std::isnan(m.x) || std::isnan(m.y) || std::isnan(m.z))) ||
                  (has_rot && !(std::isfinite(m.yaw) && std::isfinite(m.pitch))))) {
@@ -124,17 +126,51 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot) 
     if (m.flags & sb::MovePlayer::kOnGround) f |= flag::kOnGround;  // Entity.setOnGroundWithMovement
     // ChunkMap.move runs for every movement packet, moved or not: who sees whom is re-evaluated.
     ents_.flags[pi] = f | flag::kMoved;
-    if (!has_pos) return;
+    const double from[3] = {ents_.x[pi], ents_.y[pi], ents_.z[pi]};
+    if (has_pos) {
+        const double x = std::clamp(m.x, -kMaxHorizontal, kMaxHorizontal);
+        const double z = std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal);
+        ents_.x[pi] = x;
+        ents_.y[pi] = std::clamp(m.y, -kMaxVertical, kMaxVertical);
+        ents_.z[pi] = z;
+        move_in_push_grid(ents_.slot[pi], x, z);
+        // ChunkMap.move: the view follows the chunk the player is in.
+        const i32 cx = chunk_of(x), cz = chunk_of(z);
+        if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) apply_view(pi, cx, cz, pview_[pi]);
+    }
+    if (!body) return;
 
-    const double x = std::clamp(m.x, -kMaxHorizontal, kMaxHorizontal);
-    const double z = std::clamp(m.z, -kMaxHorizontal, kMaxHorizontal);
-    ents_.x[pi] = x;
-    ents_.y[pi] = std::clamp(m.y, -kMaxVertical, kMaxVertical);
-    ents_.z[pi] = z;
-    move_in_push_grid(ents_.slot[pi], x, z);
-    // ChunkMap.move: the view follows the chunk the player is in.
-    const i32 cx = chunk_of(x), cz = chunk_of(z);
-    if (UNLIKELY(cx != pcx_[pi] || cz != pcz_[pi])) apply_view(pi, cx, cz, pview_[pi]);
+    // handlePlayerPositionChange, from player.move(MoverType.PLAYER, ...) on - of a packet that
+    // names no place too, which is a movement of nothing: one that says "on the ground" ends a fall.
+    const bool on_ground = (m.flags & sb::MovePlayer::kOnGround) != 0;
+    const u32 slot = ents_.slot[pi];
+    phys::Body& b = movers_[slot].body;
+    b.no_physics = p.spectator();
+    phys::Movement leg;
+    {
+        phys::World w = phys_world();
+        phys::player_moved(w, player_kind(pi), motion_of(pi), b, from, on_ground, leg);
+    }
+    b.splashed = 0, b.splash_volume = 0;                               // (a player's splash is its client's to make)
+    for (u32 a = 0; a < 3; ++a) p.known[a] = leg.to[a] - leg.from[a];  // handlePlayerKnownMovement
+    if (p.known[0] != 0 || p.known[1] != 0 || p.known[2] != 0) {
+        if (LIKELY(p.leg_count < phys::kPlayerLegs)) {
+            p.legs[p.leg_count++] = leg;
+        } else {  // more packets in a tick than a tick should bring: the last leg goes on to here
+            phys::Movement& last = p.legs[phys::kPlayerLegs - 1];
+            for (u32 a = 0; a < 3; ++a) last.to[a] = leg.to[a];
+            last.ordered = false;
+        }
+    }
+    if (UNLIKELY(b.landed)) {
+        // Block.fallOn. The fall is the body's until the hit is taken: what it died of says how far it fell.
+        const world::BlockState on = b.landed_on;
+        b.landed = false;
+        b.fall_distance = b.landed_distance;
+        fall_on(pi, on, b.landed_distance, p.shift);
+        movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
+    }
+    if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
 }
 
 // handlePlayerCommand. Everything but sprinting acts on things that do not exist yet (beds,
@@ -155,6 +191,22 @@ void Game::on_client_information(u32 pi, const sb::ClientInformation& info) {
     ents_.set_main_hand(pi, info.main_hand == entity::kMainHandRight ? entity::kMainHandRight : entity::kMainHandLeft);
     chat_visibility_[pi] = sb::ClientInformation::visibility(info.chat_visibility);
     apply_view(pi, pcx_[pi], pcz_[pi], std::clamp<i32>(info.view_distance, 2, static_cast<i32>(s_.view_distance)));
+}
+
+// What a player's body is to the blocks: as wide and high as its pose, with its eyes where the
+// pose has them (Avatar.POSES). No current carries it here - its client moves it.
+phys::Kind Game::player_kind(u32 pi) const {
+    const u8 pose_now = ents_.pose[pi];
+    const float height = pose_now == pose::kStanding    ? kStandingHeight
+                         : pose_now == pose::kCrouching ? kCrouchingHeight
+                                                        : kSwimmingHeight;
+    const u32 slot = ents_.slot[pi];
+    phys::Kind k = phys::living_kind(kWidth, height, 0.6f, ents_.attrs.value(slot, entity::attr::kGravity));
+    k.pushed_by_fluid = false;
+    k.eye_height = pose_now == pose::kStanding ? 1.62f : pose_now == pose::kCrouching ? 1.27f : 0.4f;
+    k.carefully = players_[pi].shift;  // Entity.isSteppingCarefully: isShiftKeyDown
+    k.burning_time = ents_.attrs.value(slot, entity::attr::kBurningTime);
+    return k;
 }
 
 // The per-connection half of the tick: ServerGamePacketListenerImpl.tick acknowledges block

@@ -1291,6 +1291,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("damage @s 2 minecraft:out_of_world", ticks=20)
     run("data get entity @s Health")
     run(f"gamemode survival {name_b}")
+    # What its own body does to it: a fall is its packets' - one a loop, as a client sends them -
+    # with nothing for the first three blocks, and "on the ground" in a packet that names no place.
+    def b_at(what: str, y: float, on_ground: bool, ticks: int = 2) -> None:
+        step(what, lambda: b.c.send("move_player_pos", struct.pack(">dddB", ox + 2.5, y, oz + 0.5, 1 if on_ground else 0)),
+             ticks=ticks)
+    b_at("B is four blocks up", oy + 4, False)
+    b_at("...and down", oy, True, ticks=20)
+    b_at("B is five blocks up", oy + 5, False)
+    b_at("...down, and not yet on the ground", oy, False)
+    step("...and on it", lambda: b.c.send("move_player_status_only", b"\x01"), ticks=20)
+    b_at("B is three blocks up", oy + 3, False)
+    b_at("...and down: nothing", oy, True, ticks=20)
+    run(f"data get entity {name_b} Health")
     run(f"damage {name_b} 4", ticks=20)
     run(f"data get entity {name_b} Health")
     together(f"damage {name_b} 1", f"damage {name_b} 2.5", f"damage {name_b} 2")
@@ -1356,6 +1369,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dies(f"damage {name_b} 1 minecraft:player_attack by @s", f"damage {name_b} 100 minecraft:lava")   # ...whom the next death is put down to
     dies(f"damage {name_b} 100 minecraft:bad_respawn_point")
     dies(f"damage {name_b} 100 minecraft:out_of_world")
+    # ...and of a fall of its own, from a high place
+    b_at("B is thirty blocks up", oy + 30, False)
+    step("...and down", lambda: b.c.send("move_player_pos", struct.pack(">dddB", ox + 2.5, oy, oz + 0.5, 1)), until=gone)
+    back(b)
     run('summon pig ~ ~ ~3 {Tags:["dp"],NoAI:1b,CustomName:"Hamlet"}')
     dies(f"damage {name_b} 100 minecraft:mob_attack by {hog}")
     dies(f"damage {name_b} 100 minecraft:arrow by {hog} from @s")

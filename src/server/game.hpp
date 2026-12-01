@@ -174,9 +174,16 @@ class Game {
             entity::Handle cause, direct;  // DamageSource.getEntity / getDirectEntity, 0 for none
             float damage;
             float fall_distance;  // how far it had fallen when it was hit
-            bool in_water;        // FallLocation.WATER (the only one there is here: nothing climbs)
+            u8 location;          // FallLocation, kFall*: where it was when it was hit (0: nowhere to speak of)
         };
         std::vector<CombatEntry> combat;
+        // Its body between its own ticks: the legs its packets made since the last one
+        // (Entity.movementThisTick), the last of them (ServerPlayer.lastKnownClientMovement), and what
+        // it last climbed (LivingEntity.lastClimbablePos, as a FallLocation; 0 once it has landed).
+        phys::Movement legs[phys::kPlayerLegs];
+        u8 leg_count = 0;
+        u8 climbed = 0;
+        double known[3] = {0, 0, 0};
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
@@ -336,7 +343,7 @@ class Game {
     void init_titles();
 
     // ---- the player as an entity (server/players.cpp)
-    void on_move(u32 pi, const proto::sb::MovePlayer& m, bool has_pos, bool has_rot);
+    void on_move(u32 pi, const proto::sb::MovePlayer& m, bool has_pos, bool has_rot, bool body = true);
     void on_accept_teleport(u32 pi, const proto::sb::AcceptTeleportation& a);
     void on_player_command(u32 pi, const proto::sb::PlayerCommand& c);
     void on_client_information(u32 pi, const proto::sb::ClientInformation& info);
@@ -519,6 +526,8 @@ class Game {
     void recheck_combat(u32 pi);
     text::Text death_message(u32 pi);
     void tick_player_health(u32 pi);
+    void tick_player_body(u32 pi);
+    phys::Kind player_kind(u32 pi) const;
     void on_client_command(u32 pi, const proto::sb::ClientCommand& c);
     void respawn(u32 pi);
     void restart_view(u32 pi, i32 cx, i32 cz);
@@ -805,7 +814,7 @@ class Game {
     bool has_neighbour_signal(proto::BlockPos pos) const;
     void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound);
     void tick_tnt(u32 slot, u32 row);
-    void explode(double x, double y, double z, float radius);
+    void explode(double x, double y, double z, float radius, u32 source = kNone);
     float seen_percent(double cx, double cy, double cz, const world::Aabb& box) const;
 
     // ---- blocks (server/block_actions.cpp)
@@ -1018,7 +1027,8 @@ class Game {
     std::vector<entity::Handle> vitals_pending_;
     std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
     std::vector<u32> push_scratch_;
-    std::vector<world::BlockAt> blown_;  // explode(): the blocks one explosion reaches
+    std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
+    std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much
     world::BlastScratch blast_scratch_;
     struct Collected {  // ServerExplosion.StackCollector
         proto::BlockPos pos;

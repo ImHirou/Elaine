@@ -485,7 +485,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
 Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     const u32 slot = ents_.slot[row], type = ents_.type[row];
     const bool is_player = row < players_.size();
-    const phys::Body* body = slot < movers_.size() && movers_[slot].kind != gp::kMoverNone ? &movers_[slot].body : nullptr;
+    const phys::Body* body =
+        slot < movers_.size() && (movers_[slot].kind != gp::kMoverNone || is_player) ? &movers_[slot].body : nullptr;
     nbt::Writer w(out);
     w.root(nbt::kCompound);
     // ---- Entity.saveWithoutId
@@ -507,7 +508,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     const entity::Cold& c = told ? *told : none;
     namespace cold = entity::cold;
     // remainingFireTicks: a player's rest at -getFireImmuneTicks()
-    w.put_short("Fire", is_player ? -20 : static_cast<i16>(fire_of(row)));
+    w.put_short("Fire", static_cast<i16>(fire_of(row)));
     w.put_short("Air", static_cast<i16>(ents_.air(row)));
     w.put_byte("OnGround", (ents_.flags[row] & entity::flag::kOnGround) != 0);
     w.put_byte("Invulnerable", (c.bits & cold::kInvulnerable) != 0);

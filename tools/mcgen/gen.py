@@ -1472,7 +1472,7 @@ struct BlockInfo {
                                 // kPlant, kSegmented: [0] the bit of state::kSupport the state under it must have
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
-    unsigned short place_sound, break_sound;  // sound_event registry ids
+    unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
     float sound_volume, sound_pitch;
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
@@ -1712,7 +1712,7 @@ namespace proto::gen {
             f |= bf["kSettable"]
         snd = b["sound"]
         t.append(f"    {{{first[name]}, {len(blocks[name]['states'])}, {b['default_state']}, {item_ids[b['item']]}, 0x{f:X}, "
-                 f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, "
+                 f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, {sound(gb['sound']['fall'])}, "
                  f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
                  f"{{{{{drops[0][1]}, {drops[0][2]}, {drops[0][3]}}}, {{{drops[1][1]}, {drops[1][2]}, {drops[1][3]}}}}}, "

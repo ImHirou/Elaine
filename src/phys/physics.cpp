@@ -959,6 +959,81 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     return Fate::kStays;
 }
 
+// ---------------------------------------------------------------------------- a player's body
+
+void player_moved(World& w, const Kind& k, const Motion& m, Body& b, const double from[3], bool on_ground, Movement& leg) {
+    w.near = world::kAskSections, w.open = false, w.wet = true;  // (a packet may take it anywhere)
+    const double d[3] = {m.pos[0] - from[0], m.pos[1] - from[1], m.pos[2] - from[2]};
+    for (u32 a = 0; a < 3; ++a) leg.from[a] = from[a], leg.to[a] = m.pos[a];
+    leg.ordered = true;
+    leg.z_first = std::fabs(d[0]) < std::fabs(d[2]);
+    if (b.no_physics) return;  // (a spectator: Entity.move sets its position, and no more)
+    // Entity.move(MoverType.PLAYER, ...): the client's word for where it got to.
+    const double len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
+        const double length = std::sqrt(len2);
+        const double check = std::min(length, 8.0);
+        const double to[3] = {from[0] + d[0] / length * check, from[1] + d[1] / length * check, from[2] + d[2] / length * check};
+        if (world::clip_hits_fall_resetting(w.blocks, from, to)) b.fall_distance = 0;
+    }
+    // setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement)
+    b.on_ground = on_ground;
+    check_supporting_block(w, k, m, b, on_ground, d);
+    // doCheckFallDamage -> LivingEntity.checkFallDamage, Entity.checkFallDamage: as in move().
+    Motion at = m;  // (nothing pushes it: Kind::pushed_by_fluid is the caller's to leave out)
+    if (!b.in_water) update_fluids(w, k, at, b);
+    if (!b.in_water && d[1] < 0) b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(d[1]));
+    if (on_ground) {
+        if (b.fall_distance > 0) {
+            b.landed = true;
+            b.landed_on = block_at(w, on_pos(w, m, b, 0.2f));
+            b.landed_distance = b.fall_distance;
+        }
+        b.fall_distance = 0;
+    }
+    if (d[1] > 0) b.fall_distance = 0;  // "if (movedUpwards) player.resetFallDistance()"
+}
+
+void player_tick(World& w, const Kind& k, Motion& m, Body& b, const Movement* legs, u32 count, const double known[3]) {
+    const double vel[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    look_around(w, k, m);
+    base_tick(w, k, m, b);
+    if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
+    if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    if (!b.no_physics) {
+        // Entity.applyEffectsFromBlocks: the legs, one more to where it is if the last did not end
+        // there (it was taken somewhere), or - none - the place it is in.
+        Movement all[kPlayerLegs + 1];
+        u32 n = 0;
+        for (; n < count && n < kPlayerLegs; ++n) all[n] = legs[n];
+        if (n != 0) {
+            const double* to = all[n - 1].to;
+            const double dx = to[0] - m.pos[0], dy = to[1] - m.pos[1], dz = to[2] - m.pos[2];
+            if (dx * dx + dy * dy + dz * dz > 9.999999439624929e-11) {
+                Movement& f = all[n++];
+                for (u32 a = 0; a < 3; ++a) f.from[a] = to[a], f.to[a] = m.pos[a];
+                f.ordered = false;
+            }
+        } else {
+            Movement& f = all[n++];
+            for (u32 a = 0; a < 3; ++a) f.from[a] = f.to[a] = m.pos[a];
+            f.ordered = false;
+        }
+        // What the blocks ask of its velocity (honey: does it slide down?) is asked of the one its
+        // own travel would have left the server with, had it moved as its client says: what it
+        // fell by, a tick of gravity and drag on.
+        m.vel[0] = known[0], m.vel[1] = (known[1] - k.gravity) * static_cast<double>(0.98f), m.vel[2] = known[2];
+        // SweetBerryBushBlock.entityInside asks a player's known movement, not where it was.
+        const double was[3] = {m.pos[0] + known[0], m.pos[1] + known[1], m.pos[2] + known[2]};
+        apply_effects(w, k, m, b, all, n, was);
+        // "if (!isOnFire() && !wasIgnitedThisTick) setRemainingFireTicks(-getFireImmuneTicks())": a
+        // player's are twenty (Player.getFireImmuneTicks).
+        if (b.fire_ticks <= 0) b.fire_ticks = -20;
+        b.stuck[0] = b.stuck[1] = b.stuck[2] = 0;  // (its client's own to slow down by)
+    }
+    m.vel[0] = vel[0], m.vel[1] = vel[1], m.vel[2] = vel[2];
+}
+
 // ---------------------------------------------------------------------------- at rest
 
 namespace {
