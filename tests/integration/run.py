@@ -7992,6 +7992,59 @@ def a_player_eats(srv: Server):
 
 
 @test(gamemode="survival")
+def a_cake_is_eaten(srv: Server):
+    """CakeBlock: stands on what is solid and goes with it; a click with the main hand is a slice
+    for who may eat - not one who is full - which makes the cake a bite smaller, and the seventh
+    is its last. A candle does nothing to it (a candle cake is no block here)."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = {"block_changed_ack", "light_update", "player_abilities", "game_event", "player_info_update"}
+    b.ignore = a.ignore | {"block_update", "section_blocks_update"}      # (Alice is the one who counts the blocks)
+    CAKE = mc.BLOCK["kCake"]
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2]) + 1
+    seq = [300]
+
+    def bite() -> dict:
+        seq[0] += 1
+        click(b, (x, y, z), 1, seq[0])
+        return until(a, lambda changes: (x, y, z) in changes, ticks=6, others=(b,))
+
+    assert run_command(a, f"setblock {x} {y} {z} cake")["blocks"] == {(x, y, z): CAKE}
+    # Full: no slice, and nothing changes (the click is the item's then - an empty hand's: nothing).
+    seq[0] += 1
+    click(b, (x, y, z), 1, seq[0])
+    settle(b)
+    assert collect(a, ticks=4) == {}
+    # Whom nothing hurts may always eat: a slice a click, two of food and a little saturation each.
+    said_one(a, "gamemode creative Bob")
+    settle(a, b)
+    for bites in range(1, 7):
+        assert bite() == {(x, y, z): CAKE + bites}, bites
+    assert abs(float(said_one(a, "data get entity Bob foodSaturationLevel")["with"][1]["extra"][0]["text"]) - 7.4) < 1e-5
+    # ...with the main hand alone; and a candle on a whole cake is no slice.
+    assert run_command(a, f"setblock {x} {y} {z + 1} cake")["blocks"] == {(x, y, z + 1): CAKE}
+    seq[0] += 1
+    click(b, (x, y, z + 1), 1, seq[0], hand=1)
+    settle(b)
+    assert collect(a, ticks=4) == {}
+    give(b, 36, mc.ITEM["kCandle"], 1)
+    settle(b)
+    seq[0] += 1
+    click(b, (x, y, z + 1), 1, seq[0])
+    settle(b)
+    assert collect(a, ticks=4) == {}
+    give(b, 36, 0, 0)
+    settle(b)
+    assert bite() == {(x, y, z): 0}, "the seventh slice is the last"
+    # A cake goes with the block under it, and is placed on nothing that is not solid.
+    assert run_command(a, f"setblock {x} {y - 1} {z + 1} air")["blocks"] == {(x, y - 1, z + 1): 0, (x, y, z + 1): 0}
+    give(b, 36, mc.ITEM["kCake"], 1)
+    settle(b)
+    seq[0] += 1
+    click(b, (x, y - 1, z), 1, seq[0])
+    assert until(a, lambda changes: (x, y, z) in changes, ticks=6, others=(b,)) == {(x, y, z): CAKE}
+
+
+@test(gamemode="survival")
 def hunger_is_kept(srv: Server):
     """What a player has eaten and spent is in its file (server/player_data.hpp, version 5): one
     that leaves and comes back has the exhaustion it left with."""

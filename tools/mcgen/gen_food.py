@@ -5,7 +5,8 @@ Emitted file:
   food.hpp   kEdibles: one row for every different (consumable, food, use_remainder, use_cooldown) the
              items come with - how long it takes, what it sounds like, what it feeds, what is left of
              it, how long before the next - and kEdibleOf, the row of an item (0: it is not consumed);
-             the blocks a random teleport lands on (TeleportRandomlyConsumeEffect).
+             the blocks a random teleport lands on (TeleportRandomlyConsumeEffect); the items of #candles
+             (CakeBlock.useItemOn).
 
 An item is consumed by its `consumable` component (Item.use -> Consumable.startConsuming), and what that
 does when it is done is the component's listeners - `food` - and its on_consume_effects. Effects there are
@@ -143,6 +144,12 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     for block in block_tags["minecraft:entities_can_teleport_to"]:
         lands[block >> 6] |= 1 << (block & 63)
 
+    # ---- #candles: what CakeBlock.useItemOn asks of the stack in the hand.
+    item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
+    if "minecraft:candles" not in item_tags:
+        die("gen_food: the item tag #candles is gone: read CakeBlock.useItemOn again")
+    candles = sorted(item_tags["minecraft:candles"])
+
     o = [hdr, f"""
 namespace proto::gen::food {{
 
@@ -181,5 +188,7 @@ inline constexpr Edible kEdibles[{len(rows)}] = {{
              f"inline constexpr unsigned long long kTeleportsOnto[kBlockWords] = {{\n")
     for i in range(0, words, 4):
         o.append("    " + ", ".join(f"0x{w:016X}ull" for w in lands[i:i + 4]) + ",\n")
-    o.append("};\n\n}  // namespace proto::gen::food\n")
+    o.append(f"}};\n\n// The items of #candles: what makes a candle cake of a whole cake.\n"
+             f"inline constexpr unsigned short kCandles[{len(candles)}] = {{{', '.join(map(str, candles))}}};\n")
+    o.append("\n}  // namespace proto::gen::food\n")
     return "".join(o)

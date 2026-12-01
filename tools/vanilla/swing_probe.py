@@ -63,7 +63,7 @@ ARM = {"swing_animation", "entity_event", "animate", "hurt_animation", "damage_e
 WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruction", "sound", "sound_entity"}
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 LOGGED = ARM | WORLD | ITEMS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
-                                "block_changed_ack", "set_entity_data"}
+                                "block_changed_ack", "set_entity_data", "cooldown"}
 
 # ServerboundPlayerActionPacket.Action
 START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
@@ -149,7 +149,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        steps.append({"step": name, "part": section[0], "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def mining_ticks(since: int) -> int:
@@ -407,10 +407,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # hungry takes a long run - tools/vanilla/command_probe.py, section food.)
     section[0] = "eat"
     step("B is given food", lambda: (b.give(36, "kApple", 3), b.give(37, "kSuspiciousStew"), b.give(38, "kHoneyBottle", 2),
-                                     b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(45, None), b.select(0)))
+                                     b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
+                                     b.give(42, None), b.give(45, None), b.select(0)))
     step("a creative player eats an apple, and has as many", b.use, ticks=45)
+    # A cake is eaten where it stands (CakeBlock.eat): a slice a click, by who may eat.
+    cake = above(ground(-1, -2))
+    step("the console stands a cake", lambda: lock.console("setblock {} {} {} minecraft:cake".format(*cake)))
+    step("a creative player takes a slice", lambda: (b.select(6), b.use_on(cake)))
+    step("...and with the off hand none", lambda: b.use_on(cake, hand=1))
     step("the console makes B a survivor to eat", lambda: lock.console(f"gamemode survival {name_b}"))
-    step("full: an apple is not begun", b.use, ticks=12)
+    step("full: an apple is not begun", lambda: (b.select(0), b.use()), ticks=12)
+    step("...and no slice taken", lambda: (b.select(6), b.use_on(cake)))
+    step("the console takes the block under the cake", lambda: lock.console(
+        "setblock {} {} {} minecraft:air".format(cake[0], cake[1] - 1, cake[2])))
+    step("...and puts it back", lambda: (lock.console("setblock {} {} {} minecraft:grass_block".format(cake[0], cake[1] - 1, cake[2])),
+                                         b.select(0)))
     step("a golden apple can always be eaten", lambda: (b.select(3), b.use()), ticks=45)
     step("a stew leaves its bowl where it was", lambda: (b.select(1), b.use()), ticks=45)
     step("honey: forty ticks, and a bottle beside the other", lambda: (b.select(2), b.use()), ticks=55)
@@ -420,6 +431,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
     step("eaten with the off hand", lambda: b.use(1), ticks=45)
     step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1)}, ticks=48)
+    # Chorus fruit: somewhere else within eight blocks - where is each server's own draw - told to
+    # everyone with the particles of the way (entity event 46, level event 2017) and a sound; and
+    # not again for a second (cooldown, which runs out by itself). The console takes B back.
+    step("chorus fruit takes its eater elsewhere", {0: lambda: b.select(5), 3: b.use, 40: b.use}, ticks=75)
+    step("the console takes B back", lambda: lock.console("tp {} {} {} {}".format(name_b, *b.pos)), ticks=10)
     step("the console makes B creative after eating", lambda: (lock.console(f"gamemode creative {name_b}"), b.select(0)))
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
@@ -436,6 +452,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 SOURCE_BLOCKS, SOURCE_NEUTRAL, SOURCE_PLAYERS = 4, 6, 7   # SoundSource ordinals
 # What eating sounds like: a bite is loud or half as loud and of a pitch about one, a gulp and a
 # burp nearly one - each drawn anew (Consumable.emitParticlesAndSounds, FoodProperties.onConsume).
+TELEPORTED = mc.SOUND["kItemChorusFruitTeleport"]
 EATING = {mc.SOUND[k]: k for k in ("kEntityGenericEat", "kEntityGenericDrink", "kEntityPlayerBurp", "kItemHoneyBottleDrink")}
 
 
@@ -475,6 +492,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "level_event":
                 kind = r.i32()
                 pos = mc.unpack_block_pos(r.u64())
+                if kind == 2017:            # the trail of a random teleport: where to is the server's draw
+                    rows.append((name, "2017, from where B stood" if near(pos) else "2017, from elsewhere"))
+                    continue
                 if not near(pos):
                     continue
                 if kind in MINING_EVENTS:    # one a tick of mining, and how many ticks is the bot's pace
@@ -496,6 +516,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     rows.append((name, f"{ids.get(eid, eid)} {shown}"))
             elif name in OF_MINING and st.get("section") != "mine":
                 continue    # (what the steps of the arm were never held to: see OF_MINING)
+            elif name == "cooldown":
+                rows.append((name, f"{r.str()} for {r.varint()}"))
             elif name == "block_changed_ack":
                 rows.append((name, str(r.varint())))
             elif name == "container_set_slot":
@@ -543,7 +565,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name in ARM:
                 eid = r.varint()
                 if eid in ids:
-                    rows.append((name, f"{ids[eid]} {r.d[r.i:].hex()}"))
+                    row = (name, f"{ids[eid]} {r.d[r.i:].hex()}")
+                    # A click that is a block's own (a slice of cake) swings the arm twice on a vanilla
+                    # server - the same branch stands twice in handleUseItemOn - and the second begins the
+                    # same swing again in the same tick: one row.
+                    if not (name == "swing_animation" and st.get("part") == "eat" and rows and rows[-1] == row):
+                        rows.append(row)
             elif name in ("disconnect", "set_action_bar_text", "section_blocks_update", "sound_entity"):
                 rows.append((name, h[:40]))
         if st.get("section") == "mine":

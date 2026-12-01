@@ -342,6 +342,8 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         // A sign: gone with what it stands on, hangs against or hangs from. (One that hangs
         // between walls stays whatever goes: WallHangingSignBlock has no canSurvive of its own.)
         case block_kind::kSign: return dir == world::kDown && !can_survive(state, pos) ? world::kAir : state;
+        case block_kind::kCake:
+            return dir == world::kDown && !can_survive(state, pos) ? world::kAir : state;  // CakeBlock.updateShape
         case block_kind::kWallSign:
             return world::opposite(dir) == sign_facing(state) && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kHangingSign: return dir == world::kUp && !can_survive(state, pos) ? world::kAir : state;
@@ -406,6 +408,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         }
         // StandingSignBlock / WallSignBlock: on, or against, a block that is solid (isSolid).
         case block_kind::kSign: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
+        case block_kind::kCake: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));  // CakeBlock.canSurvive
         case block_kind::kWallSign: return world::is_solid(state_for_client(step(pos, world::opposite(sign_facing(state)))));
         // CeilingHangingSignBlock: under a block whose middle holds something (SupportType.CENTER).
         case block_kind::kHangingSign:

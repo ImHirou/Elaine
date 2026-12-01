@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 775 blocks today. This file is that list, block class by block class,
+of what is **done**: 776 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -438,7 +438,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
 - [ ] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
-## 7. Blocks that answer a click without a menu (0 of 136 blocks)
+## 7. Blocks that answer a click without a menu (1 of 136 blocks)
 
 Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand changes, the block changes state, a sound plays.
 
@@ -458,7 +458,7 @@ Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand 
   waxed_copper_bulb, waxed_exposed_copper_bulb, waxed_weathered_copper_bulb, waxed_oxidized_copper_bulb
 - [ ] **LightningRodBlock** (4) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `isSignalSource`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
   waxed_lightning_rod, waxed_exposed_lightning_rod, waxed_weathered_lightning_rod, waxed_oxidized_lightning_rod
-- [ ] **CakeBlock** (1) - `canSurvive`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `updateShape`, `useItemOn`, `useWithoutItem`  
+- [x] **CakeBlock** (1) - `canSurvive`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `updateShape`, `useItemOn`, `useWithoutItem`  
   cake
 - [ ] **ComposterBlock** (1) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `onPlace`, `tick`, `useItemOn`, `useWithoutItem`  
   composter

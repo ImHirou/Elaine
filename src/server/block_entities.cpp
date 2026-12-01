@@ -258,6 +258,21 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             else
                 consume(pi, hand);
             return Used::kSuccess;
+        case block_kind::kCake: {
+            const world::BlockInfo& cake = world::block_info_of(state);
+            const u32 bites = state - cake.first_state;  // (its one property: 0 to 6)
+            // CakeBlock.useItemOn: a candle on a whole cake makes a cake with a candle - a block of a
+            // class that is not ported. That click is nobody's: nothing is eaten for it either.
+            if (bites == 0 && item::is_candle(held.item())) return Used::kPass;
+            // ...and anything else is TRY_WITH_EMPTY_HAND: useWithoutItem, which the main hand alone is asked.
+            if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
+            // CakeBlock.eat: a slice for who may eat ("player.canEat(false)") - two of food, "eat(2, 0.1f)" -
+            // and the cake a bite smaller, or gone with the seventh.
+            if (!((p.abilities().flags & Abilities::kInvulnerable) || p.food.needs_food())) return Used::kPass;
+            food_eat(p.food, 2, 0.1f);
+            set_block(pos, bites < 6 ? static_cast<BlockState>(state + 1) : world::kAir);
+            return Used::kSuccess;
+        }
         case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);

@@ -71,6 +71,11 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getMenuProvider", "hasAnalogOutputSignal", "mirror",
         "rotate", "tick", "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
     "CraftingTableBlock": ("kCraftingTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
+    # Eaten a slice at a click (server/block_entities.cpp: CakeBlock.eat), on what is solid. A candle on a whole
+    # one would make a candle cake - CandleCakeBlock, which is not ported: that click does nothing.
+    "CakeBlock": ("kCake", "kPlaceDefault", {
+        "canSurvive", "getAnalogOutputSignal", "getShape", "hasAnalogOutputSignal", "isPathfindable", "updateShape",
+        "useItemOn", "useWithoutItem", "createBlockStateDefinition"}),
     "TntBlock": ("kTnt", "kPlaceDefault", {
         "neighborChanged", "onPlace", "onProjectileHit", "useItemOn", "createBlockStateDefinition", "dropFromExplosion",
         "playerWillDestroy", "wasExploded"}),
@@ -197,7 +202,7 @@ PLANT_SUPPORT = {
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
-               "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge"]
+               "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst"}

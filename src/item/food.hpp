@@ -34,4 +34,7 @@ Edible edible_of(const ItemStack& stack);
 // BlockState.is(BlockTags.ENTITIES_CAN_TELEPORT_TO), of a block: what a random teleport lands on.
 bool teleports_onto(u32 block);
 
+// ItemStack.is(ItemTags.CANDLES), of an item: what CakeBlock.useItemOn puts on a whole cake.
+bool is_candle(u32 item);
+
 }  // namespace item

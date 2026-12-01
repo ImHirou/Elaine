@@ -43,4 +43,10 @@ bool teleports_onto(u32 block) {
     return (gf::kTeleportsOnto[block >> 6] >> (block & 63)) & 1;
 }
 
+bool is_candle(u32 item) {
+    for (const u16 candle : gf::kCandles)
+        if (candle == item) return true;
+    return false;
+}
+
 }  // namespace item
