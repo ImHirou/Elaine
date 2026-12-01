@@ -1406,12 +1406,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         def arrived(log: list) -> bool:
             if bot.watch.centre is None or mc.view_chunks(*bot.watch.centre, VIEW) - bot.watch.chunks:
                 return False
-            if shown[0] == 0:   # (a client says where it is every tick: ours looks at who sees whom when one does)
-                bot.c.send("move_player_status_only", b"\x01")
+            if shown[0] == 0:   # (a client says where it is every tick: ours looks at who sees whom when one does -
+                # and vanilla takes no word of where it is from a client that has not said its level is there)
+                bot.c.send_together(("player_loaded", b""), ("move_player_status_only", b"\x01"))
             shown[0] += 1
             return shown[0] > 4
         step(f"/tp {bot.name} {home[bot]}", lambda: a.say(f"tp {bot.name} {home[bot]}"), until=arrived)
-        step("...and is there", lambda: bot.c.send("player_loaded", b""))
+        step("...and is there", None)
 
     def dies(*commands: str, bot=b) -> None:
         if len(commands) == 1:

@@ -15,6 +15,8 @@
 #include "states.hpp"
 #include "world/block.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
 
 using item::ItemStack;
@@ -206,4 +208,153 @@ TEST(Loot, WhatAStateSaysAndWhatIsAround) {
     EXPECT_EQ(loot("minecraft:shulker_box", hand), (Drops{{it::kShulkerBox, 1}}));
     EXPECT_EQ(loot("minecraft:decorated_pot[cracked=true]", hand), Drops{});
     EXPECT_EQ(loot("minecraft:decorated_pot[cracked=false]", hand), (Drops{{it::kDecoratedPot, 1}}));
+}
+
+// ---------------------------------------------------------------------------- what an entity drops
+//
+// The tables of data/minecraft/loot_table/entities, read there: what each pool asks, and in which
+// order it draws.
+namespace {
+
+namespace et = proto::gen::entity_type;
+using server::loot::Who;
+
+struct Death {
+    Who dead;
+    const Who* killer = nullptr;  // DamageSource.getEntity
+    const Who* direct = nullptr;  // ...and getDirectEntity
+    bool by_player = false;       // a player's hit is remembered
+    u64 tags = 0;                 // of the damage type
+};
+
+struct Fell {
+    Drops drops;
+    std::vector<u16> potions;  // of the stacks in `drops`, 0xFFFF for none
+    bool operator==(const Drops& want) const { return drops == want; }
+};
+
+Fell dies(u32 type, World w = {}, Death d = {}) {
+    static const ItemStack nothing;
+    d.dead.type = type;
+    server::loot::Context ctx{world::kAir, &nothing, true, &w, block_above, next_float, next_int};
+    ctx.who[0] = &d.dead, ctx.who[1] = d.killer, ctx.who[2] = d.direct;
+    ctx.by_player = d.by_player;
+    ctx.damage_tags = d.tags;
+    Drop out[server::loot::kMaxDrops];
+    const u32 n = server::loot::entity_loot(ctx, out);
+    Fell fell;
+    for (u32 i = 0; i < n; ++i) {
+        if (out[i].count <= 0) continue;
+        fell.drops.emplace_back(out[i].item, out[i].count);
+        fell.potions.push_back(out[i].potion);
+    }
+    EXPECT_EQ(w.float_at, w.floats.size()) << "float draws that were not made";
+    EXPECT_EQ(w.int_at, w.ints.size()) << "int draws that were not made";
+    return fell;
+}
+
+World drawn(std::vector<u32> ints, std::vector<float> floats = {}) {
+    World w;
+    w.ints = std::move(ints), w.floats = std::move(floats);
+    return w;
+}
+
+}  // namespace
+
+TEST(Loot, AMobDropsWhatItsTableGives) {
+    // A pig: one to three porkchops (Mth.nextInt: a draw below three) - cooked if it burned.
+    EXPECT_EQ(dies(et::kPig, drawn({2})), (Drops{{it::kPorkchop, 3}}));
+    Death burning;
+    burning.dead.on_fire = true;
+    EXPECT_EQ(dies(et::kPig, drawn({0}), burning), (Drops{{it::kCookedPorkchop, 1}}));
+    // A sheep: mutton, and - a pool of alternatives, each another table - the wool of its colour
+    // if it was not shorn.
+    EXPECT_EQ(dies(et::kSheep, drawn({1})), (Drops{{it::kMutton, 2}, {it::kWhiteWool, 1}}));
+    Death shorn;
+    shorn.dead.sheared = true;
+    EXPECT_EQ(dies(et::kSheep, drawn({0}), shorn), (Drops{{it::kMutton, 1}}));
+    Death black;
+    black.dead.sheep_color = 15;
+    EXPECT_EQ(dies(et::kSheep, drawn({0}), black), (Drops{{it::kMutton, 1}, {it::kBlackWool, 1}}));
+    // A count that is drawn as nothing, or as less (a wither skeleton's coal: from -1 to 1), is no stack.
+    EXPECT_EQ(dies(et::kWitherSkeleton, drawn({0, 0})), Drops{});
+    EXPECT_EQ(dies(et::kWitherSkeleton, drawn({2, 1})), (Drops{{it::kCoal, 1}, {it::kBone, 1}}));
+    // A witch: one to three rolls, each a draw by weight among six (the stick weighs two) and then the count;
+    // and its redstone, four to eight.
+    const Fell witch = dies(et::kWitch, drawn({1, 6, 2, 0, 1, 3}));
+    EXPECT_EQ(witch, (Drops{{it::kStick, 2}, {it::kGlowstoneDust, 1}, {it::kRedstone, 7}}));
+    // A turtle killed by lightning leaves a bowl (DamageSourcePredicate: the tag of the damage type).
+    Death struck;
+    struck.tags = proto::gen::damage::kTagIsLightning;
+    EXPECT_EQ(dies(et::kTurtle, drawn({1})), (Drops{{it::kSeagrass, 1}}));
+    EXPECT_EQ(dies(et::kTurtle, drawn({1}), struck), (Drops{{it::kSeagrass, 1}, {it::kBowl, 1}}));
+    // A slime is the size a slime is made as, the smallest: slime balls. A magma cube of that size gives nothing.
+    EXPECT_EQ(dies(et::kSlime, drawn({2})), (Drops{{it::kSlimeBall, 2}}));
+    EXPECT_EQ(dies(et::kMagmaCube), Drops{});
+    // What has no pools gives nothing, and what is not alive has no table.
+    EXPECT_EQ(dies(et::kBat), Drops{});
+    EXPECT_EQ(dies(et::kArmorStand), Drops{});
+    EXPECT_EQ(dies(et::kItem), Drops{});
+}
+
+TEST(Loot, WhoKilledItDecidesWhatAMobGives) {
+    Who player;
+    player.type = et::kPlayer, player.living = true;
+    const ItemStack plain(it::kIronSword, 1);
+    player.mainhand = &plain;
+    Death by_player;
+    by_player.killer = by_player.direct = &player, by_player.by_player = true;
+
+    // A zombie: rotten flesh; nothing of what only one that rode has; and to a player's hit, at a
+    // chance of 0.025 - drawn only then - one of three by weight; a potato would be baked if the zombie burned.
+    EXPECT_EQ(dies(et::kZombie, drawn({1})), (Drops{{it::kRottenFlesh, 1}}));
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.03f}), by_player), (Drops{{it::kRottenFlesh, 1}}));
+    EXPECT_EQ(dies(et::kZombie, drawn({1, 2}, {0.02f}), by_player), (Drops{{it::kRottenFlesh, 1}, {it::kPotato, 1}}));
+    Death burning = by_player;
+    burning.dead.on_fire = true;
+    EXPECT_EQ(dies(et::kZombie, drawn({1, 2}, {0.02f}), burning), (Drops{{it::kRottenFlesh, 1}, {it::kBakedPotato, 1}}));
+    EXPECT_EQ(dies(et::kZombie, drawn({1, 0}, {0.02f}), by_player), (Drops{{it::kRottenFlesh, 1}, {it::kIronIngot, 1}}));
+
+    // Looting, in the killer's main hand: more of the plain drops - its level times a float drawn
+    // between none and one, rounded - and a better chance (0.035 and a hundredth a level past the first).
+    const ItemStack looting = enchanted(it::kIronSword, {{ench::kLooting, 3}});
+    Who looter = player;
+    looter.mainhand = &looting;
+    Death looted;
+    looted.killer = looted.direct = &looter, looted.by_player = true;
+    EXPECT_EQ(dies(et::kZombie, drawn({1}, {0.5f, 0.06f}), looted), (Drops{{it::kRottenFlesh, 3}}));  // 1 + round(1.5)
+    EXPECT_EQ(dies(et::kZombie, drawn({1, 1}, {0.1f, 0.05f}), looted), (Drops{{it::kRottenFlesh, 1}, {it::kCarrot, 1}}));
+    // ...of a count below one it makes what it adds (ItemStack.grow counts an empty stack as none).
+    EXPECT_EQ(dies(et::kWitherSkeleton, drawn({0, 0}, {0.4f, 0.0f, 0.9f}), looted), (Drops{{it::kCoal, 1}}));
+    // Fire aspect in the hand that hit (#smelts_loot) cooks what a burning mob would give cooked.
+    const ItemStack fire = enchanted(it::kIronSword, {{ench::kFireAspect, 1}});
+    Who burner = player;
+    burner.mainhand = &fire;
+    Death burned;
+    burned.killer = burned.direct = &burner, burned.by_player = true;
+    EXPECT_EQ(dies(et::kPig, drawn({1}), burned), (Drops{{it::kCookedPorkchop, 2}}));
+
+    // A stray: arrows and bones, and to a player an arrow of slowness - one at most, whatever looting adds.
+    const Fell stray = dies(et::kStray, drawn({2, 0, 1}), by_player);
+    EXPECT_EQ(stray, (Drops{{it::kArrow, 2}, {it::kTippedArrow, 1}}));
+    EXPECT_EQ(stray.potions, (std::vector<u16>{0xFFFF, 16}));  // minecraft:slowness, by its place in the registry
+    EXPECT_EQ(dies(et::kStray, drawn({2, 0})), (Drops{{it::kArrow, 2}}));
+    EXPECT_EQ(dies(et::kStray, drawn({0, 0, 1}, {0.0f, 0.0f, 0.9f}), looted), (Drops{{it::kTippedArrow, 1}}));
+
+    // A creeper a skeleton killed leaves a music disc: every disc of the tag an entry, one drawn.
+    Who skeleton;
+    skeleton.type = et::kSkeleton, skeleton.living = true;
+    Death shot;
+    shot.killer = &skeleton;
+    EXPECT_EQ(dies(et::kCreeper, drawn({1})), (Drops{{it::kGunpowder, 1}}));
+    EXPECT_EQ(dies(et::kCreeper, drawn({0, 1}), shot), (Drops{{it::kMusicDiscCat, 1}}));
+    EXPECT_EQ(dies(et::kCreeper, drawn({0, 0}), shot), (Drops{{it::kMusicDisc13, 1}}));
+
+    // A guardian: a shard, then cod, crystals or nothing by weight (2, 2, 1); and to a player, by
+    // chance, what is fished - another table, of fish by weight - cooked if the guardian burned.
+    EXPECT_EQ(dies(et::kGuardian, drawn({1, 4})), (Drops{{it::kPrismarineShard, 1}}));
+    EXPECT_EQ(dies(et::kGuardian, drawn({0, 0})), (Drops{{it::kCod, 1}}));
+    EXPECT_EQ(dies(et::kGuardian, drawn({0, 3, 60}, {0.01f}), by_player),
+              (Drops{{it::kPrismarineCrystals, 1}, {it::kSalmon, 1}}));
+    EXPECT_EQ(dies(et::kGuardian, drawn({0, 4, 60}, {0.01f}), burning), (Drops{{it::kCookedSalmon, 1}}));
 }

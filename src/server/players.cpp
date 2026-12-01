@@ -120,7 +120,9 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // updateAwaitingTeleport: until the client confirms a teleport, its positions are stale and
     // only the rotation is taken.
     if (p.awaiting_teleport) return;
-    if (UNLIKELY(p.dead)) return;  // (hasClientLoaded: who is dead moves no more)
+    // (hasClientLoaded: who is dead moves no more. Vanilla takes no move either of a client that has
+    // not said it has loaded its level, for sixty ticks at most; here that one's are taken.)
+    if (UNLIKELY(p.dead)) return;
 
     u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
     if (m.flags & sb::MovePlayer::kOnGround) f |= flag::kOnGround;  // Entity.setOnGroundWithMovement

@@ -880,9 +880,6 @@ void Game::tick_player_body(u32 pi) {
     tick_health(pi, body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), p.shift);
 }
 
-// LivingEntity.dropAllDeathLoot, of a mob: what its loot table gives, what it wears.
-void Game::drop_death_loot(u32, const DamageSource&) {}
-
 // handleClientCommand: the death screen's button. (The other two - statistics, the game rules -
 // ask for what is not here.)
 void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {

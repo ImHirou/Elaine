@@ -8031,6 +8031,80 @@ def frost():
 
 
 @test()
+def a_mob_leaves_something(srv: Server):
+    """What dies drops what its type's loot table gives (LivingEntity.dropFromLootTable: the
+    jar's tables, run by server/loot.cpp), where it died, the moment it dies: a pig its
+    porkchops - cooked if it burned - a sheep its wool too; what a table gives a player's kill
+    alone only then; and what a mob holds stays with it unless a player did it. Which of a
+    table's draws come up is tests/unit/loot_test.cpp's to say."""
+    a = wet_start(srv)
+
+    def lying() -> dict:
+        """The stacks that lie about: {item id: [(count, components)]}."""
+        out = {}
+        for e in of_type(a, "kItem").values():
+            item, count, comps = e.data[D_ITEM][1]
+            out.setdefault(item, []).append((count, comps))
+        return out
+
+    def clear() -> None:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 21)
+        assert not of_type(a, "kItem")
+
+    # ---- a pig: one to three porkchops, at once, where it stood
+    run_command(a, 'summon pig ~ ~ ~4 {NoAI:1b,Tags:["p"]}')
+    run_command(a, "kill @e[tag=p]")
+    settle(a)
+    got = lying()
+    assert set(got) == {I["kPorkchop"]} and 1 <= sum(c for c, _ in got[I["kPorkchop"]]) <= 3, got
+    (chop,) = items_of(a, "kPorkchop")
+    assert [round(v, 6) for v in chop.spawned[0]] == [SPAWN[0], SPAWN[1], SPAWN[2] + 4], chop.spawned
+    clear()
+    # ...cooked, of one that burned
+    run_command(a, 'summon pig ~ ~ ~4 {NoAI:1b,Fire:200s,Tags:["p"]}')
+    run_command(a, "kill @e[tag=p]")
+    settle(a)
+    assert set(lying()) == {I["kCookedPorkchop"]}, lying()
+    clear()
+    # ---- a sheep: mutton, and the wool of a sheep as one is made - white, unshorn
+    run_command(a, 'summon sheep ~ ~ ~4 {NoAI:1b,Tags:["p"]}')
+    run_command(a, "kill @e[tag=p]")
+    settle(a)
+    got = lying()
+    assert set(got) == {I["kMutton"], I["kWhiteWool"]} and got[I["kWhiteWool"]] == [(1, {})], got
+    clear()
+    # ---- what has a table of nothing, and what a baby would give: nothing
+    run_command(a, 'summon bat ~ ~ ~4 {Tags:["p"]}')
+    run_command(a, "kill @e[tag=p]")
+    settle(a)
+    assert not lying()
+    clear()
+
+    # ---- a stray: to a player's hit, and to that alone, an arrow of slowness - as chance has it, so of twelve
+    for by in ("", " minecraft:player_attack by Alice"):
+        for i in range(12):
+            run_command(a, f'summon stray ~ ~ ~4 {{NoAI:1b,Tags:["s{i}"]}}', ticks=1)
+            assert run_command(a, f"damage @e[tag=s{i},limit=1] 100{by}", ticks=1)["said"][0]["translate"] == "commands.damage.success"
+        settle(a)
+        got = lying()
+        assert set(got) <= {I["kArrow"], I["kBone"], I["kTippedArrow"]}, got
+        tipped = got.get(I["kTippedArrow"], [])
+        if not by:
+            assert not tipped, "nobody's kill: no arrow of slowness"
+        else:
+            assert tipped and all(count == 1 and "kPotionContents" in comps for count, comps in tipped), got
+        clear()
+
+    # ---- what it holds stays in its hand unless a player killed it
+    for i in range(8):
+        run_command(a, f'summon zombie ~ ~ ~4 {{NoAI:1b,Tags:["z"],equipment:{{mainhand:{{id:"minecraft:iron_sword"}}}}}}', ticks=1)
+    run_command(a, "kill @e[tag=z]")
+    settle(a)
+    assert I["kIronSword"] not in lying(), lying()
+
+
+@test()
 def a_spectator_looks_through_a_pig(srv: Server):
     """A spectator that clicks an entity looks through it (handleSpectatorAction ->
     ServerPlayer.setCamera): it is taken there and told whose eyes are its own now. Sneaking, the

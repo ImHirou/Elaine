@@ -20,13 +20,17 @@
 #include "server/loot.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 
 #include "item/components.hpp"
+#include "item/recipes.hpp"
 #include "item/tool.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_PHYSICS_HPP
 
 namespace server {
 
@@ -40,12 +44,30 @@ namespace loot {
 
 namespace {
 
+// ItemStack.getCount: of a stack that is empty - no count, or less - none.
+ALWAYS_INLINE i32 count_of(const Drop& d) { return d.count > 0 ? d.count : 0; }
+
 struct Run {
     const Context& ctx;
+    Drop* out;
+    u32 made = 0;
+    // LootItemFunction.decorate, nested: the functions a stack goes through once it is made - its
+    // entry's first, which are on top.
+    struct Funcs {
+        u32 first, n;
+    };
+    Funcs chain[8];
+    u32 depth = 0;
 
     float next_float() { return ctx.next_float(ctx.user); }
     i32 next_int(i32 bound) { return static_cast<i32>(ctx.next_int(ctx.user, static_cast<u32>(bound))); }
     u32 level(u32 enchantment) { return ctx.tool->enchantment_level(enchantment); }
+    // EnchantmentHelper.getEnchantmentLevel(enchantment, killer): of what a living killer holds (the
+    // generator sees to it that the enchantment is one of the main hand).
+    u32 killers_level(u32 enchantment) {
+        const Who* killer = ctx.who[1];
+        return killer && killer->living && killer->mainhand ? killer->mainhand->enchantment_level(enchantment) : 0;
+    }
 
     // LootItemCondition.test. `of` and `first`: the state a MatchBlock is asked about, and the
     // first state of its block - the block that drops, or the one a LocationCheck looks at.
@@ -81,10 +103,55 @@ struct Run {
                 return world::block_of(there) == c.b && test(c.c, there, world::block_info(c.b).first_state);
             }
             case rows::cond::kEntity: return ctx.entity;
+            // ---- of an entity's table
+            case rows::cond::kKilledByPlayer: return ctx.by_player;
+            case rows::cond::kChanceEnchanted: {  // LootItemRandomChanceWithEnchantedBonusCondition
+                const i32 lv = static_cast<i32>(killers_level(c.a));
+                // LevelBasedValue.Linear.calculate: "base + perLevelAboveFirst * (float)(level - 1)"
+                const float chance =
+                    lv > 0 ? rows::kFloats[c.b + 1] + rows::kFloats[c.b + 2] * static_cast<float>(lv - 1) : rows::kFloats[c.b];
+                return next_float() < chance;
+            }
+            case rows::cond::kDamageTag: return ((ctx.damage_tags >> c.a) & 1) == c.b;
+            case rows::cond::kEntityType:
+            case rows::cond::kEntityFlag:
+            case rows::cond::kEntityNever:
+            case rows::cond::kSlimeSize:
+            case rows::cond::kSheep:
+            case rows::cond::kFrogVariant:
+            case rows::cond::kMainhandEnchanted: {  // EntityPredicate.matches: of nobody, never
+                const Who* who = ctx.who[c.n];
+                if (!who) return false;
+                switch (c.kind) {
+                    case rows::cond::kEntityType: {
+                        const rows::ItemSet& set = rows::kItemSets[c.a];
+                        const u16* types = rows::kSetItems + set.first;
+                        return std::binary_search(types, types + set.n, static_cast<u16>(who->type));
+                    }
+                    case rows::cond::kEntityFlag: return (c.a == 0 ? who->on_fire : who->baby) == (c.b != 0);
+                    case rows::cond::kSlimeSize:
+                        return who->slime_size >= static_cast<i32>(c.a) &&
+                               (c.b == rows::kNone || who->slime_size <= static_cast<i32>(c.b));
+                    case rows::cond::kSheep:
+                        return (c.a == rows::kNone || who->sheep_color == c.a) && (c.b == 2 || who->sheared == (c.b != 0));
+                    case rows::cond::kFrogVariant: return who->frog_variant == c.a;
+                    case rows::cond::kMainhandEnchanted: {  // ItemEnchantmentsPredicate: any of the set, at any level
+                        if (!who->mainhand) return false;
+                        const rows::ItemSet& set = rows::kItemSets[c.a];
+                        for (u32 i = 0; i < set.n; ++i)
+                            if (who->mainhand->enchantment_level(rows::kSetItems[set.first + i]) > 0) return true;
+                        return false;
+                    }
+                    default: return false;  // kEntityNever
+                }
+            }
             default: return false;
         }
     }
-    bool test(u32 id) { return test(id, ctx.state, world::block_info_of(ctx.state).first_state); }
+    bool test(u32 id) {
+        const BlockState state = ctx.state;
+        return test(id, state, world::block_info_of(state).first_state);
+    }
 
     // LootItemFunction.decorate over a list: each function that its condition lets through.
     void apply(Drop& d, u32 first, u32 n) {
@@ -100,7 +167,7 @@ struct Run {
                         v = 0;
                         for (i32 k = 0; k < f.a; ++k) v += next_float() < rows::kFloats[f.c];
                     }
-                    d.count = (f.add ? d.count : 0) + v;
+                    d.count = (f.add ? count_of(d) : 0) + v;
                     break;
                 }
                 case rows::func::kApplyBonus: {  // ApplyBonusCount's formulas
@@ -116,6 +183,29 @@ struct Run {
                 }
                 case rows::func::kLimitCount: d.count = std::clamp(d.count, static_cast<i32>(f.a), static_cast<i32>(f.b)); break;
                 case rows::func::kCopyName: d.named = true; break;
+                case rows::func::kLootingBonus: {  // EnchantedCountIncreaseFunction: nothing, and no draw, without the
+                                                   // enchantment
+                    const i32 lv = static_cast<i32>(killers_level(static_cast<u32>(f.a)));
+                    if (lv == 0) break;
+                    // UniformGenerator.getFloat: Mth.randomBetween(random, min, max)
+                    const float lo = rows::kFloats[f.c], hi = rows::kFloats[f.c + 1];
+                    const float addition = static_cast<float>(lv) * (lo + next_float() * (hi - lo));
+                    d.count = count_of(d) + static_cast<i32>(std::floor(addition + 0.5f));  // grow(Math.round(...))
+                    if (f.b != 0 && d.count > 0 && d.count > f.b) d.count = f.b;            // limitSize
+                    break;
+                }
+                case rows::func::kSmelt: {  // SmeltItemFunction: what a furnace makes of it, as many
+                    if (d.count <= 0) break;
+                    if (const u32 result = item::smelting(d.item).result; result != 0) {
+                        d.item = result;
+                        d.count = std::min<i32>(d.count, static_cast<i32>(ItemStack(result, 1).max_stack()));
+                    }
+                    break;
+                }
+                case rows::func::kSetPotion: d.potion = static_cast<u16>(f.a); break;
+                case rows::func::kOminousAmplifier:  // Mth.nextInt(random, min, max)
+                    d.amplifier = static_cast<i16>(f.a >= f.b ? f.a : f.a + next_int(f.b - f.a + 1));
+                    break;
                 // ApplyExplosionDecay: by a radius no drop here has. And what a block entity that
                 // is kept as its tag would give its stack - what a shulker box holds, a banner's
                 // patterns - is not read: such a block drops as a plain stack.
@@ -126,42 +216,107 @@ struct Run {
         }
     }
 
-    // LootPoolEntryContainer.expand: the entry that is to make the stack; kNone if none will.
-    u32 expand(u32 id) {
-        const rows::Entry& e = rows::kEntries[id];
-        if (!test(e.cond)) return rows::kNone;
-        if (e.kind != rows::entry::kAlternatives) return id;
-        for (u32 i = 0; i < e.n; ++i)
-            if (const u32 got = expand(rows::kRefs[e.refs + i]); got != rows::kNone) return got;
-        return rows::kNone;
+    // A stack is made: through the functions it is behind, the nearest first, and out.
+    void emit(u32 item) {
+        Drop d{item, 1, false};
+        for (u32 i = depth; i-- != 0;) apply(d, chain[i].first, chain[i].n);
+        if (made < kMaxDrops) out[made++] = d;
     }
 
-    u32 run(const rows::Table& table, Drop out[kMaxDrops]) {
+    // What LootPoolEntryContainer.expand hands the pool: an entry that can make something, and
+    // what it weighs. (An expanded tag is an entry an item.)
+    struct Valid {
+        u16 entry;
+        u16 item;  // of a kTagItems entry
+        u8 weight;
+    };
+    static constexpr u32 kMaxValid = 16;
+    void expand(u32 id, Valid* valid, u32& n) {
+        const rows::Entry& e = rows::kEntries[id];
+        if (!test(e.cond)) return;
+        if (e.kind == rows::entry::kAlternatives) {  // AlternativesEntry: the first child that expands
+            for (u32 i = 0; i < e.n; ++i) {
+                const u32 before = n;
+                expand(rows::kRefs[e.refs + i], valid, n);
+                if (n != before) return;
+            }
+            return;
+        }
+        if (e.kind == rows::entry::kTagItems) {
+            for (u32 i = 0; i < e.n && n < kMaxValid; ++i) valid[n++] = {static_cast<u16>(id), rows::kRefs[e.refs + i], e.weight};
+            return;
+        }
+        if (n < kMaxValid) valid[n++] = {static_cast<u16>(id), 0, e.weight};
+    }
+    // LootPoolEntry.createItemStack
+    void create(const Valid& v) {
+        const rows::Entry& e = rows::kEntries[v.entry];
+        switch (e.kind) {
+            case rows::entry::kItem:
+                chain[depth++] = {e.refs, e.n};
+                emit(e.a);
+                --depth;
+                break;
+            case rows::entry::kTagItems: emit(v.item); break;
+            case rows::entry::kTable:  // NestedLootTable: what that table makes goes through this entry's functions
+                chain[depth++] = {e.refs, e.n};
+                run(rows::kTables[e.a]);
+                --depth;
+                break;
+            // (kEmpty: nothing. kDynamic is its block entity's to make - the sherds of a pot: nothing here.)
+            default: break;
+        }
+    }
+    // LootPool.addRandomItem
+    void roll(const rows::Pool& pool) {
+        Valid valid[kMaxValid];
         u32 n = 0;
+        for (u32 i = 0; i < pool.nentries; ++i) expand(rows::kRefs[pool.entries + i], valid, n);
+        i32 total = 0;
+        for (u32 i = 0; i < n; ++i) total += valid[i].weight;
+        if (total == 0 || n == 0) return;
+        if (n == 1) return create(valid[0]);
+        i32 index = next_int(total);
+        for (u32 i = 0; i < n; ++i) {
+            index -= valid[i].weight;
+            if (index < 0) return create(valid[i]);
+        }
+    }
+    // LootTable.getRandomItemsRaw
+    void run(const rows::Table& table) {
+        if (depth + 3 > std::size(chain)) return;  // (tables in tables, deeper than any of the jar's)
+        chain[depth++] = {table.funcs, table.nfuncs};
         for (u32 i = 0; i < table.npools; ++i) {
             const rows::Pool& pool = rows::kPools[table.pools + i];
-            if (!test(pool.cond)) continue;
-            const u32 id = expand(pool.entry);
-            // (DynamicLoot is its block entity's to make - the sherds of a pot: nothing here.)
-            if (id == rows::kNone || rows::kEntries[id].kind != rows::entry::kItem) continue;
-            const rows::Entry& e = rows::kEntries[id];
-            Drop d{e.a, 1, false};
-            apply(d, e.refs, e.n);
-            apply(d, pool.funcs, pool.nfuncs);
-            apply(d, table.funcs, table.nfuncs);
-            out[n++] = d;
+            if (!test(pool.cond)) continue;  // LootPool.addRandomItems
+            chain[depth++] = {pool.funcs, pool.nfuncs};
+            i32 rolls = pool.rolls_min;
+            if (pool.rolls_max > pool.rolls_min) rolls += next_int(pool.rolls_max - pool.rolls_min + 1);
+            for (i32 r = 0; r < rolls; ++r) roll(pool);
+            --depth;
         }
-        return n;
+        --depth;
     }
 };
 
 }  // namespace
 
-static_assert(rows::kMaxPools <= kMaxDrops);
+static_assert(rows::kMaxBlockDrops <= kMaxDrops && rows::kMaxEntityDrops <= kMaxDrops);
 
 u32 block_loot(const Context& ctx, Drop out[kMaxDrops]) {
     const u32 table = rows::kTableOf[world::block_of(ctx.state)];
-    return table ? Run{ctx}.run(rows::kTables[table], out) : 0;
+    if (!table) return 0;
+    Run run{ctx, out};
+    run.run(rows::kTables[table]);
+    return run.made;
+}
+
+u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]) {
+    const u32 table = ctx.who[0] ? rows::kEntityTable[ctx.who[0]->type] : 0;
+    if (!table) return 0;
+    Run run{ctx, out};
+    run.run(rows::kTables[table]);
+    return run.made;
 }
 
 }  // namespace loot
@@ -218,6 +373,127 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
     patch.set(item::component::kCustomName, {value.data, value.len});
     item::PatchId id = 0;
     if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+}
+
+// LivingEntity.dropAllDeathLoot, of a mob: what its type's loot table gives (dropFromLootTable),
+// then what it wears, by chance (Mob.dropCustomDeathLoot) - each as an item where it died
+// (Entity.spawnAtLocation). A table asks who died, who did it (DamageSource.getEntity), what hit
+// (getDirectEntity), what kind of damage it was, and whether a player's hit is remembered.
+//
+// The draws are the game's, not a sequence by the world's seed and the table's name
+// (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
+// What nothing here keeps is as an entity is made: a slime is the smallest, a sheep white and
+// unshorn, a frog temperate; nothing rides, nobody leads a raid; a chance to drop is the default's.
+void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
+    namespace dmg = gen::damage;
+    const u32 np = static_cast<u32>(players_.size());
+    if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)
+    const entity::Vitals& vitals = vitals_of(row);
+    const bool player_killed = vitals.by_player_time > 0;  // "lastHurtByPlayerMemoryTime > 0"
+    const u32 killer_player = vitals.by_player ? ents_.resolve(vitals.by_player) : kNone;
+    // shouldDropLoot: "!isBaby() && mob_drops" (the rule as it is made)
+    if (const entity::Cold* c = ents_.cold(row); c && c->age < 0) return;
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    const u32 self = ents_.slot[row];  // (what drops are entities: the row is found again after them)
+    const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+    const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+
+    // ---- dropFromLootTable
+    ItemStack held[3];
+    loot::Who who[3];
+    const auto fill = [&](u32 i, u32 r) -> const loot::Who* {
+        if (r == kNone) return nullptr;
+        loot::Who& w = who[i];
+        w.type = ents_.type[r];
+        w.living = living(r);
+        const entity::Cold* c = ents_.cold(r);
+        w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
+        w.baby = c && c->age < 0;
+        held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
+        w.mainhand = &held[i];
+        return &w;
+    };
+    static const ItemStack kNoTool;
+    struct Asked {
+        Game* game;
+    } asked{this};
+    loot::Context ctx{world::kAir,
+                      &kNoTool,
+                      true,
+                      &asked,
+                      [](void*, i32) { return world::kAir; },
+                      [](void* user) { return static_cast<Asked*>(user)->game->random_float(); },
+                      [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
+    ctx.who[0] = fill(0, row), ctx.who[1] = fill(1, killer), ctx.who[2] = fill(2, direct);
+    ctx.damage_tags = dmg::kTypes[source.type].tags;
+    ctx.by_player = player_killed && killer_player != kNone;  // LootContextParams.LAST_DAMAGE_PLAYER
+    loot::Drop drops[loot::kMaxDrops];
+    const u32 n = loot::entity_loot(ctx, drops);
+    for (u32 i = 0; i < n; ++i) {
+        if (drops[i].count <= 0) continue;
+        ItemStack stack(drops[i].item, 1);
+        if (drops[i].potion != 0xFFFF || drops[i].amplifier >= 0) {
+            item::PatchBuilder patch;
+            u8 value[8];
+            if (drops[i].potion != 0xFFFF) {  // PotionContents.EMPTY.withPotion: the potion, no colour, no effects, no name
+                u8* p = value;
+                *p++ = 1;
+                p = put_varint(p, drops[i].potion);
+                *p++ = 0, *p++ = 0, *p++ = 0;
+                patch.set(item::component::kPotionContents, {value, static_cast<usize>(p - value)});
+            }
+            if (drops[i].amplifier >= 0)
+                patch.set(item::component::kOminousBottleAmplifier,
+                          {value, static_cast<usize>(put_varint(value, static_cast<u32>(drops[i].amplifier)) - value)});
+            item::PatchId id = 0;
+            if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), 1, id);
+        }
+        // LootTable.createStackSplitter, and Entity.spawnAtLocation of each: setDefaultPickUpDelay.
+        const i32 most = static_cast<i32>(stack.max_stack());
+        for (i32 left = drops[i].count; left > 0; left -= most)
+            spawn_item(stack.with_count(static_cast<u32>(std::min(left, most))), x, y, z, 10);
+    }
+
+    // ---- Mob.dropCustomDeathLoot: what it holds and wears, each by its chance - if a player did it.
+    if ((row = ents_.by_slot(self)) == kNone) return;
+    const entity::Cold* cold = ents_.cold(row);
+    if (!cold || !player_killed) return;  // ("killedByPlayer || preserve": nothing here is preserved - nothing picks anything up)
+    float chance = 0.085f;                // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE
+    if (killer != kNone && killer < np) {  // EnchantmentHelper.processEquipmentDropChance: looting, in a player's main hand
+        const ItemStack hand = players_[killer].menu.inv.selected_item();
+        if (const u32 lv = hand.enchantment_level(rows::kDropsEnchantment); lv > 0)
+            chance = chance + (rows::kDropsBase + rows::kDropsPerLevel * static_cast<float>(lv - 1));
+    }
+    ItemStack before[item::equip::kCount], now[item::equip::kCount];
+    bool changed = false;
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot) before[slot] = now[slot] = cold->worn[slot];
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot) {  // EquipmentSlot.VALUES, in its order
+        ItemStack stack = now[slot];
+        if (stack.empty()) continue;
+        bool stays = false;
+        for (const u16 e : rows::kNeverDrops) stays |= stack.enchantment_level(e) > 0;
+        if (stays) continue;
+        if (!(random_float() < chance)) continue;
+        if (stack.damageable()) {  // "maxDamage - random.nextInt(1 + random.nextInt(Math.max(maxDamage - 3, 1)))"
+            const i32 most = item::max_damage(stack);
+            const i32 inner = static_cast<i32>(random_int(static_cast<u32>(std::max(most - 3, 1))));
+            const i32 damage = most - static_cast<i32>(random_int(static_cast<u32>(1 + inner)));
+            u8 value[5];
+            item::PatchBuilder patch(stack.patch());
+            patch.set(item::component::kDamage,
+                      {value, static_cast<usize>(put_varint(value, static_cast<u32>(std::clamp(damage, 0, most))) - value)});
+            item::PatchId id = 0;
+            if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+        }
+        spawn_item(std::move(stack), x, y, z, 10);
+        now[slot] = ItemStack();
+        changed = true;
+    }
+    if (!changed || (row = ents_.by_slot(self)) == kNone) return;
+    entity::Cold& c = ents_.make_cold(row);
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot) c.worn[slot] = now[slot];
+    equipment_changed(row, before, c.worn);  // setItemSlot(slot, ItemStack.EMPTY)
+    tracker_.show_equipment(row, c.worn, out_.data());
 }
 
 // Block.dropResources: what the table gives is popped out of the block, and then the block's own

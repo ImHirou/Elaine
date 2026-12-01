@@ -322,10 +322,19 @@ namespace proto::gen::mining {
              f"inline constexpr std::string_view kSlotNames[{len(EQUIPMENT_SLOTS)}] = {{" +
              ", ".join(f'"{s}"' for s in EQUIPMENT_SLOTS) + "};  // EquipmentSlot.getSerializedName, by ordinal\n\n"
              "}  // namespace proto::gen::mining\n")
+    entity_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
+    damage_ids = {n: i for i, n in enumerate(vanilla.entries("damage_type"))}
     loot = LootCompiler(vanilla, game, block_ids, item_ids, flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item"),
-                        enchantments)
+                        enchantments, enchantment_tags, entity_ids,
+                        flatten_tags(vanilla.tags("entity_type"), entity_ids, "minecraft:entity_type"),
+                        sorted(flatten_tags(vanilla.tags("damage_type"), damage_ids, "minecraft:damage_type")),   # (gen_damage's kTag* bits)
+                        {n: e["protocol_id"] for n, e in static_regs["minecraft:potion"]["entries"].items()})
     tables = [loot.table(name, game["blocks"][name].get("loot_table")) for name in names]
-    return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, cfloat32)}
+    block_most = max(loot.most.values())
+    # EntityType.getDefaultLootTable, by entity type id
+    types = {t["name"]: t for t in game["entities"]["types"]}
+    entity_tables = [loot.entity_table(types[name].get("loot_table")) for name in sorted(entity_ids, key=entity_ids.get)]
+    return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, cfloat32)}
 
 
 # ----------------------------------------------------------------------------- loot
@@ -350,12 +359,24 @@ UNREAD_STATES = {"honey_level", "copper_golem_pose"}
 UNREAD_DYNAMIC = {"minecraft:sherds"}
 
 COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBlock", "kMatchTool", "kTableBonus",
-              "kRandomChance", "kLocationCheck", "kEntity"]
-FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCopyName", "kCopyUnread"]
+              "kRandomChance", "kLocationCheck", "kEntity",
+              # ...and what the tables of entities ask: of the one that died, of who killed it and with what
+              "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
+              "kFrogVariant", "kMainhandEnchanted", "kDamageTag"]
+FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCopyName", "kCopyUnread",
+              "kLootingBonus", "kSmelt", "kSetPotion", "kOminousAmplifier"]
+# LootContext.EntityTarget, by the name a table says it by; DamageSourcePredicate's source_entity and direct_entity are
+# the second and the third.
+WHO = {"this": 0, "attacker": 1, "direct_attacker": 2}
+ENTITY_FLAGS = ["is_on_fire", "is_baby"]                # EntityFlagsPredicate, of what a table asks
+DYES = ["white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue",
+        "brown", "green", "red", "black"]               # DyeColor, by id
+FROGS = ["minecraft:temperate", "minecraft:warm", "minecraft:cold"]   # FrogVariants; the first is what a frog is made as
+ANY = 0xFFFF
 NUMBER_KINDS = ["kConstant", "kUniform", "kBinomial"]
 FORMULAS = {"minecraft:ore_drops": "kOreDrops", "minecraft:uniform_bonus_count": "kUniformBonus",
             "minecraft:binomial_with_bonus_count": "kBinomialBonus"}
-ENTRY_KINDS = ["kItem", "kAlternatives", "kDynamic"]
+ENTRY_KINDS = ["kItem", "kAlternatives", "kDynamic", "kEmpty", "kTable", "kTagItems"]
 NONE = 0xFFFF
 
 
@@ -364,9 +385,14 @@ class LootCompiler:
     conditions and functions keep their names and their order - which is the order the draws are made in -
     and every one of them is a kind the evaluator has a case for. Anything else stops the generator."""
 
-    def __init__(self, vanilla, game: dict, block_ids: dict, item_ids: dict, item_tags: dict, enchantments: list):
+    def __init__(self, vanilla, game: dict, block_ids: dict, item_ids: dict, item_tags: dict, enchantments: list,
+                 enchantment_tags: dict, entity_ids: dict, entity_tags: dict, damage_tags: list, potion_ids: dict):
         self.vanilla, self.game, self.block_ids, self.item_ids, self.item_tags = vanilla, game, block_ids, item_ids, item_tags
         self.enchantment_ids = {name: i for i, name in enumerate(enchantments)}
+        self.enchantment_tags, self.entity_ids, self.entity_tags = enchantment_tags, entity_ids, entity_tags
+        self.damage_tags, self.potion_ids = damage_tags, potion_ids
+        self.table_ids: dict[str, int] = {}     # the tables of entities, by name: one that names another is compiled once
+        self.most: dict[int, int] = {0: 0}      # the most stacks a table can make, by its row
         self.conds, self.funcs, self.entries, self.pools, self.tables = [], [], [], [], [(0, 0, 0, 0)]
         self.refs, self.floats, self.item_sets, self.set_items, self.enchanted = [], [], [], [], []
         self.block = ""
@@ -442,7 +468,7 @@ class LootCompiler:
         if kind == "minecraft:match_block":
             # MatchBlock asks about the block that drops; every table asks about its own.
             self.keys(c, {"type", "blocks", "state"}, kind)
-            if c["blocks"] != self.block:
+            if not self.block or c["blocks"] != self.block:
                 die(f"{self.where}: match_block of {c['blocks']} - a table is compiled for the block it is of")
             return self.state_test(self.block, c["state"])
         if kind == "minecraft:match_tool":
@@ -489,12 +515,125 @@ class LootCompiler:
                 die(f"{self.where}: a location_check that is not of one block above or below")
             test = self.state_test(block["blocks"], block["state"]) if block.get("state") else NONE
             return self.intern(self.conds, ("kLocationCheck", 0, c["offsetY"] & 0xFFFF, self.block_ids[block["blocks"]], test))
-        if kind == "minecraft:entity_properties":
+        if kind == "minecraft:entity_properties" and self.block:
             # An EntityPredicate that asks nothing holds for any entity, and for none without one.
             if c != {"type": kind, "entity": "this", "predicate": {}}:
                 die(f"{self.where}: an entity_properties that asks more than whether an entity broke the block: {c}")
             return self.intern(self.conds, ("kEntity", 0, 0, 0, 0))
+        if kind == "minecraft:killed_by_player":
+            self.keys(c, {"type"}, kind)
+            return self.intern(self.conds, ("kKilledByPlayer", 0, 0, 0, 0))
+        if kind == "minecraft:random_chance_with_enchanted_bonus":
+            # LootItemRandomChanceWithEnchantedBonusCondition: by the level the killer has of the enchantment - a
+            # LevelBasedValue.Linear from the first level on, the plain chance without.
+            self.keys(c, {"type", "enchantment", "enchanted_chance", "unenchanted_chance"}, kind)
+            e = c["enchanted_chance"]
+            if not isinstance(e, dict) or e.get("type") != "minecraft:linear" or set(e) != {"type", "base", "per_level_above_first"}:
+                die(f"{self.where}: an enchanted chance that is not linear: {e}")
+            floats = [float(c["unenchanted_chance"]), float(e["base"]), float(e["per_level_above_first"])]
+            return self.intern(self.conds, ("kChanceEnchanted", 0, self.killers_enchantment(c["enchantment"]), self.run(self.floats, floats), 0))
+        if kind == "minecraft:entity_properties":
+            self.keys(c, {"type", "entity", "predicate"}, kind)
+            if c["entity"] not in WHO:
+                die(f"{self.where}: entity_properties of {c['entity']}")
+            return self.entity_predicate(WHO[c["entity"]], c["predicate"])
+        if kind == "minecraft:damage_source_properties":
+            # DamageSourcePredicate: every tag as expected, and who did it and what hit as their predicates say.
+            self.keys(c, {"type", "predicate"}, kind)
+            p = c["predicate"]
+            self.keys(p, {"tags", "source_entity", "direct_entity"}, "a damage source predicate")
+            terms = []
+            for t in p.get("tags", []):
+                self.keys(t, {"id", "expected"}, "a tag predicate")
+                tag = t["id"].lstrip("#")
+                if not t["id"].startswith("#") or tag not in self.damage_tags:
+                    die(f"{self.where}: {t['id']} is no damage type tag")
+                terms.append(self.intern(self.conds, ("kDamageTag", 0, self.damage_tags.index(tag), int(bool(t["expected"])), 0)))
+            for key, who in (("source_entity", 1), ("direct_entity", 2)):
+                if key in p:
+                    terms.append(self.entity_predicate(who, p[key]))
+            if not terms:
+                die(f"{self.where}: a damage source predicate that asks nothing")
+            return terms[0] if len(terms) == 1 else self.intern(self.conds, ("kAllOf", len(terms), self.run(self.refs, terms), 0, 0))
         die(f"{self.where}: loot condition {kind} is not one server/loot.cpp knows")
+
+    def killers_enchantment(self, name: str) -> int:
+        """An enchantment a table asks the killer for (EnchantmentHelper.getEnchantmentLevel: the most of it in the slots
+        the enchantment works in) - which the evaluator reads off the main hand."""
+        e = self.read("enchantment", name)
+        if e.get("slots") != ["mainhand"]:
+            die(f"{self.where}: {name} works in {e.get('slots')}: server/loot.cpp asks the main hand")
+        return self.enchantment(name)
+
+    def set_of(self, members) -> int:
+        members = sorted(members)
+        return self.intern(self.item_sets, (self.run(self.set_items, members), len(members)))
+
+    def entity_predicate(self, who: int, p: dict) -> int:
+        """An EntityPredicate over the entity `who`, as the condition that holds for it: all of its parts. No entity,
+        no match - which every part says by itself."""
+        self.keys(p, {"minecraft:entity_type", "minecraft:flags", "minecraft:vehicle", "minecraft:equipment", "minecraft:components",
+                      "minecraft:type_specific/cube_mob", "minecraft:type_specific/sheep", "minecraft:type_specific/raider"},
+                  "an entity predicate")
+        terms = []
+
+        def term(kind: str, a: int = 0, b: int = 0, c: int = 0) -> None:
+            terms.append(self.intern(self.conds, (kind, who, a, b, c)))
+        if "minecraft:entity_type" in p:
+            spec = p["minecraft:entity_type"]
+            if isinstance(spec, str) and spec.startswith("#"):
+                if spec[1:] not in self.entity_tags:
+                    die(f"{self.where}: {spec} is no entity type tag")
+                members = self.entity_tags[spec[1:]]
+            else:
+                members = [self.entity_ids[n] for n in ([spec] if isinstance(spec, str) else spec)]
+            term("kEntityType", self.set_of(members))
+        for flag, expected in p.get("minecraft:flags", {}).items():
+            if flag not in ENTITY_FLAGS or not isinstance(expected, bool):
+                die(f"{self.where}: the flag {flag} of an entity (ENTITY_FLAGS)")
+            term("kEntityFlag", ENTITY_FLAGS.index(flag), int(expected))
+        if "minecraft:vehicle" in p:      # nothing rides anything here
+            term("kEntityNever")
+        if "minecraft:type_specific/raider" in p:
+            if p["minecraft:type_specific/raider"] != {"is_captain": True}:    # nobody leads a raid here
+                die(f"{self.where}: a raider that is asked {p['minecraft:type_specific/raider']}")
+            term("kEntityNever")
+        if "minecraft:type_specific/cube_mob" in p:
+            size = p["minecraft:type_specific/cube_mob"]
+            self.keys(size, {"size"}, "a cube mob predicate")
+            size = size["size"]
+            lo, hi = (size, size) if isinstance(size, int) else (size.get("min", 0), size.get("max", ANY))
+            if not isinstance(size, int) and set(size) - {"min", "max"}:
+                die(f"{self.where}: the size of a cube mob as {size}")
+            term("kSlimeSize", lo, hi)
+        components = dict(p.get("minecraft:components", {}))
+        sheep = p.get("minecraft:type_specific/sheep")
+        if sheep is not None or "minecraft:sheep/color" in components:
+            self.keys(sheep or {}, {"sheared"}, "a sheep predicate")
+            color = components.pop("minecraft:sheep/color", None)
+            if color is not None and color not in DYES:
+                die(f"{self.where}: a sheep that is {color}")
+            term("kSheep", ANY if color is None else DYES.index(color), 2 if not sheep else int(sheep["sheared"]))
+        if "minecraft:frog/variant" in components:
+            variant = components.pop("minecraft:frog/variant")
+            if variant not in FROGS:
+                die(f"{self.where}: a frog that is {variant} (FROGS)")
+            term("kFrogVariant", FROGS.index(variant))
+        if components:
+            die(f"{self.where}: an entity's components {sorted(components)}")
+        if "minecraft:equipment" in p:
+            want = p["minecraft:equipment"]
+            ok = set(want) == {"mainhand"} and set(want["mainhand"]) == {"predicates"} and set(want["mainhand"]["predicates"]) == {
+                "minecraft:enchantments"} and len(want["mainhand"]["predicates"]["minecraft:enchantments"]) == 1
+            e = want["mainhand"]["predicates"]["minecraft:enchantments"][0] if ok else {}
+            if not ok or set(e) != {"enchantments"} or not e["enchantments"].startswith("#") or e["enchantments"][1:] not in self.enchantment_tags:
+                die(f"{self.where}: what an entity holds, asked as {want}")
+            term("kMainhandEnchanted", self.set_of(self.enchantment_tags[e["enchantments"][1:]]))
+        if not terms:     # an EntityPredicate that asks nothing: is there such an entity?
+            if who != 0:
+                die(f"{self.where}: an empty predicate of somebody else than the entity itself")
+            return self.intern(self.conds, ("kEntity", 0, 0, 0, 0))
+        return terms[0] if len(terms) == 1 else self.intern(self.conds, ("kAllOf", len(terms), self.run(self.refs, terms), 0, 0))
 
     # ---- functions
     def func(self, f: dict) -> int:
@@ -551,6 +690,29 @@ class LootCompiler:
             if f["block"] != self.block or set(f["properties"]) - UNREAD_STATES:
                 die(f"{self.where}: copy_state of {f['properties']} (UNREAD_STATES)")
             row = ("kCopyUnread", "kConstant", False, cond, 0, 0, 0)
+        elif kind == "minecraft:enchanted_count_increase":
+            # EnchantedCountIncreaseFunction: the killer's level of the enchantment times a float drawn between two, rounded,
+            # more - and no more than `limit` in all.
+            self.keys(f, {"type", "enchantment", "count", "limit", "condition"}, kind)
+            c = f["count"]
+            if not isinstance(c, dict) or c.get("type") != "minecraft:uniform" or set(c) != {"type", "min", "max"}:
+                die(f"{self.where}: enchanted_count_increase by {c}")
+            row = ("kLootingBonus", "kUniform", False, cond, self.killers_enchantment(f["enchantment"]), int(f.get("limit", 0)),
+                   self.run(self.floats, [float(c["min"]), float(c["max"])]))
+        elif kind == "minecraft:furnace_smelt":
+            self.keys(f, {"type", "condition"}, kind)       # (use_input_count: true unless it says otherwise)
+            row = ("kSmelt", "kConstant", False, cond, 0, 0, 0)
+        elif kind == "minecraft:set_potion":
+            self.keys(f, {"type", "id", "condition"}, kind)
+            if f["id"] not in self.potion_ids:
+                die(f"{self.where}: {f['id']} is no potion")
+            row = ("kSetPotion", "kConstant", False, cond, self.potion_ids[f["id"]], 0, 0)
+        elif kind == "minecraft:set_ominous_bottle_amplifier":
+            self.keys(f, {"type", "amplifier", "condition"}, kind)
+            a = f["amplifier"]
+            if not isinstance(a, dict) or a.get("type") != "minecraft:uniform" or set(a) != {"type", "min", "max"}:
+                die(f"{self.where}: an ominous bottle's amplifier as {a}")
+            row = ("kOminousAmplifier", "kUniform", False, cond, int(a["min"]), int(a["max"]), 0)
         else:
             die(f"{self.where}: loot function {kind} is not one server/loot.cpp knows")
         if not all(-32768 <= v <= 32767 for v in row[4:6]):
@@ -566,23 +728,91 @@ class LootCompiler:
     # ---- entries, pools, tables
     def entry(self, e: dict) -> int:
         kind = e["type"]
-        if "conditions" in e or "functions" in e or e.get("weight", 1) != 1 or e.get("quality", 0) != 0:
-            die(f"{self.where}: an entry with a weight, or the loot table format changed")
+        if "conditions" in e or "functions" in e or e.get("quality", 0) != 0:
+            die(f"{self.where}: an entry with a quality, or the loot table format changed")
+        weight = e.get("weight", 1)
+        if not isinstance(weight, int) or not 1 <= weight <= 255:
+            die(f"{self.where}: an entry that weighs {weight}")
         cond = self.cond(e.get("condition"))
         if kind == "minecraft:item":
-            self.keys(e, {"type", "name", "condition", "modifier"}, kind)
+            self.keys(e, {"type", "name", "condition", "modifier", "weight"}, kind)
             first, n = self.func_list(e.get("modifier"))
-            return self.intern(self.entries, ("kItem", n, cond, self.item_ids[e["name"]], first))
+            return self.intern(self.entries, ("kItem", n, cond, self.item_ids[e["name"]], first, weight))
         if kind == "minecraft:alternatives":
             self.keys(e, {"type", "children", "condition"}, kind)
             children = [self.entry(c) for c in e["children"]]
-            return self.intern(self.entries, ("kAlternatives", len(children), cond, 0, self.run(self.refs, children)))
+            return self.intern(self.entries, ("kAlternatives", len(children), cond, 0, self.run(self.refs, children), weight))
         if kind == "minecraft:dynamic":
             self.keys(e, {"type", "name", "condition"}, kind)
             if e["name"] not in UNREAD_DYNAMIC:
                 die(f"{self.where}: dynamic loot {e['name']} (UNREAD_DYNAMIC)")
-            return self.intern(self.entries, ("kDynamic", 0, cond, 0, 0))
+            return self.intern(self.entries, ("kDynamic", 0, cond, 0, 0, weight))
+        if kind == "minecraft:empty":
+            self.keys(e, {"type", "weight", "condition"}, kind)
+            return self.intern(self.entries, ("kEmpty", 0, cond, 0, 0, weight))
+        if kind == "minecraft:loot_table":      # NestedLootTable: what another table makes, shaped by this entry's functions
+            self.keys(e, {"type", "value", "condition", "modifier", "weight"}, kind)
+            if not isinstance(e["value"], str):
+                die(f"{self.where}: a table written into a table")
+            block, where = self.block, self.where
+            table = self.entity_table(e["value"])
+            self.block, self.where = block, where
+            first, n = self.func_list(e.get("modifier"))
+            return self.intern(self.entries, ("kTable", n, cond, table, first, weight))
+        if kind == "minecraft:tag":
+            # TagEntry with `expand`: every item of the tag is an entry of its own, of this weight - a stack of one, which
+            # no function of the entry shapes (TagEntry$1).
+            self.keys(e, {"type", "items", "expand", "condition", "weight"}, kind)
+            tag = e["items"].lstrip("#")
+            if not e.get("expand") or not e["items"].startswith("#") or tag not in self.item_tags:
+                die(f"{self.where}: a tag entry that is not an expanded tag of the jar: {e}")
+            # (in the order of the tag: HolderSet.Named, as the registry bound it - the order of the tag's file)
+            members = [self.item_ids[n] for n in self.tag_order(tag)]
+            if sorted(members) != sorted(self.item_tags[tag]):
+                die(f"{self.where}: #{tag} is not a plain list of items: its order is not known")
+            return self.intern(self.entries, ("kTagItems", len(members), cond, 0, self.run(self.refs, members), weight))
         die(f"{self.where}: loot entry type {kind}")
+
+    def tag_order(self, tag: str) -> list[str]:
+        values = self.read("tags/item", tag)["values"]
+        if not all(isinstance(v, str) and not v.startswith("#") for v in values):
+            die(f"{self.where}: #{tag} names other tags")
+        return values
+
+    def entry_most(self, e: int) -> int:
+        kind, n, _, a, refs, _ = self.entries[e]
+        if kind == "kAlternatives":
+            return max(self.entry_most(c) for c in self.refs[refs:refs + n])
+        return {"kItem": 1, "kTagItems": 1, "kTable": self.most.get(a, 0)}.get(kind, 0)
+
+    def pools_of(self, t: dict) -> int:
+        """A table's pools and functions as its row; 0 for one without pools."""
+        pools = []
+        most = 0
+        for p in t.get("pools", []):
+            self.keys(p, {"rolls", "entries", "condition", "modifier", "bonus_rolls"}, "a pool")
+            rolls = p["rolls"]
+            if isinstance(rolls, int):
+                lo = hi = rolls
+            elif isinstance(rolls, dict) and rolls.get("type") == "minecraft:uniform" and set(rolls) == {"type", "min", "max"} and all(
+                    isinstance(rolls[k], int) for k in ("min", "max")):
+                lo, hi = rolls["min"], rolls["max"]
+            else:
+                die(f"{self.where}: a pool of {rolls} rolls")
+            if p.get("bonus_rolls", 0) != 0 or not 0 <= lo <= hi <= 255:
+                die(f"{self.where}: a pool with bonus rolls (there is no luck here), or of {rolls} rolls")
+            first, n = self.func_list(p.get("modifier"))
+            cond = self.cond(p.get("condition"))
+            entries = [self.entry(e) for e in p["entries"]]
+            most += hi * max((self.entry_most(e) for e in entries), default=0)
+            pools.append((cond, self.run(self.refs, entries), len(entries), lo, hi, first, n))
+        if not pools:
+            return 0
+        first, n = self.func_list(t.get("modifier"))
+        row = (self.run(self.pools, pools), first, len(pools), n)
+        at = self.intern(self.tables, row)
+        self.most[at] = max(self.most.get(at, 0), most)
+        return at
 
     def table(self, block: str, name: str | None) -> int:
         """The table of a block, 0 for one that drops nothing."""
@@ -593,30 +823,34 @@ class LootCompiler:
         self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
         if t.get("type") != "minecraft:block":
             die(f"{self.where}: a table of type {t.get('type')}")
-        pools = []
-        for p in t.get("pools", []):
-            # One roll, one entry (which may be a choice of alternatives): no weights are drawn.
-            self.keys(p, {"rolls", "entries", "condition", "modifier"}, "a pool")
-            if p["rolls"] != 1 or len(p["entries"]) != 1:
-                die(f"{self.where}: a pool of {p['rolls']} rolls over {len(p['entries'])} entries - LootPool.addRandomItem draws then")
-            first, n = self.func_list(p.get("modifier"))
-            pools.append((self.cond(p.get("condition")), self.entry(p["entries"][0]), first, n))
-        if not pools:
-            return 0
-        first, n = self.func_list(t.get("modifier"))
-        row = (self.run(self.pools, pools), first, len(pools), n)
-        return self.intern(self.tables, row)
+        return self.pools_of(t)
 
-    def emit(self, hdr: str, tables: list[int], cfloat32) -> str:
+    def entity_table(self, name: str | None) -> int:
+        """The table of an entity type - or one such a table names - 0 for one that gives nothing."""
+        if not name:
+            return 0
+        if name not in self.table_ids:
+            self.table_ids[name] = 0        # (a table that came to name itself would give nothing: LootTable's breadcrumbs)
+            self.block, self.where = "", f"loot table {name}"
+            t = self.read("loot_table", name)
+            self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
+            if t.get("type") not in ("minecraft:entity", "minecraft:fishing"):     # (a guardian gives what is fished: a table of fish)
+                die(f"{self.where}: a table of type {t.get('type')}")
+            self.table_ids[name] = self.pools_of(t)
+        return self.table_ids[name]
+
+    def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, cfloat32) -> str:
         o = [hdr, """
-// The loot tables of blocks (data/minecraft/loot_table/blocks), as rows for server/loot.cpp: a table is pools,
-// a pool one entry behind a condition, an entry an item or the first of its alternatives that holds, and
-// functions shape the stack - the entry's, then the pool's, then the table's. Source: the jar.
+// The loot tables of blocks and of entities (data/minecraft/loot_table/blocks, entities), as rows for
+// server/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
+// item, another table, the items of a tag, nothing, or the first of its alternatives that holds, and functions
+// shape each stack - the entry's, then the pool's, then the table's. Source: the jar.
 namespace proto::gen::loot {
 
 inline constexpr unsigned short kNone = 0xFFFF;
-inline constexpr unsigned kMaxPools = %d;  // of one table
-""" % max(np for _, _, np, _ in self.tables)]
+inline constexpr unsigned kMaxBlockDrops = %d;   // the most stacks one table of a block can make
+inline constexpr unsigned kMaxEntityDrops = %d;  // ...and one of an entity
+""" % (block_most, max(self.most.values()))]
         for ns, kinds in (("cond", COND_KINDS), ("func", FUNC_KINDS), ("number", NUMBER_KINDS + list(FORMULAS.values())), ("entry", ENTRY_KINDS)):
             o.append(f"namespace {ns} {{\n")
             o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, k in enumerate(kinds))
@@ -626,7 +860,16 @@ inline constexpr unsigned kMaxPools = %d;  // of one table
 // values) of the state is its value `c`. kMatchTool: the tool is of item set `a` (kNone: any) and has the `n`
 // of kEnchanted from `b`. kTableBonus: a draw below kFloats[`b` + the level of enchantment `a`, the last of `n`
 // at most]. kRandomChance: a draw below kFloats[`a`]. kLocationCheck: the block (short)`a` up is block `b`, and
-// condition `c` holds for it. kEntity: an entity broke the block.
+// condition `c` holds for it. kEntity: an entity broke the block (of an entity's table: it is there).
+// Of an entity's table - `n` says of whom: 0 the one that died, 1 who killed it (DamageSource.getEntity), 2 what
+// hit (getDirectEntity); none of them holds of nobody. kKilledByPlayer: a player's hit is remembered.
+// kChanceEnchanted: a draw below kFloats[`b`], or - with the killer's main hand at a level of enchantment `a` -
+// kFloats[`b` + 1] + kFloats[`b` + 2] for each level past the first. kEntityType: its type is in set `a`
+// (kItemSets, of entity types). kEntityFlag: flag `a` (0 on fire, 1 a baby) is `b`. kEntityNever: what nothing
+// here is (a rider, a raid's captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
+// (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold).
+// kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
+// (damage.hpp: 1 << a) or, with `b` 0, has it not.
 struct Cond {
     unsigned char kind, n;
     unsigned short a, b, c;
@@ -634,6 +877,9 @@ struct Cond {
 // A function, behind condition `cond`. kSetCount: a number of kind `how` - `a`; from `a` to `b`; `a` draws
 // below kFloats[`c`] - which is the count, or with `add` is added to it. kApplyBonus: by formula `how`, the
 // level of enchantment `b`, parameter `a` and kFloats[`c`]. kLimitCount: between `a` and `b`.
+// kLootingBonus: the killer's level of enchantment `a` times a draw between kFloats[`c`] and [`c` + 1], rounded,
+// more - `b` at most in all, if `b` is not 0. kSmelt: what a furnace makes of it. kSetPotion: potion `a` in it.
+// kOminousAmplifier: a draw from `a` to `b`.
 struct Func {
     unsigned char kind, how;
     bool add;
@@ -641,15 +887,20 @@ struct Func {
     short a, b;
     unsigned short c;
 };
-// An entry. kItem: item `a`, with `n` functions of kRefs from `refs`. kAlternatives: the first of the `n`
-// entries of kRefs from `refs` whose condition holds.
+// An entry, which is drawn by its `weight` where a pool has several. kItem: item `a`, with `n` functions of
+// kRefs from `refs`. kAlternatives: the first of the `n` entries of kRefs from `refs` whose condition holds.
+// kEmpty: nothing. kTable: what table `a` makes, with `n` functions. kTagItems: each of the `n` items of kRefs
+// from `refs` an entry of its own.
 struct Entry {
     unsigned char kind, n;
     unsigned short cond, a, refs;
+    unsigned char weight;
 };
+// A pool: from `rolls_min` to `rolls_max` rolls (one draw, unless they are the same) over the `nentries`
+// entries of kRefs from `entries`.
 struct Pool {
-    unsigned short cond, entry, funcs;  // `nfuncs` of kRefs from `funcs`
-    unsigned char nfuncs;
+    unsigned short cond, entries, funcs;  // `nfuncs` of kRefs from `funcs`
+    unsigned char nentries, nfuncs, rolls_min, rolls_max;
 };
 struct Table {
     unsigned short pools, funcs;
@@ -668,9 +919,9 @@ struct Enchanted {
         o.extend(f"    {{func::{k}, number::{how}, {'true' if add else 'false'}, {cond}, {a}, {b}, {c}}},\n"
                  for k, how, add, cond, a, b, c in self.funcs)
         o.append(f"}};\ninline constexpr Entry kEntries[{max(len(self.entries), 1)}] = {{\n")
-        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}}},\n" for k, n, cond, a, refs in self.entries)
+        o.extend(f"    {{entry::{k}, {n}, {cond}, {a}, {refs}, {w}}},\n" for k, n, cond, a, refs, w in self.entries)
         o.append(f"}};\ninline constexpr Pool kPools[{max(len(self.pools), 1)}] = {{\n")
-        o.extend(f"    {{{cond}, {entry}, {funcs}, {n}}},\n" for cond, entry, funcs, n in self.pools)
+        o.extend(f"    {{{cond}, {entries}, {funcs}, {ne}, {n}, {lo}, {hi}}},\n" for cond, entries, ne, lo, hi, funcs, n in self.pools)
         o.append(f"}};\n// [0]: no table, or one without pools.\ninline constexpr Table kTables[{len(self.tables)}] = {{\n")
         o.extend(f"    {{{pools}, {funcs}, {np}, {nf}}},\n" for pools, funcs, np, nf in self.tables)
         o.append(f"}};\ninline constexpr unsigned short kRefs[{max(len(self.refs), 1)}] = {{\n")
@@ -685,5 +936,36 @@ struct Enchanted {
         o.append(f"// The table of a block, by block id.\ninline constexpr unsigned short kTableOf[{len(tables)}] = {{\n")
         for k in range(0, len(tables), 24):
             o.append("    " + ", ".join(map(str, tables[k:k + 24])) + ",\n")
-        o.append("};\n\n}  // namespace proto::gen::loot\n")
+        o.append(f"}};\n// The table of an entity type (EntityType.getDefaultLootTable), by entity type id.\n"
+                 f"inline constexpr unsigned short kEntityTable[{len(entity_tables)}] = {{\n")
+        for k in range(0, len(entity_tables), 24):
+            o.append("    " + ", ".join(map(str, entity_tables[k:k + 24])) + ",\n")
+        o.append("};\n")
+        # Mob.dropCustomDeathLoot: what the enchantments say of the chance that something a mob wears drops - the two
+        # effect components EnchantmentHelper asks for there, each of one enchantment in the jar.
+        drops, keeps = [], []
+        for name, eid in self.enchantment_ids.items():
+            effects = self.read("enchantment", name).get("effects", {})
+            if "minecraft:equipment_drops" in effects:
+                e = effects["minecraft:equipment_drops"]
+                want = {"enchanted": "attacker", "requirements": {"type": "minecraft:entity_properties", "entity": "attacker",
+                                                                   "predicate": {"minecraft:entity_type": "minecraft:player"}}}
+                value = e[0].get("effect", {}).get("value", {}) if len(e) == 1 else {}
+                if len(e) != 1 or {k: v for k, v in e[0].items() if k != "effect"} != want or e[0]["effect"].get("type") != "minecraft:add" \
+                        or value.get("type") != "minecraft:linear" or self.read("enchantment", name).get("slots") != ["mainhand"]:
+                    die(f"{name}: its equipment_drops effect is not 'a player's main hand adds, by the level': {e}")
+                drops.append((eid, value["base"], value["per_level_above_first"]))
+            if "minecraft:prevent_equipment_drop" in effects:
+                if effects["minecraft:prevent_equipment_drop"] != {}:
+                    die(f"{name}: prevent_equipment_drop with conditions")
+                keeps.append(eid)
+        if len(drops) != 1 or not keeps:
+            die(f"equipment_drops is the effect of {len(drops)} enchantments, prevent_equipment_drop of {len(keeps)}: server/loot.cpp has one and some")
+        o.append("\n// Mob.dropCustomDeathLoot. The chance that something it wears drops (DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE)\n"
+                 "// is more by kDropsBase and kDropsPerLevel for each level past the first of enchantment kDropsEnchantment in a\n"
+                 "// killing player's main hand (EQUIPMENT_DROPS); a stack with one of kNeverDrops stays (PREVENT_EQUIPMENT_DROP).\n"
+                 f"inline constexpr unsigned kDropsEnchantment = {drops[0][0]};\n"
+                 f"inline constexpr float kDropsBase = {cfloat32(drops[0][1])}, kDropsPerLevel = {cfloat32(drops[0][2])};\n"
+                 f"inline constexpr unsigned short kNeverDrops[{len(keeps)}] = {{{', '.join(map(str, keeps))}}};\n")
+        o.append("\n}  // namespace proto::gen::loot\n")
         return "".join(o)

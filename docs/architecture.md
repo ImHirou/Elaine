@@ -2201,7 +2201,24 @@ word for.
 
 A mob (`LivingEntity.die`, `tickDeath`): entity event 3, the pose, and twenty ticks of dying in
 which no selector finds it (`isAlive`), nothing pushes it and nothing hurts it; then event 60 and
-it is removed. What it drops is not here yet.
+it is removed.
+
+What it leaves lies where it died the moment it dies (`dropAllDeathLoot`, inside `die`). First what
+its type's loot table gives (`dropFromLootTable`, `Game::drop_death_loot`): the jar's tables of
+entities are compiled by the compiler of the tables of blocks (`gen_mining.LootCompiler`, "Mining")
+and run by the same evaluator, which for them became `LootPool.addRandomItem` in full - every
+entry expanded in order, each condition drawing where vanilla's draws, then one draw by weight if
+more than one is left - with tables in tables (a sheep's wool, a guardian's fish), the items of a
+tag as entries (a creeper's disc), and each stack through its entry's functions, its pool's and
+its table's as it is made. A table asks about three entities - the one that died, who did it
+(`DamageSource.getEntity`), what hit (`getDirectEntity`) - as `loot::Who`: a type, whether it
+burns, what it holds; about the damage type's tags; and whether a player's hit is remembered
+(`lastHurtByPlayerMemoryTime`: `killed_by_player`). Looting and fire aspect are read off the main
+hand of who killed it. An `ItemStack` whose count is below one counts as none
+(`ItemStack.getCount`), which is why looting can make a coal of a wither skeleton's "minus one".
+Then what it holds and wears (`Mob.dropCustomDeathLoot`): each slot by the default chance, more
+for a player's looting, worn down by two draws - if a player did it. `tests/unit/loot_test.cpp`
+runs the tables with their draws written down.
 
 A player (`ServerPlayer.die`): its death message - `CombatTracker.getDeathMessage` over the hits
 it took since its fight began: the killing hit's type, who and what did it, a named item in a
@@ -2273,7 +2290,9 @@ by rule (`Game::on_move`, `Game::tick_player_body`, `phys::player_moved`, `phys:
 `tools/vanilla/command_probe.py`, sections `damage` and `death`: every packet that a hit, a death
 and a return bring to the one it happens to and to one who watches. They are the same, but for:
 
-- what a mob drops when it dies, and the items that then lie about;
+- which of a loot table's draws come up: vanilla draws them from a sequence by the world's seed and
+  the table's name (`RandomSequences`), here they are the game's. And an item a death made is
+  shown at once there, here with the tick's other entities - a row that moves a step, at times;
 - the velocity of a player. Vanilla sends what its own travel made of it - 0.42 up when a client
   leaves the ground, and after a hit whatever that body was doing - where ours sends that of a
   body at rest (`Game::rest_velocity`: -0.0784, as a vanilla server has it of one that stands);
@@ -2281,7 +2300,9 @@ and a return bring to the one it happens to and to one who watches. They are the
   says it stands where the server's own body does not. A movement check, and not here;
 - the saturation a client is told (vanilla's falls as it heals; nothing heals here), and a
   world that is peaceful: the probe puts vanilla's difficulty up and its regeneration off;
-- two positions in one loop are a kick on a vanilla server; here they are two legs.
+- two positions in one loop are a kick on a vanilla server; here they are two legs. And vanilla
+  takes no move at all of a client that has not said its level is there (`player_loaded`), for
+  sixty ticks at most; here only the dead do not move.
 
 A player's ticks are loops: the probe sends what belongs together in one write and waits for what
 it expects, never for a number of ticks.
@@ -2290,7 +2311,9 @@ it expects, never for a number of ticks.
 
 Attack and armor (the user's scope); enchantments and effects on a hit; a difficulty (damage that
 scales with it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
-everything that can hurt does); hunger and regeneration; experience; what a mob drops; who lit a
+everything that can hurt does); hunger and regeneration; experience; a mob's own `drop_chances` and `DeathLootTable`, and what
+nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
+rider, a raid's captain - which is as the mob is made; who lit a
 TNT; an open trapdoor over a ladder as something to climb; fire as a block, lightning, anvils,
 stalactites, the world border, a wither's or a warden's own; statistics and advancements.
 
