@@ -303,8 +303,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
         if (state == world::kAir || world::is_air(state)) continue;
         const world::BlockInfo& info = world::block_info_of(state);
         if (info.kind != block_kind::kTnt) {
-            // BlockBehaviour.onExplosionHit -> getDrops
-            if (ItemStack stack = block_drop(state); !stack.empty()) {
+            // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
+            // what set the explosion off as the entity that broke the block.
+            spawn_after_break(state, pos, ItemStack());
+            drops_.clear();
+            block_drops(state, pos, ItemStack(), true, drops_);
+            for (ItemStack& stack : drops_) {
                 // addOrAppendStack: ItemEntity.areMergable / merge(.., 16) against every stack so far.
                 for (Collected& c : collected_) {
                     if (stack.count() + c.stack.count() > stack.max_stack() || !item::same_item_same_components(c.stack, stack))

@@ -12,8 +12,8 @@
 // door, a trapdoor, a bulb, a lightning rod, a golem statue - does nothing.
 //
 // A stack's transformer is its item's own: the component is not one a patch may set here
-// (item/components.cpp), only take away. Everyone is creative, so the stack stays what it is:
-// ServerPlayerGameMode.useItemOn puts the count back, and hurtAndBreak leaves the tool whole.
+// (item/components.cpp), only take away. What the transform says the tool wears by, it wears by
+// (ItemStack.hurtAndBreak: Game::hurt_and_break) - but in the hand of a creative player.
 #include "item/codec.hpp"
 #include "server/game.hpp"
 
@@ -86,6 +86,8 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
     if (transform.copper_chest && transform.level_event && was.kind == block_kind::kChest && copper_chest(was) &&
         chest_other_half(old, pos, other))
         level_event(transform.level_event, other, 0, pi);
+    // ...and the tool is the worse for it (itemDamagePerUse).
+    if (transform.item_damage) hurt_and_break(pi, u.hand, static_cast<i32>(transform.item_damage));
     return Used::kSuccess;
 }
 

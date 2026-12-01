@@ -147,6 +147,7 @@ struct BlockTransform {
     u32 sound, level_event;  // a sound_event id; TransformParticle.levelEvent, 0 = none
     bool from_neighbors;     // updateFromNeighbors: the new state takes its shape first
     bool copper_chest;       // TransformType.COPPER_CHEST: the other half of a pair shows it too
+    u32 item_damage;         // itemDamagePerUse: what the stack that did it wears by
 };
 bool block_transform(u32 transformer, u32 block, u32 face, BlockTransform& out);
 // Block.getStateDefinition(): a block's properties in order. The state with value index v_i of

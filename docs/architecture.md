@@ -231,7 +231,8 @@ too, which becomes the same block by its own `updateShape`.
 A stack's transformer is its item's: `block_transformer` is not a component a patch may set
 here (it may take it away). A rule whose result is a block the server cannot simulate - copper
 doors, trapdoors, bulbs, lightning rods, golem statues - does nothing. A honeycomb is used up
-(but a creative player's); no axe wears yet (`hurtAndBreak`). Compared with a vanilla 26.3 server by
+and the axe wears by what its transform says (`item_damage_per_use`, `Game::hurt_and_break`) -
+but a creative player's. Compared with a vanilla 26.3 server by
 `tools/vanilla/swing_probe.py`: the blocks, sounds and level events are the same; the one
 difference is the second `swing_animation` vanilla sends for any successful `use_item_on`
 (`handleUseItemOn` holds the branch twice), as for a block that is placed.
@@ -315,6 +316,8 @@ What the handlers do with the answers:
   only then - anyone else's rest stays on the ground.
 - **May not build** (an adventurer, a spectator): `ItemStack.useOn` is not run, a bucket and an
   egg in the air do nothing (`Player.mayUseItemAt`), no block breaks (`blockActionRestricted`).
+- **Breaks at once, or mines**: a creative player's block is gone with the packet and drops
+  nothing; a survivor's is counted, drops and wears its tool ("Mining").
 - **A spectator** is shown to spectators only, and to them nobody who looks through another's eyes
   (`ServerPlayer.broadcastToPlayer`: two flags of the entity, `kSpectator` and `kCameraAway`,
   which `entity::Tracker` asks wherever it asks whether a pair is in range - so a change shows when
@@ -333,12 +336,8 @@ Compared with a vanilla 26.3 server: `command_probe.py` (section `gamemode`: eve
 order of the packets, who is shown a spectator when, the camera) and `swing_probe.py` (a survivor
 and an adventurer using things). What differs:
 
-- **`gamemode` is creative unless it is set**, where vanilla's default is survival: there is no
-  survival to play yet.
-- **Mining over time is not there.** A survivor breaks no block: every step of its mining is
-  answered with the block that is there (vanilla starts to count, shows the cracks to others and
-  breaks the block when the client says it is done). Nothing drops from a block a player broke.
-- **Tools do not wear** (`hurtAndBreak`: the axe, flint and steel).
+- **`gamemode` is creative unless it is set**, where vanilla's default is survival: a survivor
+  mines ("Mining", below), and has neither health nor hunger yet.
 - **`can_place_on` and `can_break`** are not read (a stack with one is refused), so an adventurer
   places and breaks nothing at all.
 - A spectator's click on a portal, and the line over the hotbar when a container gives it no menu
@@ -349,6 +348,113 @@ and an adventurer using things). What differs:
   with the data of its last update (`ServerEntity.trackedDataValues`) and sends what changed
   behind it; here it is shown as it is. A client ends with the same data. (Seen where a spectator
   turns creative right after a teleport brought it into view: `flags 32`, then `flags 0`.)
+
+### Mining (`server/mining.cpp`, `server/loot.cpp`, `item/tool.*`, `tools/mcgen/gen_mining.py`)
+
+Who breaks blocks at once says so and the block is gone. Everybody else mines, and mining is a
+conversation in which the client does the counting: it says where it began
+(`player_action`, `START_DESTROY_BLOCK`), adds a tick's share of the block every tick by itself,
+takes the block away on its own side when the sum reaches one and says so (`STOP_DESTROY_BLOCK`),
+or gives up (`ABORT_DESTROY_BLOCK`). `ServerPlayerGameMode` counts ticks between the two and
+takes the client's word if, by its own reckoning, 0.7 of the block is done. It is ported field for
+field (`Game::Player::Mining`, `handle_block_break_action`, `tick_mining`, `destroy_block`):
+
+- **The share of a block a tick** is `BlockBehaviour.getDestroyProgress`: `Player.getDestroySpeed`
+  over the block's destroy time, over 30 with the right tool and 100 without - in float, as it
+  is written, because the client computes the same number (`server/mining.hpp`, pure functions).
+  The speed is the stack's (`Tool.getMiningSpeed`: the first rule of its TOOL component that has a
+  speed and names the block), plus `mining_efficiency` if that is more than 1, times
+  `block_break_speed`, times `submerged_mining_speed` with the eyes under water, a fifth off the
+  ground. A block's destroy time and whether it drops only to the right tool
+  (`requiresCorrectToolForDrops`) are columns of `gen::mining` by block - neither differs between
+  the states of one block, which the generator checks. An item's TOOL component is its default
+  one, as tables: rules in their order, each over a set of blocks (a tag or a list, as bits).
+- **What the others see** are the cracks (`block_destruction`: the miner's entity id, the block,
+  a stage - sent when the stage changes, to everyone within 32 blocks but the miner, whose client
+  draws its own) and a level event a tick (2019, and 2020 every fourth: the dust and the sound),
+  which goes to the miner too. **What the miner is told** is the ack of its predictions
+  (`block_changed_ack`) and nothing else, unless the server does not agree: then the block as it
+  is. Out of reach, not even that - the ack takes the client's guess back.
+- **Vanilla's oddities are ported with it**, because a client can see them. A block that is let
+  go of too early is "delayed": the server counts on by itself - but `tick()` hands
+  `incrementDestroyProgress` the tick the block was *begun at* where the ticks *spent* are meant,
+  so the block goes in the next tick, and the stage the others are shown is the low byte of a
+  tick count. `lastSentState` is not reset by an abort. A block begun on air is "mined" at stage 10.
+- **`destroyBlock`**: `Item.canDestroyBlock` (a weapon breaks nothing in a creative hand, the
+  debug stick in nobody's), a game master block for an operator alone, `playerWillDestroy` (the
+  break is seen and heard by the others; an unstable TNT goes off), the block goes, and - not for
+  a creative player - the tool wears (`mineBlock`) and, with the right tool, `playerDestroy`
+  drops what the block gives.
+
+**What a block gives** is its loot table, all of it. `gen_mining.LootCompiler` turns the jar's
+1201 tables of blocks into rows - pools, entries, conditions, functions, each a kind
+`server/loot.cpp` has a case for, written from its class; a construct it has no word for stops
+the generator - and `server::loot::block_loot` runs them for a context: the state, the tool,
+whether an entity broke the block, the block above or below (the other half of a plant), the
+draws. A table of a block is pools of one roll over one entry, so nothing is drawn by weight:
+the pool's condition, the first of the entry's alternatives that holds, then the functions of
+the entry, the pool and the table. So silk touch takes glass, shears take leaves, fortune moves
+a chance along its table and multiplies an ore's count, a double slab is two and a crop gives by
+its age - and the same evaluator, with no tool, is what an explosion, a fluid, a block that
+breaks by itself and `/setblock destroy` drop by (it replaced a reduction of every table to
+"no tool, an explosion", two candidates a block). There is no explosion radius in any context
+here - TNT does not decay its drops - so `survives_explosion` holds and `explosion_decay` does
+nothing. A chest, a barrel or a furnace drops with its name (`CopyComponentsFunction`), which is
+asked while the block entity is still there. `IceBlock.playerDestroy` (water where it stood on
+something, unless the tool keeps ice whole) and `InfestedBlock.spawnAfterBreak` (a silverfish)
+are the two hooks of placeable classes that are ported; `gen_mining.MINING_HOOKS` names every
+hook of a placeable class that a player's breaking runs, and a new one stops the generator.
+
+**Wear** is `ItemStack.hurtAndBreak` (`Game::hurt_and_break`): a damageable stack is so many
+points nearer its end - less what unbreaking lets off, a draw a point (`RemoveBinomial`, the
+enchantments' ITEM_DAMAGE effects as rows) - and at its end it is gone, which whoever sees its
+holder is told (entity event 47 or 48). A mined block wears a tool by its `damage_per_block`,
+but not one that broke at once; shears wear on anything but fire; an axe by what its transform
+says, flint and steel by one a TNT. Never in a creative hand.
+
+**What enchantments give attributes** (`Game::equipment_changed`, in `server/attributes.cpp`): a
+stack's enchantments with an ATTRIBUTES effect - efficiency, aqua affinity, depth strider and
+five more - put a transient modifier on whoever holds or wears the stack in a slot the
+enchantment is for, named after the effect and the slot, and take it off again when the stack
+goes (`LivingEntity.collectEquipmentChanges` against what the tracker showed last). Players and
+armor stands. That is how efficiency reaches `mining_efficiency`, on the server and - told like
+any attribute - in the client that counts.
+
+Compared with a vanilla 26.3 server by `tools/vanilla/swing_probe.py`, section `mine`
+(`compare.py swing_probe -k mine`): a block held until it gives, given up, let go of too early,
+at once, with the right tool, the wrong one, silk touch, shears, a tool at its last point, an
+unbreakable one, efficiency, a second block begun over the first, out of reach, by an
+adventurer, by a creative player with a sword - the cracks stage by stage, the events, the
+drops, the slots and the acks are the same. The bot counts the server's own ticks of mining
+(its level events) and every case ends in the middle of a stage; in a step of mining what is
+told of items is compared apart from the rest (a vanilla server shows a new entity the moment it
+is made, ours when the tracker next looks: the same tick, another place in it). The modifiers of
+enchantments are in `command_probe.py`, section `attribute`. What differs, or is not there:
+
+- **Whether a player stands on the ground** is what its client last said. A vanilla server moves
+  a player by itself as well, every tick (`Player.getMoveSimulationType`: the authoritative side
+  *and* the server), and its `onGround` is what that found unless a packet of the same tick said
+  otherwise: a client that says "in the air" and sends nothing more is on the ground a tick
+  later there, and stays in the air here. A real client says where it is whenever it moves.
+- **Experience** from ores, sculk and spawners (`DropExperienceBlock.spawnAfterBreak`): there are
+  no orbs. The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`) and the exhaustion of a
+  block mined: there are neither.
+- **Haste, conduit power and mining fatigue**: there are no effects.
+- **A block whose class is not ported** - a door, a bed, a plant of two blocks, a shulker box,
+  redstone ore; they are in imported and generated worlds - is mined by `Block`'s own rules: its
+  class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, so its other half
+  stays, and it drops what its table gives. What a block entity that is kept as a tag would add
+  to its stack is not read (`gen_mining.UNREAD_COPIES`): a shulker box drops empty, a banner
+  plain, a cracked pot nothing (its sherds are `DynamicLoot`).
+- **A TOOL component of a stack's own** is refused as before (`item/components.cpp`); one that a
+  patch takes away (`!tool`) is gone.
+- **`can_break`** is not read, so an adventurer mines nothing.
+- The puff a silverfish comes out in (`Mob.spawnAnim`, an entity event) is not sent: nobody has
+  been shown the silverfish when it would go.
+- `EnchantmentHelper.onHitBlock` (channeling on a lightning rod, in a thunderstorm) and the
+  piglins that guard a block: neither is there.
+- A `player_action` with a negative sequence is passed over; vanilla acts on it first and then
+  throws.
 
 ### Attributes (`entity::Attributes`, `server/attributes.cpp`)
 
@@ -504,15 +610,16 @@ measurement can show, and none that it can rule out.
 - More than 8 KiB of modifiers on one entity are refused (`Game::kMaxModifierBytes`: the ids
   and 24 bytes each). Vanilla has no end to them, and a packet that names them all has to fit
   a frame.
-- What nobody writes: the modifiers of what is worn and held (the `attribute_modifiers`
-  component is not read) and of enchantments, effects (which are permanent modifiers there),
-  the frost of powder snow on the speed, what a zombie, a horse or a slime draws or sets for
+- What nobody writes: the modifiers of what is worn and held by itself (the
+  `attribute_modifiers` component is not read: a pickaxe's attack speed, a helmet's armor - what
+  the stack's *enchantments* give is written, "Mining"), effects (which are permanent modifiers there),
+  what a zombie, a horse or a slime draws or sets for
   itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`,
-  `AbstractCubeMob.setSize`), a baby's speed. `oxygen_bonus` is asked for when a mob's eyes are
-  under water and it cannot breathe there (`LivingEntity.decreaseAirSupply`): no air is counted
-  here, so that instance is not made.
-- What nobody reads yet is kept, shown and told all the same: `safe_fall_distance` and
-  `fall_damage_multiplier` (no fall damage), `knockback_resistance`, the attack and mining
+  `AbstractCubeMob.setSize`), a baby's speed. (The frost of powder snow on the speed is written:
+  `Game::frost_speed`. And `oxygen_bonus` is asked for when something's eyes are under water and
+  it cannot breathe there - `LivingEntity.decreaseAirSupply` - which makes the instance, here as
+  there: "Health and damage".)
+- What nobody reads yet is kept, shown and told all the same: the attack
   attributes, `armor`, the waypoint ranges (no locator bar), `jump_strength` and a mob's
   `movement_speed`, `follow_range`, `tempt_range` and `flying_speed` (no brain).
 - `ServerPlayer.updatePlayerAttributes` runs when something it asks about changed, not every
@@ -1078,10 +1185,9 @@ the probe below compares the height of the hop.
 
 The explosion is `ServerExplosion`: 1352 rays that the blocks wear down, the entities within
 twice the radius by how much of them the centre can see (`world::clip_hits`, the collision
-shapes again), the blocks. What a block drops is its loot table - which is why `mcgen` reads
-loot tables: for every block that can be in the world it reduces the table to what an explosion
-without a tool leaves (stone: cobblestone; glass: nothing; glowstone: 2 to 4 dust), and stops
-on a table it cannot reduce. TNT in the blast goes off on a short fuse instead of dropping;
+shapes again), the blocks. What a block drops is its loot table, run for no tool and with what
+set the explosion off as the entity that broke it (stone: cobblestone; glass: nothing;
+glowstone: 2 to 4 dust; `server/loot.cpp`, "Mining"). TNT in the blast goes off on a short fuse instead of dropping;
 players get their push in the `explode` packet, which is where a client takes it from; items,
 primed TNT and mobs get theirs as velocity (`Entity.push`), an item its damage first (five
 points of health), and an armor stand in reach breaks.
@@ -1387,8 +1493,8 @@ questions about the neighbours, so both live in one file, class by class:
   kind are one block: `SlabBlock.canBeReplaced(state, context)` lets a slab be "replaced" by its
   own item - from the side its free half is on when the slab itself was clicked, always when
   it is merely where the new block would go (`BlockPlaceContext.canPlace`) - and the placement
-  then answers `type=double`. A double slab drops two: its loot table says so by state, which
-  mcgen checks of every slab and `Game::block_drop` does by kind;
+  then answers `type=double`. A double slab drops two: its loot table says so by state
+  (`MatchBlock`, like any other condition of a table: `server/loot.cpp`);
 - **stairs** face the way their player looks, upside down under a block or on the upper half
   of a side, and `StairBlock.getStairsShape` turns the corner: outer where the stairs behind
   them stand across, inner where those in front do - unless the stairs beside them, on the side
@@ -1458,10 +1564,9 @@ Petals, wildflowers and leaf litter lie up to four in a block (`SegmentableBlock
 is a property, and one more is placed *onto* the block - `canBeReplaced(state, context)`
 answers yes to its own item while there is room and the player does not sneak, the same
 question a slab answers for its other half, and `getStateForPlacement` counts one up. Their
-loot tables say "one a segment" as a slab's says "two for a double": a state, not a draw, so
-`Game::block_drop` multiplies and `mcgen` holds every such table to the form. A table that
-draws - short grass gives seeds one time in eight (`random_chance`), a dead bush up to two
-sticks - is the two candidates a `BlockInfo` has always had.
+loot tables say "one a segment" as a slab's says "two for a double": a state, not a draw - a
+condition of the table like any other (`server/loot.cpp`), beside the ones that draw: short grass
+gives seeds one time in eight (`random_chance`), a dead bush up to two sticks.
 
 Nothing grows. Bone meal is an item's doing; saplings, crops and mushrooms have random ticks
 that want trees and light rules; plants of two blocks break as a pair; a pot is a click. Each

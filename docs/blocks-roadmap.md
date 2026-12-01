@@ -30,8 +30,9 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] Menus on blocks: `open_screen`, any number of slots, data slots, closing when out of reach
 - [x] Crafting: shaped, shapeless and transmute recipes; smelting, smoking and blasting; fuel, and how fast it cooks
 - [x] Entity physics for one kind (primed TNT): gravity, collision with blocks, bounce, speed factor
-- [x] Explosions: rays, exposure, block drops without a tool, chain reactions
-- [ ] Survival: mining over time, tools, block drops through loot tables with a tool and enchantments
+- [x] Explosions: rays, exposure, block drops, chain reactions
+- [x] Mining: a block broken over time, the tool's speed and wear, block drops through loot tables with a tool and enchantments
+- [ ] Survival: health, damage, hunger, experience
 - [x] Neighbour updates: `neighborChanged` and `updateShape` in vanilla's order (`CollectingNeighborUpdater`), blocks that break when what holds them goes
 - [x] Scheduled block ticks (`LevelTicks`), saved with their chunk
 - [x] Random block ticks, at the simulation distance

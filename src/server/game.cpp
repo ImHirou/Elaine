@@ -231,6 +231,7 @@ void Game::run(const std::atomic<bool>& stop) {
             entities_ticked_ = false;
         }
         move_ns += base::now_ns() - t_entities;
+        tick_mining();  // ServerPlayer.tick begins with its game mode's tick - in a game that stands too
         sync_menus();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
@@ -509,7 +510,6 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         p.flying = saved->flying;
         for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved->items[i]);
         p.menu.inv.selected = saved->selected;
-        show_equipment(pi);  // nobody sees it yet: what it wears is known before anybody does
         // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
         // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
         // abilities.getWalkingSpeed())", so the base of a player's speed is its abilities'
@@ -518,6 +518,9 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         if (!saved->attributes.empty()) ents_.attrs.load(ents_.slot[pi], kept);
         ents_.attrs.set_base(ents_.slot[pi], entity::attr::kMovementSpeed, static_cast<double>(0.1f));
         attributes_loaded(pi);
+        // Nobody sees it yet: what it wears is known before anybody does - and what that gives
+        // its attributes comes over the ones it was saved with (detectEquipmentUpdates, in its first tick).
+        show_equipment(pi);
     }
     // LivingEntity's constructor: setHealth(getMaxHealth()) - then readAdditionalSaveData: the
     // health it left with, held to what it may have now. One that left dead comes back dead: its
@@ -631,6 +634,7 @@ void Game::respawn(u32 pi) {
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.born = entity_tick_;
     mv.attr_update = false;
+    p.mining = {};  // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
     p.leg_count = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();

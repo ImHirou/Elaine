@@ -276,7 +276,10 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
-    if (worn) tracker_.show_equipment(row, c.worn, out_.data());
+    if (worn) {
+        equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (its attributes, as with its first tick)
+        tracker_.show_equipment(row, c.worn, out_.data());
+    }
     wake(slot);
 }
 

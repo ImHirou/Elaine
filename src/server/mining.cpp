@@ -1,0 +1,320 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A player breaks a block. From the 26.3 jar:
+//   ServerPlayerGameMode (handleBlockBreakAction, tick, incrementDestroyProgress, abortDestroyBlock,
+//   destroyAndAck, destroyBlock), ServerLevel.destroyBlockProgress, BlockBehaviour.getDestroyProgress,
+//   Player.getDestroySpeed / hasCorrectToolForDrops, Block.playerWillDestroy / playerDestroy,
+//   TntBlock.playerWillDestroy
+//
+// Who breaks blocks at once (a creative player) says so and the block is gone. Everybody else
+// mines: the client says where it began, counts by itself - a tick's share of the block every
+// tick, the same sum as below - and says when it thinks it is done; the server counts ticks
+// between the two and takes the client's word if 0.7 of the block is done by its own reckoning.
+// What the others see of it are the cracks (block_destruction: a stage whenever it changes) and
+// a level event a tick; what the miner is told is the ack of its predictions, and the block
+// again wherever the server does not agree.
+//
+// The state is vanilla's field for field (Game::Player::Mining), its oddities with it: a block
+// that was let go of too early is "delayed" and counted on with the tick it began at where the
+// ticks spent on it are meant, so it goes a tick later - and the stage the others are shown then
+// is a tick count's low byte.
+#include <cmath>
+
+#include "item/codec.hpp"
+#include "item/tool.hpp"
+#include "server/game.hpp"
+#include "server/mining.hpp"
+
+namespace server {
+
+using namespace proto;
+using item::ItemStack;
+using world::BlockState;
+namespace block_kind = gen::block_kind;
+namespace props = gen::props;
+
+namespace {
+
+// ServerLevel.destroyBlockProgress: the cracks are shown to who is within 32 blocks.
+constexpr double kCracksRange = 1024.0;
+constexpr u32 kLevelEventDestroyProgress = 2019;       // LevelEvent.PARTICLES_DESTROY_PROGRESS
+constexpr u32 kLevelEventDestroyProgressSound = 2020;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_PROGRESS
+constexpr float kDoneEnough = 0.7f;                    // what the server must have counted when a client says "done"
+
+// A float as Java makes an int of it (f2i): toward zero, the ends of the range for what is beyond
+// them, nothing for what is no number.
+i32 f2i(float v) {
+    if (std::isnan(v)) return 0;
+    if (v >= 2147483648.0f) return INT32_MAX;
+    if (v <= -2147483648.0f) return INT32_MIN;
+    return static_cast<i32>(v);
+}
+
+}  // namespace
+
+// Player.hasCorrectToolForDrops
+bool Game::has_correct_tool(u32 pi, BlockState state) const {
+    const u32 block = world::block_of(state);
+    return !item::requires_tool(block) || item::correct_for_drops(players_[pi].menu.inv.selected_item(), block);
+}
+
+// BlockState.getDestroyProgress(player, level, pos): the share of the block this player takes off it in a tick.
+float Game::destroy_progress(u32 pi, BlockState state) {
+    const Player& p = players_[pi];
+    const u32 block = world::block_of(state);
+    const u32 slot = ents_.slot[pi];
+    mining::Miner m;
+    m.mining_efficiency = ents_.attrs.value(slot, entity::attr::kMiningEfficiency);
+    m.block_break_speed = ents_.attrs.value(slot, entity::attr::kBlockBreakSpeed);
+    m.eyes_in_water = p.eyes_in_water;
+    if (m.eyes_in_water) {
+        // "getAttribute(SUBMERGED_MINING_SPEED).getValue()": the one of them that is asked for as
+        // an instance, which is there from then on - told to its client, kept in its file.
+        if (!((ents_.attrs.touched(slot) >> entity::attr::kSubmergedMiningSpeed) & 1))
+            change_attribute(pi, entity::attr::kSubmergedMiningSpeed,
+                             [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kSubmergedMiningSpeed); });
+        m.submerged_mining_speed = ents_.attrs.value(slot, entity::attr::kSubmergedMiningSpeed);
+    }
+    // What its client said when it last moved. (A vanilla server moves a player by itself as
+    // well, every tick, and asks that: docs/architecture.md, "Mining".)
+    m.on_ground = (ents_.flags[pi] & entity::flag::kOnGround) != 0;
+    return mining::destroy_progress(item::destroy_time(block),
+                                    mining::destroy_speed(item::mining_speed(p.menu.inv.selected_item(), block), m),
+                                    has_correct_tool(pi, state));
+}
+
+// ServerLevel.destroyBlockProgress: to everybody near but the miner, whose client draws its own.
+void Game::destroy_block_progress(u32 pi, BlockPos pos, i32 progress) {
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold, cb::BlockDestruction{ents_.net_id(pi), pos.x, pos.y, pos.z, progress});
+    const u32 n = static_cast<u32>(players_.size());
+    for (u32 i = 0; i < n; ++i) {
+        const double dx = pos.x - ents_.x[i], dy = pos.y - ents_.y[i], dz = pos.z - ents_.z[i];
+        if (i != pi && dx * dx + dy * dy + dz * dz < kCracksRange) out(i).append(scratch_.data, scratch_.len);
+    }
+}
+
+// ServerPlayerGameMode.handleBlockBreakAction. (The ack is the caller's: it follows whatever happened here.)
+void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
+    using A = sb::PlayerAction;
+    Player& p = players_[pi];
+    Player::Mining& m = p.mining;
+    const BlockPos pos = a.pos;
+    if (!within_reach(pi, pos)) {  // "too far": nothing is said, and the ack takes the client's prediction back
+        if (m.destroying && a.action == A::kAbortDestroyBlock) abort_destroy_block(pi, pos);
+        return;
+    }
+    if (pos.y > world_.max_y()) {  // "too high"
+        send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
+        return;
+    }
+    if (a.action == A::kStartDestroyBlock) {
+        // (Spawn protection and the world border, Level.mayInteract: there is neither.)
+        if (p.instabuild()) return destroy_and_ack(pi, pos);  // "creative destroy"
+        // Player.blockActionRestricted: a spectator mines nothing, and an adventurer nothing
+        // either - no stack has a can_break here. They are told what is there.
+        if (!p.may_build()) {
+            send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
+            return;
+        }
+        m.start = m.ticks;
+        float progress = 1.0f;
+        const BlockState state = state_for_client(pos);
+        if (!world::is_air(state)) {
+            // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
+            // channeling's, which wants a thunderstorm. BlockState.attack: the note block's, the
+            // dragon egg's and the redstone ore's - none of them a class that is ported.
+            progress = destroy_progress(pi, state);
+        }
+        if (!world::is_air(state) && progress >= 1.0f) return destroy_and_ack(pi, pos);  // "insta mine"
+        // "abort destroying since another started (client insta mine, server disagreed)"
+        if (m.destroying) send(pi, cb::BlockUpdate{m.pos.x, m.pos.y, m.pos.z, state_for_client(m.pos)});
+        m.destroying = true;
+        m.pos = pos;
+        m.direction = a.direction;
+        const i32 stage = f2i(progress * 10.0f);
+        destroy_block_progress(pi, pos, stage);
+        m.last_stage = stage;
+    } else if (a.action == A::kChangeDestroyDirection) {
+        m.direction = a.direction;
+    } else if (a.action == A::kStopDestroyBlock) {
+        if (pos == m.pos) {
+            const i32 spent = static_cast<i32>(m.ticks - m.start);
+            const BlockState state = state_for_client(pos);
+            if (!world::is_air(state)) {
+                const float progress = destroy_progress(pi, state) * static_cast<float>(spent + 1);
+                if (progress >= kDoneEnough) {
+                    m.destroying = false;
+                    destroy_block_progress(pi, pos, cb::BlockDestruction::kNone);
+                    return destroy_and_ack(pi, pos);  // "destroyed"
+                }
+                if (!m.delayed) {
+                    m.destroying = false;
+                    m.delayed = true;
+                    m.delayed_pos = pos;
+                    m.delayed_start = m.start;
+                }
+            }
+        }
+        // "stopped destroying": nothing is said.
+    } else if (a.action == A::kAbortDestroyBlock) {
+        abort_destroy_block(pi, pos);
+    }
+}
+
+// ServerPlayerGameMode.abortDestroyBlock. (lastSentState stays what it was, as there.)
+void Game::abort_destroy_block(u32 pi, BlockPos pos) {
+    Player::Mining& m = players_[pi].mining;
+    m.destroying = false;
+    if (!(m.pos == pos)) destroy_block_progress(pi, m.pos, cb::BlockDestruction::kNone);  // "Mismatch in destroy block pos"
+    destroy_block_progress(pi, pos, cb::BlockDestruction::kNone);
+}
+
+// ServerPlayerGameMode.incrementDestroyProgress
+float Game::increment_destroy_progress(u32 pi, BlockState state, BlockPos pos, i32 ticks) {
+    Player::Mining& m = players_[pi].mining;
+    const float progress = destroy_progress(pi, state) * static_cast<float>(static_cast<i32>(static_cast<u32>(ticks) + 1u));
+    const i32 stage = f2i(progress * 10.0f);
+    if (stage != m.last_stage) {
+        destroy_block_progress(pi, pos, stage);
+        m.last_stage = stage;
+    }
+    return progress;
+}
+
+// ServerPlayerGameMode.tick, of every player: a player is no frozen entity, so in a game that
+// stands too. It is the first thing of ServerPlayer.tick, ahead of its menu.
+void Game::tick_mining() {
+    const u32 n = static_cast<u32>(players_.size());
+    for (u32 pi = 0; pi < n; ++pi) {
+        Player::Mining& m = players_[pi].mining;
+        ++m.ticks;
+        if (LIKELY(!m.delayed && !m.destroying)) continue;
+        if (UNLIKELY(ents_.flags[pi] & entity::flag::kGone))
+            continue;  // (dead and out of the level: ServerPlayer.tick runs no more)
+        if (m.delayed) {
+            const BlockPos pos = m.delayed_pos;
+            const BlockState state = state_for_client(pos);
+            if (world::is_air(state)) {
+                m.delayed = false;
+            } else if (increment_destroy_progress(pi, state, pos, m.delayed_start) >= 1.0f) {  // (the tick it began at: sic)
+                m.delayed = false;
+                destroy_block(pi, pos);
+            }
+        } else {
+            const BlockState state = state_for_client(m.pos);
+            if (world::is_air(state)) {
+                destroy_block_progress(pi, m.pos, cb::BlockDestruction::kNone);
+                m.last_stage = -1;
+                m.destroying = false;
+            } else {
+                const i32 spent = static_cast<i32>(m.ticks - m.start);
+                increment_destroy_progress(pi, state, m.pos, spent);
+                // The dust of it, and every fourth tick its sound: to the miner too.
+                level_event(spent % 4 == 0 ? kLevelEventDestroyProgressSound : kLevelEventDestroyProgress, m.pos, m.direction);
+            }
+        }
+    }
+}
+
+// ServerPlayerGameMode.destroyAndAck: where the block stays, the client is told what is there -
+// it took the block away on its side already.
+void Game::destroy_and_ack(u32 pi, BlockPos pos) {
+    if (!destroy_block(pi, pos)) send(pi, cb::BlockUpdate{pos.x, pos.y, pos.z, state_for_client(pos)});
+}
+
+// ServerPlayerGameMode.destroyBlock
+bool Game::destroy_block(u32 pi, BlockPos pos) {
+    const BlockState state = state_for_client(pos);
+    {
+        const Player& p = players_[pi];
+        if (!item::can_destroy_block(p.menu.inv.selected_item(), p.instabuild())) return false;
+        // GameMasterBlock: Player.canUseGameMasterBlocks, or it stays.
+        if ((world::block_info_of(state).flags & world::block_flag::kGameMaster) &&
+            !(p.instabuild() && p.level >= cmd::kGamemasters))
+            return false;
+        if (!p.may_build()) return false;  // blockActionRestricted
+    }
+    const BlockState adjusted = player_will_destroy(pi, pos, state);
+    const bool creative = players_[pi].instabuild();                         // Player.preventsBlockDrops
+    const ItemStack destroyed_with = players_[pi].menu.inv.selected_item();  // as it is before it wears
+    const bool can_destroy = !creative && has_correct_tool(pi, adjusted);
+    // Block.getDrops, for playerDestroy below: asked here, while the block entity is there to be
+    // asked for its name (vanilla keeps the block entity in hand past the block's removal).
+    mined_.clear();
+    if (can_destroy) block_drops(adjusted, pos, destroyed_with, true, mined_);
+    // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
+    const bool changed = remove_block(pos);
+    // (Block.destroy: MovingPistonBlock's alone.)
+    if (creative) return true;
+    mine_block(pi, adjusted);
+    if (changed && can_destroy) player_destroy(pi, pos, adjusted, destroyed_with);
+    mined_.clear();
+    return true;
+}
+
+// Block.playerWillDestroy, and the classes that have their own.
+BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
+    // TntBlock: an unstable one goes off in the hands of who is not creative.
+    if (world::block_info_of(state).kind == block_kind::kTnt && !players_[pi].instabuild() &&
+        (state - props::tnt::kFirst) / props::tnt::kUnstableStride == 0)
+        prime_tnt(pos, 80, true);
+    // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
+    // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
+    level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state), pi);
+    return state;
+}
+
+// ItemStack.mineBlock: the tool wears - Item.mineBlock's or ShearsItem's rule of when, by the
+// TOOL's damage_per_block. (The statistic that it was used: there are none.)
+void Game::mine_block(u32 pi, BlockState state) {
+    if (const u32 wear = item::mining_wear(players_[pi].menu.inv.selected_item(), world::block_of(state)))
+        hurt_and_break(pi, cb::SwingAnimation::kMainHand, static_cast<i32>(wear));
+}
+
+// ItemStack.hurtAndBreak(amount, owner, slot), of what a player holds in a hand: the stack is
+// `amount` nearer to its end - less what its enchantments let it off - and at its end it is gone.
+void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
+    Player& p = players_[pi];
+    ItemStack& stack = hand == cb::SwingAnimation::kMainHand ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    // processDurabilityChange: what does not wear, and whose things do not (hasInfiniteMaterials).
+    if (!stack.damageable() || p.instabuild()) return;
+    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount == 0) return;
+    // applyDamage: setDamageValue clamps to 0 .. MAX_DAMAGE; isBroken at the end of it.
+    const i32 most = item::max_damage(stack);
+    const i32 now = std::clamp(item::damage_value(stack) + amount, 0, most);
+    if (now >= most) {
+        // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
+        // everyone who sees the player, and the player: the crack, and the pieces flying.
+        stack.shrink(1);
+        scratch_.clear();
+        write_packet(scratch_, s_.compression_threshold,
+                     cb::EntityEvent{ents_.net_id(pi), hand == cb::SwingAnimation::kMainHand ? cb::EntityEvent::kMainHandBreak
+                                                                                             : cb::EntityEvent::kOffHandBreak});
+        tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
+        out(pi).append(scratch_.data, scratch_.len);
+    } else {
+        u8 value[kVarIntMaxBytes];
+        item::PatchBuilder patch(stack.patch());
+        patch.set(item::component::kDamage, {value, static_cast<usize>(put_varint(value, static_cast<u32>(now)) - value)});
+        item::PatchId id = 0;
+        if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+    }
+    touch_inventory(pi);
+}
+
+// Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,
+// then its spawnAfterBreak; the statistic and the exhaustion - there are neither) - and the classes
+// that have their own.
+void Game::player_destroy(u32 /*pi*/, BlockPos pos, BlockState state, const ItemStack& tool) {
+    for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
+    mined_.clear();
+    spawn_after_break(state, pos, tool);
+    // IceBlock: water where the ice was, if what is under it is something to lie on or a liquid -
+    // unless the tool keeps ice whole. (Where water evaporates there is none: not in this dimension.)
+    if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&
+        item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
+        set_block(pos, static_cast<BlockState>(gen::block::kWater));
+}
+
+}  // namespace server

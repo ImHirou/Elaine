@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What mining asks of a block and of the stack in the miner's hand: a block's destroy time and
+// whether it drops only to the right tool, and the stack's TOOL component - the rules of
+// net.minecraft.world.item.component.Tool, as tables of the items' own components.
+//
+// A stack's tool is its item's: a patch may take the component away (`!tool`), and one that sets
+// another is no stack here (item/components.cpp refuses it) - so there is nothing to read of a
+// patch but whether it removed the component.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "base/types.hpp"
+#include "item/stack.hpp"
+
+namespace item {
+
+// BlockBehaviour.Properties.destroyTime of a block: -1 for what nobody breaks, 0 for what breaks at once.
+float destroy_time(u32 block);
+// BlockStateBase.requiresCorrectToolForDrops
+bool requires_tool(u32 block);
+// What a player's breaking the block runs of its class (gen_mining.MINING_HOOKS).
+namespace mining_hook {
+inline constexpr u32 kNone = 0;
+inline constexpr u32 kIce = 1;         // IceBlock.playerDestroy: water where it was
+inline constexpr u32 kInfested = 2;    // InfestedBlock.spawnAfterBreak: a silverfish
+inline constexpr u32 kExperience = 3;  // DropExperienceBlock.spawnAfterBreak: orbs, which there are none of
+}  // namespace mining_hook
+u32 mining_hook_of(u32 block);
+// IceBlock.playerDestroy: the block under ice that makes water of it - #ice_melts_when_destroyed_above,
+// or what BlockState.liquid() says yes for.
+bool ice_melts_over(u32 block);
+// EnchantmentHelper.hasTag(tool, PREVENTS_ICE_MELTING / PREVENTS_INFESTED_SPAWNS)
+bool prevents_ice_melting(const ItemStack& tool);
+bool prevents_infested_spawns(const ItemStack& tool);
+
+// Whether the stack has a TOOL component at all.
+bool has_tool(const ItemStack& stack);
+// Item.getDestroySpeed: the speed of the first rule that has one and names the block, the tool's
+// default otherwise - 1 for what is no tool.
+float mining_speed(const ItemStack& stack, u32 block);
+// Item.isCorrectToolForDrops: what the first rule that says so and names the block says.
+bool correct_for_drops(const ItemStack& stack, u32 block);
+// Item.canDestroyBlock: a tool that is a weapon breaks no block in the hand of one who breaks
+// them at once (`instabuild`) - and DebugStickItem breaks none in anybody's.
+bool can_destroy_block(const ItemStack& stack, bool instabuild);
+// Item.mineBlock and ShearsItem.mineBlock: what breaking this block wears off the stack
+// (hurtAndBreak's amount); 0: nothing.
+u32 mining_wear(const ItemStack& stack, u32 block);
+
+// ItemStack.getMaxDamage / getDamageValue / isBroken.
+i32 max_damage(const ItemStack& stack);
+i32 damage_value(const ItemStack& stack);
+bool broken(const ItemStack& stack);
+
+// EnchantmentHelper.forEachModifier(stack, slot, consumer): the attribute modifiers the stack's
+// enchantments give whoever has it in EquipmentSlot `slot` - f(attribute, id, amount, operation),
+// the id as Identifier.toString writes it.
+struct Given {
+    u32 attribute;
+    std::string id;
+    double amount;
+    u32 operation;
+};
+void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out);
+
+// EnchantmentHelper.processDurabilityChange: what `amount` points of wear come to for the stack's
+// enchantments (unbreaking lets some off, each at a chance). `next_float`: RandomSource.nextFloat.
+i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user);
+
+}  // namespace item

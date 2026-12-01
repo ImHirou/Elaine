@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "item/tool.hpp"
+
+#include <algorithm>
+#include <iterator>
+
+#include "item/codec.hpp"
+#include "proto/gen/current.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_MINING_HPP
+
+namespace item {
+
+namespace mining = proto::gen::mining;
+namespace component = proto::gen::component;
+
+namespace {
+
+ALWAYS_INLINE bool in_set(u32 set, u32 block) { return (mining::kBlockSets[set][block >> 6] >> (block & 63)) & 1; }
+
+// ItemStack.get(DataComponents.TOOL): kTools[0] is "none".
+const mining::Tool& tool_of(const ItemStack& stack) {
+    if (stack.empty()) return mining::kTools[0];
+    const u32 tool = mining::kToolOf[stack.item()];
+    if (UNLIKELY(tool && stack.has_patch()) && patches().find(stack.patch(), component::kTool).state == Patches::State::kRemoved)
+        return mining::kTools[0];
+    return mining::kTools[tool];
+}
+
+}  // namespace
+
+float destroy_time(u32 block) {
+    DCHECK(block < mining::kBlocks);
+    return mining::kDestroyTime[block];
+}
+
+bool requires_tool(u32 block) {
+    DCHECK(block < mining::kBlocks);
+    return (mining::kRequiresTool[block >> 6] >> (block & 63)) & 1;
+}
+
+static_assert(mining_hook::kNone == mining::hook::kNone && mining_hook::kIce == mining::hook::kIce &&
+              mining_hook::kInfested == mining::hook::kInfested && mining_hook::kExperience == mining::hook::kExperience);
+
+u32 mining_hook_of(u32 block) {
+    DCHECK(block < mining::kBlocks);
+    return mining::kHook[block];
+}
+
+bool ice_melts_over(u32 block) { return in_set(mining::kIceMeltsOverSet, block) || in_set(mining::kLiquidSet, block); }
+
+bool prevents_ice_melting(const ItemStack& tool) {
+    for (const u16 enchantment : mining::kPreventsIceMelting)
+        if (tool.enchantment_level(enchantment)) return true;
+    return false;
+}
+
+bool prevents_infested_spawns(const ItemStack& tool) {
+    for (const u16 enchantment : mining::kPreventsInfestedSpawns)
+        if (tool.enchantment_level(enchantment)) return true;
+    return false;
+}
+
+bool has_tool(const ItemStack& stack) { return &tool_of(stack) != &mining::kTools[0]; }
+
+// Tool.getMiningSpeed
+float mining_speed(const ItemStack& stack, u32 block) {
+    const mining::Tool& tool = tool_of(stack);
+    for (u32 i = 0; i < tool.rules; ++i) {
+        const mining::Rule& rule = mining::kRules[tool.first_rule + i];
+        if (rule.speed != 0.0f && in_set(rule.set, block)) return rule.speed;
+    }
+    return tool.default_speed;
+}
+
+// Tool.isCorrectForDrops
+bool correct_for_drops(const ItemStack& stack, u32 block) {
+    const mining::Tool& tool = tool_of(stack);
+    for (u32 i = 0; i < tool.rules; ++i) {
+        const mining::Rule& rule = mining::kRules[tool.first_rule + i];
+        if (rule.correct >= 0 && in_set(rule.set, block)) return rule.correct != 0;
+    }
+    return false;
+}
+
+bool can_destroy_block(const ItemStack& stack, bool instabuild) {
+    if (stack.empty()) return true;
+    for (const u16 never : mining::kNeverDestroys)
+        if (stack.item() == never) return false;
+    return tool_of(stack).destroys_in_creative || !instabuild;
+}
+
+namespace {
+
+// LevelBasedValue.calculate
+float level_value(const mining::LevelValue& v, i32 level) {
+    const float lv = static_cast<float>(level - 1);
+    switch (v.kind) {
+        case mining::level_value::kLevelsSquared: return static_cast<float>(level * level) + v.a;
+        case mining::level_value::kFraction: {
+            const float denominator = v.c + v.d * lv;
+            return denominator == 0.0f ? 0.0f : (v.a + v.b * lv) / denominator;
+        }
+        default: return v.a + v.b * lv;
+    }
+}
+
+}  // namespace
+
+namespace {
+
+// getOrDefault(type, 0) of a component that is a number.
+i32 number_of(const ItemStack& stack, u32 type) {
+    if (stack.empty()) return 0;
+    const Patches::Found f = effective(stack, type);
+    u32 v = 0;
+    if (f.state == Patches::State::kSet) proto::get_varint_slow(f.value.data(), f.value.data() + f.value.size(), v);
+    return static_cast<i32>(v);
+}
+
+}  // namespace
+
+i32 max_damage(const ItemStack& stack) { return number_of(stack, component::kMaxDamage); }
+i32 damage_value(const ItemStack& stack) { return std::clamp(number_of(stack, component::kDamage), 0, max_damage(stack)); }
+bool broken(const ItemStack& stack) { return stack.damageable() && damage_value(stack) >= max_damage(stack); }
+
+void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
+    if (LIKELY(!stack.enchanted())) return;
+    for (u32 i = 0; i < mining::kGivesCount; ++i) {
+        const mining::Gives& g = mining::kGives[i];
+        if (!((g.slots >> slot) & 1)) continue;  // Enchantment.matchingSlot
+        const u32 level = stack.enchantment_level(g.enchantment);
+        if (!level) continue;
+        std::string id(g.id);
+        id += '/';
+        id += mining::kSlotNames[slot];
+        out.push_back(
+            {g.attribute, std::move(id), static_cast<double>(level_value(g.amount, static_cast<i32>(level))), g.operation});
+    }
+}
+
+i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user) {
+    if (LIKELY(!stack.enchanted())) return amount;
+    float change = static_cast<float>(amount);
+    for (u32 i = 0; i < mining::kWearCount; ++i) {
+        const mining::Wear& w = mining::kWear[i];
+        const u32 level = stack.enchantment_level(w.enchantment);
+        if (!level) continue;
+        // The effect's requirement: a MatchTool over the stack itself, or its inverse.
+        const u16* items = mining::kWearItems + w.first_item;
+        if (std::binary_search(items, items + w.items, static_cast<u16>(stack.item())) == w.inverted) continue;
+        // RemoveBinomial.process. (Past 128 points it draws once, from a normal distribution: nothing wears by so much.)
+        const float chance = level_value(w.chance, static_cast<i32>(level));
+        i32 drop = 0;
+        for (i32 y = 0; static_cast<float>(y) < change; ++y) drop += next_float(user) < chance;
+        change -= static_cast<float>(drop);
+    }
+    return static_cast<i32>(change);  // MutableFloat.intValue
+}
+
+u32 mining_wear(const ItemStack& stack, u32 block) {
+    const mining::Tool& tool = tool_of(stack);
+    if (&tool == &mining::kTools[0]) return 0;
+    if (tool.wears_on_any ? in_set(mining::kFireSet, block) : destroy_time(block) == 0.0f) return 0;
+    return tool.damage_per_block;
+}
+
+}  // namespace item

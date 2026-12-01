@@ -252,8 +252,11 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             if (held.item() != gen::item::kFlintAndSteel && held.item() != gen::item::kFireCharge) return Used::kPass;
             prime_tnt(pos, 80, true);
             set_block(pos, world::kAir);
-            // consume: the charge is used up. (hurtAndBreak of the flint and steel: nothing wears yet.)
-            if (held.item() == gen::item::kFireCharge) consume(pi, hand);
+            // The flint and steel wears by one, the charge is used up.
+            if (held.item() == gen::item::kFlintAndSteel)
+                hurt_and_break(pi, hand, 1);
+            else
+                consume(pi, hand);
             return Used::kSuccess;
         case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;

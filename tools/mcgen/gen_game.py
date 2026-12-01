@@ -427,8 +427,11 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             flags = (1 if tr.get("update_from_neighbors", True) else 0) | (2 if tr.get("transform_type") == "copper_chest" else 0)
             if tr.get("transform_type", "single_block") not in types or tr.get("particle", "none") not in particles:
                 die(f"{where}: a transform type or a particle that is none")
+            damage = tr.get("item_damage_per_use", 0)
+            if not isinstance(damage, int) or not 0 <= damage <= 255:
+                die(f"{where}: item_damage_per_use {damage}")
             transforms.append((start, len(rules) - start, sound(tr["sound"]), particles[tr.get("particle", "none")],
-                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"]))
+                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"], damage))
         transformer_first.append(len(transforms))
     if any(v >= 1 << 16 for tr in transforms for v in tr[:4]) or len(transforms) > 255:
         die("the block transforms do not fit their table")
@@ -442,6 +445,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
          "    unsigned short level_event;        // TransformParticle.levelEvent, 0 = none\n"
          "    unsigned char disallowed_faces;    // a bit a Direction\n"
          "    unsigned char flags;               // kTransformFromNeighbors | kTransformCopperChest\n"
+         "    unsigned char item_damage;         // itemDamagePerUse: what the stack wears by (hurtAndBreak)\n"
          "};\n"
          "inline constexpr unsigned char kTransformFromNeighbors = 1;  // updateFromNeighbors: Block.updateFromNeighbourShapes first\n"
          "inline constexpr unsigned char kTransformCopperChest = 2;    // TransformType.COPPER_CHEST: the other half is shown too\n"
@@ -454,7 +458,7 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
              f"{', '.join(map(str, transformer_first))}}};\n")
     t.append(f"inline constexpr BlockTransform kTransforms[{max(len(transforms), 1)}] = {{\n")
     for tr in transforms:
-        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}}},  // {tr[6].split(':', 1)[1]}\n")
+        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}, {tr[7]}}},  // {tr[6].split(':', 1)[1]}\n")
     t.append(f"}};\ninline constexpr TransformRule kTransformRules[{max(len(rules), 1)}] = {{\n")
     for r in rules:
         t.append(f"    {{{r[0]}, {r[1]}}},  // {r[2]}\n")
@@ -495,181 +499,6 @@ def ported_item(game_item: dict) -> str:
 
 
 # ----------------------------------------------------------------------------- explosion drops
-
-class Loot:
-    """Reduces a block's loot table to what ServerExplosion makes of it for a TNT: no tool
-    (ItemStack.EMPTY), no explosion radius (Explosion.BlockInteraction.DESTROY: the game rule
-    tntExplosionDropDecay is off), so survives_explosion holds and explosion_decay does nothing.
-
-    The result is a short list of candidates (chance, item, min, max), tried in order: the first
-    whose draw succeeds drops, nothing after it is looked at. That is `alternatives` with at
-    most a table_bonus in front - every table of a block that can be in the world has that shape.
-    """
-
-    def __init__(self, vanilla, item_ids: dict[str, int]):
-        self.vanilla = vanilla
-        self.item_ids = item_ids
-        self.block = ""        # the block whose table is being read
-        self.doubles = False   # ...and whether its table gives two for `type=double` (a slab's)
-        self.segments: set[int] = set()  # ...and the counts it gives by the number of segments (petals, leaf litter)
-        self.segment_property = None
-
-    def read(self, kind: str, name: str):
-        path = f"data/minecraft/{kind}/{name.split(':', 1)[1]}.json"
-        if path not in self.vanilla.names:
-            die(f"{path} is not in the jar")
-        return json.loads(self.vanilla.zip.read(path))
-
-    def condition(self, c, where: str):
-        """True, False, or a probability."""
-        if c is None:
-            return True
-        if isinstance(c, str):
-            return self.condition(self.read("predicate", c), where)
-        kind = c.get("type") or c.get("condition")
-        if kind == "minecraft:survives_explosion":
-            return True
-        if kind == "minecraft:match_tool":
-            p = c["predicate"]
-            # An empty stack is in no item set and carries no enchantment.
-            if "items" in p:
-                return False
-            ench = p.get("predicates", {}).get("minecraft:enchantments")
-            if ench and all(e.get("levels", {}).get("min", 0) >= 1 for e in ench):
-                return False
-            die(f"{where}: a match_tool predicate the reduction cannot decide for an empty tool: {p}")
-        if kind == "minecraft:table_bonus":
-            return float(c["chances"][0])  # the enchantment's level on an empty tool is 0
-        if kind == "minecraft:random_chance":
-            if not isinstance(c["chance"], (int, float)):
-                die(f"{where}: a random_chance that is not a number")
-            return float(c["chance"])       # the same draw: random.nextFloat() < chance
-        if kind == "minecraft:any_of":
-            terms = [self.condition(t, where) for t in c["terms"]]
-            if any(t is True for t in terms):
-                return True
-            if all(t is False for t in terms):
-                return False
-        die(f"{where}: loot condition {c} is not one the explosion-drop reduction knows")
-
-    def count(self, modifiers, where: str) -> tuple[int, int]:
-        lo = hi = 1
-        if modifiers is None:
-            return lo, hi
-        for m in modifiers if isinstance(modifiers, list) else [modifiers]:
-            kind = m["type"]
-            # A slab's: two of it for the double slab. That is a state, not a draw - the server
-            # doubles the count for it (Game::block_drop), and mcgen holds every slab to this form.
-            if kind == "minecraft:set_count" and m.get("count") == 2 and not m.get("add") and m.get("condition") == {
-                    "type": "minecraft:match_block", "blocks": self.block, "state": {"type": "double"}}:
-                self.doubles = True
-                continue
-            # Petals' and leaf litter's: as many as the block holds, one set_count a number of
-            # segments. A state again, not a draw (Game::block_drop multiplies; mcgen holds
-            # every block of the kind to this form, all four counts).
-            cond = m.get("condition", {})
-            if kind == "minecraft:set_count" and not m.get("add") and isinstance(m.get("count"), int) and isinstance(cond, dict) \
-                    and cond.get("type") == "minecraft:match_block" and cond.get("blocks") == self.block \
-                    and self.segment_property and cond.get("state") == {self.segment_property: str(m["count"])}:
-                self.segments.add(m["count"])
-                continue
-            if "condition" in m or "conditions" in m:
-                die(f"{where}: a conditional loot function")
-            if kind == "minecraft:set_count":
-                c = m["count"]
-                if m.get("add"):
-                    die(f"{where}: set_count with add")
-                if isinstance(c, (int, float)) and c == int(c):
-                    lo = hi = int(c)
-                elif isinstance(c, dict) and c.get("type") == "minecraft:uniform" and all(
-                        isinstance(c[k], (int, float)) and c[k] == int(c[k]) for k in ("min", "max")):
-                    lo, hi = int(c["min"]), int(c["max"])  # UniformGenerator.getInt: nextInt(min, max), inclusive
-                else:
-                    die(f"{where}: set_count {c}")
-            elif kind == "minecraft:apply_bonus":
-                # At enchantment level 0 ore_drops leaves the count alone and uniform_bonus_count
-                # adds nextInt(1): both nothing.
-                if m["formula"] not in ("minecraft:ore_drops", "minecraft:uniform_bonus_count"):
-                    die(f"{where}: apply_bonus formula {m['formula']} draws even without the enchantment")
-            elif kind == "minecraft:limit_count":
-                # A floor of nothing under a range that begins below it (a mushroom block: -6..2,
-                # most often none) is kept as the range: a count below one drops nothing.
-                limit = m["limit"]
-                if (lo < limit.get("min", lo) and limit["min"] != 0) or hi > limit.get("max", hi):
-                    die(f"{where}: limit_count cuts into the range {lo}..{hi}")
-            elif kind == "minecraft:explosion_decay":
-                pass  # needs LootContextParams.EXPLOSION_RADIUS, which a TNT's explosion does not set
-            elif kind == "minecraft:copy_components":
-                # Copies the block entity's custom name onto the item. Block entities keep no name
-                # here (a named chest cannot be placed), so there is nothing to copy.
-                if m.get("source") != "block_entity" or m.get("include") != ["minecraft:custom_name"]:
-                    die(f"{where}: copy_components {m}")
-            else:
-                die(f"{where}: loot function {kind} is not one the explosion-drop reduction knows")
-        return lo, hi
-
-    def entry(self, e: dict, where: str) -> list[tuple[float, int, int, int]]:
-        chance = self.condition(e.get("condition"), where)
-        if "conditions" in e or "functions" in e:
-            die(f"{where}: the loot table format changed (conditions / functions)")
-        if chance is False:
-            return []
-        if e["type"] == "minecraft:item":
-            lo, hi = self.count(e.get("modifier"), where)
-            if not (-128 <= lo <= hi <= 99 and hi >= 1):
-                die(f"{where}: drops {lo}..{hi}")
-            return [(1.0 if chance is True else chance, self.item_ids[e["name"]], lo, hi)]
-        if e["type"] == "minecraft:alternatives":
-            if chance is not True or "modifier" in e:
-                die(f"{where}: alternatives behind a chance, or with a function of their own")
-            out: list = []
-            for child in e["children"]:
-                out += self.entry(child, where)
-                if out and out[-1][0] >= 1.0:
-                    break  # this one always matches: the rest is never reached
-            return out
-        die(f"{where}: loot entry type {e['type']}")
-
-    def explosion_drops(self, block: str, table_name: str | None, slab: bool = False,
-                        segments: str | None = None) -> list[tuple[float, int, int, int]]:
-        """`slab`: the block is a SlabBlock - its table must give two for the double slab, and no other's may.
-        `segments`: the property that counts the segments of a SegmentableBlock - its table must give
-        one a segment, and no other's may."""
-        if not table_name:
-            if slab or segments:
-                die(f"{block}: a slab or a segmented block without a loot table")
-            return []
-        t = self.read("loot_table", table_name)
-        where = f"loot table of {block}"
-        self.block, self.doubles, self.segments, self.segment_property = block, False, set(), segments
-        out = self.reduce(t, where)
-        if self.segments != ({1, 2, 3, 4} if segments else set()) or (segments and (
-                len(out) != 1 or out[0][0] < 1.0 or (out[0][2], out[0][3]) != (1, 1))):
-            die(f"{where}: {'not ' if segments else ''}a segmented block's table (one of it a segment) - Game::block_drop goes by the kind")
-        if self.doubles != slab or (slab and (len(out) != 1 or out[0][0] < 1.0 or (out[0][2], out[0][3]) != (1, 1))):
-            die(f"{where}: {'not ' if slab else ''}a slab's table (one of it, two for the double slab) - Game::block_drop goes by the class")
-        return out
-
-    def reduce(self, t: dict, where: str) -> list[tuple[float, int, int, int]]:
-        if "functions" in t or "modifier" in t:
-            die(f"{where}: table-wide functions")
-        pools = t.get("pools", [])
-        if not pools:
-            return []
-        if len(pools) != 1 or pools[0].get("rolls") != 1 or pools[0].get("bonus_rolls", 0) != 0 or len(pools[0]["entries"]) != 1:
-            die(f"{where}: more than one pool, roll or entry - a weighted choice the reduction does not do")
-        if "modifier" in pools[0] or "functions" in pools[0]:
-            die(f"{where}: pool-wide functions")
-        chance = self.condition(pools[0].get("condition"), where)
-        if chance is False:
-            return []
-        if chance is not True:
-            die(f"{where}: a pool behind a chance")
-        out = self.entry(pools[0]["entries"][0], where)
-        if len(out) > 2 or (len(out) == 2 and out[1][0] < 1.0):
-            die(f"{where}: {out} does not fit BlockInfo's two drop candidates")
-        return out
-
 
 # ----------------------------------------------------------------------------- fuel
 

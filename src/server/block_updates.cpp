@@ -166,36 +166,14 @@ bool Game::remove_block(BlockPos pos) {
 }
 
 // Level.destroyBlock(pos, dropResources, null, updateLimit): the block breaks by itself - whoever
-// is near sees and hears it, it drops what its loot table gives an empty hand, and is gone.
+// is near sees and hears it, it drops what its loot table gives no tool and nobody (Block.dropResources:
+// server/loot.cpp), and is gone.
 bool Game::break_block(BlockPos pos, bool drop, i32 limit) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::is_air(state)) return false;
     level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state));  // Block.spawnDestroyParticles
     if (drop) drop_resources(state, pos);
     return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit);
-}
-
-// Block.dropResources(state, level, pos, blockEntity, null, ItemStack.EMPTY)
-void Game::drop_resources(BlockState state, BlockPos pos) {
-    ItemStack stack = block_drop(state);
-    if (!stack.empty()) pop_resource(pos, std::move(stack));
-}
-
-// Block.getDrops without a tool: the loot table, reduced by mcgen to what it gives then
-// (BlockInfo::drop) - the first candidate with its chance, else the second; a count that comes
-// out below one is nothing (a mushroom block, most times); a double slab is two, and a block of
-// petals as many as it holds.
-ItemStack Game::block_drop(BlockState state) {
-    const world::BlockInfo& info = world::block_info_of(state);
-    const world::BlockInfo::Drop& drop =
-        info.drop_chance >= 1.0f || random_float() < info.drop_chance ? info.drop[0] : info.drop[1];
-    if (!drop.item) return {};
-    i32 count = drop.min + static_cast<i32>(random_int(static_cast<u32>(drop.max - drop.min) + 1u));
-    if (info.kind == block_kind::kSlab && (state - info.first_state) / props::slab::kTypeStride == 2) count *= 2;  // type=double
-    // One for each of the petals, or leaves, that the block holds (the amount: 1, 2, 3, 4).
-    if (info.kind == block_kind::kSegmented)
-        count *= 1 + static_cast<i32>((state - info.first_state) % props::flower_bed::kFacingStride);
-    return count > 0 ? ItemStack(drop.item, static_cast<u32>(count)) : ItemStack();
 }
 
 // Block.popResource: near the middle of the block, tossed up.

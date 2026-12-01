@@ -56,6 +56,7 @@ import gen_attributes
 import gen_damage
 import gen_commands
 import gen_game
+import gen_mining
 import gen_physics
 import gen_worldgen
 import mcgen
@@ -540,7 +541,6 @@ EXCEPTIONS_FOR_CONNECTION = ("minecraft:barrier", "minecraft:carved_pumpkin", "m
 
 ITEM_FLAGS = [
     ("kPlainBlockItem", 0x1, "the item class is exactly BlockItem (no place() override)"),
-    ("kDestroysInCreative", 0x2, "Item.canDestroyBlock() in creative: no TOOL component, or can_destroy_blocks_in_creative"),
     ("kHasMaxDamage", 0x4, "default components hold MAX_DAMAGE"),
     ("kHasDamage", 0x8, "default components hold DAMAGE (always 0 there)"),
     ("kEquipRestricted", 0x10, "its EQUIPPABLE lists allowed_entities, and players are not among them"),
@@ -1477,15 +1477,6 @@ struct BlockInfo {
     float explosion_resistance; // Block.getExplosionResistance()
     float speed_factor;         // Block.getSpeedFactor(): what an entity in or on it keeps of its horizontal speed
     float bounce;               // Block.getBounceRestitution(): what an entity landing on it keeps of its fall
-    // What an explosion without drop decay leaves of the block (its loot table for an empty tool):
-    // drop[0] with probability drop_chance, else drop[1]; item 0 = nothing. Only for blocks that
-    // can be in the world (placeable ones) - the others have none. A double slab leaves twice
-    // the count (block_kind::kSlab: its table says so by state).
-    struct Drop {
-        unsigned short item;
-        signed char min, max;    // the count is uniform in [min, max]; one below 1 is nothing
-    } drop[2];
-    float drop_chance;
     unsigned char kind;         // block_kind::*: the behaviour the server implements for its class
     unsigned char block_entity; // block_entity_type id of its block entity, kNoBlockEntity without one
     unsigned char weather;      // ChangeOverTimeBlock.getAge() of a WeatheringCopper block, ordinal + 1; 0: it is none
@@ -1574,7 +1565,6 @@ namespace proto::gen {
     custom_clone = blocks_with_custom_clone(v["id"], {b["class"] for b in ext_blocks})
     kinds = [0] * (bf["kPlaceMask"] + 1)
     placeable_names: set[str] = set()
-    loot = gen_game.Loot(vanilla, item_ids)
     be_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block_entity_type"]["entries"].items()}
     signal_hooks = ("isSignalSource", "ownSignal", "getSignal", "getDirectSignal")
     drop_hooks = ("dropFromExplosion", "onExplosionHit", "getExplosionResistance", "getDrops", "getSpeedFactor",
@@ -1619,8 +1609,8 @@ namespace proto::gen {
         if kind:
             placeable_names.add(name)
         # What the entity and explosion code reads off a block that can be in the world. A hook
-        # that would answer otherwise than the tables below has to be ported first.
-        drops: list = []
+        # that would answer otherwise than the tables below has to be ported first. (What a block
+        # drops is its loot table's, every block's: gen_mining.LootCompiler.)
         if kind:
             cls = gb["class"][0]
             if any(h in gb["hooks"] for h in signal_hooks) and cls != "PoweredBlock":
@@ -1630,13 +1620,9 @@ namespace proto::gen {
             overridden = [h for h in drop_hooks if h in gb["hooks"] and (h, gb["hooks"][h]) != ("getExplosionResistance", "StairBlock")]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
-            # TntBlock.dropFromExplosion is false: it is primed instead (wasExploded).
-            # SegmentableBlock: the property that counts its segments is the family's second (props::flower_bed).
-            segments = gb["properties"][1]["name"] if (ported or (None,))[0] == "kSegmented" else None
-            drops = [] if cls == "TntBlock" else loot.explosion_drops(name, gb.get("loot_table"), "SlabBlock" in gb["class"], segments)
+            # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)
             if ("SlabBlock" in gb["class"]) != ((ported or (None,))[0] == "kSlab"):
                 die(f"{name}: SlabBlock and block_kind::kSlab are not the same blocks")
-        drops += [(1.0, 0, 0, 0)] * (2 - len(drops))
         be = gb.get("block_entity_type")
         if (be is not None) != bool(b["entity_block"]) or (be is not None and be_ids[be] >= 0xFF):
             die(f"{name}: block entity type {be} against entity_block={b['entity_block']}")
@@ -1715,8 +1701,7 @@ namespace proto::gen {
                  f"{{{alt[0]}, {alt[1]}, {alt[2]}}}, {next_stage}, {sound(snd['place'])}, {sound(snd['break'])}, {sound(gb['sound']['fall'])}, "
                  f"{cfloat(snd['volume'])}f, {cfloat(snd['pitch'])}f, {cfloat(settings['explosionResistance'])}f, "
                  f"{cfloat(settings['speedFactor'])}f, {cfloat(settings['bounceRestitution'])}f, "
-                 f"{{{{{drops[0][1]}, {drops[0][2]}, {drops[0][3]}}}, {{{drops[1][1]}, {drops[1][2]}, {drops[1][3]}}}}}, "
-                 f"{cfloat(drops[0][0])}f, block_kind::{own_kind}, "
+                 f"block_kind::{own_kind}, "
                  f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     t.append("};\n\n")
@@ -1730,7 +1715,6 @@ namespace proto::gen {
     for name in sorted(item_ids, key=item_ids.get):
         it = ext_items[name]
         comps = item_default_components(name)
-        tool = comps.get("minecraft:tool")
         kind = gen_game.ported_item(game["items"][name])
         # BucketItem.content: the fluid whose bucket the item is (Fluid.getBucket) - nothing, of the
         # empty one. The server reads it off fluid::kBucket, so the two have to say the same.
@@ -1757,7 +1741,6 @@ namespace proto::gen {
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
         f = itf["kPlainBlockItem"] if it["class"] == "BlockItem" else 0
         f |= itf["kStandingAndWall"] if it["class"] in ("StandingAndWallBlockItem", "HangingSignItem") else 0
-        f |= itf["kDestroysInCreative"] if (tool is None or tool.get("can_destroy_blocks_in_creative", True)) else 0
         blk = block_ids[it["block"]] if "block" in it else 0xFFFF
         stack = comps.get("minecraft:max_stack_size", 1)
         if not 1 <= stack <= 99:
@@ -1943,6 +1926,7 @@ namespace proto::gen {
     physics_stats = physics.pop("_physics_stats")
     files.update(physics)
     files["_stats"] = {"placeable": sum(kinds[1:]), "blocks": len(ext_blocks), **physics_stats}
+    files["_placeable"] = placeable_names
     return files
 
 
@@ -2427,6 +2411,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     game = gen_game.load_gamedata(d)
     tables = build_block_tables(v, blocks, json.loads(ext_report.read_text()), static_regs, data, comp_dir, game)
     stats.update(tables.pop("_stats"))
+    placeable = tables.pop("_placeable")
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])
     item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
     comp_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:data_component_type"]["entries"].items()}
@@ -2438,6 +2423,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)
     tables["attributes.hpp"] = gen_attributes.emit(hdr, d, static_regs, game)
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
+    tables.update(gen_mining.emit(hdr, data, game, static_regs,
+                                  lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
+                                  placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))
     tables.update(gen_worldgen.emit(hdr, version, data))
     stats.update(tables.pop("_stats"))
     for name, content in tables.items():

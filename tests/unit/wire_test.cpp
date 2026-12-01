@@ -759,6 +759,32 @@ TEST(Packets, ContainerAndExplosionLayoutsAreWhatVanillaSent) {
 TEST(Packets, BlockUpdateLayoutsAreTheJars) {
     // ClientboundLevelEventPacket.write: writeInt(type), writeBlockPos, writeInt(data), writeBoolean(global).
     // A torch (state 4926) breaking at (4, -60, -13): event 2001.
+    // ClientboundBlockDestructionPacket.write: writeVarInt(id), writeBlockPos, writeByte(progress).
+    // Entity 300 at stage 7 of the same block; -1 - no cracks - is the byte 0xFF, and a stage past
+    // a byte (ServerPlayerGameMode's delayed destroy counts in ticks) is its low eight bits.
+    {
+        const cb::BlockDestruction cracks{300, 4, -60, -13, 7};
+        u8 buf[32];
+        const usize n = static_cast<usize>(cracks.encode(buf) - buf);
+        EXPECT_LE(n, cracks.bound());
+        Reader r(buf, n);
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.be64(), pack_block_pos(4, -60, -13));
+        EXPECT_EQ(r.u8v(), 7u);
+        EXPECT_TRUE(r.done());
+        EXPECT_EQ(body_hex(cracks),
+                  "ac02"
+                  "0000013fffff3fc4"
+                  "07");
+        EXPECT_EQ(body_hex(cb::BlockDestruction{1, 4, -60, -13, cb::BlockDestruction::kNone}),
+                  "01"
+                  "0000013fffff3fc4"
+                  "ff");
+        EXPECT_EQ(body_hex(cb::BlockDestruction{1, 4, -60, -13, 0x10A}),
+                  "01"
+                  "0000013fffff3fc4"
+                  "0a");
+    }
     const std::string event = body_hex(cb::LevelEvent{2001, 4, -60, -13, 4926, false});
     EXPECT_EQ(event,
               "000007d1"

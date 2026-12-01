@@ -909,7 +909,9 @@ struct SwingAnimation {
 
 struct EntityEvent {
     static constexpr u32 kId = ids::play::cb::kEntityEvent;
-    static constexpr u8 kDeath = 3;            // EntityEvent.DEATH: it dies (LivingEntity.die)
+    static constexpr u8 kDeath = 3;  // EntityEvent.DEATH: it dies (LivingEntity.die)
+    // LivingEntity.entityEventForEquipmentBreak: what was in that hand broke.
+    static constexpr u8 kMainHandBreak = 47, kOffHandBreak = 48;
     static constexpr u8 kSwapHands = 55;       // LivingEntity.handleHandSwap: main and off hand traded places
     static constexpr u8 kPoof = 60;            // EntityEvent.POOF: the cloud something that died leaves (tickDeath)
     static constexpr u8 kDrownParticles = 67;  // the bubbles of something that drowns
@@ -1183,6 +1185,20 @@ struct LevelEvent {
     usize bound() const { return 4 + 8 + 4 + 1; }
     u8* encode(u8* p) const {
         return put_bool(put_be32(put_be64(put_be32(p, type), pack_block_pos(x, y, z)), static_cast<u32>(data)), global);
+    }
+};
+// ClientboundBlockDestructionPacket: the cracks on a block somebody is mining. `id` is the miner's
+// entity id - a client keeps one block's cracks a miner - and `progress` the stage, 0..9: anything
+// else takes the cracks away (the server sends -1, which is 255 as the byte it travels as).
+struct BlockDestruction {
+    static constexpr u32 kId = ids::play::cb::kBlockDestruction;
+    static constexpr i32 kNone = -1;
+    i32 id;
+    i32 x, y, z;
+    i32 progress;  // writeByte: its low eight bits
+    usize bound() const { return 5 + 8 + 1; }
+    u8* encode(u8* p) const {
+        return put_u8(put_be64(put_varint(p, static_cast<u32>(id)), pack_block_pos(x, y, z)), static_cast<u8>(progress));
     }
 };
 // ClientboundBlockEntityDataPacket: the position, the block entity's type, and its update tag

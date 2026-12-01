@@ -130,6 +130,19 @@ class Game {
         bool may_fly() const { return mode == GameType::kCreative || mode == GameType::kSpectator; }
         bool may_build() const { return abilities().may_build; }
         bool spectator() const { return mode == GameType::kSpectator; }
+        // ServerPlayerGameMode, of the block it is mining (server/mining.cpp): the fields are
+        // vanilla's, and so is what they are when nothing was ever mined.
+        struct Mining {
+            u32 ticks = 0;                  // gameTicks: the ticks this player has had
+            u32 start = 0;                  // destroyProgressStart: the tick the block was begun at
+            u32 delayed_start = 0;          // delayedTickStart
+            i32 last_stage = -1;            // lastSentState: the cracks the others were shown last
+            proto::BlockPos pos{};          // destroyPos
+            proto::BlockPos delayed_pos{};  // delayedDestroyPos
+            u8 direction = 0;               // destroyDirection: the face it is mined from
+            bool destroying = false;        // isDestroyingBlock
+            bool delayed = false;           // hasDelayedDestroy: let go of too early, and counted on
+        } mining;
         // EntityFluidInteraction, of the one thing a player's is asked for here: was it in
         // water, and were its eyes, when its last tick looked (Game::update_swimming).
         bool in_water = false, eyes_in_water = false;
@@ -551,6 +564,7 @@ class Game {
         attribute_changed(row, a);
     }
     void attribute_changed(u32 row, u32 a);
+    void equipment_changed(u32 row, const ItemStack* before, const ItemStack* now);
     void attributes_loaded(u32 row);
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);
@@ -680,8 +694,12 @@ class Game {
     bool set_block(proto::BlockPos pos, world::BlockState state, u32 flags = kUpdateAll, i32 limit = kUpdateLimit);
     bool remove_block(proto::BlockPos pos);
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit);
-    void drop_resources(world::BlockState state, proto::BlockPos pos);
-    ItemStack block_drop(world::BlockState state);
+    // ---- what a block drops (server/loot.cpp)
+    void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
+                     std::vector<ItemStack>& out);
+    void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
+    void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
+    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
@@ -834,7 +852,20 @@ class Game {
     bool crouching(const Player& p) const { return p.shift && !p.flying; }
     bool within_reach(u32 pi, proto::BlockPos pos, double buffer = 1.0) const;
     static u32 horizontal_direction(float yaw);
+    // ---- mining (server/mining.cpp)
+    bool has_correct_tool(u32 pi, world::BlockState state) const;
+    float destroy_progress(u32 pi, world::BlockState state);
+    void destroy_block_progress(u32 pi, proto::BlockPos pos, i32 progress);
+    void handle_block_break_action(u32 pi, const proto::sb::PlayerAction& a);
+    void abort_destroy_block(u32 pi, proto::BlockPos pos);
+    float increment_destroy_progress(u32 pi, world::BlockState state, proto::BlockPos pos, i32 ticks);
+    void tick_mining();
+    void destroy_and_ack(u32 pi, proto::BlockPos pos);
     bool destroy_block(u32 pi, proto::BlockPos pos);
+    world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
+    void mine_block(u32 pi, world::BlockState state);
+    void hurt_and_break(u32 pi, u32 hand, i32 amount);
+    void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
     bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     world::BlockState state_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                           proto::BlockPos at, bool replacing_clicked) const;
@@ -1040,7 +1071,9 @@ class Game {
         ItemStack stack;
     };
     std::vector<Collected> collected_;
-    struct Knock {  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
+    std::vector<ItemStack> drops_;  // block_drops: what one block gives, until it is popped or collected
+    std::vector<ItemStack> mined_;  // ...and what the block a player is breaking gives, from before it goes until after
+    struct Knock {                  // ServerExplosion.hitPlayers: what an explosion gives a player's velocity
         bool hit = false;
         double v[3] = {0, 0, 0};
     };

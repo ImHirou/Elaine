@@ -510,7 +510,13 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
         return;
     }
     // decreaseAirSupply
-    const double bonus = ents_.attrs.has(slot, attr::kOxygenBonus) ? ents_.attrs.value(slot, attr::kOxygenBonus) : 0.0;
+    // "getAttribute(OXYGEN_BONUS)": asked for, the instance is one it has from now on (and is told of).
+    double bonus = 0.0;
+    if (ents_.attrs.has(slot, attr::kOxygenBonus)) {
+        if (!((ents_.attrs.touched(slot) >> attr::kOxygenBonus) & 1))
+            change_attribute(row, attr::kOxygenBonus, [](entity::Attributes& at, u32 s) { at.touch(s, attr::kOxygenBonus); });
+        bonus = ents_.attrs.value(slot, attr::kOxygenBonus);
+    }
     if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
     ents_.set_air(row, air);
     if (air <= -20) {  // shouldTakeDrowningDamage
