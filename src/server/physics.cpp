@@ -144,6 +144,7 @@ void Game::tick_entities() {
     entities_ticked_ = true;
     refresh_pending_attributes();
     tick_untickable_vitals();
+    if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];

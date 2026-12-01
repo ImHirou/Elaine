@@ -304,7 +304,8 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           # (a hit: Player.attack's own; a weapon's are its components', gen_combat)
           "entity.player.attack.strong", "entity.player.attack.weak", "entity.player.attack.crit",
           "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
-          "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy"]
+          "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
+          "item.armor.equip_iron"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator"]
 
 

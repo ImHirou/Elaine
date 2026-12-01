@@ -542,6 +542,10 @@ class Game {
     bool hurt_armor_stand(u32 row, const DamageSource& source, float damage);
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
+    bool immune_to(u32 row, const DamageSource& source) const;
+    void hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last);
+    float after_armor(u32 row, const DamageSource& source, float damage);
+    float after_magic(u32 row, const DamageSource& source, float damage) const;
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
@@ -836,10 +840,11 @@ class Game {
     // InteractionResult, of a block that was clicked: nothing for it (the item has the click),
     // done (the client swung its arm itself), or done where only the server knows it was (the
     // player is shown its own arm swing).
-    enum class Used : u8 { kPass, kSuccess, kSuccessServer };
+    enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail };
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     // ---- buckets (server/buckets.cpp)
     Used use_bucket(u32 pi, const ItemStack& held, u32 hand);
+    Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
     void filled_result(u32 pi, u32 hand, ItemStack made);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
@@ -923,6 +928,9 @@ class Game {
     world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
     void mine_block(u32 pi, world::BlockState state);
     void hurt_and_break(u32 pi, u32 hand, i32 amount);
+    const ItemStack& equipment(u32 row, u32 slot) const;
+    void wear(u32 row, u32 slot, i32 amount);
+    void show_worn();
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
     bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     world::BlockState state_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
@@ -958,6 +966,7 @@ class Game {
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
     bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
+    std::vector<entity::Handle> worn_pending_;     // mobs whose equipment changed since their last tick (show_worn)
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     std::atomic<u32>& online_;
     base::Workers& workers_;

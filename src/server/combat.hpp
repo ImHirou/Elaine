@@ -33,4 +33,23 @@ inline bool charge_short(float required, u32 ticker, i32 tolerance, float delay)
     return required > 0.0f && optimistic < required;
 }
 
+// CombatRules.getDamageAfterAbsorb, up to what the weapon's enchantments make of it: the share of
+// a hit that armor keeps off - a twenty-fifth a point, less what the hit is hard for the armor's
+// toughness, and never less than a fifth of the armor.
+inline float armor_fraction(float damage, float armor, float toughness) {
+    const float tough = 2.0f + toughness / 4.0f;
+    const float real = clamp(armor - damage / tough, armor * 0.2f, 20.0f);
+    return real / 25.0f;
+}
+// ...and from there: "damage * (1.0f - Mth.clamp(fraction, 0.0f, 1.0f))" where a weapon had a say
+// (EnchantmentHelper.modifyArmorEffectiveness: breach), "damage * (1.0f - fraction)" where none did.
+inline float after_armor(float damage, float fraction) { return damage * (1.0f - fraction); }
+
+// CombatRules.getDamageAfterMagicAbsorb: a twenty-fifth off for each point the enchantments of
+// what is worn keep off, of at most twenty.
+inline float after_protection(float damage, float protection) { return damage * (1.0f - clamp(protection, 0.0f, 20.0f) / 25.0f); }
+
+// LivingEntity.doHurtEquipment: "(int) Math.max(1.0f, damage / 4.0f)" - what a hit wears off each piece of armor.
+inline i32 armor_wear(float damage) { return static_cast<i32>(std::max(1.0f, damage / 4.0f)); }
+
 }  // namespace server::hit

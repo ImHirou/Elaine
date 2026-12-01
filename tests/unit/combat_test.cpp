@@ -151,6 +151,30 @@ TEST(Combat, WhatAStackIsAsAWeapon) {
     EXPECT_EQ(item::blocks_of(ItemStack(it::kShield, 1))->bypassed_by, dmg::kTagBypassesShield);
 }
 
+// CombatRules, and LivingEntity.doHurtEquipment's share.
+TEST(Combat, WhatArmorKeepsOff) {
+    // Iron on chest and head, eight points, against nine: 8 - 9 / 2 = 3.5 twenty-fifths.
+    EXPECT_FLOAT_EQ(hit::armor_fraction(9.0f, 8.0f, 0.0f), 0.14f);
+    EXPECT_FLOAT_EQ(hit::after_armor(9.0f, hit::armor_fraction(9.0f, 8.0f, 0.0f)), 7.74f);
+    // All diamond - twenty points, eight of toughness - against the same: 20 - 9 / 4.
+    EXPECT_FLOAT_EQ(hit::armor_fraction(9.0f, 20.0f, 8.0f), 0.71f);
+    // A hard hit leaves a fifth of the armor standing, and no more than twenty points count.
+    EXPECT_FLOAT_EQ(hit::armor_fraction(1000.0f, 8.0f, 0.0f), 1.6f / 25.0f);
+    EXPECT_FLOAT_EQ(hit::armor_fraction(0.0f, 30.0f, 0.0f), 0.8f);
+    EXPECT_EQ(hit::armor_fraction(5.0f, 0.0f, 0.0f), 0.0f);
+    // Protection: a twenty-fifth a point, of twenty at most.
+    EXPECT_FLOAT_EQ(hit::after_protection(10.0f, 4.0f), 8.4f);
+    EXPECT_FLOAT_EQ(hit::after_protection(10.0f, 40.0f), 2.0f);
+    // A quarter of a hit off each piece, a point at least.
+    EXPECT_EQ(hit::armor_wear(9.0f), 2);
+    EXPECT_EQ(hit::armor_wear(0.5f), 1);
+    EXPECT_EQ(hit::armor_wear(40.0f), 10);
+    EXPECT_TRUE(item::wears_when_hurt(ItemStack(it::kIronChestplate, 1)));
+    EXPECT_FALSE(item::wears_when_hurt(ItemStack(it::kElytra, 1)));
+    EXPECT_TRUE(item::swappable(ItemStack(it::kIronChestplate, 1)));
+    EXPECT_FALSE(item::swappable(ItemStack(it::kCarvedPumpkin, 1)));
+}
+
 // EnchantmentHelper.modifyDamage and its like: the jar's enchantments.
 TEST(Combat, WhatEnchantmentsAddToAHit) {
     const item::Hit pig{et::kPig, et::kPlayer, et::kPlayer}, zombie{et::kZombie, et::kPlayer, et::kPlayer},

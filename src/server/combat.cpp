@@ -387,6 +387,40 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
 // then those of the weapon in its dealer's main hand (fire aspect).
 void Game::post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon) {
     const bool direct = source.cause == source.direct;  // DamageSource.isDirect
+    // runIterationOnEquipment(victim, ...): slot by slot, the enchantments that are for the slot -
+    // those of their effects whose `enchanted` is the victim. In the jar's data that is thorns: at
+    // a chance by its level, whoever dealt the hit is hurt by between one and five, and the piece
+    // that did it wears.
+    if (u32 row = ents_.resolve(victim); row != kNone && living(row)) {
+        for (u32 slot = 0; slot < equip::kCount; ++slot) {
+            if (LIKELY(!equipment(row, slot).enchanted())) continue;
+            const ItemStack piece = equipment(row, slot);  // (copied: the effect wears the stack it is read from)
+            for (u32 i = 0; i < combat::kThornsCount; ++i) {
+                const combat::Thorns& e = combat::kThorns[i];
+                if (e.enchanted != combat::kTargetVictim || !item::enchantment_for_slot(e.enchantment, slot)) continue;
+                const i32 level = static_cast<i32>(piece.enchantment_level(e.enchantment));
+                if (!level) continue;
+                // LootItemRandomChanceCondition: "context.getRandom().nextFloat() < chance"
+                const float draw = random_float();
+                if (!(draw < item::level_value(e.chance, level))) continue;
+                const u32 whom = e.affected == combat::kTargetVictim ? row
+                                 : e.affected == combat::kTargetAttacker
+                                     ? (source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause))
+                                     : (source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct));
+                if (whom == kNone) continue;
+                // DamageEntity: "Mth.randomBetween(entity.getRandom(), min, max)", dealt by the stack's owner
+                const float least = item::level_value(e.min, level), most = item::level_value(e.max, level);
+                const float damage = random_float() * (most - least) + least;
+                DamageSource thorns;
+                thorns.type = e.damage_type;
+                thorns.cause = thorns.direct = ents_.slot[row];
+                hurt(whom, thorns, damage);
+                // ChangeItemDamage: "(int) amount.calculate(level)" off the stack that did it
+                if ((row = ents_.resolve(victim)) == kNone) return;
+                wear(row, slot, static_cast<i32>(item::level_value(e.wear, level)));
+            }
+        }
+    }
     if (weapon && source.cause != entity::kNoEntity && LIKELY(!weapon->empty()) && UNLIKELY(weapon->enchanted())) {
         const ItemStack stack = *weapon;  // (an effect may wear the stack it is read from)
         // runIterationOnItem(weapon, MAINHAND, attacker, ...): the enchantments that are for the main hand

@@ -7660,6 +7660,113 @@ def an_enchanted_weapon(srv: Server):
     assert S["kEntityPlayerAttackSweep"] in [s[0] for s in a.sounds]
 
 
+@test(gamemode="survival")
+def armor(srv: Server):
+    """What is worn stands between a hit and health (LivingEntity.actuallyHurt): armor keeps a share
+    off (CombatRules.getDamageAfterAbsorb, by the attributes the pieces give) and wears for it, the
+    enchantments of the pieces keep more off (DAMAGE_PROTECTION) or all (DAMAGE_IMMUNITY), and thorns
+    hurt whoever hit. A piece goes on by a right click (Equippable.swapWithEquipmentSlot)."""
+    a, b, ida, idb, pig = fight_start(srv)
+    T, S = mc.DAMAGE_TYPE, mc.SOUND
+    HEAD, CHEST, FEET = 5, 6, 8             # the inventory menu's armor slots
+    seq = iter(range(1, 100))
+
+    def wear(c: Client, name: str, stack: str, slot: int = 36) -> None:
+        """/give, into the hand, and a right click: on."""
+        run_command(a, f"give {name} {stack}")
+        settle(a, b)
+        use(c, next(seq), 0.0, 0.0)
+        collect(c)
+        settle(a, b, ticks=4)
+        assert c.slots[slot] is None, c.slots[slot]
+
+    def hurt(line: str) -> float:
+        """What a /damage of Alice's takes of her."""
+        before = a.health
+        run_command(a, line)
+        settle(a, b, ticks=24)      # (and its cooldown is over)
+        return before - a.health
+
+    # ---- on by a right click: the others see it and hear it, and its armor is hers
+    mark = len(b.sounds)
+    wear(a, "Alice", "iron_chestplate")
+    assert a.slots[CHEST] == (I["kIronChestplate"], 1, {}) and b.entities[ida].equipment[4] == (I["kIronChestplate"], 1, {})
+    # (After the pop of what /give put into her hand.)
+    assert [s[0] for s in b.sounds[mark:]][-1] == mc.SOUND["kItemArmorEquipIron"], b.sounds[mark:]
+    wear(a, "Alice", "iron_helmet")
+    ARMOR = mc.ATTRIBUTE["kArmor"]
+    assert a.own_attributes[ARMOR] == (0.0, [("minecraft:armor.chestplate", 6.0, 0), ("minecraft:armor.helmet", 2.0, 0)]), a.own_attributes[ARMOR]
+    # What is worn already does not go on again; another piece takes its place and comes into the hand.
+    run_command(a, "give Alice iron_helmet")
+    settle(a, b)
+    use(a, next(seq), 0.0, 0.0)
+    collect(a)
+    settle(a, b, ticks=4)
+    assert a.slots[36] == (I["kIronHelmet"], 1, {}), "the same thing again: nothing (FAIL)"
+    # ---- eight points of armor against nine of damage: 8 - 9 / 2 = 3.5 twenty-fifths are kept off
+    took = hurt("damage Alice 9 minecraft:mob_attack")
+    assert abs(took - (f32(9.0 * f32(1.0 - f32(3.5 / 25.0))))) < 1e-5, took
+    # ...and each piece is two nearer its end (a quarter of the hit).
+    assert a.slots[CHEST] == (I["kIronChestplate"], 1, {"kDamage": 2}) and a.slots[HEAD] == (I["kIronHelmet"], 1, {"kDamage": 2})
+    # What gets by armor takes all it says and wears nothing.
+    took = hurt("damage Alice 2 minecraft:magic")
+    assert abs(took - 2.0) < 1e-5 and a.slots[CHEST] == (I["kIronChestplate"], 1, {"kDamage": 2}), took
+    # Of a light hit armor keeps more: 8 - 0.5 / 2 = 7.75 twenty-fifths (of a hard one, a fifth of itself at least).
+    took = hurt("damage Alice 0.5 minecraft:mob_attack")
+    assert abs(took - f32(0.5 * f32(1.0 - f32(7.75 / 25.0)))) < 1e-5, took
+    assert a.slots[CHEST] == (I["kIronChestplate"], 1, {"kDamage": 3}), "a point of wear at least"
+
+
+@test(gamemode="survival")
+def enchanted_armor(srv: Server):
+    """The enchantments of what is worn (the jar's, as tables): protection takes a twenty-fifth a
+    level off what armor let through, feather falling off a fall, frost walker makes magma nothing -
+    and thorns, at a level that never fails, hurt the hand that hit and wear the piece."""
+    a, b, ida, idb, pig = fight_start(srv)
+    T = mc.DAMAGE_TYPE
+    CHEST, FEET = 6, 8
+    seq = iter(range(1, 100))
+
+    def put_on(stack: str) -> None:
+        run_command(a, f"give Alice {stack}")
+        settle(a, b)
+        use(a, next(seq), 0.0, 0.0)
+        collect(a)
+        settle(a, b, ticks=4)
+
+    def hurt(line: str) -> float:
+        before = a.health
+        run_command(a, line)
+        settle(a, b, ticks=24)
+        return before - a.health
+
+    put_on("iron_chestplate[enchantments={protection:4,thorns:7}]")
+    put_on("iron_boots[enchantments={feather_falling:4,frost_walker:1}]")
+    # Armor of eight (6 + 2): 3.5 twenty-fifths off nine, then protection IV's four more of what is left.
+    through = f32(9.0 * f32(1.0 - f32(3.5 / 25.0)))
+    took = hurt("damage Alice 9 minecraft:mob_attack")
+    assert abs(took - (f32(through * f32(1.0 - f32(4.0 / 25.0))))) < 1e-5, took
+    # A fall gets by armor, not by the boots: protection's four and feather falling's twelve are sixteen.
+    took = hurt("damage Alice 5 minecraft:fall")
+    assert abs(took - (f32(5.0 * f32(1.0 - f32(16.0 / 25.0))))) < 1e-5, took
+    # Magma is nothing to who walks on frost; the void gets by everything.
+    assert run_command(a, "damage Alice 1 minecraft:hot_floor")["said"] == [failure(tr("commands.damage.invulnerable"))]
+    took = hurt("damage Alice 1 minecraft:out_of_world")
+    assert abs(took - (1.0)) < 1e-5, took
+    # Thorns VII, a chance of more than one: Bob's fist costs him between one and five, by Alice's
+    # doing, and the chestplate two points of wear beside the one of the hit.
+    worn = a.slots[CHEST][2]["kDamage"]
+    b.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    settle(a, b, ticks=30)
+    mark = len(a.sounds)
+    strike(srv, a, b, ida)
+    assert 15.0 <= b.health <= 19.0, b.health
+    assert b.damage_events[-1] == (idb, T["minecraft:thorns"], ida, ida, None), b.damage_events[-1]
+    assert mc.SOUND["kEnchantThornsHit"] in [s[0] for s in a.sounds[mark:]] and mc.SOUND["kEnchantThornsHit"] in [
+        s[0] for s in b.sounds], "LivingEntity.playSecondaryHurtSound: heard by its victim too"
+    assert a.slots[CHEST][2]["kDamage"] == worn + 3, (worn, a.slots[CHEST])
+
+
 @test(gamemode="survival", pvp="false")
 def no_pvp(srv: Server):
     """The game rule pvp (the setting of that name): where it is off, a player's hit on a player is

@@ -16,9 +16,12 @@
 // player, its health with its next update (the tracker: DATA_HEALTH_ID), a player's own with
 // set_health. What a hit throws back hears its velocity at once, and a player its hurt_animation.
 //
+// What stands between a hit and health is what its victim wears (actually_hurt): armor
+// (getDamageAfterArmorAbsorb: CombatRules, in server/combat.hpp - and a player's armor wears by
+// it), then the enchantments of that armor (getDamageAfterMagicAbsorb: DAMAGE_PROTECTION).
+//
 // What is NOT here, each left out where vanilla has it:
-//   * armor, enchantments and effects (getDamageAfterArmorAbsorb / MagicAbsorb, fire resistance,
-//     the totem), shields (applyItemBlocking), absorption - a hit takes what it says;
+//   * effects (resistance, fire resistance), the totem, shields (applyItemBlocking), absorption;
 //   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
 //     it is on normal;
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
@@ -29,7 +32,9 @@
 #include <cmath>
 #include <limits>
 
+#include "item/combat.hpp"
 #include "phys/mth.hpp"
+#include "server/combat.hpp"
 #include "server/game.hpp"
 #include "world/block.hpp"
 
@@ -303,7 +308,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
     const u32 np = static_cast<u32>(players_.size());
     const bool player = row < np;
-    if (invulnerable_to_base(row, source)) return false;
+    // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)"
+    if (invulnerable_to_base(row, source) || immune_to(row, source)) return false;
     if (player) {
         const Player& p = players_[row];
         // ServerPlayer.isInvulnerableTo: until its client has its level (hasClientLoaded), which
@@ -323,6 +329,11 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (dead_or_dying(row)) return false;
     if (damage < 0.0f) damage = 0.0f;
     if (source.is(dmg::kTagIsFreezing) && (dmg::kEntity[type].flags & dmg::kFreezeHurtsExtra)) damage *= 5.0f;
+    // What comes down on a head (an anvil, a stalactite) wears what is on it, and takes a quarter less.
+    if (UNLIKELY(source.is(dmg::kTagDamagesHelmet)) && !equipment(row, item::equip::kHead).empty()) {
+        hurt_equipment(row, source, damage, item::equip::kHead, item::equip::kHead);  // hurtHelmet
+        damage *= 0.75f;
+    }
     damage = entity::finite_damage(damage);
     const u32 slot = ents_.slot[row];
     const bool was_at_rest = vitals_of(row).at_rest();
@@ -376,12 +387,82 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     } else if (full) {
         make_sound(row, hurt_sound(row, source, false));  // playHurtSound
     }
+    // playSecondaryHurtSound: what thorns did is heard beside the cry - by its victim too.
+    if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
+        play_sound(gen::sound::kEnchantThornsHit, player ? cb::Sound::kSourcePlayers : cb::Sound::kSourceHostile, ents_.x[row],
+                   ents_.y[row], ents_.z[row], 1.0f, 1.0f);
     return true;
 }
 
-// LivingEntity.actuallyHurt, of which there is the health here: no armor, no enchantment, no
-// effect and no absorption stands between a hit and it.
+// EnchantmentHelper.isImmuneToDamage: an enchantment of what it holds or wears, in the slot the
+// enchantment is for, that says this kind of damage is none (frost walker: what burns from below).
+bool Game::immune_to(u32 row, const DamageSource& source) const {
+    const u64 tags = source.kind().tags;
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+        if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()) && item::damage_immunity(worn, slot, tags))
+            return true;
+    return false;
+}
+
+// LivingEntity.doHurtEquipment(source, damage, slots): what a hit wears off what is worn - a
+// quarter of it, a point at least, off every piece in `first .. last` that is worn to be worn
+// down (Equippable.damageOnHurt) and that this kind of damage can touch. Player.hurtArmor and
+// hurtHelmet: a player's alone - nothing wears a mob's armor.
+void Game::hurt_equipment(u32 row, const DamageSource& source, float damage, u32 first, u32 last) {
+    if (row >= players_.size() || !(damage > 0.0f)) return;
+    const i32 by = hit::armor_wear(damage);
+    for (u32 slot = first; slot <= last; ++slot) {
+        const ItemStack& worn = equipment(row, slot);
+        if (worn.empty() || worn.equip_slot() == item::kNoEquipSlot || !item::wears_when_hurt(worn) || !worn.damageable())
+            continue;
+        // ItemStack.canBeHurtBy: its DAMAGE_RESISTANT names no tag this damage has.
+        if ((source.is(dmg::kTagIsFire) && worn.resists(world::item_flag::kFireProof)) ||
+            (source.is(dmg::kTagIsExplosion) && worn.resists(world::item_flag::kExplosionProof)))
+            continue;
+        wear(row, slot, by);
+    }
+}
+
+// LivingEntity.getDamageAfterArmorAbsorb: armor keeps a share of a hit off - unless the damage
+// gets by armor - and wears for it. What the weapon that dealt it says of that share is asked
+// of the stack in the main hand of what hit (DamageSource.getWeaponItem; breach).
+float Game::after_armor(u32 row, const DamageSource& source, float damage) {
+    if (source.is(dmg::kTagBypassesArmor)) return damage;
+    hurt_equipment(row, source, damage, item::equip::kFeet, item::equip::kHead);  // hurtArmor
+    const u32 slot = ents_.slot[row];
+    const float armor = static_cast<float>(floor_int(ents_.attrs.value(slot, attr::kArmor)));  // getArmorValue
+    const float toughness = static_cast<float>(ents_.attrs.value(slot, attr::kArmorToughness));
+    float fraction = hit::armor_fraction(damage, armor, toughness);
+    if (const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+        direct != kNone && living(direct)) {
+        const ItemStack& weapon = equipment(direct, item::equip::kMainhand);
+        const u32 cause = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+        const item::Hit who{ents_.type[row], cause == kNone ? item::kNoType : ents_.type[cause], ents_.type[direct]};
+        fraction = hit::clamp(item::enchanted_armor_effectiveness(weapon, who, fraction), 0.0f, 1.0f);
+    }
+    return hit::after_armor(damage, fraction);
+}
+
+// LivingEntity.getDamageAfterMagicAbsorb, of which there are the enchantments (there is no
+// resistance to have): what the stacks it holds and wears keep off this kind of damage, summed
+// (EnchantmentHelper.getDamageProtection), a twenty-fifth a point.
+float Game::after_magic(u32 row, const DamageSource& source, float damage) const {
+    if (source.is(dmg::kTagBypassesEffects)) return damage;
+    if (!(damage > 0.0f)) return 0.0f;
+    if (source.is(dmg::kTagBypassesEnchantments)) return damage;
+    const u64 tags = source.kind().tags;
+    float protection = 0.0f;
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+        if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()))
+            protection = item::damage_protection(worn, slot, tags, protection);
+    return protection > 0.0f ? hit::after_protection(damage, protection) : damage;
+}
+
+// LivingEntity.actuallyHurt: what armor and its enchantments leave of a hit comes off the health.
+// (No effect stands between, and no absorption.)
 void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
+    damage = after_armor(row, source, damage);
+    damage = after_magic(row, source, damage);
     if (damage == 0.0f) return;
     if (row < players_.size()) record_damage(row, source, damage);  // (a mob's CombatTracker is read by nobody)
     set_health(row, health(row) - damage);

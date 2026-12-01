@@ -271,13 +271,33 @@ void Game::mine_block(u32 pi, BlockState state) {
         hurt_and_break(pi, cb::SwingAnimation::kMainHand, static_cast<i32>(wear));
 }
 
-// ItemStack.hurtAndBreak(amount, owner, slot), of what a player holds in a hand: the stack is
-// `amount` nearer to its end - less what its enchantments let it off - and at its end it is gone.
+// ItemStack.hurtAndBreak(amount, owner, hand), of what a player holds.
 void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
-    Player& p = players_[pi];
-    ItemStack& stack = hand == cb::SwingAnimation::kMainHand ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    wear(pi, hand == cb::SwingAnimation::kMainHand ? item::equip::kMainhand : item::equip::kOffhand, amount);
+}
+
+// LivingEntity.getItemBySlot: what an entity holds or wears in an EquipmentSlot - a player's
+// inventory, anything else's cold row; nothing, for what has none.
+const ItemStack& Game::equipment(u32 row, u32 slot) const {
+    static const ItemStack kNothing;
+    if (row < players_.size()) {
+        const Inventory& inv = players_[row].menu.inv;
+        static constexpr u8 kSlots[item::equip::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,
+                                                           inv::kChest, inv::kHead,    inv::kBody, inv::kSaddle};
+        return slot == item::equip::kMainhand ? inv.selected_item() : inv.items[kSlots[slot]];
+    }
+    const entity::Cold* cold = ents_.cold(row);
+    return cold ? cold->worn[slot] : kNothing;
+}
+
+// ItemStack.hurtAndBreak(amount, owner, slot): the stack an entity has in an EquipmentSlot is
+// `amount` nearer to its end - less what its enchantments let it off - and at its end it is gone.
+void Game::wear(u32 row, u32 slot, i32 amount) {
+    const bool player = row < players_.size();
+    if (equipment(row, slot).empty()) return;
+    ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
     // processDurabilityChange: what does not wear, and whose things do not (hasInfiniteMaterials).
-    if (!stack.damageable() || p.instabuild()) return;
+    if (!stack.damageable() || (player && players_[row].instabuild())) return;
     if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
     if (amount == 0) return;
     // applyDamage: setDamageValue clamps to 0 .. MAX_DAMAGE; isBroken at the end of it.
@@ -285,14 +305,14 @@ void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
     const i32 now = std::clamp(item::damage_value(stack) + amount, 0, most);
     if (now >= most) {
         // The stack is one less (of one: nothing), and LivingEntity.onEquippedItemBroken tells
-        // everyone who sees the player, and the player: the crack, and the pieces flying.
+        // everyone who sees the entity, and a player itself: the crack, and the pieces flying -
+        // an event a slot (entityEventForEquipmentBreak).
+        static constexpr u8 kBroke[item::equip::kCount] = {47, 48, 52, 51, 50, 49, 65, 68};
         stack.shrink(1);
         scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold,
-                     cb::EntityEvent{ents_.net_id(pi), hand == cb::SwingAnimation::kMainHand ? cb::EntityEvent::kMainHandBreak
-                                                                                             : cb::EntityEvent::kOffHandBreak});
-        tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
-        out(pi).append(scratch_.data, scratch_.len);
+        write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), kBroke[slot]});
+        tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+        if (player) out(row).append(scratch_.data, scratch_.len);
     } else {
         u8 value[kVarIntMaxBytes];
         item::PatchBuilder patch(stack.patch());
@@ -300,7 +320,26 @@ void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
         item::PatchId id = 0;
         if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
     }
-    touch_inventory(pi);
+    // LivingEntity.detectEquipmentUpdates comes with its wearer's next tick: a player's own
+    // (tick_players), a mob's the game's (show_worn).
+    if (player)
+        touch_inventory(row);
+    else
+        worn_pending_.push_back(ents_.handle(row));
+}
+
+// LivingEntity.detectEquipmentUpdates, of what is nobody's inventory and has had something happen
+// to what it wears since its last tick: what the stacks give its attributes now, and who sees it
+// is shown them.
+void Game::show_worn() {
+    for (usize i = 0; i < worn_pending_.size(); ++i) {
+        const u32 row = ents_.resolve(worn_pending_[i]);
+        if (row == kNone || !ents_.cold(row)) continue;
+        entity::Cold& c = ents_.make_cold(row);
+        equipment_changed(row, tracker_.shown_equipment(row), c.worn);
+        tracker_.show_equipment(row, c.worn, out_.data());
+    }
+    worn_pending_.clear();
 }
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,

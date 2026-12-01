@@ -1079,8 +1079,8 @@ struct Respawn {
 // inline sound event).
 struct Sound {
     static constexpr u32 kId = ids::play::cb::kSound;
-    static constexpr u32 kSourceBlocks = 4, kSourceNeutral = 6, kSourcePlayers = 7;  // SoundSource ordinals
-    u32 sound;                                                                       // sound_event registry id
+    static constexpr u32 kSourceBlocks = 4, kSourceHostile = 5, kSourceNeutral = 6, kSourcePlayers = 7;  // SoundSource ordinals
+    u32 sound;  // sound_event registry id
     u32 source;
     double x, y, z;  // sent as (int)(v * 8.0)
     float volume, pitch;

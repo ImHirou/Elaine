@@ -145,9 +145,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.place((a,), "swing " + name_a + name_b)
     b = Hands(port, name_b)
 
-    def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False):
+    def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False, chance: bool = False):
         """`actions`: what B does at the start of which client tick - one callable for
-        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it."""
+        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it.
+        `chance`: how much health it takes is a draw of the server's."""
         if only and section[0] not in only and section[0] != "setup":
             return
         if callable(actions):
@@ -163,7 +164,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "part": section[0], "runs": runs, "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        steps.append({"step": name, "part": section[0], "runs": runs, "chance": chance, "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def mining_ticks(since: int) -> int:
@@ -431,14 +432,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console(f'summon {what} {home[0] + dx} {home[1]} {home[2] + dz} {{Tags:["{tag}","swall"],Health:400f,'
                      'attributes:[{id:"minecraft:max_health",base:400d},{id:"minecraft:movement_speed",base:0d}]}')
 
-    def rest(name: str = "the game runs a second", ticks: int = 20, back: bool = True):
+    def rest(name: str = "the game runs a second", ticks: int = 20, who: str = swine):
         """The game takes `ticks` ticks; the pig is stood where it was first."""
         def run():
-            if back:
-                lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 1.5}")
+            lock.console(f"tp {who} {home[0]} {home[1]} {home[2] + 1.5}")
             lock.sync()
             lock.run(ticks)
-        step(name, run, ticks=2, runs=True)
+        rests.append(name)      # (a step is known by its name: each of these has a number)
+        step(f"{name} ({len(rests)})", run, ticks=2, runs=True)
 
     def hit(target=None):
         b.attack(target if target is not None else pig["id"])
@@ -461,6 +462,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         raise SystemExit(f"B was shown no {of_type}")
 
     pig = {}
+    rests: list = []
     SWORD_, SHARP, KNOCK, FIRE, AXE, SMITE, WORN_, EDGE, FIST = range(9)
     step("B's weapons: an iron sword, a diamond one with sharpness III, swords with knockback II, fire aspect, smite II, "
          "one use left, sweeping edge III, an axe", lambda: (
@@ -469,6 +471,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
              b.give(40, "kIronAxe"), b.give(41, "kIronSword", 1, ench(smite=2)),
              b.give(42, "kIronSword", 1, {"kDamage": varint(249)}), b.give(43, "kIronSword", 1, ench(sweeping_edge=3)),
              b.give(44, None), b.give(45, None), b.select(FIST), b.look(0.0, 0.0)))
+    # What is worn goes on by a right click (Equippable.swapWithEquipmentSlot): a helmet from the off hand -
+    # while B may still make one. (A creative player keeps what it put on in its hand as well.)
+    step("a golden helmet in B's off hand, used: it is on its head", {0: lambda: b.give(45, "kGoldenHelmet"), 4: lambda: b.use(1)},
+         ticks=12)
+    step("...and a leather one over it: they change places", {0: lambda: b.give(45, "kLeatherHelmet"), 4: lambda: b.use(1)}, ticks=12)
+    step("the same again: nothing", lambda: (b.give(45, "kLeatherHelmet"), b.use(1)), ticks=8)
+    step("B's off hand and head are empty again", lambda: (b.give(45, None), b.give(5, None)), ticks=6)
     step("the console: nothing lies about; a world that hurts, two survivors, a pig south of B", lambda: (
         lock.console("kill @e[type=item]"), lock.console("difficulty normal"), lock.console("gamerule minecraft:natural_health_regeneration false"),
         lock.console(f"gamemode survival {name_a}"), lock.console(f"gamemode survival {name_b}"), sty(0.0, 1.5)), ticks=12)
@@ -526,6 +535,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("fire aspect: the pig is alight", {0: lambda: b.select(FIRE), 20: hit}, ticks=28)
     rest("the game runs: the pig burns, a point a second", ticks=45)
     rest("...and goes out", ticks=60)
+    # Armor (LivingEntity.getDamageAfterArmorAbsorb, getDamageAfterMagicAbsorb): a pig in diamond, with
+    # protection IV on its chest - and thorns there, of a level that never fails (its chance is 15 % a
+    # level): what it takes of the hand that hit it is a draw, the wear of the piece is not.
+    shell = "@e[tag=swshell,limit=1]"
+    step("the first pig goes; one in diamond armor stands there", lambda: (
+        lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 30.5}"),
+        lock.console(f'summon pig {home[0]} {home[1]} {home[2] + 1.5} {{Tags:["swshell","swall"],Health:400f,'
+                     'attributes:[{id:"minecraft:max_health",base:400d},{id:"minecraft:movement_speed",base:0d}],'
+                     'equipment:{head:{id:"minecraft:diamond_helmet"},legs:{id:"minecraft:diamond_leggings"},'
+                     'feet:{id:"minecraft:diamond_boots"},chest:{id:"minecraft:diamond_chestplate",components:'
+                     '{"minecraft:enchantments":{"minecraft:protection":4,"minecraft:thorns":7}}}}}')), ticks=8)
+    pig["id"] = newest("kPig") if not only or "hit" in only else 0
+    rest("the armored pig stands", who=shell)
+    step("an axe on diamond with protection IV: nine come to little; thorns strike back, and the chestplate wears",
+         {0: lambda: b.select(AXE), 30: hit}, ticks=40, chance=True)
+    rest(who=shell)
+    step("a fist on it: little gets through", {0: lambda: b.select(FIST), 20: hit}, ticks=28, chance=True)
+    rest(who=shell)
+    step("the pig in armor goes", lambda: lock.console(f"tp {shell} {home[0]} {home[1]} {home[2] + 40.5}"), ticks=4)
     # A player: A stands six blocks west, in reach of a hand that reaches three and three more.
     step("B looks at A", lambda: (b.select(FIST), b.look(90.0, 0.0)), ticks=24)
     step("a fist on A: a point, and A thrown back", lambda: hit(a.entity_id), ticks=24)
@@ -533,6 +561,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("knockback II on A", {0: lambda: b.select(KNOCK), 20: lambda: hit(a.entity_id)}, ticks=44)
     step("A is creative: no hit at all", {0: lambda: lock.console(f"gamemode creative {name_a}"), 20: lambda: hit(a.entity_id)},
          ticks=30)
+    # ...and puts on iron while it may make it: a chestplate with protection II, a helmet. Armor wears by a hit.
+    step("A in iron, a survivor again", {0: lambda: (a.give(6, "kIronChestplate", 1, ench(protection=2)), a.give(5, "kIronHelmet")),
+                                         6: lambda: lock.console(f"gamemode survival {name_a}")}, ticks=14)
+    step("an axe on A in iron: nine come to less, and both pieces wear by two", {0: lambda: b.select(AXE), 30: lambda: hit(a.entity_id)},
+         ticks=40)
+    step("a tired fist on A in iron: of a light hit armor keeps more", lambda: tired_hit(a.entity_id), ticks=24)
+    step("A is creative for the rest", lambda: lock.console(f"gamemode creative {name_a}"), ticks=6)
     step("the console: the pigs go, B is creative again and its hotbar empty", lambda: (
         lock.console("tp @e[tag=swall] ~ -200 ~"), lock.console(f"gamemode creative {name_b}"),
         b.look(0.0, 90.0), b.select(0), *(b.give(slot, None) for slot in range(36, 45))), ticks=10)
@@ -611,13 +646,16 @@ def _sound_names() -> dict:
 def _stack(stack):
     """A stack with its components in one order: a vanilla server keeps them in the order they came,
     ours by type (docs/architecture.md, "Items")."""
-    return None if stack is None else (stack[0], stack[1], sorted(stack[2].items(), key=str))
+    # (...and the enchantments of one in the order of a map of its own, which is another every run.)
+    return None if stack is None else (stack[0], stack[1], sorted(
+        ((k, sorted(v.items()) if isinstance(v, dict) else v) for k, v in stack[2].items()), key=str))
 
 
 def _normalise(rec: dict, who: str) -> dict[str, list]:
     ids = {rec["ids"]["A"]: "A", rec["ids"]["B"]: "B"}
     item_type = mc.ENTITY_TYPE["kItem"]
     items = pigs = 0
+    wearing = {}    # what an entity was last said to hold and wear, as its row
     bx, _, bz = rec["at"]["B"]
     ax, _, az = rec["at"]["A"]
     sounds = _sound_names()
@@ -670,11 +708,13 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     if eid in ids and not ids[eid].startswith("item"):
                         data = mc.read_entity_data(r)
                         told = [f"{label} {data[mc.DATA[key]][1]:g}" for label, key in (
-                            ("flags", "kSharedFlags"), ("uses", "kLivingEntityFlags"), ("health", "kHealth")) if mc.DATA[key] in data]
+                            ("flags", "kSharedFlags"), ("uses", "kLivingEntityFlags"), ("health", "kHealth"))
+                            if mc.DATA[key] in data and not (label == "health" and st.get("chance") and ids[eid] in ("A", "B"))]
                         if told:
                             rows.append((name, f"{ids[eid]} {', '.join(told)}"))
                 elif name == "set_health":
-                    rows.append((name, f"health {r.f32():g} food {r.varint()}"))
+                    if not st.get("chance"):
+                        rows.append((name, f"health {r.f32():g} food {r.varint()}"))
                 elif name == "set_entity_motion":
                     eid = r.varint()
                     # (A player's velocity as others are told it is each server's own: a vanilla server moves a
@@ -764,7 +804,11 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         worn.append(f"{slot & 0x7F}: {_stack(mc.read_item(r))}")
                         if not slot & 0x80:
                             break
-                    rows.append((name, f"{ids[eid]} {', '.join(worn)}"))
+                    row = (name, f"{ids[eid]} {', '.join(worn)}")
+                    # (A vanilla server shows what a mob wears as the mob appears, and again with its first tick.)
+                    if not (st.get("runs") and wearing.get(ids[eid]) == row):
+                        rows.append(row)
+                    wearing[ids[eid]] = row
             elif name == "set_entity_data":
                 eid = r.varint()
                 if ids.get(eid, "").startswith("item"):

@@ -15,6 +15,7 @@
 #include <cmath>
 
 #include "base/log.hpp"
+#include "item/combat.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
 #include "server/viewers.hpp"
@@ -264,6 +265,20 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         if (!p.spectator() && !on_cooldown(p, held)) use_consumable(pi, held, u.hand);
         return;
     }
+    // ...then what is worn goes on (Equippable.swapWithEquipmentSlot), in the place of what was.
+    if (held.equip_slot() != item::kNoEquipSlot && item::swappable(held)) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        if (use_equippable(pi, held, u.hand) != Used::kSuccess) return;
+        swing(pi, u.hand, {}, false);
+        // ServerPlayerGameMode.useItem: where the hand holds another stack than it used, the whole
+        // menu is told anew (sendAllDataToRemote); else what changed is, as with any tick.
+        if (!item::matches(held, u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]))
+            p.menu.send_all(out(pi), p.threshold, containers(p));
+        else
+            p.menu.send_changes(out(pi), p.threshold);
+        dirty_[pi] |= kEquipDirty;
+        return;
+    }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;
@@ -277,6 +292,44 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // what the use made of it (a creative player keeps its bucket: ItemUtils.createFilledResult).
     p.menu.send_changes(out(pi), p.threshold);
     dirty_[pi] |= kEquipDirty;
+}
+
+// Equippable.swapWithEquipmentSlot: the stack in the hand goes where it is worn, and what was
+// worn there comes into the hand - or, of a stack of several, one of them goes on and what was
+// worn goes into the inventory. Not onto what the curse of binding holds (but a creative
+// player's), and not for the same thing again.
+Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
+    Player& p = players_[pi];
+    Inventory& inv = p.menu.inv;
+    const u32 slot = held.equip_slot();
+    // Player.canUseSlot: not what an animal wears; Equippable.canBeEquippedBy: what a player may wear.
+    if (slot == item::equip::kBody || slot == item::equip::kSaddle || !held.players_may_wear()) return Used::kPass;
+    static constexpr u8 kSlots[item::equip::kCount] = {0,           inv::kOffhand, inv::kFeet, inv::kLegs,
+                                                       inv::kChest, inv::kHead,    inv::kBody, inv::kSaddle};
+    ItemStack& in_hand = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    ItemStack& worn = slot == item::equip::kMainhand ? inv.selected_item() : inv.items[kSlots[slot]];
+    const bool creative = p.mode == GameType::kCreative;
+    if ((worn.enchantment_level(reg::enchantment::kBindingCurse) && !creative) || item::same_item_same_components(in_hand, worn))
+        return Used::kFail;
+    const ItemStack before = worn;
+    if (in_hand.count() <= 1) {
+        ItemStack to_hand = worn.empty() ? (creative ? in_hand : ItemStack()) : std::move(worn);
+        worn = in_hand;
+        if (!(creative && to_hand.empty())) in_hand = std::move(to_hand);
+    } else {
+        ItemStack to_inventory = std::move(worn);
+        worn = in_hand;  // consumeAndReturn(1, player)
+        worn.set_count(1);
+        if (!creative) in_hand.shrink(1);
+        if (!to_inventory.empty()) {
+            inv.add(-1, to_inventory, false);
+            if (!to_inventory.empty()) drop(pi, std::move(to_inventory), false, true);
+        }
+    }
+    // Player.setItemSlot -> LivingEntity.onEquipItem: what went on is heard, by everybody.
+    if (!item::same_item_same_components(before, worn) && worn.equip_slot() == slot)
+        play_sound(worn.info().equip_sound, ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+    return Used::kSuccess;
 }
 
 // BlockItem.place
