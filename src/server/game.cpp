@@ -623,7 +623,8 @@ void Game::respawn(u32 pi) {
     p.shift = false;
     p.in_water = p.eyes_in_water = false;
     p.sent_health = -1.0f;  // lastSentHealth
-    if (entity::Cold& c = ents_.make_cold(pi); true) c.air = 300, c.ticks_frozen = 0, c.fire = 0;
+    ents_.set_air(pi, ents_.max_air(pi));
+    if (entity::Cold& c = ents_.make_cold(pi); true) c.ticks_frozen = 0, c.fire = 0;
     set_health(pi, max_health(pi));
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!p.spectator()) p.menu.inv.selected = 0;

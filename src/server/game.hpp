@@ -505,6 +505,10 @@ class Game {
     void player_gone(u32 pi);
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
+    bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully);
+    void breathe(u32 row, bool eyes_in_water, double eye_y);
+    void fall_on(u32 row, world::BlockState state, double distance, bool carefully);
+    void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void knockback(u32 row, double power, double xd, double zd);
     void mark_hurt(u32 row);
     void rest_velocity(u32 pi);

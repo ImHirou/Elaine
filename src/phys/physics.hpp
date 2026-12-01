@@ -33,8 +33,9 @@
 // What is NOT here:
 //   * bubble columns; a float goal (a mob with a brain keeps itself up, here it sinks); swimming;
 //     what stands on a fluid (the strider is not moved at all);
-//   * what needs health: fall damage and its sound and particles, suffocation, the void's
-//     damage - a living entity that falls out of the world is removed at once;
+//   * health: what a tick did to something that has it - it came down from a height, its head is
+//     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
+//     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * sounds and vibrations of movement (footsteps), the honey block's slide sound and particles;
 //   * entity colliders (boats, shulkers), the world border, pistons, powder snow, climbing;
 //   * a brain: living_tick() is LivingEntity.travel with no input. Types that move in a way of
@@ -69,6 +70,10 @@ struct Kind {
     double water_efficiency = 0.0;     // travelInWater: how little water slows it
     double movement_efficiency = 0.0;  // getBlockSpeedFactor: how little a block's speed factor counts
     double burning_time = 1.0;         // LivingEntity.igniteForTicks: how long a fire that is lit lasts
+    // ---- what a tick asks about its head and its skin (a living entity's)
+    float eye_height = 0.0f;        // EntityDimensions.eyeHeight: where its eyes are over its feet
+    bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
+    bool carefully = false;         // Entity.isSteppingCarefully / isSuppressingBounce: it sneaks (a player's alone)
 };
 inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};          // EntityTypes.ITEM, ItemEntity
 inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};           // EntityTypes.TNT, PrimedTnt
@@ -106,6 +111,13 @@ struct Motion {
 };
 
 inline constexpr u8 kSplashedBefore = 1, kSplashedAfter = 2;  // Body::splashed
+// Body::hurts: what a tick found that hurts something alive, each once a tick.
+inline constexpr u8 kHurtInWall = 1;      // Entity.isInWall: its eyes are inside a block that suffocates
+inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 64 blocks under the lowest
+inline constexpr u8 kHurtHotFloor = 4;    // MagmaBlock.stepOn: it stands on one, and not carefully
+inline constexpr u8 kHurtCactus = 8;      // CactusBlock.entityInside
+inline constexpr u8 kHurtBerries = 16;    // SweetBerryBushBlock.entityInside: it moved in a bush that has grown
+inline constexpr u8 kEyesInWater = 32;  // (no hurt by itself) LivingEntity.baseTick found its eyes in water: it holds its breath
 
 // One leg of what an entity moved in a tick (Entity.Movement), kept for the blocks it passed through.
 struct Movement {
@@ -146,6 +158,15 @@ struct Body {
     bool burned = false;        // set here, as the next two: a tick of burning that hurts by one (Entity.baseTick)
     bool extinguished = false;  // its fire went out in a block (the hiss: playEntityOnFireExtinguishedSound)
     u16 lava_hurts = 0;         // Entity.lavaHurt: once for each cell of lava it was found in this tick
+    // ---- what else a tick does to what has health (a living entity's), said likewise.
+    u8 hurts = 0;                 // kHurt*
+    bool eyes_in_water = false;   // EntityFluidInteraction: its eyes were in water when it last looked
+    bool in_powder_snow = false;  // Entity.isInPowderSnow, as this tick's blocks left it
+    // Entity.checkFallDamage: it came down this tick - Block.fallOn is to be run for the state
+    // it came down on, with how far it had fallen.
+    bool landed = false;
+    world::BlockState landed_on = 0;
+    double landed_distance = 0;
     // Entity.movementThisTick and finalMovementsThisTick. Vanilla keeps two lists; the first
     // only ever holds what move() recorded this tick and is emptied into the second before
     // anything reads either, so one array does: `moves` says that last[0] is this tick's and

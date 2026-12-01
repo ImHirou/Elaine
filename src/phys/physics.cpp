@@ -137,21 +137,35 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
     } current[2];  // FluidTags.WATER, LAVA: fluid::kWaterFamily, kLavaFamily
     double height[2] = {0, 0};
     bool any = false;
+    b.eyes_in_water = false;
     if (UNLIKELY(w.wet)) {
         const Aabb whole = box_of(k, m.pos);
         const Aabb box = world::inflated(whole, -0.001, -0.001, -0.001);  // Entity.getFluidInteractionBox
         const i32 x0 = floor_i(box.min[0]), y0 = floor_i(box.min[1]), z0 = floor_i(box.min[2]);
         const i32 x1 = ceil_i(box.max[0]) - 1, y1 = ceil_i(box.max[1]) - 1, z1 = ceil_i(box.max[2]) - 1;
         const double feet = whole.min[1];
+        const i32 eye_x = floor_i(m.pos[0]), eye_z = floor_i(m.pos[2]);
+        const double eye_y = m.pos[1] + static_cast<double>(k.eye_height);
         for (i32 x = x0; x <= x1; ++x) {
             for (i32 y = y0; y <= y1; ++y) {
                 for (i32 z = z0; z <= z1; ++z) {
                     const world::FluidState f = world::fluid_of(w.blocks.block(x, y, z));
                     if (LIKELY(!f)) continue;
-                    const double top = static_cast<double>(y) + static_cast<double>(world::fluid_height(w.blocks, f, x, y, z));
+                    const float stands = world::fluid_height(w.blocks, f, x, y, z);
+                    const double top = static_cast<double>(y) + static_cast<double>(stands);
                     if (top < box.min[1]) continue;
                     any = true;
                     const u32 tag = world::fluid_family(f);
+                    // FluidTracker.eyesInside: the cell its eyes are in, up to where the fluid
+                    // stands for a camera (FluidState.getHeightForCamera: all of the cell, for a
+                    // source under something whole).
+                    if (k.living && tag == world::fluid::kWaterFamily && x == eye_x && z == eye_z &&
+                        !(eye_y < static_cast<double>(y))) {
+                        const float camera =
+                            world::fluid_source(f) && world::face_sturdy(w.blocks.block(x, y + 1, z), world::kDown) ? 1.0f
+                                                                                                                    : stands;
+                        if (!(eye_y > static_cast<double>(y) + static_cast<double>(camera))) b.eyes_in_water = true;
+                    }
                     height[tag] = std::max(top - feet, height[tag]);
                     if (!k.pushed_by_fluid) continue;
                     double flow[3];
@@ -219,10 +233,41 @@ ALWAYS_INLINE Fate base_tick(World& w, const Kind& k, Motion& m, Body& b) {
     }
     if (in_lava(b)) b.fall_distance = b.fall_distance * 0.5;
     b.shows_fire = b.fire_ticks > 0;  // (lit later in this tick, by lava: seen from the next)
-    // checkBelowWorld (LivingEntity.onBelowWorld hurts it until it dies: nothing has health, gone)
-    if (UNLIKELY(m.pos[1] < static_cast<double>(w.blocks.min_y() - 64))) return Fate::kGone;
+    // checkBelowWorld: what is not alive is gone (Entity.onBelowWorld), what is, is hurt for as
+    // long as it falls on (LivingEntity.onBelowWorld).
+    if (UNLIKELY(m.pos[1] < static_cast<double>(w.blocks.min_y() - 64))) {
+        if (!k.living) return Fate::kGone;
+        b.hurts |= kHurtBelowWorld;
+    }
     b.first_tick = false;
     return Fate::kStays;
+}
+
+// Entity.isInWall: a sliver at the height of its eyes, four fifths as wide as it is, lies in the
+// collision shape of a block that suffocates (BlockState.isSuffocating: gp::suffocating).
+bool in_wall(const World& w, const Kind& k, const Motion& m, const Body& b) {
+    if (b.no_physics || w.open) return false;
+    const double half = static_cast<double>(k.width * 0.8f) / 2.0;  // AABB.ofSize(eyes, width, 1.0E-6, width)
+    const double eye = m.pos[1] + static_cast<double>(k.eye_height);
+    const double lo[3] = {m.pos[0] - half, eye - 1.0e-6 / 2.0, m.pos[2] - half};
+    const double hi[3] = {m.pos[0] + half, eye + 1.0e-6 / 2.0, m.pos[2] + half};
+    for (i32 x = floor_i(lo[0]); x <= floor_i(hi[0]); ++x) {
+        for (i32 y = floor_i(lo[1]); y <= floor_i(hi[1]); ++y) {
+            for (i32 z = floor_i(lo[2]); z <= floor_i(hi[2]); ++z) {
+                const BlockState s = w.blocks.block(x, y, z);
+                if (LIKELY(s == world::kAir) || !gp::suffocating(s)) continue;
+                bool dynamic = false;
+                const double origin[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
+                for (const world::Box& box : world::collision_boxes(s, dynamic)) {
+                    bool overlap = true;  // Shapes.joinIsNotEmpty: thinner than 1.0E-7 is nothing
+                    for (u32 a = 0; a < 3; ++a)
+                        overlap &= std::min(hi[a], origin[a] + box.max[a]) - std::max(lo[a], origin[a] + box.min[a]) > 1.0e-7;
+                    if (overlap) return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 // Level.containsAnyLiquid: is there a fluid in any cell the box reaches into? (BlockGetter.findBlocksIn)
@@ -493,7 +538,7 @@ bool collided_with_fluid(const Kind& k, const double from[3], const double to[3]
 // through that is not air is told (BlockState.entityInside), once a tick, and so is the fluid
 // in it, if the box met that. Returns the iterations it took, plus one.
 i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double to[3], i32 max_iterations,
-                     Seen& told, FluidEffects& fx) {
+                     Seen& told, FluidEffects& fx, const double old_pos[3]) {
     // (deflate(1.0E-5f); the box at the target is what decides `isPrecise`, which no block here asks for)
     const Aabb at_target = world::inflated(box_of(k, to), -9.999999747378752e-6, -9.999999747378752e-6, -9.999999747378752e-6);
     i32 last = 0;
@@ -512,8 +557,23 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock
             b.fall_distance = 0;
             b.stuck[0] = 0.25, b.stuck[1] = 0.05000000074505806, b.stuck[2] = 0.25;
-        } else if (inside != gp::kInsideNone) {
+        } else if (inside == gp::kInsideHoney) {
             honey_inside(k, m, b, x, y, z);
+        } else if (inside == gp::kInsideCactus) {  // CactusBlock.entityInside: whatever it is (what has no health takes none)
+            b.hurts |= kHurtCactus;
+        } else if (inside == gp::kInsideBerryBush || inside == gp::kInsideBerries) {
+            // SweetBerryBushBlock.entityInside: what lives - but a fox, and a bee - is held by it,
+            // and pricked by one that has grown if it moved sideways since its tick began (the
+            // server's own entities: oldPosition - position).
+            if (k.living && k.pricked_by_bushes) {
+                b.fall_distance = 0;
+                b.stuck[0] = 0.800000011920929, b.stuck[1] = 0.75, b.stuck[2] = 0.800000011920929;
+                if (inside == gp::kInsideBerries) {
+                    const double xs = std::fabs(old_pos[0] - m.pos[0]), zs = std::fabs(old_pos[2] - m.pos[2]);
+                    if (xs * xs + zs * zs > 0 && (xs >= 0.003000000026077032 || zs >= 0.003000000026077032))
+                        b.hurts |= kHurtBerries;
+                }
+            }
         }
         if (const world::FluidState f = world::fluid_of(s);
             UNLIKELY(f) && collided_with_fluid(k, from, to, x, y, z, world::fluid_height(w.blocks, f, x, y, z))) {
@@ -528,7 +588,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
 }
 
 // Entity.applyEffectsFromBlocks(List<Movement>)
-void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count) {
+// `old_pos`: Entity.oldPosition(), where it was when its tick began.
+void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
     if (b.no_physics) return;  // isAffectedByBlocks
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
     // about? (What is left of the method then - a fire that is out is counted as out - changes
@@ -554,9 +615,11 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
     const i32 fire_before = b.fire_ticks;
     if (b.on_ground) {  // Block.stepOn
         const BlockState s = block_at(w, on_pos(w, m, b, 0.2f));
-        if (material(s).flags & gp::kStepSlime) {  // SlimeBlock.stepOn
+        const u8 flags = material(s).flags;
+        if (UNLIKELY(flags & gp::kHotFloor) && k.living && !k.carefully) b.hurts |= kHurtHotFloor;  // MagmaBlock.stepOn
+        if (flags & gp::kStepSlime) {                                                               // SlimeBlock.stepOn
             const double abs_y = std::fabs(m.vel[1]);
-            if (abs_y < 0.1) {
+            if (abs_y < 0.1 && !k.carefully) {
                 const double scale = 0.4 + abs_y * 0.2;
                 m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * scale;
             }
@@ -579,13 +642,13 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
                 if (delta[axis] == 0) continue;
                 double to[3];  // Vec3.relative(axis.getPositive(), axisMove)
                 for (u32 a = 0; a < 3; ++a) to[a] = pos[a] + delta[axis] * (a == axis ? 1.0 : 0.0);
-                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx);
+                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx, old_pos);
                 pos[0] = to[0], pos[1] = to[1], pos[2] = to[2];
             }
         } else {
-            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx);
+            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx, old_pos);
         }
-        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx);
+        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos);
     }
     if (!fx.counting) return;
     flush(fx, b);  // insideEffectCollector.applyAndClear
@@ -677,7 +740,16 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     // fall is not counted in water.
     if (k.living && !b.in_water) update_fluids(w, k, m, b);
     if (!b.in_water && mv[1] < 0) b.fall_distance = b.fall_distance - static_cast<double>(static_cast<float>(mv[1]));
-    if (b.on_ground) b.fall_distance = 0;  // (Block.fallOn first: damage, which nothing takes)
+    if (b.on_ground) {
+        // "if (fallDistance > 0) onState.getBlock().fallOn(...)": what the block makes of the fall
+        // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
+        if (k.living && b.fall_distance > 0) {
+            b.landed = true;
+            b.landed_on = block_at(w, on_pos(w, m, b, 0.2f));
+            b.landed_distance = b.fall_distance;
+        }
+        b.fall_distance = 0;
+    }
     if ((moved_vertically && b.vertical_collision) || b.horizontal_collision) restitute(w, k, m, b, x_hit, z_hit, mv);
     // LivingEntity.getBlockSpeedFactor: Mth.lerp((float) MOVEMENT_EFFICIENCY, Entity's, 1) - which is
     // Entity's own for an efficiency of none, to the bit.
@@ -704,11 +776,11 @@ void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, cons
             b.finals = 2;
         }
     }
-    apply_effects(w, k, m, b, b.last, b.finals);
+    apply_effects(w, k, m, b, b.last, b.finals, old_pos);
 }
 
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b) {
-    apply_effects(w, k, m, b, b.last, b.finals);
+    apply_effects(w, k, m, b, b.last, b.finals, m.pos);
 }
 
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng) {
@@ -844,6 +916,10 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
 Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     look_around(w, k, m);
     if (UNLIKELY(base_tick(w, k, m, b) == Fate::kGone)) return Fate::kGone;
+    // LivingEntity.baseTick, behind Entity's: is its head in a wall - and its eyes in water, as
+    // the look at the fluids just now found them (what follows looks again, where it has moved to).
+    if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
+    if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // LivingEntity.aiStep: what is left of a velocity under 0.003 a tick is dropped.
     if (std::fabs(m.vel[0]) < 0.003) m.vel[0] = 0;
@@ -934,6 +1010,8 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.water_efficiency = v.water_movement_efficiency;
     k.movement_efficiency = v.movement_efficiency;
     k.burning_time = v.burning_time;
+    k.eye_height = info.eye_height;
+    k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
     return k;
 }
 
@@ -965,6 +1043,10 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
         x.splash_volume != y.splash_volume || !same_bits(x.water_height, y.water_height) ||
         !same_bits(x.lava_height, y.lava_height) || x.fire_ticks != y.fire_ticks || x.fire_immune != y.fire_immune ||
         x.shows_fire != y.shows_fire || x.burned != y.burned || x.extinguished != y.extinguished || x.lava_hurts != y.lava_hurts)
+        return false;
+    // (Its eyes in water are a state it may rest in - whether it holds its breath there is its keeper's to say.)
+    if (((x.hurts ^ y.hurts) & ~kEyesInWater) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||
+        x.in_powder_snow != y.in_powder_snow)
         return false;
     if (x.has_support && (x.support[0] != y.support[0] || x.support[1] != y.support[1] || x.support[2] != y.support[2]))
         return false;

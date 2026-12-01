@@ -29,18 +29,32 @@ from mcgen import die, jar_for
 
 # Block hooks that act on an entity. A placeable block may only override them in a class listed
 # here: (hook, declaring class) -> the Material field that stands for it, or None when what the
-# hook does needs things the server does not have (health: nothing takes fall or contact damage).
+# hook does is not for an entity's physics to do (a sound, a block that is trampled).
 ENTITY_HOOKS = ("entityInside", "stepOn", "fallOn", "bounceOn", "getEntityInsideCollisionShape", "getFriction", "getSpeedFactor",
                 "getJumpFactor", "getBounceRestitution", "getFallDistanceReduction")
 PORTED_ENTITY_HOOKS = {
     ("entityInside", "WebBlock"): "kInsideWeb",        # Entity.makeStuckInBlock
     ("entityInside", "HoneyBlock"): "kInsideHoney",    # sliding down its side
     ("stepOn", "SlimeBlock"): "kStepSlime",            # slows what walks on it
-    ("fallOn", "SlimeBlock"): None,                    # no fall damage
-    ("fallOn", "HayBlock"): None,                      # a fifth of the fall damage
-    ("fallOn", "HoneyBlock"): None,                    # a fifth of it, a sound and particles (not sent)
-    ("stepOn", "MagmaBlock"): None,                    # burns the living
+    ("fallOn", "SlimeBlock"): "kFallSlime",            # no fall damage
+    ("fallOn", "HayBlock"): "kFallHay",                # a fifth of the fall damage
+    ("fallOn", "HoneyBlock"): "kFallHoney",            # a fifth of it, a sound and particles (not sent)
+    ("stepOn", "MagmaBlock"): "kHotFloor",             # burns the living
+    ("entityInside", "CactusBlock"): "kInsideCactus",
+    ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
 }
+# What hurts: read off these classes for every block, placeable or not - the world's generator
+# puts a cactus where no player can, and what lives is pricked by it all the same.
+#   Block.fallOn, the classes with their own (how far the fall counts, and what for):
+FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow"]
+FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kFallSlime", "PowderSnowBlock": "kFallPowderSnow",
+           "PointedDripstoneBlock": "kFallPlain",   # (but its tip, pointing up: STALAGMITE_TIP below)
+           "FarmlandBlock": "kFallPlain", "TurtleEggBlock": "kFallPlain"}   # (trampled first - not here - then Block's)
+#   Block.stepOn: of what an entity's health or speed is concerned by
+STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor"}
+STEP_ON_NOTHING = {"RedStoneOreBlock", "SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)
+#   BlockBehaviour.entityInside
+HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "WallHangingSignBlock"}   # (the plank it hangs from, by its axis)
@@ -54,9 +68,10 @@ MATERIAL_FLAGS = [
     ("kStepSlime", 0x20, "SlimeBlock.stepOn: what stands on it nearly still loses most of its horizontal speed"),
     ("kOwnSpeedFactor", 0x40, "the block of water, a bubble column: what is in it is slowed by it alone, whatever is under it "
                               "(Entity.getBlockSpeedFactor)"),
+    ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
-INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney"]
+INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock"]
@@ -199,7 +214,7 @@ def living_declarations(version: str, classes: set[str]) -> dict[str, set[str]]:
 
 
 def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids: list, game: dict, tagged, placeable: set[str],
-         entity_ids: dict[str, int], cfloat32) -> dict:
+         entity_ids: dict[str, int], cfloat32, report: dict) -> dict:
     """`st`: blockdata's per-state columns; `shapes`: its collision shapes (lists of boxes), `grids`:
     the same shapes as grids (x, y, z: coordinates; cells: '0' / '1' in BitSetDiscreteVoxelShape's order);
     `tagged(name)`: the block ids of a block tag; `placeable`: names of the blocks that can be placed."""
@@ -274,7 +289,19 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if "getEntityInsideCollisionShape" in gb["hooks"] and ("LiquidBlockContainer" in gb["interfaces"] or "LiquidBlock" in gb["class"]):
             die(f"{name}: holds a fluid, and {gb['hooks']['getEntityInsideCollisionShape']}.getEntityInsideCollisionShape is not "
                 "the whole block: phys::check_inside_leg does not ask")
-        inside = "kInsideNone"
+        inside = HURTS_INSIDE.get(gb["hooks"].get("entityInside"), "kInsideNone")
+        fall = "kFallPlain"
+        if "fallOn" in gb["hooks"]:
+            if gb["hooks"]["fallOn"] not in FALL_ON:
+                die(f"{name}: {gb['hooks']['fallOn']}.fallOn - read it, then gen_physics.FALL_ON")
+            fall = FALL_ON[gb["hooks"]["fallOn"]]
+        if "stepOn" in gb["hooks"]:
+            if gb["hooks"]["stepOn"] in STEP_ON:
+                f |= flag[STEP_ON[gb["hooks"]["stepOn"]]]
+            elif gb["hooks"]["stepOn"] not in STEP_ON_NOTHING:
+                die(f"{name}: {gb['hooks']['stepOn']}.stepOn - read it, then gen_physics.STEP_ON")
+        if "getFallDistanceReduction" in gb["hooks"]:
+            die(f"{name}: {gb['hooks']['getFallDistanceReduction']}.getFallDistanceReduction computes: gen_physics takes the setting")
         if name in placeable:
             for hook in ENTITY_HOOKS:
                 if hook not in gb["hooks"]:
@@ -285,25 +312,43 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
                 what = PORTED_ENTITY_HOOKS[key]
                 if what in INSIDE:
                     inside = what
-                elif what:
+                elif what in flag:
                     f |= flag[what]
             if "getCollisionShape" in gb["hooks"] and gb["hooks"]["getCollisionShape"] not in CONSTANT_COLLISION_SHAPE:
                 die(f"{name}: a placeable block whose collision shape {gb['hooks']['getCollisionShape']} computes")
             if s["dynamicShape"]:
                 die(f"{name}: a placeable block with a dynamic shape")
-        m = (s["friction"], s["speedFactor"], s["jumpFactor"], s["bounceRestitution"], f, inside)
+        m = (s["friction"], s["speedFactor"], s["jumpFactor"], s["bounceRestitution"], f, inside, fall, s["fallDistanceReduction"])
         if m not in materials:
             materials.append(m)
         material_of.append(materials.index(m))
-    default = (0.6, 1.0, 1.0, 0.0, 0, "kInsideNone")
+    default = (0.6, 1.0, 1.0, 0.0, 0, "kInsideNone", "kFallPlain", 0.0)
     if default not in materials:
         die("no block has the default material")
+    # A state that is another thing to an entity than its block is: the tip of a stalagmite
+    # (PointedDripstoneBlock.fallOn asks TIP_DIRECTION and THICKNESS), a berry bush that has grown
+    # (SweetBerryBushBlock.entityInside: AGE).
+    state_material: dict[int, int] = {}
+
+    def override(block: str, properties: dict, change) -> None:
+        bid = block_names.index(block)
+        made = change(materials[material_of[bid]])
+        if made not in materials:
+            materials.append(made)
+        hit = [sx["id"] for sx in report[block]["states"] if all(sx.get("properties", {}).get(k) in v for k, v in properties.items())]
+        if not hit:
+            die(f"{block}: no state with {properties}")
+        for sid in hit:
+            state_material[sid] = materials.index(made)
+    override("minecraft:pointed_dripstone", {"vertical_direction": ("up",), "thickness": ("tip",)},
+             lambda m: m[:6] + ("kFallStalagmite", m[7]))
+    override("minecraft:sweet_berry_bush", {"age": ("1", "2", "3")}, lambda m: m[:5] + ("kInsideBerries",) + m[6:])
     # Air's material first: the entity code asks for the material of the block under an entity
     # in the air more often than for any other.
     order = sorted(range(len(materials)), key=lambda i: (materials[i] != default, i))
     rank = {old: new for new, old in enumerate(order)}
-    if len(materials) > 16:
-        die(f"{len(materials)} block materials: kState has four bits for them")
+    if len(materials) > 32:
+        die(f"{len(materials)} block materials: kState has five bits for them")
 
     # ---- kState
     state = bytearray(n)
@@ -321,7 +366,12 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if name in placeable:
             if sid < 0:
                 die(f"{name}: a placeable block whose collision shape depends on who asks")
-        state[i] = kind | (4 if is_large else 0) | rank[material_of[bid]] << 4
+        state[i] = kind | (4 if is_large else 0) | rank[state_material.get(i, material_of[bid])] << 3
+    # BlockState.isSuffocating, a bit a state (gamedata: asked of every state).
+    choking = game["states"]["columns"]["suffocating"]
+    if len(choking) != n:
+        die("gamedata/states.json: `suffocating` is not a column of every state - run: mcgen.py gamedata")
+    choking_words = [sum(1 << b for b in range(64) if w * 64 + b < n and choking[w * 64 + b]) for w in range((n + 63) // 64)]
 
     o = [hdr, """
 #include "entities.hpp"
@@ -336,7 +386,7 @@ inline constexpr unsigned char kShapeCube = 1;     //   the full block (Shapes.b
 inline constexpr unsigned char kShapeBox = 2;      //   one box off the 1/8 grid: a shape of one cell (a chest, honey)
 inline constexpr unsigned char kShapeGrid = 3;     //   cells: kShapes[state::collision_of(state)]
 inline constexpr unsigned char kLarge = 0x4;       // BlockState.hasLargeCollisionShape(): reaches out of its block
-inline constexpr unsigned kMaterialShift = 4;      // kMaterials[kState[state] >> 4]
+inline constexpr unsigned kMaterialShift = 3;      // kMaterials[kState[state] >> 3]
 inline constexpr unsigned char kState[] = {
 #embed "state_physics.bin"
 };
@@ -349,19 +399,31 @@ struct Material {
     float bounce;           // Block.getBounceRestitution()
     unsigned char flags;
     unsigned char inside;   // kInside*: BlockBehaviour.entityInside
+    unsigned char fall;     // kFall*: Block.fallOn, of what lands on it
+    float fall_reduction;   // Block.getFallDistanceReduction(): how much of a fall onto it does not count (a bed)
 };
 """]
+    o.append("// Block.fallOn: Block's (the fall, less what the block takes off it), a fifth of it (hay; honey), none\n"
+             "// (slime), a stalagmite's tip (two and a half blocks more, twice over), a sound and no more (powder snow)\n")
+    for i, name in enumerate(FALLS):
+        o.append(f"inline constexpr unsigned char {name} = {i};\n")
     for name, value, why in MATERIAL_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{value:X};  // {why}\n")
     for i, name in enumerate(INSIDE):
         o.append(f"inline constexpr unsigned char {name} = {i};\n")
     o.append(f"inline constexpr Material kMaterials[{len(materials)}] = {{\n")
     for old in order:
-        fr, sp, ju, bo, f, inside = materials[old]
+        fr, sp, ju, bo, f, inside, fall, reduction = materials[old]
         users = [block_names[b].split(":", 1)[1] for b in range(len(block_names)) if material_of[b] == old]
-        note = ", ".join(users[:4]) + (f" and {len(users) - 4} more" if len(users) > 4 else "")
-        o.append(f"    {{{cfloat32(fr)}, {cfloat32(sp)}, {cfloat32(ju)}, {cfloat32(bo)}, 0x{f:X}, {inside}}},  // {note}\n")
+        note = ", ".join(users[:4]) + (f" and {len(users) - 4} more" if len(users) > 4 else "") if users else "some states of a block"
+        o.append(f"    {{{cfloat32(fr)}, {cfloat32(sp)}, {cfloat32(ju)}, {cfloat32(bo)}, 0x{f:X}, {inside}, {fall}, "
+                 f"{cfloat32(reduction)}}},  // {note}\n")
     o.append("};\n")
+    o.append("\n// BlockState.isSuffocating(): a block an entity's head is in takes its breath (Entity.isInWall). A bit a state.\n"
+             f"inline constexpr unsigned long long kSuffocating[{len(choking_words)}] = {{\n")
+    for i in range(0, len(choking_words), 4):
+        o.append("    " + ", ".join(f"0x{w:X}ull" for w in choking_words[i:i + 4]) + ",\n")
+    o.append("};\nconstexpr bool suffocating(unsigned state) { return (kSuffocating[state >> 6] >> (state & 63)) & 1; }\n")
 
     o.append("""
 // ---- collision shapes as vanilla holds them (VoxelShape): per axis a list of coordinates,

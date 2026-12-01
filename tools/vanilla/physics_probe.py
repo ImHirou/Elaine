@@ -580,6 +580,75 @@ def scenarios() -> list[Sc]:
                    ("movement_efficiency", 0.2), ("water_movement_efficiency", 0.4)),
        blocks=snake(walls=2), ticks=140)
 
+    # ------------------------------------------------------------------ what hurts
+    # What a tick takes of something that has health: a fall and what it lands on, lava and the
+    # fire it leaves, the water over its eyes, a wall around its head, the void, a floor that
+    # burns, a cactus, a bush. Recorded with `Health` (a float), `Air`, `HurtTime` and `DeathTime`
+    # beside where it is - and to the tick it is gone in, where it dies. A pig mostly (it cannot
+    # walk: a speed of none), and a giant where a pig would swim.
+    def hu(name, kind, pos, motion=(0.0, 0.0, 0.0), attributes=(), **kw):
+        if kind != "armor_stand":
+            attributes = (("movement_speed", 0.0),) + tuple(attributes)
+            kw["nbt"] = "PersistenceRequired:1b" + ("," + kw["nbt"] if kw.get("nbt") else "")
+        S.append(Sc("hurt_" + name, kind, pos, motion, attributes=tuple(attributes), **kw))
+
+    hay, honey, magma = "minecraft:hay_block", "minecraft:honey_block", "minecraft:magma_block"
+    # (The low ones first: where there are more scenarios than plots on a level, a second level stands over the first of them.)
+    # a short fall - three blocks are safe, each one more is a point; a cactus beside it; a bush it goes through
+    hu("fall_3", "pig", (0.5, 3.0, 0.5), ticks=40)
+    hu("fall_4", "pig", (0.5, 4.0, 0.5), ticks=40)
+    hu("fall_5_5", "pig", (0.5, 5.5, 0.5), ticks=40)
+    hu("cactus_pig", "pig", (0.6, 0.0, 0.5), on_ground=True, ticks=60,
+       blocks=((1, -2, 0, stone), (1, -1, 0, "minecraft:sand"), (1, 0, 0, "minecraft:cactus")))
+    hu("cactus_far", "pig", (0.5, 0.0, 0.5), on_ground=True, ticks=30,
+       blocks=((1, -2, 0, stone), (1, -1, 0, "minecraft:sand"), (1, 0, 0, "minecraft:cactus")))
+    hu("berries_pig", "pig", (-0.5, 0.0, 0.5), (0.45, 0.0, 0.0), floor="minecraft:dirt", on_ground=True, ticks=80,
+       blocks=((0, 0, 0, "minecraft:sweet_berry_bush[age=2]"), (1, 0, 0, "minecraft:sweet_berry_bush[age=3]")))
+    hu("berries_drop", "pig", (0.5, 3.0, 0.5), (0.0, 0.0, 0.02), floor="minecraft:dirt", ticks=60,
+       blocks=((0, 0, 0, "minecraft:sweet_berry_bush[age=1]"),))
+    hu("berries_young", "pig", (-0.5, 0.0, 0.5), (0.45, 0.0, 0.0), floor="minecraft:dirt", on_ground=True, ticks=60,
+       blocks=((0, 0, 0, "minecraft:sweet_berry_bush[age=0]"),))
+    hu("berries_fox", "fox", (-0.5, 0.0, 0.5), (0.45, 0.0, 0.0), floor="minecraft:dirt", on_ground=True, ticks=40,
+       blocks=((0, 0, 0, "minecraft:sweet_berry_bush[age=3]"),))
+    # a fall: three blocks are safe, each one more is a point - and the last of them kills
+    hu("fall_10", "pig", (0.5, 10.0, 0.5), ticks=50)
+    hu("fall_13", "pig", (0.5, 13.0, 0.5), ticks=80)
+    hu("fall_giant", "giant", (0.5, 23.0, 0.5), ticks=80)
+    hu("fall_off_a_ledge", "pig", (-0.6, 4.0, 0.5), (0.6, 0.0, 0.0), blocks=tuple((x, y, 0, stone) for x in (-2, -1) for y in (0, 1, 2, 3)),
+       on_ground=True, ticks=60)
+    # ...onto what takes some of it: hay and honey a fifth, a bed half, slime all
+    hu("fall_hay", "pig", (0.5, 13.0, 0.5), floor=hay, ticks=50)
+    hu("fall_honey", "pig", (0.5, 13.0, 0.5), floor=honey, ticks=50)
+    hu("fall_slime", "pig", (0.5, 10.0, 0.5), floor=slime, ticks=160)
+    hu("fall_bed", "pig", (0.5, 13.0, 0.5), ticks=120,
+       blocks=((0, 0, -1, "minecraft:white_bed[part=head,facing=north] strict"), (0, 0, 0, "minecraft:white_bed[part=foot,facing=north] strict")))
+    # (No stalagmite: pointed dripstone stands a little off the middle of its block, by where the block is - an offset
+    # the collision code here has no word for, so nothing lands on one. PointedDripstoneBlock.fallOn is in the tables.)
+    hu("fall_water", "giant", (0.5, 20.0, 0.5), blocks=pool(2, 2), ticks=100)
+    # lava: four points whenever a hit counts, and the fire it lights goes on when the lava is gone
+    hu("lava_giant", "giant", (0.5, 1.0, 0.5), blocks=pool(2, 1, L), ticks=80)
+    hu("lava_goes", "giant", (0.5, 1.0, 0.5), blocks=pool(2, 1, L), ticks=160,
+       events=tuple((20, x, 0, z, "minecraft:air") for x in range(-2, 3) for z in range(-2, 3)))
+    hu("lava_horse", "skeleton_horse", (0.5, 3.5, 0.5), blocks=pool(1, 2, L, walls=5), ticks=90)
+    hu("lava_piglin", "zombified_piglin", (0.5, 3.5, 0.5), blocks=pool(1, 2, L, walls=5), ticks=60)     # (immune to fire)
+    hu("fire_giant", "giant", (0.5, 0.0, 0.5), nbt="Fire:100s", on_ground=True, ticks=130)
+    hu("fire_pig", "pig", (0.5, 0.0, 0.5), nbt="Fire:230s", on_ground=True, ticks=260)
+    # its breath: gone, it is hurt every twentieth tick; one that breathes water keeps what it has
+    hu("drown_giant", "giant", (0.5, 0.0, 0.5), blocks=pool(2, 12), nbt="Air:30s", on_ground=True, ticks=130)
+    hu("drown_out", "giant", (0.5, 0.0, 0.5), blocks=pool(2, 12), nbt="Air:5s", on_ground=True, ticks=120,
+       events=tuple((40, x, y, z, "minecraft:air") for y in range(11, 5, -1) for x in range(-2, 3) for z in range(-2, 3)))
+    hu("drown_drowned", "drowned", (0.5, 3.5, 0.5), blocks=pool(1, 2, walls=5) + roof, nbt="Air:10s", ticks=60)
+    # a block where its head is; a floor that burns - not what is immune to fire; a cactus beside it; a bush
+    # (A giant: a pig with a block around its head jumps as chance has it.)
+    hu("wall_giant", "giant", (0.5, 0.0, 0.5), on_ground=True, ticks=100,
+       events=tuple((5, x, 10, z, stone) for x in range(-2, 3) for z in range(-2, 3)) +
+       tuple((60, x, 10, z, "minecraft:air") for x in range(-2, 3) for z in range(-2, 3)))
+    hu("magma_pig", "pig", (0.5, 0.5, 0.5), floor=magma, ticks=130)
+    hu("magma_piglin", "zombified_piglin", (0.5, 0.5, 0.5), floor=magma, ticks=30)
+    # below the world: four points whenever a hit counts, until nothing is left
+    hu("void_pig", "pig", (0.5, 0.0, 0.5), at=(-1040, -131, 1040), floor=None, ticks=70)
+    hu("void_giant", "giant", (0.5, 0.0, 0.5), at=(-1056, -131, 1056), floor=None, ticks=60)
+
     floors = [stone, stone, ice, "minecraft:soul_sand", "minecraft:slime_block", "minecraft:honey_block", "minecraft:packed_ice", "minecraft:mud"]
     obstacles = ["minecraft:stone_slab[type=bottom]", "minecraft:oak_stairs[facing=east,half=bottom]", "minecraft:oak_fence",
                  "minecraft:cobblestone_wall", "minecraft:chest[facing=north]", "minecraft:cobweb", "minecraft:white_carpet",
@@ -755,6 +824,10 @@ FALL = re.compile(r"\bfall_distance: " + NUM + "d")
 FUSE = re.compile(r"\bfuse: (-?\d+)s")
 FIRE = re.compile(r"\bFire: (-?\d+)s")
 HEALTH = re.compile(r"\bHealth: (-?\d+)s")       # an item's (what lives has a float)
+LIFE = re.compile(r"\bHealth: " + NUM + "f")      # ...which is this
+AIR = re.compile(r"\bAir: (-?\d+)s")
+HURT_TIME = re.compile(r"\bHurtTime: (-?\d+)s")
+DEATH_TIME = re.compile(r"\bDeathTime: (-?\d+)s")
 DUMP = re.compile(r"^(e\d+) has the following entity data: (.*)$")
 
 
@@ -812,13 +885,17 @@ def record(out_path: str, only: str | None) -> None:
         for si, sc in enumerate(scs):
             ox, oy, oz = sc.origin
             sc.abs_blocks = []
+            # (What an earlier run left where this plot is - one that was cut short, or built higher - is gone first.)
+            if oy - 6 >= -64:
+                v.cmd(f"fill {ox - 3} {oy - 6} {oz - 3} {ox + 3} {oy + 12} {oz + 3} minecraft:air")
             if sc.floor:
                 v.cmd(f"fill {ox - 3} {oy - 1} {oz - 3} {ox + 3} {oy - 1} {oz + 3} {sc.floor}")
                 sc.abs_blocks += [(ox + dx, oy - 1, oz + dz, sc.floor) for dx in range(-3, 4) for dz in range(-3, 4)]
             for dx, dy, dz, block in sc.blocks:
+                # ("... strict": set as it is written - half a bed would not stay otherwise.)
                 v.cmd(f"setblock {ox + dx} {oy + dy} {oz + dz} {block}")
                 sc.abs_blocks = [b for b in sc.abs_blocks if b[:3] != (ox + dx, oy + dy, oz + dz)]
-                sc.abs_blocks.append((ox + dx, oy + dy, oz + dz, block))
+                sc.abs_blocks.append((ox + dx, oy + dy, oz + dz, block.removesuffix(" strict")))
         v.cmd("say FIXTURES")
         _, before = v.until(r"\[Server\] FIXTURES", 60)
         bad = [line for line in before if "<--[HERE]" in line or "Unknown" in line or "Incorrect" in line or "Expected" in line]
@@ -932,6 +1009,12 @@ def record(out_path: str, only: str | None) -> None:
                 state["fire"] = int(FIRE.search(nbt).group(1))
                 if health:
                     state["health"] = int(health.group(1))
+                life = LIFE.search(nbt)
+                if life:    # what lives: how much of it, the breath it holds, how long it flinches and dies
+                    state["life"] = float(life.group(1))
+                    state["air"] = int(AIR.search(nbt).group(1))
+                    state["hurt_time"] = int(HURT_TIME.search(nbt).group(1))
+                    state["death_time"] = int(DEATH_TIME.search(nbt).group(1))
                 by_tag[tag]["states"].append(state)
             if t == 0 and len(got) != len(entities):
                 raise SystemExit(f"{len(entities) - len(got)} entities were not summoned: {sorted(set(by_tag) - set(got))[:10]}")
@@ -968,7 +1051,7 @@ def record(out_path: str, only: str | None) -> None:
             v.cmd("kill @e[tag=phys]")
             for sc in scs:
                 ox, oy, oz = sc.origin
-                v.cmd(f"fill {ox - 3} {oy - 6} {oz - 3} {ox + 3} {oy + 8} {oz + 3} minecraft:air")
+                v.cmd(f"fill {ox - 3} {oy - 6} {oz - 3} {ox + 3} {oy + 12} {oz + 3} minecraft:air")
             if difficulty:
                 v.cmd(f"difficulty {difficulty}")
             v.cmd("tick unfreeze")
@@ -982,7 +1065,7 @@ def record(out_path: str, only: str | None) -> None:
             bot.c.close()
         v.stop()
 
-    out = {"version": VERSION, "format": 3, "scenarios": [
+    out = {"version": VERSION, "format": 4, "scenarios": [
         {"name": sc.name, "kind": sc.kind, "origin": sc.origin, "ticks": sc.ticks, "step_height": sc.step_height, "on_ground": sc.on_ground,
          "fireproof": sc.fireproof, "attributes": [list(a) for a in sc.attributes],
          "blocks": [list(b) for b in sorted(sc.abs_blocks)], "entities": sc.ents,
@@ -1012,6 +1095,8 @@ def emit(in_path: str, out_path: str) -> None:
     rec = json.load(open(in_path))
     v2 = rec.get("format", 1) >= 2
     v3 = rec.get("format", 1) >= 3
+    v4 = rec.get("format", 1) >= 4      # (PHYSVEC4: `--only '^hurt_'` into physics_hurt.bin) with every state what lives has of
+                                        # health - a float - and of air, and how long it flinches and dies
 
     def text(v: str) -> bytes:
         raw = v.encode()
@@ -1024,7 +1109,7 @@ def emit(in_path: str, out_path: str) -> None:
     recorded = [sc for sc in rec["scenarios"] if sc["name"] in known]    # (a scenario taken off the list since is left out)
     distance = int(re.search(r"^simulation-distance=(\d+)$", (SERVER_DIR / "server.properties").read_text(), re.M).group(1))
     forced = sorted({(sc["origin"][0] >> 4, sc["origin"][2] >> 4) for sc in recorded if known[sc["name"]].at is not None})
-    o = bytearray((b"PHYSVEC3" if v3 else b"PHYSVEC2" if v2 else b"PHYSVEC1") +
+    o = bytearray((b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else b"PHYSVEC2" if v2 else b"PHYSVEC1") +
                   struct.pack("<iiiI", int(BOT_AT[0] // 16), int(BOT_AT[2] // 16), distance, len(forced)))
     for cx, cz in forced:
         o += struct.pack("<iiii", cx - 1, cz - 1, cx + 1, cz + 1)
@@ -1054,7 +1139,8 @@ def emit(in_path: str, out_path: str) -> None:
             last = 0
             for t in range(1, len(st)):
                 if (st[t] is None or st[t - 1] is None or st[t]["pos"] != st[t - 1]["pos"] or st[t]["on_ground"] != st[t - 1]["on_ground"] or
-                        st[t].get("fire") != st[t - 1].get("fire")):
+                        st[t].get("fire") != st[t - 1].get("fire") or
+                        any(st[t].get(k) != st[t - 1].get(k) for k in ("life", "air", "hurt_time", "death_time"))):
                     last = t
             keep = max(keep, last)
         keep = max([keep] + [when for when, *_ in events]) + 26
@@ -1064,10 +1150,13 @@ def emit(in_path: str, out_path: str) -> None:
             for s_ in st:
                 if s_ is None:
                     o += struct.pack("<Bi7d", 2, 0, *([0.0] * 7)) + (struct.pack("<hh", 0, 0) if v2 else b"")
+                    o += struct.pack("<fhhh", 0.0, 0, 0, 0) if v4 else b""
                 else:
                     o += struct.pack("<Bi7d", 1 if s_["on_ground"] else 0, s_.get("fuse", 0), *s_["pos"], *s_["motion"], s_["fall"])
                     if v2:
                         o += struct.pack("<hh", s_["fire"], s_.get("health", 0))
+                    if v4:
+                        o += struct.pack("<fhhh", s_.get("life", 0.0), s_.get("air", 0), s_.get("hurt_time", 0), s_.get("death_time", 0))
             states += len(st)
     Path(out_path).write_bytes(bytes(o))
     print(f"wrote {out_path}: {len(recorded)} scenarios, {states} states, {len(o)} bytes")

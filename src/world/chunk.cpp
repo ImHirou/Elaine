@@ -51,7 +51,8 @@ i32 find_lowest_source(const Chunk& c, const Layout& l, i32 top_section, u32 lx,
 u32 section_traits(BlockState s) {
     const u32 p = physics::kState[s];
     const physics::Material& m = physics::kMaterials[p >> physics::kMaterialShift];
-    return ((p & physics::kLarge) ? 1u : 0u) | ((m.inside != physics::kInsideNone || (m.flags & physics::kStepSlime)) ? 2u : 0u) |
+    return ((p & physics::kLarge) ? 1u : 0u) |
+           ((m.inside != physics::kInsideNone || (m.flags & (physics::kStepSlime | physics::kHotFloor))) ? 2u : 0u) |
            ((m.flags & physics::kFallResetting) ? 4u : 0u);
 }
 

@@ -4559,7 +4559,8 @@ def afloat(srv: Server):
     assert -46.0 <= data("@e[type=item,limit=1]", "Pos")[1] < -44.1
 
     # A pig in the lava: it burns - the flag everyone is shown - and goes on burning; in the water it is put out.
-    run_command(a, "summon pig -992.5 -45.0 1016.5")
+    # (One that nothing hurts: what the lava takes of a pig is the_world_hurts' to tell.)
+    run_command(a, "summon pig -992.5 -45.0 1016.5 {Invulnerable:1b}")
     step_game(a, 3)
     pig = next(iter(of_type(a, "kPig").values()))
     assert pig.data[D_FLAGS] == (BYTE, 0x01) and data("@e[type=pig,limit=1]", "Fire") == [300], pig.data
@@ -7326,6 +7327,101 @@ def a_mob_dies(srv: Server):
     said('summon armor_stand ~ ~ ~4 {Tags:["s"]}')
     assert said("damage @e[tag=s,limit=1] 1") == failure(tr("commands.damage.invulnerable"))
     assert said("kill @e[tag=s]")["translate"] == "commands.kill.success.single"
+
+
+@test()
+def the_world_hurts(srv: Server):
+    """What a tick takes of a mob (Game::tick_health, in the order of LivingEntity's tick): a fall
+    by the blocks past three - with the thud of its kind - and all of it from high enough; lava
+    and the fire it lights; the breath it holds under water; a wall around its head; a floor of
+    magma; the void. Counted in ticks of the game, which the scenario steps.
+    The same ticks on a vanilla server are tests/unit/data/physics_hurt.bin, which the unit test
+    replays health and all (tools/vanilla/physics_probe.py)."""
+    a = wet_start(srv)
+    T = mc.DAMAGE_TYPE
+
+    def said(line: str, ticks: int = 3) -> dict:
+        got = run_command(a, line, ticks)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    def health(tag: str):
+        got = said(f"data get entity @e[tag={tag},limit=1] Health")
+        return None if got == failure(tr("argument.entity.notfound.entity")) else float(got["with"][-1]["extra"][0]["text"])
+
+    def pig(tag: str, x: int, y: float, more: str = "") -> int:
+        before = set(of_type(a, "kPig"))
+        assert said(f'summon pig {x}.5 {y} 20.5 {{Tags:["{tag}"]{more}}}')["translate"] == "commands.summon.success"
+        settle(a)
+        (eid,) = set(of_type(a, "kPig")) - before
+        return eid
+
+    # ---- a fall: ten blocks are seven points and a big thud; thirteen are all it has
+    eid = pig("ten", 12, -50.0)
+    step_game(a, 25)
+    assert health("ten") == 3.0
+    assert a.damage_events[-1] == (eid, T["minecraft:fall"], None, None, None)
+    assert a.sounds[-2][0] == mc.SOUND["kEntityGenericBigFall"] and a.sounds[-1][0] == mc.SOUND["kEntityPigHurt"], a.sounds[-2:]
+    eid = pig("four", 14, -56.0)
+    step_game(a, 15)
+    assert health("four") == 9.0 and a.sounds[-2][0] == mc.SOUND["kEntityGenericSmallFall"]
+    eid = pig("far", 16, -47.0)
+    step_game(a, 25)
+    assert health("far") is None and ("entity_event", eid, 3) in a.entity_log and a.sounds[-1][0] == mc.SOUND["kEntityPigDeath"]
+    # ...and hay takes four fifths of it
+    run_command(a, "setblock 18 -61 20 hay_block")
+    pig("hay", 18, -47.0)
+    step_game(a, 25)
+    assert health("hay") == 8.0
+    step_game(a, 20)        # (the dead one is gone)
+
+    # ---- lava: four points, a fire, and the fire's own point every second when the lava is gone
+    run_command(a, "fill 21 -60 19 23 -60 21 stone")
+    run_command(a, "setblock 22 -60 20 lava")
+    eid = pig("lava", 22, -59.5)
+    step_game(a, 2)
+    assert health("lava") == 6.0 and a.damage_events[-1][:2] == (eid, T["minecraft:lava"])
+    assert a.entities[eid].data[D_FLAGS][1] & 0x01, "it burns, and is seen to"
+    run_command(a, "setblock 22 -60 20 air")
+    step_game(a, 30)
+    assert health("lava") == 5.0 and a.damage_events[-1][:2] == (eid, T["minecraft:on_fire"])
+    run_command(a, "kill @e[tag=lava]")
+
+    # ---- its breath: with five ticks of air, hurt twenty ticks after the last is gone - and again twenty on
+    run_command(a, "fill 25 -60 19 27 -59 21 stone")
+    run_command(a, "fill 26 -60 20 26 -59 20 water")
+    eid = pig("wet", 26, -60.0, ",Air:5")
+    step_game(a, 24)
+    assert health("wet") == 10.0
+    step_game(a, 1)
+    assert health("wet") == 8.0 and a.damage_events[-1][:2] == (eid, T["minecraft:drown"]) and ("entity_event", eid, 67) in a.entity_log
+    step_game(a, 20)
+    assert health("wet") == 6.0
+    run_command(a, "fill 26 -60 20 26 -59 20 air")      # out of it, four points of air a tick come back
+    step_game(a, 3)
+    assert said("data get entity @e[tag=wet,limit=1] Air")["with"][-1]["extra"][0]["text"] == "12"
+    run_command(a, "kill @e[tag=wet]")
+
+    # ---- a wall around its head, a floor that burns: a point whenever a hit counts
+    eid = pig("wall", 29, -60.0)
+    step_game(a, 2)
+    run_command(a, "setblock 29 -60 20 stone")
+    step_game(a, 11)
+    assert health("wall") == 8.0 and a.damage_events[-1][:2] == (eid, T["minecraft:in_wall"])
+    run_command(a, "kill @e[tag=wall]")
+    run_command(a, "setblock 31 -61 20 magma_block")
+    eid = pig("hot", 31, -60.0)
+    step_game(a, 12)
+    assert health("hot") == 8.0 and a.damage_events[-1][:2] == (eid, T["minecraft:hot_floor"])
+    run_command(a, "kill @e[tag=hot]")
+    # (A cactus and a berry bush are the generator's to put there - no command sets one: the recording has them.)
+
+    # ---- below the world: four points whenever a hit counts, until nothing is left
+    eid = pig("void", 36, -131.0)
+    step_game(a, 1)
+    assert health("void") == 6.0 and a.damage_events[-1][:2] == (eid, T["minecraft:out_of_world"])
+    step_game(a, 20)
+    assert health("void") is None
 
 
 @test()

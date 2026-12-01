@@ -250,16 +250,26 @@ void Game::tick_living(u32 slot, u32 row) {
     if (UNLIKELY(first_tick))
         change_attribute(row, entity::attr::kMovementSpeed,
                          [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
-    took_fire(row, mv.body, before, true);  // (what burns, burns on: nothing takes damage)
+    const Burnt burnt = took_fire(row, mv.body, before, true);
     move_in_push_grid(slot, m.pos[0], m.pos[2]);
+    // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
+    // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
+    bool hurting = false;
+    if (UNLIKELY(burnt.burned || burnt.lava || mv.body.hurts || mv.body.landed || !mv.vitals.at_rest() ||
+                 ents_.cold(row) != nullptr)) {
+        const bool holds_breath =
+            (mv.body.hurts & phys::kEyesInWater) && !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
+        hurting = burnt.burned || burnt.lava || (mv.body.hurts & ~phys::kEyesInWater) || mv.body.landed || !mv.vitals.at_rest() ||
+                  holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row);
+        if (hurting && !tick_health(row, mv.body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
+        movers_[slot].body.hurts = 0;
+    }
+    // (A hit may have made entities - what it dropped - and moved the Movers: `mv` is not used from here on.)
     // ArmorStand.pushEntities: minecarts only.
-    const bool pushed = mv.kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
+    const bool pushed = movers_[slot].kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
     // LivingEntity.tick ends with refreshDirtyAttributes: what rests on an attribute that changed.
-    if (UNLIKELY(mv.attr_update)) refresh_attributes(row);
-    // What a hit left to count down, and the dying: LivingEntity.baseTick's end. (Gone: it died out.)
-    const bool hurting = !mv.vitals.at_rest() || dead_or_dying(row);
-    if (UNLIKELY(hurting) && !tick_vitals(row)) return;
-    // A tick that left every bit of it as it was, and nobody pushing: the next will too.
+    if (UNLIKELY(movers_[slot].attr_update)) refresh_attributes(row);
+    // A tick that left every bit of it as it was, nobody pushing and nothing hurting: the next will too.
     if (same && !pushed && !hurting) sleep(slot);
 }
 

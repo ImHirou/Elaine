@@ -25,6 +25,7 @@
 // Tick thread only.
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,7 @@
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
+#include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ENTITIES_HPP
 
 namespace entity {
@@ -96,6 +98,8 @@ inline constexpr u16 kNoAi = 8, kPersistent = 16, kLeftHanded = 32, kPickUpLoot 
 inline constexpr u16 kAgeLocked = 128;                                                 // AgeableMob
 inline constexpr u16 kShowArms = 256, kNoBasePlate = 512, kMarker = 1024;              // ArmorStand
 }  // namespace cold
+// Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
+inline constexpr i32 kFullAir = INT32_MIN;
 struct Cold {
     std::vector<u8> name;                       // CustomName: a text component as a tag (type, payload); empty: none
     std::vector<u8> data;                       // `data`: a compound of anybody's (CustomData), type and payload; empty: none
@@ -104,8 +108,7 @@ struct Cold {
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
     float pose[6][3] = {};        // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
     i32 age = 0, forced_age = 0;  // AgeableMob
-    i32 air = 300, portal_cooldown = 0,
-        ticks_frozen = 0;    // (air: Entity.getMaxAirSupply of nearly all; who has more is given it)
+    i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     i16 fire = 0;
     u16 bits = 0;
@@ -207,6 +210,21 @@ class Store {
         if (c && c->health >= 0.0f) return c->health;
         const u8 supplier = attr::kSupplierOf[type[ei]];
         return supplier == attr::kNoSupplier ? 0.0f : static_cast<float>(attr::kBase[supplier][attr::kMaxHealth]);
+    }
+    // Entity.getMaxAirSupply / getAirSupply / setAirSupply (DATA_AIR_SUPPLY_ID: told to the
+    // entity's own client and nobody else - the tracker says why).
+    i32 max_air(u32 ei) const {
+        const u32 most = proto::gen::damage::kEntity[type[ei]].max_air;
+        return most ? static_cast<i32>(most) : 300;  // (what does not live: Entity's)
+    }
+    i32 air(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c && c->air != kFullAir ? c->air : max_air(ei);
+    }
+    void set_air(u32 ei, i32 v) {
+        if (v == air(ei)) return;
+        make_cold(ei).air = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::entity::kAirSupply;
     }
     // LivingEntity.setHealth, the value as it is to be (the game clamps it: server/damage.cpp):
     // kept with what a tag said of the entity, and its viewers told (DATA_HEALTH_ID).

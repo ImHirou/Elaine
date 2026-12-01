@@ -508,7 +508,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     namespace cold = entity::cold;
     // remainingFireTicks: a player's rest at -getFireImmuneTicks()
     w.put_short("Fire", is_player ? -20 : static_cast<i16>(fire_of(row)));
-    w.put_short("Air", static_cast<i16>(c.air));
+    w.put_short("Air", static_cast<i16>(ents_.air(row)));
     w.put_byte("OnGround", (ents_.flags[row] & entity::flag::kOnGround) != 0);
     w.put_byte("Invulnerable", (c.bits & cold::kInvulnerable) != 0);
     w.put_int("PortalCooldown", c.portal_cooldown);

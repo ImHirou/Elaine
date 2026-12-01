@@ -1938,7 +1938,8 @@ namespace proto::gen {
     files["item_defaults.bin"] = bytes(defaults)
 
     entity_ids = {n.split(":", 1)[1]: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}
-    physics = gen_physics.emit(hdr, v["id"], ext_blocks, st, shapes, data.get("collision_grids", []), game, tagged, placeable_names, entity_ids, cfloat32)
+    physics = gen_physics.emit(hdr, v["id"], ext_blocks, st, shapes, data.get("collision_grids", []), game, tagged, placeable_names, entity_ids,
+                               cfloat32, blocks)
     physics_stats = physics.pop("_physics_stats")
     files.update(physics)
     files["_stats"] = {"placeable": sum(kinds[1:]), "blocks": len(ext_blocks), **physics_stats}

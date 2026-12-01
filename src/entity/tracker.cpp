@@ -25,7 +25,7 @@ constexpr double kMotionTolerance = 1.0E-7;
 // The fixed-size values (the longest set is a player's six; a falling block's position fits in two of them); an
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
-constexpr usize kDataEntriesMax = 9 * cb::kEntityDataEntryMax + 6 * 14;
+constexpr usize kDataEntriesMax = 10 * cb::kEntityDataEntryMax + 6 * 14;
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -284,6 +284,8 @@ u32 Tracker::non_default(u32 e) const {
 u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     const Cold* const c = s_.cold(e);
     if (mask & bit_of(ed::entity::kSharedFlags)) p = cb::put_entity_byte(p, ed::entity::kSharedFlags, s_.shared_flags[e]);
+    if (UNLIKELY(mask & bit_of(ed::entity::kAirSupply)))
+        p = cb::put_entity_varint(p, ed::entity::kAirSupply, ed::serializer::kInt, static_cast<u32>(s_.air(e)));
     if (UNLIKELY(c != nullptr)) {
         if (mask & bit_of(ed::entity::kCustomName)) p = cb::put_entity_optional_component(p, ed::entity::kCustomName, c->name);
         if (mask & bit_of(ed::entity::kCustomNameVisible))
@@ -704,10 +706,21 @@ HOT void Tracker::send_changes(u32 e) {
             case kNothing: break;
         }
         if (dirty) {  // sendDirtyEntityData
-            const u32 at = arena_.len;
-            write_data(e, dirty, arena_);
+            // Its air is its own client's to know, and of whoever looks through it: the one thing
+            // a client reads it for is the bubbles over the hotbar of the player it shows (Hud).
+            // Vanilla tells everyone who sees it, tick after tick while it is under water.
+            const u32 own_bits = dirty & bit_of(ed::entity::kAirSupply);
+            if (const u32 shown = dirty & ~own_bits) {
+                const u32 at = arena_.len;
+                write_data(e, shown, arena_);
+                if (e < s_.players()) self_.push_back({e, at, arena_.len - at, false});
+            }
+            if (own_bits && (e < s_.players() || UNLIKELY(watched(e)))) {
+                const u32 at = own_.len;
+                write_data(e, own_bits, own_);
+                self_.push_back({e, at, own_.len - at, true});
+            }
             s_.dirty[e] = 0;
-            if (e < s_.players()) self_.push_back({e, at, arena_.len - at, false});
         }
         if (UNLIKELY(f & flag::kAttrSync)) {  // ...and its attributes behind its data
             f = static_cast<u16>(f & ~flag::kAttrSync);

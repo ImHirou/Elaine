@@ -52,6 +52,7 @@ namespace {
 Text tr(std::string_view key) { return Text::translatable(key); }
 
 constexpr u8 kEventArmorStandHit = 32;                    // EntityEvent.ARMORSTAND_WOBBLE
+constexpr u8 kEventHoneyFall = 54;                        // EntityEvent.HONEY_JUMP: the drops of what came down on honey
 constexpr double kDefaultKnockback = 0.4000000059604645;  // (double) 0.4f
 
 }  // namespace
@@ -416,10 +417,133 @@ bool Game::tick_vitals(u32 row) {
         }
         player_gone(row);
     }
-    if (v.by_player_time > 0)
-        --v.by_player_time;
+    entity::Vitals& now = vitals_of(row);  // (what it dropped made entities: the Movers may have moved)
+    if (now.by_player_time > 0)
+        --now.by_player_time;
     else
-        v.by_player = 0;
+        now.by_player = 0;
+    return true;
+}
+
+// ---------------------------------------------------------------------------- what a tick does to it
+
+// LivingEntity.causeFallDamage: a fall of so far hurts by the blocks past what is safe
+// (calculateFallDamage), with the thud of its kind - a small one, or a big one for more than
+// four points. (Not the sound of the block it fell on, playBlockFallSound: no footsteps here.)
+void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
+    const u32 kind = ents_.type[row], slot = ents_.slot[row];
+    const dmg::Entity& e = dmg::kEntity[kind];
+    if (e.flags & dmg::kFallImmune) return;
+    const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
+                                           ents_.attrs.value(slot, attr::kFallDamageMultiplier));
+    if (damage <= 0) return;
+    const entity::Cold* cold = ents_.cold(row);
+    if (!(cold && (cold->bits & entity::cold::kSilent)))
+        play_sound(damage > 4 ? e.fall_big : e.fall_small, gp::kEntity[kind].sound_source, ents_.x[row], ents_.y[row],
+                   ents_.z[row], 1.0f, 1.0f, row < players_.size() ? row : kNone);
+    hurt(row, entity::damage_of(type), static_cast<float>(damage));
+}
+
+// Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
+void Game::fall_on(u32 row, world::BlockState state, double distance, bool carefully) {
+    const gp::Material& on = gp::kMaterials[gp::kState[state] >> gp::kMaterialShift];
+    switch (on.fall) {
+        case gp::kFallHay: cause_fall_damage(row, distance, 0.2f, dmg::kFall); break;
+        case gp::kFallHoney:  // (its slide sound is not sent)
+            entity_event(row, kEventHoneyFall);
+            cause_fall_damage(row, distance, 0.2f, dmg::kFall);
+            break;
+        case gp::kFallSlime:  // "if (!isSuppressingBounce()) causeFallDamage(distance, 0, fall)": none either way
+            (void)carefully;
+            break;
+        case gp::kFallStalagmite: cause_fall_damage(row, distance + 2.5, 2.0f, dmg::kStalagmite); break;
+        case gp::kFallPowderSnow: {  // no hurt: the thud alone
+            const dmg::Entity& e = dmg::kEntity[ents_.type[row]];
+            const entity::Cold* cold = ents_.cold(row);
+            if (distance >= 4.0 && !(cold && (cold->bits & entity::cold::kSilent)))
+                play_sound(distance < 7.0 ? e.fall_small : e.fall_big, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row],
+                           ents_.y[row], ents_.z[row], 1.0f, 1.0f, row < players_.size() ? row : kNone);
+            break;
+        }
+        default:  // Block.fallOn: "fallDistance * (double)(1.0f - getFallDistanceReduction())"
+            cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
+    }
+}
+
+// LivingEntity.baseTick, the breath it holds: with its eyes in water (and no bubble column
+// there) what cannot breathe it loses a point of air a tick - by its oxygen_bonus, not every
+// tick - and twenty ticks after the last is gone it is hurt, and has none again; out of it, and
+// for what breathes water in it too, four points come back a tick.
+void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
+    const i32 most = ents_.max_air(row);
+    i32 air = ents_.air(row);
+    if (eyes_in_water && world::block_of(world_.block(floor_int(ents_.x[row]), floor_int(eye_y), floor_int(ents_.z[row]))) ==
+                             world::block_of(static_cast<world::BlockState>(gen::block::kBubbleColumn)))
+        eyes_in_water = false;
+    const bool player = row < players_.size();
+    const u32 slot = ents_.slot[row];
+    // Out of the water - or in it, if it is what cannot drown (MobEffectUtil.shouldEffectsRefillAirsupply
+    // is true of what has no effect at all) - its air comes back: increaseAirSupply.
+    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) ||
+        (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
+        if (air < most) ents_.set_air(row, std::min(air + 4, most));
+        return;
+    }
+    // decreaseAirSupply
+    const double bonus = ents_.attrs.has(slot, attr::kOxygenBonus) ? ents_.attrs.value(slot, attr::kOxygenBonus) : 0.0;
+    if (!(bonus > 0.0) || random_double() < 1.0 / (bonus + 1.0)) air = air - 1;
+    ents_.set_air(row, air);
+    if (air <= -20) {  // shouldTakeDrowningDamage
+        ents_.set_air(row, 0);
+        entity_event(row, cb::EntityEvent::kDrownParticles);
+        hurt(row, entity::damage_of(dmg::kDrown), 2.0f);
+    }
+}
+
+// What a tick of physics said of a living entity's health (phys::Body::hurts, landed; what the
+// fire and the lava took), taken - in the order vanilla's tick deals them out, which is the
+// order the cooldown counts them in: Entity.baseTick (the fire it is on, the void), LivingEntity's
+// (a wall, its breath), the counters of its hits, then aiStep - the fall, the block it stands
+// on, the blocks it is in, lava. False: it is gone (its death is over, or it was what breaks).
+bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully) {
+    const u8 hurts = body.hurts;
+    const bool landed = body.landed;
+    const world::BlockState landed_on = body.landed_on;
+    const double landed_distance = body.landed_distance;
+    body.hurts = 0, body.landed = false;  // (and `body` is not touched again: a hit may make entities, and move the Movers)
+    const entity::Handle self = ents_.handle(row);
+    const bool player = row < players_.size();
+    // A hit may be the end of what breaks of one (an armor stand): then there is no entity to go on with.
+    const auto strike = [&](u32 type, float amount) {
+        hurt(row, entity::damage_of(type), amount);
+        row = ents_.resolve(self);
+        return row != kNone;
+    };
+    if (burnt.burned && !strike(dmg::kOnFire, 1.0f)) return false;
+    if ((hurts & phys::kHurtBelowWorld) && !strike(dmg::kOutOfWorld, 4.0f)) return false;
+    if (alive(row)) {
+        if ((hurts & phys::kHurtInWall) && !strike(dmg::kInWall, 1.0f)) return false;
+        breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
+    }
+    if (!player) {  // (a player's are counted by its own tick, every loop: tick_player_health)
+        const entity::Vitals& v = vitals_of(row);
+        if ((!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
+    }
+    if (landed) {
+        fall_on(row, landed_on, landed_distance, carefully);
+        if ((row = ents_.resolve(self)) == kNone) return false;
+    }
+    if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
+    if ((hurts & phys::kHurtCactus) && !strike(dmg::kCactus, 1.0f)) return false;
+    if ((hurts & phys::kHurtBerries) && !strike(dmg::kSweetBerryBush, 1.0f)) return false;
+    for (u32 i = 0; i < burnt.lava; ++i) {  // Entity.lavaHurt, once a cell: a hit that lands is heard
+        if (!hurt(row, entity::damage_of(dmg::kLava), 4.0f)) continue;
+        if ((row = ents_.resolve(self)) == kNone) return false;
+        const entity::Cold* cold = ents_.cold(row);
+        if (!(cold && (cold->bits & entity::cold::kSilent)))
+            play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
+                       ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
+    }
     return true;
 }
 

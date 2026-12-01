@@ -83,7 +83,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.no_gravity = flag(tag, "NoGravity");
     out.glowing = flag(tag, "Glowing");
     c.fire = static_cast<i16>(number(tag, "Fire", 0));
-    c.air = number(tag, "Air", 300);
+    c.air = number(tag, "Air", entity::kFullAir);  // (getIntOr("Air", getMaxAirSupply()))
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
     c.ticks_frozen = number(tag, "TicksFrozen", 0);
     if (flag(tag, "Invulnerable")) c.bits |= cold::kInvulnerable;
@@ -225,7 +225,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.drop_item = !tag.get("DropItem") || flag(tag, "DropItem");
         out.cancel_drop = flag(tag, "CancelDrop");
     }
-    out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != 300 ||
+    out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
@@ -323,7 +323,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->bits & cold::kNameVisible) w.put_byte("CustomNameVisible", 1);
     if (c->bits & cold::kSilent) w.put_byte("Silent", 1);
     if (c->bits & cold::kInvulnerable) w.put_byte("Invulnerable", 1);
-    if (c->air != 300) w.put_int("Air", c->air);
+    if (c->air != entity::kFullAir) w.put_int("Air", c->air);
     if (c->portal_cooldown) w.put_int("PortalCooldown", c->portal_cooldown);
     if (c->ticks_frozen) w.put_int("TicksFrozen", c->ticks_frozen);
     if (!c->tags.empty()) {
