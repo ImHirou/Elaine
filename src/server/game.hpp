@@ -195,6 +195,13 @@ class Game {
         bool impulse = false;
         u8 impulse_grace = 0;
         double impulse_y = 0;
+        // LivingEntity.recentKineticEnemies: what the spear it holds out has touched, and at which
+        // tick of the game - not again for the weapon's contact cooldown. Empty but while it charges.
+        struct Stabbed {
+            entity::Handle whom;
+            u64 at;
+        };
+        std::vector<Stabbed> stabbed;
         // ---- what it is using (server/eating.cpp). LivingEntity.useItem, useItemRemaining and the hand:
         // the item it began with, and the ticks left - none: it uses nothing.
         struct Use {
@@ -228,6 +235,7 @@ class Game {
         u8 leg_count = 0;
         u8 climbed = 0;
         double known[3] = {0, 0, 0};
+        bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
@@ -605,10 +613,17 @@ class Game {
     void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
                       float scale);
     void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
-    void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply);
+    void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply,
+                                 u32 slot = item::equip::kMainhand);
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
     void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed);
     void animate(u32 pi, i32 target_id, u8 action);
+    void look_of(u32 pi, float yaw, double view[3]) const;
+    void entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::Handle>& hit);
+    bool stab_attack(u32 pi, u32 slot, entity::Handle target, float base, bool deals_damage, bool deals_knockback);
+    void piercing_attack(u32 pi);
+    void kinetic_tick(u32 pi, const ItemStack& stack, u32 hand, i32 remaining);
+    void post_piercing_attack(u32 pi);
     bool can_smash(u32 pi) const;
     float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
     void mace_hurt_enemy(u32 pi, entity::Handle target);
@@ -990,6 +1005,8 @@ class Game {
     bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     std::vector<entity::Handle> worn_pending_;     // mobs whose equipment changed since their last tick (show_worn)
+    // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
+    std::vector<entity::Handle> stab_hits_, stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     std::atomic<u32>& online_;
     base::Workers& workers_;

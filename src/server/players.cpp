@@ -168,6 +168,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     }
     b.splashed = 0, b.splash_volume = 0;                               // (a player's splash is its client's to make)
     for (u32 a = 0; a < 3; ++a) p.known[a] = leg.to[a] - leg.from[a];  // handlePlayerKnownMovement
+    p.moved_this_tick = true;
     if (p.known[0] != 0 || p.known[1] != 0 || p.known[2] != 0) {
         if (LIKELY(p.leg_count < phys::kPlayerLegs)) {
             p.legs[p.leg_count++] = leg;

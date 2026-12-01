@@ -72,6 +72,7 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
     const ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
     if (stack.empty()) return;
     p.use = {static_cast<u16>(stack.item()), static_cast<u8>(hand), static_cast<i32>(ticks)};
+    p.stabbed.clear();  // "if (useItem.has(KINETIC_WEAPON)) recentKineticEnemies = new Object2LongOpenHashMap<>()"
     // updatePlayersWithNewEquipment: whoever sees it is shown what that hand holds, once more.
     const cb::EquipmentEntry entry{static_cast<u8>(hand == 0 ? item::equip::kMainhand : item::equip::kOffhand),
                                    item::view(stack)};
@@ -84,6 +85,7 @@ void Game::start_using(u32 pi, u32 hand, u32 ticks) {
 // LivingEntity.stopUsingItem: the hand it used stays the one its flags name.
 void Game::stop_using(u32 pi) {
     players_[pi].use = {};
+    players_[pi].stabbed.clear();  // "recentKineticEnemies = null"
     ents_.set_living_flags(pi, static_cast<u8>(ents_.living_flags[pi] & ~kUsingItem));
 }
 
@@ -109,8 +111,17 @@ void Game::tick_use(u32 pi) {
             stop_using(pi);
         } else {
             const item::Edible e = item::edible_of(stack);
-            if (!e.consumed()) {  // (its components are others now: nothing to go on with)
-                stop_using(pi);
+            if (!e.consumed()) {
+                // ItemStack.onUseTick of what is not eaten: a weapon that is held out touches what is
+                // before it (KineticWeapon.damageEntities) - and then a tick of its hour is gone.
+                if (item::kinetic_of(stack)) {
+                    const i32 left = p.use.remaining;
+                    const u32 hand = p.use.hand;
+                    kinetic_tick(pi, stack, hand, left);
+                    if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
+                } else {
+                    stop_using(pi);  // (its components are others now: nothing to go on with)
+                }
             } else {
                 // ItemStack.onUseTick: "consumeTicks - remaining > (int) (consumeTicks * 0.21875f) && remaining % 4 == 0"
                 const i32 total = static_cast<i32>(e.ticks), left = p.use.remaining;

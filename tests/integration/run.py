@@ -7851,6 +7851,92 @@ def a_mace_smashes(srv: Server):
     assert b.health == 18.0 and a.health == 20.0
 
 
+@test(gamemode="survival")
+def a_spear(srv: Server):
+    """A spear (26.x: no class but the components of its stack). Its attack is a stab (player_action
+    STAB): everything along the look between two blocks and four and a half is hit with the arm's
+    damage - if the arm has rested all it needs (MINIMUM_ATTACK_CHARGE) - by spear damage; the
+    others hear the weapon and see the arm go. Held out (use_item, KINETIC_WEAPON), it touches what
+    its holder comes at, by how fast. Lunge throws its holder forward after a stab."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_spear", "iron_spear[enchantments={lunge:1}]")
+    T, S = mc.DAMAGE_TYPE, mc.SOUND
+    bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    STAB, RELEASE = 8, 6        # ServerboundPlayerActionPacket.Action
+    down = 21.3                 # from Bob's eyes to the middle of a pig three blocks off
+
+    def pig_health() -> float:
+        return a.entities[pig].data[D_HEALTH][1]
+
+    def stand(off: float, slot: int | None = None) -> None:
+        """The pig stands `off` blocks south of Bob, who looks at it, his arm rested."""
+        srv.console("tp @e[type=pig] {} {} {}".format(bob_at[0], bob_at[1], bob_at[2] + off))
+        if slot is not None:
+            hold(b, slot)
+        b.send("move_player_rot", struct.pack(">ffB", 0.0, down, 1))
+        settle(a, b, ticks=30)
+
+    def stab() -> None:
+        b.send("player_action", varint(STAB) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+        settle(a, b, ticks=4)
+
+    # ---- the stab: three points (the arm's one and the spear's two), of spear damage
+    stand(3.0, 0)
+    mark = (len(a.sounds), len(b.sounds), len(a.entity_log))
+    stab()
+    assert pig_health() == 197.0 and a.damage_events[-1] == (pig, T["minecraft:spear"], idb, idb, None), (pig_health(), a.damage_events[-1])
+    # The hit is heard by everyone, the weapon by the others (its holder's client made that sound itself).
+    assert [s[0] for s in a.sounds[mark[0]:] if s[1] == 7] == [S["kItemSpearHit"], S["kItemSpearAttack"]], a.sounds[mark[0]:]
+    assert [s[0] for s in b.sounds[mark[1]:] if s[1] == 7] == [S["kItemSpearHit"]], b.sounds[mark[1]:]
+    # ...and they see the arm stab: the spear's own attack animation, nineteen ticks long.
+    assert ("swing_animation", idb, (0, 2, 19)) in a.entity_log[mark[2]:], a.entity_log[mark[2]:]
+    assert b.slots[36] == (I["kIronSpear"], 1, {"kDamage": 1})
+    # An arm that has not rested all a spear asks does not stab at all - nor does a spear hit as a hand does.
+    stab()
+    b.send_together(("attack", varint(pig)), ("punch",))
+    settle(a, b, ticks=4)
+    assert pig_health() == 197.0
+    # Nearer than two blocks a spear reaches nothing; further than four and a half neither.
+    for off in (1.2, 5.6):
+        stand(off)
+        mark = len(a.sounds)
+        stab()
+        assert pig_health() == 197.0 and S["kItemSpearHit"] not in [s[0] for s in a.sounds[mark:]], off
+
+    # ---- held out: Bob raises it looking away, and after its twelve ticks it touches what is before
+    # it - once in ten ticks of the game. Then he turns to the pig and comes on in one step: half a
+    # block in a tick is ten blocks a second, of which nine and a third are along his look - one
+    # point of his own and eight for the speed.
+    stand(3.0)
+    mark = len(a.entity_log)
+    b.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, -60.0))
+    collect(b)
+    settle(a, b, ticks=30)
+    assert pig_health() == 197.0 and a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 1)
+    b.send("move_player_pos_rot", struct.pack(">dddffB", bob_at[0], bob_at[1], bob_at[2] + 0.5, 0.0, down, 1))
+    settle(a, b, ticks=2)
+    # (The client's ticks end: one in which it moved, one in which it did not - it stands again.)
+    b.send("client_tick_end")
+    b.send("client_tick_end")
+    settle(a, b, ticks=4)
+    assert pig_health() == 197.0 - 9.0, 197.0 - pig_health()
+    assert ("entity_event", idb, 2) in [e[:3] for e in a.entity_log[mark:]], "EntityEvent.KINETIC_HIT"
+    b.send("player_action", varint(RELEASE) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))
+    b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
+    settle(a, b, ticks=4)
+    b.send("client_tick_end")
+    b.send("client_tick_end")
+    assert a.entities[idb].data[mc.DATA["kLivingEntityFlags"]] == (mc.SERIALIZER["kByte"], 0)
+
+    # ---- lunge: after the stab its holder is thrown the way it looks, along the ground
+    stand(3.0, 1)
+    mark = len(a.sounds)
+    stab()
+    east, up, south = b.own_velocity
+    assert abs(east) < 1e-4 and round(up, 4) == -0.0784 and abs(south - 0.458 * math.cos(math.radians(down))) < 1e-3, b.own_velocity
+    assert S["kItemSpearLunge1"] in [s[0] for s in a.sounds[mark:]]
+    assert b.slots[37][2]["kDamage"] == 2, "a point for the hit, a point for the lunge"
+
+
 @test(gamemode="survival", pvp="false")
 def no_pvp(srv: Server):
     """The game rule pvp (the setting of that name): where it is off, a player's hit on a player is

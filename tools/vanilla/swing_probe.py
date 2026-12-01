@@ -417,7 +417,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
     # ---- hits (Player.attack): B is a survivor with a hotbar of weapons, and what it hits is a pig
-    # the console stands south of it - one that has its wits (a mob without them is not moved by a
+    # the console stands east of it, where the steps before left nothing standing - one that has its wits (a mob without them is not moved by a
     # blow on a vanilla server: LivingEntity.aiStep travels only what isEffectiveAi) but no speed to
     # walk off with, and health for a hundred hits. The game stands still, so between two hits it is
     # let run a second: a mob's cooldown is counted in its own ticks. An arm is as strong as it has
@@ -427,19 +427,25 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     section[0] = "hit"
     home = tuple(b.pos)
     swine = "@e[tag=swhit,limit=1]"
+    EAST = -90.0        # the yaw of who looks east: where the pigs stand, `dz` blocks along and `dx` beside
 
     def sty(dx: float, dz: float, tag: str = "swhit", what: str = "pig") -> None:
-        lock.console(f'summon {what} {home[0] + dx} {home[1]} {home[2] + dz} {{Tags:["{tag}","swall"],Health:400f,'
+        lock.console(f'summon {what} {home[0] + dz} {home[1]} {home[2] + dx} {{Tags:["{tag}","swall"],Health:400f,'
                      'attributes:[{id:"minecraft:max_health",base:400d},{id:"minecraft:movement_speed",base:0d}]}')
 
     def rest(name: str = "the game runs a second", ticks: int = 20, who: str = swine):
         """The game takes `ticks` ticks; the pig is stood where it was first."""
         def run():
-            lock.console(f"tp {who} {home[0]} {home[1]} {home[2] + 1.5}")
+            lock.console(f"tp {who} {home[0] + 1.5} {home[1]} {home[2]}")
             lock.sync()
             lock.run(ticks)
         rests.append(name)      # (a step is known by its name: each of these has a number)
         step(f"{name} ({len(rests)})", run, ticks=2, runs=True)
+
+    def away(tag: str) -> None:
+        """What has such a tag is taken far off, to stand there: not out of the world - what falls from it is
+        hurt for as long as it has health, and whoever is near where it falls is told."""
+        lock.console(f"tp @e[tag={tag}] {home[0] + 300.5} {home[1]} {home[2]}")
 
     def hit(target=None):
         b.attack(target if target is not None else pig["id"])
@@ -470,7 +476,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
              b.give(38, "kIronSword", 1, ench(knockback=2)), b.give(39, "kIronSword", 1, ench(fire_aspect=1)),
              b.give(40, "kIronAxe"), b.give(41, "kIronSword", 1, ench(smite=2)),
              b.give(42, "kIronSword", 1, {"kDamage": varint(249)}), b.give(43, "kIronSword", 1, ench(sweeping_edge=3)),
-             b.give(44, None), b.give(45, None), b.select(FIST), b.look(0.0, 0.0)))
+             b.give(44, None), b.give(45, None), b.select(FIST), b.look(EAST, 0.0)))
     # What is worn goes on by a right click (Equippable.swapWithEquipmentSlot): a helmet from the off hand -
     # while B may still make one. (A creative player keeps what it put on in its hand as well.)
     step("a golden helmet in B's off hand, used: it is on its head", {0: lambda: b.give(45, "kGoldenHelmet"), 4: lambda: b.use(1)},
@@ -478,7 +484,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...and a leather one over it: they change places", {0: lambda: b.give(45, "kLeatherHelmet"), 4: lambda: b.use(1)}, ticks=12)
     step("the same again: nothing", lambda: (b.give(45, "kLeatherHelmet"), b.use(1)), ticks=8)
     step("B's off hand and head are empty again", lambda: (b.give(45, None), b.give(5, None)), ticks=6)
-    step("the console: nothing lies about; a world that hurts, two survivors, a pig south of B", lambda: (
+    step("the console: nothing lies about; a world that hurts, two survivors, a pig east of B", lambda: (
         lock.console("kill @e[type=item]"), lock.console("difficulty normal"), lock.console("gamerule minecraft:natural_health_regeneration false"),
         lock.console(f"gamemode survival {name_a}"), lock.console(f"gamemode survival {name_b}"), sty(0.0, 1.5)), ticks=12)
     pig["id"] = newest("kPig") if not only or "hit" in only else 0
@@ -523,9 +529,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # A sweep takes what stands about the victim: a second pig beside the first.
     step("the console stands a second pig beside the first", lambda: sty(1.0, 1.5, "swside"), ticks=6)
     step("sweeping edge III: the pig beside it takes five and a half", {0: lambda: b.select(EDGE), 20: hit}, ticks=28)
-    step("the second pig is taken away", lambda: lock.console("tp @e[tag=swside] ~ -200 ~"), ticks=4)
+    step("the second pig is taken away", lambda: away("swside"), ticks=4)
     rest()
-    step("a pig out of reach: nothing", {0: lambda: (lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 9.5}"), b.select(FIST)),
+    step("a pig out of reach: nothing", {0: lambda: (lock.console(f"tp {swine} {home[0] + 9.5} {home[1]} {home[2]}"), b.select(FIST)),
                                         20: hit}, ticks=28)
     rest()
     step("a spear in the hand: a hit with it is none", {0: lambda: (b.give(44, "kWoodenSpear"), b.select(FIST)), 30: hit,
@@ -540,8 +546,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # level): what it takes of the hand that hit it is a draw, the wear of the piece is not.
     shell = "@e[tag=swshell,limit=1]"
     step("the first pig goes; one in diamond armor stands there", lambda: (
-        lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 30.5}"),
-        lock.console(f'summon pig {home[0]} {home[1]} {home[2] + 1.5} {{Tags:["swshell","swall"],Health:400f,'
+        lock.console(f"tp {swine} {home[0] + 30.5} {home[1]} {home[2]}"),
+        lock.console(f'summon pig {home[0] + 1.5} {home[1]} {home[2]} {{Tags:["swshell","swall"],Health:400f,'
                      'attributes:[{id:"minecraft:max_health",base:400d},{id:"minecraft:movement_speed",base:0d}],'
                      'equipment:{head:{id:"minecraft:diamond_helmet"},legs:{id:"minecraft:diamond_leggings"},'
                      'feet:{id:"minecraft:diamond_boots"},chest:{id:"minecraft:diamond_chestplate",components:'
@@ -554,15 +560,32 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     rest(who=shell)
     step("a fist on it: little gets through", {0: lambda: b.select(FIST), 20: hit}, ticks=28, chance=True)
     rest(who=shell)
-    step("the pig in armor goes", lambda: lock.console(f"tp {shell} {home[0]} {home[1]} {home[2] + 40.5}"), ticks=4)
+    step("the pig in armor goes", lambda: lock.console(f"tp {shell} {home[0] + 40.5} {home[1]} {home[2]}"), ticks=4)
+    # A player: A stands six blocks west, in reach of a hand that reaches three and three more.
+    step("B looks at A", lambda: (b.select(FIST), b.look(90.0, 0.0)), ticks=24)
+    step("a fist on A: a point, and A thrown back", lambda: hit(a.entity_id), ticks=24)
+    step("...not rested", lambda: tired_hit(a.entity_id), ticks=24)
+    step("knockback II on A", {0: lambda: b.select(KNOCK), 20: lambda: hit(a.entity_id)}, ticks=44)
+    step("A is creative: no hit at all", {0: lambda: lock.console(f"gamemode creative {name_a}"), 20: lambda: hit(a.entity_id)},
+         ticks=30)
+    # ...and puts on iron while it may make it: a chestplate with protection II, a helmet. Armor wears by a hit.
+    step("A in iron, a survivor again", {0: lambda: (a.give(6, "kIronChestplate", 1, ench(protection=2)), a.give(5, "kIronHelmet")),
+                                         6: lambda: lock.console(f"gamemode survival {name_a}")}, ticks=14)
+    step("an axe on A in iron: nine come to less, and both pieces wear by two", {0: lambda: b.select(AXE), 30: lambda: hit(a.entity_id)},
+         ticks=40)
+    step("a tired fist on A in iron: of a light hit armor keeps more", lambda: tired_hit(a.entity_id), ticks=24)
+    step("A is creative for the rest", lambda: lock.console(f"gamemode creative {name_a}"), ticks=6)
+    step("B looks east again", lambda: (b.select(FIST), b.look(EAST, 0.0)), ticks=6)
     # The mace (MaceItem): a blow that comes down on its victim is harder by how far - four points a block
     # for the first three, two a block up to eight - is heard, shakes the ground (level event 2013), stops
     # its dealer's fall and throws what stands about the victim. B is given three while it may make them.
     MACE, DENSE, WINDY = 0, 1, 2
     pig["id"] = pig.get("plain", 0)
-    step("B's maces: one plain, one with density III, one with wind burst I", {
-        0: lambda: lock.console(f"gamemode creative {name_b}"),
-        4: lambda: (b.give(36, "kMace"), b.give(37, "kMace", 1, ench(density=3)), b.give(38, "kMace", 1, ench(wind_burst=1))),
+    SPEAR, LUNGE = 3, 4
+    step("B's maces - one plain, one with density III, one with wind burst I - and spears of iron, one with lunge II", {
+        0: lambda: (lock.console(f"gamemode creative {name_b}"), b.look(EAST, 0.0)),
+        4: lambda: (b.give(36, "kMace"), b.give(37, "kMace", 1, ench(density=3)), b.give(38, "kMace", 1, ench(wind_burst=1)),
+                    b.give(39, "kIronSpear"), b.give(40, "kIronSpear", 1, ench(lunge=2))),
         8: lambda: (lock.console(f"gamemode survival {name_b}"), b.select(MACE))}, ticks=14)
     rest("the first pig is back", who=swine)
 
@@ -581,25 +604,51 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     smash(2.0, MACE, "...with a pig beside its victim: that one is thrown")
     smash(6.0, MACE, "from six blocks: eighteen more, a heavier sound, twice the throw")
     smash(2.0, DENSE, "density III: a point and a half more a block")
-    step("the pig beside it is taken away", lambda: lock.console("tp @e[tag=swnear] ~ -200 ~"), ticks=4)
+    step("the pig beside it is taken away", lambda: away("swnear"), ticks=4)
     smash(2.0, WINDY, "wind burst: a burst of wind where B is, which throws everything about")
-    step("the first pig goes again", lambda: lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 30.5}"), ticks=4)
-    # A player: A stands six blocks west, in reach of a hand that reaches three and three more.
-    step("B looks at A", lambda: (b.select(FIST), b.look(90.0, 0.0)), ticks=24)
-    step("a fist on A: a point, and A thrown back", lambda: hit(a.entity_id), ticks=24)
-    step("...not rested", lambda: tired_hit(a.entity_id), ticks=24)
-    step("knockback II on A", {0: lambda: b.select(KNOCK), 20: lambda: hit(a.entity_id)}, ticks=44)
-    step("A is creative: no hit at all", {0: lambda: lock.console(f"gamemode creative {name_a}"), 20: lambda: hit(a.entity_id)},
-         ticks=30)
-    # ...and puts on iron while it may make it: a chestplate with protection II, a helmet. Armor wears by a hit.
-    step("A in iron, a survivor again", {0: lambda: (a.give(6, "kIronChestplate", 1, ench(protection=2)), a.give(5, "kIronHelmet")),
-                                         6: lambda: lock.console(f"gamemode survival {name_a}")}, ticks=14)
-    step("an axe on A in iron: nine come to less, and both pieces wear by two", {0: lambda: b.select(AXE), 30: lambda: hit(a.entity_id)},
-         ticks=40)
-    step("a tired fist on A in iron: of a light hit armor keeps more", lambda: tired_hit(a.entity_id), ticks=24)
-    step("A is creative for the rest", lambda: lock.console(f"gamemode creative {name_a}"), ticks=6)
+    # The spear (26.x: no class - the components PIERCING_WEAPON, KINETIC_WEAPON, ATTACK_RANGE, and a
+    # MINIMUM_ATTACK_CHARGE of all of it): a stab (player_action STAB) hits everything along the look
+    # between two blocks and four and a half; held out (use_item), it touches what its holder runs at,
+    # by how fast. The pig stands three blocks east, and B looks down at its middle.
+    at_pig = (EAST, 21.3)
+
+    def far(name: str = "the pig stands three blocks off", ticks: int = 20):
+        def run():
+            lock.console(f"tp {swine} {home[0] + 3.0} {home[1]} {home[2]}")
+            lock.sync()
+            lock.run(ticks)
+        rests.append(name)
+        step(f"{name} ({len(rests)})", run, ticks=2, runs=True)
+
+    stab = lambda: b.action(STAB)  # noqa: E731
+    far()
+    step("a stab, rested: the arm's three, and the pig thrown", {0: lambda: (b.select(SPEAR), b.look(*at_pig)), 30: stab}, ticks=38)
+    far()
+    step("a stab too soon after another: none", {0: stab, 3: stab}, ticks=12)
+    far()
+    step("a stab into the air: heard and seen, no more", {0: lambda: b.look(EAST, -60.0), 30: stab, 34: lambda: b.look(*at_pig)}, ticks=40)
+    step("the console stands a pig behind the first", lambda: lock.console(
+        f'summon pig {home[0] + 4.2} {home[1]} {home[2]} {{Tags:["swline","swall"],Health:400f,'
+        'attributes:[{id:"minecraft:max_health",base:400d},{id:"minecraft:movement_speed",base:0d}]}'), ticks=6)
+    far()
+    step("a stab through two pigs", {20: stab}, ticks=30)
+    step("the pig behind is taken away", lambda: away("swline"), ticks=4)
+    far()
+    # Held out: after the weapon's delay (twelve ticks) what stands before it is touched - once, for the
+    # game's time stands - by the speed its holder has in that tick. B raises it looking away, and
+    # then comes on half a block in the tick it turns to the pig: ten blocks a second.
+    step("the spear held out, and B comes at the pig: hurt by the speed of it, and thrown",
+         {0: lambda: b.look(EAST, -60.0), 2: b.use, 30: lambda: b.move_rot(0.5, 0.0, *at_pig), 36: lambda: b.action(RELEASE_USE),
+          38: lambda: b.move_rot(-0.5, 0.0, *at_pig)}, ticks=44)
+    far()
+    step("held out by one that stands: touched, and nothing", {0: b.use, 30: lambda: b.action(RELEASE_USE)}, ticks=36)
+    far()
+    step("lunge II: after the stab B is thrown the way it looks, and the spear wears by two",
+         {0: lambda: b.select(LUNGE), 30: stab}, ticks=40)
+    step("the first pig goes again", lambda: (lock.console(f"tp {swine} {home[0] + 30.5} {home[1]} {home[2]}"), b.look(EAST, 0.0)),
+         ticks=4)
     step("the console: the pigs go, B is creative again and its hotbar empty", lambda: (
-        lock.console("tp @e[tag=swall] ~ -200 ~"), lock.console(f"gamemode creative {name_b}"),
+        away("swall"), lock.console(f"gamemode creative {name_b}"),
         b.look(0.0, 90.0), b.select(0), *(b.give(slot, None) for slot in range(36, 45))), ticks=10)
     # (A peaceful world heals by a player's own count of ticks: a step of the setup, where health is not compared.)
     section[0] = "setup"
@@ -715,7 +764,11 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     holder, source = r.varint(), r.varint()
                     x, z = r.i32() / 8.0, (r.i32(), r.i32())[1] / 8.0
                     event = sounds.get(holder - 1, str(holder - 1))
-                    if event.endswith((".ambient", ".step")) or not (
+                    # (Of the pigs, the two players and what they hold: a world that hurts has other things in
+                    # it - a slime hops by on a vanilla server.)
+                    mine = event.startswith(("entity.pig.", "entity.player.", "entity.generic.", "entity.wind_charge.", "item.",
+                                             "enchant."))
+                    if not mine or event.endswith((".ambient", ".step")) or not (
                             (abs(x - bx) <= 4 and abs(z - bz) <= 4) or (abs(x - ax) <= 1 and abs(z - az) <= 1)):
                         continue
                     if event.startswith(("entity.player.attack.", "item.")):

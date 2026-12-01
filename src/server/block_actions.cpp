@@ -155,9 +155,8 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
         case A::kSwapItemWithOffhand: return on_swap_hands(pi);
         // "player.releaseUsingItem()": what is eaten is let go of (ItemStack.releaseUsing does nothing of it).
         case A::kReleaseUseItem: return stop_using(pi);
-        // The attack of a spear (PiercingWeapon.attack: a hit along the look, a sound, and the arm
-        // swing others would see): nothing it would act on exists yet.
-        case A::kStab: return;
+        // The attack of a spear: "if (!player.cannotAttackWithItem(mainHand, 5)) PIERCING_WEAPON.attack(player, MAINHAND)".
+        case A::kStab: return piercing_attack(pi);
         default: break;  // the four that are about breaking a block
     }
     if (a.sequence < 0) return;
@@ -263,6 +262,16 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // CONSUME, which swings no arm; and while it is used its client is sent nothing of its menu.
     if (item::edible_of(held).consumed()) {
         if (!p.spectator() && !on_cooldown(p, held)) use_consumable(pi, held, u.hand);
+        return;
+    }
+    // ...a weapon that is held out (KINETIC_WEAPON: a spear) is held out - "player.startUsingItem(hand);
+    // kineticWeapon.makeSound(player); return CONSUME" - for as long as the button is down. (After
+    // what is worn, and what blocks, in Item.use; no item is two of them.)
+    if (const item::combat::Kinetic* k = item::kinetic_of(held); k && held.equip_slot() == item::kNoEquipSlot) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        start_using(pi, u.hand, 72000);  // Item.getUseDuration
+        if (k->sound != item::combat::kNoSound)
+            play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
     }
     // ...then what is worn goes on (Equippable.swapWithEquipmentSlot), in the place of what was.

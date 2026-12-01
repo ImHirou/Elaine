@@ -993,7 +993,6 @@ void Game::tick_player_body(u32 pi) {
         phys::player_tick(w, kind, m, body, p.legs, p.leg_count, p.known);
     }
     p.leg_count = 0;
-    p.known[0] = p.known[1] = p.known[2] = 0;  // tickPlayer: no packet in a tick is no movement
     if (p.flying) {
         body.fall_distance = 0;  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
     } else if (!spectator && !body.in_water && !(body.lava_height > 0)) {

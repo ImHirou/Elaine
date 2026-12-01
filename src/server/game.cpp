@@ -1042,6 +1042,14 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             // messages then count as unsigned, here as there.
             sb::ChatSessionUpdate::decode(rd);
             break;
+        case sbid::kClientTickEnd:
+            // handleClientTickEnd: a tick of the client's in which it sent no movement - it moves by nothing
+            // (ServerPlayer.lastKnownClientMovement: what a sweep, a spear and a berry bush ask).
+            if (rd.done()) {
+                if (!p.moved_this_tick) p.known[0] = p.known[1] = p.known[2] = 0;
+                p.moved_this_tick = false;
+            }
+            break;
         case sbid::kAttack: {
             const auto a = sb::Attack::decode(rd);
             if (rd.done()) on_attack(pi, a);  // (may kick: nothing of `p` after this)
