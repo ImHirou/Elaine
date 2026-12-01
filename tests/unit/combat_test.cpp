@@ -175,6 +175,17 @@ TEST(Combat, WhatArmorKeepsOff) {
     EXPECT_FALSE(item::swappable(ItemStack(it::kCarvedPumpkin, 1)));
 }
 
+// MaceItem.getAttackDamageBonus.
+TEST(Combat, AMaceIsHarderByTheFallBehindIt) {
+    EXPECT_EQ(hit::smash_damage(2.0), 8.0);
+    EXPECT_EQ(hit::smash_damage(3.0), 12.0);
+    EXPECT_EQ(hit::smash_damage(5.0), 16.0);
+    EXPECT_EQ(hit::smash_damage(8.0), 22.0);
+    EXPECT_EQ(hit::smash_damage(10.0), 24.0);
+    EXPECT_EQ(ItemStack(it::kMace, 1).info().kind, proto::gen::item_kind::kMace);
+    EXPECT_EQ(ItemStack(it::kIronSword, 1).info().kind, proto::gen::item_kind::kPlain);
+}
+
 // EnchantmentHelper.modifyDamage and its like: the jar's enchantments.
 TEST(Combat, WhatEnchantmentsAddToAHit) {
     const item::Hit pig{et::kPig, et::kPlayer, et::kPlayer}, zombie{et::kZombie, et::kPlayer, et::kPlayer},

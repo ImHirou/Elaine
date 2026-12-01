@@ -23,6 +23,7 @@
 #include "entity/grid.hpp"
 #include "entity/store.hpp"
 #include "entity/tracker.hpp"
+#include "item/combat.hpp"
 #include "item/food.hpp"
 #include "net/reactor.hpp"
 #include "phys/physics.hpp"
@@ -189,6 +190,11 @@ class Game {
         // ---- its arm (server/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
+        // LivingEntity.currentImpulseImpactPos (its height) and currentImpulseContextResetGraceTime:
+        // a fall after a mace's blow or a burst of wind hurts only by what lies below where that was.
+        bool impulse = false;
+        u8 impulse_grace = 0;
+        double impulse_y = 0;
         // ---- what it is using (server/eating.cpp). LivingEntity.useItem, useItemRemaining and the hand:
         // the item it began with, and the ticks left - none: it uses nothing.
         struct Use {
@@ -603,6 +609,13 @@ class Game {
     void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
     void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed);
     void animate(u32 pi, i32 target_id, u8 action);
+    bool can_smash(u32 pi) const;
+    float mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const;
+    void mace_hurt_enemy(u32 pi, entity::Handle target);
+    void reset_impulse(u32 pi) { players_[pi].impulse = false, players_[pi].impulse_grace = 0; }
+    void try_reset_impulse(u32 pi) {
+        if (players_[pi].impulse_grace == 0) players_[pi].impulse = false;
+    }
     bool can_freeze(u32 row) const;
     void tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited);
     void frost_speed(u32 row);
@@ -899,7 +912,17 @@ class Game {
     bool has_neighbour_signal(proto::BlockPos pos) const;
     void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound);
     void tick_tnt(u32 slot, u32 row);
-    void explode(double x, double y, double z, float radius, u32 source = kNone);
+    // What kind of explosion: TNT's unless it says otherwise (ExplosionDamageCalculator and the
+    // ExplosionInteraction of Level.explode).
+    struct Blast {
+        float knockback = 1.0f;       // getKnockbackMultiplier
+        bool damages = true;          // shouldDamageEntity
+        bool breaks = true;           // the blocks in reach go (else: they are at most triggered - which none here is)
+        bool flying_unmoved = false;  // SimpleExplosionDamageCalculator: who flies is not thrown
+        bool block_particles = true;  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES in the packet
+        u32 small_particle, large_particle, sound;
+    };
+    void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);
     float seen_percent(double cx, double cy, double cz, const world::Aabb& box) const;
 
     // ---- blocks (server/block_actions.cpp)

@@ -66,6 +66,7 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     p.prev_mode = static_cast<i8>(p.mode);
     p.mode = mode;
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;  // GameType.updatePlayerAbilities
+    if (mode == GameType::kCreative) reset_impulse(pi);          // ServerPlayerGameMode.changeGameModeForPlayer
     // Who is shown it, and whom it is shown, is another matter now (ServerPlayer.broadcastToPlayer) -
     // which is asked when one of the two next moves, as in vanilla (ChunkMap.move), not here: a
     // spectator that stands still is still there for those who saw it, invisible.

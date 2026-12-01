@@ -8,6 +8,7 @@
 //   Player.causeExtraKnockback, doSweepAttack, attackVisualEffects,
 //   itemAttackInteraction, damageStatsAndHearts                  ->  extra_knockback(), sweep_attack(), ...
 //   EnchantmentHelper.doPostAttackEffectsWithItemSource          ->  post_attack_effects()
+//   MaceItem (canSmashAttack, getAttackDamageBonus, hurtEnemy)   ->  can_smash(), mace_bonus(), mace_hurt_enemy()
 //
 // What a hit takes of its victim, and who is told of that, is Game::hurt's (server/damage.cpp);
 // the arithmetic is server/combat.hpp's, what the stacks say item/combat.hpp's.
@@ -187,9 +188,78 @@ void Game::on_interact(u32 pi, const sb::Interact& i) {
 entity::DamageSource Game::attack_source(u32 pi, const ItemStack& weapon) const {
     DamageSource source;
     const u32 type = item::damage_type_of(weapon);
-    source.type = type != combat::kNone ? type : dmg::kPlayerAttack;
+    // MaceItem.getItemDamageSource: "canSmashAttack(attacker) ? damageSources().mace(attacker) : null"
+    const bool smash = !weapon.empty() && weapon.info().kind == gen::item_kind::kMace && can_smash(pi);
+    source.type = type != combat::kNone ? type : smash ? dmg::kMaceSmash : dmg::kPlayerAttack;
     source.cause = source.direct = ents_.slot[pi];
     return source;
+}
+
+// MaceItem.canSmashAttack: "attacker.fallDistance > 1.5f && !attacker.isFallFlying()" - it has
+// come down a block and a half. (Nothing glides here.)
+bool Game::can_smash(u32 pi) const { return movers_[ents_.slot[pi]].body.fall_distance > 1.5; }
+
+// MaceItem.getAttackDamageBonus: what a mace adds for the fall behind it - four a block for the
+// first three, two a block up to eight, one a block from there - and what density adds a block.
+float Game::mace_bonus(u32 pi, const ItemStack& weapon, const item::Hit& who) const {
+    if (weapon.empty() || weapon.info().kind != gen::item_kind::kMace || !can_smash(pi)) return 0.0f;
+    const double fall = movers_[ents_.slot[pi]].body.fall_distance;
+    return static_cast<float>(hit::smash_damage(fall) + static_cast<double>(item::enchanted_smash(weapon, who, 0.0f)) * fall);
+}
+
+// MaceItem.hurtEnemy, of a mace that came down on its victim: its holder stops falling - and
+// what is left of the fall hurts only by what lies below here (setIgnoreFallDamageFromCurrentImpulse) -
+// the blow is heard, heavier from more than five blocks, and what stands within three and a half
+// blocks of the victim is thrown away from it (MaceItem.knockback).
+void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
+    if (!can_smash(pi)) return;
+    Player& p = players_[pi];
+    const double fall = movers_[ents_.slot[pi]].body.fall_distance;
+    const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
+    ents_.vy[pi] = 0.009999999776482582;  // "getDeltaMovement().with(Direction.Axis.Y, 0.01f)"
+    // calculateImpactPosition: where an impulse it is still under began, if that is not above it.
+    if (!(p.impulse && p.impulse_y <= y)) p.impulse_y = y;
+    p.impulse = true;
+    p.impulse_grace = std::max<u8>(p.impulse_grace, 40);  // applyPostImpulseGraceTime(40)
+    send(pi, cb::SetEntityMotion{ents_.net_id(pi), ents_.vx[pi], ents_.vy[pi], ents_.vz[pi]});
+    const u32 row = ents_.resolve(target);
+    const bool grounded = row != kNone && (ents_.flags[row] & flag::kOnGround);
+    // (On the ground it also raises the dust of its landing - ServerPlayer.setSpawnExtraParticlesOnFall -
+    // which nothing here sends: docs/architecture.md, "Combat".)
+    play_sound(!grounded    ? gen::sound::kItemMaceSmashAir
+               : fall > 5.0 ? gen::sound::kItemMaceSmashGroundHeavy
+                            : gen::sound::kItemMaceSmashGround,
+               x, y, z);
+    if (row == kNone) return;
+    // "level.levelEvent(2013, entity.getOnPos(), 750)": LevelEvent.PARTICLES_SMASH_ATTACK, from the block under the victim.
+    const double tx = ents_.x[row], ty = ents_.y[row], tz = ents_.z[row];
+    level_event(2013, {floor_int(tx), floor_int(ty - 1.0E-5), floor_int(tz)}, 750);
+    world::Aabb box = box_of(row);  // "entity.getBoundingBox().inflate(3.5)"
+    for (u32 a = 0; a < 3; ++a) box.min[a] -= 3.5, box.max[a] += 3.5;
+    std::vector<entity::Handle> near;
+    living_in(box, near);
+    const entity::Handle self = ents_.handle(pi);
+    for (const entity::Handle h : near) {
+        if (h == self || h == target) continue;
+        const u32 n = ents_.resolve(h);
+        if (n == kNone) continue;
+        // knockbackPredicate: no marker, nobody who flies as a creative player. (Allies and pets: there are none.)
+        const entity::Cold* cold = ents_.cold(n);
+        if (ents_.type[n] == entity_type::kArmorStand && cold && (cold->bits & entity::cold::kMarker)) continue;
+        if (n < players_.size() && players_[n].mode == GameType::kCreative && players_[n].flying) continue;
+        const double dx = ents_.x[n] - tx, dy = ents_.y[n] - ty, dz = ents_.z[n] - tz;
+        const double d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 > 3.5 * 3.5) continue;
+        // getKnockbackPower: "(3.5 - direction.length()) * 0.7f * (fallDistance > 5.0 ? 2 : 1) * (1.0 - knockback_resistance)"
+        const double length = std::sqrt(d2);
+        const double power = (3.5 - length) * 0.699999988079071 * static_cast<double>(fall > 5.0 ? 2 : 1) *
+                             (1.0 - ents_.attrs.value(ents_.slot[n], attr::kKnockbackResistance));
+        if (!(power > 0.0)) continue;
+        // "direction.normalize().scale(power)": Vec3.normalize is nothing for what is shorter than 1e-5
+        const double kx = length < 1.0E-5 ? 0.0 : dx / length * power, kz = length < 1.0E-5 ? 0.0 : dz / length * power;
+        push(n, kx, 0.699999988079071, kz);
+        if (n < players_.size()) send(n, cb::SetEntityMotion{ents_.net_id(n), ents_.vx[n], ents_.vy[n], ents_.vz[n]});
+    }
 }
 
 // Player.canCriticalAttack: it is coming down, off the ground and off anything to climb, out of
@@ -228,6 +298,7 @@ void Game::attack(u32 pi, u32 row) {
             play_sound(gen::sound::kEntityPlayerAttackKnockback, x, y, z);
             knock = true;
         }
+        base = base + mace_bonus(pi, weapon, who);  // Item.getAttackDamageBonus: a mace's alone
         const bool crit = full && can_crit(pi, row);
         if (crit) base = base * 1.5f;
         const float total = base + magic;
@@ -372,12 +443,16 @@ void Game::item_attack_interaction(u32 pi, entity::Handle target, bool target_li
     bool item_hurt = false;
     if (target_lives) {
         // ItemStack.hurtEnemy: "getItem().hurtEnemy(...); return has(WEAPON)"
+        const ItemStack& with = players_[pi].menu.inv.selected_item();
+        if (!with.empty() && with.info().kind == gen::item_kind::kMace) mace_hurt_enemy(pi, target);
         item_hurt = item::weapon_of(players_[pi].menu.inv.selected_item()).is;
     }
     if (apply) post_attack_effects(target, source, &players_[pi].menu.inv.selected_item());
     const ItemStack& held = players_[pi].menu.inv.selected_item();
     if (!held.empty() && target_lives && item_hurt) {
         // ItemStack.postHurtEnemy: "getItem().postHurtEnemy(...); hurtAndBreak(weapon.itemDamagePerAttack(), attacker, MAINHAND)"
+        // - MaceItem's: after a smash its holder has not fallen.
+        if (held.info().kind == gen::item_kind::kMace && can_smash(pi)) movers_[ents_.slot[pi]].body.fall_distance = 0;
         if (const item::Weapon w = item::weapon_of(held); w.is) hurt_and_break(pi, 0, w.wear_per_attack);
     }
 }
@@ -433,6 +508,31 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             // (affected: the victim, the attacker, or what hit - which a blow by hand is the attacker)
             const u32 row = e.affected == combat::kTargetVictim ? ents_.resolve(victim) : ents_.by_slot(source.cause);
             if (row != kNone) ignite(row, item::level_value(e.seconds, static_cast<i32>(level)));
+        }
+        // ExplodeEffect (wind burst): for a dealer that has come down so far and does not fly, a burst
+        // of wind where the affected stands - it hurts nothing and breaks nothing, and throws what is
+        // about, the dealer first of all, by the enchantment's level.
+        for (u32 i = 0; i < combat::kExplodesCount; ++i) {
+            const combat::Explode& e = combat::kExplodes[i];
+            if (e.enchanted != combat::kTargetAttacker || !item::enchantment_for_slot(e.enchantment, equip::kMainhand)) continue;
+            const u32 level = stack.enchantment_level(e.enchantment);
+            if (!level) continue;
+            // (the requirement asks the direct attacker: of a blow by hand, the dealer)
+            const u32 by = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
+            if (by == kNone || !living(by) || (by < players_.size() && players_[by].flying)) continue;
+            if (!(movers_[ents_.slot[by]].body.fall_distance >= static_cast<double>(e.fall_min))) continue;
+            const u32 at = e.affected == combat::kTargetVictim ? ents_.resolve(victim) : ents_.by_slot(source.cause);
+            if (at == kNone) continue;
+            // LevelBasedValue.Lookup: "level <= values.size() ? values.get(level - 1) : fallback.calculate(level)"
+            const Blast wind{level <= 3 ? e.knockback[level - 1] : item::level_value(e.knockback_else, static_cast<i32>(level)),
+                             false,
+                             false,
+                             true,
+                             false,
+                             e.small_particle,
+                             e.large_particle,
+                             e.sound};
+            explode(ents_.x[at], ents_.y[at], ents_.z[at], e.radius, kNone, &wind);
         }
     }
 }

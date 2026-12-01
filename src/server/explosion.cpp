@@ -151,8 +151,17 @@ float Game::seen_percent(double cx, double cy, double cz, const Aabb& box) const
 // -> ServerExplosion.explode: which blocks go, what it does to the entities around, the blocks
 // and what they drop, and the packet that makes a client see and feel it.
 // `source`: the slot of the entity that blows up (Explosion.getDirectSourceEntity), if one does.
-void Game::explode(double x, double y, double z, float radius, u32 source) {
+void Game::explode(double x, double y, double z, float radius, u32 source, const Blast* how) {
     const u64 began = base::now_ns();
+    static constexpr Blast kTnt{1.0f,
+                                true,
+                                true,
+                                false,
+                                true,
+                                gen::particle::kExplosion,
+                                gen::particle::kExplosionEmitter,
+                                gen::sound::kEntityGenericExplode};
+    const Blast& kind = how ? *how : kTnt;
     // ---- calculateExplodedPositions (world::blast_positions): the rays, each with a strength
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
     float strengths[world::kBlastRays];
@@ -197,7 +206,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
         // one, and what lives resists by its explosion_knockback_resistance.
         const double pow = (1.0 - dist) * static_cast<double>(h.exposure);
         h.damage = static_cast<float>((pow * pow + pow) / 2.0 * 7.0 * reach + 1.0);
-        h.power = (1.0 - dist) * static_cast<double>(h.exposure) * (1.0 - resistance);
+        h.power = (1.0 - dist) * static_cast<double>(h.exposure) * static_cast<double>(kind.knockback) * (1.0 - resistance);
         return h;
     };
 
@@ -211,12 +220,16 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
                              : pose_now == pose::kCrouching ? kCrouchingHeight
                                                             : kLowHeight;
         const float eye = pose_now == pose::kStanding ? kEyeStanding : pose_now == pose::kCrouching ? kEyeCrouching : kEyeLow;
-        const Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, height), ents_.x[pi], ents_.y[pi],
-                          ents_.z[pi], ents_.y[pi] + static_cast<double>(eye),
-                          ents_.attrs.value(ents_.slot[pi], entity::attr::kExplosionKnockbackResistance));
+        Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, height), ents_.x[pi], ents_.y[pi],
+                    ents_.z[pi], ents_.y[pi] + static_cast<double>(eye),
+                    ents_.attrs.value(ents_.slot[pi], entity::attr::kExplosionKnockbackResistance));
         if (!h.in_reach || players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone))
             continue;  // (Level.getEntities: NO_SPECTATORS)
-        struck.emplace_back(ents_.handle(pi), h.damage);
+        if (kind.damages) struck.emplace_back(ents_.handle(pi), h.damage);
+        // ServerPlayer.onExplosionHit: "setIgnoreFallDamageFromCurrentImpulse(by a wind charge, position())" -
+        // and nothing here is one: what grace an impulse had is over.
+        players_[pi].impulse_grace = 0;
+        if (kind.flying_unmoved && players_[pi].flying) h.power = 0.0;
         // "if (!player.isSpectator() && (!player.isCreative() || !player.getAbilities().flying))"
         if (players_[pi].flying && players_[pi].mode == GameType::kCreative) continue;
         knock_[pi] = {true, {h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power}};
@@ -254,7 +267,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
                               ents_.z[row], ents_.y[row] + static_cast<double>(0.25f * 0.85f));
             if (!h.in_reach) continue;
             push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-            if (stack.resists(world::item_flag::kExplosionProof)) continue;
+            if (!kind.damages || stack.resists(world::item_flag::kExplosionProof)) continue;
             // ExplosionDamageCalculator.getEntityDamageAmount
             const float damage = static_cast<float>((h.power * h.power + h.power) / 2.0 * 7.0 * reach + 1.0);
             i8& health = item_health_[item_of_slot_[slot]];
@@ -278,14 +291,14 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
                               ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height),
                               ents_.attrs.value(slot, entity::attr::kExplosionKnockbackResistance));
             if (!h.in_reach) continue;
-            if (movers_[slot].kind == proto::gen::physics::kMoverArmorStand) {
+            if (kind.damages && movers_[slot].kind == proto::gen::physics::kMoverArmorStand) {
                 // brokenByAnything (it holds nothing to drop), then kill.
                 play_sound(gen::sound::kEntityArmorStandBreak, cb::Sound::kSourceNeutral, ents_.x[row], ents_.y[row],
                            ents_.z[row], 1.0f, 1.0f);
                 remove_entity(slot);
             } else {
                 push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
-                struck.emplace_back(ents_.handle(row), h.damage);
+                if (kind.damages) struck.emplace_back(ents_.handle(row), h.damage);
             }
         }
     }
@@ -298,6 +311,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
     // does not: it goes off), stacks of one kind are gathered up to 16, and the block is gone.
     collected_.clear();
     for (const world::BlockAt at : blown_) {
+        if (!kind.breaks) break;  // (TRIGGER_BLOCK: a door, a button, a bell would answer - none of them is here)
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
         if (state == world::kAir || world::is_air(state)) continue;
@@ -346,9 +360,9 @@ void Game::explode(double x, double y, double z, float radius, u32 source) {
     pkt.radius = radius;
     pkt.block_count = static_cast<i32>(blown_.size());
     // ServerExplosion.isSmall: a radius under 2 (or one that leaves the blocks alone).
-    pkt.particle = radius < 2.0f ? gen::particle::kExplosion : gen::particle::kExplosionEmitter;
-    pkt.sound = gen::sound::kEntityGenericExplode;
-    pkt.block_particles = kBlockParticles;
+    pkt.particle = radius < 2.0f ? kind.small_particle : kind.large_particle;
+    pkt.sound = kind.sound;
+    if (kind.block_particles) pkt.block_particles = kBlockParticles;
     pkt.play_sound = true;
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, pkt);  // the same for everyone it does not push

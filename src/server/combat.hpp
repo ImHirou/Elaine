@@ -33,6 +33,12 @@ inline bool charge_short(float required, u32 ticker, i32 tolerance, float delay)
     return required > 0.0f && optimistic < required;
 }
 
+// MaceItem.getAttackDamageBonus, before what density adds: what a mace's blow is harder by for the
+// blocks its holder fell - four a block for the first three, two a block up to eight, one from there.
+inline double smash_damage(double fall) {
+    return fall <= 3.0 ? 4.0 * fall : fall <= 8.0 ? 12.0 + 2.0 * (fall - 3.0) : 22.0 + fall - 8.0;
+}
+
 // CombatRules.getDamageAfterAbsorb, up to what the weapon's enchantments make of it: the share of
 // a hit that armor keeps off - a twenty-fifth a point, less what the hit is hard for the armor's
 // toughness, and never less than a fifth of the armor.

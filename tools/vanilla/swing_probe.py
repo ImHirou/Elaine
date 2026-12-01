@@ -74,7 +74,7 @@ ARM = {"swing_animation", "entity_event", "animate", "hurt_animation", "damage_e
 WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruction", "sound", "sound_entity"}
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
-OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes"}
+OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
                                           "block_changed_ack", "set_entity_data", "cooldown"}
 
@@ -546,6 +546,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                      'equipment:{head:{id:"minecraft:diamond_helmet"},legs:{id:"minecraft:diamond_leggings"},'
                      'feet:{id:"minecraft:diamond_boots"},chest:{id:"minecraft:diamond_chestplate",components:'
                      '{"minecraft:enchantments":{"minecraft:protection":4,"minecraft:thorns":7}}}}}')), ticks=8)
+    pig["plain"] = pig["id"]
     pig["id"] = newest("kPig") if not only or "hit" in only else 0
     rest("the armored pig stands", who=shell)
     step("an axe on diamond with protection IV: nine come to little; thorns strike back, and the chestplate wears",
@@ -554,6 +555,35 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("a fist on it: little gets through", {0: lambda: b.select(FIST), 20: hit}, ticks=28, chance=True)
     rest(who=shell)
     step("the pig in armor goes", lambda: lock.console(f"tp {shell} {home[0]} {home[1]} {home[2] + 40.5}"), ticks=4)
+    # The mace (MaceItem): a blow that comes down on its victim is harder by how far - four points a block
+    # for the first three, two a block up to eight - is heard, shakes the ground (level event 2013), stops
+    # its dealer's fall and throws what stands about the victim. B is given three while it may make them.
+    MACE, DENSE, WINDY = 0, 1, 2
+    pig["id"] = pig.get("plain", 0)
+    step("B's maces: one plain, one with density III, one with wind burst I", {
+        0: lambda: lock.console(f"gamemode creative {name_b}"),
+        4: lambda: (b.give(36, "kMace"), b.give(37, "kMace", 1, ench(density=3)), b.give(38, "kMace", 1, ench(wind_burst=1))),
+        8: lambda: (lock.console(f"gamemode survival {name_b}"), b.select(MACE))}, ticks=14)
+    rest("the first pig is back", who=swine)
+
+    def smash(height: float, slot: int, name: str, **more):
+        """B is `height` blocks up for a loop, comes down to half a block over the ground and hits there."""
+        step(name, {0: lambda: b.select(slot),
+                    46: lambda: b.move(dy=height + 0.5, ground=False),
+                    48: lambda: (b.move(dy=-height, ground=False), hit()),
+                    50: lambda: b.move(dy=-0.5, ground=True)}, ticks=58, **more)
+        rest()
+
+    step("a mace from the ground: six, and slow", {0: lambda: b.select(MACE), 46: hit}, ticks=54)
+    rest()
+    smash(2.0, MACE, "a mace from two blocks up: eight more, half as much again, and the ground shakes")
+    step("the console stands a pig beside the first again", lambda: sty(1.5, 2.5, "swnear"), ticks=6)
+    smash(2.0, MACE, "...with a pig beside its victim: that one is thrown")
+    smash(6.0, MACE, "from six blocks: eighteen more, a heavier sound, twice the throw")
+    smash(2.0, DENSE, "density III: a point and a half more a block")
+    step("the pig beside it is taken away", lambda: lock.console("tp @e[tag=swnear] ~ -200 ~"), ticks=4)
+    smash(2.0, WINDY, "wind burst: a burst of wind where B is, which throws everything about")
+    step("the first pig goes again", lambda: lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 30.5}"), ticks=4)
     # A player: A stands six blocks west, in reach of a hand that reaches three and three more.
     step("B looks at A", lambda: (b.select(FIST), b.look(90.0, 0.0)), ticks=24)
     step("a fist on A: a point, and A thrown back", lambda: hit(a.entity_id), ticks=24)
@@ -669,6 +699,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         hits = st.get("part") == "hit"
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
+            if hits and name == "level_event":
+                kind = r.i32()
+                pos = mc.unpack_block_pos(r.u64())
+                if near(pos):
+                    rows.append((name, f"{kind} data {r.i32()}"))
+                continue
             if hits and name in ("sound", "set_entity_data", "damage_event", "add_entity", "remove_entities",
                                  "take_item_entity") + tuple(OF_HITS):
                 # ---- the steps of a hit: who was hurt by whom, what it sounded like, what was thrown how
@@ -724,6 +760,15 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     # hops now and then.
                     if eid in ids and (ids[eid] == who or (ids[eid].startswith("pig") and not st.get("runs"))):
                         rows.append((name, f"{ids[eid]} " + " ".join(f"{v:.4f}" for v in mc.read_lp_vec3(r))))
+                elif name == "explode":
+                    # ClientboundExplodePacket: the centre, the radius, how many blocks the rays reached (each
+                    # ray's strength is a draw: left out), whom it throws how, the particle, the sound.
+                    at = (r.f64() - bx, r.f64(), r.f64() - bz)
+                    radius, _ = r.f32(), r.i32()
+                    knock = " ".join(f"{v:.3f}" for v in (r.f64(), r.f64(), r.f64())) if r.bool() else "nobody here"
+                    particle, holder = r.varint(), r.varint()
+                    rows.append((name, f"at {at[0]:.3f} {at[2]:.3f} radius {radius:g} throws {knock}; particle {particle}, "
+                                 f"{sounds.get(holder - 1, holder)}, {r.varint()} block particles"))
                 elif name == "level_particles":
                     particle, _, _ = r.varint(), r.bool(), r.bool()
                     at = (r.f64() - bx, r.f64(), r.f64() - bz)

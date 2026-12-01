@@ -305,7 +305,7 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           "entity.player.attack.strong", "entity.player.attack.weak", "entity.player.attack.crit",
           "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
           "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
-          "item.armor.equip_iron"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
+          "item.armor.equip_iron", "entity.wind_charge.wind_burst"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator"]
 
 
@@ -356,8 +356,12 @@ def ported_block(game_block: dict):
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
-ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb"]
+ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace"]
 PORTED_ITEMS = {
+    # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
+    # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
+    # ground shakes, what stands about is thrown - postHurtEnemy - and has not fallen.
+    "MaceItem": ("kMace", {"getAttackDamageBonus", "getItemDamageSource", "hurtEnemy", "postHurtEnemy"}),
     # use: the bucket emptied where its holder looks, or filled (server/buckets.cpp). What it
     # holds is BucketItem.content - the fluid whose bucket it is (fluid::kBucket).
     "BucketItem": ("kBucket", {"use"}),

@@ -7767,6 +7767,90 @@ def enchanted_armor(srv: Server):
     assert a.slots[CHEST][2]["kDamage"] == worn + 3, (worn, a.slots[CHEST])
 
 
+@test(gamemode="survival")
+def a_mace_smashes(srv: Server):
+    """MaceItem: a blow that comes down on its victim is a mace_smash, harder by the fall behind it
+    (four points a block for the first three), critical like any hit from the air - and it stops
+    its dealer's fall: the ground shakes (level event 2013), who stands about the victim is thrown
+    away from it, and where the dealer lands after it, it is not hurt. Wind burst is a burst of wind
+    there, which hurts nothing and throws the dealer up."""
+    a, b, ida, idb, pig = fight_start(srv, "mace", "mace[enchantments={density:2}]", "mace[enchantments={wind_burst:1}]")
+    T, S = mc.DAMAGE_TYPE, mc.SOUND
+    bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+
+    def pig_health() -> float:
+        return a.entities[pig].data[D_HEALTH][1]
+
+    def smash(height: float, slot: int) -> None:
+        """Bob, with what is in `slot` and a rested arm, comes down `height` blocks onto the pig -
+        to half a block over the ground - and then stands again."""
+        srv.console("tp @e[type=pig,tag=!side] {} {} {}".format(*PIG_AT))
+        hold(b, slot)
+        settle(a, b, ticks=45)      # (a mace's arm rests for a second and two thirds)
+        b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + height + 0.5, bob_at[2], 0))
+        settle(a, b, ticks=2)
+        b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)),
+                        ("attack", varint(pig)), ("punch",))
+        settle(a, b, ticks=2)
+        b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
+        settle(a, b, ticks=6)
+
+    # From the ground a mace is a slow club of six.
+    again(srv, a, b, 0)
+    settle(a, b, ticks=20)
+    strike(srv, a, b, pig)
+    assert pig_health() == 194.0 and a.damage_events[-1][1] == T["minecraft:player_attack"], (pig_health(), a.damage_events[-1])
+    # From two blocks up: six, and eight for the fall, and half as much again for coming down.
+    mark = (len(a.sounds), len(a.level_events), len(b.entity_log))
+    smash(2.0, 0)
+    assert pig_health() == 194.0 - 21.0, 194.0 - pig_health()
+    assert a.damage_events[-1] == (pig, T["minecraft:mace_smash"], idb, idb, None), a.damage_events[-1]
+    heard = [s[0] for s in a.sounds[mark[0]:]]
+    assert S["kItemMaceSmashGround"] in heard and S["kEntityPlayerAttackCrit"] in heard, a.sounds[mark[0]:]
+    under = (math.floor(PIG_AT[0]), int(PIG_AT[1]) - 1, math.floor(PIG_AT[2]))
+    assert [e for e in a.level_events[mark[1]:] if e[0] == 2013] == [(2013, under, 750, False)], a.level_events[mark[1]:]
+    # MaceItem.hurtEnemy: its holder is told that it falls no more ("deltaMovement.y = 0.01f").
+    assert [round(v, 4) for v in b.own_velocity] == [0.0, 0.01, 0.0], b.own_velocity
+    assert b.slots[36] == (I["kMace"], 1, {"kDamage": 2}), b.slots[36]
+    # ---- the fall is over where the blow fell: from twelve blocks up Bob would die of the landing
+    # - (12.5 - 3) points and more - and after the smash he lands as from half a block.
+    smash(12.0, 0)
+    assert S["kItemMaceSmashGroundHeavy"] in [s[0] for s in a.sounds], "from more than five blocks it is heavier"
+    assert b.health == 20.0 and not [e for e in b.damage_events if e[0] == idb], (b.health, b.damage_events)
+    # ...where a fall of five blocks without one hurts as ever: two points past the three that are safe.
+    # (Two seconds after the blow, when its grace is over: until then a fall still counts from there.)
+    settle(a, b, ticks=45)
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 5.0, bob_at[2], 0))
+    settle(a, b, ticks=2)
+    b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
+    settle(a, b, ticks=24)
+    assert b.health == 18.0, b.health
+    # ---- who stands within three and a half blocks of the victim is thrown away from it, and up
+    srv.console("summon pig {} {} {} {{Tags:[\"side\"]}}".format(PIG_AT[0] + 2.0, PIG_AT[1], PIG_AT[2]))
+    settle(a, b, ticks=20)
+    (other,) = (i for i in of_type(a, "kPig") if i != pig)
+    mark = len(a.entity_log)
+    smash(2.0, 0)
+    # "(3.5 - 2) * 0.7f" east for the pig two blocks east of it, with 0.7 upwards (of which its first tick
+    # in the air has taken some when Alice is told)...
+    east, up, south = thrown(a, other, mark)
+    assert east == round((3.5 - 2.0) * f32(0.7), 4) and 0.6 < up <= 0.7 and south == 0.0, a.entity_log[mark:]
+    # ...and Alice, two and a half blocks from it, by a block's worth less: told at once, as she stood.
+    assert [round(v, 4) for v in a.own_velocity] == [-0.56, 0.7, -0.42], a.own_velocity
+    srv.console("tp @e[tag=side] {} {} {}".format(PIG_AT[0], PIG_AT[1], PIG_AT[2] + 40))
+    # ---- density II: a point a block more
+    left = pig_health()
+    smash(2.0, 1)
+    assert pig_health() == left - 24.0, left - pig_health()       # (6 + 8 + 2) * 1.5
+    # ---- wind burst: an explosion that is none - no block goes, nobody is hurt - and Bob is thrown up by 1.2
+    blasts = len(b.explosions)
+    smash(2.0, 2)
+    (wind,) = b.explosions[blasts:]
+    assert wind["radius"] == 3.5 and wind["sound"] == mc.SOUND["kEntityWindChargeWindBurst"] and not wind["block_particles"], wind
+    assert [round(v, 4) for v in wind["knockback"]] == [0.0, 1.2, 0.0], wind
+    assert b.health == 18.0 and a.health == 20.0
+
+
 @test(gamemode="survival", pvp="false")
 def no_pvp(srv: Server):
     """The game rule pvp (the setting of that name): where it is off, a player's hit on a player is

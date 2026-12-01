@@ -532,9 +532,19 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
     if (e.flags & dmg::kFallImmune) return;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;
+    // LivingEntity.causeFallDamage: under an impulse - a mace's blow, a burst of wind - a fall counts
+    // from where that was, and one that ends above it not at all.
+    if (row < players_.size() && UNLIKELY(players_[row].impulse)) {
+        distance = std::min(distance, players_[row].impulse_y - ents_.y[row]);
+        if (distance <= 0.0)
+            reset_impulse(row);
+        else
+            try_reset_impulse(row);
+    }
     const i32 damage = entity::fall_damage(distance, modifier, ents_.attrs.value(slot, attr::kSafeFallDistance),
                                            ents_.attrs.value(slot, attr::kFallDamageMultiplier));
     if (damage <= 0) return;
+    if (row < players_.size()) reset_impulse(row);
     const entity::Cold* cold = ents_.cold(row);
     if (!(cold && (cold->bits & entity::cold::kSilent))) {
         const u32 but = row < players_.size() ? row : kNone;  // (Player.playSound: its own client makes its own)
@@ -905,6 +915,15 @@ void Game::tick_player_health(u32 pi) {
         tick_player_body(pi);
     else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi)))
         tick_vitals(pi);
+    // An impulse it is under: over once it stands, swims or climbs (handleMovePlayer:
+    // tryResetCurrentImpulseContext, after what the move's fall did) and the grace of it has run
+    // out (LivingEntity.tick counts that down).
+    if (UNLIKELY(p.impulse || p.impulse_grace)) {
+        const phys::Body& body = movers_[ents_.slot[pi]].body;
+        if ((ents_.flags[pi] & flag::kOnGround) || body.in_water || body.lava_height > 0 || p.climbed || p.spectator())
+            try_reset_impulse(pi);
+        if (p.impulse_grace > 0) --p.impulse_grace;
+    }
     if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
     ++p.ticks;
     if (UNLIKELY(p.use.remaining > 0 || !p.cooldowns.empty())) tick_use(pi);
