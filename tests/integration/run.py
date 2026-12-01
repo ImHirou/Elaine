@@ -7524,6 +7524,13 @@ def the_world_hurts_a_player(srv: Server):
     settle(a, b, ticks=70)          # ...and is hurt again once its client has had its time to load
     assert b.health == 20.0
 
+    # ---- a floor of magma under its feet (MagmaBlock.stepOn, by its own tick)
+    run_command(a, f"setblock {int(bx)} {int(by) - 1} {int(bz)} magma_block")
+    until(lambda: hits("minecraft:hot_floor") >= 1)
+    run_command(a, f"setblock {int(bx)} {int(by) - 1} {int(bz)} stone")
+    calm()
+    assert b.health == 20.0 - hits("minecraft:hot_floor")
+
     # ---- its breath: told to its own client alone, a point a tick - and four back out of the water
     D_AIR = mc.DATA["kAirSupply"]
     run_command(a, f"setblock {int(bx)} {int(by) + 1} {int(bz)} water")
@@ -7615,6 +7622,107 @@ def a_player_falls_off_a_ladder():
         c.send("move_player_pos", struct.pack(">dddB", 3.5, by, 3.5, 1))
         settle(a, c)
         assert c.health == 17.0, c.health            # six blocks in all: three points
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def a_crowd_crushes(srv: Server):
+    """Cramming (LivingEntity.pushEntities): what has twenty-four others or more in its box is
+    hurt by six points, one tick in four - until there are few enough."""
+    a = wet_start(srv)
+    T = mc.DAMAGE_TYPE
+    run_command(a, "fill 19 -60 19 21 -58 21 stone")
+    run_command(a, "fill 20 -60 20 20 -58 20 air")
+    for _ in range(27):
+        run_command(a, 'summon pig 20.5 -60 20.5 {Tags:["crowd"]}', ticks=1)
+    settle(a)
+    assert len(of_type(a, "kPig")) == 27 and not a.damage_events
+    step_game(a, 200)
+    left = of_type(a, "kPig")
+    assert 20 <= len(left) <= 24, len(left)                  # (two that die in one tick leave fewer than it takes)
+    assert a.damage_events and all(e[1] == T["minecraft:cramming"] for e in a.damage_events), a.damage_events
+    events = len(a.damage_events)
+    step_game(a, 60)
+    assert len(a.damage_events) == events and len(of_type(a, "kPig")) == len(left), "few enough: it is over"
+
+
+@test()
+def frost():
+    """Powder snow (PowderSnowBlock.entityInside, LivingEntity.aiStep): what is in it freezes a tick
+    a tick - which everyone is shown - and is slowed by how frozen it is; frozen through, after a
+    hundred and forty, it is hurt every fortieth tick of its life; out of it two ticks thaw a
+    tick. Not a stray. What burns in it melts it, and is put out. (No command sets powder snow
+    yet: it lies in an imported world. The ticks of it on a vanilla server are in
+    tests/unit/data/physics_hurt.bin.)"""
+    world = tempfile.mkdtemp(prefix="world-snow-")
+    srv = None
+    try:
+        snow = "minecraft:powder_snow"
+        anvil_world(world, extra={(6, 4, 6): snow, (9, 4, 6): snow, (12, 4, 6): snow, (6, 4, 12): snow, (6, 5, 12): snow})
+        srv = Server(EXE, world=world, start_timeout=30, gamemode="survival")
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        T = mc.DAMAGE_TYPE
+        D_FROZEN, INT = mc.DATA["kTicksFrozen"], mc.SERIALIZER["kInt"]
+
+        def number(line: str) -> float:
+            return float(said_one(a, line)["with"][-1]["extra"][0]["text"])
+
+        def summoned(kind: str, what: str) -> int:
+            before = set(of_type(a, kind))
+            assert said_one(a, what)["translate"] == "commands.summon.success"
+            settle(a)
+            (eid,) = set(of_type(a, kind)) - before
+            return eid
+
+        # ---- a pig in the snow: a tick of frost a tick, shown to who sees it, and slower for it
+        pig = summoned("kPig", 'summon pig 6.5 -60 6.5 {Tags:["cold"]}')
+        step_game(a, 70)
+        assert a.entities[pig].data[D_FROZEN] == (INT, 70) and number("data get entity @e[tag=cold,limit=1] TicksFrozen") == 70
+        slow = said_one(a, "attribute @e[tag=cold,limit=1] minecraft:movement_speed modifier value get minecraft:powder_snow")
+        assert slow["translate"] == "commands.attribute.modifier.value.get.success" and abs(slow["with"][-1] - -0.05 * 70 / 140) < 1e-6, slow
+        # ...frozen through at a hundred and forty, and from then on a point every fortieth tick
+        step_game(a, 70)
+        assert a.entities[pig].data[D_FROZEN] == (INT, 140)
+        step_game(a, 79)
+        assert number("data get entity @e[tag=cold,limit=1] Health") == 8.0
+        assert [e[:2] for e in a.damage_events] == [(pig, T["minecraft:freeze"])] * 2, a.damage_events
+        assert a.entities[pig].data[D_FROZEN] == (INT, 140), "and no more frozen than that"
+        # ...and out of the snow it thaws, two ticks a tick
+        run_command(a, "tp @e[tag=cold] 10.5 -60 10.5")
+        step_game(a, 10)
+        assert a.entities[pig].data[D_FROZEN] == (INT, 120)
+        step_game(a, 65)
+        assert a.entities[pig].data[D_FROZEN] == (INT, 0)
+        gone = said_one(a, "attribute @e[tag=cold,limit=1] minecraft:movement_speed modifier value get minecraft:powder_snow")
+        assert gone.get("extra", [{}])[0].get("translate") == "commands.attribute.failed.no_modifier", gone
+        assert len(a.damage_events) == 2
+
+        # ---- a stray is at home in it
+        stray = summoned("kStray", 'summon stray 9.5 -60 6.5 {NoAI:1b}')
+        step_game(a, 30)
+        assert D_FROZEN not in a.entities[stray].data
+
+        # ---- what burns in it melts it, and burns no more
+        hot = summoned("kPig", 'summon pig 12.5 -60 6.5 {Fire:205s,Tags:["hot"]}')
+        got = step_game(a, 3)
+        assert got.get((12, -60, 6)) == 0, got
+        assert not a.entities[hot].data[D_FLAGS][1] & 0x01 and a.entities[hot].data.get(D_FROZEN, (INT, 0)) == (INT, 0)
+
+        # ---- a player in it: its frost is its own tick's, told to itself too
+        a.send("move_player_pos", struct.pack(">dddB", 6.5, -60.0, 12.5, 1))
+        for _ in range(60):
+            if a.own_data.get(D_FROZEN, (INT, 0))[1] >= 5:
+                break
+            settle(a, ticks=1)
+        assert a.own_data[D_FROZEN][1] >= 5, a.own_data
     finally:
         if srv:
             srv.stop()

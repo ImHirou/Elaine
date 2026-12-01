@@ -54,7 +54,7 @@ FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kF
 STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor"}
 STEP_ON_NOTHING = {"RedStoneOreBlock", "SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)
 #   BlockBehaviour.entityInside
-HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush"}
+HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "WallHangingSignBlock"}   # (the plank it hangs from, by its axis)
@@ -71,7 +71,7 @@ MATERIAL_FLAGS = [
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
-INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries"]
+INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock"]

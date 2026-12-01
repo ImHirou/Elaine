@@ -645,6 +645,15 @@ def scenarios() -> list[Sc]:
        tuple((60, x, 10, z, "minecraft:air") for x in range(-2, 3) for z in range(-2, 3)))
     hu("magma_pig", "pig", (0.5, 0.5, 0.5), floor=magma, ticks=130)
     hu("magma_piglin", "zombified_piglin", (0.5, 0.5, 0.5), floor=magma, ticks=30)
+    # powder snow: a tick of frost a tick it is in it, a hundred and forty until it is frozen through - and then a point
+    # every fortieth tick of its life; out of the snow two ticks thaw a tick. Not what its kind keeps warm.
+    snow = "minecraft:powder_snow"
+    hu("snow_giant", "giant", (0.5, 0.0, 0.5), on_ground=True, ticks=250, blocks=((0, 0, 0, snow),))
+    hu("snow_goes", "giant", (0.5, 0.0, 0.5), on_ground=True, ticks=250, blocks=((0, 0, 0, snow),),
+       events=((165, 0, 0, 0, "minecraft:air"),))
+    hu("snow_stray", "stray", (0.5, 0.0, 0.5), on_ground=True, ticks=200, blocks=((0, 0, 0, snow), (0, 1, 0, snow)))
+    # (Nothing falls onto it: to what has fallen far, and to what walks in leather boots, powder snow has a shape - one
+    # that depends on who asks, which the collision code here has no word for. Everything sinks into it.)
     # below the world: four points whenever a hit counts, until nothing is left
     hu("void_pig", "pig", (0.5, 0.0, 0.5), at=(-1040, -131, 1040), floor=None, ticks=70)
     hu("void_giant", "giant", (0.5, 0.0, 0.5), at=(-1056, -131, 1056), floor=None, ticks=60)

@@ -226,6 +226,16 @@ class Store {
         make_cold(ei).air = v;
         dirty[ei] |= 1u << proto::gen::entity_data::entity::kAirSupply;
     }
+    // Entity.getTicksFrozen / setTicksFrozen: how long it has been freezing (DATA_TICKS_FROZEN).
+    i32 frozen(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->ticks_frozen : 0;
+    }
+    void set_frozen(u32 ei, i32 v) {
+        if (v == frozen(ei)) return;
+        make_cold(ei).ticks_frozen = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::entity::kTicksFrozen;
+    }
     // LivingEntity.setHealth, the value as it is to be (the game clamps it: server/damage.cpp):
     // kept with what a tag said of the entity, and its viewers told (DATA_HEALTH_ID).
     void set_health(u32 ei, float v) {

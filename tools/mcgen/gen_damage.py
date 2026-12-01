@@ -353,5 +353,11 @@ namespace proto::gen::damage {
             continue
         o.append(f"    {{{r[0]}, {r[1]}, {r[2]}, {r[3]}, {r[4]}, {r[5]}, {r[7]}, {_float(r[6])}, {r[8]}, 0x{r[9]:X}}},  "
                  f"// {name.split(':', 1)[1]}\n")
-    o.append("};\n\n}  // namespace proto::gen::damage\n")
+    o.append("};\n\n")
+    # LivingEntity.canFreeze: what is worn of #freeze_immune_wearables keeps the frost off.
+    item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
+    warm = sorted(flatten_tags(data.tags("item"), item_ids, "minecraft:item")["minecraft:freeze_immune_wearables"])
+    o.append("// #freeze_immune_wearables: item ids. One of them in an armor slot, and its wearer does not freeze.\n")
+    o.append(f"inline constexpr unsigned short kFreezeImmuneWearables[] = {{{', '.join(str(i) for i in warm)}}};\n")
+    o.append("\n}  // namespace proto::gen::damage\n")
     return "".join(o)

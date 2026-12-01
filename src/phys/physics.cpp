@@ -222,6 +222,7 @@ ALWAYS_INLINE bool in_lava(const Body& b) { return !b.first_tick && b.lava_heigh
 // currents), the fire it is on, half the fall gone in lava, out of the world, and the first tick
 // over.
 ALWAYS_INLINE Fate base_tick(World& w, const Kind& k, Motion& m, Body& b) {
+    b.in_powder_snow = false;  // "wasInPowderSnow = isInPowderSnow; isInPowderSnow = false"
     update_fluids(w, k, m, b, kSplashedBefore);
     if (UNLIKELY(b.fire_ticks > 0)) {
         if (b.fire_immune) {
@@ -495,14 +496,30 @@ struct FluidEffects {
     i32 last_step = -1;
     u32 lava = 0;        // cells of lava in this step
     bool water = false;  // ...and whether one of water
+    // PowderSnowBlock.entityInside: FREEZE, and EXTINGUISH with something to do before it - a cell
+    // of it in this step, and which (the first).
+    bool snow = false;
+    i32 snow_at[3] = {0, 0, 0};
 };
+// A step's effects, in the order of InsideBlockEffectType: FREEZE, LAVA_IGNITE (with the hurt
+// after it), EXTINGUISH (with what powder snow does before it).
 ALWAYS_INLINE void flush(FluidEffects& fx, Body& b) {
+    if (fx.snow) {
+        b.in_powder_snow = true;  // setIsInPowderSnow(true); the tick of frost is its keeper's to count
+        if (b.freezes != 0xFF) ++b.freezes;
+    }
     if (fx.lava && !b.fire_immune) {
         if (b.fire_ticks < fx.ignite) b.fire_ticks = fx.ignite;  // igniteForTicks
+        b.ignited = true;                                        // ...which ends with clearFreeze()
         b.lava_hurts = static_cast<u16>(std::min<u32>(b.lava_hurts + fx.lava, 0xFFFF));
     }
-    if (fx.water) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
-    fx.lava = 0, fx.water = false;
+    if (fx.snow && !b.fire_immune && b.fire_ticks > 0 &&
+        !b.melted) {  // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)"
+        b.melted = true;
+        b.melt_at[0] = fx.snow_at[0], b.melt_at[1] = fx.snow_at[1], b.melt_at[2] = fx.snow_at[2];
+    }
+    if (fx.water || fx.snow) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
+    fx.lava = 0, fx.water = fx.snow = false;
 }
 ALWAYS_INLINE void advance_step(FluidEffects& fx, Body& b, i32 step) {
     if (fx.last_step == step) return;
@@ -538,7 +555,7 @@ bool collided_with_fluid(const Kind& k, const double from[3], const double to[3]
 // through that is not air is told (BlockState.entityInside), once a tick, and so is the fluid
 // in it, if the box met that. Returns the iterations it took, plus one.
 i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double to[3], i32 max_iterations,
-                     Seen& told, FluidEffects& fx, const double old_pos[3]) {
+                     Seen& told, FluidEffects& fx, const double old_pos[3], const double in_pos[3]) {
     // (deflate(1.0E-5f); the box at the target is what decides `isPrecise`, which no block here asks for)
     const Aabb at_target = world::inflated(box_of(k, to), -9.999999747378752e-6, -9.999999747378752e-6, -9.999999747378752e-6);
     i32 last = 0;
@@ -561,6 +578,15 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             honey_inside(k, m, b, x, y, z);
         } else if (inside == gp::kInsideCactus) {  // CactusBlock.entityInside: whatever it is (what has no health takes none)
             b.hurts |= kHurtCactus;
+        } else if (inside == gp::kInsidePowderSnow) {
+            // PowderSnowBlock.entityInside: it holds what is not alive, and what is once its feet
+            // are in it (getInBlockState); frost and no fire are the step's effects (flush).
+            if (!k.living || material(w.blocks.block(floor_i(in_pos[0]), floor_i(in_pos[1]), floor_i(in_pos[2]))).inside ==
+                                 gp::kInsidePowderSnow) {
+                b.fall_distance = 0;
+                b.stuck[0] = 0.8999999761581421, b.stuck[1] = 1.5, b.stuck[2] = 0.8999999761581421;
+            }
+            if (!fx.snow) fx.snow = true, fx.snow_at[0] = x, fx.snow_at[1] = y, fx.snow_at[2] = z;
         } else if (inside == gp::kInsideBerryBush || inside == gp::kInsideBerries) {
             // SweetBerryBushBlock.entityInside: what lives - but a fox, and a bee - is held by it,
             // and pricked by one that has grown if it moved sideways since its tick began (the
@@ -588,8 +614,11 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
 }
 
 // Entity.applyEffectsFromBlocks(List<Movement>)
-// `old_pos`: Entity.oldPosition(), where it was when its tick began.
-void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
+// `old_pos`: Entity.oldPosition(), where it was when its tick began. `in_pos`: where its feet were
+// when the tick first asked which block they are in (Entity.getInBlockState, which is asked once
+// a tick and kept: by what travels through the air before it moves - LivingEntity.onClimbable).
+void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3],
+                   const double in_pos[3]) {
     if (b.no_physics) return;  // isAffectedByBlocks
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
     // about? (What is left of the method then - a fire that is out is counted as out - changes
@@ -630,7 +659,8 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
     Seen told{w.scratch.told};
     // lavaIgnite: igniteForSeconds(15.0f), which is igniteForTicks(Mth.floor(15.0f * 20.0f)) - and
     // LivingEntity's igniteForTicks is Mth.ceil((double) ticks * BURNING_TIME) of them.
-    FluidEffects fx{(found & world::Dimension::kFluids) != 0, ceil_i(300.0 * k.burning_time)};
+    // (Steps are counted where a fluid is about, or a block that does something: powder snow's are effects of a step.)
+    FluidEffects fx{(found & (world::Dimension::kFluids | world::Dimension::kEntityBlocks)) != 0, ceil_i(300.0 * k.burning_time)};
     for (u32 i = 0; i < count; ++i) {
         const Movement& mv = movements[i];
         const double delta[3] = {mv.to[0] - mv.from[0], mv.to[1] - mv.from[1], mv.to[2] - mv.from[2]};
@@ -642,13 +672,13 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
                 if (delta[axis] == 0) continue;
                 double to[3];  // Vec3.relative(axis.getPositive(), axisMove)
                 for (u32 a = 0; a < 3; ++a) to[a] = pos[a] + delta[axis] * (a == axis ? 1.0 : 0.0);
-                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx, old_pos);
+                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx, old_pos, in_pos);
                 pos[0] = to[0], pos[1] = to[1], pos[2] = to[2];
             }
         } else {
-            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx, old_pos);
+            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx, old_pos, in_pos);
         }
-        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos);
+        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos, in_pos);
     }
     if (!fx.counting) return;
     flush(fx, b);  // insideEffectCollector.applyAndClear
@@ -758,7 +788,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     m.vel[0] = m.vel[0] * factor, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * factor;
 }
 
-void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
+void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3], const double in_pos[3]) {
     b.finals = b.moves;  // what move() recorded this tick is final now
     b.moves = 0;
     if (b.finals == 0) {
@@ -776,11 +806,11 @@ void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, cons
             b.finals = 2;
         }
     }
-    apply_effects(w, k, m, b, b.last, b.finals, old_pos);
+    apply_effects(w, k, m, b, b.last, b.finals, old_pos, in_pos ? in_pos : m.pos);
 }
 
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b) {
-    apply_effects(w, k, m, b, b.last, b.finals, m.pos);
+    apply_effects(w, k, m, b, b.last, b.finals, m.pos, m.pos);
 }
 
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng) {
@@ -955,7 +985,7 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     m.vel[0] = m.vel[0] * static_cast<double>(friction);
     m.vel[1] = y * static_cast<double>(vertical);
     m.vel[2] = m.vel[2] * static_cast<double>(friction);
-    apply_effects_from_blocks(w, k, m, b, old_pos);
+    apply_effects_from_blocks(w, k, m, b, old_pos, old_pos);
     return Fate::kStays;
 }
 
@@ -1025,7 +1055,7 @@ void player_tick(World& w, const Kind& k, Motion& m, Body& b, const Movement* le
         m.vel[0] = known[0], m.vel[1] = (known[1] - k.gravity) * static_cast<double>(0.98f), m.vel[2] = known[2];
         // SweetBerryBushBlock.entityInside asks a player's known movement, not where it was.
         const double was[3] = {m.pos[0] + known[0], m.pos[1] + known[1], m.pos[2] + known[2]};
-        apply_effects(w, k, m, b, all, n, was);
+        apply_effects(w, k, m, b, all, n, was, m.pos);
         // "if (!isOnFire() && !wasIgnitedThisTick) setRemainingFireTicks(-getFireImmuneTicks())": a
         // player's are twenty (Player.getFireImmuneTicks).
         if (b.fire_ticks <= 0) b.fire_ticks = -20;

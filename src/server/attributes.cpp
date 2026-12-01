@@ -158,6 +158,40 @@ void Game::set_sprinting(u32 pi, bool on) {
     });
 }
 
+// LivingEntity.removeFrost and tryAddFrost: what is freezing is slowed by how frozen it is - a
+// modifier of its speed that is taken off and, while there is frost on it and a block under it,
+// put on anew with every tick.
+void Game::frost_speed(u32 row) {
+    static constexpr std::string_view kId = "minecraft:powder_snow";  // LivingEntity.SPEED_MODIFIER_POWDER_SNOW_ID
+    const u32 slot = ents_.slot[row];
+    const i32 frozen = ents_.frozen(row);
+    const bool has = ents_.attrs.has_modifier(slot, attr::kMovementSpeed, kId);
+    bool add = false;
+    if (frozen > 0) {  // "if (!getBlockStateOnLegacy().isAir())": the block it stands on - or the one a fifth of a block under it
+        namespace gp = proto::gen::physics;
+        const phys::Body& body = movers_[slot].body;
+        const i32 y = floor_int(ents_.y[row] - static_cast<double>(0.2f));
+        world::BlockState under;
+        if (body.has_support) {  // Entity.getOnPos(0.2f): a fence or a wall it stands on is that block itself
+            under = world_.block(body.support[0], body.support[1], body.support[2]);
+            if (!(gp::kMaterials[gp::kState[under] >> gp::kMaterialShift].flags & (gp::kFence | gp::kWallOrGate)))
+                under = world_.block(body.support[0], y, body.support[2]);
+        } else {
+            under = world_.block(floor_int(ents_.x[row]), y, floor_int(ents_.z[row]));
+        }
+        add = !world::is_air(under);
+    }
+    if (!has && !add) return;
+    // getPercentFrozen: "(float) Math.min(ticksFrozen, 140) / (float) 140"; the amount "-0.05f * that"
+    const float amount = -0.05f * (static_cast<float>(std::min(frozen, 140)) / 140.0f);
+    change_attribute(row, attr::kMovementSpeed, [&](entity::Attributes& at, u32 s) {
+        at.remove_modifier(s, attr::kMovementSpeed, kId);
+        if (add)
+            at.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kId, static_cast<double>(amount), attr::kAddValue),
+                            false);
+    });
+}
+
 // ServerPlayer.updatePlayerAttributes: a creative player reaches further, a crouching one is
 // not transmitted to anybody's locator bar. Vanilla runs it every tick of every player; here it
 // runs when one of the things it asks about changed - the mode, the pose, or one of the three

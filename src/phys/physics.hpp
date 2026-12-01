@@ -162,6 +162,11 @@ struct Body {
     u8 hurts = 0;                 // kHurt*
     bool eyes_in_water = false;   // EntityFluidInteraction: its eyes were in water when it last looked
     bool in_powder_snow = false;  // Entity.isInPowderSnow, as this tick's blocks left it
+    // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
+    u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
+    bool ignited = false;  // Entity.igniteForTicks ran: clearFreeze()
+    bool melted = false;   // PowderSnowBlock.entityInside: it was on fire in one - the block at melt_at is to go
+    i32 melt_at[3] = {0, 0, 0};
     // Entity.checkFallDamage: it came down this tick - Block.fallOn is to be run for the state
     // it came down on, with how far it had fallen.
     bool landed = false;
@@ -203,7 +208,8 @@ struct World {
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
-void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
+void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3],
+                               const double in_pos[3] = nullptr);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
 

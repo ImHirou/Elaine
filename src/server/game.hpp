@@ -446,6 +446,7 @@ class Game {
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
         entity::Vitals vitals;
+        u64 born = 0;  // the (entity) tick it was made in: Entity.tickCount is tick - born + 1 as it ticks
     };
     // What the tick of an item at rest reads, and all it reads: by entity slot like movers_, but
     // 32 bytes to the item where a Mover is over 200. With ten thousand items lying about the pass
@@ -527,6 +528,9 @@ class Game {
     text::Text death_message(u32 pi);
     void tick_player_health(u32 pi);
     void tick_player_body(u32 pi);
+    bool can_freeze(u32 row) const;
+    void tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited);
+    void frost_speed(u32 row);
     phys::Kind player_kind(u32 pi) const;
     void on_client_command(u32 pi, const proto::sb::ClientCommand& c);
     void respawn(u32 pi);
@@ -1027,6 +1031,7 @@ class Game {
     std::vector<entity::Handle> vitals_pending_;
     std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
     std::vector<u32> push_scratch_;
+    std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about
     std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
     std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much
     world::BlastScratch blast_scratch_;

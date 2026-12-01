@@ -310,6 +310,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         // keeps them (server/damage.cpp), and deals a tick's hurts out to them (Game::tick_health).
         float life = 0, most = 0;
         i32 air = 300;
+        i32 frozen = 0;  // Entity.ticksFrozen
         entity::Vitals vitals;
     };
     std::vector<Live> live;
@@ -417,7 +418,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             const bool hurting =
                 l.sc->lives &&
                 (l.b.burned || l.b.lava_hurts || (l.b.hurts & ~phys::kEyesInWater) || l.b.landed || !l.vitals.at_rest() ||
-                 l.air != static_cast<i32>(proto::gen::damage::kEntity[l.sc->type].max_air) ||
+                 l.b.freezes || l.frozen > 0 || l.air != static_cast<i32>(proto::gen::damage::kEntity[l.sc->type].max_air) ||
                  ((l.b.hurts & phys::kEyesInWater) &&
                   !(proto::gen::damage::kEntity[l.sc->type].flags & proto::gen::damage::kBreathesWater)));
             if (l.sc->lives && fate == phys::Fate::kStays) {
@@ -477,10 +478,19 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 if (l.b.hurts & phys::kHurtCactus) hurt(dmg::kCactus, 1.0f);
                 if (l.b.hurts & phys::kHurtBerries) hurt(dmg::kSweetBerryBush, 1.0f);
                 for (u32 i = 0; i < l.b.lava_hurts; ++i) hurt(dmg::kLava, 4.0f);
+                // Game::tick_frost: a tick of frost for each step in powder snow, two off out of it, and a
+                // point every fortieth tick of the life of what is frozen through (a recording begins
+                // with its entities' lives).
+                const bool can_freeze = !(facts & dmg::kFreezeImmune);
+                if (can_freeze) l.frozen = std::min(140, l.frozen + l.b.freezes);
+                if (l.b.ignited) l.frozen = 0;
+                if (!l.b.in_powder_snow || !can_freeze) l.frozen = std::max(0, l.frozen - 2);
+                if (t % 40 == 0 && l.frozen >= 140 && can_freeze) hurt(dmg::kFreeze, 1.0f);
                 if (l.life <= 0.0f) fate = phys::Fate::kGone;  // (dying: found by no selector, so by no recording)
             }
             l.b.burned = l.b.extinguished = false, l.b.splashed = 0, l.b.splash_volume = 0, l.b.lava_hurts = 0;
             l.b.hurts = 0, l.b.landed = false;
+            l.b.freezes = 0, l.b.ignited = l.b.melted = false;
             l.gone = fate == phys::Fate::kGone;
             // Game::tick_living: a tick that changed nothing, and nobody pushing.
             if (at_rest && !l.gone && l.kind.living && !pushed && body_before.on_ground && before.vel[0] == 0 &&
@@ -613,7 +623,7 @@ TEST(Physics, ReplaysTheAttributesAVanillaServerRecorded) {
 
 // What a tick takes of something that has health: a fall from every height onto every kind of
 // floor, lava and the fire it leaves, the water over its eyes, a wall around its head, the void,
-// magma, a cactus, a berry bush - its health, its air and its flinch tick by tick, down to the
+// magma, a cactus, a berry bush, powder snow - its health, its air and its flinch tick by tick, down to the
 // tick it dies in.
 TEST(Physics, ReplaysTheHurtsAVanillaServerRecorded) {
     Ticking ticking;

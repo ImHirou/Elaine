@@ -486,6 +486,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     (void)ei;
     if (const u32 slot = ents_.slot[pi]; slot < movers_.size()) movers_[slot] = {};  // (whose slot it was is gone)
     enter_push_grid(ents_.slot[pi], x, z, entity_type::kInfo[entity_type::kPlayer].width);
+    movers_[ents_.slot[pi]].born = entity_tick_;
     ents_.set_skin_parts(pi, j.skin_parts);  // ServerPlayer.updateOptions
     ents_.set_main_hand(pi, j.main_hand);
     pcx_.push_back(chunk_of(x));
@@ -531,6 +532,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         body.fall_distance = saved ? saved->fall_distance : 0.0;
         body.on_ground = saved && saved->on_ground;
         ents_.set_air(pi, saved ? std::min<i32>(saved->air, ents_.max_air(pi)) : ents_.max_air(pi));
+        if (saved && saved->frozen > 0) ents_.set_frozen(pi, std::min(saved->frozen, 140));
     }
     // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;
@@ -627,6 +629,7 @@ void Game::respawn(u32 pi) {
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
+    mv.born = entity_tick_;
     mv.attr_update = false;
     p.leg_count = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
@@ -636,7 +639,8 @@ void Game::respawn(u32 pi) {
     p.in_water = p.eyes_in_water = false;
     p.sent_health = -1.0f;  // lastSentHealth
     ents_.set_air(pi, ents_.max_air(pi));
-    if (entity::Cold& c = ents_.make_cold(pi); true) c.ticks_frozen = 0, c.fire = 0;
+    ents_.set_frozen(pi, 0);
+    ents_.make_cold(pi).fire = 0;
     set_health(pi, max_health(pi));
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!p.spectator()) p.menu.inv.selected = 0;
@@ -797,6 +801,7 @@ void Game::save_player(u32 pi) {
         d.air = static_cast<i16>(ents_.air(pi));
         d.fire = static_cast<i16>(body.fire_ticks);
         d.fall_distance = body.fall_distance;
+        d.frozen = ents_.frozen(pi);
     }
     player_scratch_.clear();
     write_player(player_scratch_, d);

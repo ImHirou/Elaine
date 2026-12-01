@@ -65,6 +65,7 @@ void Game::start_ticking(u32 slot, u8 mover) {
     Mover& mv = movers_[slot];
     mv = {};
     mv.kind = mover;
+    mv.born = entity_tick_;
     mv.order = static_cast<u32>(tick_order_.size());
     tick_order_.push_back(slot);
     // Entity.fireImmune: its type's - and, of an item, its stack's (ItemEntity.fireImmune).
@@ -256,12 +257,13 @@ void Game::tick_living(u32 slot, u32 row) {
     // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
     bool hurting = false;
-    if (UNLIKELY(burnt.burned || burnt.lava || mv.body.hurts || mv.body.landed || !mv.vitals.at_rest() ||
-                 ents_.cold(row) != nullptr)) {
+    if (UNLIKELY(burnt.burned || burnt.lava || mv.body.hurts || mv.body.landed || mv.body.freezes || mv.body.melted ||
+                 !mv.vitals.at_rest() || ents_.cold(row) != nullptr)) {
         const bool holds_breath =
             (mv.body.hurts & phys::kEyesInWater) && !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
         hurting = burnt.burned || burnt.lava || (mv.body.hurts & ~phys::kEyesInWater) || mv.body.landed || !mv.vitals.at_rest() ||
-                  holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row);
+                  holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mv.body.freezes ||
+                  mv.body.melted || ents_.frozen(row) > 0;
         if (hurting && !tick_health(row, mv.body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
         movers_[slot].body.hurts = 0;
     }
@@ -357,31 +359,53 @@ void Game::wake_at_players() {
 // the order of the grid's cells. With one neighbour that is the same thing; with several the
 // impulses are added up in another order and may differ in their last bit.
 bool Game::push_entities(u32 row, float width, float height) {
-    bool pushed = false;
     const world::Aabb box = world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], width, height);
     const double reach = static_cast<double>(push_half_width_);
     push_scratch_.clear();
     push_grid_.for_each(push_cell_of(box.min[0] - reach), push_cell_of(box.min[2] - reach), push_cell_of(box.max[0] + reach),
                         push_cell_of(box.max[2] + reach), [&](u32 slot) { push_scratch_.push_back(slot); });
+    if (LIKELY(push_scratch_.size() <= 1)) return false;  // (itself)
     const u32 np = static_cast<u32>(players_.size());
+    const u32 self = ents_.slot[row];
+    // Level.getPushableEntities: who touches its box and can be pushed (EntitySelector.pushableBy).
+    usize touching = 0;
     for (const u32 slot : push_scratch_) {
         const u32 other = ents_.by_slot(slot);
         if (other == row) continue;
         float w, h;
         if (other < np) {
-            if (players_[other].spectator()) continue;  // EntitySelector.pushableBy: NO_SPECTATORS
+            if (players_[other].spectator()) continue;  // NO_SPECTATORS
             w = kPlayerWidth, h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
             w = entity_type::kInfo[ents_.type[other]].width, h = entity_type::kInfo[ents_.type[other]].height;
         }
         if (!world::intersects(box, world::entity_box(ents_.x[other], ents_.y[other], ents_.z[other], w, h))) continue;
+        if (UNLIKELY(dead_or_dying(other))) continue;  // isPushable: "isAlive() && ..."
+        push_scratch_[touching++] = slot;
+    }
+    if (touching == 0) return false;
+    // Cramming: with twenty-four of them or more (the rule max_entity_cramming as it is made), one
+    // time in four, it is hurt.
+    constexpr usize kMaxCramming = 24;
+    if (UNLIKELY(touching > kMaxCramming - 1) && random_int(4) == 0) {
+        cram_scratch_.assign(push_scratch_.begin(), push_scratch_.begin() + static_cast<std::ptrdiff_t>(touching));
+        hurt(row, entity::damage_of(gen::damage::kCramming), 6.0f);  // (which may drop things, and tick nothing)
+        if ((row = ents_.by_slot(self)) == kNone) return true;
+        push_scratch_.assign(cram_scratch_.begin(), cram_scratch_.end());
+    }
+    bool pushed = false;
+    const bool pushable = !dead_or_dying(row);
+    for (usize i = 0; i < touching; ++i) {
+        const u32 slot = push_scratch_[i];
+        const u32 other = ents_.by_slot(slot);
+        if (other == kNone) continue;
         // Entity.push(Entity), as other.push(this).
         const double a[3] = {ents_.x[other], ents_.y[other], ents_.z[other]}, b[3] = {ents_.x[row], ents_.y[row], ents_.z[row]};
         double xa, za;
         if (!phys::push_impulse(a, b, xa, za)) continue;
         if (other >= np) push(other, -xa, 0.0, -za);  // (a player's velocity is its client's business)
-        if (row >= np) push(row, xa, 0.0, za);
+        if (row >= np && pushable) push(row, xa, 0.0, za);
         pushed = true;
     }
     return pushed;

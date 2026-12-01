@@ -270,6 +270,10 @@ void Game::ignite(u32 row, float seconds) {
     if (living(row)) ticks = java_int(std::ceil(static_cast<double>(ticks) * ents_.attrs.value(slot, attr::kBurningTime)));
     phys::Body& body = movers_[slot].body;
     if (body.fire_ticks < ticks) body.fire_ticks = ticks;
+    if (ents_.frozen(row) > 0) {  // "clearFreeze()"
+        ents_.set_frozen(row, 0);
+        frost_speed(row);
+    }
     wake(slot);
 }
 
@@ -526,7 +530,12 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const bool landed = body.landed;
     const world::BlockState landed_on = body.landed_on;
     const double landed_distance = body.landed_distance;
+    const u32 freezes = body.freezes;
+    const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
+    if (UNLIKELY(body.melted))  // PowderSnowBlock: what burns in it melts it ("level.destroyBlock(pos, false)")
+        break_block({body.melt_at[0], body.melt_at[1], body.melt_at[2]}, false);
     body.hurts = 0, body.landed = false;  // (and `body` is not touched again: a hit may make entities, and move the Movers)
+    body.freezes = 0, body.ignited = body.melted = false;
     const entity::Handle self = ents_.handle(row);
     // A hit may be the end of what breaks of one (an armor stand): then there is no entity to go on with.
     const auto strike = [&](u32 type, float amount) {
@@ -556,7 +565,53 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
             play_sound(gen::sound::kEntityGenericBurn, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
                        ents_.z[row], 0.4f, 2.0f + random_float() * 0.4f);
     }
+    if (UNLIKELY(freezes || ignited || ents_.frozen(row) > 0)) {
+        tick_frost(row, freezes, in_powder_snow, ignited);
+        if ((row = ents_.resolve(self)) == kNone) return false;
+    }
     return true;
+}
+
+// LivingEntity.canFreeze: not what its type keeps warm (Entity.canFreeze: #freeze_immune_entity_types,
+// and the classes that say so), not a spectator, not in anything of #freeze_immune_wearables.
+bool Game::can_freeze(u32 row) const {
+    if (dmg::kEntity[ents_.type[row]].flags & dmg::kFreezeImmune) return false;
+    const auto warm = [](const ItemStack& stack) {
+        if (stack.empty()) return false;
+        for (const u16 item : dmg::kFreezeImmuneWearables)
+            if (stack.item() == item) return true;
+        return false;
+    };
+    namespace eq = item::equip;  // EquipmentSlotGroup.ARMOR
+    if (row < players_.size()) {
+        const Player& p = players_[row];
+        if (p.spectator()) return false;
+        const Inventory& inv = p.menu.inv;
+        return !(warm(inv.items[inv::kHead]) || warm(inv.items[inv::kChest]) || warm(inv.items[inv::kLegs]) ||
+                 warm(inv.items[inv::kFeet]) || warm(inv.items[inv::kBody]));
+    }
+    const entity::Cold* c = ents_.cold(row);
+    return !(c && (warm(c->worn[eq::kHead]) || warm(c->worn[eq::kChest]) || warm(c->worn[eq::kLegs]) ||
+                   warm(c->worn[eq::kFeet]) || warm(c->worn[eq::kBody])));
+}
+
+// Frost (LivingEntity.aiStep, behind applyEffectsFromBlocks): every step of this tick's way that
+// was in powder snow froze it a tick more (InsideBlockEffectType.FREEZE), up to the hundred and
+// forty it takes; out of the snow - or kept warm - two ticks thaw; a fire that is lit ends it
+// (Entity.igniteForTicks: clearFreeze). It is slowed by how frozen it is, and once it is frozen
+// through it is hurt every fortieth tick of its life.
+void Game::tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited) {
+    constexpr i32 kTicksToFreeze = 140;  // Entity.getTicksRequiredToFreeze
+    const bool can = can_freeze(row);
+    i32 frozen = ents_.frozen(row);
+    if (can) frozen = std::min(kTicksToFreeze, frozen + static_cast<i32>(freezes));
+    if (ignited) frozen = 0;
+    if (!in_powder_snow || !can) frozen = std::max(0, frozen - 2);
+    ents_.set_frozen(row, frozen);
+    frost_speed(row);
+    const u32 slot = ents_.slot[row];
+    const u64 tick_count = entity_tick_ - movers_[slot].born + 1;
+    if (tick_count % 40 == 0 && frozen >= kTicksToFreeze && can) hurt(row, entity::damage_of(dmg::kFreeze), 1.0f);
 }
 
 // The same for what lives and has no tick here: looked at when the entities tick, for as long
@@ -711,6 +766,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     Player& p = players_[pi];
     phys::Body& body = movers_[ents_.slot[pi]].body;  // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false)
     body.fire_ticks = 0;
+    ents_.set_frozen(pi, 0);
     ents_.set_shared_flag(pi, entity::shared_flag::kOnFire, false);
     recheck_combat(pi);
     p.has_death_pos = true;
@@ -812,7 +868,8 @@ void Game::tick_player_body(u32 pi) {
     const Burnt burnt = took_fire(pi, body, m.pos, true);
     // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
     if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && movers_[slot].vitals.at_rest() &&
-               ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi)))
+               ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
+               ents_.frozen(pi) == 0))
         return;
     tick_health(pi, body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), p.shift);
 }
