@@ -405,7 +405,8 @@ something, unless the tool keeps ice whole) and `InfestedBlock.spawnAfterBreak` 
 are the two hooks of placeable classes that are ported; `gen_mining.MINING_HOOKS` names every
 hook of a placeable class that a player's breaking runs, and a new one stops the generator.
 
-**Wear** is `ItemStack.hurtAndBreak` (`Game::hurt_and_break`): a damageable stack is so many
+**Wear** is `ItemStack.hurtAndBreak` (`Game::wear`, for the stack in any equipment slot of a
+player or a mob; `Game::hurt_and_break` for a hand): a damageable stack is so many
 points nearer its end - less what unbreaking lets off, a draw a point (`RemoveBinomial`, the
 enchantments' ITEM_DAMAGE effects as rows) - and at its end it is gone, which whoever sees its
 holder is told (entity event 47 or 48). A mined block wears a tool by its `damage_per_block`,
@@ -416,7 +417,9 @@ says, flint and steel by one a TNT. Never in a creative hand.
 stack's enchantments with an ATTRIBUTES effect - efficiency, aqua affinity, depth strider and
 five more - put a transient modifier on whoever holds or wears the stack in a slot the
 enchantment is for, named after the effect and the slot, and take it off again when the stack
-goes (`LivingEntity.collectEquipmentChanges` against what the tracker showed last). Players and
+goes (`LivingEntity.collectEquipmentChanges` against what the tracker showed last) - after the
+stack's own ATTRIBUTE_MODIFIERS, the item's (a sword's damage and speed, a chestplate's armor:
+`item::item_modifiers`), which is the first half of `ItemStack.forEachModifier`. Players, mobs and
 armor stands. That is how efficiency reaches `mining_efficiency`, on the server and - told like
 any attribute - in the client that counts.
 
@@ -789,9 +792,9 @@ what it cannot vouch for. Read today:
   again (`item::tag_component`: every compound in the order of its HashMap).
 
 That is 93 of the 122. Not read: the behaviour components - what an item *does* (food,
-consumable, tool, weapon, equippable - an item's own food, consumable and tool are tables the
-server reads, a stack's own is refused; attribute modifiers, death protection, what it may be
-placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
+consumable, tool, weapon, equippable, attribute modifiers - an item's own of these, and of what a
+spear and a shield are made of, are tables the server reads, a stack's own is refused; death
+protection, what it may be placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry
 entry written out in place of its name (a trim material, an instrument); and in a text the
 parts listed under "Text components".
 
@@ -972,11 +975,7 @@ shown, with which hand and animation, comes out the same. What differs:
 - vanilla sends the swing of a placed block twice (`handleUseItemOn` holds the same branch
   twice). The second begins the same swing again within the tick, which a client cannot tell
   from one: sent once here;
-- a hit does nothing here but swing the arm: `attack` is not read, so there is none of
-  vanilla's damage, knockback or sounds (`entity.player.attack.nodamage` between two creative
-  players);
-- a spear's stab (`player_action` STAB: a hit along the look, the spear's sound, the arm) is not
-  handled - a vanilla client never punches with a spear, so nobody sees it attack;
+- (what a hit does besides the swing, and a spear's stab, are the probe's section `hit`: "Combat";)
 - others do not hear a block being placed or see it break (`sound`, level event 2001).
 
 `tools/vanilla/component_probe.py` does it for what a stack carries as text and as tags - the
@@ -2165,9 +2164,9 @@ latter, and one cache miss an item was two thirds of the pass.
 ## Health and damage (src/entity/damage.hpp, src/server/damage.cpp, tools/mcgen/gen_damage.py)
 
 What lives has health, and everything that takes of it goes one way. This is vanilla 26.3's
-`LivingEntity.hurtServer` with `Player`'s and `ServerPlayer`'s in front of it - without attack,
-armor, enchantments, effects, shields, totems and absorption, which are not here and are left
-out whole.
+`LivingEntity.hurtServer` with `Player`'s and `ServerPlayer`'s in front of it - with what a
+shield takes and what armor and its enchantments keep off ("Combat", below), and without
+effects, totems and absorption, which are not here and are left out whole.
 
 ### One way down (`Game::hurt`)
 
@@ -2185,7 +2184,8 @@ entity slots - and a place, where it came from one. In vanilla's order:
 - the cooldown, as pure arithmetic over what `LivingEntity` keeps about its hits
   (`entity::Vitals`, `entity::take_hit`): twenty ticks, in the first ten of which a hit no
   harder than the last is nothing and a harder one takes the difference, telling nobody;
-- `actuallyHurt`: the health, and a player's `CombatTracker` (below);
+- `actuallyHurt`: what armor and the enchantments of what is worn leave of it ("Combat"), off the
+  health, and a player's `CombatTracker` (below);
 - a full hit is told: `damage_event` to who sees it and to itself, its velocity unless the type
   is `#no_impact` (`Entity.markHurt`), the push away from where it came (`dealDefaultKnockback`,
   less its `knockback_resistance`; `hurt_animation` to a player), and the sound - a mob's
@@ -2312,13 +2312,124 @@ it expects, never for a number of ticks.
 
 ### What is not there
 
-Attack and armor (the user's scope); enchantments and effects on a hit; damage that scales with
+What a mob's attack would be (nothing here attacks but players: "Combat"); effects on a hit; damage that scales with
 the difficulty (it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
 everything that can hurt does); experience; a mob's own `drop_chances` and `DeathLootTable`, and what
 nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
 rider, a raid's captain - which is as the mob is made; who lit a
 TNT; an open trapdoor over a ladder as something to climb; fire as a block, lightning, anvils,
 stalactites, the world border, a wither's or a warden's own; statistics and advancements.
+
+## Combat (src/server/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
+
+A player hits something. This is `Player.attack` of 26.3 with what stands around it - the
+packet's checks before, the weapon's hooks and enchantments after, and on the victim's side what
+it wears and holds up - read from the jar and held to a vanilla server step by step
+(`tools/vanilla/swing_probe.py`, section `hit`).
+
+### The tables
+
+Nothing about a weapon is a list in code. `gen_combat.py` reads every item's own components off
+the jar's report - ATTRIBUTE_MODIFIERS, WEAPON, DAMAGE_TYPE, ATTACK_RANGE, KINETIC_WEAPON,
+PIERCING_WEAPON, BLOCKS_ATTACKS, and of EQUIPPABLE what a hit and a right click ask - into rows,
+one for each different combination (65 of them for 1658 items), with the defaults of each
+component's codec filled in where the report leaves a field out. And it reads the enchantments:
+their effects are data, any JSON could stand there, and the jar's own are a handful of shapes -
+a value added by level, for an entity of a type or damage of a tag; set alight; hurt and wear at
+a chance; a burst of wind; the four things lunge does - each of which is a row of its own kind
+and a few lines in `item/combat.cpp` or `server/combat.cpp`. An effect, a requirement or a field
+that is none of them stops the generator. What needs mob effects (bane of arthropods' slowness)
+or weather (channeling) is left out by name.
+
+A stack's weapon is its item's, as its tool is: a patch may take one of these components away,
+and one that sets another is refused where it arrives. ENCHANTMENTS and MINIMUM_ATTACK_CHARGE,
+which a patch may say, are read from it.
+
+### How hard an arm hits
+
+`Player.attackStrengthTicker` counts the player's own ticks since its arm last began to rest - a
+punch, a hit, another item in its hand. It is kept as the tick it was last nought in
+(`Player::attack_reset`), so nothing counts per tick. The arithmetic (`server/combat.hpp`: pure
+functions, in float as vanilla has it) is a strength of `(ticks + 0.5) / (20 / attack_speed)`, a
+hit of `0.2 + 0.8 strength^2` of the arm's damage, and what enchantments add by the strength
+itself; from 0.9 on a hit is "full" and may be critical (coming down, off the ground: half as much
+again), a sweep (a sword, on the ground, no faster than a walk), or a sprinter's (thrown further,
+and the sprint is over). The attributes are the ones the stack gave (`equipment_changed`), which
+is why a weapon counts from the tick after it came into the hand, as in vanilla.
+
+`Game::hurt` is still the one way health goes down: an attack builds a `DamageSource` -
+`player_attack`, the stack's DAMAGE_TYPE (a spear's), `mace_smash` - and what follows a hit that
+landed is `Player.attack`'s order: the extra knockback, the sweep, the sounds and stars, the
+weapon's hooks and the enchantments' POST_ATTACK effects (the victim's first: thorns), wear, the
+hearts, exhaustion. `hurt` may drop things and so move rows: the target is its handle from there on.
+
+### What stands between a hit and health
+
+`LivingEntity.actuallyHurt`: armor keeps a share off (`CombatRules.getDamageAfterAbsorb`: a
+twenty-fifth a point, less what the hit is hard for the armor's toughness, a fifth of the armor at
+least; breach is asked of the weapon in the main hand of what hit), then the enchantments of what
+is worn (DAMAGE_PROTECTION rows, by the tags of the damage: a twenty-fifth a point, of twenty at
+most). A player's armor wears by a quarter of the hit (`Player.hurtArmor`); a mob's does not wear,
+as in vanilla. Before any of that a shield takes what comes from before its holder
+(`applyItemBlocking`: the angle on the ground between where the head looks and where the hit came
+from; no `damage_event` then, but the sound of the block), and an axe puts it down for its seconds.
+
+### The mace, the spear
+
+`MaceItem` is a class with four hooks, entered in `PORTED_ITEMS`: by how far its holder has fallen
+(`Body::fall_distance`, which a player's packets make) the hit is harder, stops the fall - and a
+fall that goes on counts from there (`LivingEntity`'s impulse context: where, and forty ticks of
+grace) - shakes the ground and throws what stands about. Wind burst is an explosion that hurts
+nothing: `Game::explode` takes the kind of explosion (`Blast`), and TNT is one kind.
+
+A spear is no class. Its stab is its own packet (`player_action` STAB): everything along the look
+between the weapon's least and most reach is hit (`ProjectileUtil.getHitEntitiesAlong`: through a
+box, or within the weapon's margin of one with no block between). Held out (`use_item`), it
+touches every tick after its delay what its holder comes at, by the speed of that along its look
+(`KineticWeapon.damageEntities`) - once in ten ticks of the game for each thing it touches. The
+speed is the player's *known movement*: what its last packet moved it by, reset by the client's
+own `client_tick_end` when a tick of the client's moved nothing (`handleClientTickEnd`) - not by
+the server's tick, in which a packet may simply have been late.
+
+### Compared with vanilla
+
+`swing_probe.py -k hit` has a survivor hit a pig of four hundred points (with its wits: a mob
+without them is not moved by a blow on a vanilla server), a pig in enchanted diamond, and the
+other bot - bare, in iron, behind a shield: every weapon and every enchantment of this section,
+rested and not, from the ground and from the air. Sounds, damage events, stars, particles, what
+is thrown how hard, whose health is what, what wears: no step differs. What the diff is told of:
+
+- of an entity it merely sees a client is told fewer attributes here ("Attributes"): a vanilla
+  server tells everyone the attack speed of whoever changes weapon;
+- a player's velocity as *others* are told it: vanilla's own body of it stands with a tick of
+  gravity in it, or has jumped; and the blocks vanilla sends again to one that hits from the air
+  (`forceSendPlayerSupportBlocks`);
+- what the tracker tells in one tick comes entity by entity in an order that is each server's own;
+- a pig on a vanilla server grunts and, now and then, hops: its own doing is left out, and a hop
+  in the very tick of a hit shows as a difference - run it again.
+
+### What differs, and what is not there
+
+- **A player's own velocity.** The server moves no player, so one that is thrown back is thrown
+  from rest (`Game::rest_velocity`) where vanilla halves what its body of the player was moving
+  by, and the attacker has nothing to lose "0.6 of". A client that stood still is told the same.
+- **A mob's speed, to a spear held out**, is what it moves by - its velocity, none of it downward
+  on the ground - where vanilla has where it was a tick ago (`Entity.lastKnownSpeed`).
+- **Whom a sweep, a smash or a stab finds** is asked of the grid of what can be pushed: players,
+  mobs that tick, armor stands - and primed TNT, for a spear. What nothing ticks (a bat, a fish)
+  is found by a hit that names it, and by none of these. Several of them are taken in the order
+  of the grid's cells, vanilla's in that of its entity sections.
+- **The order of a stack's enchantments** is by id here; vanilla walks a map of its own. Where two
+  add to one value (sharpness and smite on one sword, by a command) the sum may differ in its last bit.
+- Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
+  float: the same to what a velocity packet can say.
+- Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
+  hit it; mob effects on a hit; `Player.deflectProjectile` (nothing flies); teams; the dust a
+  landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
+  landing; what a burst of wind triggers (doors, buttons, bells: none of them is ported); the
+  dismounting a spear does (nobody rides); what an entity does when it is clicked (`interact` is
+  read for the crouch it carries, no more); the impulse context is not kept in a player's file;
+  statistics and advancements.
 
 ## Hunger and eating (src/server/food.hpp, eating.cpp, src/item/food.*, tools/mcgen/gen_food.py)
 
