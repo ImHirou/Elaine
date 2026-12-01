@@ -79,6 +79,8 @@ struct Settings {
     // natural-health-regeneration: the game rule of that name - does a player that has eaten heal
     // by itself (FoodData.tick), and one in a peaceful world at any rate?
     bool natural_health_regeneration = true;
+    // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
+    bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was
 };
 

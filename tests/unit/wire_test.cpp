@@ -929,6 +929,80 @@ TEST(Packets, UseItemAndPickItemFromEntityLayouts) {
     EXPECT_FALSE(rc.ok);
 }
 
+// A hit (26.3): ServerboundAttackPacket is the entity's id alone; ServerboundInteractPacket the id, the
+// hand, where on the entity (Vec3.LP_STREAM_CODEC) and the secondary action. ClientboundAnimatePacket:
+// writeVarInt(id), writeByte(action). ClientboundLevelParticlesPacket: the particle first, two booleans, the
+// place as doubles, six floats, the count as a VarInt, the RandomizationType.
+TEST(Packets, AttackInteractAnimateAndParticlesLayouts) {
+    const u8 attack[] = {0xAC, 0x02};
+    Reader ra(attack, sizeof attack);
+    EXPECT_EQ(sb::Attack::decode(ra).id, 300);
+    EXPECT_TRUE(ra.done());
+
+    // (0.5, 1, -0.25) packed by hand: scale 1, fractions 24575, 32766, 12287.
+    const u8 interact[] = {0x96, 0x01, 0x01, 0xF9, 0xFF, 0x5F, 0xFF, 0xFF, 0xFA, 0x01};
+    Reader ri(interact, sizeof interact);
+    const auto i = sb::Interact::decode(ri);
+    EXPECT_TRUE(ri.done());
+    EXPECT_EQ(i.id, 150);
+    EXPECT_EQ(i.hand, 1u);
+    EXPECT_EQ(i.x, 0.5000305194408838);
+    EXPECT_EQ(i.y, 1.0);
+    EXPECT_EQ(i.z, -0.2500152597204419);
+    EXPECT_TRUE(i.secondary);
+    // (9, 0, -4.5): a scale of 9 does not fit its two bits, and the rest of it follows as a VarInt.
+    const u8 far_off[] = {0x05, 0x00, 0xF5, 0xFF, 0x40, 0x00, 0xFF, 0xFF, 0x02, 0x00};
+    Reader rf(far_off, sizeof far_off);
+    const auto f = sb::Interact::decode(rf);
+    EXPECT_TRUE(rf.done());
+    EXPECT_EQ(f.hand, 0u);
+    EXPECT_EQ(f.x, 9.0);
+    EXPECT_EQ(f.y, 0.0);
+    EXPECT_EQ(f.z, -4.4997253250320455);
+    EXPECT_FALSE(f.secondary);
+    const u8 nowhere[] = {0x05, 0x00, 0x00, 0x00};  // a vector of nothing is one byte
+    Reader rn(nowhere, sizeof nowhere);
+    const auto n = sb::Interact::decode(rn);
+    EXPECT_TRUE(rn.done());
+    EXPECT_EQ(n.x, 0.0);
+    Reader cut(interact, sizeof interact - 1);
+    sb::Interact::decode(cut);
+    EXPECT_FALSE(cut.ok);
+
+    {
+        const cb::Animate pkt{300, cb::Animate::kMagicCriticalHit};
+        u8 buf[16];
+        const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+        EXPECT_LE(len, pkt.bound());
+        Reader r(buf, len);
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.u8v(), 2u);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        const cb::LevelParticles pkt{77, false, true, 1.5, 64.0, -2.25, 0.1f, 0.0f, 0.2f, 0.5f, 0.5f, 0.5f, 3, 1};
+        u8 buf[80];
+        const usize len = static_cast<usize>(pkt.encode(buf) - buf);
+        EXPECT_LE(len, pkt.bound());
+        Reader r(buf, len);
+        EXPECT_EQ(r.varint(), 77u);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_TRUE(r.boolean());
+        EXPECT_EQ(r.f64(), 1.5);
+        EXPECT_EQ(r.f64(), 64.0);
+        EXPECT_EQ(r.f64(), -2.25);
+        EXPECT_EQ(r.f32(), 0.1f);
+        EXPECT_EQ(r.f32(), 0.0f);
+        EXPECT_EQ(r.f32(), 0.2f);
+        EXPECT_EQ(r.f32(), 0.5f);
+        EXPECT_EQ(r.f32(), 0.5f);
+        EXPECT_EQ(r.f32(), 0.5f);
+        EXPECT_EQ(r.varint(), 3u);
+        EXPECT_EQ(r.varint(), 1u);
+        EXPECT_TRUE(r.done());
+    }
+}
+
 TEST(Packets, ChunkBatchReceivedLayout) {
     const u8 body[] = {0x41, 0x48, 0x00, 0x00};  // 12.5f
     Reader r(body, sizeof body);

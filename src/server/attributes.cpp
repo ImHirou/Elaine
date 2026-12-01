@@ -17,12 +17,13 @@
 // crouching one transmits; LivingEntity.setSprinting; Mob.finalizeSpawn.
 //
 // Not here, and refused where it is asked for (attribute_refused): a scale other than 1 - an
-// entity is moved, pushed and hit at the size of its type. Not written by anything here: what a
-// stack's ATTRIBUTE_MODIFIERS and effects add (the modifiers its enchantments give are:
-// equipment_changed), a zombie's or a horse's own draws in finalizeSpawn.
+// entity is moved, pushed and hit at the size of its type. Not written by anything here: what
+// effects add (what a stack gives its holder is: equipment_changed), a zombie's or a horse's own
+// draws in finalizeSpawn.
 #include <algorithm>
 #include <bit>
 
+#include "item/combat.hpp"
 #include "item/tool.hpp"
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
@@ -196,9 +197,10 @@ void Game::frost_speed(u32 row) {
 // LivingEntity.collectEquipmentChanges, of what it does to attributes: where what an entity holds
 // or wears in a slot is not what it was (`before`: LivingEntity.lastEquipmentItems, or nothing at
 // all for one that has just come), the modifiers the old stack gave go and the new one's come -
-// transient ones, which no file keeps. What gives them are the enchantments' ATTRIBUTES effects
-// (efficiency on the hand that mines, aqua affinity on the head...); the ATTRIBUTE_MODIFIERS
-// component, which is the other half of ItemStack.forEachModifier, is not read here.
+// transient ones, which no file keeps. ItemStack.forEachModifier: the stack's ATTRIBUTE_MODIFIERS
+// first (a sword's attack damage and speed, a chestplate's armor - the item's own, item/combat.hpp),
+// then its enchantments' ATTRIBUTES effects (efficiency on the hand that mines, aqua affinity on
+// the head...).
 void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* now) {
     static const ItemStack kNothing;
     std::vector<item::Given> given;
@@ -207,6 +209,7 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
         const ItemStack& was = before ? before[slot] : kNothing;
         if (was.empty() || item::matches(was, now[slot])) continue;
         given.clear();
+        item::item_modifiers(was, slot, given);
         item::enchantment_modifiers(was, slot, given);
         for (const item::Given& g : given)
             change_attribute(row, g.attribute, [&](entity::Attributes& at, u32 s) {
@@ -220,6 +223,7 @@ void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* 
         const ItemStack& is = now[slot];
         if (is.empty() || item::matches(before ? before[slot] : kNothing, is) || item::broken(is)) continue;
         given.clear();
+        item::item_modifiers(is, slot, given);
         item::enchantment_modifiers(is, slot, given);
         for (const item::Given& g : given)
             change_attribute(row, g.attribute, [&](entity::Attributes& at, u32 s) {

@@ -264,7 +264,8 @@ bool Game::hurt_armor_stand(u32 row, const DamageSource& source, float) {
 // burning_time).
 void Game::ignite(u32 row, float seconds) {
     const u32 slot = ents_.slot[row];
-    if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;  // (nothing ticks its fire)
+    // (Nothing ticks the fire of what has no mover - but a player's, whose body its connection ticks.)
+    if (slot >= movers_.size() || (movers_[slot].kind == gp::kMoverNone && row >= players_.size())) return;
     i32 ticks = floor_int(static_cast<double>(seconds * 20.0f));
     if (living(row)) ticks = java_int(std::ceil(static_cast<double>(ticks) * ents_.attrs.value(slot, attr::kBurningTime)));
     phys::Body& body = movers_[slot].body;
@@ -306,8 +307,13 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (player) {
         const Player& p = players_[row];
         // ServerPlayer.isInvulnerableTo: until its client has its level (hasClientLoaded), which
-        // one that died has no more. (Who may hurt whom - pvp, teams - is anybody, anybody.)
+        // one that died has no more.
         if (!client_loaded(p)) return false;
+        // ServerPlayer.hurtServer: "source.getEntity() instanceof Player player && !canHarmPlayer(player)" -
+        // the game rule pvp. (Teams, which may say the same of two players, there are none of.)
+        if (UNLIKELY(!pvp_) && source.cause != entity::kNoEntity) {
+            if (const u32 by = ents_.by_slot(source.cause); by != kNone && by < np) return false;
+        }
         // Player.hurtServer
         if ((p.abilities().flags & Abilities::kInvulnerable) && !source.is(dmg::kTagBypassesInvulnerability)) return false;
         if (dead_or_dying(row)) return false;

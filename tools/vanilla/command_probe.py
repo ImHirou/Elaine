@@ -1285,6 +1285,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"attribute {pig} minecraft:armor get")
     run(f"data get entity {pig} attributes")
     run("kill @e[tag=ap]")
+    # What a stack gives whoever holds or wears it (ItemStack.forEachModifier: the item's ATTRIBUTE_MODIFIERS, in the
+    # slot they are for, with its wearer's next tick - and gone with the stack; nothing of them is saved).
+    run('summon pig ~ ~ ~3 {Tags:["ap"],NoAI:1b,equipment:{chest:{id:"minecraft:iron_chestplate"},'
+        'feet:{id:"minecraft:netherite_boots"},mainhand:{id:"minecraft:diamond_sword"},offhand:{id:"minecraft:diamond_helmet"}}}', ticks=3)
+    for attribute in ("armor", "armor_toughness", "knockback_resistance", "attack_speed"):
+        run(f"attribute {pig} minecraft:{attribute} get")
+    run(f"attribute {pig} minecraft:armor modifier value get minecraft:armor.chestplate")
+    run(f"attribute {pig} minecraft:armor modifier value get minecraft:armor.helmet")      # held, not worn: none
+    run(f"data get entity {pig} attributes")
+    run("kill @e[tag=ap]")
     # Health, beside the most it may be (which a tag reads first)
     for tag in ('attributes:[{id:"minecraft:max_health",base:40d}]', 'attributes:[{id:"minecraft:max_health",base:40d}],Health:30f',
                 'attributes:[{id:"minecraft:max_health",base:40d}],Health:50f', 'attributes:[{id:"minecraft:max_health",base:4d}]',

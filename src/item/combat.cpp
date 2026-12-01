@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "item/combat.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <iterator>
+
+#include "item/codec.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+
+namespace item {
+
+namespace component = proto::gen::component;
+
+namespace {
+
+// Whether a patch took the component away: all a patch can say of the components this file reads off the item.
+ALWAYS_INLINE bool removed(const ItemStack& stack, u32 type) {
+    return UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), type).state == Patches::State::kRemoved;
+}
+
+// A requirement of the shape "the entity `who` is of a type in this set" (EntityTypePredicate).
+bool asks(const combat::Value& v, const Hit& hit) {
+    if (v.who == combat::kAnybody) return true;
+    const u32 type = v.who == combat::kVictim ? hit.victim : v.who == combat::kDirect ? hit.direct : hit.attacker;
+    if (type == kNoType) return false;  // LootContext: no such entity, no match
+    return (combat::kTypeSets[v.types][type >> 6] >> (type & 63)) & 1;
+}
+
+// runIterationOnItem(stack, visitor) over one effect component: every enchantment of the stack, each
+// row of its that matches - AddValue.process, "value + this.value.calculate(level)".
+template <usize N>
+float add_values(const combat::Value (&rows)[N], u32 count, const ItemStack& stack, const Hit& hit, float value) {
+    if (LIKELY(!stack.enchanted())) return value;
+    for (u32 i = 0; i < count; ++i) {
+        const combat::Value& v = rows[i];
+        const u32 level = stack.enchantment_level(v.enchantment);
+        if (level && asks(v, hit)) value = value + level_value(v.value, static_cast<i32>(level));
+    }
+    return value;
+}
+
+}  // namespace
+
+float level_value(const combat::Level& v, i32 level) {
+    const float lv = static_cast<float>(level - 1);
+    switch (v.kind) {
+        case 1: return static_cast<float>(level * level) + v.a;  // LevelsSquared
+        case 2: {                                                // Fraction
+            const float denominator = v.c + v.d * lv;
+            return denominator == 0.0f ? 0.0f : (v.a + v.b * lv) / denominator;
+        }
+        default: return v.a + v.b * lv;  // Linear
+    }
+}
+
+const combat::Item& combat_row(const ItemStack& stack) {
+    return combat::kItems[stack.empty() ? 0 : combat::kItemOf[stack.item()]];
+}
+
+void item_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>& out) {
+    const combat::Item& row = combat_row(stack);
+    if (LIKELY(!row.modifiers) || removed(stack, component::kAttributeModifiers)) return;
+    for (u32 i = 0; i < row.modifiers; ++i) {
+        const combat::Modifier& m = combat::kModifiers[row.first_modifier + i];
+        if ((m.slots >> slot) & 1) out.push_back({m.attribute, std::string(m.id), m.amount, m.operation});
+    }
+}
+
+Weapon weapon_of(const ItemStack& stack) {
+    const combat::Item& row = combat_row(stack);
+    if (!(row.flags & combat::kWeapon) || removed(stack, component::kWeapon)) return {};
+    return {true, row.wear_per_attack, row.disables_blocking};
+}
+
+u32 damage_type_of(const ItemStack& stack) {
+    const combat::Item& row = combat_row(stack);
+    return row.damage_type == combat::kNone || removed(stack, component::kDamageType) ? combat::kNone : row.damage_type;
+}
+
+float minimum_attack_charge(const ItemStack& stack) {
+    if (stack.empty()) return 0.0f;
+    const Patches::Found f = effective(stack, component::kMinimumAttackCharge);
+    if (f.state != Patches::State::kSet || f.value.size() != 4) return 0.0f;
+    u32 bits = 0;
+    std::memcpy(&bits, f.value.data(), 4);
+    return std::bit_cast<float>(__builtin_bswap32(bits));
+}
+
+const combat::Range* attack_range_of(const ItemStack& stack) {
+    const combat::Item& row = combat_row(stack);
+    return row.range == combat::kNone || removed(stack, component::kAttackRange) ? nullptr : &combat::kRanges[row.range];
+}
+
+const combat::Kinetic* kinetic_of(const ItemStack& stack) {
+    const combat::Item& row = combat_row(stack);
+    return row.kinetic == combat::kNone || removed(stack, component::kKineticWeapon) ? nullptr : &combat::kKinetics[row.kinetic];
+}
+
+const combat::Piercing* piercing_of(const ItemStack& stack) {
+    const combat::Item& row = combat_row(stack);
+    return row.piercing == combat::kNone || removed(stack, component::kPiercingWeapon) ? nullptr
+                                                                                       : &combat::kPiercings[row.piercing];
+}
+
+const combat::Blocks* blocks_of(const ItemStack& stack) {
+    const combat::Item& row = combat_row(stack);
+    return row.blocks == combat::kNone || removed(stack, component::kBlocksAttacks) ? nullptr : &combat::kBlocks[row.blocks];
+}
+
+bool swappable(const ItemStack& stack) { return !(combat_row(stack).flags & combat::kNotSwappable); }
+bool wears_when_hurt(const ItemStack& stack) { return (combat_row(stack).flags & combat::kWearsWhenHurt) != 0; }
+
+bool is_sword(const ItemStack& stack) {
+    return !stack.empty() &&
+           std::binary_search(std::begin(combat::kSwords), std::end(combat::kSwords), static_cast<u16>(stack.item()));
+}
+
+float enchanted_damage(const ItemStack& weapon, const Hit& hit, float value) {
+    return add_values(combat::kDamage, combat::kDamageCount, weapon, hit, value);
+}
+float enchanted_knockback(const ItemStack& weapon, const Hit& hit, float value) {
+    return add_values(combat::kKnockback, combat::kKnockbackCount, weapon, hit, value);
+}
+float enchanted_smash(const ItemStack& weapon, const Hit& hit, float value) {
+    return add_values(combat::kSmash, combat::kSmashCount, weapon, hit, value);
+}
+float enchanted_armor_effectiveness(const ItemStack& weapon, const Hit& hit, float value) {
+    return add_values(combat::kArmorEffectiveness, combat::kArmorEffectivenessCount, weapon, hit, value);
+}
+
+float damage_protection(const ItemStack& piece, u32 slot, u64 tags, float value) {
+    if (LIKELY(!piece.enchanted())) return value;
+    for (u32 i = 0; i < combat::kProtectionCount; ++i) {
+        const combat::Protection& p = combat::kProtection[i];
+        if (!enchantment_for_slot(p.enchantment, slot) || (tags & p.needs) != p.needs || (tags & p.bars)) continue;
+        const u32 level = piece.enchantment_level(p.enchantment);
+        if (level) value = value + level_value(p.value, static_cast<i32>(level));
+    }
+    return value;
+}
+
+bool damage_immunity(const ItemStack& piece, u32 slot, u64 tags) {
+    if (LIKELY(!piece.enchanted())) return false;
+    for (u32 i = 0; i < combat::kImmunityCount; ++i) {
+        const combat::Protection& p = combat::kImmunity[i];
+        if (!enchantment_for_slot(p.enchantment, slot) || (tags & p.needs) != p.needs || (tags & p.bars)) continue;
+        if (piece.enchantment_level(p.enchantment)) return true;
+    }
+    return false;
+}
+
+}  // namespace item

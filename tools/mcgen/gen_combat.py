@@ -1,0 +1,576 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""mcgen: what a hit reads - of the stack that deals it and of the stacks its victim wears.
+
+Emitted file:
+  combat.hpp   By item, as rows of its own components: the attribute modifiers it gives whoever holds or wears
+               it (ATTRIBUTE_MODIFIERS), what it is as a weapon (WEAPON, DAMAGE_TYPE, ATTACK_RANGE,
+               KINETIC_WEAPON, PIERCING_WEAPON), how it blocks (BLOCKS_ATTACKS), and of its EQUIPPABLE what a
+               hit and a right click ask. By enchantment: the effects a hit runs - DAMAGE, KNOCKBACK,
+               SMASH_DAMAGE_PER_FALLEN_BLOCK, ARMOR_EFFECTIVENESS, DAMAGE_PROTECTION, DAMAGE_IMMUNITY,
+               POST_ATTACK and POST_PIERCING_ATTACK - each as rows of the shape its effect has in the jar.
+               Include through src/item/combat.hpp.
+
+An enchantment's effect is data in vanilla, and any JSON could stand there; the jar's own are a handful of
+shapes, and this reads exactly those. An effect, a requirement or a field that is none of them stops the
+generator: it wants a row here and a case in src/item/combat.cpp or src/server/combat.cpp, written from its class
+(net.minecraft.world.item.enchantment.effects). What gives or takes mob effects, of which there are none on this
+server, and what needs weather is left out by name (LEFT_OUT).
+
+Inputs: reports/item_components (`mcgen.py reports`), the jar's enchantments and its item, entity type and
+damage type tags.
+"""
+from __future__ import annotations
+
+import json
+
+from mcgen import die
+from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, level_value
+
+# POST_ATTACK effects that are not run, each with what it would take.
+LEFT_OUT = {
+    ("minecraft:bane_of_arthropods", "minecraft:apply_mob_effect"): "slowness: mob effects",
+    ("minecraft:channeling", "minecraft:all_of"): "lightning in a thunderstorm: weather, and the trident that is thrown",
+}
+# Item's methods that a hit goes through, and the classes whose own are ported (src/server/combat.cpp).
+ITEM_COMBAT_HOOKS = ("hurtEnemy", "postHurtEnemy", "getAttackDamageBonus", "getItemDamageSource")
+HOOKED_ITEMS = ("MaceItem",)
+# Entity.isAttackable of the classes that have their own (read off the jar, 26.3): never - and AbstractArrow's,
+# which is "the type is in #redirectable_projectile". What ServerGamePacketListenerImpl.handleAttack puts a
+# client out for hitting: an ItemEntity, an ExperienceOrb, an arrow that is not attackable.
+NOT_ATTACKABLE = ("ExperienceOrb", "FallingBlockEntity", "ItemEntity", "EyeOfEnder", "FireworkRocketEntity")
+KICKS = ("ExperienceOrb", "ItemEntity")
+TARGETS = ["attacker", "damaging_entity", "victim"]             # EnchantmentTarget, by ordinal
+ENTITIES = {"this": "kVictim", "direct_attacker": "kDirect", "attacker": "kAttacker"}   # LootContext.EntityTarget
+NONE = 0xFF
+NO_SOUND = 0xFFFF
+
+
+def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatten_tags, cfloat32,
+         enchantments: list) -> str:
+    def ids_of(registry: str) -> dict:
+        return {n: e["protocol_id"] for n, e in static_regs[registry]["entries"].items()}
+    item_ids, attribute_ids, entity_ids = ids_of("minecraft:item"), ids_of("minecraft:attribute"), ids_of("minecraft:entity_type")
+    sounds, particles, block_ids = ids_of("minecraft:sound_event"), ids_of("minecraft:particle_type"), ids_of("minecraft:block")
+    damage_ids = {n: i for i, n in enumerate(vanilla.entries("damage_type"))}
+    damage_tags = sorted(flatten_tags(vanilla.tags("damage_type"), damage_ids, "minecraft:damage_type"))   # gen_damage's kTag* bits
+    entity_tags = flatten_tags(vanilla.tags("entity_type"), entity_ids, "minecraft:entity_type")
+    item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
+    block_tags = flatten_tags(vanilla.tags("block"), block_ids, "minecraft:block")
+    enchantment_ids = {name: i for i, name in enumerate(enchantments)}
+
+    def sound(spec, where: str) -> int:
+        if spec is None:
+            return NO_SOUND
+        if not isinstance(spec, str) or spec not in sounds:
+            die(f"{where}: a sound that is no registered event: {spec}")
+        return sounds[spec]
+
+    def damage_tag(spec, where: str) -> int:
+        """A HolderSet<DamageType> that is a tag: the bit gen_damage gives it."""
+        if not isinstance(spec, str) or not spec.startswith("#") or spec[1:] not in damage_tags:
+            die(f"{where}: {spec} is no damage type tag of the jar")
+        return 1 << damage_tags.index(spec[1:])
+
+    def fields(d: dict, known: set, where: str) -> None:
+        if set(d) - known:
+            die(f"{where}: fields the tables have no column for: {sorted(set(d) - known)}")
+
+    # ---------------------------------------------------------------- items
+    for name, it in game["items"].items():
+        for h in ITEM_COMBAT_HOOKS:
+            if it["hooks"].get(h, "Item") not in ("Item", *HOOKED_ITEMS):
+                die(f"{name}: {it['hooks'][h]}.{h} answers for itself - read it, then server/combat.cpp and HOOKED_ITEMS")
+    ranges: list[tuple] = []
+    kinetics: list[tuple] = []
+    piercings: list[tuple] = []
+    blocks: list[tuple] = []
+    reductions: list[tuple] = []
+    rows: list[tuple] = [((), 0, 0, NONE, NONE, NONE, NONE, NONE, 0.0, "nothing of all this")]
+    row_of = [0] * len(item_ids)
+
+    def intern(table: list, row: tuple) -> int:
+        if row not in table:
+            table.append(row)
+        if len(table) > NONE:
+            die("more than 255 rows of one kind: widen gen::combat::Item")
+        return table.index(row)
+
+    def condition(c, where: str) -> tuple:
+        if c is None:
+            return (-1, 0.0, 0.0)
+        fields(c, {"max_duration_ticks", "min_speed", "min_relative_speed"}, where)
+        return (int(c["max_duration_ticks"]), float(c.get("min_speed", 0.0)), float(c.get("min_relative_speed", 0.0)))
+
+    for name in sorted(item_ids, key=item_ids.get):
+        c = components_of(name)
+        own = []
+        for m in c.get("minecraft:attribute_modifiers", []):
+            # (`display`: how the tooltip shows it - the client's)
+            fields(m, {"type", "id", "amount", "operation", "slot", "display"}, f"{name}, attribute_modifiers")
+            if m["type"] not in attribute_ids or m["operation"] not in OPERATIONS or ":" not in m["id"]:
+                die(f"{name}: an attribute modifier the table has no word for: {m}")
+            group = m.get("slot", "any")
+            if group not in SLOT_GROUPS:
+                die(f"{name}: a slot group {group}")
+            mask = sum(1 << EQUIPMENT_SLOTS.index(s) for s in SLOT_GROUPS[group])
+            own.append((attribute_ids[m["type"]], OPERATIONS.index(m["operation"]), mask, float(m["amount"]), m["id"]))
+        flags, wear, disables = [], 0, 0.0
+        if (weapon := c.get("minecraft:weapon")) is not None:
+            fields(weapon, {"item_damage_per_attack", "disable_blocking_for_seconds"}, f"{name}, weapon")
+            flags.append("kWeapon")
+            wear = weapon.get("item_damage_per_attack", 1)
+            disables = float(weapon.get("disable_blocking_for_seconds", 0.0))
+            if not 0 <= wear <= 255:
+                die(f"{name}: item_damage_per_attack {wear}")
+        damage_type = NONE
+        if (dt := c.get("minecraft:damage_type")) is not None:
+            if dt not in damage_ids:
+                die(f"{name}: the damage type {dt}")
+            damage_type = damage_ids[dt]
+        reach = NONE
+        if (r := c.get("minecraft:attack_range")) is not None:
+            fields(r, {"min_reach", "max_reach", "min_creative_reach", "max_creative_reach", "hitbox_margin", "mob_factor"},
+                   f"{name}, attack_range")
+            reach = intern(ranges, (r.get("min_reach", 0.0), r.get("max_reach", 3.0), r.get("min_creative_reach", 0.0),
+                                    r.get("max_creative_reach", 5.0), r.get("hitbox_margin", 0.3), r.get("mob_factor", 1.0)))
+        kinetic = NONE
+        if (k := c.get("minecraft:kinetic_weapon")) is not None:
+            where = f"{name}, kinetic_weapon"
+            fields(k, {"contact_cooldown_ticks", "delay_ticks", "dismount_conditions", "knockback_conditions",
+                       "damage_conditions", "forward_movement", "damage_multiplier", "sound", "hit_sound"}, where)
+            kinetic = intern(kinetics, (k.get("contact_cooldown_ticks", 10), k.get("delay_ticks", 0),
+                                        condition(k.get("dismount_conditions"), where),
+                                        condition(k.get("knockback_conditions"), where),
+                                        condition(k.get("damage_conditions"), where), float(k.get("forward_movement", 0.0)),
+                                        float(k.get("damage_multiplier", 1.0)), sound(k.get("sound"), where),
+                                        sound(k.get("hit_sound"), where)))
+        piercing = NONE
+        if (p := c.get("minecraft:piercing_weapon")) is not None:
+            where = f"{name}, piercing_weapon"
+            fields(p, {"deals_knockback", "dismounts", "sound", "hit_sound"}, where)
+            piercing = intern(piercings, (bool(p.get("deals_knockback", True)), bool(p.get("dismounts", False)),
+                                          sound(p.get("sound"), where), sound(p.get("hit_sound"), where)))
+        block = NONE
+        if (b := c.get("minecraft:blocks_attacks")) is not None:
+            where = f"{name}, blocks_attacks"
+            fields(b, {"block_delay_seconds", "disable_cooldown_scale", "damage_reductions", "item_damage", "bypassed_by",
+                       "block_sound", "disabled_sound"}, where)
+            own_reductions = []
+            # BlocksAttacks' default: one reduction, of everything, of any type, within 90 degrees.
+            for r in b.get("damage_reductions", [{"base": 0.0, "factor": 1.0}]):
+                fields(r, {"horizontal_blocking_angle", "base", "factor"}, where)     # (`type`: no item has one)
+                own_reductions.append((float(r.get("horizontal_blocking_angle", 90.0)), float(r["base"]), float(r["factor"])))
+            wear_by = b.get("item_damage", {"threshold": 1.0, "base": 0.0, "factor": 1.0})   # ItemDamageFunction.DEFAULT
+            fields(wear_by, {"threshold", "base", "factor"}, where)
+            first = len(reductions)
+            reductions += own_reductions
+            block = intern(blocks, (float(b.get("block_delay_seconds", 0.0)), float(b.get("disable_cooldown_scale", 1.0)),
+                                    float(wear_by["threshold"]), float(wear_by["base"]), float(wear_by["factor"]),
+                                    damage_tag(b["bypassed_by"], where) if "bypassed_by" in b else 0,
+                                    sound(b.get("block_sound"), where), sound(b.get("disabled_sound"), where), first,
+                                    len(own_reductions)))
+        if (e := c.get("minecraft:equippable")) is not None:
+            # (slot, equip_sound and allowed_entities are ItemInfo's: equip_slot, equip_sound, kEquipRestricted)
+            fields(e, {"slot", "equip_sound", "asset_id", "allowed_entities", "dispensable", "swappable", "damage_on_hurt",
+                       "equip_on_interact", "can_be_sheared", "shearing_sound", "camera_overlay"}, f"{name}, equippable")
+            if not e.get("swappable", True):
+                flags.append("kNotSwappable")
+            if e.get("damage_on_hurt", True):
+                flags.append("kWearsWhenHurt")
+        if not own and not flags and damage_type == reach == kinetic == piercing == block == NONE:
+            continue
+        row = (tuple(own), " | ".join(flags) or "0", wear, damage_type, reach, kinetic, piercing, block, disables,
+               name.split(":", 1)[1])
+        same = next((i for i, r in enumerate(rows) if r[:9] == row[:9]), None)
+        if same is None:
+            rows.append(row)
+            same = len(rows) - 1
+        row_of[item_ids[name]] = same
+    if len(rows) > 255:
+        die("more than 255 kinds of item in a fight: widen gen::combat::kItemOf")
+    first_of, flat = [], []
+    for row in rows:
+        first_of.append(len(flat))
+        flat += row[0]
+    if "minecraft:swords" not in item_tags:
+        die("gen_combat: the item tag #swords is gone: read Player.isSweepAttack again")
+    swords = sorted(item_tags["minecraft:swords"])
+
+    # ---------------------------------------------------------------- enchantments
+    type_sets: list[tuple] = []
+    type_set_names: list[str] = []
+    type_words = (len(entity_ids) + 63) // 64
+
+    def type_set(spec: str, where: str) -> int:
+        """An EntityTypePredicate: `#tag` or one type."""
+        if spec.startswith("#"):
+            if spec[1:] not in entity_tags:
+                die(f"{where}: {spec} is no entity type tag of the jar")
+            members = tuple(sorted(entity_tags[spec[1:]]))
+        elif spec in entity_ids:
+            members = (entity_ids[spec],)
+        else:
+            die(f"{where}: {spec} is no entity type")
+        if members not in type_sets:
+            type_sets.append(members)
+            type_set_names.append(spec)
+        return type_sets.index(members)
+
+    def who_is(req, where: str) -> tuple:
+        """A requirement that is nothing, or `the entity of this role is of this type`: (role, set of types)."""
+        if req is None:
+            return ("kAnybody", 0)
+        p = req.get("predicate", {})
+        if req.get("type") != "minecraft:entity_properties" or set(req) != {"type", "entity", "predicate"} or set(p) != {
+                "minecraft:entity_type"} or req["entity"] not in ENTITIES:
+            die(f"{where}: a requirement that is not 'this entity is of that type': {req}")
+        return (ENTITIES[req["entity"]], type_set(p["minecraft:entity_type"], where))
+
+    def added(effect, where: str) -> tuple:
+        """An EnchantmentValueEffect that is AddValue: the value a level adds."""
+        if set(effect) != {"type", "value"} or effect["type"] != "minecraft:add":
+            die(f"{where}: a value effect that is not `add`: {effect}")
+        return level_value(effect["value"], where)
+
+    def source_tags(req, where: str) -> tuple:
+        """A requirement on the damage source's tags: (the bits it needs, the bits that bar it)."""
+        p = (req or {}).get("predicate", {})
+        if req is None or req.get("type") != "minecraft:damage_source_properties" or set(req) != {"type", "predicate"} or set(
+                p) != {"tags"}:
+            die(f"{where}: a requirement that is not 'the damage is of these tags': {req}")
+        needs = bars = 0
+        for t in p["tags"]:
+            if set(t) != {"id", "expected"}:
+                die(f"{where}: a tag predicate {t}")
+            bit = damage_tag(t["id"], where)
+            if t["expected"]:
+                needs |= bit
+            else:
+                bars |= bit
+        return needs, bars
+
+    def effects_of(name: str) -> dict:
+        return json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
+
+    slots, values = [], {"damage": [], "knockback": [], "smash_damage_per_fallen_block": [], "armor_effectiveness": []}
+    protection, immunity, ignites, thorns, explodes, lunges = [], [], [], [], [], []
+    left_out = set()
+    for name in enchantments:
+        e = effects_of(name)
+        eid = enchantment_ids[name]
+        mask = 0
+        for group in e["slots"]:
+            if group not in SLOT_GROUPS:
+                die(f"{name}: a slot group {group}")
+            mask |= sum(1 << EQUIPMENT_SLOTS.index(s) for s in SLOT_GROUPS[group])
+        slots.append(mask)
+        effects = e.get("effects", {})
+        for kind, rows_of in values.items():
+            for effect in effects.get(f"minecraft:{kind}", []):
+                where = f"{name}, {kind}"
+                fields(effect, {"effect", "requirements"}, where)
+                rows_of.append((eid, *who_is(effect.get("requirements"), where), added(effect["effect"], where), name))
+        for effect in effects.get("minecraft:damage_protection", []):
+            where = f"{name}, damage_protection"
+            fields(effect, {"effect", "requirements"}, where)
+            protection.append((eid, *source_tags(effect.get("requirements"), where), added(effect["effect"], where), name))
+        for effect in effects.get("minecraft:damage_immunity", []):
+            where = f"{name}, damage_immunity"
+            if set(effect) != {"effect", "requirements"} or effect["effect"] != {}:
+                die(f"{where}: {effect}")
+            immunity.append((eid, *source_tags(effect["requirements"], where), level_value(0.0, where), name))
+        for effect in effects.get("minecraft:post_attack", []):
+            where = f"{name}, post_attack"
+            fields(effect, {"effect", "requirements", "enchanted", "affected"}, where)
+            if effect["enchanted"] not in TARGETS or effect["affected"] not in TARGETS:
+                die(f"{where}: enchanted {effect['enchanted']}, affected {effect['affected']}")
+            whose = (TARGETS.index(effect["enchanted"]), TARGETS.index(effect["affected"]))
+            what, req = effect["effect"], effect.get("requirements")
+            if (name, what["type"]) in LEFT_OUT:
+                left_out.add((name, what["type"]))
+            elif what["type"] == "minecraft:ignite":
+                # Ignite, for a hit that is its dealer's own (DamageSource.isDirect).
+                if set(what) != {"type", "duration"} or req != {"type": "minecraft:damage_source_properties",
+                                                                "predicate": {"is_direct": True}}:
+                    die(f"{where}: an ignite the table has no columns for: {effect}")
+                ignites.append((eid, *whose, level_value(what["duration"], where), name))
+            elif what["type"] == "minecraft:all_of" and [x["type"] for x in what["effects"]] == [
+                    "minecraft:damage_entity", "minecraft:change_item_damage"]:
+                # DamageEntity, then ChangeItemDamage, at a chance by level (thorns).
+                hurt, wear_by = what["effects"]
+                chance = (req or {}).get("chance", {})
+                if set(hurt) != {"type", "damage_type", "min_damage", "max_damage"} or set(wear_by) != {"type", "amount"} or set(
+                        req or {}) != {"type", "chance"} or req["type"] != "minecraft:random_chance" or set(chance) != {
+                        "type", "amount"} or chance["type"] != "minecraft:enchantment_level" or hurt["damage_type"] not in damage_ids:
+                    die(f"{where}: a damage_entity the table has no columns for: {effect}")
+                thorns.append((eid, *whose, level_value(chance["amount"], where), level_value(hurt["min_damage"], where),
+                               level_value(hurt["max_damage"], where), level_value(wear_by["amount"], where),
+                               damage_ids[hurt["damage_type"]], name))
+            elif what["type"] == "minecraft:explode":
+                # ExplodeEffect: a burst of wind where its dealer is, for one that came down on its victim.
+                fields(what, {"type", "block_interaction", "immune_blocks", "knockback_multiplier", "large_particle",
+                              "small_particle", "radius", "sound"}, where)
+                kb = what.get("knockback_multiplier", {})
+                p = (req or {}).get("predicate", {})
+                if what["block_interaction"] != "trigger" or kb.get("type") != "minecraft:lookup" or set(kb) != {
+                        "type", "values", "fallback"} or len(kb["values"]) != 3 or not isinstance(what["radius"], (int, float)) or (
+                        req or {}).get("type") != "minecraft:entity_properties" or req.get("entity") != "direct_attacker" or set(
+                        p) != {"minecraft:flags", "minecraft:movement"} or p["minecraft:flags"] != {"is_flying": False} or set(
+                        p["minecraft:movement"]) != {"fall_distance"} or set(p["minecraft:movement"]["fall_distance"]) != {"min"}:
+                    die(f"{where}: an explode the table has no columns for: {effect}")
+                small, large = what["small_particle"], what["large_particle"]
+                if set(small) != {"type"} or set(large) != {"type"} or small["type"] not in particles or large["type"] not in particles:
+                    die(f"{where}: particles with options: {small}, {large}")
+                immune = what.get("immune_blocks", "")
+                if not immune.startswith("#") or immune[1:] not in block_tags:
+                    die(f"{where}: immune_blocks {immune} is no block tag")
+                explodes.append((eid, *whose, float(what["radius"]), tuple(map(float, kb["values"])),
+                                 level_value(kb["fallback"], where), float(p["minecraft:movement"]["fall_distance"]["min"]),
+                                 sound(what["sound"], where), particles[small["type"]], particles[large["type"]],
+                                 sorted(block_tags[immune[1:]]), name))
+            else:
+                die(f"{where}: the effect {what['type']} - a row here and a case in src/server/combat.cpp, or LEFT_OUT")
+        for effect in effects.get("minecraft:post_piercing_attack", []):
+            # Lunge: wear, exhaustion, a push the way its dealer looks, a sound - for one that is on its feet, out
+            # of the water, and fed.
+            where = f"{name}, post_piercing_attack"
+            what, req = effect.get("effect", {}), effect.get("requirements", {})
+            kinds = [x["type"] for x in what.get("effects", [])]
+            if set(effect) != {"effect", "requirements"} or what.get("type") != "minecraft:all_of" or kinds != [
+                    "minecraft:change_item_damage", "minecraft:apply_exhaustion", "minecraft:apply_impulse", "minecraft:play_sound"]:
+                die(f"{where}: {effect}")
+            wear_by, tires, impulse, noise = what["effects"]
+
+            def of_this(predicate: dict) -> dict:
+                return {"type": "minecraft:entity_properties", "entity": "this", "predicate": predicate}
+
+            def no(term: dict) -> dict:
+                return {"type": "minecraft:inverted", "term": term}
+            player = "minecraft:type_specific/player"
+            fed = req.get("terms", [{}] * 4)[3].get("terms", [{}] * 3)[2].get("predicate", {}).get(player, {}).get(
+                "food", {}).get("level", {}).get("min")
+            wanted = {"type": "minecraft:all_of", "terms": [
+                no(of_this({"minecraft:vehicle": {}})),
+                of_this({"minecraft:flags": {"is_fall_flying": False}}),
+                of_this({"minecraft:flags": {"is_in_water": False}}),
+                {"type": "minecraft:any_of", "terms": [
+                    no(of_this({player: {}})),
+                    of_this({player: {"gamemode": ["creative"]}}),
+                    of_this({player: {"food": {"level": {"min": fed}}}})]}]}
+            if req != wanted or not isinstance(fed, int) or set(impulse) != {"type", "coordinate_scale", "direction", "magnitude"} or set(
+                    noise) != {"type", "pitch", "sound", "volume"} or not isinstance(noise["sound"], list) or len(noise[
+                        "sound"]) != 3 or not isinstance(noise["pitch"], (int, float)) or not isinstance(noise["volume"], (int, float)):
+                die(f"{where}: a lunge the table has no columns for: {effect}")
+            lunges.append((eid, level_value(wear_by["amount"], where), level_value(tires["amount"], where),
+                           level_value(impulse["magnitude"], where), tuple(map(float, impulse["direction"])),
+                           tuple(map(float, impulse["coordinate_scale"])), tuple(sound(s, where) for s in noise["sound"]),
+                           float(noise["volume"]), float(noise["pitch"]), fed, name))
+    if "minecraft:redirectable_projectile" not in entity_tags:
+        die("gen_combat: the entity type tag #redirectable_projectile is gone: read AbstractArrow.isAttackable again")
+    types = {t["name"]: t for t in game["entities"]["types"]}
+    seen_classes = set()
+    attackable = []
+    for name in sorted(entity_ids, key=entity_ids.get):
+        chain = types[name]["class"]
+        seen_classes |= set(chain)
+        arrow = "AbstractArrow" in chain and entity_ids[name] not in entity_tags["minecraft:redirectable_projectile"]
+        flags = (["kNotAttackable"] if arrow or set(chain) & set(NOT_ATTACKABLE) else []) + (
+            ["kKicks"] if arrow or set(chain) & set(KICKS) else [])
+        attackable.append((" | ".join(flags) or "0", name))
+    if set(NOT_ATTACKABLE) - seen_classes or "AbstractArrow" not in seen_classes:
+        die(f"gen_combat.NOT_ATTACKABLE names classes no entity type has: {sorted(set(NOT_ATTACKABLE) - seen_classes)}")
+    if left_out != set(LEFT_OUT):
+        die(f"gen_combat.LEFT_OUT names what is no effect of the jar: {sorted(set(LEFT_OUT) - left_out)}")
+    if len(explodes) > 1:
+        die("more than one explode effect: the immune blocks are one set (gen::combat::kBurstImmune)")
+
+    # ---------------------------------------------------------------- the file
+    def lv(v: tuple) -> str:
+        return f"{{{LEVEL_VALUES.index(v[0])}, {cfloat32(v[1])}, {cfloat32(v[2])}, {cfloat32(v[3])}, {cfloat32(v[4])}}}"
+
+    def bits(members, words: int) -> str:
+        out = [0] * words
+        for i in members:
+            out[i >> 6] |= 1 << (i & 63)
+        return "{" + ", ".join(f"0x{w:X}ull" for w in out) + "}"
+
+    def snd(i: int) -> str:
+        return "kNoSound" if i == NO_SOUND else str(i)
+
+    def none(i: int) -> str:
+        return "kNone" if i == NONE else str(i)
+
+    def table(kind: str, name: str, lines: list[str], comment: str = "") -> str:
+        return (comment + f"inline constexpr {kind} {name}[{max(len(lines), 1)}] = {{\n" + "".join(lines) +
+                f"}};\ninline constexpr unsigned {name}Count = {len(lines)};\n")
+
+    o = [hdr, f"""
+#include <string_view>
+
+// What a hit reads of the stacks in it (tools/mcgen/gen_combat.py).
+// Source: reports/item_components, the jar's enchantments and tags.
+namespace proto::gen::combat {{
+
+inline constexpr unsigned char kNone = {NONE};
+inline constexpr unsigned short kNoSound = {NO_SOUND};
+
+// LevelBasedValue, as gen::mining::LevelValue: {", ".join(f"{i} = {k}" for i, k in enumerate(LEVEL_VALUES))}.
+struct Level {{
+    unsigned char kind;
+    float a, b, c, d;
+}};
+
+// ---- items
+
+// An entry of ItemAttributeModifiers: who has the stack in one of `slots` (a bit an EquipmentSlot) has this
+// modifier on `attribute`.
+struct Modifier {{
+    unsigned char attribute, operation;
+    unsigned short slots;
+    double amount;
+    std::string_view id;
+}};
+inline constexpr Modifier kModifiers[{max(len(flat), 1)}] = {{
+"""]
+    for attribute, operation, mask, amount, ident in flat:
+        o.append(f"    {{{attribute}, {operation}, 0x{mask:02X}, {amount!r}, \"{ident}\"}},\n")
+    o.append("""};
+
+// Item::flags
+inline constexpr unsigned char kWeapon = 1;         // it has a WEAPON component: it wears by hitting
+inline constexpr unsigned char kNotSwappable = 2;   // Equippable.swappable is false: a right click does not put it on
+inline constexpr unsigned char kWearsWhenHurt = 4;  // Equippable.damageOnHurt: what hits its wearer wears it
+
+struct Item {
+    unsigned short first_modifier;   // kModifiers[first_modifier .. + modifiers)
+    unsigned char modifiers;
+    unsigned char flags;
+    unsigned char wear_per_attack;   // Weapon.itemDamagePerAttack
+    unsigned char damage_type;       // DAMAGE_TYPE: what its hits are; kNone: its holder's
+    unsigned char range;             // ATTACK_RANGE: a row of kRanges; kNone
+    unsigned char kinetic;           // KINETIC_WEAPON: a row of kKinetics; kNone
+    unsigned char piercing;          // PIERCING_WEAPON: a row of kPiercings; kNone
+    unsigned char blocks;            // BLOCKS_ATTACKS: a row of kBlocks; kNone
+    float disables_blocking;         // Weapon.disableBlockingForSeconds
+};
+// [0]: an item with none of these components.
+""")
+    o.append(f"inline constexpr Item kItems[{len(rows)}] = {{\n")
+    for i, (own, flags, wear, damage_type, reach, kinetic, piercing, block, disables, name) in enumerate(rows):
+        o.append(f"    {{{first_of[i]}, {len(own)}, {flags}, {wear}, {none(damage_type)}, {none(reach)}, {none(kinetic)}, "
+                 f"{none(piercing)}, {none(block)}, {cfloat32(disables)}}},  // {name}\n")
+    o.append(f"}};\n// The row of an item's own components, by item id.\ninline constexpr unsigned char kItemOf[{len(row_of)}] = {{\n")
+    for i in range(0, len(row_of), 32):
+        o.append("    " + ", ".join(map(str, row_of[i:i + 32])) + ",\n")
+    o.append("};\n\n// AttackRange.\nstruct Range {\n    float min_reach, max_reach, min_creative_reach, max_creative_reach, "
+             "hitbox_margin, mob_factor;\n};\n")
+    o.append(table("Range", "kRanges", ["    {" + ", ".join(cfloat32(x) for x in r) + "},\n" for r in ranges]))
+    o.append("\n// KineticWeapon.Condition: -1 ticks, there is none.\nstruct Condition {\n    int max_duration_ticks;\n"
+             "    float min_speed, min_relative_speed;\n};\n// KineticWeapon.\nstruct Kinetic {\n"
+             "    unsigned short contact_cooldown_ticks, delay_ticks;\n    Condition dismount, knockback, damage;\n"
+             "    float forward_movement, damage_multiplier;\n    unsigned short sound, hit_sound;\n};\n")
+
+    def cond(c: tuple) -> str:
+        return f"{{{c[0]}, {cfloat32(c[1])}, {cfloat32(c[2])}}}"
+    o.append(table("Kinetic", "kKinetics", [
+        f"    {{{k[0]}, {k[1]}, {cond(k[2])}, {cond(k[3])}, {cond(k[4])}, {cfloat32(k[5])}, {cfloat32(k[6])}, {snd(k[7])}, "
+        f"{snd(k[8])}}},\n" for k in kinetics]))
+    o.append("\n// PiercingWeapon.\nstruct Piercing {\n    bool deals_knockback, dismounts;\n    unsigned short sound, hit_sound;\n};\n")
+    o.append(table("Piercing", "kPiercings", [
+        f"    {{{str(p[0]).lower()}, {str(p[1]).lower()}, {snd(p[2])}, {snd(p[3])}}},\n" for p in piercings]))
+    o.append("\n// BlocksAttacks.DamageReduction, of any type of damage.\nstruct Reduction {\n"
+             "    float horizontal_blocking_angle, base, factor;\n};\n")
+    o.append(table("Reduction", "kReductions", ["    {" + ", ".join(cfloat32(x) for x in r) + "},\n" for r in reductions]))
+    o.append("\n// BlocksAttacks: `bypassed_by` is a damage type tag's bit (gen::damage::kTag*), 0 for none; the wear is\n"
+             "// its ItemDamageFunction.\nstruct Blocks {\n    float block_delay_seconds, disable_cooldown_scale;\n"
+             "    float wear_threshold, wear_base, wear_factor;\n    unsigned long long bypassed_by;\n"
+             "    unsigned short block_sound, disabled_sound;\n    unsigned char first_reduction, reductions;\n};\n")
+    o.append(table("Blocks", "kBlocks", [
+        f"    {{{cfloat32(b[0])}, {cfloat32(b[1])}, {cfloat32(b[2])}, {cfloat32(b[3])}, {cfloat32(b[4])}, 0x{b[5]:X}ull, "
+        f"{snd(b[6])}, {snd(b[7])}, {b[8]}, {b[9]}}},\n" for b in blocks]))
+    o.append(f"\n// The items of #swords: what sweeps (Player.isSweepAttack).\n"
+             f"inline constexpr unsigned short kSwords[{len(swords)}] = {{{', '.join(map(str, swords))}}};\n")
+
+    o.append(f"""
+// ---- enchantments
+
+// EnchantmentDefinition.slots, by enchantment: a bit an EquipmentSlot (Enchantment.matchingSlot).
+inline constexpr unsigned short kSlots[{len(slots)}] = {{{', '.join(f'0x{m:02X}' for m in slots)}}};
+
+// Sets of entity types, a bit a type: what a requirement asks an entity to be.
+inline constexpr unsigned kTypeWords = {type_words};
+inline constexpr unsigned long long kTypeSets[{max(len(type_sets), 1)}][kTypeWords] = {{
+""")
+    for members, label in zip(type_sets, type_set_names):
+        o.append(f"    {bits(members, type_words)},  // {label}\n")
+    o.append("""};
+
+// Whom a requirement asks about (LootContext.EntityTarget).
+inline constexpr unsigned char kAnybody = 0;   // no requirement
+inline constexpr unsigned char kVictim = 1;    // `this`
+inline constexpr unsigned char kDirect = 2;    // `direct_attacker`: what hit - the attacker itself, or what it shot
+inline constexpr unsigned char kAttacker = 3;  // `attacker`
+
+// A ConditionalEffect<EnchantmentValueEffect> that is AddValue: `value` (by level) more, if the entity `who`
+// is of a type in kTypeSets[types].
+struct Value {
+    unsigned short enchantment;
+    unsigned char who, types;
+    Level value;
+};
+""")
+    comments = {"damage": "// DAMAGE (EnchantmentHelper.modifyDamage)\n", "knockback": "// KNOCKBACK (modifyKnockback)\n",
+                "smash_damage_per_fallen_block": "// SMASH_DAMAGE_PER_FALLEN_BLOCK (modifyFallBasedDamage)\n",
+                "armor_effectiveness": "// ARMOR_EFFECTIVENESS (modifyArmorEffectiveness)\n"}
+    names_of = {"damage": "kDamage", "knockback": "kKnockback", "smash_damage_per_fallen_block": "kSmash",
+                "armor_effectiveness": "kArmorEffectiveness"}
+    for kind, rows_ in values.items():
+        o.append(table("Value", names_of[kind], [f"    {{{eid}, {who}, {types}, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
+                                                 for eid, who, types, v, name in rows_], comments[kind]))
+    o.append("\n// DAMAGE_PROTECTION and DAMAGE_IMMUNITY: for damage of a type with every tag of `needs` and none of `bars`\n"
+             "// (gen::damage::kTag*).\nstruct Protection {\n    unsigned short enchantment;\n    unsigned long long needs, bars;\n"
+             "    Level value;\n};\n")
+    for label, rows_ in (("kProtection", protection), ("kImmunity", immunity)):
+        o.append(table("Protection", label, [f"    {{{eid}, 0x{needs:X}ull, 0x{bars:X}ull, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
+                                             for eid, needs, bars, v, name in rows_]))
+    o.append("\n// POST_ATTACK. EnchantmentTarget: whose stack runs the effect (`enchanted`), and whom it is done to (`affected`).\n")
+    o.extend(f"inline constexpr unsigned char kTarget{t.title().replace('_', '')} = {i};\n" for i, t in enumerate(TARGETS))
+    o.append("// Ignite: set alight for `seconds`, by a hit that is its dealer's own (DamageSource.isDirect).\n"
+             "struct Ignite {\n    unsigned short enchantment;\n    unsigned char enchanted, affected;\n    Level seconds;\n};\n")
+    o.append(table("Ignite", "kIgnites", [f"    {{{eid}, {a}, {b}, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
+                                          for eid, a, b, v, name in ignites]))
+    o.append("// DamageEntity, then ChangeItemDamage, at `chance`: hurt by between `min` and `max` of `damage_type`, and the\n"
+             "// stack worn by `wear`.\nstruct Thorns {\n    unsigned short enchantment;\n    unsigned char enchanted, affected;\n"
+             "    Level chance, min, max, wear;\n    unsigned char damage_type;\n};\n")
+    o.append(table("Thorns", "kThorns", [f"    {{{eid}, {a}, {b}, {lv(chance)}, {lv(lo)}, {lv(hi)}, {lv(wear)}, {dt}}},  // "
+                                         f"{name.split(':', 1)[1]}\n" for eid, a, b, chance, lo, hi, wear, dt, name in thorns]))
+    o.append("// ExplodeEffect, of wind: where the affected is, for a dealer that fell `fall_min` and does not fly. It\n"
+             "// throws by knockback[level - 1], by `knockback_else` past the third level, and triggers blocks.\n"
+             "struct Explode {\n    unsigned short enchantment;\n    unsigned char enchanted, affected;\n    float radius;\n"
+             "    float knockback[3];\n    Level knockback_else;\n    float fall_min;\n"
+             "    unsigned short sound, small_particle, large_particle;\n};\n")
+    o.append(table("Explode", "kExplodes", [
+        f"    {{{eid}, {a}, {b}, {cfloat32(radius)}, {{{', '.join(cfloat32(x) for x in kb)}}}, {lv(other)}, {cfloat32(fall)}, "
+        f"{s}, {small}, {large}}},  // {name.split(':', 1)[1]}\n"
+        for eid, a, b, radius, kb, other, fall, s, small, large, _, name in explodes]))
+    immune = explodes[0][10] if explodes else []
+    block_words = (len(block_ids) + 63) // 64
+    o.append(f"// ExplodeEffect.immuneBlocks, a bit a block: what such a burst does not reach through.\n"
+             f"inline constexpr unsigned kBlockWords = {block_words};\n"
+             f"inline constexpr unsigned long long kBurstImmune[kBlockWords] = {bits(immune, block_words)};\n")
+    o.append("\n// POST_PIERCING_ATTACK: the stack worn by `wear`, its holder tired by `exhaustion` and pushed by `magnitude`\n"
+             "// along `direction` as it looks, each axis times `scale` - if it is on its feet, out of the water, and a\n"
+             "// player only with `min_food` or what a creative one has.\n"
+             "struct Lunge {\n    unsigned short enchantment;\n    Level wear, exhaustion, magnitude;\n    double direction[3], scale[3];\n"
+             "    unsigned short sounds[3];\n    float volume, pitch;\n    int min_food;\n};\n")
+    o.append(table("Lunge", "kLunges", [
+        f"    {{{eid}, {lv(wear)}, {lv(tires)}, {lv(mag)}, {{{', '.join(map(repr, direction))}}}, {{{', '.join(map(repr, scale))}}}, "
+        f"{{{', '.join(map(str, snds))}}}, {cfloat32(volume)}, {cfloat32(pitch)}, {fed}}},  // {name.split(':', 1)[1]}\n"
+        for eid, wear, tires, mag, direction, scale, snds, volume, pitch, fed, name in lunges]))
+    o.append("\n// ---- entity types\n\n// What a hit by hand finds of an entity type.\n"
+             "inline constexpr unsigned char kNotAttackable = 1;  // Entity.isAttackable is false: a hit is no hit\n"
+             "inline constexpr unsigned char kKicks = 2;          // handleAttack: who hits one is put out\n"
+             f"inline constexpr unsigned char kAttackable[{len(attackable)}] = {{\n")
+    o.extend(f"    {flags},  // {name.split(':', 1)[1]}\n" for flags, name in attackable)
+    o.append("};\n\n}  // namespace proto::gen::combat\n")
+    return "".join(o)

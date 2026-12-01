@@ -45,8 +45,14 @@ Reading the diff:
   * Eating: how loud and how high a bite sounds is each server's own draw, and so is where a
     chorus fruit takes its eater - the rows say which sound and that it went. A vanilla server
     swings the arm twice for a slice of cake (one row).
+  * Hits (`--only=hit`): what a blow sounds like, whom it hurts by how much, how far it throws, what it
+    shows. The pig that takes them has its wits on a vanilla server and none on ours: what it does by
+    itself while the game runs (a grunt, a hop) is left out, and a hop in the very tick of a hit would
+    show as a difference - run it again. What the tracker tells in a step is compared as a set; of an
+    entity it merely sees a client is told fewer attributes by ours (docs/architecture.md, "Attributes"),
+    and a player's velocity as others are told it is each server's own.
   * Known differences that remain are listed in docs/architecture.md ("Items", "Compared with
-    vanilla"): what a hit does besides the swing, the spear.
+    vanilla"): the spear.
 """
 from __future__ import annotations
 
@@ -67,8 +73,10 @@ from mcproto import varint  # noqa: E402
 ARM = {"swing_animation", "entity_event", "animate", "hurt_animation", "damage_event", "set_equipment"}
 WORLD = {"block_update", "section_blocks_update", "level_event", "block_destruction", "sound", "sound_entity"}
 ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
-LOGGED = ARM | WORLD | ITEMS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
-                                "block_changed_ack", "set_entity_data", "cooldown"}
+# What a hit brings besides (the section `hit`, and compared of its steps alone).
+OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes"}
+LOGGED = ARM | WORLD | ITEMS | OF_HITS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
+                                          "block_changed_ack", "set_entity_data", "cooldown"}
 
 # ServerboundPlayerActionPacket.Action
 START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
@@ -79,6 +87,7 @@ MINING_EVENTS = (2019, 2020)   # LevelEvent.PARTICLES_DESTROY_PROGRESS, PARTICLE
 # sending the whole menu where ours sends the slot - a bucket that was emptied - which this probe does not look at.)
 OF_MINING = {"block_changed_ack", "container_set_slot", "set_entity_data"}
 ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
+START_SPRINTING, STOP_SPRINTING = 1, 2      # ServerboundPlayerCommandPacket.Action
 
 
 class Hands(Actor):
@@ -136,9 +145,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.place((a,), "swing " + name_a + name_b)
     b = Hands(port, name_b)
 
-    def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True):
+    def step(name: str, actions=None, ticks: int = 8, b_alive: bool = True, runs: bool = False):
         """`actions`: what B does at the start of which client tick - one callable for
-        tick 0, or {tick: callable}. Then log what arrived."""
+        tick 0, or {tick: callable}. Then log what arrived. `runs`: the game takes ticks in it."""
         if only and section[0] not in only and section[0] != "setup":
             return
         if callable(actions):
@@ -154,7 +163,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 b.tick_end()
             lock.mark()
         lock.sync()
-        steps.append({"step": name, "part": section[0], "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        steps.append({"step": name, "part": section[0], "runs": runs, "A": a.log[mark_a:], "B": b.log[mark_b:]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     def mining_ticks(since: int) -> int:
@@ -406,6 +415,132 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
+    # ---- hits (Player.attack): B is a survivor with a hotbar of weapons, and what it hits is a pig
+    # the console stands south of it - one that has its wits (a mob without them is not moved by a
+    # blow on a vanilla server: LivingEntity.aiStep travels only what isEffectiveAi) but no speed to
+    # walk off with, and health for a hundred hits. The game stands still, so between two hits it is
+    # let run a second: a mob's cooldown is counted in its own ticks. An arm is as strong as it has
+    # rested, in its player's ticks - loops of the server, of which a step's marks are one or two
+    # each: a hit is either rested for longer than any arm needs, or dealt in one write with the
+    # punch that tires it.
+    section[0] = "hit"
+    home = tuple(b.pos)
+    swine = "@e[tag=swhit,limit=1]"
+
+    def sty(dx: float, dz: float, tag: str = "swhit", what: str = "pig") -> None:
+        lock.console(f'summon {what} {home[0] + dx} {home[1]} {home[2] + dz} {{Tags:["{tag}","swall"],Health:400f,'
+                     'attributes:[{id:"minecraft:max_health",base:400d},{id:"minecraft:movement_speed",base:0d}]}')
+
+    def rest(name: str = "the game runs a second", ticks: int = 20, back: bool = True):
+        """The game takes `ticks` ticks; the pig is stood where it was first."""
+        def run():
+            if back:
+                lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 1.5}")
+            lock.sync()
+            lock.run(ticks)
+        step(name, run, ticks=2, runs=True)
+
+    def hit(target=None):
+        b.attack(target if target is not None else pig["id"])
+        b.punch()
+
+    def tired_hit(target=None):
+        """A punch, and the hit in the same loop: an arm that has not rested a tick."""
+        b.c.send_together(("punch",), ("attack", varint(target if target is not None else pig["id"])), ("punch",))
+
+    def newest(of_type: str) -> int:
+        """The entity B was shown last of a type: what the console has just summoned."""
+        want = mc.ENTITY_TYPE[of_type]
+        for name, h in reversed(b.log):
+            if name == "add_entity":
+                r = mc.Reader(bytes.fromhex(h))
+                eid = r.varint()
+                r.take(16)
+                if r.varint() == want:
+                    return eid
+        raise SystemExit(f"B was shown no {of_type}")
+
+    pig = {}
+    SWORD_, SHARP, KNOCK, FIRE, AXE, SMITE, WORN_, EDGE, FIST = range(9)
+    step("B's weapons: an iron sword, a diamond one with sharpness III, swords with knockback II, fire aspect, smite II, "
+         "one use left, sweeping edge III, an axe", lambda: (
+             b.give(36, "kIronSword"), b.give(37, "kDiamondSword", 1, ench(sharpness=3)),
+             b.give(38, "kIronSword", 1, ench(knockback=2)), b.give(39, "kIronSword", 1, ench(fire_aspect=1)),
+             b.give(40, "kIronAxe"), b.give(41, "kIronSword", 1, ench(smite=2)),
+             b.give(42, "kIronSword", 1, {"kDamage": varint(249)}), b.give(43, "kIronSword", 1, ench(sweeping_edge=3)),
+             b.give(44, None), b.give(45, None), b.select(FIST), b.look(0.0, 0.0)))
+    step("the console: nothing lies about; a world that hurts, two survivors, a pig south of B", lambda: (
+        lock.console("kill @e[type=item]"), lock.console("difficulty normal"), lock.console("gamerule minecraft:natural_health_regeneration false"),
+        lock.console(f"gamemode survival {name_a}"), lock.console(f"gamemode survival {name_b}"), sty(0.0, 1.5)), ticks=12)
+    pig["id"] = newest("kPig") if not only or "hit" in only else 0
+    rest("the pig stands")
+    step("a fist, rested: a point, and the pig thrown back", hit)
+    rest()
+    step("a fist that has not rested: a fifth of a point", tired_hit)
+    rest()
+    step("a hit within the cooldown of another: nothing more", {0: hit, 3: tired_hit}, ticks=10)
+    rest()
+    step("an iron sword, rested: six, and a sweep of nobody", {0: lambda: b.select(SWORD_), 20: hit}, ticks=28)
+    rest()
+    step("...not rested: no sweep", tired_hit)
+    rest()
+    step("an axe: nine, and it wears by two", {0: lambda: b.select(AXE), 30: hit}, ticks=38)
+    rest()
+    step("sharpness III on a diamond sword: seven and two, and the stars of it", {0: lambda: b.select(SHARP), 20: hit}, ticks=28)
+    rest()
+    step("...not rested: the two are a twenty-fifth too", tired_hit)
+    rest()
+    step("smite on a pig: nothing of it", {0: lambda: b.select(SMITE), 20: hit}, ticks=28)
+    rest()
+    step("knockback II: thrown a block further", {0: lambda: b.select(KNOCK), 20: hit}, ticks=28)
+    rest()
+    step("a sprinter's hit: thrown further, and it sprints no more",
+         {0: lambda: (b.select(FIST), b.c.send("player_command", varint(b.entity_id) + varint(START_SPRINTING) + varint(0))),
+          20: hit}, ticks=28)
+    rest()
+    # A critical hit: B is off the ground and coming down when it lands (its packets say so - one a loop).
+    step("a fist from the air, coming down: half as much again",
+         {0: lambda: b.move(dy=1.0, ground=False),
+          20: lambda: (b.move(dy=-0.5, ground=False), hit()),
+          22: lambda: b.move(dy=-0.5, ground=True)}, ticks=30)
+    rest()
+    step("a sword from the air: critical, and no sweep",
+         {0: lambda: (b.select(SWORD_), b.move(dy=1.0, ground=False)),
+          20: lambda: (b.move(dy=-0.5, ground=False), hit()),
+          22: lambda: b.move(dy=-0.5, ground=True)}, ticks=30)
+    rest()
+    step("a sword with one use left: it breaks", {0: lambda: b.select(WORN_), 20: hit}, ticks=28)
+    rest()
+    # A sweep takes what stands about the victim: a second pig beside the first.
+    step("the console stands a second pig beside the first", lambda: sty(1.0, 1.5, "swside"), ticks=6)
+    step("sweeping edge III: the pig beside it takes five and a half", {0: lambda: b.select(EDGE), 20: hit}, ticks=28)
+    step("the second pig is taken away", lambda: lock.console("tp @e[tag=swside] ~ -200 ~"), ticks=4)
+    rest()
+    step("a pig out of reach: nothing", {0: lambda: (lock.console(f"tp {swine} {home[0]} {home[1]} {home[2] + 9.5}"), b.select(FIST)),
+                                        20: hit}, ticks=28)
+    rest()
+    step("a spear in the hand: a hit with it is none", {0: lambda: (b.give(44, "kWoodenSpear"), b.select(FIST)), 30: hit,
+                                                        34: lambda: b.give(44, None)}, ticks=40)
+    rest()
+    # Fire aspect, last of what the pig takes: it burns for four seconds of the game.
+    step("fire aspect: the pig is alight", {0: lambda: b.select(FIRE), 20: hit}, ticks=28)
+    rest("the game runs: the pig burns, a point a second", ticks=45)
+    rest("...and goes out", ticks=60)
+    # A player: A stands six blocks west, in reach of a hand that reaches three and three more.
+    step("B looks at A", lambda: (b.select(FIST), b.look(90.0, 0.0)), ticks=24)
+    step("a fist on A: a point, and A thrown back", lambda: hit(a.entity_id), ticks=24)
+    step("...not rested", lambda: tired_hit(a.entity_id), ticks=24)
+    step("knockback II on A", {0: lambda: b.select(KNOCK), 20: lambda: hit(a.entity_id)}, ticks=44)
+    step("A is creative: no hit at all", {0: lambda: lock.console(f"gamemode creative {name_a}"), 20: lambda: hit(a.entity_id)},
+         ticks=30)
+    step("the console: the pigs go, B is creative again and its hotbar empty", lambda: (
+        lock.console("tp @e[tag=swall] ~ -200 ~"), lock.console(f"gamemode creative {name_b}"),
+        b.look(0.0, 90.0), b.select(0), *(b.give(slot, None) for slot in range(36, 45))), ticks=10)
+    # (A peaceful world heals by a player's own count of ticks: a step of the setup, where health is not compared.)
+    section[0] = "setup"
+    step("the console: the world is peaceful again", lambda: (
+        lock.console("difficulty peaceful"), lock.console("gamerule minecraft:natural_health_regeneration true")), ticks=4)
+
     # ---- eating (Consumable, LivingEntity's "using item"): thirty-two of the eater's ticks - forty
     # for honey - with the hand state shown, the munching heard, and at the end what is left of it.
     # B is given its food while it may make it. (Who is full eats what can always be eaten: to be
@@ -459,7 +594,18 @@ SOURCE_BLOCKS, SOURCE_NEUTRAL, SOURCE_PLAYERS = 4, 6, 7   # SoundSource ordinals
 # What eating sounds like: a bite is loud or half as loud and of a pitch about one, a gulp and a
 # burp nearly one - each drawn anew (Consumable.emitParticlesAndSounds, FoodProperties.onConsume).
 TELEPORTED = mc.SOUND["kItemChorusFruitTeleport"]
+# entity::kShown: the attributes a client reads of an entity it merely sees.
+SHOWN = {mc.ATTRIBUTE[k] for k in ("kScale", "kNameTagDistance", "kBelowNameDistance", "kMaxHealth", "kBlockInteractionRange")}
 EATING = {mc.SOUND[k]: k for k in ("kEntityGenericEat", "kEntityGenericDrink", "kEntityPlayerBurp", "kItemHoneyBottleDrink")}
+
+
+def _sound_names() -> dict:
+    """Sound events by id, from the jar's report: what the rows of a hit name their sounds by."""
+    report = sorted((Path(__file__).resolve().parents[2] / ".cache" / "mc").glob("*/reports/registries.json"))
+    if not report:
+        sys.exit("swing_probe: reports/registries.json is missing (mcgen.py reports)")
+    entries = json.loads(report[-1].read_text())["minecraft:sound_event"]["entries"]
+    return {e["protocol_id"]: n.split(":", 1)[1] for n, e in entries.items()}
 
 
 def _stack(stack):
@@ -471,8 +617,10 @@ def _stack(stack):
 def _normalise(rec: dict, who: str) -> dict[str, list]:
     ids = {rec["ids"]["A"]: "A", rec["ids"]["B"]: "B"}
     item_type = mc.ENTITY_TYPE["kItem"]
-    items = 0
+    items = pigs = 0
     bx, _, bz = rec["at"]["B"]
+    ax, _, az = rec["at"]["A"]
+    sounds = _sound_names()
 
     def near(pos: tuple) -> bool:
         return abs(pos[0] + 0.5 - bx) <= 4 and abs(pos[2] + 0.5 - bz) <= 4
@@ -480,8 +628,84 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     out = {}
     for st in rec["steps"]:
         rows = []
+        hits = st.get("part") == "hit"
         for name, h in st.get(who, []):
             r = mc.Reader(bytes.fromhex(h))
+            if hits and name in ("sound", "set_entity_data", "damage_event", "add_entity", "remove_entities",
+                                 "take_item_entity") + tuple(OF_HITS):
+                # ---- the steps of a hit: who was hurt by whom, what it sounded like, what was thrown how
+                # hard, whose health is what. A sound is named; how loud and how high a hit's own are is
+                # compared, a cry's is its maker's draw. What makes a noise by itself (a pig has its wits:
+                # it grunts on a vanilla server) and what is far from the three of them is left out.
+                if name == "sound":
+                    holder, source = r.varint(), r.varint()
+                    x, z = r.i32() / 8.0, (r.i32(), r.i32())[1] / 8.0
+                    event = sounds.get(holder - 1, str(holder - 1))
+                    if event.endswith((".ambient", ".step")) or not (
+                            (abs(x - bx) <= 4 and abs(z - bz) <= 4) or (abs(x - ax) <= 1 and abs(z - az) <= 1)):
+                        continue
+                    if event.startswith(("entity.player.attack.", "item.")):
+                        rows.append((name, f"{event} source {source} volume {r.f32():g} pitch {r.f32():g}"))
+                    else:
+                        rows.append((name, f"{event} source {source}"))
+                elif name == "add_entity":
+                    eid = r.varint()
+                    r.take(16)
+                    kind = r.varint()
+                    x, z = r.f64(), (r.f64(), r.f64())[1]
+                    if kind == mc.ENTITY_TYPE["kPig"] and abs(x - bx) <= 4 and abs(z - bz) <= 4 and eid not in ids:
+                        pigs += 1
+                        ids[eid] = f"pig{pigs}"
+                        rows.append((name, ids[eid]))
+                elif name == "remove_entities":   # (ids come round again: what is gone is nobody)
+                    for eid in [r.varint() for _ in range(r.varint())]:
+                        ids.pop(eid, None)
+                elif name == "damage_event":
+                    eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
+                    if eid in ids:
+                        rows.append((name, f"{ids[eid]} type {kind} by {ids.get(cause, cause)} with {ids.get(direct, direct)}"
+                                     + (" from a place" if r.bool() else "")))
+                elif name == "set_entity_data":
+                    eid = r.varint()
+                    if eid in ids and not ids[eid].startswith("item"):
+                        data = mc.read_entity_data(r)
+                        told = [f"{label} {data[mc.DATA[key]][1]:g}" for label, key in (
+                            ("flags", "kSharedFlags"), ("uses", "kLivingEntityFlags"), ("health", "kHealth")) if mc.DATA[key] in data]
+                        if told:
+                            rows.append((name, f"{ids[eid]} {', '.join(told)}"))
+                elif name == "set_health":
+                    rows.append((name, f"health {r.f32():g} food {r.varint()}"))
+                elif name == "set_entity_motion":
+                    eid = r.varint()
+                    # (A player's velocity as others are told it is each server's own: a vanilla server moves a
+                    # player's body by itself too - what it holds of one that stands, of one that jumped.)
+                    # (An item that lies about from the steps before is none of a hit's business.)
+                    # While the game runs a pig moves as it pleases - on a vanilla server it has its wits, and
+                    # hops now and then.
+                    if eid in ids and (ids[eid] == who or (ids[eid].startswith("pig") and not st.get("runs"))):
+                        rows.append((name, f"{ids[eid]} " + " ".join(f"{v:.4f}" for v in mc.read_lp_vec3(r))))
+                elif name == "level_particles":
+                    particle, _, _ = r.varint(), r.bool(), r.bool()
+                    at = (r.f64() - bx, r.f64(), r.f64() - bz)
+                    spread = (r.f32(), r.f32(), r.f32(), r.f32(), r.f32(), r.f32())
+                    rows.append((name, f"{particle} at {at[0]:.3f} {at[2]:.3f} by " + " ".join(f"{v:g}" for v in spread)
+                                 + f" count {r.varint()}"))
+                elif name == "update_attributes":
+                    eid = r.varint()
+                    if eid in ids:
+                        told = []
+                        for _ in range(r.varint()):
+                            attribute, base = r.varint(), r.f64()
+                            modifiers = sorted((r.str(), r.f64(), r.varint()) for _ in range(r.varint()))
+                            # Of an entity it merely sees a client is told what a client reads of one (ours), or
+                            # everything (vanilla): docs/architecture.md, "Attributes".
+                            if ids[eid] == who or attribute in SHOWN:
+                                told.append(f"{attribute}: {base:g}" + "".join(f" {m[0].split(':', 1)[1]} {m[1]:g}/{m[2]}" for m in modifiers))
+                        # (A row an attribute: which of them share a packet is the order two things changed in a tick.)
+                        rows.extend((name, f"{ids[eid]} {one}") for one in told)
+                continue
+            if name in OF_HITS:
+                continue
             if name == "sound":
                 holder, source = r.varint(), r.varint()
                 r.take(12)
@@ -493,7 +717,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     rows.append((name, f"event {holder - 1} source {source} volume {r.f32():g} pitch {r.f32():g}"))
             elif name == "block_update":
                 pos = mc.unpack_block_pos(r.u64())
-                if near(pos):
+                # (A hit changes no block: what a vanilla server sends here is the blocks under a player whose
+                # client stands where its own body of it does not - one that hits from the air.)
+                if near(pos) and not hits:
                     rows.append((name, f"state {r.varint()}"))
             elif name == "level_event":
                 kind = r.i32()
@@ -520,7 +746,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     if st.get("late") and any(row[0] == name for row in rows):
                         shown = "counted on"
                     rows.append((name, f"{ids.get(eid, eid)} {shown}"))
-            elif name in OF_MINING and st.get("section") != "mine":
+            elif name in OF_MINING and st.get("section") != "mine" and not hits:
                 continue    # (what the steps of the arm were never held to: see OF_MINING)
             elif name == "cooldown":
                 rows.append((name, f"{r.str()} for {r.varint()}"))
@@ -579,6 +805,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         rows.append(row)
             elif name in ("disconnect", "set_action_bar_text", "section_blocks_update", "sound_entity"):
                 rows.append((name, h[:40]))
+        if hits:
+            # What the tracker tells - whose velocity, health, flags, attributes and hands are what - comes
+            # entity by entity in an order that is each server's own, and once or twice: compared as a set,
+            # after what happened.
+            shown = ("set_entity_motion", "set_entity_data", "update_attributes", "set_equipment", "set_health")
+            rows = [row for row in rows if row[0] not in shown] + sorted({row for row in rows if row[0] in shown})
         if st.get("section") == "mine":
             # A vanilla server shows a new entity to who is near the moment it is made, ours when
             # its tracker next looks: the same tick, another place among that tick's packets. So

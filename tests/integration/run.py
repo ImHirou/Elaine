@@ -7401,6 +7401,282 @@ def come_back(c: Client) -> dict:
     return {"order": order, "teleport": tp}
 
 
+def f32(x: float) -> float:
+    """A value as a float holds it: what a server that computes in float has of it."""
+    return struct.unpack(">f", struct.pack(">f", x))[0]
+
+
+def hit_damage(base: float, ticker: int, attack_speed: float, magic: float = 0.0) -> float:
+    """Player.attack's arithmetic, in float as it is written: the arm is as strong as it has rested
+    ((ticker + 0.5) / (20 / attack speed), at most 1), a hit takes 0.2 + 0.8 strength squared of
+    its damage, and what enchantments add counts by the strength itself."""
+    delay = f32(1.0 / attack_speed * 20.0)
+    scale = min(f32((f32(ticker) + 0.5) / delay), 1.0)
+    return f32(f32(base * f32(0.2 + f32(f32(scale * scale) * f32(0.8)))) + f32(scale * magic))
+
+
+SWORD_SPEED = 4.0 + f32(-2.4)      # the attribute's 4 and what a sword takes off it (a float's -2.4)
+PIG_AT = (SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 1.5)
+
+
+def fight_start(srv: Server, *weapons: str) -> tuple:
+    """hurt_start, with Bob looking south at a pig of two hundred points that stands a block and a
+    half from him, and `weapons` in his hotbar from the left. He holds the last slot: nothing."""
+    a, b, ida, idb = hurt_start(srv)
+    for stack in weapons:
+        run_command(a, f"give Bob {stack}")
+    b.send("move_player_rot", struct.pack(">ffB", 0.0, 0.0, 1))
+    a.send("move_player_status_only", b"\x01")     # (Alice stands on the ground, and says so)
+    hold(b, 8)
+    srv.console("summon pig {} {} {} {{Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}}]}}".format(*PIG_AT))
+    settle(a, b, ticks=30)
+    (pig,) = of_type(a, "kPig")
+    return a, b, ida, idb, pig
+
+
+def thrown(c: Client, eid: int, since: int) -> list:
+    """The velocity an entity was first told to have after `since` (of c.entity_log): what a blow made of it."""
+    return next([round(v, 4) for v in e[2]] for e in c.entity_log[since:] if e[0] == "set_entity_motion" and e[1] == eid)
+
+
+def strike(srv: Server, a: Client, b: Client, target: int, tired: bool = False) -> None:
+    """Bob's left button on an entity: `attack`, then the punch - or, `tired`, a punch first, in the
+    same loop: an arm that has not rested a tick. Then the ticks that tell of it."""
+    b.send_together(*((("punch",),) if tired else ()), ("attack", varint(target)), ("punch",))
+    settle(a, b, ticks=4)
+
+
+def again(srv: Server, a: Client, b: Client, slot: int | None = None) -> None:
+    """The pig stands where it stood, its cooldown is over, and Bob's arm - with what is in hotbar
+    `slot`, if one is named - has rested for longer than any arm needs."""
+    srv.console("tp @e[type=pig,tag=!side] {} {} {}".format(*PIG_AT))
+    if slot is not None:
+        hold(b, slot)
+    settle(a, b, ticks=30)
+
+
+@test(gamemode="survival")
+def a_player_hits(srv: Server):
+    """Player.attack: the left button on an entity (`attack`, new in 26.x). A hit is as hard as the
+    arm has rested and as what is in the hand says (the item's ATTRIBUTE_MODIFIERS: a sword's six
+    more, its slower arm), is told as any hit is (damage_event names the attacker), sounds strong or
+    weak, and throws its victim the way the attacker stands. A sword on the ground sweeps, a hit
+    from the air is critical, a sprinter's throws further and ends the sprint; a weapon wears.
+    What a vanilla server sends for each is compared by tools/vanilla/swing_probe.py (section hit)."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_sword", "iron_axe", "iron_sword[damage=249]")
+    FLOAT, BYTE = mc.SERIALIZER["kFloat"], mc.SERIALIZER["kByte"]
+    T, S, P = mc.DAMAGE_TYPE, mc.SOUND, mc.PARTICLE
+    bob_at = (SPAWN[0] + 2, SPAWN[1], SPAWN[2])
+    by_bob = (pig, T["minecraft:player_attack"], idb, idb, None)
+
+    def pig_health() -> float:
+        return a.entities[pig].data[D_HEALTH][1]
+
+    def heard(c: Client, since: int) -> list:
+        """The sounds of Bob's own making: where he stands, a player's, at their full volume and pitch."""
+        assert all(s[1:] == (7, bob_at, 1.0, 1.0) for s in c.sounds[since:] if s[1] == 7), c.sounds[since:]
+        return [s[0] for s in c.sounds[since:] if s[1] == 7]
+
+    # ---- a fist, rested: one point; who sees it is told who dealt it, and both hear it
+    mark = (len(a.sounds), len(b.sounds), len(a.damage_events), len(a.entity_log))
+    strike(srv, a, b, pig)
+    assert pig_health() == 199.0, pig_health()
+    assert a.damage_events[mark[2]:] == [by_bob] and b.damage_events[-1] == by_bob, a.damage_events[mark[2]:]
+    assert heard(a, mark[0]) == heard(b, mark[1]) == [S["kEntityPlayerAttackStrong"]], (a.sounds[mark[0]:], b.sounds[mark[1]:])
+    assert S["kEntityPigHurt"] in [s[0] for s in a.sounds[mark[0]:]]
+    # LivingEntity.knockback, away from where Bob stands: south, and up off the ground.
+    assert thrown(a, pig, mark[3]) == [0.0, 0.3608, 0.4], a.entity_log[mark[3]:]
+    assert not a.animations and not a.particles, "a point is no heart to show, and a fist has no stars"
+
+    # ---- an arm that has not rested: a fifth of that, and it sounds weak
+    again(srv, a, b)
+    mark = (len(a.sounds),)
+    strike(srv, a, b, pig, tired=True)
+    assert pig_health() == f32(199.0 - hit_damage(1.0, 0, 4.0)), (pig_health(), hit_damage(1.0, 0, 4.0))
+    assert heard(a, mark[0]) == [S["kEntityPlayerAttackWeak"]]
+    # ...and within the cooldown of a hit another, no harder, is none (LivingEntity.hurtServer).
+    left = pig_health()
+    mark = (len(a.sounds), len(a.damage_events))
+    strike(srv, a, b, pig, tired=True)
+    assert pig_health() == left and len(a.damage_events) == mark[1]
+    assert heard(a, mark[0]) == [S["kEntityPlayerAttackNodamage"]], a.sounds[mark[0]:]
+
+    # ---- a sword: its ATTRIBUTE_MODIFIERS are Bob's while he holds it - and he is told so
+    again(srv, a, b, 0)
+    DAMAGE, SPEED = mc.ATTRIBUTE["kAttackDamage"], mc.ATTRIBUTE["kAttackSpeed"]
+    # (His arm's speed: a client shows how rested it is. Its damage is no attribute a client is told of.)
+    assert b.own_attributes[SPEED] == (4.0, [("minecraft:base_attack_speed", f32(-2.4), 0)]), b.own_attributes[SPEED]
+    assert DAMAGE not in b.own_attributes and SPEED not in a.entities[idb].attributes, "whoever merely sees him is not told"
+    left = pig_health()
+    mark = (len(a.sounds), len(a.particles))
+    strike(srv, a, b, pig)
+    assert pig_health() == left - 6.0
+    # A rested sword in the hand of one who stands sweeps (Player.isSweepAttack): its own sound and
+    # a particle a block ahead of him at half his height - and six points are three hearts flying.
+    assert heard(a, mark[0]) == [S["kEntityPlayerAttackSweep"]], a.sounds[mark[0]:]
+    sweep, hearts = a.particles[mark[1]:]
+    assert sweep[0] == P["kSweepAttack"] and sweep[4] == 0 and [round(v, 6) for v in sweep[1]] == [bob_at[0], bob_at[1] + 0.9, bob_at[2] + 1.0], sweep
+    assert sweep[2] == (-0.0, 0.0, 1.0) and sweep[3] == (0.0, 0.0, 0.0), sweep
+    assert hearts[0] == P["kDamageIndicator"] and hearts[4] == 3, hearts
+    assert [round(v, 6) for v in hearts[1]] == [PIG_AT[0], PIG_AT[1] + 0.45, PIG_AT[2]], "Entity.getY(0.5): half its height up"
+    assert [round(v, 4) for v in hearts[2] + hearts[3]] == [0.1, 0.0, 0.1, 0.2, 0.2, 0.2], hearts
+    assert b.slots[36] == (I["kIronSword"], 1, {"kDamage": 1}), "a weapon wears by hitting (Weapon.itemDamagePerAttack)"
+    # Not rested, it does not sweep - and takes what the arm's strength leaves of six.
+    again(srv, a, b)
+    left = pig_health()
+    mark = (len(a.sounds),)
+    strike(srv, a, b, pig, tired=True)
+    assert pig_health() == f32(left - hit_damage(6.0, 0, SWORD_SPEED)), (left - pig_health(), hit_damage(6.0, 0, SWORD_SPEED))
+    assert heard(a, mark[0]) == [S["kEntityPlayerAttackWeak"]]
+
+    # ---- from the air and coming down: half as much again, the stars of it, and no sweep
+    again(srv, a, b)
+    left = pig_health()
+    mark = (len(a.sounds), len(a.particles))
+    b.send("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 1.0, bob_at[2], 0))
+    settle(a, b, ticks=2)
+    b.send_together(("move_player_pos", struct.pack(">dddB", bob_at[0], bob_at[1] + 0.5, bob_at[2], 0)),
+                    ("attack", varint(pig)), ("punch",))
+    settle(a, b, ticks=2)
+    b.send("move_player_pos", struct.pack(">dddB", *bob_at, 1))
+    settle(a, b, ticks=4)
+    assert pig_health() == left - 9.0, left - pig_health()
+    assert S["kEntityPlayerAttackCrit"] in [s[0] for s in a.sounds[mark[0]:]] and S["kEntityPlayerAttackSweep"] not in [
+        s[0] for s in a.sounds[mark[0]:]], a.sounds[mark[0]:]
+    assert a.animations == [(pig, 1)] and b.animations == [(pig, 1)], (a.animations, b.animations)
+
+    # ---- a sprinter's hit throws half a block's worth further, and the sprint is over
+    again(srv, a, b, 8)
+    b.send("player_command", varint(idb) + varint(1) + varint(0))    # START_SPRINTING
+    settle(a, b, ticks=4)
+    assert a.entities[idb].data[D_FLAGS] == (BYTE, 0x08)
+    mark = (len(a.sounds), len(a.entity_log))
+    strike(srv, a, b, pig)
+    assert heard(a, mark[0]) == [S["kEntityPlayerAttackKnockback"], S["kEntityPlayerAttackStrong"]], a.sounds[mark[0]:]
+    assert thrown(a, pig, mark[1]) == [0.0, 0.4, 0.7], a.entity_log[mark[1]:]
+    assert a.entities[idb].data[D_FLAGS] == (BYTE, 0), "Player.causeExtraKnockback: setSprinting(false)"
+
+    # ---- an axe: nine, and two points of wear; a sword with one use left breaks
+    again(srv, a, b, 1)
+    left = pig_health()
+    strike(srv, a, b, pig)
+    assert pig_health() == left - 9.0 and b.slots[37] == (I["kIronAxe"], 1, {"kDamage": 2}), (left - pig_health(), b.slots[37])
+    again(srv, a, b, 2)
+    mark = len(a.entity_log)
+    strike(srv, a, b, pig)
+    assert b.slots[38] is None, b.slots[38]
+    assert ("entity_event", idb, 47) in [e[:3] for e in a.entity_log[mark:]], "LivingEntity.onEquippedItemBroken: the main hand's"
+
+    # ---- out of reach, a hit is none: three blocks, and three more that are forgiven
+    srv.console("tp @e[type=pig] {} {} {}".format(PIG_AT[0], PIG_AT[1], PIG_AT[2] + 6.5))
+    hold(b, 8)
+    settle(a, b, ticks=30)
+    left = pig_health()
+    mark = (len(a.sounds), len(a.damage_events))
+    strike(srv, a, b, pig)
+    assert pig_health() == left and len(a.damage_events) == mark[1] and not heard(a, mark[0])
+
+    # ---- a player: Alice takes a point, is told who hit her and is thrown west, away from Bob
+    b.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    settle(a, b, ticks=30)
+    mark = (len(a.sounds),)
+    strike(srv, a, b, ida)
+    assert a.health == 19.0 and b.entities[ida].data[D_HEALTH] == (FLOAT, 19.0)
+    assert a.damage_events[-1] == (ida, T["minecraft:player_attack"], idb, idb, None) == b.damage_events[-1]
+    assert [round(v, 4) for v in a.own_velocity] == [-0.4, 0.3608, 0.0] and abs(a.hurt_from) < 1e-3, (a.own_velocity, a.hurt_from)
+    assert heard(a, mark[0]) == [S["kEntityPlayerAttackStrong"]], "who is hit hears the blow, not her own cry"
+    # One nothing hurts is not hit at all.
+    change_mode(a, "gamemode creative")
+    assert mode_packets(b), "the others' tab lists hear of it"
+    settle(a, b, ticks=30)
+    mark = (len(a.sounds), len(a.damage_events))
+    strike(srv, a, b, ida)
+    assert a.health == 19.0 and len(a.damage_events) == mark[1] and heard(a, mark[0]) == [S["kEntityPlayerAttackNodamage"]]
+
+    # ---- what cannot be hit: an item - a client that says so is put out (handleAttack)
+    srv.console('summon item {} {} {} {{PickupDelay:32767,Item:{{id:"minecraft:stone",count:1}}}}'.format(
+        bob_at[0], bob_at[1], bob_at[2] + 1.5))
+    settle(a, b, ticks=6)
+    (stone,) = of_type(b, "kItem")
+    b.send("attack", varint(stone))
+    assert b.expect("disconnect").nbt() == tr("multiplayer.disconnect.invalid_entity_attacked")
+    b.expect_closed()
+
+
+@test(gamemode="survival")
+def an_enchanted_weapon(srv: Server):
+    """What a weapon's enchantments do to a hit (EnchantmentHelper.modifyDamage, modifyKnockback,
+    doPostAttackEffects - the jar's enchantments as tables, item/combat.cpp): sharpness adds to
+    the damage by the arm's strength and shows its own stars, knockback throws further, fire aspect
+    sets alight, sweeping edge lets a sweep take more of what stands about."""
+    a, b, ida, idb, pig = fight_start(srv, "iron_sword[enchantments={sharpness:3}]", "iron_sword[enchantments={knockback:2}]",
+                                      "iron_sword[enchantments={fire_aspect:1}]", "iron_sword[enchantments={sweeping_edge:3}]",
+                                      "iron_sword[enchantments={smite:5}]")
+    S = mc.SOUND
+
+    def pig_health(which: int = pig) -> float:
+        return a.entities[which].data[D_HEALTH][1]
+
+    # Sharpness III: two more than the sword's six, and the stars of an enchanted hit.
+    again(srv, a, b, 0)
+    strike(srv, a, b, pig)
+    assert pig_health() == 192.0 and a.animations == [(pig, 2)] == b.animations, (pig_health(), a.animations)
+    # ...which count by the arm's strength, where the sword's own count by 0.2 + 0.8 of its square.
+    again(srv, a, b)
+    strike(srv, a, b, pig, tired=True)
+    assert pig_health() == f32(192.0 - hit_damage(6.0, 0, SWORD_SPEED, magic=2.0)), 192.0 - pig_health()
+    # Smite is for what is undead: of a pig it takes nothing more, and shows no stars.
+    again(srv, a, b, 4)
+    left, stars = pig_health(), len(a.animations)
+    strike(srv, a, b, pig)
+    assert pig_health() == left - 6.0 and len(a.animations) == stars
+    # Knockback II: after the blow's own 0.4, a block's worth more the way Bob looks.
+    again(srv, a, b, 1)
+    mark = len(a.entity_log)
+    strike(srv, a, b, pig)
+    assert thrown(a, pig, mark) == [0.0, 0.4, 1.2], a.entity_log[mark:]
+    # Sweeping edge III: who stands beside the victim takes 1 + 3/4 of the six.
+    again(srv, a, b, 3)
+    assert b.own_attributes[mc.ATTRIBUTE["kSweepingDamageRatio"]] == (0.0, [("minecraft:enchantment.sweeping_edge/mainhand", 0.75, 0)])
+    srv.console("summon pig {} {} {} {{Tags:[\"side\"],Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}}]}}".format(
+        PIG_AT[0] + 1.0, PIG_AT[1], PIG_AT[2]))
+    settle(a, b, ticks=30)
+    (other,) = (i for i in of_type(a, "kPig") if i != pig)
+    left = pig_health()
+    strike(srv, a, b, pig)
+    assert pig_health() == left - 6.0 and pig_health(other) == 200.0 - 5.5, (left - pig_health(), pig_health(other))
+    assert a.damage_events[-2:] == [(pig, mc.DAMAGE_TYPE["minecraft:player_attack"], idb, idb, None),
+                                    (other, mc.DAMAGE_TYPE["minecraft:player_attack"], idb, idb, None)], a.damage_events[-2:]
+    srv.console("tp @e[tag=side] {} {} {}".format(PIG_AT[0], PIG_AT[1], PIG_AT[2] + 40))
+    # Fire aspect: four seconds alight - seen to burn, and a point a second of it.
+    again(srv, a, b, 2)
+    left = pig_health()
+    strike(srv, a, b, pig)
+    assert pig_health() == left - 6.0
+    settle(a, b, ticks=30)
+    assert a.entities[pig].data[D_FLAGS][1] & 1, "Entity.igniteForSeconds: the flag of what burns"
+    assert pig_health() == left - 7.0 and a.damage_events[-1] == (pig, mc.DAMAGE_TYPE["minecraft:on_fire"], None, None, None), (
+        left - pig_health(), a.damage_events[-3:])
+    assert S["kEntityPlayerAttackSweep"] in [s[0] for s in a.sounds]
+
+
+@test(gamemode="survival", pvp="false")
+def no_pvp(srv: Server):
+    """The game rule pvp (the setting of that name): where it is off, a player's hit on a player is
+    none (ServerPlayer.canHarmPlayer) - on a pig it is one."""
+    a, b, ida, idb, pig = fight_start(srv)
+    b.send("move_player_rot", struct.pack(">ffB", 90.0, 0.0, 1))
+    settle(a, b, ticks=30)
+    mark = len(a.sounds)
+    strike(srv, a, b, ida)
+    assert a.health == 20.0 and not a.damage_events
+    assert [s[0] for s in a.sounds[mark:]] == [mc.SOUND["kEntityPlayerAttackNodamage"]], a.sounds[mark:]
+    assert run_command(a, "damage Bob 1 minecraft:player_attack by @s")["said"] == [failure(tr("commands.damage.invulnerable"))]
+    settle(a, b, ticks=30)
+    strike(srv, a, b, pig)
+    assert a.entities[pig].data[D_HEALTH][1] == 199.0
+
+
 @test(gamemode="survival")
 def a_hit_hurts(srv: Server):
     """/damage (DamageCommand), and what a hit is (LivingEntity.hurtServer): health off, told to

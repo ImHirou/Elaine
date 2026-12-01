@@ -91,6 +91,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     default_mode_ = s.gamemode;
     difficulty_ = s.difficulty;
     natural_regeneration_ = s.natural_health_regeneration;
+    pvp_ = s.pvp;
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -1041,6 +1042,16 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             // messages then count as unsigned, here as there.
             sb::ChatSessionUpdate::decode(rd);
             break;
+        case sbid::kAttack: {
+            const auto a = sb::Attack::decode(rd);
+            if (rd.done()) on_attack(pi, a);  // (may kick: nothing of `p` after this)
+            break;
+        }
+        case sbid::kInteract: {
+            const auto i = sb::Interact::decode(rd);
+            if (rd.done()) on_interact(pi, i);
+            break;
+        }
         case sbid::kPunch:  // handlePunch: not held back until the client has loaded, unlike the actions
             sb::Punch::decode(rd);
             if (rd.done()) on_punch(pi);

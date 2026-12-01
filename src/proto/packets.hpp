@@ -981,6 +981,41 @@ struct HurtAnimation {
     u8* encode(u8* p) const { return put_f32(put_varint(p, static_cast<u32>(id)), yaw); }
 };
 
+// animate (ClientboundAnimatePacket): an entity does something a client only shows - of the
+// actions left in 26.x (the arm's swing went to swing_animation) the two a hit sends: the stars of
+// a critical hit, and those of a hit by an enchanted weapon.
+struct Animate {
+    static constexpr u32 kId = ids::play::cb::kAnimate;
+    enum : u8 { kWakeUp = 0, kCriticalHit = 1, kMagicCriticalHit = 2 };  // 26.x: 1 and 2 (were 4 and 5)
+    i32 id;
+    u8 action;
+    usize bound() const { return 5 + 1; }
+    u8* encode(u8* p) const { return put_u8(put_varint(p, static_cast<u32>(id)), action); }
+};
+
+// level_particles (ClientboundLevelParticlesPacket): `count` particles about a place - or, with a
+// count of 0, one whose velocity is the "distances" times the speeds. 26.x: the particle comes
+// first, the speed is three (xMaxSpeed, yMaxSpeed, zMaxSpeed), the count is a VarInt (was an int),
+// and a RandomizationType ends it.
+struct LevelParticles {
+    static constexpr u32 kId = ids::play::cb::kLevelParticles;
+    u32 particle;  // particle_type id; only particles without options of their own
+    bool override_limiter = false, always_show = false;
+    double x, y, z;
+    float dx, dy, dz;
+    float speed_x, speed_y, speed_z;
+    i32 count;
+    u32 randomization = 0;  // RandomizationType: DEFAULT, ALTERNATIVE, ALTERNATIVE_WITH_SPEED
+    usize bound() const { return 5 + 2 + 24 + 24 + 5 + 5; }
+    u8* encode(u8* p) const {
+        p = put_bool(put_bool(put_varint(p, particle), override_limiter), always_show);
+        p = put_f64(put_f64(put_f64(p, x), y), z);
+        p = put_f32(put_f32(put_f32(p, dx), dy), dz);
+        p = put_f32(put_f32(put_f32(p, speed_x), speed_y), speed_z);
+        return put_varint(put_varint(p, static_cast<u32>(count)), randomization);
+    }
+};
+
 // player_combat_kill (ClientboundPlayerCombatKillPacket): the player died - its death screen,
 // with the message on it (a text component's tag, TRUSTED_STREAM_CODEC).
 struct PlayerCombatKill {
@@ -1437,6 +1472,45 @@ struct UseItem {  // ServerboundUseItemPacket: hand, sequence, the player's rota
         u.yaw = r.f32();
         u.pitch = r.f32();
         return u;
+    }
+};
+
+// attack (ServerboundAttackPacket, new in 26.x - it was an action of `interact`): the left button
+// on an entity. `punch` follows it.
+struct Attack {
+    i32 id;
+    static Attack decode(Reader& r) { return {static_cast<i32>(r.varint())}; }
+};
+
+// interact (ServerboundInteractPacket): the right button on an entity - with which hand, where on
+// the entity (from its position; Vec3.LP_STREAM_CODEC, LpVec3.read), and whether the player crouched.
+// 26.x: one kind only, no action enum.
+struct Interact {
+    i32 id;
+    u32 hand;
+    double x = 0, y = 0, z = 0;
+    bool secondary;
+    static Interact decode(Reader& r) {
+        Interact i;
+        i.id = static_cast<i32>(r.varint());
+        i.hand = r.varint() == 1 ? 1 : 0;  // InteractionHand.STREAM_CODEC: ByIdMap ... OutOfBoundsStrategy.ZERO
+        const u64 lowest = r.u8v();
+        if (lowest != 0) {
+            const u64 middle = r.u8v();
+            const u64 highest = r.be32();
+            const u64 bits = highest << 16 | middle << 8 | lowest;
+            u64 scale = lowest & 3;
+            if (lowest & 4) scale |= static_cast<u64>(r.varint()) << 2;
+            const auto unpack = [](u64 v) {
+                const double f = static_cast<double>(v & 32767);
+                return (f < 32766.0 ? f : 32766.0) * 2.0 / 32766.0 - 1.0;
+            };
+            i.x = unpack(bits >> 3) * static_cast<double>(scale);
+            i.y = unpack(bits >> 18) * static_cast<double>(scale);
+            i.z = unpack(bits >> 33) * static_cast<double>(scale);
+        }
+        i.secondary = r.boolean();
+        return i;
     }
 };
 

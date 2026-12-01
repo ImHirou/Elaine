@@ -427,6 +427,11 @@ class Client:
         self.held_slot = None                  # from set_held_slot
         self.menu_log: list[tuple] = []        # (packet name, details) in arrival order
         self.sounds: list[tuple] = []          # (sound id, source, (x, y, z), volume, pitch)
+        # What a hit shows besides: the stars on what was hit (animate: entity id, action - 1 a
+        # critical hit, 2 an enchanted one) and particles (level_particles: particle id, place,
+        # spread, speeds, count).
+        self.animations: list[tuple] = []
+        self.particles: list[tuple] = []
         # The menu a block opened (open_screen), None while only the player's own is there:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
@@ -992,6 +997,7 @@ class ChunkCache(dict):
 
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
+                "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
                 "block_destruction"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
@@ -1281,6 +1287,18 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         e["block_particles"] = [(r.varint(), r.f32(), r.f32(), r.varint()) for _ in range(r.varint())]
         e["play_sound"] = r.bool()
         self.explosions.append(e)
+    elif name == "animate":   # ClientboundAnimatePacket: writeVarInt(id), writeByte(action)
+        self.animations.append((r.varint(), r.u8()))
+        r.done()
+    elif name == "level_particles":
+        # ClientboundLevelParticlesPacket (26.x): the particle (its id; the ones a hit makes have no
+        # options), overrideLimiter, alwaysShow, the place as doubles, the spread and the three
+        # speeds as floats, the count as a VarInt, the RandomizationType's id.
+        particle, _, _ = r.varint(), r.bool(), r.bool()
+        self.particles.append((particle, (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32(), r.f32()),
+                               (r.f32(), r.f32(), r.f32()), r.varint()))
+        assert r.varint() < 3, "a RandomizationType there is none of"
+        r.done()
     elif name == "sound":
         # Holder<SoundEvent>: a registry id + 1, or 0 and the event itself (its name, and a
         # range if it has a fixed one) - then the sound is listed by its name.

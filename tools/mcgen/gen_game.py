@@ -300,8 +300,12 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           "block.fire.extinguish",
           # (eating: the sound of a consumable is its row's, gen_food; these are the game's own and the tests')
           "entity.generic.eat", "entity.player.burp", "item.chorus_fruit.teleport", "item.honey_bottle.drink",
-          "entity.generic.drink"]
-PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke"]
+          "entity.generic.drink",
+          # (a hit: Player.attack's own; a weapon's are its components', gen_combat)
+          "entity.player.attack.strong", "entity.player.attack.weak", "entity.player.attack.crit",
+          "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
+          "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy"]
+PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator"]
 
 
 def load_gamedata(d) -> dict:

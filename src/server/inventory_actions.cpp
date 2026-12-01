@@ -217,6 +217,14 @@ void Game::show_equipment(u32 pi) {
     now[equip::kHead] = inv.items[inv::kHead];
     now[equip::kBody] = inv.items[inv::kBody];
     now[equip::kSaddle] = inv.items[inv::kSaddle];
+    // Player.tick: "if (!ItemStack.isSameItem(lastItemInMainHand, mainHand)) resetAttackStrengthTicker()" -
+    // another item in the hand, and the arm begins to rest anew. (Asked where the hand was looked at:
+    // this runs in the player's tick, after its count.)
+    if (const ItemStack* before = tracker_.shown_equipment(pi)) {
+        const ItemStack& was = before[equip::kMainhand];
+        if (was.empty() != now[equip::kMainhand].empty() || (!was.empty() && was.item() != now[equip::kMainhand].item()))
+            players_[pi].attack_reset = players_[pi].ticks;
+    }
     // collectEquipmentChanges: what the stacks give its attributes, before anybody is shown them.
     equipment_changed(pi, tracker_.shown_equipment(pi), now);
     tracker_.show_equipment(pi, now, out_.data());
@@ -311,10 +319,12 @@ void Game::drop_at_feet(u32 pi, ItemStack stack) {
 // player_action's business), an entity (`attack` came first). The client swung its own arm; the
 // others are shown the attack animation of what the main hand holds.
 //
-// Vanilla also restarts the attack cooldown here (resetAttackStrengthTicker). Nothing can be
-// hit yet, so there is no cooldown to keep.
+// ...and the arm begins to rest anew (resetAttackStrengthTicker): a hit is as hard as the arm is
+// rested, and `attack` came before this.
 void Game::on_punch(u32 pi) {
-    swing(pi, cb::SwingAnimation::kMainHand, players_[pi].menu.inv.selected_item().attack_swing(), false);
+    Player& p = players_[pi];
+    swing(pi, cb::SwingAnimation::kMainHand, p.menu.inv.selected_item().attack_swing(), false);
+    p.attack_reset = p.ticks;
 }
 
 // LivingEntity.swing(hand, animation, sendToSwingingEntity): everyone who sees the player is

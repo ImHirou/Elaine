@@ -134,6 +134,8 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
             ok = difficulty_by_name(v, s.difficulty);
     } else if (k == "natural-health-regeneration") {
         ok = parse_bool(v, s.natural_health_regeneration);
+    } else if (k == "pvp") {
+        ok = parse_bool(v, s.pvp);
     } else if (k == "force-gamemode")
         ok = parse_bool(v, s.force_gamemode);
     else

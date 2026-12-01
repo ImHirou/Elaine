@@ -186,6 +186,9 @@ class Game {
         i32 sent_food = -99999999;
         bool sent_saturation_zero = true;
         u32 ticks = 0;  // Entity.tickCount, of the ticks this body has had: what a peaceful world's regeneration goes by
+        // ---- its arm (server/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
+        // tick the arm last began to rest in - a punch, a hit, another item in the hand.
+        u32 attack_reset = 0;
         // ---- what it is using (server/eating.cpp). LivingEntity.useItem, useItemRemaining and the hand:
         // the item it began with, and the ticks left - none: it uses nothing.
         struct Use {
@@ -575,6 +578,27 @@ class Game {
     text::Text death_message(u32 pi);
     void tick_player_health(u32 pi);
     void tick_player_body(u32 pi);
+
+    // ---- a hit by hand (server/combat.cpp)
+    void on_attack(u32 pi, const proto::sb::Attack& a);
+    void on_interact(u32 pi, const proto::sb::Interact& i);
+    world::Aabb box_of(u32 row) const;
+    double eye_y(u32 pi) const;
+    float attack_strength(u32 pi, float a) const;
+    bool cannot_attack_with(u32 pi, const ItemStack& stack, i32 tolerance) const;
+    bool within_attack_range(u32 pi, const ItemStack& weapon, const world::Aabb& box, double buffer) const;
+    DamageSource attack_source(u32 pi, const ItemStack& weapon) const;
+    bool can_crit(u32 pi, u32 row) const;
+    void attack(u32 pi, u32 row);
+    void extra_knockback(u32 pi, u32 row, float amount, const double old[3]);
+    void living_in(const world::Aabb& box, std::vector<entity::Handle>& found);
+    void sweep_attack(u32 pi, entity::Handle target, const world::Aabb& target_box, float base, const DamageSource& source,
+                      float scale);
+    void attack_effects(u32 pi, i32 target_id, bool crit, bool sweep, bool full, bool stab, float magic);
+    void item_attack_interaction(u32 pi, entity::Handle target, bool target_lives, const DamageSource& source, bool apply);
+    void post_attack_effects(entity::Handle victim, const DamageSource& source, const ItemStack* weapon);
+    void send_particles(u32 particle, double x, double y, double z, i32 count, double dx, double dy, double dz, double speed);
+    void animate(u32 pi, i32 target_id, u8 action);
     bool can_freeze(u32 row) const;
     void tick_frost(u32 row, u32 freezes, bool in_powder_snow, bool ignited);
     void frost_speed(u32 row);
@@ -933,6 +957,7 @@ class Game {
     GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
     bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
+    bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     std::atomic<u32>& online_;
     base::Workers& workers_;
