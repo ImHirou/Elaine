@@ -91,7 +91,7 @@ Every block, done or to do, class by class: [docs/blocks-roadmap.md](docs/blocks
 - [x] The tab list; 
 - [x] Players see each other move, sneak, sprint, hold, wear and swing
 - [x] Creative mode
-- [ ] Game modes; survival - health, hunger, death, respawn, experience
+- [x] Game modes; survival - health, hunger, death, respawn, experience
 - [x] Chat
 - [ ] Secure chat
 - [x] A player's data kept: position, inventory
