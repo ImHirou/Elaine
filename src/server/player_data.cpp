@@ -26,7 +26,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_u8(p, d.selected);
     out.commit(proto::put_varint(p, inv::kSize));
     for (const ItemStack& s : d.items) item::write_untrusted(out, s);
-    p = out.reserve(proto::kVarIntMaxBytes + d.attributes.size() + 4 + 2 + 2 + 8 + 4);
+    p = out.reserve(proto::kVarIntMaxBytes + d.attributes.size() + 4 + 2 + 2 + 8 + 4 + 16);
     p = proto::put_varint(p, static_cast<u32>(d.attributes.size()));
     if (!d.attributes.empty()) p = proto::put_bytes(p, d.attributes.data(), d.attributes.size());
     p = proto::put_f32(p, d.health < 0.0f ? 0.0f : d.health);
@@ -34,6 +34,10 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_be16(p, static_cast<u16>(d.fire));
     p = proto::put_f64(p, d.fall_distance);
     p = proto::put_be32(p, static_cast<u32>(d.frozen));
+    p = proto::put_be32(p, static_cast<u32>(d.food.level));
+    p = proto::put_f32(p, d.food.saturation);
+    p = proto::put_f32(p, d.food.exhaustion);
+    p = proto::put_be32(p, static_cast<u32>(d.food.timer));
     out.commit(p);
 }
 
@@ -86,6 +90,17 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         // (The comparisons are false for a NaN.)
         if (!(out.health >= 0.0f && out.health <= 1024.0f) || !(out.fall_distance >= 0.0 && out.fall_distance <= 1.0e9) ||
             out.frozen < 0)
+            return false;
+    }
+    out.food = {};
+    if (version >= 5) {
+        out.food.level = static_cast<i32>(r.be32());
+        out.food.saturation = r.f32();
+        out.food.exhaustion = r.f32();
+        out.food.timer = static_cast<i32>(r.be32());
+        // What FoodData can come to hold by itself, and no more. (The comparisons are false for a NaN.)
+        if (out.food.level < 0 || out.food.level > 20 || !(out.food.saturation >= 0.0f && out.food.saturation <= 20.0f) ||
+            !(out.food.exhaustion >= 0.0f && out.food.exhaustion <= 40.0f) || out.food.timer < 0 || out.food.timer > 80)
             return false;
     }
     return r.done();

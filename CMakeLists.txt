@@ -297,6 +297,7 @@ if(MC_TESTS)
       tests/unit/damage_test.cpp
       tests/unit/item_test.cpp
       tests/unit/mining_test.cpp
+      tests/unit/food_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp

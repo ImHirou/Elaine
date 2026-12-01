@@ -89,11 +89,14 @@ class Server:
         self.world = world or self.own_world
         # No random ticks unless a scenario asks for them: grass under a stone that was placed dies
         # whenever chance has it, and what a scenario is told must not depend on when.
+        # Nor does a player heal by itself (@test(natural_health_regeneration="true")): a health that a
+        # scenario reads is the one a hit left, however many loops the server has had since.
         # A flat world unless a scenario asks for terrain (the server's default, as vanilla's): what most
         # scenarios stand on and count is the flat world's ground.
         opts = {"server-ip": "127.0.0.1", "server-port": self.port, "online-mode": "false", "debug": "true",
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
-                "level-type": "minecraft:flat", "random-tick-speed": 0, "tick-rate": TICK_RATE}
+                "level-type": "minecraft:flat", "random-tick-speed": 0, "tick-rate": TICK_RATE,
+                "natural-health-regeneration": "false"}
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick
@@ -4889,7 +4892,8 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "fill", "gamemode", "give", "help", "kick", "kill", "list", "me", "msg",
+    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "fill", "gamemode", "gamerule", "give", "help", "kick",
+                            "kill", "list", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
@@ -7732,6 +7736,140 @@ def the_world_hurts(srv: Server):
     assert health("void") == 6.0 and a.damage_events[-1][:2] == (eid, T["minecraft:out_of_world"])
     step_game(a, 20)
     assert health("void") is None
+
+
+@test(gamemode="survival", natural_health_regeneration="true")
+def a_player_hungers(srv: Server):
+    """FoodData (Game::tick_food): what a player does costs it exhaustion - a sprint a tenth of a
+    point a block, a jump, a hit - four of which take a point of saturation and then of food; one
+    that is full heals of its saturation, one with nothing starves down to what the difficulty
+    leaves, and a peaceful world feeds and heals by the clock. Its client is told its food when
+    that changes, and when its saturation is gone - not how much there is. A player's ticks are its
+    server's loops: nothing here is counted in ticks. Compared with a vanilla server by
+    tools/vanilla/command_probe.py (sections food and difficulty)."""
+    a, b, ida, idb = hurt_start(srv)
+    bob = player_name("Bob")
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+
+    def at(dx: float, dy: float = 0.0, on_ground: bool = True) -> None:
+        b.send("move_player_pos", struct.pack(">dddB", bx + dx, by + dy, bz, 1 if on_ground else 0))
+        settle(a, b, ticks=1)
+
+    def until(what, ticks: int = 600, moving: bool = False) -> None:
+        for i in range(ticks):
+            if what():
+                return
+            if moving:
+                at(9.0 if i % 2 == 0 else 0.0)
+            else:
+                settle(a, b, ticks=1)
+        raise AssertionError(f"it never came: health {b.health}, food {b.food}, saturation {b.saturation}")
+
+    def kept(key: str):
+        shown = said_one(a, f"data get entity Bob {key}")["with"][1]["extra"][0]["text"]    # a number, as a tag is shown
+        return float(shown) if "." in shown else int(shown)
+
+    def sprint(on: bool) -> None:
+        b.send("player_command", varint(idb) + varint(1 if on else 2) + varint(0))
+        settle(a, b)
+
+    assert (b.health, b.food, b.saturation) == (20.0, 20, 5.0)
+    first = (kept("foodLevel"), kept("foodSaturationLevel"), kept("foodExhaustionLevel"), kept("foodTickTimer"))
+    assert first == (20, 5.0, 0.0, 0), first
+    # ---- what a way costs: walking nothing, a sprint a tenth of a point a block, a jump a twentieth
+    at(9.0), at(0.0)
+    assert kept("foodExhaustionLevel") == 0.0
+    sprint(True)
+    at(9.0), at(0.0)
+    assert abs(kept("foodExhaustionLevel") - 1.8) < 1e-5
+    at(0.0, 1.0, False), at(0.0)
+    assert abs(kept("foodExhaustionLevel") - 2.0) < 1e-5, "a jump while sprinting: a fifth"
+    sprint(False)
+    at(0.0, 1.0, False), at(0.0, 2.0, False), at(0.0)                # (three blocks down: no fall to speak of)
+    assert abs(kept("foodExhaustionLevel") - 2.05) < 1e-5, "one jump: who goes up in the air does not jump again"
+    # ---- a hit costs what its kind says
+    rule = "natural_health_regeneration"
+    assert said_one(a, f"gamerule minecraft:{rule} false") == tr("commands.gamerule.set", rule, "false")
+    said_one(a, "damage Bob 3 minecraft:lava")
+    cost = kept("foodExhaustionLevel")
+    assert abs(cost - 2.15) < 1e-5, cost
+    settle(a, b, ticks=100)
+    assert b.health == 17.0, "nothing heals where the rule says no"
+    # ---- full, and with saturation: healed every tenth tick, for what that costs - then, fed as it
+    # is, every eightieth
+    said_one(a, f"gamerule minecraft:{rule} true")
+    told = len(b.health_log)
+    until(lambda: b.health == 20.0)
+    healed = [round(h, 3) for h, _food, _sat in b.health_log[told:]]
+    assert healed[:3] == [17.833, 18.5, 19.0] and b.food == 20 and b.saturation == 0.0, b.health_log[told:]
+    # ---- on and on: the saturation goes - the client is told when none is left - and then the food
+    sprint(True)
+    told = len(b.health_log)
+    until(lambda: b.food == 17, moving=True)
+    seen = b.health_log[told:]
+    assert seen[-1] == (20.0, 17, 0.0), seen
+    assert any(food == 20 and sat == 0.0 for _h, food, sat in b.health_log), "told when its saturation was gone"
+    assert all(sat == 0.0 for _h, food, sat in b.health_log if food < 20), "the food goes when the saturation has gone"
+    # Seventeen is too little to heal by.
+    said_one(a, "damage Bob 15.5")
+    settle(a, b, ticks=120)
+    assert b.health == 4.5
+    # ---- nothing left: it starves, a point every eighty ticks - on normal down to half a heart
+    until(lambda: b.food == 0, ticks=2000, moving=True)
+    sprint(False)
+    until(lambda: b.health == 0.5, ticks=1000)
+    assert b.damage_events[-1][:2] == (idb, mc.DAMAGE_TYPE["minecraft:starve"])
+    settle(a, b, ticks=200)
+    assert b.health == 0.5, "no further on normal"
+    # ---- the difficulty: everyone is told, hard starves to death
+    assert said_one(a, "difficulty") == tr("commands.difficulty.query", tr("options.difficulty.normal"))
+    assert said_one(a, "difficulty normal") == failure(tr("commands.difficulty.failure", tr("options.difficulty.normal")))
+    assert said_one(a, "difficulty hard") == tr("commands.difficulty.success", tr("options.difficulty.hard"))
+    settle(a, b)
+    assert a.difficulty == b.difficulty == (3, False), (a.difficulty, b.difficulty)
+    until(lambda: b.health == 0.0, ticks=400)
+    assert any("death.attack.starve" in mc.snbt(m) for m in a.said(0)), a.chat
+    settle(a, b, ticks=30)
+    come_back(b)
+    b.send("player_loaded")
+    settle(a, b)
+    assert (b.health, b.food, b.saturation) == (20.0, 20, 5.0), "who comes back is full"
+    assert b.difficulty == (3, False), "told again as it comes back"
+    # ---- a peaceful world heals and feeds by the clock, if health comes back by itself at all
+    assert said_one(a, f"gamerule minecraft:{rule}") == tr("commands.gamerule.query", rule, "true")
+    assert said_one(a, f"gamerule minecraft:{rule} false") == tr("commands.gamerule.set", rule, "false")
+    assert said_one(a, f"gamerule minecraft:{rule} false") == failure(tr("commands.gamerule.not_set", rule, "false"))
+    said_one(a, "damage Bob 6")
+    said_one(a, "difficulty peaceful")
+    settle(a, b, ticks=120)
+    assert b.health == 14.0, "nothing heals where the rule says no"
+    said_one(a, f"gamerule minecraft:{rule} true")
+    until(lambda: b.health == 20.0)
+    assert b.food == 20
+
+
+@test(gamemode="survival")
+def hunger_is_kept(srv: Server):
+    """What a player has eaten and spent is in its file (server/player_data.hpp, version 5): one
+    that leaves and comes back has the exhaustion it left with."""
+    a, b, ida, idb = hurt_start(srv)
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+
+    def kept() -> str:
+        return said_one(a, "data get entity Bob foodExhaustionLevel")["with"][1]["extra"][0]["text"]
+
+    for dy, on_ground in ((1.0, False), (0.0, True)):            # a jump: a twentieth of a point
+        b.send("move_player_pos", struct.pack(">dddB", bx, by + dy, bz, 1 if on_ground else 0))
+        settle(a, b, ticks=1)
+    assert kept() == "0.05"
+    b.close()
+    a.expect("player_info_remove")
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    assert kept() == "0.05" and (b.health, b.food, b.saturation) == (20.0, 20, 5.0)
 
 
 @test(gamemode="survival")

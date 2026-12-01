@@ -74,7 +74,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
-          "respawn", "set_entity_motion"}
+          "respawn", "set_entity_motion", "change_difficulty"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -123,7 +123,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "attribute", "damage", "death", "permissions")
+            "tick", "gamemode", "attribute", "damage", "death", "difficulty", "food", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -1292,10 +1292,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
     # ---- health and damage: /damage, /kill, what dies
     def hurting(on: bool) -> None:
-        # Vanilla's test world is peaceful, where a player is hurt by nothing that scales with the
-        # difficulty and heals by itself; and nothing heals here until there is hunger. (Ours has
-        # neither a difficulty nor that rule, and says so on its console.) For both sections, or
-        # the one that is played: what is hurt in the first is to be as hurt in the second.
+        # The test world is peaceful, where a player is hurt by nothing that scales with the
+        # difficulty and heals by itself (compare.py starts ours as vanilla's is). For both sections,
+        # or the one that is played: what is hurt in the first is to be as hurt in the second.
         if not only or any(word in name for name in ("damage", "death") for word in only):
             type_on_console("difficulty normal" if on else "difficulty peaceful")
             type_on_console(f"gamerule minecraft:natural_health_regeneration {'false' if on else 'true'}")
@@ -1446,6 +1445,141 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("kill @e[type=item,distance=..8]")
     run("gamemode creative @a")
     hurting(False)
+
+    # ---- the difficulty, and the one game rule there is
+    section("difficulty")
+    run("difficulty")
+    run("difficulty", b)                              # not an operator's
+    run("difficulty peaceful")                        # it is that already
+    run("difficulty hard")                            # everyone is told
+    run("difficulty")
+    run("difficulty nonsense")
+    run("difficulty easy")
+    run("difficulty normal")
+    run("gamerule minecraft:natural_health_regeneration")
+    run("gamerule minecraft:natural_health_regeneration false")
+    run("gamerule minecraft:natural_health_regeneration false")
+    run("gamerule minecraft:natural_health_regeneration")
+    run("gamerule minecraft:natural_health_regeneration true")
+    run("gamerule minecraft:natural_health_regeneration", b)
+    run("difficulty peaceful")
+
+    # ---- hunger: what a way costs, what the full heal of, what the empty starve of
+    section("food")
+    def hunger() -> None:
+        for key in ("foodLevel", "foodSaturationLevel", "foodExhaustionLevel"):
+            run(f"data get entity {name_b} {key}")
+
+    def b_moves(what: str, places: list, upto=None) -> None:
+        """B's packets, one a loop of its server (two places in one loop are a kick on a vanilla
+        server): (x offset, y offset, on the ground) from where it stands at home. `upto`: the
+        places again and again, until that holds after a round of them - looked at when what the
+        round brought has had two loops to come."""
+        def go():
+            for lap in range(400 if upto else 1):
+                for dx, dy, on_ground in places:
+                    b.c.send("move_player_pos", struct.pack(">dddB", ox + 2.5 + dx, oy + dy, oz + 0.5, 1 if on_ground else 0))
+                    lock._pongs()
+                    lock.mark()
+                if upto:
+                    lock.mark()
+                    lock.mark()
+                    if upto(None):
+                        return
+            if upto:
+                raise SystemExit(f"{what}: what it moves for did not come")
+        step(what, go, ticks=1)
+
+    def b_is_told(what) -> "callable":
+        """until=: B was sent a set_health that `what(health, food, saturation)` holds of, since now."""
+        mark = len(b.log)
+
+        def told(_log) -> bool:
+            for kind, data in b.log[mark:]:
+                if kind == "set_health":
+                    r = mc.Reader(bytes.fromhex(data))
+                    if what(r.f32(), r.varint(), r.f32()):
+                        return True
+            return False
+        return told
+
+    there_and_back = [(9.0, 0.0, True), (0.0, 0.0, True)]
+    if wanted():
+        type_on_console("difficulty normal")
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    # (A peaceful world has fed B for as long as each server took over what came before: it begins anew.)
+    if wanted():
+        step(f"B begins anew: /kill {name_b}", lambda: a.say(f"kill {name_b}"), until=gone)
+        back(b)
+    hunger()
+    run(f"data get entity {name_b} foodTickTimer")
+    # Whom nothing hurts, nothing tires: a creative player sprints for nothing.
+    step("B sprints", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(1) + mc.varint(0)))
+    b_moves("...nine blocks and back, creative", there_and_back)
+    hunger()
+    run(f"gamemode survival {name_b}")
+    b_moves("...and as a survivor", there_and_back)              # a tenth of a point a block: by the centimetre
+    hunger()
+    b_moves("...a block and a bit", [(1.26, 0.0, True), (0.0, 0.0, True)])
+    hunger()
+    b_moves("...a jump, sprinting", [(0.0, 1.0, False), (0.0, 0.0, True)])
+    hunger()
+    step("B sprints no more", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(2) + mc.varint(0)))
+    b_moves("...walks: nothing", there_and_back)
+    b_moves("...jumps", [(0.0, 1.0, False), (0.0, 0.0, True)])
+    # (A vanilla server moves a player's body by itself too, and that one is in the air for a while
+    # after a jump whatever its client says: ours takes the client's word. A bot's jump is no jump
+    # a client could make - so the next one comes when that body has come down.)
+    step("...a while passes", None, ticks=1, loops=40)
+    b_moves("...goes up while it is in the air: no jump", [(0.0, 1.0, False), (0.0, 2.0, False), (0.0, 0.0, True)])
+    hunger()
+    # (What is hurt heals by its own ticks, which no step counts: not while its numbers are read.)
+    rule = "gamerule minecraft:natural_health_regeneration"
+    run(f"{rule} false")
+    run(f"damage {name_b} 1 minecraft:lava", ticks=20)            # a hit costs what its kind says: a tenth
+    run(f"damage {name_b} 2 minecraft:drown", ticks=20)           # ...or nothing
+    hunger()
+    # One that is full heals of its saturation, every tenth of its ticks - which costs it that -
+    # and then, fed as it is, every eightieth: until it is whole.
+    if wanted():
+        step(f"/{rule} true", lambda: a.say(f"{rule} true"), until=b_is_told(lambda h, f, sat: h == 20.0))
+    hunger()
+    # Sprinting on: the saturation goes, a point for every four of exhaustion, and then the food.
+    step("B sprints", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(1) + mc.varint(0)))
+    for wanted_food in (19, 17):
+        if wanted():
+            b_moves(f"...until it has {wanted_food} of food", there_and_back,
+                    upto=b_is_told(lambda h, f, sat, most=wanted_food: f <= most))
+    hunger()
+    # Seventeen is too little to heal by.
+    run(f"damage {name_b} 15.5", ticks=20)
+    step("...a hundred loops: as hurt as it was", None, ticks=1, loops=100)
+    run(f"data get entity {name_b} Health")
+    run(f"data get entity {name_b} foodTickTimer")
+    # With nothing left it starves: a point every eightieth tick - on normal down to one...
+    if wanted():
+        b_moves("...until there is none", there_and_back, upto=b_is_told(lambda h, f, sat: f == 0))
+        step("...and it starves", None, ticks=1, until=b_is_told(lambda h, f, sat: h <= 1.0))
+    step("...a hundred loops: no further", None, ticks=1, loops=100)
+    step("B sprints no more", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(2) + mc.varint(0)))
+    run(f"data get entity {name_b} Health")
+    # ...on easy not below ten (it is below), on hard to the end.
+    run("difficulty easy")
+    step("...a hundred loops on easy", None, ticks=1, loops=100)
+    step("/difficulty hard", lambda: a.say("difficulty hard"), until=gone)
+    back(b)
+    hunger()                                                      # who comes back is full
+    run(f"data get entity {name_b} foodTickTimer")
+    # A peaceful world feeds and heals by the clock.
+    run("gamerule minecraft:natural_health_regeneration false")
+    run(f"damage {name_b} 6")
+    step("...peaceful, and nothing heals by itself: a hundred loops", lambda: a.say("difficulty peaceful"), ticks=1, loops=100)
+    run(f"data get entity {name_b} Health")
+    step("...peaceful, and it does", lambda: a.say("gamerule minecraft:natural_health_regeneration true"),
+         until=b_is_told(lambda h, f, sat: h == 20.0))
+    run(f"tp {name_b} {home[b]}")
+    run("gamemode creative @a")
 
     # ---- what is not a command, and who may run what
     section("permissions")
@@ -1678,8 +1812,18 @@ def _sound_names() -> dict[int, str]:
 def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
     r = mc.Reader(bytes.fromhex(hexdata))
     rel = lambda pos, digits=3: tuple(round(v - o, digits) for v, o in zip(pos, origin))  # noqa: E731
-    if name == "set_health":    # (how full it is of what it ate last is not this server's yet: FoodData)
-        return [(name, f"health {r.f32()!r} food {r.varint()}")], []
+    if name == "set_health":
+        health, food, saturation = r.f32(), r.varint(), r.f32()
+        # A peaceful world heals by the player's own clock - every twentieth of its ticks, whenever a
+        # command came - and what is full heals of its saturation beside that: how the two fall
+        # together is each run's own. That it is healed whole is what the step waits for.
+        if "peaceful, and it does" in st["step"]:
+            return [(name, "healed whole")] if health == 20.0 else [], []
+        # How much saturation there is, where that is the script's doing: a peaceful world - the one
+        # the other sections are played in - adds a point every twentieth tick a player has had.
+        if st.get("section") != "food" or st["step"].startswith("B begins anew"):
+            return [(name, f"health {health!r} food {food}")], []
+        return [(name, f"health {health!r} food {food} saturation {saturation!r}")], []
     if name == "damage_event":
         eid, kind = r.varint(), mc.load_registry("damage_type")[r.varint()]
         cause, direct = r.varint(), r.varint()
@@ -1776,7 +1920,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") in ("damage", "death") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
+            if st.get("section") in ("damage", "death", "food") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
                         rows.append(row)

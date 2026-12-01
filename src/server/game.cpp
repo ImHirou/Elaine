@@ -89,6 +89,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       console_(console) {
     rate_.set_rate(s.tick_rate);
     default_mode_ = s.gamemode;
+    difficulty_ = s.difficulty;
+    natural_regeneration_ = s.natural_health_regeneration;
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -527,6 +529,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     // client shows the death screen, and it waits to be asked back.
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
+    if (saved) p.food = saved->food;  // FoodData.readAdditionalSaveData
     // Entity.load: the breath it had left, the fire it was on (a player's rest at -getFireImmuneTicks()),
     // how far it had fallen.
     {
@@ -560,6 +563,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     login.online_mode = s_.online_mode;
     login.enforces_secure_chat = false;
     send(pi, login);
+    send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
 
     ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus
     if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
@@ -642,6 +646,10 @@ void Game::respawn(u32 pi) {
     p.shift = false;
     p.in_water = p.eyes_in_water = false;
     p.sent_health = -1.0f;  // lastSentHealth
+    p.food = {};            // a new FoodData: death keeps nothing of what it ate
+    p.sent_food = -1;       // lastSentFood
+    p.sent_saturation_zero = true;
+    p.ticks = 0;
     ents_.set_air(pi, ents_.max_air(pi));
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
@@ -679,7 +687,8 @@ void Game::respawn(u32 pi) {
     send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, 0.0f, 0.0f, 0});
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
-    // (change_difficulty and set_experience: neither is anything here. No effects, no post effects.)
+    send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
+    // (set_experience: there is none here. No effects, no post effects.)
     send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the level begins to load, how it ticks
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
@@ -800,6 +809,7 @@ void Game::save_player(u32 pi) {
     ents_.attrs.save(ents_.slot[pi], player_scratch_);  // (borrowed for a moment: AttributeMap.pack)
     d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     d.health = health(pi);
+    d.food = p.food;
     {
         const phys::Body& body = movers_[ents_.slot[pi]].body;
         d.air = static_cast<i16>(ents_.air(pi));

@@ -480,6 +480,8 @@ class Client:
         # and how often its level was made anew (respawn: what the packet said, each time).
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
         self.health = self.food = self.saturation = None
+        self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
+        self.difficulty = None                 # change_difficulty: (id, locked)
         self.damage_events: list[tuple] = []
         self.hurt_from = None
         self.death_message = None
@@ -549,6 +551,9 @@ class Client:
         handleRespawn: the layouts are the jar's (ClientboundSetHealthPacket and the others)."""
         if name == "set_health":
             self.health, self.food, self.saturation = r.f32(), r.varint(), r.f32()
+            self.health_log.append((self.health, self.food, self.saturation))
+        elif name == "change_difficulty":   # handleChangeDifficulty: Difficulty.STREAM_CODEC (its id), locked
+            self.difficulty = (r.varint(), r.bool())
         elif name == "damage_event":
             eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
             at = (r.f64(), r.f64(), r.f64()) if r.bool() else None
@@ -926,7 +931,7 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
-HEALTH_PACKETS = {"set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
+HEALTH_PACKETS = {"set_health", "change_difficulty", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}
 
 

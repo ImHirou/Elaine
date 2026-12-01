@@ -178,6 +178,18 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         EXPECT_EQ(r.f32(), 5.0f);
         EXPECT_TRUE(r.done());
     }
+    {  // ClientboundChangeDifficultyPacket: Difficulty.STREAM_CODEC (the id, a VarInt), boolean locked
+        Reader r = encoded(cb::ChangeDifficulty{3, true});
+        EXPECT_EQ(r.varint(), 3u);
+        EXPECT_TRUE(r.boolean());
+        EXPECT_TRUE(r.done());
+    }
+    {  // ClientboundCooldownPacket: Identifier cooldownGroup, VarInt duration
+        Reader r = encoded(cb::Cooldown{"minecraft:chorus_fruit", 20});
+        EXPECT_EQ(r.str(64), "minecraft:chorus_fruit");
+        EXPECT_EQ(r.varint(), 20u);
+        EXPECT_TRUE(r.done());
+    }
     {  // the entity, the type's id in the registry, cause + 1, direct + 1, no place
         Reader r = encoded(cb::DamageEvent{300, 17, 41, -1});
         EXPECT_EQ(r.varint(), 300u);

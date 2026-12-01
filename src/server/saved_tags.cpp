@@ -648,6 +648,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.end_compound();
         }
         w.put_int("SelectedItemSlot", inv.selected);
+        // FoodData.addAdditionalSaveData
+        w.put_int("foodLevel", p.food.level);
+        w.put_int("foodTickTimer", p.food.timer);
+        w.put_float("foodSaturationLevel", p.food.saturation);
+        w.put_float("foodExhaustionLevel", p.food.exhaustion);
         w.begin_compound("abilities");  // Abilities.Packed
         const Abilities ab = p.abilities();
         w.put_byte("invulnerable", (ab.flags & Abilities::kInvulnerable) != 0);

@@ -304,9 +304,10 @@ void Game::hurt_and_break(u32 pi, u32 hand, i32 amount) {
 }
 
 // Block.playerDestroy: the block drops what its table gave this tool (mined_: Block.dropResources,
-// then its spawnAfterBreak; the statistic and the exhaustion - there are neither) - and the classes
+// then its spawnAfterBreak; no statistic), which costs the player a little (FoodConstants.EXHAUSTION_MINE) - and the classes
 // that have their own.
-void Game::player_destroy(u32 /*pi*/, BlockPos pos, BlockState state, const ItemStack& tool) {
+void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStack& tool) {
+    cause_exhaustion(pi, food::kExhaustionMine);
     for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
     mined_.clear();
     spawn_after_break(state, pos, tool);

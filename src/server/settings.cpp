@@ -125,6 +125,15 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
             s.gamemode = game_type_by_id(id);
         else if (!game_type_by_name(v, s.gamemode))
             s.gamemode = GameType::kSurvival;
+    } else if (k == "difficulty") {
+        // dispatchNumberOrString(Difficulty::byId, Difficulty::byName): an id wraps (ByIdMap WRAP).
+        u32 id = 0;
+        if (parse_num(v, id, 0, (1ll << 31) - 1))
+            s.difficulty = static_cast<Difficulty>(id % 4);
+        else
+            ok = difficulty_by_name(v, s.difficulty);
+    } else if (k == "natural-health-regeneration") {
+        ok = parse_bool(v, s.natural_health_regeneration);
     } else if (k == "force-gamemode")
         ok = parse_bool(v, s.force_gamemode);
     else

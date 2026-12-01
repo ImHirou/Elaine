@@ -21,7 +21,6 @@
 //     the totem), shields (applyItemBlocking), absorption - a hit takes what it says;
 //   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
 //     it is on normal;
-//   * hunger: a hit costs no exhaustion, and nothing heals by itself (FoodData);
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as
 //     they are in a new vanilla world - teams, statistics, advancements, vibrations;
 //   * a mob that minds who hit it (setLastHurtByMob: there is no brain to ask);
@@ -380,6 +379,8 @@ void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     if (damage == 0.0f) return;
     if (row < players_.size()) record_damage(row, source, damage);  // (a mob's CombatTracker is read by nobody)
     set_health(row, health(row) - damage);
+    // Player.actuallyHurt: "causeFoodExhaustion(source.getFoodExhaustion())" - what its type says.
+    if (row < players_.size()) cause_exhaustion(row, source.kind().exhaustion);
 }
 
 // Entity.kill: what lives dies of it (LivingEntity.kill: a hit of generic_kill that nothing
@@ -817,12 +818,46 @@ void Game::tick_player_health(u32 pi) {
     else if (UNLIKELY(!v.at_rest() || dead_or_dying(pi)))
         tick_vitals(pi);
     if (UNLIKELY(p.taking_damage)) recheck_combat(pi);  // LivingEntity.tick
+    ++p.ticks;
+    tick_food(pi);
+    // doTick: its health, its food, and whether it has any saturation left - not how much.
     const float now = health(pi);
-    if (UNLIKELY(now != p.sent_health)) {
-        // FoodData as a new one is made - 20, and 5 of saturation: there is no hunger yet.
-        send(pi, cb::SetHealth{now, 20, 5.0f});
+    const bool empty = p.food.saturation == 0.0f;
+    if (UNLIKELY(now != p.sent_health || p.food.level != p.sent_food || empty != p.sent_saturation_zero)) {
+        send(pi, cb::SetHealth{now, static_cast<u32>(p.food.level), p.food.saturation});
         p.sent_health = now;
+        p.sent_food = p.food.level;
+        p.sent_saturation_zero = empty;
     }
+}
+
+// MinecraftServer.setDifficulty: everyone is told. (Nothing locks it, and nothing but hunger asks
+// it yet: damage that scales with it is what it is on normal, and monsters stay in a peaceful world.)
+void Game::set_difficulty(Difficulty difficulty) {
+    difficulty_ = difficulty;
+    broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
+}
+
+// Player.causeFoodExhaustion: not of one nothing hurts (a creative player, a spectator).
+void Game::cause_exhaustion(u32 pi, float amount) {
+    Player& p = players_[pi];
+    if (p.abilities().flags & Abilities::kInvulnerable) return;
+    food_exhaust(p.food, amount);
+}
+
+// A player's own tick, of its hunger: ServerPlayer.tickRegeneration (Player.aiStep's first line:
+// in a peaceful world it heals and is fed by the clock), then - doTick, after the body's tick -
+// FoodData.tick: what it did costs it saturation and then food, one that is full heals of it,
+// one that has nothing starves.
+void Game::tick_food(u32 pi) {
+    Player& p = players_[pi];
+    if (UNLIKELY(difficulty_ == Difficulty::kPeaceful) && natural_regeneration_) {
+        if (food_peaceful(p.food, p.ticks) && health(pi) < max_health(pi)) heal(pi, 1.0f);
+    }
+    const float now = health(pi);
+    const FoodTick tick = food_tick(p.food, difficulty_, natural_regeneration_, now > 0.0f && now < max_health(pi), now);
+    if (UNLIKELY(tick.heal > 0.0f)) heal(pi, tick.heal);
+    if (UNLIKELY(tick.starve)) hurt(pi, entity::damage_of(dmg::kStarve), 1.0f);
 }
 
 // A player's own tick, of its body (ServerPlayer.doTick -> Player.tick -> LivingEntity.tick):

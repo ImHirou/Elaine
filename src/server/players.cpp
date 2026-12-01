@@ -18,6 +18,8 @@
 
 #include "server/game.hpp"
 
+#include PROTO_GEN_PHYSICS_HPP
+
 namespace server {
 
 using namespace proto;
@@ -124,6 +126,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // not said it has loaded its level, for sixty ticks at most; here that one's are taken.)
     if (UNLIKELY(p.dead)) return;
 
+    const bool was_on_ground = (ents_.flags[pi] & flag::kOnGround) != 0;
     u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
     if (m.flags & sb::MovePlayer::kOnGround) f |= flag::kOnGround;  // Entity.setOnGroundWithMovement
     // ChunkMap.move runs for every movement packet, moved or not: who sees whom is re-evaluated.
@@ -146,6 +149,11 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // names no place too, which is a movement of nothing: one that says "on the ground" ends a fall.
     const bool on_ground = (m.flags & sb::MovePlayer::kOnGround) != 0;
     const u32 slot = ents_.slot[pi];
+    const bool sprinting = (ents_.shared_flags[pi] >> shared_flag::kSprinting) & 1;
+    // "if (player.onGround() && !isOnGround && movedUpwards) player.jumpFromGround()", of which
+    // there is what a jump costs (ServerPlayer.jumpFromGround).
+    if (was_on_ground && !on_ground && ents_.y[pi] - from[1] > 0)
+        cause_exhaustion(pi, sprinting ? food::kExhaustionSprintJump : food::kExhaustionJump);
     phys::Body& b = movers_[slot].body;
     b.no_physics = p.spectator();
     phys::Movement leg;
@@ -173,6 +181,32 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         movers_[slot].body.fall_distance = 0;  // (a death drops things: the Movers may have moved)
     }
     if (on_ground) players_[pi].climbed = 0;  // LivingEntity.checkFallDamage: lastClimbablePos is no more
+    moved_so_far(pi, ents_.x[pi] - from[0], ents_.y[pi] - from[1], ents_.z[pi] - from[2], on_ground, sprinting);
+}
+
+// ServerPlayer.checkMovementStatistics, of which there is what a way costs: swimming and wading
+// a hundredth of a point a block, sprinting on the ground a tenth - by the centimetre, rounded.
+void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting) {
+    const Player& p = players_[pi];
+    // "Math.round((float) Math.sqrt(...) * 100.0f)"
+    const auto cm = [](double square) {
+        return static_cast<i32>(std::floor(static_cast<double>(static_cast<float>(std::sqrt(square)) * 100.0f) + 0.5));
+    };
+    if (((ents_.shared_flags[pi] >> shared_flag::kSwimming) & 1) || p.eyes_in_water) {
+        if (const i32 distance = cm(dx * dx + dy * dy + dz * dz); distance > 0)
+            cause_exhaustion(pi, food::kExhaustionSwim * static_cast<float>(distance) * 0.01f);
+    } else if (p.in_water) {
+        if (const i32 distance = cm(dx * dx + dz * dz); distance > 0)
+            cause_exhaustion(pi, food::kExhaustionSwim * static_cast<float>(distance) * 0.01f);
+    } else if (on_ground && sprinting) {
+        const i32 distance = cm(dx * dx + dz * dz);
+        if (distance <= 0) return;
+        // "else if (onClimbable())" comes before the ground: the block its feet are in.
+        const world::BlockState in = world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi]));
+        namespace gp = proto::gen::physics;
+        if (UNLIKELY(in != world::kAir) && (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable)) return;
+        cause_exhaustion(pi, food::kExhaustionSprint * static_cast<float>(distance) * 0.01f);
+    }
 }
 
 // handlePlayerCommand. Everything but sprinting acts on things that do not exist yet (beds,

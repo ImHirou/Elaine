@@ -1765,6 +1765,40 @@ struct Game::Commands {
         return count;
     }
 
+    // ---- /difficulty [peaceful|easy|normal|hard]
+    static Text difficulty_name(Difficulty d) { return tr(std::string("options.difficulty.") + std::string(name_of(d))); }
+    static i32 difficulty(Invocation& in) {
+        Game& g = in.game;
+        for (u8 i = 0; i < 4; ++i) {
+            const Difficulty d = static_cast<Difficulty>(i);
+            if (!in.has(name_of(d))) continue;
+            if (g.difficulty_ == d) return in.fail(tr("commands.difficulty.failure").arg(difficulty_name(d)));
+            g.set_difficulty(d);
+            in.success(tr("commands.difficulty.success").arg(difficulty_name(d)));
+            return 0;
+        }
+        in.success(tr("commands.difficulty.query").arg(difficulty_name(g.difficulty_)));
+        return static_cast<i32>(g.difficulty_);
+    }
+
+    // ---- /gamerule minecraft:natural_health_regeneration [<value>]: the one rule of GameRuleCommand's
+    // that is more than a setting here - what is hurt in one part of a session must not heal in another.
+    static i32 gamerule_regeneration(Invocation& in) {
+        Game& g = in.game;
+        static constexpr std::string_view kRule = "natural_health_regeneration";  // GameRule.id(): its path
+        const auto said = [](bool v) { return Text::literal(v ? "true" : "false"); };
+        if (const cmd::Value* value = in.value("value")) {
+            const bool on = value->flag;
+            if (g.natural_regeneration_ == on)
+                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(on)));
+            g.natural_regeneration_ = on;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(on)));
+            return on;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.natural_regeneration_)));
+        return g.natural_regeneration_;
+    }
+
     // ---- /op <targets>, /deop <targets>
     struct Profile {
         Uuid uuid;
@@ -1872,6 +1906,11 @@ void Game::init_commands() {
     r.add("damage <target:entity> <amount:float(0)> <damageType:damage_type> by <entity:entity> [from <cause:entity>]",
           cmd::kGamemasters, &C::damage);
     r.add("defaultgamemode <gamemode:gamemode>", cmd::kGamemasters, &C::defaultgamemode);
+    r.add("difficulty", cmd::kGamemasters, &C::difficulty);
+    r.add("difficulty peaceful", cmd::kGamemasters, &C::difficulty);
+    r.add("difficulty easy", cmd::kGamemasters, &C::difficulty);
+    r.add("difficulty normal", cmd::kGamemasters, &C::difficulty);
+    r.add("difficulty hard", cmd::kGamemasters, &C::difficulty);
     r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,
           &C::fill);
@@ -1881,6 +1920,7 @@ void Game::init_commands() {
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
+    r.add("gamerule minecraft:natural_health_regeneration [<value:bool>]", cmd::kGamemasters, &C::gamerule_regeneration);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);

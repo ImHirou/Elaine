@@ -30,6 +30,7 @@
 #include "server/command.hpp"
 #include "server/console.hpp"
 #include "server/files.hpp"
+#include "server/food.hpp"
 #include "server/inventory.hpp"
 #include "server/player_data.hpp"
 #include "server/prelogin.hpp"
@@ -177,6 +178,13 @@ class Game {
         // ---- health and death (server/damage.cpp). Its health is the entity table's, what a
         // hit leaves behind is its Mover's (Vitals); here is what only a player has.
         float sent_health = -1.0e8f;  // ServerPlayer.lastSentHealth: what its client was last told (set_health)
+        // ---- hunger (server/food.hpp, Game::tick_food): FoodData, and what its client was last told
+        // of it (lastSentFood, lastFoodSaturationZero) - set_health goes out when one of the three is
+        // another than it was.
+        Food food;
+        i32 sent_food = -99999999;
+        bool sent_saturation_zero = true;
+        u32 ticks = 0;  // Entity.tickCount, of the ticks this body has had: what a peaceful world's regeneration goes by
         // It died: its client shows the death screen, and nothing it sends acts until it asks to
         // come back (ServerGamePacketListenerImpl.waitingForRespawn).
         bool dead = false;
@@ -518,6 +526,10 @@ class Game {
     bool invulnerable_to_base(u32 row, const DamageSource& source) const;
     void actually_hurt(u32 row, const DamageSource& source, float damage);
     void heal(u32 row, float amount);
+    void cause_exhaustion(u32 pi, float amount);
+    void moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground, bool sprinting);
+    void tick_food(u32 pi);
+    void set_difficulty(Difficulty difficulty);
     void kill(u32 row);
     void ignite(u32 row, float seconds);
     void die(u32 row, const DamageSource& source);
@@ -897,6 +909,8 @@ class Game {
 
     const Settings& s_;
     GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
+    Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
+    bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     std::atomic<u32>& online_;
     base::Workers& workers_;

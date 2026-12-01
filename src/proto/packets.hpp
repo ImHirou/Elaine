@@ -921,6 +921,26 @@ struct EntityEvent {
     u8* encode(u8* p) const { return put_u8(put_be32(p, static_cast<u32>(id)), event); }
 };
 
+// change_difficulty (ClientboundChangeDifficultyPacket): the world's difficulty (Difficulty.STREAM_CODEC:
+// its id, a VarInt), and whether it is locked.
+struct ChangeDifficulty {
+    static constexpr u32 kId = ids::play::cb::kChangeDifficulty;
+    u8 difficulty;
+    bool locked = false;
+    usize bound() const { return 5 + 1; }
+    u8* encode(u8* p) const { return put_u8(put_varint(p, difficulty), locked); }
+};
+
+// cooldown (ClientboundCooldownPacket): the items of a cooldown group - an item's id, unless its
+// use_cooldown names another - are not to be used for so many ticks.
+struct Cooldown {
+    static constexpr u32 kId = ids::play::cb::kCooldown;
+    std::string_view group;
+    u32 ticks;
+    usize bound() const { return str_bound(group) + 5; }
+    u8* encode(u8* p) const { return put_varint(put_str(p, group), ticks); }
+};
+
 // set_health (ClientboundSetHealthPacket): a player's own health and hunger. 26.x: the food is a VarInt.
 struct SetHealth {
     static constexpr u32 kId = ids::play::cb::kSetHealth;
