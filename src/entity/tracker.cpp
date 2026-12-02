@@ -25,7 +25,8 @@ constexpr double kMotionTolerance = 1.0E-7;
 // The fixed-size values (the longest set is a player's six; a falling block's position fits in two of them); an
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
-constexpr usize kDataEntriesMax = 12 * cb::kEntityDataEntryMax + 6 * 14;
+// (...and the bed of what sleeps: eleven.)
+constexpr usize kDataEntriesMax = 12 * cb::kEntityDataEntryMax + 6 * 14 + 11;
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -258,6 +259,7 @@ u32 Tracker::non_default(u32 e) const {
         if (c->bits & cold::kSilent) mask |= bit_of(ed::entity::kSilent);
         if (c->ticks_frozen) mask |= bit_of(ed::entity::kTicksFrozen);
         if (c->bits & cold::kEffectAmbience) mask |= bit_of(ed::living_entity::kEffectAmbience);
+        if (c->bits & cold::kSleeping) mask |= bit_of(ed::living_entity::kSleepingPos);
         if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
         if (s_.type[e] == entity_type::kArmorStand) {
             if (c->bits & (cold::kShowArms | cold::kNoBasePlate | cold::kMarker)) mask |= bit_of(ed::armor_stand::kClientFlags);
@@ -317,6 +319,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
         if (mask & bit_of(ed::living_entity::kEffectAmbience))
             p = cb::put_entity_bool(p, ed::living_entity::kEffectAmbience, c && (c->bits & cold::kEffectAmbience));
     }
+    if (UNLIKELY(mask & bit_of(ed::living_entity::kSleepingPos)) && entity_type::kInfo[s_.type[e]].living)
+        p = cb::put_entity_optional_block_pos(p, ed::living_entity::kSleepingPos, s_.sleeping(e),
+                                              s_.sleeping(e) ? c->sleeping_pos : 0);
     if (UNLIKELY(c != nullptr)) {
         if (s_.type[e] == entity_type::kArmorStand) {  // ArmorStand.DATA_CLIENT_FLAGS: 4 arms, 8 no base plate, 16 marker
             if (mask & bit_of(ed::armor_stand::kClientFlags))

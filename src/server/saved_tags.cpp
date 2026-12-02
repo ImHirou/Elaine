@@ -668,6 +668,16 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_int("playerGameType", static_cast<i32>(p.mode));
         if (p.prev_mode >= 0) w.put_int("previousPlayerGameType", p.prev_mode);
         w.put_string("Dimension", "minecraft:overworld");
+        if (p.respawn.set) {  // ServerPlayer.RespawnConfig.CODEC: LevelData.RespawnData's entries, and `forced` when it is
+            w.begin_compound("respawn");
+            w.put_string("dimension", "minecraft:overworld");
+            const i32 pos[3] = {p.respawn.pos.x, p.respawn.pos.y, p.respawn.pos.z};
+            w.put_int_array("pos", pos);
+            w.put_float("yaw", p.respawn.yaw);
+            w.put_float("pitch", p.respawn.pitch);
+            if (p.respawn.forced) w.put_byte("forced", 1);
+            w.end_compound();
+        }
         // NbtPredicate.getEntityTagToCompare
         if (!inv.selected_item().empty()) stack("SelectedItem", inv.selected_item());
     }

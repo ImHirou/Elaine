@@ -292,11 +292,9 @@ void Game::merge_item(u32 k) {
 // down, is touched - for an item that is ItemEntity.playerTouch: into the inventory with it.
 void Game::pick_up_items(u32 pi) {
     if (UNLIKELY(players_[pi].spectator())) return;
-    const u8 pose_now = ents_.pose[pi];
-    const double height = static_cast<double>(pose_now == pose::kStanding    ? kStandingHeight
-                                              : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                                             : kLowHeight);
-    const double half = static_cast<double>(kPlayerWidth / 2.0f);
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    const double height = static_cast<double>(size.height);
+    const double half = static_cast<double>(size.width / 2.0f);
     const Box area{{ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
                    {ents_.x[pi] + half + 1.0, ents_.y[pi] + height + 0.5, ents_.z[pi] + half + 1.0}};
     item_scratch_.clear();

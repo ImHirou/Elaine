@@ -37,6 +37,7 @@
 #include "server/player_data.hpp"
 #include "server/prelogin.hpp"
 #include "server/settings.hpp"
+#include "server/sleep.hpp"
 #include "server/tick_rate.hpp"
 #include "server/world_info.hpp"
 #include "world/collide.hpp"
@@ -56,6 +57,21 @@ constexpr bool chest_kind(u32 kind) { return kind == proto::gen::block_kind::kCh
 // #copper_chests, of a block of kind kChest: it weathers, or is one that would but for its wax
 // (BlockInfo::alt[2], see kPlaceChest).
 constexpr bool copper_chest(const world::BlockInfo& chest) { return chest.weather != 0 || chest.alt[2] != 0; }
+
+// Avatar.POSES: how wide and how high a player is in the pose it has, and where its eyes are. What
+// sleeps is LivingEntity.SLEEPING_DIMENSIONS, a fifth of a block each way; what lies in the water
+// or squeezes under a block is the low one.
+struct PoseSize {
+    float width, height, eyes;
+};
+constexpr PoseSize pose_size(u32 pose_now) {
+    switch (pose_now) {
+        case proto::gen::pose::kStanding: return {0.6f, 1.8f, 1.62f};
+        case proto::gen::pose::kCrouching: return {0.6f, 1.5f, 1.27f};
+        case proto::gen::pose::kSleeping: return {0.2f, 0.2f, 0.2f};
+        default: return {0.6f, 0.6f, 0.4f};
+    }
+}
 
 // The chunk a block coordinate is in (SectionPos.blockToSectionCoord).
 inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
@@ -238,6 +254,19 @@ class Game {
         bool moved_this_tick = false;  // receivedMovementThisTick: a packet moved it since its client's last tick ended
         bool taking_damage = false, in_combat = false;
         u64 last_damage_tick = 0, combat_start_tick = 0, combat_end_tick = 0;
+        // ---- sleep (server/beds.cpp). Whether it sleeps and where is the entity table's
+        // (LivingEntity.SLEEPING_POS_ID); here is Player.sleepCounter: up to a hundred while it sleeps -
+        // deep enough then for a night to be skipped - and on to a hundred and ten after it rose by itself.
+        u8 sleep_counter = 0;
+        u64 woke_tick = kNever;  // the loop it last rose in: it has had no tick of its own on its feet since
+        // ServerPlayer.respawnConfig: where it comes back to - the bed it last lay down in, or
+        // where a command said (`forced`: whatever stands there).
+        struct Respawn {
+            bool set = false, forced = false;
+            proto::BlockPos pos{};
+            float yaw = 0, pitch = 0;
+        } respawn;
+        bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
@@ -915,6 +944,21 @@ class Game {
     static world::BlockState bed_update(world::BlockState state, const world::BlockInfo& info, u32 dir,
                                         world::BlockState neighbour);
     void bed_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
+    bool bed_rule_allows(u32 rule) const;
+    const char* start_sleep_in_bed(u32 pi, proto::BlockPos head, world::BlockState state);
+    bool start_sleeping(u32 pi, proto::BlockPos head);
+    void stop_sleep_in_bed(u32 pi, bool forceful, bool update_list);
+    void tick_sleep(u32 pi);
+    bool sleeping(u32 row) const { return ents_.sleeping(row); }
+    void resend_position(u32 pi);
+    bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
+    bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
+    void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message);
+    bool respawn_chunks_ready(proto::BlockPos pos);
+    bool find_respawn_place(const Player::Respawn& r, double out[3], float& yaw, float& pitch) const;
+    void update_sleeping_player_list();
+    void tick_sleep_status();
+    bool can_sleep_through_nights() const { return sleep::can_sleep_through_nights(sleeping_percentage_); }
     bool climbable(proto::BlockPos pos) const;  // LivingEntity.onClimbable (server/damage.cpp)
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
@@ -936,9 +980,11 @@ class Game {
     // InteractionResult, of a block that was clicked: nothing for it (the item has the click),
     // done (the client swung its arm itself), or done where only the server knows it was (the
     // player is shown its own arm swing).
-    enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail };
+    // (kConsume: the click is taken and no arm swings.)
+    enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail, kConsume };
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
     Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
+    Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     // ---- buckets (server/buckets.cpp)
     Used use_bucket(u32 pi, const ItemStack& held, u32 hand);
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
@@ -1074,7 +1120,10 @@ class Game {
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
     bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
-    std::vector<entity::Handle> worn_pending_;     // mobs whose equipment changed since their last tick (show_worn)
+    // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
+    i32 sleeping_percentage_ = 100;
+    sleep::Status sleep_;
+    std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<entity::Handle> stab_hits_, stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
@@ -1245,6 +1294,7 @@ class Game {
     std::vector<entity::Handle> effects_pending_, effects_dirty_;
     std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
     std::vector<u32> push_scratch_;
+    std::vector<entity::Handle> sleep_scratch_;                   // start_sleep_in_bed: what lives near a bed
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about
     std::vector<world::BlockAt> blown_;                           // explode(): the blocks one explosion reaches
     std::vector<std::pair<entity::Handle, float>> blast_struck_;  // ...and whom it hurts, by how much

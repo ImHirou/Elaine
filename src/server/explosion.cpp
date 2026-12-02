@@ -215,13 +215,9 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     const u32 np = static_cast<u32>(players_.size());
     knock_.assign(np, Knock{});
     for (u32 pi = 0; pi < np; ++pi) {
-        const u8 pose_now = ents_.pose[pi];
-        const float height = pose_now == pose::kStanding    ? kStandingHeight
-                             : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                            : kLowHeight;
-        const float eye = pose_now == pose::kStanding ? kEyeStanding : pose_now == pose::kCrouching ? kEyeCrouching : kEyeLow;
-        Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, height), ents_.x[pi], ents_.y[pi],
-                    ents_.z[pi], ents_.y[pi] + static_cast<double>(eye),
+        const PoseSize size = pose_size(ents_.pose[pi]);
+        Hit h = hit(entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height), ents_.x[pi], ents_.y[pi],
+                    ents_.z[pi], ents_.y[pi] + static_cast<double>(size.eyes),
                     ents_.attrs.value(ents_.slot[pi], entity::attr::kExplosionKnockbackResistance));
         if (!h.in_reach || players_[pi].spectator() || (ents_.flags[pi] & entity::flag::kGone))
             continue;  // (Level.getEntities: NO_SPECTATORS)

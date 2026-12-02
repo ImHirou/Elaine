@@ -249,6 +249,7 @@ struct Login {
 
 struct GameEvent {
     static constexpr u32 kId = ids::play::cb::kGameEvent;
+    static constexpr u8 kNoRespawnBlockAvailable = 0;  // the client says its bed was missing or obstructed
     static constexpr u8 kChangeGameMode = 3;
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
@@ -809,6 +810,14 @@ ALWAYS_INLINE u8* put_entity_block_pos(u8* p, u32 accessor, u64 packed) {
     p[0] = static_cast<u8>(accessor);
     p[1] = static_cast<u8>(entity_data::serializer::kBlockPos);
     return put_be64(p + 2, packed);
+}
+// OPTIONAL_BLOCK_POS (LivingEntity.SLEEPING_POS_ID): "BlockPos.STREAM_CODEC.apply(ByteBufCodecs::optional)" -
+// whether there is one, and then the position. Eleven bytes at most.
+ALWAYS_INLINE u8* put_entity_optional_block_pos(u8* p, u32 accessor, bool present, u64 packed) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kOptionalBlockPos);
+    p[2] = present ? 1 : 0;
+    return present ? put_be64(p + 3, packed) : p + 3;
 }
 // PARTICLES (LivingEntity.DATA_EFFECT_PARTICLES): "ParticleTypes.STREAM_CODEC.apply(ByteBufCodecs.list())" -
 // how many, and of each its type and that type's options: none for a SimpleParticleType, the colour

@@ -220,8 +220,7 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
 void Game::teleport_randomly(u32 pi, float diameter) {
     constexpr u8 kEventTeleport = 46;          // EntityEvent.TELEPORT: the particles along its way
     constexpr u32 kLevelEventTeleport = 2017;  // LevelEvent.PARTICLES_TELEPORT_TRAIL: from the block it left, by where it went
-    const u8 pose_now = ents_.pose[pi];
-    const float height = pose_now == pose::kStanding ? 1.8f : pose_now == pose::kCrouching ? 1.5f : 0.6f;  // Avatar.POSES
+    const float height = pose_size(ents_.pose[pi]).height;
     const double x0 = ents_.x[pi], y0 = ents_.y[pi], z0 = ents_.z[pi];
     for (u32 attempt = 0; attempt < 16; ++attempt) {
         const double xx = x0 + (random_double() - 0.5) * static_cast<double>(diameter);

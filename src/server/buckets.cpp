@@ -42,8 +42,7 @@ constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 // Item.getPlayerPOVHitResult: what its holder looks at - from the eyes of the pose it has, along
 // Entity.calculateViewVector(xRot, yRot), as far as its hand reaches; outlines, and the fluid asked for.
 world::ClipHit Game::pov_hit(u32 pi, world::ClipFluid fluid_mode) const {
-    const u8 pose_now = ents_.pose[pi];
-    const float eyes = pose_now == pose::kStanding ? kEyeStanding : pose_now == pose::kCrouching ? kEyeCrouching : kEyeLow;
+    const float eyes = pose_size(ents_.pose[pi]).eyes;
     const double from[3] = {ents_.x[pi], ents_.y[pi] + static_cast<double>(eyes), ents_.z[pi]};
     const float real_x = ents_.pitch[pi] * 0.017453292f, real_y = -ents_.yaw[pi] * 0.017453292f;
     const float y_cos = phys::mth_cos(static_cast<double>(real_y)), y_sin = phys::mth_sin(static_cast<double>(real_y));

@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (6)
+//     u8      version (7)
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -28,6 +28,10 @@
 //             (LivingEntity.activeEffects, in their order), each
 //               u8 the effect, u8 its amplifier, u8 how it is shown (entity::Effect::flags), i32 the ticks it
 //               lasts yet (-1: for ever), u8 h (at most 16) and h x (u8, u8, i32) the same of what lies under it
+//     u8      Player.sleepCounter (SleepTimer), at most 110                          - this and what follows
+//     u8      where it comes back to (ServerPlayer.respawnConfig): 0 nowhere of its     not before version 7
+//             own, 1 a place, 3 a place a command forced; and of a place
+//               i32 x3 the block, f32 x2 the yaw and pitch it had there
 //
 // Big-endian, like everything else that is kept (server/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -64,10 +68,16 @@ struct PlayerData {
     Food food;  // FoodData; as a new one's where the file says nothing of it (of a version before 5)
     float absorption = 0.0f;
     std::vector<entity::Active> effects;  // none where the file says nothing of them (of a version before 6)
+    // Sleep, and where it comes back to: as a new player's where the file says nothing (of a version before 7).
+    u8 sleep_counter = 0;
+    bool respawn_set = false, respawn_forced = false;
+    i32 respawn_pos[3] = {0, 0, 0};
+    float respawn_yaw = 0, respawn_pitch = 0;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 6;
+inline constexpr u8 kPlayerVersion = 7;
+inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2;

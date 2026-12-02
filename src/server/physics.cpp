@@ -47,12 +47,8 @@ namespace gp = proto::gen::physics;
 
 namespace {
 
-// Avatar.POSES, as in server/players.cpp.
-constexpr float kPlayerWidth = 0.6f, kStandingHeight = 1.8f, kCrouchingHeight = 1.5f, kLowHeight = 0.6f;
-
-float player_height(u32 pose_now) {
-    return pose_now == pose::kStanding ? kStandingHeight : pose_now == pose::kCrouching ? kCrouchingHeight : kLowHeight;
-}
+float player_width(u32 pose_now) { return pose_size(pose_now).width; }
+float player_height(u32 pose_now) { return pose_size(pose_now).height; }
 
 }  // namespace
 
@@ -358,7 +354,8 @@ void Game::wake_at_players() {
     const u32 np = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < np; ++pi)
         if (!players_[pi].spectator())  // (it pushes nothing: Player.aiStep)
-            wake_touching(world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kPlayerWidth, player_height(ents_.pose[pi])),
+            wake_touching(world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], player_width(ents_.pose[pi]),
+                                            player_height(ents_.pose[pi])),
                           kNone);
 }
 
@@ -385,7 +382,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         float w, h;
         if (other < np) {
             if (players_[other].spectator()) continue;  // NO_SPECTATORS
-            w = kPlayerWidth, h = player_height(ents_.pose[other]);
+            w = player_width(ents_.pose[other]), h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
             w = entity_type::kInfo[ents_.type[other]].width, h = entity_type::kInfo[ents_.type[other]].height;

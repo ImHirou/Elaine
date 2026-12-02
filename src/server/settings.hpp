@@ -79,6 +79,9 @@ struct Settings {
     // natural-health-regeneration: the game rule of that name - does a player that has eaten heal
     // by itself (FoodData.tick), and one in a peaceful world at any rate?
     bool natural_health_regeneration = true;
+    // players-sleeping-percentage: the game rule of that name - of a hundred players who are no
+    // spectators, how many must sleep for the night to pass; over a hundred, none does (`/gamerule`).
+    i32 players_sleeping_percentage = 100;
     // pvp: the game rule of that name - may a player hurt a player (ServerPlayer.canHarmPlayer).
     bool pvp = true;
     bool force_gamemode = false;  // force-gamemode: and what everyone who joins is, whatever it was

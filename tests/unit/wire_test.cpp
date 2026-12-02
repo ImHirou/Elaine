@@ -878,6 +878,16 @@ TEST(Packets, BlockUpdateLayoutsAreTheJars) {
     EXPECT_EQ(entry[0], 8);
     EXPECT_EQ(entry[1], 10);
     EXPECT_EQ(load_be64(entry + 2), 0x0000013fffff3fc4ull);
+    // LivingEntity.SLEEPING_POS_ID: accessor 14, serializer 11 (OPTIONAL_BLOCK_POS) - whether there is one, then the long.
+    end = cb::put_entity_optional_block_pos(entry, entity_data::living_entity::kSleepingPos, true, pack_block_pos(4, -60, -13));
+    ASSERT_EQ(end - entry, 11);
+    EXPECT_EQ(entry[0], 14);
+    EXPECT_EQ(entry[1], 11);
+    EXPECT_EQ(entry[2], 1);
+    EXPECT_EQ(load_be64(entry + 3), 0x0000013fffff3fc4ull);
+    end = cb::put_entity_optional_block_pos(entry, entity_data::living_entity::kSleepingPos, false, 0);
+    ASSERT_EQ(end - entry, 3);
+    EXPECT_EQ(entry[2], 0);
     // A falling block's add_entity carries its block state where other entities carry 0.
     const std::string add = body_hex(cb::AddEntity{7, {1, 2}, entity_type::kFallingBlock, 0.5, 70.0, 0.5, 0, 0, 0, 0, 0, 0, 121});
     EXPECT_EQ(add.substr(add.size() - 2), "79");

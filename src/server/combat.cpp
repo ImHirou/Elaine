@@ -66,23 +66,15 @@ ALWAYS_INLINE double radians(float degrees) { return static_cast<double>(degrees
 // Entity.getBoundingBox: a player's is its pose's, anything else's its type's.
 world::Aabb Game::box_of(u32 row) const {
     if (row < players_.size()) {
-        const u8 pose_now = ents_.pose[row];
-        const float height = pose_now == pose::kStanding    ? kStandingHeight
-                             : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                            : kLowHeight;
-        return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], kPlayerWidth, height);
+        const PoseSize size = pose_size(ents_.pose[row]);
+        return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], size.width, size.height);
     }
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height);
 }
 
 // Entity.getEyeY of a player: where its pose has its eyes.
-double Game::eye_y(u32 pi) const {
-    const u8 pose_now = ents_.pose[pi];
-    return ents_.y[pi] + static_cast<double>(pose_now == pose::kStanding    ? kEyeStanding
-                                             : pose_now == pose::kCrouching ? kEyeCrouching
-                                                                            : kEyeLow);
-}
+double Game::eye_y(u32 pi) const { return ents_.y[pi] + static_cast<double>(pose_size(ents_.pose[pi]).eyes); }
 
 // ServerLevel.sendParticles(particle, x, y, z, count, xDist, yDist, zDist, speed): to every player
 // whose block is within 32 blocks of the place (BlockPos.closerToCenterThan). One serialization.

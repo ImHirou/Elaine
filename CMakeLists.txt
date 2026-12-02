@@ -308,6 +308,7 @@ if(MC_TESTS)
       tests/unit/mining_test.cpp
       tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
+      tests/unit/sleep_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/inventory_test.cpp

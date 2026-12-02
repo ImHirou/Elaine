@@ -50,6 +50,16 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
                                 static_cast<u32>(a.hidden[i].duration));
         out.commit(p);
     }
+    p = out.reserve(2 + 12 + 8);
+    p = proto::put_u8(p, d.sleep_counter);
+    p = proto::put_u8(
+        p,
+        static_cast<u8>(!d.respawn_set ? 0 : record::kPlayerRespawnSet | (d.respawn_forced ? record::kPlayerRespawnForced : 0)));
+    if (d.respawn_set) {
+        for (const i32 v : d.respawn_pos) p = proto::put_be32(p, static_cast<u32>(v));
+        p = proto::put_f32(proto::put_f32(p, d.respawn_yaw), d.respawn_pitch);
+    }
+    out.commit(p);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -145,6 +155,24 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 if (!r.ok || !shown(below.flags) || below.duration < entity::Effect::kInfinite) return false;
             }
             out.effects.push_back(std::move(a));
+        }
+    }
+    out.sleep_counter = 0;
+    out.respawn_set = out.respawn_forced = false;
+    if (version >= 7) {
+        out.sleep_counter = r.u8v();
+        const u8 respawn = r.u8v();
+        if (!r.ok || out.sleep_counter > 110 || respawn == record::kPlayerRespawnForced || respawn > 3) return false;
+        if (respawn) {
+            out.respawn_set = true;
+            out.respawn_forced = respawn & record::kPlayerRespawnForced;
+            for (i32& v : out.respawn_pos) v = static_cast<i32>(r.be32());
+            out.respawn_yaw = r.f32();
+            out.respawn_pitch = r.f32();
+            // RespawnData's codec: a yaw within half a turn, a pitch within a quarter. (False for a NaN.)
+            if (!(out.respawn_yaw >= -180.0f && out.respawn_yaw <= 180.0f) ||
+                !(out.respawn_pitch >= -90.0f && out.respawn_pitch <= 90.0f))
+                return false;
         }
     }
     return r.done();

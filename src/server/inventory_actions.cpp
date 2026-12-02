@@ -33,7 +33,7 @@ constexpr double kDropBelowEyes = 0.30000001192092896;  // (double) 0.3f
 // Avatar.POSES: eye heights. Entity.eyeHeight follows the pose.
 constexpr float kEyeStanding = 1.62f, kEyeCrouching = 1.27f, kEyeLow = 0.4f;
 
-float eye_height(u32 pose) { return pose == pose::kStanding ? kEyeStanding : pose == pose::kCrouching ? kEyeCrouching : kEyeLow; }
+float eye_height(u32 pose) { return pose_size(pose).eyes; }
 
 }  // namespace
 

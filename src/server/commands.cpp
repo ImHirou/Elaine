@@ -533,11 +533,8 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
         x = ents_.x[at], y = ents_.y[at], z = ents_.z[at];
         if (at_eyes) {
             // Entity.getEyeHeight(): a type's own; a player's follows its pose (Avatar.POSES).
-            const u32 pose_now = ents_.pose[at];
-            const float eyes = at >= players_.size()          ? entity_type::kInfo[ents_.type[at]].eye_height
-                               : pose_now == pose::kStanding  ? 1.62f
-                               : pose_now == pose::kCrouching ? 1.27f
-                                                              : 0.4f;
+            const float eyes =
+                at >= players_.size() ? entity_type::kInfo[ents_.type[at]].eye_height : pose_size(ents_.pose[at]).eyes;
             y = y + static_cast<double>(eyes);
         }
     }
@@ -562,6 +559,8 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
 // through a "~ ~10 ~"). False - and nothing done - outside the world's bounds.
 bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera) {
     if (!spawnable(x, y, z)) return false;
+    // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
+    if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
     // ServerPlayer.teleportTo(..., resetCamera): who looked through another's eyes looks through its own.
     if (reset_camera && row < players_.size()) set_camera(row, row);
     // What travels: offsets for the relative parts, the rest as they are.
@@ -1882,7 +1881,7 @@ struct Game::Commands {
         return static_cast<i32>(g.difficulty_);
     }
 
-    // ---- /gamerule minecraft:natural_health_regeneration [<value>]: the one rule of GameRuleCommand's
+    // ---- /gamerule minecraft:natural_health_regeneration [<value>]: a rule of GameRuleCommand's
     // that is more than a setting here - what is hurt in one part of a session must not heal in another.
     static i32 gamerule_regeneration(Invocation& in) {
         Game& g = in.game;
@@ -1898,6 +1897,68 @@ struct Game::Commands {
         }
         in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.natural_regeneration_)));
         return g.natural_regeneration_;
+    }
+
+    // ---- /spawnpoint [<targets> [<pos> [<rotation>]]]
+    // SetSpawnCommand: where the targets come back to from now on, whatever stands there (forced) -
+    // the block the source is in, unless one is named; turned as the rotation says, or north... that
+    // is, not at all (WorldCoordinates.ZERO_ROTATION). They are not told.
+    static i32 spawnpoint(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (in.has("targets")) {
+            if (!players(in, "targets", slots)) return 0;
+        } else {
+            slots.resize(1);
+            if (!self(in, slots[0], true)) return 0;
+        }
+        BlockPos pos{floor_int(in.source.x), floor_int(in.source.y), floor_int(in.source.z)};
+        if (const cmd::Value* named = in.value("pos")) {  // BlockPosArgument.getSpawnablePos
+            double at[3];
+            position(in, named->coords, at);
+            pos = {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
+            if (!spawnable(pos.x, pos.y, pos.z)) return in.fail(tr("argument.pos.outofbounds"));
+        }
+        float yaw = 0.0f, pitch = 0.0f;
+        if (const cmd::Value* rotation = in.value("rotation")) {  // Coordinates.getRotation: against the source's own
+            const cmd::Coordinate& y = rotation->coords.c[0];
+            const cmd::Coordinate& x = rotation->coords.c[1];
+            yaw = static_cast<float>(y.relative ? y.value + static_cast<double>(in.source.yaw) : y.value);
+            pitch = static_cast<float>(x.relative ? x.value + static_cast<double>(in.source.pitch) : x.value);
+        }
+        yaw = wrap_degrees(yaw);
+        pitch = std::clamp(pitch, -90.0f, 90.0f);
+        const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        for (const u32 slot : slots)
+            if (const u32 row = g.ents_.by_slot(slot); row != kNone && row < g.players_.size())
+                g.set_respawn_position(row, pos, yaw, pitch, true, false);
+        const auto told = [&](const char* key) {
+            Text t = tr(key);
+            t.arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg("minecraft:overworld");
+            return t;
+        };
+        Text single = told("commands.spawnpoint.success.single"), multiple = told("commands.spawnpoint.success.multiple");
+        single.arg(first);
+        multiple.arg(static_cast<u32>(slots.size()));
+        return feedback(in, static_cast<u32>(slots.size()), std::move(single), std::move(multiple));
+    }
+
+    // ---- /gamerule minecraft:players_sleeping_percentage [<value>]: an integer rule of the same command.
+    static i32 gamerule_sleeping(Invocation& in) {
+        Game& g = in.game;
+        static constexpr std::string_view kRule = "players_sleeping_percentage";
+        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
+        if (const cmd::Value* value = in.value("value")) {
+            const i32 now = in.integer("value");
+            (void)value;
+            if (g.sleeping_percentage_ == now)
+                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
+            g.sleeping_percentage_ = now;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
+            return now;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.sleeping_percentage_)));
+        return g.sleeping_percentage_;
     }
 
     // ---- /op <targets>, /deop <targets>
@@ -2028,6 +2089,8 @@ void Game::init_commands() {
         cmd::kGamemasters, &C::fill);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> keep", cmd::kGamemasters, &C::fill);
     r.add("gamemode <gamemode:gamemode> [<target:players>]", cmd::kGamemasters, &C::gamemode);
+    // (In the order the client is sent vanilla's rules in: the tree is compared.)
+    r.add("gamerule minecraft:players_sleeping_percentage [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_sleeping);
     r.add("gamerule minecraft:natural_health_regeneration [<value:bool>]", cmd::kGamemasters, &C::gamerule_regeneration);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
@@ -2044,6 +2107,7 @@ void Game::init_commands() {
     r.add("say <message:message>", cmd::kGamemasters, &C::say);
     r.add("seed", cmd::kGamemasters, &C::seed);  // (a dedicated server's: on a client's own world anyone may ask)
     r.add("setblock <pos:block_pos> <block:block_state> [(destroy|keep|replace|strict)]", cmd::kGamemasters, &C::setblock);
+    r.add("spawnpoint [<targets:players> [<pos:block_pos> [<rotation:rotation>]]]", cmd::kGamemasters, &C::spawnpoint);
     r.add("stopsound <targets:players> [* <sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("stopsound <targets:players> " + sources + " [<sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("summon <entity:summonable> [<pos:vec3> [<nbt:nbt_compound>]]", cmd::kGamemasters, &C::summon);

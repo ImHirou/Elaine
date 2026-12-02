@@ -3894,6 +3894,128 @@ def beds(srv: Server):
     assert shows(got, {(12, -60, 6): bed("kRedBed", occupied=True)}), got
 
 
+@test(gamemode="survival")
+def a_night_is_slept_through(srv: Server):
+    """A bed is lain down in when it is dark: its sleeper is put on it, sleeping, and the bed is
+    occupied - which everyone sees. It is where its sleeper comes back to from the first click on,
+    day or night. Nobody lies down with a monster near; a hit wakes; and when as many sleep as the
+    rule asks, each for a hundred ticks of its own, it is morning and they stand beside the bed.
+    What a vanilla server sends of all this is compared by tools/vanilla/command_probe.py (section sleep)."""
+    a, b, ida, idb = hurt_start(srv)
+    D_BED, BED_T = mc.DATA["kSleepingPos"], mc.SERIALIZER["kOptionalBlockPos"]
+    x, y, z = int(SPAWN[0]) + 2, int(SPAWN[1]), int(SPAWN[2])      # Bob's block
+    foot, head = (x, y, z + 2), (x, y, z + 3)
+    overworld = mc.load_registry("world_clock").index("minecraft:overworld")
+
+    def take(c: Client, ticks: int = 3) -> dict:
+        """Server ticks pass: the block changes and the teleports they brought (answered); the rest is the model's."""
+        out = {"blocks": {}, "teleports": [], "events": []}
+        for i in range(ticks):
+            c.send("ping_request", struct.pack(">q", 0x51EE00 + i))
+            while True:
+                name, r = c.recv()
+                if name == "pong_response":
+                    break
+                if name == "block_update":
+                    out["blocks"].update([mc.parse_block_update(r)])
+                elif name == "section_blocks_update":
+                    out["blocks"].update(mc.parse_section_blocks_update(r))
+                elif name == "player_position":
+                    tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                          "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                    out["teleports"].append(tp)
+                    accept_teleport(c, tp)
+                elif name == "game_event":
+                    out["events"].append((r.u8(), r.f32()))
+                elif name == "keep_alive":
+                    c.send("keep_alive", r.take(8))
+                else:
+                    assert name in ("block_changed_ack", "light_update", "player_info_update"), f"unexpected {name}"
+        return out
+
+    def bar(c: Client, mark: int) -> list:
+        return [m[1] for m in c.chat[mark:] if m[0] == "system" and m[2]]
+
+    def click_bed(c: Client, pos: tuple, seq: int) -> None:
+        click(c, pos, 1, seq=seq, cursor=(0.5, 0.5, 0.5))
+
+    run_command(a, f"setblock {foot[0]} {foot[1]} {foot[2]} red_bed[facing=south]")
+    run_command(a, f"setblock {head[0]} {head[1]} {head[2]} red_bed[facing=south,part=head]")
+    take(b)
+    # By day: the bed is Bob's place to come back to - told in the chat, once - and no place to sleep.
+    run_command(a, "time set noon")
+    mark = len(b.chat)
+    click_bed(b, foot, 1)
+    take(b)
+    assert b.chat[mark:] == [("system", tr("block.minecraft.set_spawn"), False), ("system", tr("block.minecraft.bed.no_sleep"), True)]
+    mark = len(b.chat)
+    click_bed(b, head, 2)
+    take(b)
+    assert b.chat[mark:] == [("system", tr("block.minecraft.bed.no_sleep"), True)], b.chat[mark:]
+    # At night, with a monster near: not safe. (A silverfish leaves nothing behind.)
+    run_command(a, "time set midnight")
+    run_command(a, f"summon silverfish {x + 5} {y} {z + 3} {{NoAI:1b,Silent:1b}}")
+    mark = len(b.chat)
+    click_bed(b, foot, 3)
+    take(b)
+    assert bar(b, mark) == [tr("block.minecraft.bed.not_safe")], b.chat[mark:]
+    run_command(a, "kill @e[type=silverfish]", ticks=30)
+    take(b)
+    # Bob lies down: on the bed, asleep, the bed occupied; one of two sleeps.
+    mark_a, mark_b = len(a.chat), len(b.chat)
+    click_bed(b, foot, 4)
+    got = take(b)
+    occupied = {foot: bed("kRedBed", "south", occupied=True), head: bed("kRedBed", "south", "head", True)}
+    assert shows(got["blocks"], occupied), got["blocks"]
+    assert [tp["pos"] for tp in got["teleports"]] == [(head[0] + 0.5, head[1] + 0.5625 + 0.125, head[2] + 0.5)], got["teleports"]
+    assert b.own_data[D_POSE] == (POSE_T, mc.POSE["kSleeping"]) and b.own_data[D_BED] == (BED_T, head), b.own_data
+    assert shows(take(a)["blocks"], occupied)
+    assert a.entities[idb].data[D_POSE] == (POSE_T, mc.POSE["kSleeping"]) and a.entities[idb].data[D_BED] == (BED_T, head)
+    assert bar(a, mark_a) == bar(b, mark_b) == [tr("sleep.players_sleeping", 1, 2)], (a.chat[mark_a:], b.chat[mark_b:])
+    # Alice finds the bed taken.
+    mark = len(a.chat)
+    click_bed(a, foot, 5)
+    take(a)
+    assert bar(a, mark) == [tr("block.minecraft.bed.occupied")]
+    # A hit wakes: up, beside the bed and turned to it, and the bed is free.
+    waves = len(a.animations)
+    a.send("chat_command", mc.mc_str("damage Bob 1"))
+    take(a)
+    got = take(b)
+    free ={foot: bed("kRedBed", "south"), head: bed("kRedBed", "south", "head")}
+    assert shows(got["blocks"], free), got["blocks"]
+    assert got["teleports"][-1]["pos"] == (head[0] - 0.5, float(y), head[2] + 0.5), got["teleports"]
+    assert got["teleports"][-1]["rot"] == (-90.0, 0.0), got["teleports"]
+    assert b.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]) and b.own_data[D_BED] == (BED_T, None)
+    assert (idb, 0) in a.animations[waves:] and (idb, 0) in b.animations, "everyone who sees it is shown it rise (WAKE_UP)"
+    # Half of those who are there are enough now: Bob sleeps, deeply after a hundred ticks, and it is morning.
+    assert said_one(a, "gamerule minecraft:players_sleeping_percentage 50") == tr(
+        "commands.gamerule.set", "players_sleeping_percentage", "50")
+    take(b)
+    mark = len(b.chat)
+    click_bed(b, head, 6)
+    got = take(b)
+    assert bar(b, mark) == [tr("sleep.skipping_night")], b.chat[mark:]
+    assert len(got["teleports"]) == 1
+    woke = None
+    for _ in range(60):
+        woke = take(b, ticks=4)
+        if woke["teleports"]:
+            break
+    assert woke and woke["teleports"], "the night did not pass"
+    assert b.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]) and b.own_data[D_BED] == (BED_T, None)
+    assert b.clocks[overworld][0] % 24000 == 0, b.clocks[overworld]       # (the marker wake_up_from_sleep: the day's first tick)
+    take(a)
+    # Bob dies far from the bed and comes back beside it.
+    run_command(a, f"tp Bob {x + 20} {y} {z}")
+    take(b)
+    run_command(a, "kill Bob")
+    settle(a, b, ticks=24)
+    back = come_back(b)
+    assert back["teleport"]["pos"] == (head[0] - 0.5, float(y), head[2] + 0.5), back["teleport"]
+    assert back["teleport"]["rot"] == (-90.0, 0.0)
+
+
 @test()
 def plants_of_two_blocks(srv: Server):
     """A tall flower is placed as two halves where both have room, on what a flower stands on; each
@@ -5315,7 +5437,7 @@ def command_tree_and_operators(srv: Server):
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "fill", "gamemode", "gamerule", "give", "help", "kick",
                             "kill", "list", "me", "msg",
-                            "op", "playsound", "say", "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
+                            "op", "playsound", "say", "seed", "setblock", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
     # copied by a click (ComponentUtils.copyOnClickText).
@@ -7081,6 +7203,9 @@ def a_player_comes_back(srv: Server):
     srv.wait_log("Applied effect Absorption to Bob")
     settle(a, b)
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
+    # ...and where it comes back to when it dies: a place a command said.
+    srv.console("spawnpoint Bob 4 -60 6 45 10")
+    srv.wait_log("Set spawn point to 4, -60, 6")
     b.close()
     a.expect("player_info_remove")
     settle(a, ticks=6)
@@ -7112,6 +7237,8 @@ def a_player_comes_back(srv: Server):
     assert b.held_slot == 1 and b.cursor is None
     assert b.slots == had, (b.slots, had)
     assert server_menu(b) == had
+    srv.console("data get entity Bob respawn")
+    srv.wait_log('{pos: [I; 4, -60, 6], forced: 1b, pitch: 10.0f, dimension: "minecraft:overworld", yaw: 45.0f}')   # (in the order of vanilla's map)
     # Alice is shown him where he is, with what he holds and wears, in the bundle he comes in.
     seen = a.entities[jb["login"]["entity_id"]]
     assert seen.pos == where and (seen.yaw, seen.pitch) == (as_shown(looks[0]), as_shown(looks[1])), (seen.pos, seen.yaw, seen.pitch)

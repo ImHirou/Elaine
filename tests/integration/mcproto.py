@@ -1392,6 +1392,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = (r.f32(), r.f32(), r.f32())
         elif ser == SERIALIZER["kBlockPos"]:
             value = unpack_block_pos(r.u64())
+        elif ser == SERIALIZER["kOptionalBlockPos"]:    # whether there is one, then the position (a sleeper's bed)
+            value = unpack_block_pos(r.u64()) if r.bool() else None
         elif ser == SERIALIZER["kParticles"]:
             # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
             # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).

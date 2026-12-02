@@ -160,6 +160,9 @@ void Game::mark_hurt(u32 row) {
 void Game::rest_velocity(u32 pi) {
     if (ents_.vx[pi] != 0.0 || ents_.vy[pi] != 0.0 || ents_.vz[pi] != 0.0) return;
     if (!(ents_.flags[pi] & flag::kOnGround) || players_[pi].flying) return;
+    // (Who sleeps does not travel - LivingEntity.startSleeping left it with no velocity - and who
+    // rose in this tick has not travelled since.)
+    if (sleeping(pi) || players_[pi].woke_tick == tick_) return;
     ents_.vy[pi] = (0.0 - ents_.attrs.value(ents_.slot[pi], attr::kGravity)) * static_cast<double>(0.98f);
 }
 
@@ -337,6 +340,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (dead_or_dying(row)) return false;
     // "if (source.is(DamageTypeTags.IS_FIRE) && hasEffect(MobEffects.FIRE_RESISTANCE)) return false"
     if (UNLIKELY(ents_.effects.has(ents_.slot[row], fx::kFireResistance)) && source.is(dmg::kTagIsFire)) return false;
+    if (UNLIKELY(player && sleeping(row))) stop_sleep_in_bed(row, true, true);  // "if (isSleeping()) stopSleeping()"
     if (damage < 0.0f) damage = 0.0f;
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
@@ -1042,6 +1046,7 @@ void Game::player_gone(u32 pi) {
     }
     leave_push_grid(ents_.slot[pi]);
     tracker_.vanish(pi, out_.data());
+    update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
 }
 
 // A player's own tick, of its health: ServerPlayer.tick counts its cooldown down, LivingEntity's

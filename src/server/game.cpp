@@ -92,6 +92,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     difficulty_ = s.difficulty;
     natural_regeneration_ = s.natural_health_regeneration;
     pvp_ = s.pvp;
+    sleeping_percentage_ = s.players_sleeping_percentage;
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -191,6 +192,8 @@ void Game::run(const std::atomic<bool>& stop) {
         rate_.tick();
         const bool runs = rate_.runs_normally();
         tick_clocks(runs);  // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
+        if (UNLIKELY(sleep_.sleeping > 0))
+            tick_sleep_status();  // ServerLevel.tick: a night that is slept through - frozen or not
         const u64 t_blocks = base::now_ns();
         if (LIKELY(runs)) {
             // ServerLevel.tick: tickTime - what packets scheduled was scheduled by the tick before -
@@ -532,6 +535,14 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
     if (saved) p.food = saved->food;  // FoodData.readAdditionalSaveData
+    if (saved) {                      // Player.readAdditionalSaveData: SleepTimer; ServerPlayer's: respawn
+        p.sleep_counter = saved->sleep_counter;
+        p.respawn = {saved->respawn_set,
+                     saved->respawn_forced,
+                     {saved->respawn_pos[0], saved->respawn_pos[1], saved->respawn_pos[2]},
+                     saved->respawn_yaw,
+                     saved->respawn_pitch};
+    }
     // ...the hits it had in store, and its effects - put back with no hook (their modifiers are
     // among its attributes); its client hears of them below.
     if (saved && saved->absorption != 0.0f)
@@ -614,6 +625,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
+    update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
 }
 
 // PlayerList.respawn(player, keepAllPlayerData: false, KILLED), with what handleClientCommand
@@ -621,9 +633,28 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
 // mode it had, the bases of its attributes; nothing else of what it was. Its client makes a new
 // level of the `respawn` packet, so everything it was shown is forgotten here too: the entities
 // (Tracker::vanish, when it was taken out of the level), the chunks of its view (restart_view).
-// It stands where a newcomer does: there are no beds here, and the world's spawn is one block
-// (vanilla draws a spot around it).
+// It stands beside its bed, or where a command said - or where a newcomer does: the world's spawn
+// is one block (vanilla draws a spot around it).
 void Game::respawn(u32 pi) {
+    // findRespawnPositionAndUseSpawnBlock, before anything: where it comes back to - the bed it last
+    // lay down in or the place a command said, if that is still one, else where a newcomer stands.
+    // The blocks there are asked: a place whose chunks are not in the world waits for them
+    // (vanilla loads them where it stands; here a worker does, and the player's tick asks again).
+    double place[3] = {spawn_[0], spawn_[1], spawn_[2]};
+    float place_yaw = 0.0f, place_pitch = 0.0f;
+    bool missing_respawn_block = false;
+    if (players_[pi].respawn.set) {
+        if (!respawn_chunks_ready(players_[pi].respawn.pos)) {
+            players_[pi].respawn_waiting = true;
+            return;
+        }
+        // (PlayerList.respawn: "if (!missingRespawnBlock) copyRespawnPosition" - a place that is none is forgotten.)
+        if (!find_respawn_place(players_[pi].respawn, place, place_yaw, place_pitch)) {
+            missing_respawn_block = true;
+            players_[pi].respawn = {};
+        }
+    }
+    players_[pi].respawn_waiting = false;
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
     effects_of_the_dead(pi, false);                                 // (remove(DISCARDED), then: no effect makes anything of that)
     const u32 slot = ents_.slot[pi];
@@ -659,6 +690,7 @@ void Game::respawn(u32 pi) {
     p.sent_food = -1;       // lastSentFood
     p.sent_saturation_zero = true;
     p.ticks = 0;
+    p.sleep_counter = 0;
     p.use = {};  // (a new LivingEntity uses nothing, and has no cooldowns: its client is not told they ended)
     p.cooldowns.clear();
     ents_.set_living_flags(pi, 0);
@@ -679,11 +711,14 @@ void Game::respawn(u32 pi) {
     ents_.flags[pi] &= static_cast<u16>(
         ~(entity::flag::kCameraAway | entity::flag::kOnGround | entity::flag::kSyncVelocity | entity::flag::kNeedsSync));
     // ---- where it stands again (snapTo), and back into the level
-    const double x = spawn_[0], y = spawn_[1], z = spawn_[2];
+    const double x = place[0], y = place[1], z = place[2];
     ents_.x[pi] = x, ents_.y[pi] = y, ents_.z[pi] = z;
     ents_.vx[pi] = ents_.vy[pi] = ents_.vz[pi] = 0.0;
-    ents_.yaw[pi] = ents_.pitch[pi] = ents_.head_yaw[pi] = 0.0f;
+    ents_.yaw[pi] = ents_.head_yaw[pi] = place_yaw;
+    ents_.pitch[pi] = place_pitch;
     tracker_.created_with_velocity(pi);  // (a new ServerEntity: no velocity anybody was told)
+    // "Your home bed was missing or obstructed", which its client says of this event.
+    if (missing_respawn_block) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
     cb::Respawn packet{};
     packet.dimension_type = reg::dimension_type::kOverworld;
     packet.dimension = kOverworld;
@@ -699,7 +734,7 @@ void Game::respawn(u32 pi) {
     send(pi, packet);
     ++p.teleport_id;  // connection.teleport
     p.awaiting_teleport = true;
-    send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, 0.0f, 0.0f, 0});
+    send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, place_yaw, place_pitch, 0});
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
@@ -754,6 +789,8 @@ void Game::remove_player(u32 pi) {
     // PlayerList.remove: the player is saved, then taken out of the level - and Player.remove
     // takes its menus away: what was on a cursor or in a crafting grid falls where it stood,
     // and a chest loses an opener.
+    // (ServerPlayer.disconnect, before it: who slept is beside its bed again, and the bed is free.)
+    if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, false);
     save_player(pi);
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
@@ -801,6 +838,7 @@ void Game::remove_player(u32 pi) {
     online_.store(static_cast<u32>(players_.size()), std::memory_order_relaxed);
     if (had_view) forget_view(view_x, view_z, view);
     broadcast(cb::PlayerInfoRemove{uuid});
+    update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
 }
 
 // What is kept of a player, to its file - unless that holds these very bytes already.
@@ -826,6 +864,10 @@ void Game::save_player(u32 pi) {
     d.health = health(pi);
     d.food = p.food;
     d.absorption = ents_.absorption(pi);
+    d.sleep_counter = p.sleep_counter;
+    d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
+    d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
+    d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;
     {
         const std::span<const entity::Active> effects = ents_.effects.list(ents_.slot[pi]);
         d.effects.assign(effects.begin(), effects.end());

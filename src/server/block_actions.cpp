@@ -231,7 +231,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         }
         // (SUCCESS_SERVER: the client did not know it would - a sign whose editor opens - and is
         // shown its own arm with everybody else.)
-        if (used != Used::kPass) swing(pi, u.hand, {}, used == Used::kSuccessServer);
+        if (used != Used::kPass && used != Used::kConsume) swing(pi, u.hand, {}, used == Used::kSuccessServer);
     }
     // Whatever happened, the client predicted something: tell it what the two blocks it may have
     // touched really are.

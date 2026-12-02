@@ -993,6 +993,39 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         for i in range(n):
             support[i] |= mask if accepts[i] else 0
 
+    # ---- where one stands up (DismountHelper.findSafeDismountLocation, of a player: a bed, on rising and
+    # on coming back). Three questions about one state each:
+    #   EntityType.isBlockDangerous, of a type that is immune to no block and not to fire (the player's):
+    #     NodeEvaluator.isBurningBlock - #fire, lava, magma, a lit campfire, a cauldron of lava - or a
+    #     wither rose, a berry bush, a cactus, powder snow;
+    #   DismountHelper.nonClimbableShape: #climbable and an open trapdoor are no floor;
+    #   #invalid_spawn_inside.
+    # ...and one about where a command said to come back to (ServerPlayer.findRespawnAndUseSpawnBlock, `forced`):
+    #   Block.isPossibleToRespawnInThis: not solid and no liquid - or a class that says yes whatever it is.
+    fire_tag, climbable_tag, no_spawn_inside = tagged("fire"), tagged("climbable"), tagged("invalid_spawn_inside")
+    dangerous_blocks = {block_ids[b] for b in ("minecraft:lava", "minecraft:magma_block", "minecraft:lava_cauldron",
+                                               "minecraft:wither_rose", "minecraft:sweet_berry_bush", "minecraft:cactus",
+                                               "minecraft:powder_snow")}
+    stand = bytearray(n)
+    respawn_in_always = {"AbstractBannerBlock", "BasePressurePlateBlock", "SignBlock"}   # (each: `return true`)
+    for b in ext_blocks:
+        classes = game["blocks"][b["name"]]["class"]
+        respawn_hook = game["blocks"][b["name"]]["hooks"].get("isPossibleToRespawnInThis")
+        if respawn_hook is not None and respawn_hook not in respawn_in_always:
+            die(f"{b['name']}: {respawn_hook}.isPossibleToRespawnInThis - read it, then gen.py's respawn_in_always")
+        for s in blocks[b["name"]]["states"]:
+            props_of = s.get("properties", {})
+            f = 0
+            if b["id"] in fire_tag or b["id"] in dangerous_blocks or ("CampfireBlock" in classes and props_of["lit"] == "true"):
+                f |= 1
+            if b["id"] in climbable_tag or ("TrapDoorBlock" in classes and props_of["open"] == "true"):
+                f |= 2
+            if b["id"] in no_spawn_inside:
+                f |= 4
+            if respawn_hook is not None or not (st["solid"][s["id"]] or cols["liquid"][s["id"]]):
+                f |= 8
+            stand[s["id"]] = f
+
     stone = next((b["default_state"] for b in ext_blocks if b["name"] == "minecraft:stone"), None)
     if stone is None or wall_above[stone] != 0x1F or wall_above[0] != 0:
         die("kWallAbove: a full block does not cover a wall's every test shape, or air covers one")
@@ -1260,6 +1293,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         "state_connect.bin": bytes(connect),
         "state_wall_above.bin": bytes(wall_above),
         "state_support.bin": bytes(support),
+        "state_stand.bin": bytes(stand),
     }
 
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])
@@ -1375,6 +1409,15 @@ inline constexpr unsigned char kWallAbove[] = {
 inline constexpr unsigned char kSupport[] = {
 #embed "state_support.bin"
 };
+// What a state is to somebody who looks for a place to stand up (DismountHelper.findSafeDismountLocation,
+// for a player): out of a bed, and where it comes back to one.
+inline constexpr unsigned char kStandDangerous = 1;  // EntityType.isBlockDangerous: it burns or pricks
+inline constexpr unsigned char kStandNoFloor = 2;    // DismountHelper.nonClimbableShape: a ladder, an open trapdoor - no floor
+inline constexpr unsigned char kStandNoSpawn = 4;    // #invalid_spawn_inside
+inline constexpr unsigned char kStandRespawnIn = 8;  // Block.isPossibleToRespawnInThis: one may come back standing in it
+inline constexpr unsigned char kStand[] = {
+#embed "state_stand.bin"
+};
 // emission << 4 | dampening  (BlockState.getLightEmission() / getLightDampening())
 inline constexpr unsigned char kLight[] = {
 #embed "state_light.bin"
@@ -1403,7 +1446,7 @@ inline constexpr unsigned char kFlowFaces[] = {
 };
 static_assert(sizeof kFlags == kCount && sizeof kLight == kCount && sizeof kOcclusion == kCount);
 static_assert(sizeof kHooks == kCount && sizeof kRandom == kCount && sizeof kSturdyFull == kCount && sizeof kSturdyCenter == kCount);
-static_assert(sizeof kConnect == kCount && sizeof kWallAbove == kCount && sizeof kSupport == kCount);
+static_assert(sizeof kConnect == kCount && sizeof kWallAbove == kCount && sizeof kSupport == kCount && sizeof kStand == kCount);
 static_assert(sizeof kBlockBytes == 2 * kCount && sizeof kCollisionBytes == 2 * kCount);
 static_assert(sizeof kFluid == kCount && sizeof kFluidFacts == kCount && sizeof kFlowFaces == kCount);
 // What a look is stopped by: the state's outline shape (kOutlineBoxes: BlockState.getShape for
@@ -1476,6 +1519,8 @@ inline constexpr unsigned char kFlowFace[kFlowTuples][6] = {
         rule = dict(overworld_attributes[attribute])
         sleep, spawn = bed_rule_values.index(rule.pop("can_sleep")), bed_rule_values.index(rule.pop("can_set_spawn"))
         bits = sleep | spawn << 2 | (16 if rule.pop("destroy_on_use", False) else 0) | (32 if rule.pop("destroy_on_leave", False) else 0)
+        if bits & 16:
+            die(f"{name}: a click destroys it in the overworld (destroy_on_use: BedBlock's explodes) - server/beds.cpp has no such bed")
         message = rule.pop("error_message", None)
         if rule or message not in (None, {"translate": "block.minecraft.bed.no_sleep"}):
             die(f"{name}: its bed rule has {sorted(rule)} or another error message than server/beds.cpp knows")
@@ -2309,12 +2354,24 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         if not re.search(r"canBeABaby\(\) \{\s+return 0;\s+\}", body):
             die(f"{cls}.canBeABaby: not `return false` - read it, and teach emit_entities what it means")
         no_baby.add(cls)
+    # Monster.isPreventingPlayerRest: true - nobody sleeps with one near (ServerPlayer.startSleepInBed) - but
+    # for the classes that say otherwise: a zombified piglin only while it is angry at the player, and
+    # nothing here is angry at anybody.
+    MONSTER = "net.minecraft.world.entity.monster.Monster"
+    below_monster = sorted({c for r in rows.values() if MONSTER in chain(r[8]) for c in chain(r[8])[:chain(r[8]).index(MONSTER)]})
+    restful = set()
+    for cls in below_monster:
+        if "isPreventingPlayerRest" not in pseudo_of(version, [cls], r"isPreventingPlayerRest\("):
+            continue
+        if not cls.endswith(".ZombifiedPiglin"):
+            die(f"{cls}.isPreventingPlayerRest: read it, and teach emit_entities what it means")
+        restful.add(cls)
     saved = {}
     for i, r in rows.items():
         up, attrs = chain(r[8]), game.get("minecraft:" + r[0], {}).get("attributes") or {}
         if r[7] and "minecraft:max_health" not in attrs:
             die(f"gamedata/entities.json: {r[0]} is a LivingEntity without attributes - run: mcgen.py gamedata")
-        saved[i] = (MOB in up, AGEABLE in up and not (no_baby & set(up)))
+        saved[i] = (MOB in up, AGEABLE in up and not (no_baby & set(up)), MONSTER in up and not (restful & set(up)))
 
     out = [HEADER.format(id=v["id"], proto=v["protocol_version"]), """
 #include <string_view>
@@ -2337,15 +2394,17 @@ struct Info {
     bool mob;                         // extends Mob
     bool ageable;                     // extends AgeableMob and can be a baby (AgeableMob.canBeABaby): it saves an age
     bool op_only_data;                // EntityType.onlyOpCanSetNbt: a spawn egg's tag is put on it for an operator only
+    bool prevents_rest;               // a Monster whose isPreventingPlayerRest is true: nobody sleeps with it near
 };
 
 inline constexpr Info kInfo[kCount] = {
 """)
     for i in range(len(rows)):
         name, width, height, eye, tracking, interval, deltas, living, _ = rows[i]
-        mob, ageable = saved[i]
+        mob, ageable, prevents_rest = saved[i]
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
-                   f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}}},  // {name}\n")
+                   f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
+                   f"{str(prevents_rest).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

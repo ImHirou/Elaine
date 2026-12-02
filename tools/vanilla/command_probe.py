@@ -77,7 +77,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
-          "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect"}
+          "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -127,7 +127,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "attribute", "damage", "death", "difficulty", "food", "effect", "permissions")
+            "tick", "gamemode", "attribute", "damage", "death", "sleep", "difficulty", "food", "effect", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -1309,7 +1309,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         # The test world is peaceful, where a player is hurt by nothing that scales with the
         # difficulty and heals by itself (compare.py starts ours as vanilla's is). For both sections,
         # or the one that is played: what is hurt in the first is to be as hurt in the second.
-        if not only or any(word in name for name in ("damage", "death", "effect") for word in only):
+        if not only or any(word in name for name in ("damage", "death", "sleep", "effect") for word in only):
             type_on_console("difficulty normal" if on else "difficulty peaceful")
             type_on_console(f"gamerule minecraft:natural_health_regeneration {'false' if on else 'true'}")
 
@@ -1406,10 +1406,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def gone(log: list) -> bool:    # whoever died is shown no more: the twenty ticks of its death are over
         return any(x[0] == "entity_event" and bytes.fromhex(x[1])[4] == 60 for x in log)
 
-    def back(bot) -> None:
+    def back(bot, near: bool = False) -> None:
         """The death screen's button, and back to where it stood (a server puts who comes back at the
-        world's spawn) - told, as a client tells, when its new level is there: until then nothing hurts it."""
-        step(f"{'A' if bot is a else 'B'} asks to come back", lambda: bot.c.send("client_command", mc.varint(0)))
+        world's spawn) - told, as a client tells, when its new level is there: until then nothing hurts it.
+        `near`: it comes back in sight of the other bot, and is shown it in this step - when its chunks are there."""
+        mark = len(bot.log)
+
+        def sees(log: list) -> bool:
+            if any(x[0] == "add_entity" for x in bot.log[mark:]):
+                return True
+            # (Its chunks there, and its client's word that it has them and where it is: see `arrived` below.)
+            if bot.watch.centre is not None and not mc.view_chunks(*bot.watch.centre, VIEW) - bot.watch.chunks:
+                bot.c.send_together(("player_loaded", b""), ("move_player_status_only", b"\x01"))
+            return False
+        step(f"{'A' if bot is a else 'B'} asks to come back", lambda: bot.c.send("client_command", mc.varint(0)),
+             until=sees if near and wanted() else None)
         if wanted():
             lock.chunks(bot)
         run(f"data get entity {bot.name} Health")
@@ -1427,13 +1438,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step(f"/tp {bot.name} {home[bot]}", lambda: a.say(f"tp {bot.name} {home[bot]}"), until=arrived)
         step("...and is there", None)
 
-    def dies(*commands: str, bot=b) -> None:
+    def dies(*commands: str, bot=b, near: bool = False) -> None:
         if len(commands) == 1:
             step("/" + commands[0], lambda: a.say(commands[0]), until=gone)
         else:
             step(" + ".join("/" + c for c in commands),
                  lambda: a.c.send_together(*(("chat_command", mc.mc_str(c)) for c in commands)), until=gone)
-        back(bot)
+        back(bot, near)
 
     run(f"give {name_b} stone 3")
     step(f"/kill {name_b}", lambda: a.say(f"kill {name_b}"), until=gone)      # what it carried lies there
@@ -1458,6 +1469,104 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     dies("kill @s", bot=a)                            # the creative die of this too
     run("kill @e[type=item,distance=..8]")
     run("gamemode creative @a")
+    hurting(False)
+
+    # ---- beds: who may lie down and when, what the others are shown, who rises why, where one comes
+    # back to, and the night that passes. (A player's ticks are its server's loops: a step that waits
+    # for a sleeper to sleep deeply waits for what that brings.)
+    section("sleep")
+    hurting(True)       # (a peaceful world has no monster to keep anybody awake, and heals who was woken by a hit)
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run(f"gamemode survival {name_b}")
+    # (The time as a number: what day it is by now is each server's own - a sprint is as long as it is.)
+    run("time set 6000")
+    run(f"setblock {ox + 2} {oy} {oz + 2} red_bed[facing=south]")
+    run(f"setblock {ox + 2} {oy} {oz + 3} red_bed[facing=south,part=head]")
+    bed_seq = [3000]
+
+    def click(bot, dx: int, dy: int, dz: int) -> None:
+        bed_seq[0] += 1
+        bot.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(ox + dx, oy + dy, oz + dz) + mc.varint(1) +
+                   struct.pack(">fff", 0.5, 0.5, 0.5) + b"\x00\x00" + mc.varint(bed_seq[0]))
+
+    def b_gets(name: str):
+        """until=: B was sent such a packet since this was asked for."""
+        mark = len(b.log)
+        return lambda log: any(x[0] == name for x in b.log[mark:])
+
+    def lies_down(what: str, dz: int = 2) -> None:
+        step(what, lambda: click(b, 2, 0, dz), until=b_gets("player_position"))
+
+    step("B clicks the foot of a bed by day", lambda: click(b, 2, 0, 2))
+    step("B clicks its head: the place it comes back to is that already", lambda: click(b, 2, 0, 3))
+    run(f"data get entity {name_b} respawn")
+    run("time set 18000")
+    run('summon silverfish ~7 ~ ~3 {NoAI:1b,Silent:1b,Tags:["sl"]}')     # (a monster that leaves nothing when it dies)
+    step("B clicks the bed with a monster near", lambda: click(b, 2, 0, 2))
+    run("kill @e[tag=sl]", ticks=25)
+    run(f"tp {name_b} {ox + 2}.5 {oy} {oz - 2}.5 0 0")
+    step("B clicks the bed from five blocks off", lambda: click(b, 2, 0, 2))
+    run(f"tp {name_b} {home[b]}")
+    run(f"setblock {ox + 2} {oy + 1} {oz + 3} stone")
+    step("B clicks the bed with a stone over its head", lambda: click(b, 2, 0, 2))
+    run(f"setblock {ox + 2} {oy + 1} {oz + 3} air")
+    lies_down("B lies down")
+    step("A clicks the bed B lies in", lambda: click(a, 2, 0, 2))
+    step("B moves in its sleep: three blocks, which it is taken back from",
+         lambda: b.c.send("move_player_pos", struct.pack(">dddB", ox + 2.5, oy, oz + 0.5, 1)))
+    step("B leaves the bed", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(0) + mc.varint(0)),
+         until=b_gets("animate"))
+    lies_down("B lies down by the head", dz=3)
+    step(f"/damage {name_b} 1", lambda: a.say(f"damage {name_b} 1"), ticks=20, until=b_gets("animate"))
+    lies_down("B lies down, hurt")
+    step(f"/tp {name_b} {home[b]}", lambda: a.say(f"tp {name_b} {home[b]}"), until=b_gets("animate"))
+    lies_down("B lies down once more")
+    # The bed goes from under it. (It is left in the air where it lay, and a server would not have that for long.)
+    step(f"/setblock {ox + 2} {oy} {oz + 2} air", lambda: a.say(f"setblock {ox + 2} {oy} {oz + 2} air"), until=b_gets("animate"))
+    run(f"tp {name_b} {home[b]}")
+    run("kill @e[type=item,distance=..8]")
+    # A bed of straw: slept in, never where one comes back to, and gone when its sleeper rises.
+    run(f"setblock {ox + 2} {oy} {oz + 2} straw_bed[facing=south]")
+    run(f"setblock {ox + 2} {oy} {oz + 3} straw_bed[facing=south,part=head]")
+    lies_down("B lies down on straw")
+    step("B leaves the straw", lambda: b.c.send("player_command", mc.varint(b.entity_id) + mc.varint(0) + mc.varint(0)),
+         until=b_gets("animate"))
+    run(f"data get entity {name_b} respawn")
+    # The night passes when as many sleep as the rule asks - each for a hundred ticks of its own.
+    run("gamerule minecraft:players_sleeping_percentage")
+    run("gamerule minecraft:players_sleeping_percentage 101")
+    run(f"setblock {ox + 2} {oy} {oz + 2} red_bed[facing=south]")
+    run(f"setblock {ox + 2} {oy} {oz + 3} red_bed[facing=south,part=head]")
+    lies_down("B lies down under a rule of more than everyone")
+    run("gamerule minecraft:players_sleeping_percentage 50")
+    run("gamerule minecraft:players_sleeping_percentage 50")
+    run("gamerule minecraft:players_sleeping_percentage -1")
+    step("...and half are enough: the night passes", None, until=b_gets("animate") if wanted() else None)
+    run("time query time")
+    step("B clicks the bed in the morning", lambda: click(b, 2, 0, 2))
+    run("gamerule minecraft:players_sleeping_percentage 100")
+    # Where one comes back to: beside the bed; nowhere of its own once the bed is gone; where a command said.
+    run(f"tp {name_b} {ox + 6}.5 {oy} {oz}.5 0 0")
+    dies(f"kill {name_b}", near=True)
+    run(f"setblock {ox + 2} {oy} {oz + 2} air")
+    run("kill @e[type=item,distance=..8]")
+    dies(f"kill {name_b}")
+    run(f"data get entity {name_b} respawn")
+    run(f"spawnpoint {name_b} {ox + 4} {oy} {oz + 4} 90 10")
+    run(f"spawnpoint {name_b} {ox + 4} {oy} {oz + 4}")
+    run("spawnpoint", b)                              # not an operator's
+    run("spawnpoint")
+    run("spawnpoint @a")
+    run(f"spawnpoint {name_b} ~4 ~ ~4 45 -100")
+    run(f"data get entity {name_b} respawn")
+    dies(f"kill {name_b}", near=True)
+    run(f"setblock {ox + 4} {oy + 1} {oz + 4} stone")
+    dies(f"kill {name_b}")                            # a place a command said, with no room: none any more
+    run(f"setblock {ox + 4} {oy + 1} {oz + 4} air")
+    run("kill @e[type=item,distance=..8]")
+    run("gamemode creative @a")
+    run("time set 6000")
     hurting(False)
 
     # ---- the difficulty, and the one game rule there is
@@ -2100,6 +2209,10 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         eid = r.varint()
         data = mc.read_entity_data(r)
         shown = {mc.DATA["kPose"]: "pose", mc.DATA["kHealth"]: "health", mc.DATA["kAirSupply"]: "air"}
+        if st.get("section") == "sleep" and mc.DATA["kSleepingPos"] in data:
+            bed = data[mc.DATA["kSleepingPos"]][1]
+            data[mc.DATA["kSleepingPos"]] = (0, bed and rel(bed, 0))
+            shown[mc.DATA["kSleepingPos"]] = "sleeps at"
         if st.get("section") == "effect":
             # What its effects show: whether it is seen and glows (the two flags of the eight),
             # the particles - one a visible effect, in the order of a map of the JVM's: sorted - and
@@ -2140,7 +2253,22 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
             return [], [(name, whose(eid))]
         return [], [(name, f"{kind} at {rel((r.f64(), r.f64(), r.f64()))}")]
     if name == "player_position" and "asks to come back" in st["step"]:
+        if st.get("section") == "sleep":    # ...to a place of its own, where it has one
+            r.varint()
+            pos = rel((r.f64(), r.f64(), r.f64()))
+            r.take(24)
+            rot = (round(r.f32(), 3), round(r.f32(), 3))
+            return [(name, f"comes back at {pos} rot {rot}" if max(abs(v) for v in pos) < 64 else "comes back at the world's spawn")], []
         return [("  (not compared)", "where it comes back: vanilla picks a spot around the world's spawn")], []
+    if st.get("section") == "sleep":
+        if name == "animate":
+            eid, action = r.varint(), r.u8()
+            return [(name, f"{whose(eid)}: {action}")], []
+        if name == "player_position":
+            r.varint()
+            pos = rel((r.f64(), r.f64(), r.f64()))
+            r.take(24)
+            return [(name, f"at {pos} rot {(round(r.f32(), 3), round(r.f32(), 3))} relative {r.i32():#x}")], []
     if name in ("game_event", "player_abilities"):
         return [(name, f"{r.u8()} with {r.f32()}" if name == "game_event" else f"flags {r.u8()}")], []
     if name == "ticking_step":      # (what keeps the servers in step takes some of these for its own: pace.py)
@@ -2172,7 +2300,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") in ("damage", "death", "food", "effect") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
+            if st.get("section") in ("damage", "death", "sleep", "food", "effect") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
                         rows.append(row)

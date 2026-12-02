@@ -102,6 +102,7 @@ inline constexpr u16 kShowArms = 256, kNoBasePlate = 512, kMarker = 1024;       
 // ArmorStand.invisible, which is that entity's whole say in whether it is seen).
 inline constexpr u16 kGlowing = 2048, kInvisible = 4096;
 inline constexpr u16 kEffectAmbience = 8192;  // LivingEntity.DATA_EFFECT_AMBIENCE_ID, as it was last set
+inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is present: Cold::sleeping_pos is the bed it lies in
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
@@ -116,6 +117,7 @@ struct Cold {
     i32 age = 0, forced_age = 0;  // AgeableMob
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
+    u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
     i16 fire = 0;
     u16 bits = 0;
     u8 posed = 0;  // which of the six poses a tag set (bit = index)
@@ -270,6 +272,20 @@ class Store {
         if (v == absorption(ei)) return;
         make_cold(ei).absorption = v;
         if (ei < players_) dirty[ei] |= 1u << proto::gen::entity_data::player::kPlayerAbsorption;
+    }
+    // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
+    bool sleeping(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c && (c->bits & cold::kSleeping);
+    }
+    u64 sleeping_pos(u32 ei) const { return cold(ei)->sleeping_pos; }
+    void set_sleeping_pos(u32 ei, bool asleep, u64 packed = 0) {
+        if (!asleep && !sleeping(ei)) return;
+        Cold& c = make_cold(ei);
+        if (asleep && (c.bits & cold::kSleeping) && c.sleeping_pos == packed) return;
+        c.bits = static_cast<u16>(asleep ? c.bits | cold::kSleeping : c.bits & ~cold::kSleeping);
+        c.sleeping_pos = packed;
+        dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kSleepingPos;
     }
     // The stack an item entity is (ItemEntity.setItem). Always dirty: vanilla compares the
     // objects, and a stack that was set is never the one that was there.

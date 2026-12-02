@@ -82,6 +82,12 @@ Bytes head6(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw,
     out[0] = 6;
     return out;
 }
+// Version 7: and behind those how long it has slept, and where it comes back to.
+Bytes head7(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 7;
+    return out;
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -179,15 +185,21 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     strength.hidden.push_back({-1, static_cast<u8>(fx::kStrength), 0, 4});
     d.effects.push_back(strength);
     d.effects.push_back({{90, static_cast<u8>(fx::kPoison), 255, 1}, {}});
+    // Forty ticks in bed; and it comes back to a place a command said.
+    d.sleep_counter = 40;
+    d.respawn_set = d.respawn_forced = true;
+    d.respawn_pos[0] = -7, d.respawn_pos[1] = 64, d.respawn_pos[2] = 300;
+    d.respawn_yaw = -90.5f, d.respawn_pitch = 12.25f;
+    const Bytes rest = Bytes{40, 3} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f);
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head6(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head7(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
-        effects;
+        effects + rest;
     EXPECT_EQ(written(d), expected);
 
     PlayerData back;
@@ -219,7 +231,38 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.effects[0].hidden, strength.hidden);
     EXPECT_EQ(back.effects[1].now, d.effects[1].now);
     EXPECT_TRUE(back.effects[1].hidden.empty());
+    EXPECT_EQ(back.sleep_counter, 40);
+    EXPECT_TRUE(back.respawn_set && back.respawn_forced);
+    EXPECT_EQ(back.respawn_pos[0], -7);
+    EXPECT_EQ(back.respawn_pos[1], 64);
+    EXPECT_EQ(back.respawn_pos[2], 300);
+    EXPECT_EQ(back.respawn_yaw, -90.5f);
+    EXPECT_EQ(back.respawn_pitch, 12.25f);
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before there were beds says nothing of sleep: the player comes back where a newcomer
+// stands. And what is no place to come back to is no file.
+TEST(PlayerData, AnOlderFileHasNoPlaceToComeBackTo) {
+    PlayerData d;
+    d.sleep_counter = 9, d.respawn_set = d.respawn_forced = true;  // must not survive the read
+    const Bytes body = stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0) + f32(0.0f) + Bytes{0};
+    ASSERT_TRUE(read_player(head6(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d));
+    EXPECT_EQ(d.sleep_counter, 0);
+    EXPECT_FALSE(d.respawn_set || d.respawn_forced);
+    const auto with = [&](const Bytes& tail) { return read_player(head7(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + tail, d); };
+    const Bytes place = be32(1) + be32(2) + be32(3);
+    EXPECT_TRUE(with(Bytes{0, 0}));
+    EXPECT_TRUE(with(Bytes{110, 1} + place + f32(180.0f) + f32(-90.0f)));
+    EXPECT_TRUE(d.respawn_set && !d.respawn_forced);
+    EXPECT_FALSE(with({})) << "cut short";
+    EXPECT_FALSE(with(Bytes{111, 0})) << "more ticks than the counter counts";
+    EXPECT_FALSE(with(Bytes{0, 2})) << "forced, and no place";
+    EXPECT_FALSE(with(Bytes{0, 4}));
+    EXPECT_FALSE(with(Bytes{0, 1} + place + f32(181.0f) + f32(0.0f))) << "a yaw of more than half a turn";
+    EXPECT_FALSE(with(Bytes{0, 1} + place + f32(0.0f) + f32(91.0f)));
+    EXPECT_FALSE(with(Bytes{0, 1} + place + f32(std::numeric_limits<float>::quiet_NaN()) + f32(0.0f)));
+    EXPECT_FALSE(with(Bytes{0, 0, 0})) << "something behind it";
 }
 
 // A file of before there were effects says nothing of them: the player has none, and no hits in

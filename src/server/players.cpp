@@ -37,11 +37,8 @@ constexpr double kShapeEpsilon = 1.0e-7;  // Shapes.joinIsNotEmpty: thinner over
 // ServerPlayerGameMode.isInRangeOfGround: something in the player's box, or less than a block of
 // room under it. (Blocks only: nothing else collides here.)
 bool Game::in_range_of_ground(u32 pi) const {
-    const u32 pose_now = ents_.pose[pi];
-    const float height = pose_now == pose::kStanding    ? kStandingHeight
-                         : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                        : kSwimmingHeight;
-    const world::Aabb box = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kWidth, height);
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    const world::Aabb box = world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height);
     if (!world::no_collision(world_, box)) return true;
     // Entity.getAvailableSpaceBelow(1): how far the box can go down, of one block.
     const double down[3] = {0.0, -1.0, 0.0};
@@ -70,7 +67,8 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     p.prev_mode = static_cast<i8>(p.mode);
     p.mode = mode;
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;  // GameType.updatePlayerAbilities
-    if (mode == GameType::kCreative) reset_impulse(pi);          // ServerPlayerGameMode.changeGameModeForPlayer
+    update_sleeping_player_list();  // ServerPlayerGameMode.setGameModeForPlayer: a spectator counts for no night
+    if (mode == GameType::kCreative) reset_impulse(pi);  // ServerPlayerGameMode.changeGameModeForPlayer
     // Who is shown it, and whom it is shown, is another matter now (ServerPlayer.broadcastToPlayer) -
     // which is asked when one of the two next moves, as in vanilla (ChunkMap.move), not here: a
     // spectator that stands still is still there for those who saw it, invisible.
@@ -124,6 +122,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
         kick(pi, "Invalid move player packet received");
         return;
     }
+    const float yaw_before = ents_.yaw[pi], pitch_before = ents_.pitch[pi];
     if (has_rot) {  // absSnapRotationTo(wrapDegrees(yRot), wrapDegrees(xRot)); Entity.setXRot clamps
         ents_.yaw[pi] = wrap_degrees(m.yaw);
         ents_.pitch[pi] = std::clamp(wrap_degrees(m.pitch), -90.0f, 90.0f);
@@ -134,6 +133,17 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     // (hasClientLoaded: who is dead moves no more. Vanilla takes no move either of a client that has
     // not said it has loaded its level, for sixty ticks at most; here that one's are taken.)
     if (UNLIKELY(p.dead)) return;
+    // "if (player.isSleeping()) { if (movedDist > 1.0) teleport(player's place, the packet's rotation); return; }":
+    // who sleeps lies where its bed is, turned as it was.
+    if (UNLIKELY(sleeping(pi)) && body) {
+        const double dx = (has_pos ? m.x : ents_.x[pi]) - ents_.x[pi], dy = (has_pos ? m.y : ents_.y[pi]) - ents_.y[pi],
+                     dz = (has_pos ? m.z : ents_.z[pi]) - ents_.z[pi];
+        if (dx * dx + dy * dy + dz * dz > 1.0)
+            resend_position(pi);
+        else
+            ents_.yaw[pi] = yaw_before, ents_.pitch[pi] = pitch_before;
+        return;
+    }
 
     const bool was_on_ground = (ents_.flags[pi] & flag::kOnGround) != 0;
     u16 f = static_cast<u16>(ents_.flags[pi] & ~flag::kOnGround);
@@ -217,14 +227,16 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
     }
 }
 
-// handlePlayerCommand. Everything but sprinting acts on things that do not exist yet (beds,
-// mounts, elytra).
+// handlePlayerCommand. Everything but sprinting and leaving a bed acts on things that do not
+// exist yet (mounts, elytra).
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
     if (c.action == sb::PlayerCommand::kStartSprinting)
         set_sprinting(pi, true);
     else if (c.action == sb::PlayerCommand::kStopSprinting)
         set_sprinting(pi, false);
+    else if (c.action == sb::PlayerCommand::kStopSleeping && sleeping(pi))
+        stop_sleep_in_bed(pi, false, true);  // (and "awaitingPositionFromClient = position()": the teleport it ends with)
 }
 
 // handleClientInformation -> ServerPlayer.updateOptions: the part other players can see, and the
@@ -240,14 +252,11 @@ void Game::on_client_information(u32 pi, const sb::ClientInformation& info) {
 // What a player's body is to the blocks: as wide and high as its pose, with its eyes where the
 // pose has them (Avatar.POSES). No current carries it here - its client moves it.
 phys::Kind Game::player_kind(u32 pi) const {
-    const u8 pose_now = ents_.pose[pi];
-    const float height = pose_now == pose::kStanding    ? kStandingHeight
-                         : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                        : kSwimmingHeight;
+    const PoseSize size = pose_size(ents_.pose[pi]);
     const u32 slot = ents_.slot[pi];
-    phys::Kind k = phys::living_kind(kWidth, height, 0.6f, ents_.attrs.value(slot, entity::attr::kGravity));
+    phys::Kind k = phys::living_kind(size.width, size.height, 0.6f, ents_.attrs.value(slot, entity::attr::kGravity));
     k.pushed_by_fluid = false;
-    k.eye_height = pose_now == pose::kStanding ? 1.62f : pose_now == pose::kCrouching ? 1.27f : 0.4f;
+    k.eye_height = size.eyes;
     k.carefully = players_[pi].shift;  // Entity.isSteppingCarefully: isShiftKeyDown
     k.burning_time = ents_.attrs.value(slot, entity::attr::kBurningTime);
     return k;
@@ -264,6 +273,8 @@ void Game::tick_players() {
             send(pi, cb::BlockChangedAck{ack_[pi]});
             ack_[pi] = -1;
         }
+        if (UNLIKELY(players_[pi].respawn_waiting)) respawn(pi);  // (the chunks it comes back to may be there now)
+        tick_sleep(pi);                                           // Player.tick begins with it
         tick_player_health(pi);
         // Player.tick, after its LivingEntity's: "if (!isEyeInFluid(FluidTags.WATER) && isEquipped(Items.TURTLE_HELMET))
         // turtleHelmetTick()" - ten seconds of water breathing, given anew every tick it is out of the
@@ -296,11 +307,8 @@ void Game::tick_players() {
     if (UNLIKELY(push_grid_.size() > n)) {
         for (u32 pi = 0; pi < n; ++pi) {
             if (players_[pi].spectator() || players_[pi].dead) continue;  // Player.aiStep: a spectator touches nothing
-            const u8 pose_now = ents_.pose[pi];
-            push_entities(pi, kWidth,
-                          pose_now == pose::kStanding    ? kStandingHeight
-                          : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                         : kSwimmingHeight);
+            const PoseSize size = pose_size(ents_.pose[pi]);
+            push_entities(pi, size.width, size.height);
         }
     }
     for (u32 pi = 0; pi < n; ++pi) {
@@ -380,16 +388,11 @@ void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
 // a block that holds water. The flag is what others are shown; the pose follows it.
 void Game::update_swimming(u32 pi) {
     Player& p = players_[pi];
-    const u8 pose_now = ents_.pose[pi];
     const bool was_eyes_in_water = p.eyes_in_water;
-    const float height = pose_now == pose::kStanding    ? kStandingHeight
-                         : pose_now == pose::kCrouching ? kCrouchingHeight
-                                                        : kSwimmingHeight;
-    // Avatar.POSES: the eyes of each pose (EntityDimensions.eyeHeight)
-    const float eyes = pose_now == pose::kStanding ? 1.62f : pose_now == pose::kCrouching ? 1.27f : 0.4f;
+    const PoseSize size = pose_size(ents_.pose[pi]);
     const world::InWater water =
-        world::water_around(world_, world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], kWidth, height), ents_.x[pi],
-                            ents_.y[pi] + static_cast<double>(eyes), ents_.z[pi]);
+        world::water_around(world_, world::entity_box(ents_.x[pi], ents_.y[pi], ents_.z[pi], size.width, size.height),
+                            ents_.x[pi], ents_.y[pi] + static_cast<double>(size.eyes), ents_.z[pi]);
     p.in_water = water.in, p.eyes_in_water = water.eyes;
     const u32 flags = ents_.shared_flags[pi];
     const bool sprinting = (flags >> shared_flag::kSprinting) & 1;
@@ -407,6 +410,7 @@ void Game::update_swimming(u32 pi) {
 
 // Player.updatePlayerPose, with the poses a creative player on foot can ask for.
 void Game::update_pose(u32 pi) {
+    if (UNLIKELY(sleeping(pi))) return;  // getDesiredPose: SLEEPING before anything, and a fifth of a block fits in a bed
     // getDesiredPose: one that swims (Player.isSwimming: the flag, which nobody has who flies) lies in the water.
     if (UNLIKELY((ents_.shared_flags[pi] >> shared_flag::kSwimming) & 1)) {
         if (fits(pi, kSwimmingHeight)) ents_.set_pose(pi, pose::kSwimming);

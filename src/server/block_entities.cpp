@@ -402,6 +402,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kGate:
         case block_kind::kTrapdoor:
         case block_kind::kDoor: return use_openable(pi, pos, state, hand);
+        case block_kind::kBed: return use_bed(pi, pos, state, hand);
         case block_kind::kSign:
         case block_kind::kWallSign:
         case block_kind::kHangingSign:
