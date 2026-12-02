@@ -546,21 +546,30 @@ float Game::after_armor(u32 row, const DamageSource& source, float damage) {
 // from the fifth on - and then the enchantments: what the stacks it holds and wears keep off this
 // kind of damage, summed (EnchantmentHelper.getDamageProtection), a twenty-fifth a point.
 float Game::after_magic(u32 row, const DamageSource& source, float damage) const {
-    if (source.is(dmg::kTagBypassesEffects)) return damage;
-    if (const i32 resistance = ents_.effects.amplifier(ents_.slot[row], fx::kResistance);
-        UNLIKELY(resistance >= 0) && !source.is(dmg::kTagBypassesResistance)) {
-        const i32 absorb = 25 - (resistance + 1) * 5;
-        const float v = damage * static_cast<float>(absorb);
-        damage = std::max(v / 25.0f, 0.0f);
+    const auto of_all = [&]() -> float {
+        if (source.is(dmg::kTagBypassesEffects)) return damage;
+        if (const i32 resistance = ents_.effects.amplifier(ents_.slot[row], fx::kResistance);
+            UNLIKELY(resistance >= 0) && !source.is(dmg::kTagBypassesResistance)) {
+            const i32 absorb = 25 - (resistance + 1) * 5;
+            const float v = damage * static_cast<float>(absorb);
+            damage = std::max(v / 25.0f, 0.0f);
+        }
+        if (!(damage > 0.0f)) return 0.0f;
+        if (source.is(dmg::kTagBypassesEnchantments)) return damage;
+        const u64 tags = source.kind().tags;
+        float protection = 0.0f;
+        for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+            if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()))
+                protection = item::damage_protection(worn, slot, tags, protection);
+        return protection > 0.0f ? hit::after_protection(damage, protection) : damage;
+    };
+    damage = of_all();
+    // Witch.getDamageAfterMagicAbsorb: what it did to itself is nothing, and of magic it takes three twentieths.
+    if (UNLIKELY(ents_.type[row] == entity_type::kWitch)) {
+        if (source.cause == ents_.slot[row]) damage = 0.0f;
+        if (source.is(dmg::kTagWitchResistantTo)) damage = damage * 0.15f;
     }
-    if (!(damage > 0.0f)) return 0.0f;
-    if (source.is(dmg::kTagBypassesEnchantments)) return damage;
-    const u64 tags = source.kind().tags;
-    float protection = 0.0f;
-    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
-        if (const ItemStack& worn = equipment(row, slot); UNLIKELY(worn.enchanted()))
-            protection = item::damage_protection(worn, slot, tags, protection);
-    return protection > 0.0f ? hit::after_protection(damage, protection) : damage;
+    return damage;
 }
 
 // LivingEntity.actuallyHurt: what armor, resistance and the enchantments leave of a hit comes off
@@ -1127,6 +1136,10 @@ void Game::tick_player_body(u32 pi) {
         phys::player_tick(w, kind, m, body, p.legs, p.leg_count, p.known);
     }
     p.leg_count = 0;
+    // LivingEntity.aiStep: "if (hasEffect(SLOW_FALLING) || hasEffect(LEVITATION)) resetFallDistance()".
+    if (const u64 effects = ents_.effects.mask(slot);
+        UNLIKELY(effects & ((1ull << fx::kSlowFalling) | (1ull << fx::kLevitation))))
+        body.fall_distance = 0;
     if (p.flying) {
         body.fall_distance = 0;  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
     } else if (!spectator && !body.in_water && !(body.lava_height > 0)) {

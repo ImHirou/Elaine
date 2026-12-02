@@ -281,6 +281,13 @@ bool contains_liquid(const World& w, const Aabb& box) {
     return false;
 }
 
+// LivingEntity.getEffectiveGravity, asked while its velocity is `vy`: "isFalling = getDeltaMovement().y
+// <= 0; isFalling && hasEffect(SLOW_FALLING) ? Math.min(getGravity(), 0.01) : getGravity()".
+inline double effective_gravity(const Kind& k, const Body& b, double vy) {
+    const double gravity = b.no_gravity ? 0.0 : k.gravity;
+    return UNLIKELY(b.slow_falling) && !(vy > 0) ? std::min(gravity, 0.01) : gravity;
+}
+
 // Entity.restituteMovementAfterCollisions: what a collision does to the velocity - gone along
 // the axis that hit, unless something bounces: only a block does (slime), from below, and only
 // what lands harder than gravity alone would bring it down.
@@ -292,7 +299,7 @@ void restitute(World& w, const Kind& k, Motion& m, Body& b, bool x_hit, bool z_h
     if (z_hit) after[2] = -cur[2] * restitution;
     bool bounced = restitution > 0 && (x_hit || z_hit);
     if (b.vertical_collision) {
-        const double gravity = b.no_gravity ? 0.0 : k.gravity;  // getEffectiveGravity
+        const double gravity = effective_gravity(k, b, m.vel[1]);
         if (b.vertical_collision_below) {
             // (The block is only looked up when it is asked: Entity.move reads it for everything
             // that moves - getOnPosLegacy - and nothing but this uses it.)
@@ -571,9 +578,12 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         if (LIKELY(inside == gp::kInsideNone && !fx.counting)) return true;
         if (!told.add(x, y, z)) return true;
         if (fx.counting) advance_step(fx, b, iteration);
-        if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock
+        if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
             b.fall_distance = 0;
-            b.stuck[0] = 0.25, b.stuck[1] = 0.05000000074505806, b.stuck[2] = 0.25;
+            if (UNLIKELY(b.weaving))
+                b.stuck[0] = 0.5, b.stuck[1] = 0.25, b.stuck[2] = 0.5;
+            else
+                b.stuck[0] = 0.25, b.stuck[1] = 0.05000000074505806, b.stuck[2] = 0.25;
         } else if (inside == gp::kInsideHoney) {
             honey_inside(k, m, b, x, y, z);
         } else if (inside == gp::kInsideCactus) {  // CactusBlock.entityInside: whatever it is (what has no health takes none)
@@ -906,7 +916,7 @@ ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const B
 void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
     const bool falling = !(m.vel[1] > 0);
     const double old_y = m.pos[1];
-    const double gravity = b.no_gravity ? 0.0 : k.gravity;  // getEffectiveGravity
+    const double gravity = effective_gravity(k, b, m.vel[1]);  // "baseGravity = getEffectiveGravity()": before it moves
     // travelInWater: "waterWalker = (float) WATER_MOVEMENT_EFFICIENCY; if (!onGround()) waterWalker *=
     // 0.5f" - on the ground or not as it is before it moves.
     float water_walker = static_cast<float>(k.water_efficiency);
@@ -924,6 +934,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
         // steers with). No climbing.
         float slow_down = k.water_slow_down;
         if (water_walker > 0.0f) slow_down += (0.54600006f - slow_down) * water_walker;
+        if (UNLIKELY(b.dolphins_grace)) slow_down = 0.96f;  // "if (hasEffect(MobEffects.DOLPHINS_GRACE)) slowDown = 0.96f"
         const double slow = static_cast<double>(slow_down);
         const double y = m.vel[1] * 0.800000011920929;
         m.vel[0] = m.vel[0] * slow, m.vel[2] = m.vel[2] * slow;
@@ -962,6 +973,8 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     if (UNLIKELY(k.control_off_ground != 0) && !b.on_ground)
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + k.control_off_ground, m.vel[2] = m.vel[2] + 0.0;
     if (UNLIKELY(w.wet)) look_around(w, k, m);  // (a current may have given it a velocity that reaches further)
+    // "if (hasEffect(MobEffects.SLOW_FALLING) || hasEffect(MobEffects.LEVITATION)) resetFallDistance()", before it travels.
+    if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
 
     // travel: in a fluid - LivingEntity.shouldTravelInFluid: it is in water or lava (nothing here
     // stands on either) - travelInFluid; else travelInAir. With no input.
@@ -977,7 +990,12 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.0, m.vel[2] = m.vel[2] + 0.0;
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
     double y = m.vel[1];
-    y -= b.no_gravity ? 0.0 : k.gravity;  // getEffectiveGravity
+    // travelInAir: what levitates rises towards a twentieth of a block a tick a level, a fifth of
+    // the way a tick - in the place of falling: "movementY += (0.05 * (amplifier + 1) - movement.y) * 0.2".
+    if (UNLIKELY(b.levitation))
+        y += (0.05 * static_cast<double>(b.levitation) - m.vel[1]) * 0.2;
+    else
+        y -= effective_gravity(k, b, m.vel[1]);
     const float drag_modifier = static_cast<float>(k.air_drag_modifier);
     const float air_drag = modified_friction(0.91f, drag_modifier);
     const float friction = block_friction * air_drag;

@@ -77,6 +77,11 @@ float Game::destroy_progress(u32 pi, BlockState state) {
     // What its client said when it last moved. (A vanilla server moves a player by itself as
     // well, every tick, and asks that: docs/architecture.md, "Mining".)
     m.on_ground = (ents_.flags[pi] & entity::flag::kOnGround) != 0;
+    if (UNLIKELY(ents_.effects.any(slot))) {
+        namespace fx = gen::effect;
+        m.dig_speed = std::max(ents_.effects.amplifier(slot, fx::kHaste), ents_.effects.amplifier(slot, fx::kConduitPower));
+        m.fatigue = ents_.effects.amplifier(slot, fx::kMiningFatigue);
+    }
     return mining::destroy_progress(item::destroy_time(block),
                                     mining::destroy_speed(item::mining_speed(p.menu.inv.selected_item(), block), m),
                                     has_correct_tool(pi, state));

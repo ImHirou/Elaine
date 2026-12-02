@@ -411,6 +411,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     mine("a block that is none", lambda: (lock.console("setblock {} {} {} minecraft:air".format(*above(ground(0, -2)))),
                                           lock.sync(), b.c.send_together(b.destroy_packet(START_DESTROY, above(ground(0, -2))),
                                                                          b.destroy_packet(STOP_DESTROY, above(ground(0, -2))))))
+    # Effects: haste is a fifth more a level - stone in half the time under haste V - and mining
+    # fatigue leaves three tenths a level: glass, a tenth of a block a tick by hand, takes eleven times as long under II.
+    step("the console gives B haste V", lambda: lock.console(f"effect give {name_b} haste 600 4"))
+    mine("stone by hand under haste V: in half the time", *hold("stone", 53, HAND))
+    step("...and mining fatigue II in its place", lambda: (lock.console(f"effect clear {name_b}"),
+                                                           lock.console(f"effect give {name_b} mining_fatigue 600 1")))
+    mine("glass by hand under mining fatigue II", *hold("glass", 79, HAND))
+    mine("...called done at a third: it is not", *hold("glass", 36, HAND, late=True))
+    step("B's effects are taken off", lambda: lock.console(f"effect clear {name_b}"))
     step("the console makes B an adventurer to mine", lambda: lock.console(f"gamemode adventure {name_b}"))
     mine("an adventurer mines nothing", *hold("stone", 0, HAND, "stop", late=True))
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
@@ -524,6 +533,23 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
           20: lambda: (b.move(dy=-0.5, ground=False), hit()),
           22: lambda: b.move(dy=-0.5, ground=True)}, ticks=30)
     rest()
+    # Effects on a hit: strength is three points a level and weakness four off (attack_damage); who
+    # is blind hits nobody critically.
+    step("the console gives B strength II", lambda: lock.console(f"effect give {name_b} strength 600 1"), ticks=6)
+    step("a fist under strength II: seven", {0: lambda: b.select(FIST), 20: hit}, ticks=28)
+    rest()
+    step("the console gives B weakness in its place", lambda: (lock.console(f"effect clear {name_b}"),
+                                                              lock.console(f"effect give {name_b} weakness 600 0")), ticks=6)
+    step("a fist under weakness: nothing", {20: hit}, ticks=28)
+    rest()
+    step("the console makes B blind", lambda: (lock.console(f"effect clear {name_b}"),
+                                               lock.console(f"effect give {name_b} blindness 600 0")), ticks=6)
+    step("a blind fist from the air: no more than from the ground",
+         {0: lambda: b.move(dy=1.0, ground=False),
+          20: lambda: (b.move(dy=-0.5, ground=False), hit()),
+          22: lambda: b.move(dy=-0.5, ground=True)}, ticks=30)
+    rest()
+    step("B's effects are taken off", lambda: lock.console(f"effect clear {name_b}"), ticks=6)
     step("a sword with one use left: it breaks", {0: lambda: b.select(WORN_), 20: hit}, ticks=28)
     rest()
     # A sweep takes what stands about the victim: a second pig beside the first.

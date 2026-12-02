@@ -77,6 +77,9 @@ constexpr unsigned char kAttributeVectors[] = {
 constexpr unsigned char kHurtVectors[] = {
 #embed "data/physics_hurt.bin"
 };
+constexpr unsigned char kEffectVectors[] = {
+#embed "data/physics_effects.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -109,6 +112,7 @@ struct Scenario {
     bool burns = false;                                      // the recording has Fire and Health: they are compared
     bool lives = false;                                      // ...and what a living entity has of health and air
     std::vector<std::pair<std::string, double>> attributes;  // (the third form) what it was summoned with: name, base
+    std::vector<entity::Active> effects;                     // (the fifth) ...and its effects, as LivingEntity loads them
     std::vector<BlockAtPos> blocks;
     std::vector<Event> events;
     std::vector<Entity> entities;
@@ -158,7 +162,8 @@ struct Ticking {
 std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned char> vectors = kVectors) {
     VectorReader r(vectors.data(), vectors.size());
     std::vector<Scenario> out;
-    const bool fourth = std::memcmp(vectors.data(), "PHYSVEC4", 8) == 0;
+    const bool fifth = std::memcmp(vectors.data(), "PHYSVEC5", 8) == 0;
+    const bool fourth = fifth || std::memcmp(vectors.data(), "PHYSVEC4", 8) == 0;
     const bool third = fourth || std::memcmp(vectors.data(), "PHYSVEC3", 8) == 0;
     const bool second = third || std::memcmp(vectors.data(), "PHYSVEC2", 8) == 0;
     if (!second && std::memcmp(vectors.data(), "PHYSVEC1", 8) != 0) std::abort();
@@ -186,10 +191,28 @@ std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned ch
             if (s.type == entity_type::kCount) std::abort();
             s.fireproof = r.get<u8>() != 0;
             s.burns = true;
-            s.lives = fourth && entity_type::kInfo[s.type].living;
+            // (An armor stand lives, and is hurt its own way - ArmorStand.hurtServer, which is the game's.)
+            s.lives = fourth && entity_type::kInfo[s.type].living && s.type != entity_type::kArmorStand;
             for (u32 n = third ? r.get<u8>() : 0; n > 0; --n) {
                 std::string name = r.str();
                 s.attributes.emplace_back(std::move(name), r.get<double>());
+            }
+            for (u32 n = fifth ? r.get<u8>() : 0; n > 0; --n) {
+                // One of an effect it has already lies under the one before it (hidden_effect).
+                const std::string name = r.str();
+                entity::Effect e;
+                e.effect = entity::fx::kCount;
+                for (u32 id = 0; id < entity::fx::kCount; ++id)
+                    if (entity::fx::kInfo[id].name == name) e.effect = static_cast<u8>(id);
+                if (e.effect == entity::fx::kCount) std::abort();
+                e.amplifier = r.get<u8>();
+                e.duration = r.get<i32>();
+                const auto have = std::find_if(s.effects.begin(), s.effects.end(),
+                                               [&](const entity::Active& a) { return a.now.effect == e.effect; });
+                if (have == s.effects.end())
+                    s.effects.push_back({e, {}});
+                else
+                    have->hidden.push_back(e);
             }
         } else {
             s.type = kTypes[static_cast<u32>(s.kind)];
@@ -312,6 +335,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         i32 air = 300;
         i32 frozen = 0;  // Entity.ticksFrozen
         entity::Vitals vitals;
+        std::vector<entity::Active> effects;  // LivingEntity.activeEffects
     };
     std::vector<Live> live;
     usize ticks = 0;
@@ -327,6 +351,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             l.b.fire_ticks = s0.fire;      // Fire in the summon
             // Entity.fireImmune: the type's - and an item's stack may be one that does not burn.
             l.b.fire_immune = gp::kEntity[sc.type].fire_immune || sc.fireproof;
+            l.effects = sc.effects;
             if (sc.lives) {  // Health and Air in the summon, or what its kind is made with
                 l.life = s0.life, l.air = s0.air;
                 l.most = static_cast<float>(entity::attr::kBase[entity::attr::kSupplierOf[sc.type]][entity::attr::kMaxHealth]);
@@ -359,6 +384,12 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                     phys::item_rest_tick(l.m.vel[0], l.m.vel[1], l.m.vel[2],
                                          static_cast<u32>(static_cast<i32>(t) + l.ent->id) & 3, l.rest);
                 continue;
+            }
+            // Game::tick_living: what its effects say of how it moves, as this tick's turn at them leaves them.
+            if (!l.effects.empty() || l.b.levitation || l.b.slow_falling || l.b.dolphins_grace || l.b.weaving) {
+                const entity::Moving moving = entity::moving_after_tick(l.effects);
+                l.b.levitation = moving.levitation, l.b.slow_falling = moving.slow_falling;
+                l.b.dolphins_grace = moving.dolphins_grace, l.b.weaving = moving.weaving;
             }
             const phys::Motion before = l.m;
             const phys::Body body_before = l.b;
@@ -488,13 +519,29 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 if (t % 40 == 0 && l.frozen >= 140 && can_freeze) hurt(dmg::kFreeze, 1.0f);
                 if (l.life <= 0.0f) fate = phys::Fate::kGone;  // (dying: found by no selector, so by no recording)
             }
+            // LivingEntity.tickEffects, of what none of these effects does by the tick: each a tick less,
+            // what lay under one that ended in its place, one that is over gone (Game::tick_effects).
+            const bool affected = !l.effects.empty();
+            for (usize i = 0; i < l.effects.size();) {
+                entity::Active& a = l.effects[i];
+                bool keep = a.now.remaining();
+                if (keep) {
+                    a.tick_down();
+                    a.downgrade();
+                    keep = a.now.remaining();
+                }
+                if (keep)
+                    ++i;
+                else
+                    l.effects.erase(l.effects.begin() + static_cast<std::ptrdiff_t>(i));
+            }
             l.b.burned = l.b.extinguished = false, l.b.splashed = 0, l.b.splash_volume = 0, l.b.lava_hurts = 0;
             l.b.hurts = 0, l.b.landed = false;
             l.b.freezes = 0, l.b.ignited = l.b.melted = false;
             l.gone = fate == phys::Fate::kGone;
             // Game::tick_living: a tick that changed nothing, and nobody pushing.
             if (at_rest && !l.gone && l.kind.living && !pushed && body_before.on_ground && before.vel[0] == 0 &&
-                before.vel[2] == 0 && phys::same_state(before, body_before, l.m, l.b) && !hurting)
+                before.vel[2] == 0 && phys::same_state(before, body_before, l.m, l.b) && !hurting && !affected)
                 l.asleep = true;
         }
         for (Live& l : live) {
@@ -625,6 +672,32 @@ TEST(Physics, ReplaysTheAttributesAVanillaServerRecorded) {
 // floor, lava and the fire it leaves, the water over its eyes, a wall around its head, the void,
 // magma, a cactus, a berry bush, powder snow - its health, its air and its flinch tick by tick, down to the
 // tick it dies in.
+// What effects do to how something moves: levitation in the place of falling, slow falling - and
+// the fall that is none - dolphin's grace in water, weaving in a cobweb; each for as long as it
+// lasts, and what lies under one when it ends.
+TEST(Physics, ReplaysTheEffectsAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kEffectVectors);
+    ASSERT_GE(scenarios.size(), 20u);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0, affected = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        affected += !scenarios[i].effects.empty();
+        for (const Entity& e : scenarios[i].entities) states += static_cast<u32>(e.states.size());
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    EXPECT_GE(affected, 20u);
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+    // ...and the same with what lies still passed by: nothing that has an effect does.
+    std::vector<std::string> rested_diffs;
+    replay(scenarios, ticking, rested_diffs, true, nullptr);
+    for (usize i = 0; i < scenarios.size(); ++i)
+        if (!rested_diffs[i].empty()) ADD_FAILURE() << scenarios[i].name << " (at rest): " << rested_diffs[i];
+}
+
 TEST(Physics, ReplaysTheHurtsAVanillaServerRecorded) {
     Ticking ticking;
     const std::vector<Scenario> scenarios = load_vectors(ticking, kHurtVectors);

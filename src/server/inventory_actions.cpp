@@ -333,14 +333,23 @@ void Game::on_punch(u32 pi) {
 //
 // swingState.tick() runs once per player tick, so its counter when a packet is handled is the
 // number of ticks since the swing began: 0 for one begun by an earlier packet of the same tick,
-// which is begun again (two packets, as in vanilla). The duration is the animation's own:
-// nothing shortens or stretches it yet (haste, mining fatigue: getModifiedSwingDuration).
+// which is begun again (two packets, as in vanilla). The duration is the animation's own, less a
+// tick a level of haste (or conduit power), or two more a level of mining fatigue
+// (getModifiedSwingDuration) - for the server's count alone: the packet names the animation.
 bool Game::swing(u32 pi, u32 hand, proto::Swing how, bool to_self) {
     Player& p = players_[pi];
-    const u64 since = tick_ - p.swing_tick;
-    if (p.swing_tick != kNever && since != 0 && since <= p.swing_len / 2u) return false;
+    const i64 since = static_cast<i64>(tick_ - p.swing_tick);
+    if (p.swing_tick != kNever && since != 0 && since <= p.swing_len / 2) return false;
     p.swing_tick = tick_;
     p.swing_len = how.ticks;
+    if (const u32 slot = ents_.slot[pi]; UNLIKELY(ents_.effects.any(slot))) {
+        namespace fx = gen::effect;
+        const i32 dig = std::max(ents_.effects.amplifier(slot, fx::kHaste), ents_.effects.amplifier(slot, fx::kConduitPower));
+        if (dig >= 0)
+            p.swing_len -= 1 + dig;
+        else if (const i32 fatigue = ents_.effects.amplifier(slot, fx::kMiningFatigue); fatigue >= 0)
+            p.swing_len += (1 + fatigue) * 2;
+    }
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::SwingAnimation{ents_.net_id(pi), hand, how});
     tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());

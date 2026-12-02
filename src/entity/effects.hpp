@@ -71,6 +71,21 @@ struct Active {
     bool downgrade();
 };
 
+// What an entity's effects say of how it moves, for the tick that moves it (phys::Body has the
+// same four): levitation as its level - the amplifier and one, 0 for none - slow falling,
+// dolphin's grace, weaving (which a cobweb asks about).
+struct Moving {
+    u16 levitation = 0;
+    bool slow_falling = false, dolphins_grace = false, weaving = false;
+};
+inline constexpr u64 kMovingEffects =
+    (1ull << fx::kLevitation) | (1ull << fx::kSlowFalling) | (1ull << fx::kDolphinsGrace) | (1ull << fx::kWeaving);
+// ...as they will be when this tick's tickEffects has run. An entity's effects are ticked before
+// it moves (LivingEntity.baseTick, then aiStep): one in its last tick moves nothing any more, and
+// what comes up from under it moves by its own strength. The game ticks the effects after the
+// move (with the tick's other hurts, in their order: Game::tick_health), so the move asks ahead.
+Moving moving_after_tick(std::span<const Active> effects);
+
 // DATA_EFFECT_PARTICLES, an element: the particle type, and the colour of the one that has one (ARGB).
 struct EffectParticle {
     u32 type;

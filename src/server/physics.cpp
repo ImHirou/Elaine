@@ -235,6 +235,14 @@ void Game::tick_living(u32 slot, u32 row) {
     if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const phys::Kind& kind = UNLIKELY(mv.own_physics) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mv.body.first_tick;
+    // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
+    // the effects - which comes after the move here, before it in vanilla - will leave them.
+    if (UNLIKELY((ents_.effects.mask(slot) & entity::kMovingEffects) || mv.body.levitation || mv.body.slow_falling ||
+                 mv.body.dolphins_grace || mv.body.weaving)) {
+        const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot));
+        mv.body.levitation = moving.levitation, mv.body.slow_falling = moving.slow_falling;
+        mv.body.dolphins_grace = moving.dolphins_grace, mv.body.weaving = moving.weaving;
+    }
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};

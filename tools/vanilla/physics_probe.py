@@ -107,6 +107,8 @@ class Sc:
     item: str = "minecraft:stone"   # an item's stack
     fireproof: bool = False         # ...which lava and fire do nothing to (ItemEntity.fireImmune)
     attributes: tuple = ()          # what lives: (name, base) of attributes it is summoned with ("gravity", 0.02)
+    effects: tuple = ()             # ...and (name, amplifier, ticks) of the effects - one of an effect that is there
+                                    # already lies under it (hidden_effect): the stronger and shorter first
 
 
 def column(x, z, y0, y1, block):
@@ -666,6 +668,45 @@ def scenarios() -> list[Sc]:
     hu("void_pig", "pig", (0.5, 0.0, 0.5), at=(-1040, -131, 1040), floor=None, ticks=70)
     hu("void_giant", "giant", (0.5, 0.0, 0.5), at=(-1056, -131, 1056), floor=None, ticks=60)
 
+    # ------------------------------------------------------------------ effects
+    # What a living entity's effects do to how it moves: levitation in the place of falling, slow
+    # falling (and no fall to speak of when it lands), dolphin's grace in water, weaving in a cobweb -
+    # for as long as each lasts, and with what lies under it when it ends. An armor stand and a giant,
+    # which want nothing, and a pig that cannot walk; with their health, for the fall that follows.
+    def fx(name, kind, pos, motion=(0.0, 0.0, 0.0), effects=(), **kw):
+        attributes = ()
+        if kind != "armor_stand":
+            attributes = (("movement_speed", 0.0),)
+            kw["nbt"] = "PersistenceRequired:1b" + ("," + kw["nbt"] if kw.get("nbt") else "")
+        S.append(Sc("fx_" + name, kind, pos, motion, attributes=attributes, effects=tuple(effects), **kw))
+
+    lev, slow, grace, weave = "levitation", "slow_falling", "dolphins_grace", "weaving"
+    web = "minecraft:cobweb"
+    fx("lev_stand", "armor_stand", (0.5, 0.0, 0.5), on_ground=True, effects=((lev, 0, 40),), ticks=90)
+    fx("lev_pig_2", "pig", (0.5, 0.0, 0.5), on_ground=True, effects=((lev, 2, 30),), ticks=110)     # ...and the fall from where it ended
+    fx("lev_short", "pig", (0.5, 0.0, 0.5), on_ground=True, effects=((lev, 9, 3),), ticks=60)
+    fx("lev_one_tick", "armor_stand", (0.5, 2.0, 0.5), effects=((lev, 4, 1),), ticks=40)          # over before it moves at all
+    fx("lev_ceiling", "armor_stand", (0.5, 0.0, 0.5), on_ground=True, effects=((lev, 1, 60),), ticks=90,
+       blocks=tuple((x, 4, z, stone) for x in (-1, 0, 1) for z in (-1, 0, 1)))
+    fx("lev_falling", "pig", (0.5, 12.0, 0.5), (0.0, -0.6, 0.0), effects=((lev, 0, 25),), ticks=110)   # it was coming down
+    fx("lev_under", "armor_stand", (0.5, 0.0, 0.5), on_ground=True, effects=((lev, 5, 8), (lev, 0, 40)), ticks=100)
+    fx("lev_thrown", "armor_stand", (0.5, 1.0, 0.5), (0.3, 0.4, 0.1), effects=((lev, 0, 30),), ticks=90)
+    fx("lev_strong", "armor_stand", (0.5, 0.0, 0.5), on_ground=True, effects=((lev, 127, 4),), ticks=140)
+    fx("slow_stand", "armor_stand", (0.5, 6.0, 0.5), effects=((slow, 0, 400),), ticks=200)
+    fx("slow_pig", "pig", (0.5, 13.0, 0.5), effects=((slow, 0, 30),), ticks=100)                 # the rest of the way it falls
+    fx("slow_pig_down", "pig", (0.5, 8.0, 0.5), effects=((slow, 3, 600),), ticks=220)              # ...and all the way it does not
+    fx("slow_up", "armor_stand", (0.5, 0.5, 0.5), (0.0, 0.9, 0.0), effects=((slow, 0, 300),), ticks=160)
+    fx("slow_slime", "armor_stand", (0.5, 5.0, 0.5), (0.0, -0.7, 0.0), floor="minecraft:slime_block", effects=((slow, 0, 300),), ticks=120)
+    fx("slow_water", "giant", (0.5, 14.0, 0.5), blocks=pool(2, 2), effects=((slow, 0, 300),), ticks=260)
+    fx("slow_lava", "giant", (0.5, 3.0, 0.5), blocks=pool(2, 1, L), effects=((slow, 0, 300),), ticks=80)
+    fx("slow_and_lev", "armor_stand", (0.5, 3.0, 0.5), effects=((slow, 0, 60), (lev, 0, 20)), ticks=160)
+    fx("grace_giant", "giant", (-1.0, 0.0, 0.5), (0.5, 0.0, 0.2), blocks=pool(3, 13), on_ground=True, effects=((grace, 0, 200),), ticks=80)
+    fx("grace_none", "giant", (-1.0, 0.0, 0.5), (0.5, 0.0, 0.2), blocks=pool(3, 13), on_ground=True, ticks=80)
+    fx("grace_ends", "giant", (-1.0, 0.0, 0.5), (0.5, 0.0, 0.2), blocks=pool(3, 13), on_ground=True, effects=((grace, 2, 6),), ticks=80)
+    fx("web_weaving", "armor_stand", (0.5, 3.0, 0.5), (0.1, 0.0, 0.0), blocks=((0, 0, 0, web), (0, 1, 0, web)), effects=((weave, 0, 400),), ticks=120)
+    fx("web_plain", "armor_stand", (0.5, 3.0, 0.5), (0.1, 0.0, 0.0), blocks=((0, 0, 0, web), (0, 1, 0, web)), ticks=160)
+    fx("web_weaving_ends", "pig", (0.5, 3.0, 0.5), blocks=((0, 0, 0, web), (0, 1, 0, web)), effects=((weave, 0, 20),), ticks=160)
+
     floors = [stone, stone, ice, "minecraft:soul_sand", "minecraft:slime_block", "minecraft:honey_block", "minecraft:packed_ice", "minecraft:mud"]
     obstacles = ["minecraft:stone_slab[type=bottom]", "minecraft:oak_stairs[facing=east,half=bottom]", "minecraft:oak_fence",
                  "minecraft:cobblestone_wall", "minecraft:chest[facing=north]", "minecraft:cobweb", "minecraft:white_carpet",
@@ -966,6 +1007,17 @@ def record(out_path: str, only: str | None) -> None:
                 if sc.step_height is not None:
                     attrs.append(f'{{id:"minecraft:step_height",base:{fixed(sc.step_height)}d}}')
                 extra = sc.nbt
+                if sc.effects:
+                    # The first of an effect is what it has; each later one lies under the one before it.
+                    by_effect: dict = {}
+                    for name, amplifier, ticks in sc.effects:
+                        by_effect.setdefault(name, []).append((amplifier, ticks))
+                    def details(chain: list) -> str:
+                        amplifier, ticks = chain[0]
+                        under = f",hidden_effect:{{{details(chain[1:])}}}" if len(chain) > 1 else ""
+                        return f"amplifier:{amplifier if amplifier < 128 else amplifier - 256}b,duration:{ticks}{under}"
+                    nbt.append("active_effects:[" + ",".join(f'{{id:"minecraft:{name}",{details(chain)}}}'
+                                                             for name, chain in by_effect.items()) + "]")
                 if attrs:
                     nbt.append("attributes:[" + ",".join(attrs) + "]")
                 if extra:
@@ -1082,9 +1134,9 @@ def record(out_path: str, only: str | None) -> None:
             bot.c.close()
         v.stop()
 
-    out = {"version": VERSION, "format": 4, "scenarios": [
+    out = {"version": VERSION, "format": 5, "scenarios": [
         {"name": sc.name, "kind": sc.kind, "origin": sc.origin, "ticks": sc.ticks, "step_height": sc.step_height, "on_ground": sc.on_ground,
-         "fireproof": sc.fireproof, "attributes": [list(a) for a in sc.attributes],
+         "fireproof": sc.fireproof, "attributes": [list(a) for a in sc.attributes], "effects": [list(e) for e in sc.effects],
          "blocks": [list(b) for b in sorted(sc.abs_blocks)], "entities": sc.ents,
          "events": [[when, sc.origin[0] + dx, sc.origin[1] + dy, sc.origin[2] + dz, block] for when, dx, dy, dz, block in sc.events]}
         for sc in scs]}
@@ -1112,6 +1164,8 @@ def emit(in_path: str, out_path: str) -> None:
     rec = json.load(open(in_path))
     v2 = rec.get("format", 1) >= 2
     v3 = rec.get("format", 1) >= 3
+    v5 = rec.get("format", 1) >= 5      # (PHYSVEC5: `--only '^fx_'` into physics_effects.bin) and the effects a scenario's
+                                        # entities were summoned with: name, amplifier, ticks - in the order given
     v4 = rec.get("format", 1) >= 4      # (PHYSVEC4: `--only '^hurt_'` into physics_hurt.bin) with every state what lives has of
                                         # health - a float - and of air, and how long it flinches and dies
 
@@ -1126,7 +1180,7 @@ def emit(in_path: str, out_path: str) -> None:
     recorded = [sc for sc in rec["scenarios"] if sc["name"] in known]    # (a scenario taken off the list since is left out)
     distance = int(re.search(r"^simulation-distance=(\d+)$", (SERVER_DIR / "server.properties").read_text(), re.M).group(1))
     forced = sorted({(sc["origin"][0] >> 4, sc["origin"][2] >> 4) for sc in recorded if known[sc["name"]].at is not None})
-    o = bytearray((b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else b"PHYSVEC2" if v2 else b"PHYSVEC1") +
+    o = bytearray((b"PHYSVEC5" if v5 else b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else b"PHYSVEC2" if v2 else b"PHYSVEC1") +
                   struct.pack("<iiiI", int(BOT_AT[0] // 16), int(BOT_AT[2] // 16), distance, len(forced)))
     for cx, cz in forced:
         o += struct.pack("<iiii", cx - 1, cz - 1, cx + 1, cz + 1)
@@ -1143,6 +1197,10 @@ def emit(in_path: str, out_path: str) -> None:
             o += struct.pack("<B", len(sc["attributes"]))
             for name, value in sc["attributes"]:
                 o += text("minecraft:" + name) + struct.pack("<d", value)
+        if v5:
+            o += struct.pack("<B", len(sc.get("effects", [])))
+            for name, amplifier, ticks in sc.get("effects", []):
+                o += text("minecraft:" + name) + struct.pack("<Bi", amplifier, ticks)
         o += struct.pack("<I", len(sc["blocks"]))
         for x, y, z, block in sc["blocks"]:
             o += struct.pack("<iii", x, y, z) + text(block)

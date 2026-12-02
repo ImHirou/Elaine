@@ -80,6 +80,30 @@ bool Active::downgrade() {
     return true;
 }
 
+Moving moving_after_tick(std::span<const Active> effects) {
+    Moving out;
+    for (const Active& have : effects) {
+        if (!((kMovingEffects >> have.now.effect) & 1) || !have.now.remaining()) continue;
+        Effect then = have.now;
+        if (UNLIKELY(!have.hidden.empty())) {  // (MobEffectInstance.tickServer, of a copy)
+            Active copy = have;
+            copy.tick_down();
+            copy.downgrade();
+            then = copy.now;
+        } else if (!then.infinite()) {
+            --then.duration;
+        }
+        if (!then.remaining()) continue;
+        switch (then.effect) {
+            case fx::kLevitation: out.levitation = static_cast<u16>(then.amplifier + 1); break;
+            case fx::kSlowFalling: out.slow_falling = true; break;
+            case fx::kDolphinsGrace: out.dolphins_grace = true; break;
+            default: out.weaving = true; break;
+        }
+    }
+    return out;
+}
+
 EffectParticle particle_of(const Effect& e) {
     const fx::Info& info = fx::kInfo[e.effect];
     if (info.particle != fx::kNone) return {info.particle, 0};

@@ -182,4 +182,22 @@ TEST(Mining, HowLongABlockTakes) {
     m = {};
     m.block_break_speed = 2.0;
     EXPECT_EQ(ticks(bl::kStone, hand, m), 75);
+    // Haste (or conduit power) is a fifth more a level - after efficiency, which it multiplies -
+    // and mining fatigue leaves "(float) Math.pow(0.3, level)" of it: both, where it has both.
+    m = {};
+    m.dig_speed = 4;
+    EXPECT_EQ(ticks(bl::kStone, hand, m), 75);
+    EXPECT_EQ(server::mining::destroy_speed(6.0f, m), 12.0f);
+    m.mining_efficiency = 26.0;
+    EXPECT_EQ(server::mining::destroy_speed(6.0f, m), 64.0f);
+    m = {};
+    m.fatigue = 0;
+    EXPECT_EQ(server::mining::destroy_speed(1.0f, m), 0.3f);
+    EXPECT_EQ(ticks(bl::kOakLog, hand, m), 200);
+    m.fatigue = 3;
+    EXPECT_EQ(server::mining::destroy_speed(1.0f, m), 0.0081f);  // (1.21 had a table here, and 8.1E-4 in it)
+    m.dig_speed = 1;
+    EXPECT_EQ(server::mining::destroy_speed(1.0f, m), 1.4f * 0.0081f);
+    m.fatigue = 255;
+    EXPECT_EQ(server::mining::destroy_speed(1.0f, m), 0.0f);  // 0.3^256 is no float any more: the block never gives
 }

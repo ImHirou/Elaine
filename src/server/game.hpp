@@ -151,7 +151,7 @@ class Game {
         bool in_water = false, eyes_in_water = false;
         // LivingEntity.swingState: the tick the arm last started to swing in, and for how long.
         u64 swing_tick = kNever;
-        u8 swing_len = 0;
+        i32 swing_len = 0;
         // ServerGamePacketListenerImpl.dropSpamThrottler, as of drop_spam_tick: +20 for each
         // stack thrown out of the creative inventory, -1 a tick.
         u32 drop_spam = 0;

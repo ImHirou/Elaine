@@ -267,9 +267,10 @@ void Game::mace_hurt_enemy(u32 pi, entity::Handle target) {
 }
 
 // Player.canCriticalAttack: it is coming down, off the ground and off anything to climb, out of
-// the water, on its own feet and not sprinting - and what it hits lives.
+// the water, not blind (isMobilityRestricted), on its own feet and not sprinting - and what it hits lives.
 bool Game::can_crit(u32 pi, u32 row) const {
     const phys::Body& body = movers_[ents_.slot[pi]].body;
+    if (UNLIKELY(ents_.effects.has(ents_.slot[pi], gen::effect::kBlindness))) return false;
     if (!(body.fall_distance > 0.0) || (ents_.flags[pi] & flag::kOnGround)) return false;
     const world::BlockState in = world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi]));
     if (in != world::kAir && (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable)) return false;
