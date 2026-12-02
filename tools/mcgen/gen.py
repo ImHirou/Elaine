@@ -483,6 +483,7 @@ GROW_FLAGS = [
     ("kMaintainsFarmland", "#maintains_farmland: as the block on farmland, it keeps it from becoming dirt again"),
     ("kSupportsCrops", "#supports_crops: a crop stands on it (CropBlock.mayPlaceOn)"),
     ("kSupportsNetherWart", "#supports_nether_wart: nether wart stands on it (NetherWartBlock.mayPlaceOn)"),
+    ("kSupportsStemFruit", "#supports_stem_fruit: a stem puts its fruit on it (StemBlock.randomTick)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -1587,6 +1588,8 @@ struct BlockInfo {
                                 //   [2] kOpensByHand | kOpensByWind
                                 // kCrop: [1] the age it grows to, and 0x100 if its random
                                 //   tick draws one in three first, [2] the state it is at that age where that is another block
+                                // kStem: [0] its fruit, [1] the first state of the attached stem (facing north, south, west,
+                                //   east); kAttachedStem: [0] its fruit, [1] the stem as it is when it has grown
                                 // kFarmland: [0] the block it is again when it cannot stay (dirt)
                                 // kBed: [0] its BedRule where it stands (bed_rule::*), [1] how high one lies in it, in
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
@@ -1800,6 +1803,19 @@ namespace proto::gen {
             if len(gb["properties"]) != 1 or not ages or ages[0] != [str(a) for a in range(top + (0 if grown else 1))]:
                 die(f"{name}: a crop whose states are not its ages 0..{top}")
             alt = [0, top | (0x100 if draws else 0), default_of(grown) if grown else 0]
+        elif own_kind in ("kStem", "kAttachedStem"):
+            # What a stem stands on and what its fruit lies on are tags its block names, one a fruit: they
+            # are the tags of state::kGrow, whichever fruit it is.
+            fields = gb["fields"]
+            stands = fields["stemSupportBlocks" if own_kind == "kStem" else "supportBlocks"]
+            if tagged(stands[11:]) != tagged("supports_crops") or (
+                    own_kind == "kStem" and tagged(fields["fruitSupportBlocks"][11:]) != tagged("supports_stem_fruit")):
+                die(f"{name}: a stem that stands on other blocks than a crop, or whose fruit lies on others than #supports_stem_fruit")
+            other = fields["attachedStem" if own_kind == "kStem" else "stem"]
+            ages = [p["values"] for p in game["blocks"][name if own_kind == "kStem" else other]["properties"]]
+            if ages != [[str(a) for a in range(8)]]:
+                die(f"{name}: a stem whose states are not its ages 0..7")
+            alt = [default_of(fields["fruit"]), first[other] + (7 if own_kind == "kAttachedStem" else 0), 0]
         elif own_kind == "kFarmland":
             if [(p["name"], p["values"]) for p in gb["properties"]] != [("moisture", [str(m) for m in range(8)])]:
                 die(f"{name}: farmland whose states are not its moisture 0..7")

@@ -915,6 +915,9 @@ class Game {
     float growth_speed(u32 block, proto::BlockPos pos) const;
     bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
     void tick_crop(world::BlockState state, proto::BlockPos pos);
+    void tick_stem(world::BlockState state, proto::BlockPos pos);
+    // ---- golems out of blocks (server/golems.cpp)
+    void try_spawn_golem(proto::BlockPos pos);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;

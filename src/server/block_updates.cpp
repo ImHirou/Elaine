@@ -361,7 +361,12 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kPlant:
         case block_kind::kSegmented:  // VegetationBlock: whatever changes beside it, it looks at what it stands on
         case block_kind::kCrop:
+        case block_kind::kStem:
         case block_kind::kNetherWart: return can_survive(state, pos) ? state : world::kAir;
+        case block_kind::kAttachedStem:  // AttachedStemBlock: its fruit gone, it is a grown stem again
+            if (dir == world::kNorth + (state - info.first_state) && world::block_of(neighbour) != world::block_of(info.alt[0]))
+                return info.alt[1];
+            return can_survive(state, pos) ? state : world::kAir;
         case block_kind::kFarmland:  // FarmlandBlock: under what is solid it is dirt again, a tick on
             if (dir == world::kUp && !farmland_survives(pos)) schedule_tick(pos, state, 1);
             return state;
@@ -410,7 +415,10 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kSponge:  // SpongeBlock: it takes up the water around it (not when it was a sponge already)
             if (world::block_of(old) != world::block_of(state)) try_absorb_water(pos);
             break;
-        case block_kind::kWetSponge: wet_sponge_placed(pos); break;  // WetSpongeBlock: dry at once where water does not stay
+        case block_kind::kWetSponge: wet_sponge_placed(pos); break;
+        case block_kind::kCarvedPumpkin:  // CarvedPumpkinBlock: on snow or iron in the right shape it is a golem
+            if (world::block_of(old) != world::block_of(state)) try_spawn_golem(pos);
+            break;  // WetSpongeBlock: dry at once where water does not stay
         default: break;
     }
 }
@@ -443,6 +451,10 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
             return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
         case block_kind::kCrop: return crop_survives(info, pos);
+        case block_kind::kStem:
+        case block_kind::kAttachedStem:  // StemBlock / AttachedStemBlock.mayPlaceOn: what a crop stands on (gen.py holds the tags
+                                         // equal)
+            return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsCrops) != 0;
         case block_kind::kFarmland: return farmland_survives(pos);
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
@@ -562,6 +574,7 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kBuddingAmethyst: tick_budding_amethyst(pos); break;
         case block_kind::kFarmland: tick_farmland(state, pos); break;
         case block_kind::kCrop: tick_crop(state, pos); break;
+        case block_kind::kStem: tick_stem(state, pos); break;
         case block_kind::kNetherWart:  // NetherWartBlock: one tick in ten it is a stage older (no light asked)
             if (random_int(10) == 0) set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
             break;

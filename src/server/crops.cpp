@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Farmland, and what grows on it: wheat, carrots, potatoes, beetroots, the torchflower's crop.
+// Farmland, and what grows on it: wheat, carrots, potatoes, beetroots, the torchflower's crop - and
+// the stems of pumpkins and melons, which put their fruit beside them (StemBlock.randomTick).
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   FarmlandBlock (canSurvive, randomTick, isNearWater, shouldMaintainFarmland, turnToBaseBlock, fallOn)
@@ -150,6 +151,27 @@ void Game::tick_crop(BlockState state, BlockPos pos) {
     if (random_int(static_cast<u32>(static_cast<i32>(25.0f / speed) + 1)) != 0) return;
     // getStateForAge: the torchflower's crop has two states, and is the flower at its third age.
     set_block(pos, age + 1 < info.state_count ? static_cast<BlockState>(state + 1) : info.alt[2], kUpdateClients);
+}
+
+// StemBlock.randomTick: it grows as a crop does; grown, it tries one side at a tick - air there, over
+// ground a fruit lies on - puts its fruit there and is the attached stem that points to it.
+void Game::tick_stem(BlockState state, BlockPos pos) {
+    if (raw_brightness(pos, 0) < 9) return;
+    const BlockInfo& info = world::block_info_of(state);
+    const float speed = growth_speed(world::block_of(state), pos);
+    if (random_int(static_cast<u32>(static_cast<i32>(25.0f / speed) + 1)) != 0) return;
+    if (state - info.first_state < 7) {
+        set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
+        return;
+    }
+    static constexpr u8 kHorizontal[4] = {world::kNorth, world::kEast, world::kSouth,
+                                          world::kWest};  // Direction.Plane.HORIZONTAL
+    const u32 dir = kHorizontal[random_int(4)];
+    const BlockPos to{pos.x + world::kStepX[dir], pos.y, pos.z + world::kStepZ[dir]};
+    if (!world::is_air(state_for_client(to)) || !(st::kGrow[state_for_client({to.x, to.y - 1, to.z})] & st::kSupportsStemFruit))
+        return;
+    set_block(to, info.alt[0]);
+    set_block(pos, static_cast<BlockState>(info.alt[1] + (dir - world::kNorth)));  // `facing`: north, south, west, east
 }
 
 }  // namespace server

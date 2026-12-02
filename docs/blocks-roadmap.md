@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 866 blocks today. This file is that list, block class by block class,
+of what is **done**: 872 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -119,7 +119,7 @@ Needs: Menus over containers, recipes, a furnace's tick, primed TNT and explosio
 - [x] **TntBlock** (1) - `dropFromExplosion`, `neighborChanged`, `onPlace`, `onProjectileHit`, `playerWillDestroy`, `useItemOn`, `wasExploded`  
   tnt
 
-## 2. Shapes: a state from how the block is placed and what stands beside it (297 of 307 blocks)
+## 2. Shapes: a state from how the block is placed and what stands beside it (299 of 307 blocks)
 
 Needs: BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and `updateShape` for every neighbour change are there (`server/block_shapes.cpp`: slabs, stairs, fences, panes, walls, lanterns, chains). What is left has a rule of its own: a path that turns to dirt, a pumpkin that makes a golem, what grows on the faces of other blocks.
 
@@ -145,7 +145,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
   waxed_copper_grate, waxed_exposed_copper_grate, waxed_weathered_copper_grate, waxed_oxidized_copper_grate
 - [x] **HugeMushroomBlock** (3) - `getStateForPlacement`, `updateShape`  
   brown_mushroom_block, red_mushroom_block, mushroom_stem
-- [ ] **CarvedPumpkinBlock** (2) - `getStateForPlacement`, `onPlace`  
+- [x] **CarvedPumpkinBlock** (2) - `getStateForPlacement`, `onPlace`  
   carved_pumpkin, jack_o_lantern
 - [x] **BarrierBlock** (1) - `getFluidState`, `getStateForPlacement`, `updateShape`  
   barrier
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (63 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (67 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -353,7 +353,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   copper_lantern, exposed_copper_lantern, weathered_copper_lantern, oxidized_copper_lantern
 - [ ] **WeatheringLightningRodBlock** (4) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `isSignalSource`, `onPlace`, `ownSignal`, `randomTick`, `tick`, `updateShape`  
   lightning_rod, exposed_lightning_rod, weathered_lightning_rod, oxidized_lightning_rod
-- [ ] **AttachedStemBlock** (2) - `canSurvive`, `getCloneItemStack`, `updateShape`  
+- [x] **AttachedStemBlock** (2) - `canSurvive`, `getCloneItemStack`, `updateShape`  
   attached_pumpkin_stem, attached_melon_stem
 - [x] **NetherFungusBlock** (2) - `canSurvive`, `updateShape`  
   warped_fungus, crimson_fungus
@@ -361,7 +361,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   warped_nylium, crimson_nylium
 - [ ] **RedStoneOreBlock** (2) - `attack`, `isRandomlyTicking`, `randomTick`, `spawnAfterBreak`, `stepOn`, `useItemOn`  
   redstone_ore, deepslate_redstone_ore
-- [ ] **StemBlock** (2) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
+- [x] **StemBlock** (2) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
   pumpkin_stem, melon_stem
 - [ ] **BambooSaplingBlock** (1) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
   bamboo_sapling

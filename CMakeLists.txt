@@ -134,6 +134,7 @@ set(MC_GAME_SOURCES
   src/server/openables.cpp
   src/server/double_plants.cpp
   src/server/crops.cpp
+  src/server/golems.cpp
   src/server/beds.cpp
   src/server/block_updates.cpp
   src/server/chat.cpp

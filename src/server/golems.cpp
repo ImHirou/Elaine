@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Golems out of blocks: a carved pumpkin or a jack o'lantern that comes to be on two blocks of
+// snow is a snow golem, on a T of four blocks of iron an iron golem.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   CarvedPumpkinBlock (onPlace, trySpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks)
+//   BlockPattern (find, matches, translateAndRotate) - the patterns are that class's own, and so
+//   they are code here: one aisle each, rows from the top.
+//
+// A pattern is looked for as vanilla looks: from the pumpkin and the 26 places beyond it, turned
+// every way a pattern can be turned - a golem may be built lying down, or on its head - and the
+// first that fits is taken, which decides where the golem stands.
+//
+// What is NOT here:
+//   * the copper golem (a pumpkin on a block of copper): the golem is as weathered as its block
+//     was, which nothing keeps of an entity here, and the block becomes a chest - neither is done,
+//     so none is made;
+//   * IronGolem.setPlayerCreated: a golem's own data, which nothing keeps; nothing here reads it;
+//   * what a golem does (no mob has a brain): it stands where it was made;
+//   * the advancement.
+#include "server/game.hpp"
+
+namespace server {
+
+using namespace proto;
+using world::BlockState;
+
+namespace {
+
+struct Pattern {
+    i32 width, height;
+    const char* cells;  // rows from the top: ^ the pumpkin, # the body, ~ air, anything else whatever is there
+    BlockState body;
+};
+constexpr Pattern kSnowGolem{1, 3, "^##", static_cast<BlockState>(gen::block::kSnowBlock)};
+constexpr Pattern kIronGolem{3, 3, "~^~###~#~", static_cast<BlockState>(gen::block::kIronBlock)};
+
+struct Match {
+    BlockPos corner;
+    u32 forwards, up;
+};
+
+// Direction.getUnitVec3i, in the order of Direction.values().
+constexpr i32 kNormal[6][3] = {{0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0}};
+
+// BlockPattern.translateAndRotate: the place of a pattern's cell, `right` along its rows and `down` them.
+BlockPos cell(const Match& m, i32 right, i32 down) {
+    const i32 *f = kNormal[m.forwards], *u = kNormal[m.up];
+    const i32 r[3] = {f[1] * u[2] - f[2] * u[1], f[2] * u[0] - f[0] * u[2], f[0] * u[1] - f[1] * u[0]};  // forwards x up
+    return {m.corner.x + u[0] * -down + r[0] * right, m.corner.y + u[1] * -down + r[1] * right,
+            m.corner.z + u[2] * -down + r[2] * right};
+}
+
+bool fits(const Pattern& p, char c, BlockState state) {
+    switch (c) {
+        case '^':  // "state.is(Blocks.CARVED_PUMPKIN) || state.is(Blocks.JACK_O_LANTERN)"
+            return world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kCarvedPumpkin)) ||
+                   world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kJackOLantern));
+        case '#': return world::block_of(state) == world::block_of(p.body);
+        case '~': return world::is_air(state);
+        default: return true;
+    }
+}
+
+// BlockPattern.find: every place from `at` to as far beyond it as the pattern is long, x first,
+// then y, then z; at each, every way to turn the pattern, in the order of Direction.values().
+template <class StateAt>
+bool find(const Pattern& p, BlockPos at, const StateAt& state_at, Match& m) {
+    const i32 reach = std::max(p.width, p.height);
+    for (i32 z = 0; z < reach; ++z)
+        for (i32 y = 0; y < reach; ++y)
+            for (i32 x = 0; x < reach; ++x)
+                for (u32 forwards = 0; forwards < 6; ++forwards)
+                    for (u32 up = 0; up < 6; ++up) {
+                        if (up == forwards || up == world::opposite(forwards)) continue;
+                        m = {{at.x + x, at.y + y, at.z + z}, forwards, up};
+                        bool all = true;
+                        for (i32 right = 0; all && right < p.width; ++right)
+                            for (i32 down = 0; all && down < p.height; ++down)
+                                all = fits(p, p.cells[down * p.width + right], state_at(cell(m, right, down)));
+                        if (all) return true;
+                    }
+    return false;
+}
+
+}  // namespace
+
+// CarvedPumpkinBlock.trySpawnGolem, from its onPlace: the snow golem first, then the one of iron.
+void Game::try_spawn_golem(BlockPos pos) {
+    const auto state_at = [&](BlockPos p) { return state_for_client(p); };
+    const auto make = [&](const Pattern& p, u32 type, i32 right, i32 down) {
+        Match m;
+        if (!find(p, pos, state_at, m)) return false;
+        if (ents_.size() >= entity::kMaxEntities) return true;  // (no room for one more: the blocks stay)
+        // spawnGolemInWorld: the blocks go, each seen to break (clearPatternBlocks); the golem stands in the
+        // middle of the cell named, a twentieth of a block up; then what was around the blocks is told.
+        for (i32 x = 0; x < p.width; ++x)
+            for (i32 y = 0; y < p.height; ++y) {
+                const BlockPos at = cell(m, x, y);
+                const BlockState was = state_for_client(at);
+                set_block(at, world::kAir, kUpdateClients);
+                level_event(kLevelEventDestroyBlock, at, was);
+            }
+        const BlockPos feet = cell(m, right, down);
+        summon(type, feet.x + 0.5, feet.y + 0.05, feet.z + 0.5, 0.0f);
+        for (i32 x = 0; x < p.width; ++x)
+            for (i32 y = 0; y < p.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
+        return true;
+    };
+    if (make(kSnowGolem, gen::entity_type::kSnowGolem, 0, 2)) return;
+    make(kIronGolem, gen::entity_type::kIronGolem, 1, 2);
+}
+
+}  // namespace server

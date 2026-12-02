@@ -226,6 +226,17 @@ PORTED_BLOCKS = {
     "TorchflowerCropBlock": ("kCrop", "kPlaceDefault", _CROP),
     "NetherWartBlock": ("kNetherWart", "kPlaceDefault", _PLANT | {
         "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick", "createBlockStateDefinition"}),
+    # A stem grows as a crop does, and when it is grown puts its fruit beside it and is the attached stem
+    # that points to it - which is a grown stem again when the fruit goes. Which fruit, which attached
+    # stem: fields of the block (BlockInfo::alt). The attached stem has no item.
+    "StemBlock": ("kStem", "kPlaceDefault", _PLANT | {"getCloneItemStack", "getShape", "randomTick", "createBlockStateDefinition"}),
+    "AttachedStemBlock": ("kAttachedStem", None, _PLANT | {
+        "getCloneItemStack", "getShape", "mirror", "rotate", "createBlockStateDefinition"}),
+    # A carved pumpkin and a jack o'lantern: turned to who places it, and - on two blocks of snow, or on
+    # the T of iron - the golem those make (server/golems.cpp: CarvedPumpkinBlock.trySpawnGolem). The
+    # copper golem it makes of a block of copper is not made: see the file.
+    "CarvedPumpkinBlock": ("kCarvedPumpkin", "kPlaceHorizontal", {
+        "mirror", "onPlace", "rotate", "createBlockStateDefinition", "getStateForPlacement"}),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
@@ -250,7 +261,7 @@ BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock"
 EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
-ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock"}
+ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -287,11 +298,11 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
                "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake",
                "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
-               "kNetherWart"]
+               "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
-RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart"}
-RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart"}
+RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"}
+RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"}
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -359,7 +370,7 @@ FAMILY_LAYOUTS = {
     "cross": ({"FenceBlock", "IronBarsBlock", "StainedGlassPaneBlock", "WeatheringCopperBarsBlock"},
               [("east", _BOOL), ("north", _BOOL), ("south", _BOOL), _WET, ("west", _BOOL)]),
     "wall": ({"WallBlock"}, [("east", _SIDE), ("north", _SIDE), ("south", _SIDE), ("up", _BOOL), _WET, ("west", _SIDE)]),
-    "horizontal": ({"GlazedTerracottaBlock"}, [("facing", ["north", "south", "west", "east"])]),
+    "horizontal": ({"GlazedTerracottaBlock", "CarvedPumpkinBlock", "AttachedStemBlock"}, [("facing", ["north", "south", "west", "east"])]),
     "chain": ({"ChainBlock", "WeatheringCopperChainBlock"}, [("axis", ["x", "y", "z"]), _WET]),
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),

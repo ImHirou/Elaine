@@ -113,7 +113,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "tnt")
+            "tall", "beds", "crops", "golems", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -899,11 +899,41 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("...farmland far from the water: dirt again, and grass before long", ticks=600,
              action=lambda: setblock(at(6, 0, 6), "minecraft:farmland"),
              until=lambda blocks: blocks.get(at(6, 0, 6)) == grass, about=[at(6, 0, 6)])
+        # A stem with stone on three sides has one side for its fruit: which side is chance no more.
+        pumpkin, stem = mc.BLOCK["kPumpkin"], mc.BLOCK["kPumpkinStem"]
+        step("the console sets a pumpkin's stem on farmland, stone on three sides of it: a pumpkin south of it", ticks=2000,
+             action=lambda: (setblock(at(6, 0, 2), "minecraft:farmland"), setblock(at(5, 1, 2), "minecraft:stone"),
+                             setblock(at(7, 1, 2), "minecraft:stone"), setblock(at(6, 1, 1), "minecraft:stone"),
+                             setblock(at(6, 1, 2), "minecraft:pumpkin_stem")),
+             until=lambda blocks: blocks.get(at(6, 1, 3)) == pumpkin, about=[at(6, 1, 2), at(6, 1, 3), at(6, 0, 2)])
+        step("...a stone in the pumpkin's place: a grown stem again", ticks=20,
+             action=lambda: setblock(at(6, 1, 3), "minecraft:stone"),
+             until=lambda blocks: blocks.get(at(6, 1, 2)) == stem + 7, about=[at(6, 1, 2), at(6, 1, 3)])
         step("the console takes the farmland from under the wheat: the wheat goes with it", ticks=6, loose=True,
              action=lambda: setblock(at(3, 0, 2), "minecraft:stone"), about=[at(3, 1, 2), at(3, 0, 2)])
         console("kill @e[type=minecraft:item]")
         random_ticks(False)
         idle(4)
+
+    # ---- golems out of blocks. A vanilla golem has a mind of its own and a snow golem leaves snow where it
+    # stands: what is compared is the tick that makes one - the blocks that go, each seen to break, and
+    # the golem that is there - and then it is taken away again.
+    section("golems")
+    if console and wanted():
+        at = place(40)
+        hotbar("kSnowBlock", "kCarvedPumpkin", "kIronBlock", "kJackOLantern")
+        console("gamerule minecraft:mob_griefing false")       # (vanilla's: no snow under the golem. Ours has no such rule)
+        idle(2)
+        step("B stands two blocks of snow on each other", lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1))))
+        step("...and a carved pumpkin on them: a snow golem", lambda: (b.select(1), b.use(at(2, 2, 1))), ticks=1)
+        step("the console takes it away", lambda: console("tp @e[type=minecraft:snow_golem] ~ -200 ~"), ticks=4, loose=True)
+        step("B builds a T of iron", lambda: (b.select(2), b.use(at(2, 0, 3)), b.use(at(2, 1, 3)), against(at(2, 2, 3), WEST),
+                                              against(at(2, 2, 3), EAST)))
+        step("...and puts a jack o'lantern on it: an iron golem", lambda: (b.select(3), b.use(at(2, 2, 3))), ticks=1)
+        step("the console takes it away", lambda: console("tp @e[type=minecraft:iron_golem] ~ -200 ~"), ticks=4, loose=True)
+        step("a pumpkin on one block of snow is a pumpkin", lambda: (b.select(0), b.use(at(3, 0, 1)), b.select(1), b.use(at(3, 1, 1))))
+        console("gamerule minecraft:mob_griefing true")
+        idle(2)
 
     section("tnt")
     at = place(6)

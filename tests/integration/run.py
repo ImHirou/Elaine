@@ -3369,6 +3369,94 @@ def crops_grow_on_farmland(srv: Server):
 
 
 @test(random_tick_speed=4096, simulation_distance=2)
+def a_stem_bears_its_fruit(srv: Server):
+    """A pumpkin's stem grows on farmland, puts a pumpkin beside it and is the attached stem that
+    points to it; the pumpkin gone, it is a grown stem again."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    stem, attached, pumpkin = B["kPumpkinStem"], B["kAttachedPumpkinStem"], B["kPumpkin"]
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    put((5, -61, 6), "water")
+    put((8, -61, 6), "farmland")
+    give(a, 36, I["kPumpkinSeeds"], 4)
+    click(a, (8, -61, 6), 1, seq=1)
+    sides = {(8, -60, 5): 0, (8, -60, 7): 1, (7, -60, 6): 2, (9, -60, 6): 3}     # `facing`: north, south, west, east
+    seen = until(a, lambda ch: any(ch.get(side) == pumpkin for side in sides), ticks=2000)
+    fruit = [side for side in sides if seen.get(side) == pumpkin]
+    assert len(fruit) == 1, seen
+    assert seen[(8, -60, 6)] == attached + sides[fruit[0]], seen
+    under = (fruit[0][0], -61, fruit[0][2])                  # (the grass under a pumpkin dies: a random tick)
+    if seen.get(under) != B["kDirt"]:
+        until(a, lambda ch: ch.get(under) == B["kDirt"])
+    assert collect(a, ticks=20) == {}, "a stem with its fruit has nothing left to do"
+    # The fruit goes (in a game that stands, so that no other comes at once): a grown stem.
+    run_command(a, "tick freeze")
+    assert put(fruit[0], "air").get((8, -60, 6)) == stem + 7
+    # A stem on grass does not stay (the game stands still: it would grow there).
+    assert put((3, -60, 12), "pumpkin_stem").get((3, -60, 12)) in (None, stem)   # (a command sets what it is told to)
+    assert put((3, -60, 13), "stone").get((3, -60, 12)) == AIR                   # ...until a block beside it changes
+    run_command(a, "tick unfreeze")
+
+
+@test()
+def golems_are_built(srv: Server):
+    """A carved pumpkin on two blocks of snow is a snow golem, a jack o'lantern on a T of iron an iron
+    golem: the blocks are gone, each seen to break, and the golem stands where the lowest was."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def golems(kind: str) -> list:
+        return [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE[kind]]
+
+    # Snow: the pumpkin by a hand.
+    put((8, -60, 6), "snow_block")
+    put((8, -59, 6), "snow_block")
+    give(a, 36, I["kCarvedPumpkin"], 4)
+    events = len(a.level_events)
+    click(a, (8, -59, 6), 1, seq=1)
+    changes = collect(a)
+    assert all(changes.get((8, y, 6)) == AIR for y in (-60, -59, -58)), changes
+    broke = sorted(e[1] for e in a.level_events[events:] if e[0] == 2001)
+    assert broke == [(8, -60, 6), (8, -59, 6), (8, -58, 6)], a.level_events[events:]
+    (golem,) = golems("kSnowGolem")
+    assert golem.pos == (8.5, -59.95, 6.5), golem.pos
+    # A pumpkin alone, and one on a single block of snow: nothing.
+    put((12, -60, 6), "snow_block")
+    assert put((12, -59, 6), "carved_pumpkin").get((12, -60, 6)) is None
+    assert len(golems("kSnowGolem")) == 1
+    # Iron: a T, and the lantern set by a command. Nothing but air may be beside the head and the foot.
+    for x, y in ((8, -60), (7, -59), (8, -59), (9, -59)):
+        put((x, y, 10), "iron_block")
+    put((7, -58, 10), "stone")
+    assert put((8, -58, 10), "jack_o_lantern").get((8, -59, 10)) is None and not golems("kIronGolem")
+    put((8, -58, 10), "air")
+    put((7, -58, 10), "air")
+    changes = put((8, -58, 10), "jack_o_lantern")
+    assert all(changes.get(p) == AIR for p in ((8, -60, 10), (7, -59, 10), (8, -59, 10), (9, -59, 10), (8, -58, 10))), changes
+    (golem,) = golems("kIronGolem")
+    assert golem.pos == (8.5, -59.95, 10.5), golem.pos
+    # Lying down: the pattern may be turned any way.
+    put((4, -60, 12), "snow_block")
+    put((5, -60, 12), "snow_block")
+    changes = put((6, -60, 12), "carved_pumpkin")
+    assert all(changes.get((x, -60, 12)) == AIR for x in (4, 5, 6)), changes
+    assert len(golems("kSnowGolem")) == 2
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
 def random_ticks(srv: Server):
     """Random ticks, a great many of them a tick so that nobody has to wait: grass takes bare
     dirt and dies under stone, copper weathers, amethyst buds."""
