@@ -477,13 +477,14 @@ BLOCK_FLAGS = [
     ("kWindProof", 0x1000, "#blocks_wind_charge_explosions: a burst of wind does not get past it (SimpleExplosionDamageCalculator)"),
 ]
 
-# proto::gen::state::kGrow: what farmland and what grows on it ask of a state - tags of blocks.
+# proto::gen::state::kGrow: what farmland, what grows on it and a carved pumpkin ask of a state - tags of blocks.
 GROW_FLAGS = [
     ("kGrowsCrops", "#grows_crops: as the ground around a crop, it makes it grow faster (CropBlock.getGrowthSpeed)"),
     ("kMaintainsFarmland", "#maintains_farmland: as the block on farmland, it keeps it from becoming dirt again"),
     ("kSupportsCrops", "#supports_crops: a crop stands on it (CropBlock.mayPlaceOn)"),
     ("kSupportsNetherWart", "#supports_nether_wart: nether wart stands on it (NetherWartBlock.mayPlaceOn)"),
     ("kSupportsStemFruit", "#supports_stem_fruit: a stem puts its fruit on it (StemBlock.randomTick)"),
+    ("kCopperTag", "#copper: under a carved pumpkin it is a copper golem (CarvedPumpkinBlock)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -1586,6 +1587,7 @@ struct BlockInfo {
                                 //   under it must have; kSmallDripleaf: [0] the same, [1] the bit it asks for in water
                                 // kGate, kTrapdoor, kDoor: [0] the sound of its opening, [1] of its closing,
                                 //   [2] kOpensByHand | kOpensByWind
+                                // kCrop: (and 0x200 / 0x400 in [1]: what bone meal adds - a third of two to five, or one)
                                 // kCrop: [1] the age it grows to, and 0x100 if its random
                                 //   tick draws one in three first, [2] the state it is at that age where that is another block
                                 // kStem: [0] its fruit, [1] the first state of the attached stem (facing north, south, west,
@@ -1735,6 +1737,7 @@ namespace proto::gen {
     copper_chests = tagged("copper_chests")
     wind_proof = tagged("blocks_wind_charge_explosions")
     t.append(f"inline constexpr BlockInfo kBlocks[{len(ext_blocks)}] = {{\n")
+    no_bone_meal: set[str] = set()
     for b in ext_blocks:
         name = b["name"]
         item = ext_items.get(b["item"])
@@ -1798,11 +1801,11 @@ namespace proto::gen {
             alt = [sound(gb["fields"]["openSound"]), sound(gb["fields"]["closeSound"]), first[bare] if waxed else 0]
         elif own_kind == "kCrop":
             # The state of an age is first_state + age: `age` is the one property, from 0.
-            top, draws, grown = gen_game.CROPS[gb["class"][0]]
+            top, draws, grown, meal = gen_game.CROPS[gb["class"][0]]
             ages = [p["values"] for p in gb["properties"] if p["name"] == "age"]
             if len(gb["properties"]) != 1 or not ages or ages[0] != [str(a) for a in range(top + (0 if grown else 1))]:
                 die(f"{name}: a crop whose states are not its ages 0..{top}")
-            alt = [0, top | (0x100 if draws else 0), default_of(grown) if grown else 0]
+            alt = [0, top | (0x100 if draws else 0) | meal, default_of(grown) if grown else 0]
         elif own_kind in ("kStem", "kAttachedStem"):
             # What a stem stands on and what its fruit lies on are tags its block names, one a fruit: they
             # are the tags of state::kGrow, whichever fruit it is.
@@ -1856,6 +1859,10 @@ namespace proto::gen {
                         into, ext_items.get(into["item"]), ported_of[nxt]):
                     die(f"{name}: weathers into {nxt}, which has other properties or cannot be in the world")
                 next_stage = first[nxt]
+        # BoneMealItem.growCrop asks the block: one that can be in the world is either ported for it, or named.
+        if (kind or ported) and "BonemealableBlock" in gb["interfaces"] and not any(
+                c in gen_game.BONEMEAL or c in gen_game.UNPORTED_BONEMEAL for c in gb["class"]):
+            no_bone_meal.add(gb["class"][0])
         # BlockItem.place plays getSoundType(state).getPlaceSound(): one sound a block here.
         if kind and "getSoundType" in gb["hooks"]:
             die(f"{name}: placeable, and {gb['hooks']['getSoundType']}.getSoundType says which sound by more than the block")
@@ -1879,6 +1886,9 @@ namespace proto::gen {
                  f"block_kind::{own_kind}, "
                  f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
                  f"// {name.split(':', 1)[1]}\n")
+    if no_bone_meal:
+        die(f"BonemealableBlock classes of blocks that can be in the world, in neither gen_game.BONEMEAL nor "
+            f"UNPORTED_BONEMEAL: {sorted(no_bone_meal)}")
     t.append("};\n\n")
 
     itf = {name: value for name, value, _ in ITEM_FLAGS}
@@ -1988,7 +1998,9 @@ namespace proto::gen {
         return bool(placement_kind(blk, ext_items.get(blk.get("item")), ported_of[name]))
 
     t.append(gen_game.block_transforms(vanilla, game, block_ids, first, in_world, sound,
-                                       sorted(item_ids, key=item_ids.get), item_default_components))
+                                       sorted(item_ids, key=item_ids.get), item_default_components,
+                                       lambda tag: [n for n, i in sorted(block_ids.items(), key=lambda kv: kv[1])
+                                                    if i in tagged(tag.split(":", 1)[1])]))
 
     # Collision boxes: kCollisionBoxes[kCollisionFirst[id] .. kCollisionFirst[id + 1])
     offsets = [0]

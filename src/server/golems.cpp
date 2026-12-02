@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Golems out of blocks: a carved pumpkin or a jack o'lantern that comes to be on two blocks of
-// snow is a snow golem, on a T of four blocks of iron an iron golem.
+// snow is a snow golem, on a T of four blocks of iron an iron golem, on a block of copper (#copper)
+// a copper golem.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   CarvedPumpkinBlock (onPlace, trySpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks)
@@ -12,9 +13,9 @@
 // first that fits is taken, which decides where the golem stands.
 //
 // What is NOT here:
-//   * the copper golem (a pumpkin on a block of copper): the golem is as weathered as its block
-//     was, which nothing keeps of an entity here, and the block becomes a chest - neither is done,
-//     so none is made;
+//   * what vanilla does besides for the copper golem: the golem is as weathered as its block was
+//     (CopperGolem.spawn - data of its own, which nothing keeps of an entity here: it is new copper),
+//     and the block becomes a copper chest (replaceCopperBlockWithChest) - here it goes like the pumpkin;
 //   * IronGolem.setPlayerCreated: a golem's own data, which nothing keeps; nothing here reads it;
 //   * what a golem does (no mob has a brain): it stands where it was made;
 //   * the advancement.
@@ -30,10 +31,12 @@ namespace {
 struct Pattern {
     i32 width, height;
     const char* cells;  // rows from the top: ^ the pumpkin, # the body, ~ air, anything else whatever is there
-    BlockState body;
+    BlockState body;    // the block of #...
+    u8 body_tag;        // ...or, if this is not 0, the bit of state::kGrow a state of it has
 };
-constexpr Pattern kSnowGolem{1, 3, "^##", static_cast<BlockState>(gen::block::kSnowBlock)};
-constexpr Pattern kIronGolem{3, 3, "~^~###~#~", static_cast<BlockState>(gen::block::kIronBlock)};
+constexpr Pattern kSnowGolem{1, 3, "^##", static_cast<BlockState>(gen::block::kSnowBlock), 0};
+constexpr Pattern kIronGolem{3, 3, "~^~###~#~", static_cast<BlockState>(gen::block::kIronBlock), 0};
+constexpr Pattern kCopperGolem{1, 2, "^#", 0, world::state::kCopperTag};
 
 struct Match {
     BlockPos corner;
@@ -56,7 +59,9 @@ bool fits(const Pattern& p, char c, BlockState state) {
         case '^':  // "state.is(Blocks.CARVED_PUMPKIN) || state.is(Blocks.JACK_O_LANTERN)"
             return world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kCarvedPumpkin)) ||
                    world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kJackOLantern));
-        case '#': return world::block_of(state) == world::block_of(p.body);
+        case '#':
+            return p.body_tag ? (world::state::kGrow[state] & p.body_tag) != 0
+                              : world::block_of(state) == world::block_of(p.body);
         case '~': return world::is_air(state);
         default: return true;
     }
@@ -85,7 +90,8 @@ bool find(const Pattern& p, BlockPos at, const StateAt& state_at, Match& m) {
 
 }  // namespace
 
-// CarvedPumpkinBlock.trySpawnGolem, from its onPlace: the snow golem first, then the one of iron.
+// CarvedPumpkinBlock.trySpawnGolem, from its onPlace: the snow golem first, then the one of iron,
+// then the one of copper - which stands where the pumpkin was.
 void Game::try_spawn_golem(BlockPos pos) {
     const auto state_at = [&](BlockPos p) { return state_for_client(p); };
     const auto make = [&](const Pattern& p, u32 type, i32 right, i32 down) {
@@ -108,7 +114,8 @@ void Game::try_spawn_golem(BlockPos pos) {
         return true;
     };
     if (make(kSnowGolem, gen::entity_type::kSnowGolem, 0, 2)) return;
-    make(kIronGolem, gen::entity_type::kIronGolem, 1, 2);
+    if (make(kIronGolem, gen::entity_type::kIronGolem, 1, 2)) return;
+    make(kCopperGolem, gen::entity_type::kCopperGolem, 0, 0);
 }
 
 }  // namespace server

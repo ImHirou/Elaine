@@ -59,5 +59,6 @@ u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]);
 // ...and a table by itself (a row of gen::loot::kTables): what a click on a block gives.
 u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]);
 extern const u32 kCarvePumpkin;  // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
+u32 interact_table(u32 index);   // a block transform's own (gen::BlockTransform::loot), as what table_loot takes
 
 }  // namespace server::loot

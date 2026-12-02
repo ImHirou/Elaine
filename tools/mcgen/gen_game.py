@@ -165,7 +165,7 @@ PORTED_BLOCKS = {
     "WeatheringLanternBlock": ("kLantern", "kPlaceLantern", _LANTERN | _WEATHERS),
     "WeatheringCopperGrateBlock": ("kPlain", "kPlaceWaterlogged", _GRATE | _WEATHERS),
     # ---- plants: VegetationBlock - they stand on what their class says they may (PLANT_SUPPORT),
-    # and break when that goes. Nothing grows: bone meal is an item's business, and there is none.
+    # and break when that goes. Bone meal does nothing to them yet (UNPORTED_BONEMEAL).
     "FlowerBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape"}),
     "TallGrassBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape"}),
     "BushBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape"}),
@@ -255,8 +255,9 @@ PORTED_BLOCKS = {
 # block getStateForAge(max) is where that is not a state of its own (the torchflower, whose crop
 # has two ages and never says it is grown). BlockInfo::alt of a kCrop: [1] the age and 0x100 for
 # the draw, [2] the grown state or 0.
-CROPS = {"CropBlock": (7, False, None), "CarrotBlock": (7, False, None), "PotatoBlock": (7, False, None),
-         "BeetrootBlock": (3, True, None), "TorchflowerCropBlock": (2, True, "minecraft:torchflower")}
+# ...and getBonemealAgeIncrease: 0x200 a third of CropBlock's two to five (BeetrootBlock), 0x400 one (TorchflowerCropBlock).
+CROPS = {"CropBlock": (7, False, None, 0), "CarrotBlock": (7, False, None, 0), "PotatoBlock": (7, False, None, 0),
+         "BeetrootBlock": (3, True, None, 0x200), "TorchflowerCropBlock": (2, True, "minecraft:torchflower", 0x400)}
 BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
@@ -475,7 +476,7 @@ def ported_block(game_block: dict):
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
-ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace"]
+ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -490,26 +491,54 @@ PORTED_ITEMS = {
     # useOn: copper waxed (server/transformers.cpp; the table is HoneycombItem.WAXABLES). What it
     # does to a sign is the sign's (SignApplicator: server/signs.cpp).
     "HoneycombItem": ("kHoneycomb", {"useOn"}),
+    # useOn: growCrop - what the block it is used on makes of it (BONEMEAL below; server/crops.cpp). Its other
+    # half, growWaterPlant - seagrass and corals on the ground under water - is not done.
+    "BoneMealItem": ("kBoneMeal", {"useOn"}),
+}
+# BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
+# for the kind of each), and the ones that are placeable and take no bone meal here, with what they
+# would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.
+BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "TorchflowerCropBlock", "StemBlock"}
+UNPORTED_BONEMEAL = {
+    "GrassBlock": "grass and flowers around it: placed features in the live world",
+    "NyliumBlock": "the nether's vegetation around it: features that are not ported",
+    "BonemealableFeaturePlacerBlock": "a patch of moss: a feature in the live world",
+    "AzaleaBlock": "an azalea tree: a feature in the live world",
+    "NetherFungusBlock": "a huge fungus: a feature that is not ported",
+    "NetherrackBlock": "the nylium beside it spreads onto it",
+    "RootedDirtBlock": "hanging roots under it: a class that is not ported",
+    "TallGrassBlock": "short grass and the fern grow into their plant of two blocks",
+    "ShortDryGrassBlock": "grows into tall dry grass",
+    "TallDryGrassBlock": "short dry grass beside it",
+    "BushBlock": "another bush beside it",
+    "FireflyBushBlock": "another bush beside it",
+    "FlowerBedBlock": "one more in the block, or one beside it",
+    "TallFlowerBlock": "drops one of itself",
+    "SmallDripleafBlock": "grows into a big dripleaf: a class that is not ported",
 }
 
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
 # is this component naming data/minecraft/block_transformer/axe.json): the transformers whose
 # every transform the server has a word for (block_transforms below, server/transformers.cpp).
-PORTED_TRANSFORMERS = {"minecraft:axe"}
+PORTED_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe"}
 # ...and the ones it leaves alone, with what they would take.
 UNPORTED_TRANSFORMERS = {
-    "minecraft:hoe": "farmland, and the loot of rooted dirt",
     "minecraft:shovel": "the dirt path",
 }
+# BuiltInLootTables that a click on a block runs (Block.dropFromBlockInteractLootTable), by the name the
+# server has for each (gen::loot::k*; a transform names its own by its place here, from 1): shears on a
+# pumpkin, a hoe on rooted dirt.
+INTERACT_TABLES = {"kCarvePumpkin": "minecraft:carve/pumpkin", "kTillRootedDirt": "minecraft:till/rooted_dirt"}
 
 
 def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world, sound, item_names: list,
-                     components_of) -> str:
+                     components_of, tagged) -> str:
     """The tables of BlockTransformer.transformBlock and of HoneycombItem.WAXABLES.
 
     A transform of a ported transformer is a RuleBasedStateProvider whose every rule is "this
     block" -> CopyPropertiesProvider of another block: BlockState.withPropertiesOf, which for
-    two blocks of the same properties is the same offset from the block's first state. A rule
+    two blocks of the same properties is the same offset from the block's first state - or (the
+    hoe's) "a block of this tag, with air on it" -> a state: a rule a block of the tag here. A rule
     whose result the server cannot simulate (`in_world`) is kept with nothing to become: the
     click does nothing there. Anything else stops the generator."""
     names = sorted(n[len("data/minecraft/block_transformer/"):-len(".json")] for n in vanilla.names
@@ -541,8 +570,8 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
         for i, tr in enumerate(json.loads(vanilla.zip.read(f"data/minecraft/block_transformer/{short}.json"))):
             where = f"block transformer {name}, transform {i}"
             extra = set(tr) - {"block_state_provider", "item_damage_per_use", "sound", "particle", "transform_type",
-                               "update_from_neighbors", "disallowed_faces"}
-            if extra:  # loot, drop_strategy, consume_on_use
+                               "update_from_neighbors", "disallowed_faces", "loot", "drop_strategy"}
+            if extra:  # consume_on_use
                 die(f"{where}: {sorted(extra)} - server/transformers.cpp has no word for that")
             provider = tr["block_state_provider"]
             if provider.get("type") != "minecraft:rule_based" or set(provider) != {"type", "rules"}:
@@ -552,22 +581,54 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
             start = len(rules)
             for rule in provider["rules"]:
                 test, then = rule["if_true"], rule["then"]
-                if (set(rule) != {"if_true", "then"} or test.get("type") != "minecraft:matching_blocks"
-                        or set(test) != {"type", "blocks"} or not isinstance(test["blocks"], str)
-                        or then.get("type") != "minecraft:copy_properties" or set(then) != {"type", "source"}
-                        or not isinstance(then["source"], dict) or not set(then["source"]) <= {"id", "properties"}):
-                    die(f"{where}: a rule that is not 'one block becomes another with its properties': {rule}")
-                into = then["source"]["id"]
-                rules.append((block_ids[test["blocks"]], same_properties(test["blocks"], into, where),
-                              f"{test['blocks'].split(':', 1)[1]} -> {into.split(':', 1)[1]}"))
+                if set(rule) != {"if_true", "then"}:
+                    die(f"{where}: a rule of more than a test and a result: {rule}")
+                # The test: which block it is - one, or one of a tag - and (all_of) air on it.
+                air_above = False
+                if test.get("type") == "minecraft:all_of":
+                    above = test.get("predicates", [None, None])[1:]
+                    if (set(test) != {"type", "predicates"} or len(test["predicates"]) != 2 or above != [
+                            {"type": "minecraft:matching_block_tag", "offset": [0, 1, 0], "tag": "minecraft:air"}]):
+                        die(f"{where}: an all_of that is not 'this, and air on it': {test}")
+                    test, air_above = test["predicates"][0], True
+                if test.get("type") == "minecraft:matching_blocks" and set(test) == {"type", "blocks"} and isinstance(test["blocks"], str):
+                    sources = [test["blocks"]]
+                elif test.get("type") == "minecraft:matching_block_tag" and set(test) == {"type", "tag"}:
+                    sources = tagged(test["tag"])
+                else:
+                    die(f"{where}: a test server/transformers.cpp has no word for: {test}")
+                for source in sources:
+                    if then.get("type") == "minecraft:copy_properties" and set(then) == {"type", "source"} and isinstance(
+                            then["source"], dict) and set(then["source"]) <= {"id", "properties"}:
+                        into, exact = then["source"]["id"], 0
+                        state = same_properties(source, into, where)
+                    elif "type" not in then and "id" in then and set(then) <= {"id", "properties"}:
+                        # A state as it is written: every property of the block named, or none where it has none.
+                        into, exact, props = then["id"], 1, game["blocks"][then["id"]]["properties"]
+                        if {p["name"] for p in props} != set(then.get("properties", {})):
+                            die(f"{where}: {then} does not say every property of its block")
+                        state = first[into] + sum(p["values"].index(then["properties"][p["name"]]) * p["stride"] for p in props)
+                        state = state if in_world(source) and in_world(into) else 0
+                    else:
+                        die(f"{where}: a result that is neither a block with the properties of the old one nor a state: {then}")
+                    rules.append((block_ids[source], state, exact | (2 if air_above else 0),
+                                  f"{source.split(':', 1)[1]} -> {into.split(':', 1)[1]}"))
             flags = (1 if tr.get("update_from_neighbors", True) else 0) | (2 if tr.get("transform_type") == "copper_chest" else 0)
+            # What the click gives besides (Block.dropFromBlockInteractLootTable), and from where (DropStrategy).
+            strategy = tr.get("drop_strategy", "from_middle")
+            if strategy not in ("from_middle", "clicked_face") or ("loot" not in tr and "drop_strategy" in tr):
+                die(f"{where}: drop_strategy {strategy}")
+            flags |= 4 if strategy == "clicked_face" else 0
+            if "loot" in tr and tr["loot"] not in INTERACT_TABLES.values():
+                die(f"{where}: its loot table {tr['loot']} is not one of gen_game.INTERACT_TABLES")
+            loot = 1 + list(INTERACT_TABLES.values()).index(tr["loot"]) if "loot" in tr else 0
             if tr.get("transform_type", "single_block") not in types or tr.get("particle", "none") not in particles:
                 die(f"{where}: a transform type or a particle that is none")
             damage = tr.get("item_damage_per_use", 0)
             if not isinstance(damage, int) or not 0 <= damage <= 255:
                 die(f"{where}: item_damage_per_use {damage}")
             transforms.append((start, len(rules) - start, sound(tr["sound"]), particles[tr.get("particle", "none")],
-                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"], damage))
+                               sum(1 << faces.index(f) for f in tr.get("disallowed_faces", [])), flags, tr["sound"], damage, loot))
         transformer_first.append(len(transforms))
     if any(v >= 1 << 16 for tr in transforms for v in tr[:4]) or len(transforms) > 255:
         die("the block transforms do not fit their table")
@@ -582,22 +643,26 @@ def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world
          "    unsigned char disallowed_faces;    // a bit a Direction\n"
          "    unsigned char flags;               // kTransformFromNeighbors | kTransformCopperChest\n"
          "    unsigned char item_damage;         // itemDamagePerUse: what the stack wears by (hurtAndBreak)\n"
+         "    unsigned char loot;                // what the click gives besides: gen::loot::kInteractTables[loot], 0 = nothing\n"
          "};\n"
          "inline constexpr unsigned char kTransformFromNeighbors = 1;  // updateFromNeighbors: Block.updateFromNeighbourShapes first\n"
          "inline constexpr unsigned char kTransformCopperChest = 2;    // TransformType.COPPER_CHEST: the other half is shown too\n"
+         "inline constexpr unsigned char kTransformDropAtFace = 4;     // DropStrategy.CLICKED_FACE: its loot comes out of the face clicked\n"
          "// A rule: this block becomes that one with its properties (CopyPropertiesProvider) - `into` is the\n"
-         "// first state of it, the offset stays. 0: a block the server cannot simulate, nothing is done.\n"
-         "struct TransformRule {\n    unsigned short block, into;\n};\n"]
+         "// first state of it, the offset stays - or (kRuleExact) the state `into` as it is. 0: a block the server\n"
+         "// cannot simulate, nothing is done. kRuleAirAbove: only with air (#air) on the block.\n"
+         "struct TransformRule {\n    unsigned short block, into;\n    unsigned char flags;\n};\n"
+         "inline constexpr unsigned char kRuleExact = 1, kRuleAirAbove = 2;\n"]
     t.append("// The transformers by name, sorted: kTransforms[kTransformerFirst[i] .. kTransformerFirst[i + 1]).\n"
              f"// {', '.join(names)}; without transforms: not ported (gen_game.py, UNPORTED_TRANSFORMERS).\n"
              f"inline constexpr unsigned char kTransformerFirst[{len(transformer_first)}] = {{"
              f"{', '.join(map(str, transformer_first))}}};\n")
     t.append(f"inline constexpr BlockTransform kTransforms[{max(len(transforms), 1)}] = {{\n")
     for tr in transforms:
-        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}, {tr[7]}}},  // {tr[6].split(':', 1)[1]}\n")
+        t.append(f"    {{{tr[0]}, {tr[1]}, {tr[2]}, {tr[3]}, 0x{tr[4]:02X}, {tr[5]}, {tr[7]}, {tr[8]}}},  // {tr[6].split(':', 1)[1]}\n")
     t.append(f"}};\ninline constexpr TransformRule kTransformRules[{max(len(rules), 1)}] = {{\n")
     for r in rules:
-        t.append(f"    {{{r[0]}, {r[1]}}},  // {r[2]}\n")
+        t.append(f"    {{{r[0]}, {r[1]}, {r[2]}}},  // {r[3]}\n")
     t.append("};\n")
     # ItemStack.get(BLOCK_TRANSFORMER) of a stack whose patch says nothing of it: the item's own.
     of = []

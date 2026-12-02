@@ -148,8 +148,12 @@ struct BlockTransform {
     bool from_neighbors;     // updateFromNeighbors: the new state takes its shape first
     bool copper_chest;       // TransformType.COPPER_CHEST: the other half of a pair shows it too
     u32 item_damage;         // itemDamagePerUse: what the stack that did it wears by
+    bool exact;              // `into` is the state itself, whatever the old one was (a hoe's farmland)
+    u32 loot;                // what the click gives besides: a row of gen::loot::kInteractTables, 0 = nothing
+    bool drop_at_face;       // DropStrategy.CLICKED_FACE: that comes out of the face that was clicked
 };
-bool block_transform(u32 transformer, u32 block, u32 face, BlockTransform& out);
+// `air_above`: the block over it is air (#air) - a rule may ask.
+bool block_transform(u32 transformer, u32 block, u32 face, bool air_above, BlockTransform& out);
 // Block.getStateDefinition(): a block's properties in order. The state with value index v_i of
 // property i is first_state + sum(v_i * stride_i).
 struct BlockProperty {

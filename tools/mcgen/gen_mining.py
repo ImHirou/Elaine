@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 
+import gen_game
 from mcgen import die
 
 # The methods of a block's class that only a player's breaking runs (ServerPlayerGameMode: attack and
@@ -344,7 +345,7 @@ namespace proto::gen::mining {
     # EntityType.getDefaultLootTable, by entity type id
     types = {t["name"]: t for t in game["entities"]["types"]}
     entity_tables = [loot.entity_table(types[name].get("loot_table")) for name in sorted(entity_ids, key=entity_ids.get)]
-    interact = {k: loot.interact_table(name) for k, name in INTERACT_TABLES.items()}
+    interact = {k: loot.interact_table(name) for k, name in gen_game.INTERACT_TABLES.items()}
     return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, cfloat32, interact)}
 
 
@@ -389,11 +390,6 @@ FORMULAS = {"minecraft:ore_drops": "kOreDrops", "minecraft:uniform_bonus_count":
             "minecraft:binomial_with_bonus_count": "kBinomialBonus"}
 ENTRY_KINDS = ["kItem", "kAlternatives", "kDynamic", "kEmpty", "kTable", "kTagItems"]
 NONE = 0xFFFF
-
-
-# BuiltInLootTables that a click on a block runs (Block.dropFromBlockInteractLootTable), by the name the
-# server has for each (gen::loot::k*): shears on a pumpkin.
-INTERACT_TABLES = {"kCarvePumpkin": "minecraft:carve/pumpkin"}
 
 
 class LootCompiler:
@@ -969,6 +965,8 @@ struct Enchanted {
             o.append("    " + ", ".join(map(str, entity_tables[k:k + 24])) + ",\n")
         o.append("};\n// The tables the game's code names for what a click on a block gives (BuiltInLootTables), as rows of kTables.\n")
         o.extend(f"inline constexpr unsigned short {k} = {at};\n" for k, at in interact.items())
+        o.append(f"// ...and by their place in gen_game.INTERACT_TABLES, from 1 (BlockTransform::loot).\n"
+                 f"inline constexpr unsigned short kInteractTables[{len(interact) + 1}] = {{0, {', '.join(map(str, interact.values()))}}};\n")
         # Mob.dropCustomDeathLoot: what the enchantments say of the chance that something a mob wears drops - the two
         # effect components EnchantmentHelper asks for there, each of one enchantment in the jar.
         drops, keeps = [], []

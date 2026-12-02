@@ -222,6 +222,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             } else if (held.info().kind == gen::item_kind::kHoneycomb) {
                 used = use_honeycomb(pi, u);
                 if (used != Used::kPass) consume(pi, u.hand);
+            } else if (held.info().kind == gen::item_kind::kBoneMeal) {
+                used = use_bone_meal(pi, u);
+                if (used != Used::kPass) consume(pi, u.hand);
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);

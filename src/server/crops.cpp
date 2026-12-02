@@ -174,4 +174,39 @@ void Game::tick_stem(BlockState state, BlockPos pos) {
     set_block(pos, static_cast<BlockState>(info.alt[1] + (dir - world::kNorth)));  // `facing`: north, south, west, east
 }
 
+// BoneMealItem.useOn -> growCrop: what the block that was clicked makes of it - if it takes bone meal now
+// (isValidBonemealTarget) it is used up, whether it helped or not (isBonemealSuccess: of these, always),
+// and seen and heard to (level event 1505). A crop is two to five stages older (CropBlock.growCrops; a
+// beetroot a third of that, the torchflower's one); a stem too, and grown it has a random tick of its own
+// at once (StemBlock.performBonemeal).
+Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
+    const BlockPos pos = u.pos;
+    const BlockState state = state_for_client(pos);
+    const BlockInfo& info = world::block_info_of(state);
+    const u32 age = state - info.first_state;
+    switch (info.kind) {
+        case block_kind::kCrop: {
+            const u32 top = info.alt[1] & 0xFFu;
+            if (age >= top) return Used::kPass;
+            u32 by = 1;
+            if (!(info.alt[1] & 0x400)) by = random_int(4) + 2;  // Mth.nextInt(level.getRandom(), 2, 5)
+            if (info.alt[1] & 0x200) by /= 3;
+            const u32 to = std::min(top, age + by);
+            set_block(pos, to < info.state_count ? static_cast<BlockState>(info.first_state + to) : info.alt[2], kUpdateClients);
+            break;
+        }
+        case block_kind::kStem: {
+            if (age == 7) return Used::kPass;
+            const u32 to = std::min<u32>(7, age + random_int(4) + 2);
+            const BlockState now = static_cast<BlockState>(info.first_state + to);
+            set_block(pos, now, kUpdateClients);
+            if (to == 7) tick_stem(now, pos);
+            break;
+        }
+        default: return Used::kPass;  // (a BonemealableBlock that is not ported for it: gen_game.UNPORTED_BONEMEAL)
+    }
+    level_event(1505, pos, 15);  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH
+    return Used::kSuccessServer;
+}
+
 }  // namespace server

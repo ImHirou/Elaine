@@ -19,6 +19,7 @@
 // (ItemStack.hurtAndBreak: Game::hurt_and_break) - but in the hand of a creative player.
 #include "item/codec.hpp"
 #include "server/game.hpp"
+#include "server/loot.hpp"
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -77,11 +78,22 @@ Game::Used Game::transform_block(u32 pi, const sb::UseItemOn& u, const ItemStack
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
     const world::BlockInfo& was = world::block_info_of(old);
     world::BlockTransform transform;
-    if (!world::block_transform(transformer, world::block_of(old), u.direction, transform)) return Used::kPass;
+    const bool air_above = world::is_air(state_for_client({pos.x, pos.y + 1, pos.z}));  // (BlockState.isAir: the blocks of #air)
+    if (!world::block_transform(transformer, world::block_of(old), u.direction, air_above, transform)) return Used::kPass;
     if (!transform.into) return Used::kPass;  // (a block this server cannot simulate: left as it is)
     // CopyPropertiesProvider: the new block withPropertiesOf the old state.
-    BlockState now = static_cast<BlockState>(transform.into + (old - was.first_state));
+    // ...or the state a rule names as it is (the hoe's farmland).
+    BlockState now = static_cast<BlockState>(transform.exact ? transform.into : transform.into + (old - was.first_state));
     if (transform.from_neighbors) now = update_from_neighbour_shapes(now, pos);
+    // "loot.ifPresent(... Block.dropFromBlockInteractLootTable ...)": what the old block gives the tool, out of
+    // its middle or out of the face that was clicked (DropStrategy) - the roots of rooted dirt.
+    if (transform.loot) {
+        std::vector<ItemStack> drops;
+        block_drops(old, pos, held, true, drops, loot::interact_table(transform.loot));
+        for (ItemStack& stack : drops)
+            transform.drop_at_face ? pop_resource_from_face(pos, u.direction, std::move(stack))
+                                   : pop_resource(pos, std::move(stack));
+    }
     set_block(pos, now);
     play_sound(transform.sound, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, pi);
     if (transform.level_event) level_event(transform.level_event, pos, 0, pi);

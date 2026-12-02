@@ -320,6 +320,7 @@ u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]) {
 }
 
 const u32 kCarvePumpkin = rows::kCarvePumpkin;
+u32 interact_table(u32 index) { return index < std::size(rows::kInteractTables) ? rows::kInteractTables[index] : 0; }
 
 u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]) {
     if (!table) return 0;

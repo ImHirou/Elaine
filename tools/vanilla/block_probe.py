@@ -871,6 +871,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     if console and random_ticks and wanted():
         at = place(38)
         hotbar("kWheatSeeds")
+        b.give(36 + 1, "kIronHoe", 1)                          # (a tool comes one at a time)
+        b.give(36 + 2, "kBoneMeal", 64)
+        b.give(36 + 3, "kTorchflowerSeeds", 64)
         grass, dirt, farmland = mc.BLOCK["kGrassBlock"], mc.BLOCK["kDirt"], mc.BLOCK["kFarmland"]
         random_ticks(True)
         idle(4)
@@ -899,6 +902,24 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("...farmland far from the water: dirt again, and grass before long", ticks=600,
              action=lambda: setblock(at(6, 0, 6), "minecraft:farmland"),
              until=lambda blocks: blocks.get(at(6, 0, 6)) == grass, about=[at(6, 0, 6)])
+        # The hoe (a block transformer). What it makes lies under random ticks: farmland is wet near the water,
+        # dirt in the open is grass before long - which is what each step waits for.
+        step("B tills the grass by the water with a hoe: farmland, and wet through", lambda: (b.select(1), b.use(at(1, 0, 1))), ticks=400,
+             until=lambda blocks: blocks.get(at(1, 0, 1)) == farmland + 7, about=[at(1, 0, 1)])
+        step("...coarse dirt: dirt - grass, before long", ticks=600,
+             action=lambda: (setblock(at(2, 0, 1), "minecraft:coarse_dirt"), lock.sync(), b.use(at(2, 0, 1))),
+             until=lambda blocks: blocks.get(at(2, 0, 1)) == grass, about=[at(2, 0, 1)])
+        step("...rooted dirt: the same, and its roots come out", ticks=600,
+             action=lambda: (setblock(at(1, 0, 3), "minecraft:rooted_dirt"), lock.sync(), b.use(at(1, 0, 3))),
+             until=lambda blocks: blocks.get(at(1, 0, 3)) == grass, about=[at(1, 0, 3)])
+        # Bone meal. How much it adds to most crops is chance; to the torchflower's it is one stage: twice is the
+        # flower, each time seen (level event 1505), and a third time is nothing. (The game stands while B clicks.)
+        step("B sows a torchflower on the farmland it tilled and puts bone meal on it three times: the flower", ticks=2,
+             action=lambda: (b.select(3), b.use(at(1, 0, 1)), b.select(2), b.use(at(1, 1, 1)), b.use(at(1, 1, 1)), b.use(at(1, 1, 1)),
+                             b.select(1)),
+             about=[at(1, 1, 1), at(1, 0, 1)])
+        step("B takes the hoe to stone, and to dirt with a stone on it: nothing", ticks=4,
+             action=lambda: (b.use(at(3, 1, 4)), b.use(at(3, 0, 4), face=NORTH, cursor=side[NORTH])), about=[at(3, 1, 4), at(3, 0, 4)])
         # A stem with stone on three sides has one side for its fruit: which side is chance no more.
         pumpkin, stem = mc.BLOCK["kPumpkin"], mc.BLOCK["kPumpkinStem"]
         step("the console sets a pumpkin's stem on farmland, stone on three sides of it: a pumpkin south of it", ticks=2000,
@@ -923,6 +944,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         at = place(40)
         hotbar("kSnowBlock", "kCarvedPumpkin", "kIronBlock", "kJackOLantern", "kPumpkin")
         b.give(36 + 5, "kShears", 1)                           # (a tool comes one at a time)
+        b.give(36 + 6, "kCopperBlock", 64)
         console("gamerule minecraft:mob_griefing false")       # (vanilla's: no snow under the golem. Ours has no such rule)
         idle(2)
         step("B stands two blocks of snow on each other", lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1))))
@@ -941,6 +963,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1)), b.select(4), b.use(at(2, 2, 1)), b.select(5),
                              against(at(2, 3, 1), SOUTH)))
         step("the console takes it away", lambda: console("tp @e[type=minecraft:snow_golem] ~ -200 ~"), ticks=4, loose=True)
+        # (Vanilla leaves a copper chest where the block was; here the block goes: the pumpkin's place is compared.)
+        step("B puts a carved pumpkin on a block of copper: a copper golem, and the pumpkin gone", ticks=2,
+             action=lambda: (b.select(6), b.use(at(1, 0, 1)), b.select(1), b.use(at(1, 1, 1))), about=[at(1, 2, 1)])
+        step("the console takes it away", ticks=4, loose=True,
+             action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), setblock(at(1, 1, 1), "minecraft:air")))
         console("kill @e[type=minecraft:item]")
         console("gamerule minecraft:mob_griefing true")
         idle(2)

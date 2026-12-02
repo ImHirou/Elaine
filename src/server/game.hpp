@@ -859,6 +859,7 @@ class Game {
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
     void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
+    void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);
     void spawn_destroy_particles(proto::BlockPos pos, world::BlockState state);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
@@ -1009,6 +1010,7 @@ class Game {
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
     // ---- a block made another by an item: wax, an axe (server/transformers.cpp)
     Used use_honeycomb(u32 pi, const proto::sb::UseItemOn& u);
+    Used use_bone_meal(u32 pi, const proto::sb::UseItemOn& u);  // (server/crops.cpp)
     Used transform_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
     // ---- spawn eggs (server/spawn_eggs.cpp)
     Used use_spawn_egg(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);

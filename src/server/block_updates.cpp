@@ -191,6 +191,20 @@ void Game::pop_resource(BlockPos pos, ItemStack stack) {
     spawn_item(std::move(stack), x, y, z, kPopPickupDelay);
 }
 
+// Block.popResourceFromFace: out of a face of the block, and away from it - half an item beyond the
+// face, anywhere along the other two axes. (An item is a quarter of a block each way.)
+void Game::pop_resource_from_face(BlockPos pos, u32 face, ItemStack stack) {
+    const i32 sx = world::kStepX[face], sy = world::kStepY[face], sz = world::kStepZ[face];
+    const auto between = [&](double lo, double hi) { return lo + random_double() * (hi - lo); };  // Mth.nextDouble
+    const double x = pos.x + 0.5 + (sx == 0 ? between(-0.25, 0.25) : sx * (0.5 + 0.125));
+    const double y = pos.y + 0.5 + (sy == 0 ? between(-0.25, 0.25) : sy * (0.5 + 0.125)) - 0.125;
+    const double z = pos.z + 0.5 + (sz == 0 ? between(-0.25, 0.25) : sz * (0.5 + 0.125));
+    const double vx = sx == 0 ? between(-0.1, 0.1) : sx * 0.1;
+    const double vy = sy == 0 ? between(0.0, 0.1) : sy * 0.1 + 0.1;
+    const double vz = sz == 0 ? between(-0.1, 0.1) : sz * 0.1;
+    spawn_item(std::move(stack), x, y, z, vx, vy, vz, kPopPickupDelay, 0);
+}
+
 // ServerLevel.levelEvent(source, type, pos, data): to everyone within 64 blocks - but for the
 // player that caused it (`except`), whose client has shown it already.
 void Game::level_event(u32 type, BlockPos pos, i32 data, u32 except) {

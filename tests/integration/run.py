@@ -3448,12 +3448,109 @@ def golems_are_built(srv: Server):
     assert all(changes.get(p) == AIR for p in ((8, -60, 10), (7, -59, 10), (8, -59, 10), (9, -59, 10), (8, -58, 10))), changes
     (golem,) = golems("kIronGolem")
     assert golem.pos == (8.5, -59.95, 10.5), golem.pos
+    # Copper, of any age and waxed or not: a copper golem, where the pumpkin was.
+    put((12, -60, 10), "waxed_weathered_copper")
+    changes = put((12, -59, 10), "carved_pumpkin")
+    assert changes.get((12, -60, 10)) == AIR and changes.get((12, -59, 10)) == AIR, changes
+    (golem,) = golems("kCopperGolem")
+    assert golem.pos == (12.5, -58.95, 10.5), golem.pos
     # Lying down: the pattern may be turned any way.
     put((4, -60, 12), "snow_block")
     put((5, -60, 12), "snow_block")
     changes = put((6, -60, 12), "carved_pumpkin")
     assert all(changes.get((x, -60, 12)) == AIR for x in (4, 5, 6)), changes
     assert len(golems("kSnowGolem")) == 2
+
+
+@test()
+def a_hoe_tills(srv: Server):
+    """A hoe on grass with air on it makes farmland, on coarse dirt dirt, and takes the roots out of rooted
+    dirt - out of the face it is used on; it does nothing under a block, to a bottom face, or to stone."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def till(pos: tuple, face: int = 1) -> dict:
+        till.seq += 1
+        click(a, pos, face, seq=till.seq)
+        return collect(a)
+    till.seq = 0
+
+    give(a, 36, I["kIronHoe"], 1)
+    sounds = len(a.sounds)
+    assert till((8, -61, 6)).get((8, -61, 6)) == B["kFarmland"]
+    assert not a.sounds[sounds:], "the one who tills hears it by itself"
+    assert till((8, -61, 6)).get((8, -61, 6), B["kFarmland"]) == B["kFarmland"]      # farmland is tilled no further
+    put((10, -60, 6), "stone")
+    assert till((10, -61, 6), face=4).get((10, -61, 6), B["kGrassBlock"]) == B["kGrassBlock"]   # no air on it
+    assert till((10, -60, 6)).get((10, -60, 6), B["kStone"]) == B["kStone"]
+    put((12, -61, 6), "coarse_dirt")
+    assert till((12, -61, 6), face=0).get((12, -61, 6), B["kCoarseDirt"]) == B["kCoarseDirt"]   # not by its bottom
+    assert till((12, -61, 6)).get((12, -61, 6)) == B["kDirt"]
+    # Rooted dirt, whatever is on it: dirt, and hanging roots out of the face.
+    put((14, -60, 6), "rooted_dirt")
+    put((14, -59, 6), "stone")
+    assert till((14, -60, 6), face=4).get((14, -60, 6)) == B["kDirt"]
+    (roots,) = [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kItem"]]
+    x, y, z = roots.spawned[0]
+    assert x == 14 - 0.125 and -60.0 + 0.125 <= y <= -60.0 + 0.625 and 6.25 <= z <= 6.75, roots.spawned
+
+
+@test()
+def bone_meal_grows_crops(srv: Server):
+    """Bone meal on a crop: two to five stages older at a time, seen and heard to (level event 1505), up to
+    its last age and no further; a beetroot by a third of that, the torchflower's crop by one; a stem
+    too; nothing on stone. (No random ticks here: what grows, grows by the bone meal.)"""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def meal(pos: tuple) -> tuple:
+        """One click with bone meal: (the state the block is told to be, was level event 1505 seen there)."""
+        meal.seq += 1
+        events = len(a.level_events)
+        click(a, pos, 1, seq=meal.seq)
+        changed = collect(a)
+        return changed.get(pos), any(e[0] == 1505 and e[1] == pos and e[2] == 15 for e in a.level_events[events:])
+    meal.seq = 0
+
+    give(a, 36, I["kBoneMeal"], 64)
+    for x, (crop, first, top, steps) in enumerate((("wheat", B["kWheat"], 7, range(2, 6)), ("beetroots", B["kBeetroots"], 3, (0, 1)),
+                                                   ("torchflower_crop", B["kTorchflowerCrop"], 2, (1,)),
+                                                   ("pumpkin_stem", B["kPumpkinStem"], 7, range(2, 6)))):
+        pos = (4 + 2 * x, -60, 6)
+        put((pos[0], -61, 6), "farmland")
+        put(pos, crop)
+        age, clicks = 0, 0
+        while age < top:
+            state, seen = meal(pos)
+            clicks += 1
+            assert seen and clicks < 40, (crop, age, clicks)
+            if crop == "torchflower_crop" and age == 1:
+                assert state == B["kTorchflower"]
+                break
+            if state is None or state == first + age:      # (a beetroot: a third of two is nothing - and it is used up all the same)
+                assert 0 in steps, (crop, age)
+                continue
+            if crop == "pumpkin_stem" and state not in range(first, first + 8):
+                break                                      # (grown, it bore its fruit in the same click: the attached stem)
+            assert state - first - age in steps or state - first == top, (crop, age, state - first)
+            age = state - first
+        if crop != "pumpkin_stem":
+            assert not meal(pos)[1], f"grown {crop} takes no more"
+    assert not meal((8, -61, 10))[1]                      # grass: not ported for it - nothing, and nothing used
 
 
 @test()
