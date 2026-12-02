@@ -386,6 +386,13 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     // to give way as well, under the build height's last block.
     if (two_halves(block.kind) && !(at.y < world_.max_y() && replaceable(state_for_client({at.x, at.y + 1, at.z}), replacing)))
         return false;
+    // AbstractBedBlock.getStateForPlacement: the head lies beyond the foot, the way the player looks,
+    // and what is there has to give way.
+    if (kind == block_flag::kPlaceBed) {
+        const u32 facing = horizontal_direction(ents_.yaw[pi]);
+        if (!replaceable(state_for_client({at.x + world::kStepX[facing], at.y, at.z + world::kStepZ[facing]}), false))
+            return false;
+    }
     const BlockState state = state_for_placement(pi, u, block, kind, at, replacing);
     if (state == world::Section::kNoState) return false;  // getPlacementState: null
     // BlockItem.canPlace: the block can be there (canSurvive), and nobody stands there.
@@ -402,6 +409,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
         if (placed.kind == gen::block_kind::kDoor) door_placed(at, world_.block(at.x, at.y, at.z));
         if (two_halves(placed.kind) && placed.kind != gen::block_kind::kDoor)
             double_plant_placed(at, world_.block(at.x, at.y, at.z));
+        if (placed.kind == gen::block_kind::kBed) bed_placed(at, world_.block(at.x, at.y, at.z));
     }
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player
@@ -515,6 +523,7 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceDoor: return openable_for_placement(pi, u, block, kind, at, replacing_clicked);
         case block_flag::kPlaceDoublePlant:
         case block_flag::kPlaceDripleaf: return double_plant_for_placement(pi, block, kind, at);
+        case block_flag::kPlaceBed: return bed_for_placement(pi, block);
         case block_flag::kPlaceDefault: return block.default_state;                       // Block.getStateForPlacement
         default: return shaped_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/block_shapes.cpp
     }

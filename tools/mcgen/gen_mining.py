@@ -38,6 +38,9 @@ MINING_HOOKS = {
     # stand; playerDestroy then is Block's for air, which drops nothing (Game::destroy_block, by the block's kind).
     ("playerWillDestroy", "DoublePlantBlock"): "kNone",
     ("playerDestroy", "DoublePlantBlock"): "kNone",
+    # AbstractBedBlock.playerWillDestroy: a creative player's breaking of the foot takes the head without a drop:
+    # block_kind::kBed, in Game::player_will_destroy.
+    ("playerWillDestroy", "AbstractBedBlock"): "kNone",
     # IceBlock.playerDestroy: water where the ice was, unless the tool keeps ice from melting.
     ("playerDestroy", "IceBlock"): "kIce",
     # InfestedBlock.spawnAfterBreak: a silverfish, unless the tool keeps it in.

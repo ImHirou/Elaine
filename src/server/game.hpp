@@ -828,6 +828,7 @@ class Game {
     void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);
+    void spawn_destroy_particles(proto::BlockPos pos, world::BlockState state);
     void update_neighbors_at(proto::BlockPos pos, u32 source_block);
     void update_neighbour_shapes(world::BlockState state, proto::BlockPos pos, u32 flags, i32 limit);
     void add_update(const NeighborUpdate& update);
@@ -906,6 +907,14 @@ class Game {
     world::BlockState double_plant_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
                                           world::BlockState neighbour) const;
     void prevent_drop_from_bottom_part(u32 pi, proto::BlockPos pos, world::BlockState state);
+    // ---- beds (server/beds.cpp)
+    static u32 bed_facing(world::BlockState state, const world::BlockInfo& info);
+    static u32 bed_other_half(world::BlockState state, const world::BlockInfo& info);
+    world::BlockState bed_for_placement(u32 pi, const world::BlockInfo& block) const;
+    void bed_placed(proto::BlockPos at, world::BlockState state);
+    static world::BlockState bed_update(world::BlockState state, const world::BlockInfo& info, u32 dir,
+                                        world::BlockState neighbour);
+    void bed_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
     bool climbable(proto::BlockPos pos) const;  // LivingEntity.onClimbable (server/damage.cpp)
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);

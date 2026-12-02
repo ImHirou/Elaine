@@ -68,6 +68,10 @@ _DOOR = {"canSurvive", "getSeed", "getShape", "isPathfindable", "mirror", "neigh
 # DoublePlantBlock: a plant of two blocks, each half gone with the other (server/double_plants.cpp).
 _DOUBLE_PLANT = {"canSurvive", "getSeed", "isPathfindable", "propagatesSkylightDown", "updateShape",
                  "createBlockStateDefinition", "getStateForPlacement", "playerDestroy", "playerWillDestroy", "setPlacedBy"}
+# AbstractBedBlock: two blocks side by side, the foot where it is placed and the head beyond it
+# (server/beds.cpp). getSeed is the client's, isPathfindable a mob's.
+_BED = {"getSeed", "getShape", "isPathfindable", "mirror", "rotate", "updateShape", "useWithoutItem",
+        "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "setPlacedBy"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -206,7 +210,18 @@ PORTED_BLOCKS = {
     "SmallDripleafBlock": ("kSmallDripleaf", "kPlaceDripleaf",
                            _DOUBLE_PLANT | {"getFluidState", "getMaxVerticalOffset", "getShape", "mirror", "rotate"},
                            "DoubleHighBlockItem"),
+    # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
+    # back to, whether it is gone when its sleeper rises - is the BedRule its class names
+    # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
+    # (StrawBedBlock.spawnDestroyParticles).
+    "BedBlock": ("kBed", "kPlaceBed", _BED),
+    "StrawBedBlock": ("kBed", "kPlaceBed", _BED | {"spawnDestroyParticles"}),
 }
+# AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
+# BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
+# getSleepHeight: the top of the state's own shape, or (StrawBedBlock) of the foot's whichever
+# half is asked.
+BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
 EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
@@ -248,7 +263,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
                "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake",
-               "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf"]
+               "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst"}
@@ -339,6 +354,7 @@ FAMILY_LAYOUTS = {
               ("powered", _BOOL)]),
     "double_plant": ({"DoublePlantBlock", "TallFlowerBlock", "TallSeagrassBlock"}, [("half", ["upper", "lower"])]),
     "small_dripleaf": ({"SmallDripleafBlock"}, [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), _WET]),
+    "bed": ({"BedBlock", "StrawBedBlock"}, [("facing", _HORIZONTAL), ("occupied", _BOOL), ("part", ["head", "foot"])]),
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
@@ -368,7 +384,8 @@ SOUNDS = ["entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the 
           "item.spear.lunge_1", "item.shield.block", "item.shield.break",
           # (what opens sounds as its BlockSetType or WoodType says - BlockInfo::alt; the tests name these)
           "block.fence_gate.open", "block.fence_gate.close", "block.wooden_trapdoor.open", "block.wooden_trapdoor.close",
-          "block.iron_trapdoor.open", "block.wooden_door.open", "block.wooden_door.close", "block.copper_door.open"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
+          "block.iron_trapdoor.open", "block.wooden_door.open", "block.wooden_door.close", "block.copper_door.open",
+          "block.straw_bed.break_leave"]   # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 

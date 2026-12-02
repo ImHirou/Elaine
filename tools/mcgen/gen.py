@@ -465,6 +465,8 @@ BLOCK_FLAGS = [
                        "(props::door); the upper half follows (setPlacedBy)"),
     ("kPlaceDoublePlant", 27, "DoublePlantBlock: the lower half where the block above gives way; the upper half follows"),
     ("kPlaceDripleaf", 28, "SmallDripleafBlock: the same, turned to the player and wet in water (props::small_dripleaf)"),
+    ("kPlaceBed", 29, "AbstractBedBlock: the foot, the way the player looks, where the block beyond it gives way "
+                      "(props::bed); the head follows (setPlacedBy)"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
@@ -1460,6 +1462,38 @@ inline constexpr unsigned char kFlowFace[kFlowTuples][6] = {
             die(f"unknown sound event {name}")
         return sound_ids[name]
 
+    # What a bed is for where it stands: the BedRule of the environment attribute its class names. An
+    # attribute's value may come from the dimension, a biome or a timeline: here it is the overworld's,
+    # and nothing else may speak of it.
+    overworld_attributes = json.loads(vanilla.zip.read("data/minecraft/dimension_type/overworld.json"))["attributes"]
+    for path in vanilla.names:
+        if path.startswith(("data/minecraft/worldgen/biome/", "data/minecraft/timeline/")) and b"bed_rule" in vanilla.zip.read(path):
+            die(f"{path} changes a bed rule: a bed's rule is one for the whole overworld here (BlockInfo::alt)")
+    bed_rule_values = ["always", "when_dark", "never"]
+
+    def bed_alt(name: str, gb: dict) -> list:
+        attribute, height = gen_game.BED_RULES[gb["class"][0]]
+        rule = dict(overworld_attributes[attribute])
+        sleep, spawn = bed_rule_values.index(rule.pop("can_sleep")), bed_rule_values.index(rule.pop("can_set_spawn"))
+        bits = sleep | spawn << 2 | (16 if rule.pop("destroy_on_use", False) else 0) | (32 if rule.pop("destroy_on_leave", False) else 0)
+        message = rule.pop("error_message", None)
+        if rule or message not in (None, {"translate": "block.minecraft.bed.no_sleep"}):
+            die(f"{name}: its bed rule has {sorted(rule)} or another error message than server/beds.cpp knows")
+        bits |= 64 if message else 0
+        # AbstractBedBlock.getSleepHeight: the top of the shape. One height a block, in sixteenths.
+        shapes, outline = game["states"]["shapes"], game["states"]["columns"]["outline_shape"]
+        tops = {"head": set(), "foot": set()}
+        for s in blocks[name]["states"]:
+            tops[s["properties"]["part"]].add(max(box[4] for box in shapes[outline[s["id"]]]))
+        top = max(tops["foot"])
+        if len(tops["foot"]) != 1 or (height == "own" and tops["head"] != tops["foot"]) or top * 16 != int(top * 16):
+            die(f"{name}: a bed whose halves lie at two heights, or at one that is no sixteenth")
+        # Block.spawnDestroyParticles is level event 2001; StrawBedBlock's own is 2014, and to everybody.
+        event = {"Block": 2001, "StrawBedBlock": 2014}.get(gb["hooks"].get("spawnDestroyParticles", "Block"))
+        if event is None:
+            die(f"{name}: spawnDestroyParticles of {gb['hooks']['spawnDestroyParticles']} is not read")
+        return [bits, int(top * 16), event]
+
     entity_tags = vanilla.tags("entity_type")
 
     def entity_tag(tag: str, depth: int = 0) -> set[str]:
@@ -1487,6 +1521,8 @@ struct BlockInfo {
                                 //   under it must have; kSmallDripleaf: [0] the same, [1] the bit it asks for in water
                                 // kGate, kTrapdoor, kDoor: [0] the sound of its opening, [1] of its closing,
                                 //   [2] kOpensByHand | kOpensByWind
+                                // kBed: [0] its BedRule where it stands (bed_rule::*), [1] how high one lies in it, in
+                                //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
     unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
@@ -1515,6 +1551,16 @@ struct ItemInfo {
 inline constexpr unsigned short kNoBlock = 0xFFFF;
 inline constexpr unsigned short kOpensByHand = 1;  // BlockSetType.canOpenByHand
 inline constexpr unsigned short kOpensByWind = 2;  // BlockSetType.canOpenByWindCharge
+// BedRule, as BlockInfo::alt[0] of a bed has it: when one may sleep in it and when it becomes the
+// place its sleeper comes back to (BedRule.Rule, two bits each), and what becomes of it.
+namespace bed_rule {
+inline constexpr unsigned short kAlways = 0, kWhenDark = 1, kNever = 2;  // BedRule.Rule
+inline constexpr unsigned short kSleepMask = 3;        // can_sleep
+inline constexpr unsigned short kSpawnShift = 2;       // can_set_spawn, above it
+inline constexpr unsigned short kDestroyOnUse = 16;    // destroy_on_use: a click destroys it (BedBlock: and explodes)
+inline constexpr unsigned short kDestroyOnLeave = 32;  // destroy_on_leave: gone when its sleeper rises
+inline constexpr unsigned short kErrorMessage = 64;    // error_message: block.minecraft.bed.no_sleep
+}  // namespace bed_rule
 inline constexpr unsigned char kNoBlockEntity = 0xFF;
 inline constexpr unsigned char kNoEquipSlot = 0xFF;
 inline constexpr float kFastCookingSpeed = %sf;  // AbstractFurnaceBlockEntity.getSpeedMultiplier of a fuel in a smoker or a blast furnace
@@ -1693,6 +1739,8 @@ namespace proto::gen {
                 opens = [kind_of_set[which + "Open"], kind_of_set[which + "Close"], kind_of_set["canOpenByHand"],
                          kind_of_set["canOpenByWindCharge"]]
             alt = [sound(opens[0]), sound(opens[1]), (1 if opens[2] else 0) | (2 if opens[3] else 0)]
+        elif own_kind == "kBed":
+            alt = bed_alt(name, gb)
         # ChangeOverTimeBlock: every block of the family counts when one of them weathers, ported or not.
         weather = 0
         if "WeatheringCopper" in gb["interfaces"]:

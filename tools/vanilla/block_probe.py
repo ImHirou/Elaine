@@ -113,7 +113,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "tnt")
+            "tall", "beds", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -829,6 +829,40 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              setblock(at(-4, 2, 12), "minecraft:tall_seagrass[half=upper]")))
         step("the console destroys its upper half", lambda: setblock(at(-4, 2, 12), "minecraft:air destroy"), ticks=30)
         step("the console clears the place", lambda: fill(at(-8, 1, 4), at(8, 3, 20), "minecraft:air"), ticks=30)
+
+    # ---- beds: the foot where it is placed, the head beyond it the way its player looks; each half gone with the other
+    section("beds")
+    at = place(36)
+    hotbar("kStone")
+    if wanted():    # (a bed is a stack of one)
+        for slot, item in enumerate(("kRedBed", "kStrawBed", "kBlueBed")):
+            b.give(37 + slot, item, 1)
+        idle(3)
+    step("B places a red bed", lambda: (b.select(1), b.use(at(0, 0, 2))))
+    step("B, looking west, places a bed of straw", lambda: (b.look(90.0, 0.0), b.select(2), b.use(at(-2, 0, 2)), b.look(0.0, 0.0)))
+    step("B, looking north, places a blue bed", lambda: (b.look(180.0, 0.0), b.select(3), b.use(at(2, 0, 3)), b.look(0.0, 0.0)))
+    step("B, looking east, places a bed of straw", lambda: (b.look(-90.0, 0.0), b.select(2), b.use(at(0, 0, 5)), b.look(0.0, 0.0)))
+    step("B tries a bed whose head would lie in a stone", lambda: (b.select(0), b.use(at(-2, 0, 6)), b.select(1), b.use(at(-2, 0, 5))))
+    step("B tries a bed whose head would lie in a bed", lambda: (b.select(3), b.use(at(0, 0, 1))))
+    step("B breaks the foot of the red bed", lambda: b.dig(at(0, 1, 2)), ticks=12)
+    step("B breaks the head of the blue bed", lambda: b.dig(at(2, 1, 2)), ticks=12)
+    step("B breaks the foot of a bed of straw", lambda: b.dig(at(-2, 1, 2)), ticks=12)
+    step("B breaks the head of the other", lambda: b.dig(at(1, 1, 5)), ticks=12)
+    if console:
+        floor(at)
+        step("the console sets the foot of a bed alone, and a head alone", ticks=8,
+             action=lambda: (setblock(at(0, 1, 10), "minecraft:red_bed"), setblock(at(3, 1, 10), "minecraft:red_bed[part=head]")))
+        step("the console sets a foot, a stone beside it, and the head with someone in it", ticks=8,
+             action=lambda: (setblock(at(0, 1, 12), "minecraft:white_bed[facing=east]"), setblock(at(0, 1, 13), "minecraft:stone"),
+                             setblock(at(1, 1, 12), "minecraft:white_bed[facing=east,part=head,occupied=true]")))
+        step("the console sets a head of straw and its foot", ticks=8,
+             action=lambda: (setblock(at(-3, 1, 11), "minecraft:straw_bed[part=head,facing=north]"),
+                             setblock(at(-3, 1, 12), "minecraft:straw_bed[facing=north]")))
+        step("the console sets the head of another bed beyond the white foot", ticks=8,
+             action=lambda: setblock(at(1, 1, 12), "minecraft:black_bed[facing=east,part=head]"))
+        step("the console destroys the foot of the bed of straw", lambda: setblock(at(-3, 1, 12), "minecraft:air destroy"), ticks=12)
+        step("the console clears the place", ticks=12,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-8, 1, 4), at(8, 3, 20), "minecraft:air")))
 
     section("tnt")
     at = place(6)

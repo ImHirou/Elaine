@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 842 blocks today. This file is that list, block class by block class,
+of what is **done**: 859 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -438,7 +438,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
 - [ ] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
-## 7. Blocks that answer a click without a menu (50 of 136 blocks)
+## 7. Blocks that answer a click without a menu (51 of 136 blocks)
 
 Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand changes, the block changes state, a sound plays.
 
@@ -466,7 +466,7 @@ Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand 
   end_portal_frame
 - [ ] **RespawnAnchorBlock** (1) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `useItemOn`, `useWithoutItem`  
   respawn_anchor
-- [ ] **StrawBedBlock** (1) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
+- [x] **StrawBedBlock** (1) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   straw_bed
 
 ## 8. Menus without a block entity (0 of 5 blocks)
@@ -523,13 +523,13 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
 - [ ] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (52 of 132 blocks)
+## 10. Block entities: what a client is shown (68 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
 - [ ] **BannerBlock** (16, *block entity*) - `canSurvive`, `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `triggerEvent`, `updateShape`  
   white_banner, orange_banner, magenta_banner, light_blue_banner, yellow_banner, lime_banner, pink_banner, gray_banner, light_gray_banner, cyan_banner, purple_banner, blue_banner, brown_banner, green_banner, red_banner, black_banner
-- [ ] **BedBlock** (16) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
+- [x] **BedBlock** (16) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   white_bed, orange_bed, magenta_bed, light_blue_bed, yellow_bed, lime_bed, pink_bed, gray_bed, light_gray_bed, cyan_bed, purple_bed, blue_bed, brown_bed, green_bed, red_bed, black_bed
 - [ ] **WallBannerBlock** (16, *block entity*) - `canSurvive`, `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `triggerEvent`, `updateShape`  
   white_wall_banner, orange_wall_banner, magenta_wall_banner, light_blue_wall_banner, yellow_wall_banner, lime_wall_banner, pink_wall_banner, gray_wall_banner, light_gray_wall_banner, cyan_wall_banner, purple_wall_banner, blue_wall_banner, brown_wall_banner, green_wall_banner, red_wall_banner, black_wall_banner

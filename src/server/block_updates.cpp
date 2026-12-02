@@ -171,9 +171,16 @@ bool Game::remove_block(BlockPos pos) {
 bool Game::break_block(BlockPos pos, bool drop, i32 limit) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
     if (world::is_air(state)) return false;
-    level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state));  // Block.spawnDestroyParticles
+    spawn_destroy_particles(pos, state);
     if (drop) drop_resources(state, pos);
     return set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)), kUpdateAll, limit);
+}
+
+// Block.spawnDestroyParticles(level, pos, state): whoever is near sees and hears a block break
+// that breaks by itself - by the event of its class (StrawBedBlock has its own).
+void Game::spawn_destroy_particles(BlockPos pos, BlockState state) {
+    const world::BlockInfo& info = world::block_info_of(state);
+    level_event(info.kind == block_kind::kBed ? info.alt[2] : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
 }
 
 // Block.popResource: near the middle of the block, tossed up.
@@ -359,6 +366,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kSmallDripleaf: return double_plant_update(state, info, pos, dir, neighbour);
         case block_kind::kGate:
         case block_kind::kDoor: return openable_update(state, info, pos, dir, neighbour);
+        case block_kind::kBed: return bed_update(state, info, dir, neighbour);
         case block_kind::kConcretePowder:  // ConcretePowderBlock: water beside it makes it concrete
             if (touches_water(pos)) return info.alt[0];
             [[fallthrough]];

@@ -133,6 +133,7 @@ set(MC_GAME_SOURCES
   src/server/block_shapes.cpp
   src/server/openables.cpp
   src/server/double_plants.cpp
+  src/server/beds.cpp
   src/server/block_updates.cpp
   src/server/chat.cpp
   src/server/chunks.cpp

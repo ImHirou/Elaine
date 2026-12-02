@@ -3844,6 +3844,56 @@ def doors(srv: Server):
     assert (2001, (9, -60, 5), lower2, False) in b.level_events[events:], b.level_events[events:]
 
 
+def bed(block: str, facing: str = "north", part: str = "foot", occupied: bool = False) -> int:
+    """facing x occupied x part (head, foot); the default is north, empty, the foot."""
+    return mc.BLOCK[block] - 3 + FACING4.index(facing) * 4 + (0 if occupied else 2) + ("head", "foot").index(part)
+
+
+@test()
+def beds(srv: Server):
+    """A bed is two blocks: the foot where it is placed, the head beyond it the way its player looks -
+    if what is there gives way. Each half is gone with the other; it is the head that drops the bed,
+    and a creative player's breaking leaves none."""
+    a, b = two_builders(srv)
+    make_op(srv, a, "Alice")
+    give(a, 36, I["kRedBed"], 1)
+    give(a, 37, I["kStrawBed"], 16)
+    hold(a, 0)
+    look(a, 0.0, 0.0)                                   # south
+    foot, head = (8, -60, 5), (8, -60, 6)
+    click(a, (8, -61, 5), 1, seq=1)
+    want = {foot: bed("kRedBed", "south"), head: bed("kRedBed", "south", "head")}
+    assert shows(collect(a), want)
+    assert collect(b) == want
+    # Looking west, a bed of straw; and none where its head would lie in a block.
+    hold(a, 1)
+    look(a, 90.0, 0.0)
+    click(a, (5, -61, 5), 1, seq=2)
+    straw = {(5, -60, 5): bed("kStrawBed", "west"), (4, -60, 5): bed("kStrawBed", "west", "head")}
+    assert shows(collect(a), straw)
+    collect(b)
+    run_command(a, "setblock 4 -60 8 stone")
+    click(a, (5, -61, 8), 1, seq=3)
+    assert collect(a).get((5, -60, 8), AIR) == AIR
+    # A creative player breaks the foot: the head goes with it, seen and heard, and nothing drops.
+    events = len(b.level_events)
+    dig(a, foot, seq=4)
+    assert shows(collect(a), {foot: AIR, head: AIR})
+    collect(b)
+    assert not items_of(b, "kRedBed")
+    assert (2001, head, want[head], False) in b.level_events[events:], b.level_events[events:]
+    # The foot breaks by itself: the head breaks with it - by a bed of straw's own event - and drops the bed.
+    events = len(b.level_events)
+    assert shows(run_command(a, "setblock 5 -60 5 air destroy")["blocks"], {(5, -60, 5): AIR, (4, -60, 5): AIR})
+    collect(b)
+    assert [e.data[D_ITEM][1][1] for e in items_of(b, "kStrawBed")] == [1]
+    assert [ev[0] for ev in b.level_events[events:]] == [2014, 2014], b.level_events[events:]
+    # A half that is set alone stays until something beside its other half's place changes.
+    run_command(a, "setblock 12 -60 5 red_bed[part=head,occupied=true]")
+    got = run_command(a, "setblock 12 -60 6 red_bed")["blocks"]         # (north: its head lies at z - 1)
+    assert shows(got, {(12, -60, 6): bed("kRedBed", occupied=True)}), got
+
+
 @test()
 def plants_of_two_blocks(srv: Server):
     """A tall flower is placed as two halves where both have room, on what a flower stands on; each
