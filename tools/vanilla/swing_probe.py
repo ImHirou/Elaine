@@ -76,7 +76,8 @@ ITEMS = {"add_entity", "remove_entities", "take_item_entity"}
 # What a hit brings besides (the section `hit`, and compared of its steps alone).
 OF_HITS = {"set_health", "set_entity_motion", "level_particles", "update_attributes", "explode"}
 LOGGED = ARM | WORLD | ITEMS | OF_HITS | {"container_set_content", "container_set_slot", "disconnect", "set_action_bar_text",
-                                          "block_changed_ack", "set_entity_data", "cooldown"}
+                                          "block_changed_ack", "set_entity_data", "cooldown", "update_mob_effect",
+                                          "remove_mob_effect"}
 
 # ServerboundPlayerActionPacket.Action
 START_DESTROY, ABORT_DESTROY, STOP_DESTROY, DROP_ONE, RELEASE_USE, SWAP_HANDS, STAB = 0, 2, 3, 5, 6, 7, 8
@@ -217,6 +218,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def above(pos: tuple) -> tuple:
         return (pos[0], pos[1] + 1, pos[2])
 
+    # (Nothing spawns by itself while this records: a slime of a flat world comes for whoever can be hurt,
+    # and a part of this is played in a world that hurts. Ours has no such rule and says so on its console.)
+    lock.console("gamerule minecraft:spawn_mobs false")
     step("B joins", join_b, ticks=20)
     step("B walks to six blocks from A", stand_apart)
     step("B looks straight down", lambda: b.look(0.0, 90.0))
@@ -483,7 +487,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
          "one use left, sweeping edge III, an axe", lambda: (
              b.give(36, "kIronSword"), b.give(37, "kDiamondSword", 1, ench(sharpness=3)),
              b.give(38, "kIronSword", 1, ench(knockback=2)), b.give(39, "kIronSword", 1, ench(fire_aspect=1)),
-             b.give(40, "kIronAxe"), b.give(41, "kIronSword", 1, ench(smite=2)),
+             b.give(40, "kIronAxe"), b.give(41, "kIronSword", 1, ench(smite=2, bane_of_arthropods=3)),
              b.give(42, "kIronSword", 1, {"kDamage": varint(249)}), b.give(43, "kIronSword", 1, ench(sweeping_edge=3)),
              b.give(44, None), b.give(45, None), b.select(FIST), b.look(EAST, 0.0)))
     # What is worn goes on by a right click (Equippable.swapWithEquipmentSlot): a helmet from the off hand -
@@ -550,6 +554,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
           22: lambda: b.move(dy=-0.5, ground=True)}, ticks=30)
     rest()
     step("B's effects are taken off", lambda: lock.console(f"effect clear {name_b}"), ticks=6)
+    # Bane of arthropods: two and a half points a level more on a spider, and slowness IV for a time
+    # that is drawn - which whoever sees it sees by its colour. (A spider without its wits: one with
+    # them comes for B.)
+    step("the console stands a spider beside the pig", lambda: lock.console(
+        f'summon spider {home[0] + 1.5} {home[1]} {home[2] + 1.6} {{Tags:["swbug","swall"],NoAI:1b}}'), ticks=6)
+    step("bane of arthropods III on a spider: thirteen and a half, and it is slowed",
+         {0: lambda: b.select(SMITE), 20: lambda: hit(newest("kSpider"))}, ticks=28)
+    step("the spider is taken away", lambda: (away("swbug"), b.select(FIST)), ticks=4)
+    rest()
     step("a sword with one use left: it breaks", {0: lambda: b.select(WORN_), 20: hit}, ticks=28)
     rest()
     # A sweep takes what stands about the victim: a second pig beside the first.
@@ -702,10 +715,35 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # hungry takes a long run - tools/vanilla/command_probe.py, section food.)
     section[0] = "eat"
     stood = tuple(b.pos)      # (where the chorus fruit takes it from, and the console back to)
-    step("B is given food", lambda: (b.give(36, "kApple", 3), b.give(37, "kSuspiciousStew"), b.give(38, "kHoneyBottle", 2),
+
+    def potion(kind: int = None, effects: tuple = ()) -> dict:
+        """PotionContents: a potion of the registry or none, no colour, custom effects - (effect, amplifier, ticks),
+        shown as an effect is, nothing under them - no name."""
+        return {"kPotionContents": (b"\x01" + varint(kind) if kind is not None else b"\x00") + b"\x00" + varint(len(effects)) +
+                b"".join(varint(mc.EFFECT[e]) + varint(amp) + varint(ticks) + b"\x00\x01\x01\x00" for e, amp, ticks in effects) + b"\x00"}
+
+    unseen = lambda: lock.console(f"effect clear {name_b}")       # noqa: E731
+    SWIFTNESS, HARMING = 13, 26         # minecraft:potion, by id (the jar's order)
+    # (The stew is one of night vision for five seconds - SuspiciousStewEffects: an effect and its ticks.)
+    step("B is given food", lambda: (b.give(36, "kApple", 3),
+                                     b.give(37, "kSuspiciousStew", 1, {"kSuspiciousStewEffects": varint(1) + varint(mc.EFFECT["kNightVision"]) + varint(100)}),
+                                     b.give(38, "kHoneyBottle", 2),
                                      b.give(39, "kGoldenApple", 3), b.give(40, "kMilkBucket"), b.give(41, "kChorusFruit", 2),
-                                     b.give(42, None), b.give(45, None), b.select(0)))
+                                     b.give(42, "kEnchantedGoldenApple"), b.give(43, "kPotion", 1, potion(SWIFTNESS, (("kJumpBoost", 1, 200),))),
+                                     b.give(44, "kOminousBottle", 1, {"kOminousBottleAmplifier": varint(2)}),
+                                     b.give(45, None), b.select(0)))
     step("a creative player eats an apple, and has as many", b.use, ticks=45)
+    # What gives effects, while B may make it - whom nothing hurts is given effects like anybody. Every
+    # effect is taken off again in the step that gave it: how long one lasts is counted in its holder's
+    # ticks, which are loops of its server.
+    step("poisoned, it drinks honey: the poison is off", {0: lambda: (lock.console(f"effect give {name_b} poison 600"), b.select(2)),
+                                                          4: b.use, 52: unseen}, ticks=58)
+    step("an enchanted golden apple: regeneration, resistance, fire resistance, absorption",
+         {0: lambda: b.select(6), 2: b.use, 40: unseen}, ticks=46)
+    step("a potion of swiftness with a leap in it: both, each for its time", {0: lambda: b.select(7), 2: b.use, 40: unseen}, ticks=46)
+    step("an ominous bottle of the third strength: a bad omen, heard by all", {0: lambda: b.select(8), 2: b.use, 40: unseen}, ticks=46)
+    step("B is given what a survivor will use: a potion of harming, a totem",
+         lambda: (b.give(42, None), b.give(43, "kPotion", 1, potion(HARMING)), b.give(44, "kTotemOfUndying"), b.select(0)))
     # A cake is eaten where it stands (CakeBlock.eat): a slice a click, by who may eat.
     cake = above(ground(-1, -2))
     step("the console stands a cake", lambda: lock.console("setblock {} {} {} minecraft:cake".format(*cake)))
@@ -718,15 +756,22 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         "setblock {} {} {} minecraft:air".format(cake[0], cake[1] - 1, cake[2])))
     step("...and puts it back", lambda: (lock.console("setblock {} {} {} minecraft:grass_block".format(cake[0], cake[1] - 1, cake[2])),
                                          b.select(0)))
-    step("a golden apple can always be eaten", lambda: (b.select(3), b.use()), ticks=45)
-    step("a stew leaves its bowl where it was", lambda: (b.select(1), b.use()), ticks=45)
+    step("a golden apple can always be eaten: regeneration and four hits in store",
+         {0: lambda: (b.select(3), b.use()), 40: unseen}, ticks=46)
+    step("a stew leaves its bowl where it was, and its eater seeing in the dark", {0: lambda: (b.select(1), b.use()), 40: unseen}, ticks=46)
     step("honey: forty ticks, and a bottle beside the other", lambda: (b.select(2), b.use()), ticks=55)
-    step("milk is drunk for its bucket", lambda: (b.select(4), b.use()), ticks=45)
+    step("milk is drunk for its bucket, and takes every effect off",
+         {0: lambda: (lock.console(f"effect give {name_b} speed 600 1"), lock.console(f"effect give {name_b} night_vision 600"),
+                      lock.console(f"effect give {name_b} absorption 600"), b.select(4)), 4: b.use}, ticks=48)
+    step("a potion of harming: six points, by its drinker's own hand", {0: lambda: b.select(7), 2: b.use}, ticks=46)
+    # A totem in a hand, and a hit that would be the end: one point of health, the totem gone, and what it gives.
+    step("a totem keeps death off", {0: lambda: b.select(8), 3: lambda: lock.console(f"damage {name_b} 100"), 10: unseen}, ticks=16)
+    step("the console heals B again", lambda: lock.console(f"effect give {name_b} instant_health 1 5"), ticks=6)
     step("another slot ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.select(0)}, ticks=45)
     step("letting go ends it", {0: lambda: (b.select(3), b.use()), 10: lambda: b.action(RELEASE_USE)}, ticks=45)
     step("the other hand ends it", {0: b.use, 10: lambda: b.action(SWAP_HANDS)}, ticks=45)
-    step("eaten with the off hand", lambda: b.use(1), ticks=45)
-    step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1)}, ticks=48)
+    step("eaten with the off hand", {0: lambda: b.use(1), 40: unseen}, ticks=46)
+    step("an adventurer eats too", {0: lambda: lock.console(f"gamemode adventure {name_b}"), 3: lambda: b.use(1), 44: unseen}, ticks=50)
     # Chorus fruit: somewhere else within eight blocks - where is each server's own draw - told to
     # everyone with the particles of the way (entity event 46, level event 2017) and a sound; and
     # not again for a second (cooldown, which runs out by itself). The console takes B back.
@@ -752,6 +797,9 @@ TELEPORTED = mc.SOUND["kItemChorusFruitTeleport"]
 # entity::kShown: the attributes a client reads of an entity it merely sees.
 SHOWN = {mc.ATTRIBUTE[k] for k in ("kScale", "kNameTagDistance", "kBelowNameDistance", "kMaxHealth", "kBlockInteractionRange")}
 EATING = {mc.SOUND[k]: k for k in ("kEntityGenericEat", "kEntityGenericDrink", "kEntityPlayerBurp", "kItemHoneyBottleDrink")}
+
+
+EFFECT_NAMES = {v: k[1:] for k, v in mc.EFFECT.items() if k not in ("kCount", "kColouredParticle", "kAmbientAlpha")}
 
 
 def _sound_names() -> dict:
@@ -795,6 +843,16 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if near(pos):
                     rows.append((name, f"{kind} data {r.i32()}"))
                 continue
+            if name in ("update_mob_effect", "remove_mob_effect"):
+                # An effect its own client is told of: which, how strong, for how long, how it is shown (8: it
+                # is new). Effects that go together go in the order of a map of the JVM's: sorted.
+                eid, effect = r.varint(), EFFECT_NAMES[r.varint()]
+                row = (name, f"{ids.get(eid, eid)} {effect}" + ("" if name[0] == "r" else f" {r.varint()} for {r.svarint()} flags {r.u8()}"))
+                at = len(rows)
+                while name[0] == "r" and at > 0 and rows[at - 1][0] == name and rows[at - 1][1] > row[1]:
+                    at -= 1
+                rows.insert(at, row)
+                continue
             if hits and name in ("sound", "set_entity_data", "damage_event", "add_entity", "remove_entities",
                                  "take_item_entity") + tuple(OF_HITS):
                 # ---- the steps of a hit: who was hurt by whom, what it sounded like, what was thrown how
@@ -807,7 +865,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     event = sounds.get(holder - 1, str(holder - 1))
                     # (Of the pigs, the two players and what they hold: a world that hurts has other things in
                     # it - a slime hops by on a vanilla server.)
-                    mine = event.startswith(("entity.pig.", "entity.player.", "entity.generic.", "entity.wind_charge.", "item.",
+                    mine = event.startswith(("entity.pig.", "entity.spider.", "entity.player.", "entity.generic.", "entity.wind_charge.", "item.",
                                              "enchant."))
                     if not mine or event.endswith((".ambient", ".step")) or not (
                             (abs(x - bx) <= 4 and abs(z - bz) <= 4) or (abs(x - ax) <= 1 and abs(z - az) <= 1)):
@@ -827,6 +885,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         pigs += 1
                         ids[eid] = f"pig{pigs}"
                         rows.append((name, ids[eid]))
+                    elif kind == mc.ENTITY_TYPE["kSpider"] and abs(x - bx) <= 4 and abs(z - bz) <= 4 and eid not in ids:
+                        ids[eid] = "the spider"     # (no pig: how it is thrown is not compared - it has no wits to be thrown by)
+                        rows.append((name, ids[eid]))
                 elif name == "remove_entities":   # (ids come round again: what is gone is nobody)
                     for eid in [r.varint() for _ in range(r.varint())]:
                         ids.pop(eid, None)
@@ -839,9 +900,13 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     eid = r.varint()
                     if eid in ids and not ids[eid].startswith("item"):
                         data = mc.read_entity_data(r)
+        # (A mob as it appears: vanilla says how healthy it is, ours where that is not its kind's.)
                         told = [f"{label} {data[mc.DATA[key]][1]:g}" for label, key in (
                             ("flags", "kSharedFlags"), ("uses", "kLivingEntityFlags"), ("health", "kHealth"))
-                            if mc.DATA[key] in data and not (label == "health" and st.get("chance") and ids[eid] in ("A", "B"))]
+                            if mc.DATA[key] in data and not (label == "health" and st.get("chance") and ids[eid] in ("A", "B"))
+                            and not (label == "health" and st["step"].startswith("the console stands a spider"))]
+                        if mc.DATA["kEffectParticles"] in data:     # what its effects show: a colour each
+                            told.append("effects shown " + " ".join(sorted(f"{argb:08x}" for _, argb in data[mc.DATA["kEffectParticles"]][1])))
                         if told:
                             rows.append((name, f"{ids[eid]} {', '.join(told)}"))
                 elif name == "set_health":

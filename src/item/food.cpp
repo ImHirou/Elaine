@@ -3,8 +3,8 @@
 
 #include "item/codec.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/wire.hpp"
 
-#include PROTO_GEN_FOOD_HPP
 #include PROTO_GEN_ITEMS_HPP
 
 namespace item {
@@ -35,7 +35,90 @@ Edible edible_of(const ItemStack& stack) {
     out.remainder = remainder ? row.remainder : kNoRemainder;
     out.cooldown = cooldown ? row.cooldown : 0;
     out.teleport = (row.flags & gf::kTeleports) ? row.teleport_diameter : 0.0f;
+    out.potion = (row.flags & gf::kPotion) != 0, out.stew = (row.flags & gf::kStew) != 0;
+    out.ominous = (row.flags & gf::kOminous) != 0;
+    out.effects = {gf::kConsumed + row.first_effect, row.effects};
     return out;
+}
+
+namespace {
+
+constexpr u8 kShown = 2 | 4;  // "new MobEffectInstance(effect, duration, amplifier)": not ambient, visible, with its icon
+
+// The value a stack's patch sets a component to (as item/components.cpp stored it); empty: it sets none.
+std::span<const u8> set_value(const ItemStack& stack, u32 type) {
+    if (!stack.has_patch()) return {};
+    const Patches::Found f = patches().find(stack.patch(), type);
+    return f.state == Patches::State::kSet ? f.value : std::span<const u8>{};
+}
+
+}  // namespace
+
+bool patch_sets(const ItemStack& stack, u32 type) { return !set_value(stack, type).empty(); }
+
+void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
+    const std::span<const u8> value = set_value(stack, component::kPotionContents);
+    if (value.empty()) return;
+    // PotionContents.STREAM_CODEC as it is kept: the potion, a colour, the custom effects (each a
+    // MobEffectInstance with nothing under it), a name.
+    proto::Reader r(value.data(), value.size());
+    if (r.u8v()) {
+        const u32 potion = r.varint();
+        if (potion < proto::gen::effect::kPotionCount) {
+            const proto::gen::effect::Potion& p = proto::gen::effect::kPotions[potion];
+            for (u32 i = 0; i < p.count; ++i) out.push_back(proto::gen::effect::kPotionEffects[p.first + i]);
+        }
+    }
+    if (r.u8v()) r.be32();
+    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
+        EffectInstance e{};
+        e.effect = static_cast<u8>(r.varint());
+        e.amplifier = static_cast<u8>(r.varint());
+        e.duration = static_cast<i32>(r.varint());
+        const bool ambient = r.u8v() != 0, particles = r.u8v() != 0, icon = r.u8v() != 0;
+        r.u8v();  // (what lay under it: not kept)
+        e.flags = static_cast<u8>((ambient ? 1 : 0) | (particles ? 2 : 0) | (icon ? 4 : 0));
+        if (r.ok) out.push_back(e);
+    }
+}
+
+float potion_duration_scale(const ItemStack& stack) {
+    const std::span<const u8> value = set_value(stack, component::kPotionDurationScale);
+    if (value.size() != 4) return 1.0f;
+    proto::Reader r(value.data(), value.size());
+    return r.f32();
+}
+
+void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
+    const std::span<const u8> value = set_value(stack, component::kSuspiciousStewEffects);
+    if (value.empty()) return;
+    proto::Reader r(value.data(), value.size());
+    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
+        EffectInstance e{};
+        e.effect = static_cast<u8>(r.varint());
+        e.duration = static_cast<i32>(r.varint());
+        e.flags = kShown;
+        if (r.ok) out.push_back(e);
+    }
+}
+
+u32 ominous_amplifier(const ItemStack& stack) {
+    const std::span<const u8> value = set_value(stack, component::kOminousBottleAmplifier);
+    if (value.empty()) return 0;
+    proto::Reader r(value.data(), value.size());
+    return r.varint();
+}
+
+bool death_protection(const ItemStack& stack, std::span<const gf::Consumed>& effects) {
+    if (stack.empty()) return false;
+    for (const gf::DeathProtection& d : gf::kDeathProtection) {
+        if (d.item != stack.item()) continue;
+        if (stack.has_patch() && patches().find(stack.patch(), component::kDeathProtection).state == Patches::State::kRemoved)
+            return false;
+        effects = {gf::kConsumed + d.first, d.count};
+        return true;
+    }
+    return false;
 }
 
 bool teleports_onto(u32 block) {

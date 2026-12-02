@@ -26,9 +26,12 @@
 #include <algorithm>
 #include <cmath>
 
+#include "item/food.hpp"
+#include "phys/mth.hpp"
 #include "server/game.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
@@ -260,6 +263,76 @@ void Game::apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale
     }
 }
 
+// ConsumeEffect.apply of each of a list, in their order: what an item gives its eater of effects
+// (Consumable.onConsumeEffects), and a totem its holder (DeathProtection.applyEffects).
+void Game::consume_effects(u32 row, std::span<const gen::food::Consumed> effects) {
+    namespace gf = gen::food;
+    for (const gf::Consumed& c : effects) {
+        switch (c.kind) {
+            case gf::kApplyEffects:
+                // ApplyStatusEffectsConsumeEffect: "if (!(user.getRandom().nextFloat() < probability)) return
+                // false" - drawn where the chance is one too - then "addEffect(new MobEffectInstance(effect))" of each.
+                if (!(random_float() < c.probability)) break;
+                for (const item::EffectInstance& i : item::instances_of(c)) add_effect(row, entity::Effect::of(i));
+                break;
+            case gf::kRemoveEffects:  // RemoveStatusEffectsConsumeEffect
+                for (u64 left = c.removes; left; left &= left - 1) remove_effect(row, static_cast<u32>(std::countr_zero(left)));
+                break;
+            case gf::kClearAllEffects: remove_all_effects(row); break;
+            default:  // PlaySoundConsumeEffect: "level.playSound(null, user.blockPosition(), sound, user.getSoundSource(), 1, 1)"
+                play_sound(c.sound, gp::kEntity[ents_.type[row]].sound_source, static_cast<double>(floor_int(ents_.x[row])) + 0.5,
+                           static_cast<double>(floor_int(ents_.y[row])) + 0.5, static_cast<double>(floor_int(ents_.z[row])) + 0.5,
+                           1.0f, 1.0f);
+                break;
+        }
+    }
+}
+
+// PotionContents.onConsume -> applyToLivingEntity(user, durationScale): the effects of the stack's
+// potion, then its custom ones - an instant one at once and in full ("applyInstantaneousEffect(level,
+// player, player, entity, amplifier, 1.0)": a player's own draught of harming is magic it did
+// itself), any other given for its time by the scale.
+void Game::drink_potion(u32 pi, const ItemStack& stack) {
+    std::vector<item::EffectInstance> given;
+    item::potion_effects(stack, given);
+    const float scale = item::potion_duration_scale(stack);
+    const u32 self = ents_.slot[pi];
+    for (const item::EffectInstance& i : given) {
+        const entity::Effect e = entity::Effect::of(i).scaled(scale);
+        if (fx::kInfo[e.effect].instantaneous)
+            apply_instant_effect(pi, e.effect, e.amplifier, 1.0, self);
+        else
+            add_effect(pi, e);
+    }
+}
+
+// LivingEntity.checkTotemDeathProtection: what has a stack with DEATH_PROTECTION in a hand - the
+// main one first - does not die of a hit that leaves it nothing: the stack is one less, it has a
+// point of health, and what the component gives (a totem: every effect off, then regeneration,
+// absorption and fire resistance); everyone sees it (entity event 35). Not of what gets by
+// everything (#bypasses_invulnerability: the void, /kill).
+bool Game::death_protection(u32 row, const DamageSource& source) {
+    if (source.is(dmg::kTagBypassesInvulnerability)) return false;
+    std::span<const gen::food::Consumed> effects;
+    u32 hand = item::equip::kCount;
+    for (const u32 slot : {item::equip::kMainhand, item::equip::kOffhand})
+        if (item::death_protection(equipment(row, slot), effects)) {
+            hand = slot;
+            break;
+        }
+    if (hand == item::equip::kCount) return false;
+    ItemStack& stack = const_cast<ItemStack&>(equipment(row, hand));  // (the game's own, which nothing else holds)
+    stack.shrink(1);
+    if (row < players_.size())
+        touch_inventory(row);
+    else
+        worn_pending_.push_back(ents_.handle(row));
+    set_health(row, 1.0f);
+    consume_effects(row, effects);
+    entity_event(row, cb::EntityEvent::kProtectedFromDeath);
+    return true;
+}
+
 // LivingEntity.tickEffects, with MobEffectInstance.tickServer in it: each effect does what it does
 // by the tick, then has a tick less; one at its end gives way to what lay under it, or goes. An
 // effect's tick may take the entity's life and more: false, and the entity is gone.
@@ -372,14 +445,93 @@ void Game::send_active_effects(u32 pi) {
              cb::UpdateMobEffect{ents_.net_id(pi), a.now.effect, a.now.amplifier, a.now.duration, packet_flags(a.now, false)});
 }
 
-// MobEffect.onMobRemoved(level, mob, KILLED): what an effect does when its holder's death is over.
+// MobEffect.onMobRemoved(level, mob, amplifier, KILLED): what an effect does when its holder's death
+// is over. Weaving leaves cobwebs about, wind charged a burst of wind; oozing would leave slimes -
+// of a size, which a slime has none of here: none is made.
 void Game::on_mob_removed(u32 row, const entity::Effect& e) {
-    (void)row;
-    (void)e;
+    const u32 type = ents_.type[row];
+    switch (fx::kInfo[e.effect].kind) {
+        case fx::kKindWeaving: {
+            // WeavingMobEffect: "if (mob instanceof Player || mobGriefing)" - the rule is what it is
+            // made with here, on. Fifteen places drawn in the cube about its feet; of them the first
+            // two or three that can be replaced and have something sturdy under them become cobwebs.
+            const u32 wanted = 2 + random_int(2);  // Mth.randomBetweenInclusive(random, 2, 3)
+            const BlockPos feet{floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row])};
+            BlockPos webs[3];
+            u32 n = 0;
+            for (u32 i = 0; i < 15 && n < wanted; ++i) {  // BlockPos.randomInCube(random, 15, pos, 1): x, y, z, each a draw
+                BlockPos at;
+                at.x = feet.x - 1 + static_cast<i32>(random_int(3));
+                at.y = feet.y - 1 + static_cast<i32>(random_int(3));
+                at.z = feet.z - 1 + static_cast<i32>(random_int(3));
+                if (std::any_of(webs, webs + n, [&](const BlockPos& w) { return w.x == at.x && w.y == at.y && w.z == at.z; }))
+                    continue;
+                if (!world::is_replaceable(world_.block(at.x, at.y, at.z)) ||
+                    !world::face_sturdy(world_.block(at.x, at.y - 1, at.z), world::kUp))
+                    continue;
+                webs[n++] = at;
+            }
+            for (u32 i = 0; i < n; ++i) {  // "level.setBlockAndUpdate(pos, COBWEB); level.levelEvent(3018, pos, 0)"
+                set_block(webs[i], static_cast<world::BlockState>(gen::block::kCobweb), kUpdateAll);
+                level_event(3018, webs[i], 0);
+            }
+            break;
+        }
+        case fx::kKindWindCharged: {
+            // WindChargedMobEffect: "level.explode(mob, null, AbstractWindCharge.EXPLOSION_DAMAGE_CALCULATOR, x,
+            // y + bbHeight / 2, z, 3.0f + random.nextFloat() * 2.0f, false, TRIGGER, GUST_EMITTER_SMALL,
+            // GUST_EMITTER_LARGE, WeightedList.of(), BREEZE_WIND_CHARGE_BURST)" - a burst that hurts nothing,
+            // breaks nothing and throws what is about.
+            const float strength = 3.0f + random_float() * 2.0f;
+            const Blast wind{1.0f,
+                             false,
+                             false,
+                             false,
+                             false,
+                             gen::particle::kGustEmitterSmall,
+                             gen::particle::kGustEmitterLarge,
+                             gen::sound::kEntityBreezeWindBurst};
+            explode(ents_.x[row], ents_.y[row] + static_cast<double>(entity_type::kInfo[type].height / 2.0f), ents_.z[row],
+                    strength, ents_.slot[row], &wind);
+            break;
+        }
+        default: break;
+    }
 }
 
-// MobEffect.onMobHurt: what an effect does when its holder took a hit.
-void Game::on_mob_hurt(u32 row) { (void)row; }
+// MobEffect.onMobHurt, of every effect an entity has, when it took a hit. Infested: one time in
+// ten a silverfish or two come out of it - from its middle, thrown the way it looks, turned by a
+// right angle at most to either side - and are heard.
+void Game::on_mob_hurt(u32 row) {
+    const u32 slot = ents_.slot[row];
+    if (LIKELY(!ents_.effects.has(slot, fx::kInfested))) return;
+    if (random_float() > fx::kInfestedChance) return;  // "if (mob.getRandom().nextFloat() <= chanceToSpawn)"
+    const u32 count = 1 + random_int(2);               // Mth.randomBetweenInclusive(random, 1, 2)
+    const entity::Handle self = ents_.handle(row);
+    for (u32 i = 0; i < count; ++i) {
+        if ((row = ents_.resolve(self)) == kNone) return;
+        const double x = ents_.x[row], z = ents_.z[row];
+        const double y = ents_.y[row] + static_cast<double>(entity_type::kInfo[ents_.type[row]].height) / 2.0;
+        // "Mth.randomBetween(random, -1.5707964f, 1.5707964f)"; "mob.getLookAngle().toVector3f().mul(0.3f).mul(1, 1.5f, 1)
+        // .rotateY(randomAngle)" - in floats, as JOML has it.
+        const float angle = random_float() * (1.5707964f - -1.5707964f) + -1.5707964f;
+        const float pitch = ents_.pitch[row] * 0.017453292f, yaw = -ents_.yaw[row] * 0.017453292f;
+        const float y_cos = phys::mth_cos(static_cast<double>(yaw)), y_sin = phys::mth_sin(static_cast<double>(yaw));
+        const float x_cos = phys::mth_cos(static_cast<double>(pitch)), x_sin = phys::mth_sin(static_cast<double>(pitch));
+        const float vx = y_sin * x_cos * 0.3f, vy = -x_sin * 0.3f * 1.5f, vz = y_cos * x_cos * 0.3f;
+        const float sin = std::sin(angle), cos = std::cos(angle);
+        const float turn = random_float() * 360.0f;  // "silverfish.snapTo(x, y, z, level.getRandom().nextFloat() * 360.0f, 0.0f)"
+        const u32 made = summon(entity_type::kSilverfish, x, y, z, turn);
+        const u32 fish = ents_.by_slot(made);
+        if (fish == kNone) continue;
+        ents_.vx[fish] = static_cast<double>(vx * cos + vz * sin);
+        ents_.vy[fish] = static_cast<double>(vy);
+        ents_.vz[fish] = static_cast<double>(-vx * sin + vz * cos);
+        tracker_.created_with_velocity(fish);
+        // "silverfish.playSound(SoundEvents.SILVERFISH_HURT)"
+        play_sound(gen::sound::kEntitySilverfishHurt, cb::Sound::kSourceHostile, x, y, z, 1.0f, 1.0f);
+    }
+}
 
 // ---------------------------------------------------------------------------- as a tag, as bytes
 

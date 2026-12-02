@@ -6,10 +6,22 @@
 // As with a tool (item/tool.hpp): a patch may take a component away (`!food`), and one that sets
 // another is no stack here (item/components.cpp refuses it) - so there is nothing to read of a
 // patch but whether it removed the component.
+//
+// The effects a consumable gives are of two kinds. Its own ConsumeEffects (on_consume_effects: a
+// golden apple's, milk's) are rows of the item's, like the rest. What it gives by a component that
+// hears of its being consumed - a potion's contents, a stew's effects, an ominous bottle's
+// strength - is the STACK's: those components are read off its patch here, and are nothing where
+// it has none (the items' own are empty: the generator sees to it).
 #pragma once
+
+#include <span>
+#include <vector>
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
+#include "proto/gen/current.hpp"
+
+#include PROTO_GEN_FOOD_HPP
 
 namespace item {
 
@@ -25,11 +37,35 @@ struct Edible {
     u32 remainder = 0;     // UseRemainder.convertInto, an item; kNoRemainder: none
     u32 cooldown = 0;      // UseCooldown.ticks; 0: none
     float teleport = 0;    // TeleportRandomlyConsumeEffect.diameter; 0: it does not
+    // What hears of its being consumed besides the food (ConsumableListener), by what the stack holds:
+    bool potion = false, stew = false, ominous = false;
+    // Consumable.onConsumeEffects, in their order.
+    std::span<const proto::gen::food::Consumed> effects;
     bool consumed() const { return ticks != 0; }
 };
+// A MobEffectInstance as data has it (flags: 1 ambient, 2 visible, 4 show icon).
+using EffectInstance = proto::gen::effect::Instance;
 inline constexpr u32 kNoRemainder = ~0u;
 
 Edible edible_of(const ItemStack& stack);
+
+// Whether the stack's own patch sets the component - which is what decides when it hears of the
+// stack's being consumed: ItemStack.getAllOfType walks the patch's components first, then the
+// item's own (whose order is a hash map's by identity: another every run of a JVM).
+bool patch_sets(const ItemStack& stack, u32 component);
+// PotionContents.forEachEffect of the stack's potion_contents: the effects of its potion, then its
+// custom ones - as they are, before the scale. And getOrDefault(POTION_DURATION_SCALE, 1.0f).
+void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
+float potion_duration_scale(const ItemStack& stack);
+// SuspiciousStewEffects.effects, each "new MobEffectInstance(effect, duration)".
+void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
+// OminousBottleAmplifier.value.
+u32 ominous_amplifier(const ItemStack& stack);
+// DeathProtection.deathEffects of a stack that has the component, in their order; false: it has none.
+bool death_protection(const ItemStack& stack, std::span<const proto::gen::food::Consumed>& effects);
+inline std::span<const EffectInstance> instances_of(const proto::gen::food::Consumed& c) {
+    return {proto::gen::food::kConsumeInstances + c.first, c.count};
+}
 
 // BlockState.is(BlockTags.ENTITIES_CAN_TELEPORT_TO), of a block: what a random teleport lands on.
 bool teleports_onto(u32 block);

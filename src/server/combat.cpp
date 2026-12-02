@@ -517,6 +517,38 @@ void Game::post_attack_effects(entity::Handle victim, const DamageSource& source
             const u32 row = e.affected == combat::kTargetVictim ? ents_.resolve(victim) : ents_.by_slot(source.cause);
             if (row != kNone) ignite(row, item::level_value(e.seconds, static_cast<i32>(level)));
         }
+        // ApplyMobEffect (bane of arthropods' slowness): one of its effects, drawn - "toApply.getRandomElement(
+        // random)", a draw where there is but one - for a time and of a strength drawn between two
+        // values each: "Math.round(Mth.randomBetween(random, min, max) * 20.0f)" ticks, and an
+        // amplifier of "Math.max(0, Math.round(Mth.randomBetween(random, min, max)))".
+        for (u32 i = 0; i < combat::kApplyEffectsCount; ++i) {
+            const combat::ApplyEffect& e = combat::kApplyEffects[i];
+            if (e.enchanted != combat::kTargetAttacker || !direct || !item::enchantment_for_slot(e.enchantment, equip::kMainhand))
+                continue;
+            const i32 level = static_cast<i32>(stack.enchantment_level(e.enchantment));
+            if (!level) continue;
+            if (e.who != combat::kAnybody) {  // (the requirement: the entity of that role is of such a type)
+                const u32 asked = e.who == combat::kVictim ? ents_.resolve(victim)
+                                  : e.who == combat::kDirect
+                                      ? (source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct))
+                                      : ents_.by_slot(source.cause);
+                if (asked == kNone || !((combat::kTypeSets[e.types][ents_.type[asked] >> 6] >> (ents_.type[asked] & 63)) & 1))
+                    continue;
+            }
+            const u32 row = e.affected == combat::kTargetVictim ? ents_.resolve(victim) : ents_.by_slot(source.cause);
+            if (row == kNone || !living(row)) continue;
+            const u32 given = e.effects[random_int(e.effect_count)];
+            const auto between = [&](const combat::Level& least, const combat::Level& most) {  // Mth.randomBetween
+                const float lo = item::level_value(least, level), hi = item::level_value(most, level);
+                return random_float() * (hi - lo) + lo;
+            };
+            const auto round = [](float v) { return static_cast<i32>(std::floor(v + 0.5f)); };  // Math.round(float)
+            const float seconds = between(e.min_duration, e.max_duration);
+            const i32 ticks = round(seconds * 20.0f);
+            const i32 amplifier = std::max(0, round(between(e.min_amplifier, e.max_amplifier)));
+            // "new MobEffectInstance(effect, duration, amplifier)": clamped to what an instance holds.
+            add_effect(row, {ticks, static_cast<u8>(given), static_cast<u8>(std::min(amplifier, 255))});
+        }
         // ExplodeEffect (wind burst): for a dealer that has come down so far and does not fly, a burst
         // of wind where the affected stands - it hurts nothing and breaks nothing, and throws what is
         // about, the dealer first of all, by the enchantment's level.

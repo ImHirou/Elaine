@@ -8567,6 +8567,177 @@ def a_player_hungers(srv: Server):
 
 
 @test(gamemode="survival")
+def what_is_eaten_and_drunk_gives_effects(srv: Server):
+    """The effects an item gives who consumes it (server/eating.cpp, Consumable.onConsume): a golden
+    apple's own, a potion's by what the stack holds - the potion of the registry, then its custom
+    effects, an instant one at once - a stew's, an ominous bottle's; honey takes poison off and milk
+    everything. A totem in a hand keeps its holder from dying, and gives what it gives; bane of
+    arthropods slows a spider. Compared with a vanilla server by tools/vanilla/swing_probe.py
+    (sections eat and hit)."""
+    E = mc.EFFECT
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    HOTBAR = 36
+    seq = [100]
+
+    def consume(slot: int, ticks: int = 60) -> list:
+        """Bob uses what is in that hotbar slot until it is used up: the effect packets it brought."""
+        settle(a, b, ticks=2)
+        mark, done = len(b.effect_log), sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))
+        b.send("set_carried_item", struct.pack(">h", slot))
+        seq[0] += 1
+        use(b, seq[0], 0.0, 0.0, 0)
+        for _ in range(ticks):
+            if sum(1 for e in b.entity_log if e == ("entity_event", idb, 9)) > done:
+                break
+            settle(a, b, ticks=1)
+        else:
+            raise AssertionError("it was never used up")
+        settle(a, b, ticks=2)
+        return [(what, *rest[1:]) for what, *rest in b.effect_log[mark:]]
+
+    for line in ("give Bob golden_apple", "give Bob potion[potion_contents={potion:\"minecraft:swiftness\",custom_effects:["
+                 "{id:\"minecraft:jump_boost\",amplifier:1b,duration:200}]}]",
+                 "give Bob potion[potion_contents={potion:\"minecraft:strong_harming\"}]",
+                 "give Bob suspicious_stew[suspicious_stew_effects=[{id:\"minecraft:night_vision\",duration:100}]]",
+                 "give Bob ominous_bottle[ominous_bottle_amplifier=2]", "give Bob honey_bottle", "give Bob milk_bucket",
+                 "give Bob totem_of_undying"):
+        said_one(a, line)
+    settle(a, b)
+    # A golden apple: regeneration II for five seconds, absorption for two minutes - and four hits in store.
+    assert consume(0) == [("update", E["kRegeneration"], 1, 100, 14), ("update", E["kAbsorption"], 0, 2400, 14)]
+    assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
+    # A potion: what its potion gives, then what was put into it - and the bottle is left.
+    assert consume(1) == [("update", E["kSpeed"], 0, 3600, 14), ("update", E["kJumpBoost"], 1, 200, 14)]
+    assert b.slots[HOTBAR + 1] == plain("kGlassBottle")
+    # An instant effect is no effect its drinker has: it is done. Twelve points, of which the apple's four are taken first.
+    # (The apple's regeneration runs out somewhere along the way: five seconds of Bob's own ticks.)
+    harmed = consume(2)
+    # (...and gives a point back now and then, while it lasts.)
+    assert ("remove", E["kAbsorption"]) in harmed and 12.0 <= b.health <= 15.0, (harmed, b.health)   # (the hits in store are spent: the effect is over)
+    assert all(what == "remove" for what, *_ in harmed), harmed
+    assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 0.0)
+    # A stew gives what the stack says; an ominous bottle a bad omen of its strength, with no particles.
+    assert ("update", E["kNightVision"], 0, 100, 14) in consume(3)
+    assert ("update", E["kBadOmen"], 2, 120000, 4 | 8) in consume(4)
+    # Honey takes poison off - and nothing else; milk takes the rest.
+    said_one(a, "effect give Bob minecraft:poison 30 9")       # (so strong that it never bites: an interval of none, at one point of health... )
+    said_one(a, "effect clear Bob minecraft:poison")
+    said_one(a, "effect give Bob minecraft:mining_fatigue 30")
+    honeyed = consume(5)
+    assert not any(what == "update" for what, *_ in honeyed), honeyed  # nothing of poison to take, and nothing given
+    said_one(a, "effect give Bob minecraft:instant_health 1 5")
+    settle(a, b, ticks=3)
+    had = set(b.effects[idb]) - {E["kInstantHealth"]}
+    assert {E["kSpeed"], E["kBadOmen"], E["kMiningFatigue"]} <= had, had
+    gone = consume(6)
+    assert all(what == "remove" for what, *_ in gone) and {e for _, e in gone} >= {E["kSpeed"], E["kBadOmen"], E["kMiningFatigue"]}, gone
+    assert b.effects[idb] == {}, b.effects[idb]
+    assert b.slots[HOTBAR + 6] == plain("kBucket")
+    # A totem in the hand: a hit that would be the end leaves a point of health, takes the totem, and
+    # gives regeneration, absorption and fire resistance; everyone is shown it (entity event 35).
+    b.send("set_carried_item", struct.pack(">h", 7))
+    settle(a, b, ticks=2)
+    mark, shown = len(b.effect_log), len(a.entity_log)
+    said_one(a, "damage Bob 1000")
+    settle(a, b, ticks=3)
+    assert 1.0 <= b.health <= 3.0 and b.respawns == [] and b.death_message is None, b.health   # (one point - and the regeneration it gives)
+    assert [(what, *rest[1:]) for what, *rest in b.effect_log[mark:]] == [
+        ("update", E["kRegeneration"], 1, 900, 14), ("update", E["kAbsorption"], 1, 100, 14), ("update", E["kFireResistance"], 0, 800, 14)]
+    assert ("entity_event", idb, 35) in a.entity_log[shown:] and ("entity_event", idb, 35) in b.entity_log
+    assert server_menu(b)[HOTBAR + 7] is None
+    assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 8.0)
+    # ...and none keeps off what gets by everything.
+    said_one(a, "give Bob totem_of_undying")
+    settle(a, b, ticks=2)
+    assert run_command(a, "kill Bob")["said"][0].get("translate") == "death.attack.genericKill"
+    until(a, lambda _: b.death_message is not None, others=(b,))
+
+    # Bane of arthropods: a spider it hits is slowed - slowness IV, for a time that is drawn - which
+    # whoever sees the spider sees by its colour. A pig is not.
+    said_one(a, "give @s iron_sword[enchantments={bane_of_arthropods:3}]")
+    srv.console("summon spider 9.5 -60 8.5 {NoAI:1b}")
+    srv.console("summon pig 9.5 -60 10.5 {NoAI:1b}")
+    srv.console("gamemode survival Alice")
+    settle(a, b, ticks=8)
+    (spider,), (pig,) = of_type(a, "kSpider"), of_type(a, "kPig")
+    a.send("move_player_pos", struct.pack(">dddB", 8.5, -60.0, 9.5, 1))
+    settle(a, b, ticks=30)
+    slowness = (E["kColouredParticle"], 0xFF8BAFE0)
+    a.send("attack", varint(spider))
+    a.send("punch")
+    settle(a, b, ticks=6)
+    assert a.entities[spider].data[mc.DATA["kEffectParticles"]][1] == [slowness], a.entities[spider].data
+    got = said_one(a, 'data get entity @e[type=spider,limit=1] active_effects[{id:"minecraft:slowness"}].amplifier', ticks=3)
+    assert got.get("translate") == "commands.data.entity.query" and "3" in mc.snbt(got["with"][1]), got
+    settle(a, b, ticks=25)
+    a.send("attack", varint(pig))
+    a.send("punch")
+    settle(a, b, ticks=6)
+    assert mc.DATA["kEffectParticles"] not in a.entities[pig].data
+    # ...for between a second and a half and two and a half: over by now.
+    settle(a, b, ticks=30)
+    assert a.entities[spider].data[mc.DATA["kEffectParticles"]][1] == []
+
+
+@test()
+def effects_of_the_dead_and_the_hurt(srv: Server):
+    """What an effect does when its holder is hurt, and when its death is over (MobEffect.onMobHurt,
+    onMobRemoved): what is infested lets a silverfish or two out one hit in ten; what weaves leaves
+    two or three cobwebs about; what is wind charged a burst of wind that throws and breaks
+    nothing; and what oozes nothing here - a slime has no size. Each is a draw of the server's:
+    counted and bounded here, not compared with a vanilla server's."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a, ticks=6)
+    make_op(srv, a, "Alice")
+    COBWEB = mc.BLOCK["kCobweb"]
+
+    def dies(effect: str, at: str) -> dict:
+        """A pig with that effect, killed: what its death brought, once it is over."""
+        assert said_one(a, f'summon pig {at} {{NoAI:1b,Tags:["doomed"]}}').get("translate") == "commands.summon.success"
+        assert said_one(a, f"effect give @e[tag=doomed] minecraft:{effect} 60").get("translate") == "commands.effect.give.success.single"
+        mark = len(a.level_events), len(a.explosions)
+        got = run_command(a, "kill @e[tag=doomed]", ticks=30)
+        return {"blocks": got["blocks"], "events": a.level_events[mark[0]:], "explosions": a.explosions[mark[1]:]}
+
+    # Weaving: cobwebs where there is room for one and something to stand it on - within a block of
+    # where it died - each with its level event. (Fifteen places are drawn: now and then none will do.)
+    for attempt in range(4):
+        left = dies("weaving", "9.5 -60 9.5")
+        webs = {pos: state for pos, state in left["blocks"].items() if state == COBWEB}
+        if webs:
+            break
+    assert 1 <= len(webs) <= 3, left
+    assert all(8 <= x <= 10 and y == -60 and 8 <= z <= 10 for x, y, z in webs), webs
+    assert sorted(pos for kind, pos, *_ in left["events"] if kind == 3018) == sorted(webs), left["events"]
+    # Wind charged: one burst, from its middle, between three and five blocks wide, that breaks nothing.
+    left = dies("wind_charged", "13.5 -60 9.5")
+    (burst,) = left["explosions"]
+    assert burst["sound"] == mc.SOUND["kEntityBreezeWindBurst"] and 3.0 <= burst["radius"] <= 5.0, burst
+    middle = -60.0 + struct.unpack(">f", struct.pack(">f", 0.45))[0]      # "(double) (mob.getBbHeight() / 2.0f)"
+    assert burst["center"] == (13.5, middle, 9.5) and burst["block_particles"] == [], burst
+    assert not left["blocks"]
+    # Oozing: nothing comes of it.
+    left = dies("oozing", "9.5 -60 13.5")
+    settle(a, ticks=4)
+    assert not of_type(a, "kSlime") and not left["blocks"] and not left["explosions"]
+    # Infested: a hit in ten lets silverfish out - one or two, where it stands.
+    said_one(a, 'summon pig 13.5 -60 13.5 {NoAI:1b,Tags:["host"],Health:400f,attributes:[{id:"minecraft:max_health",base:400d}]}')
+    said_one(a, "effect give @e[tag=host] minecraft:infested infinite")
+    hits = 0
+    while not of_type(a, "kSilverfish"):
+        hits += 1
+        assert hits < 150, "a hundred and fifty hits, and no silverfish"
+        run_command(a, "damage @e[tag=host,limit=1] 1", ticks=12)
+    assert 1 <= len(of_type(a, "kSilverfish")) <= 2
+    fish = next(iter(of_type(a, "kSilverfish").values()))
+    assert abs(fish.pos[0] - 13.5) < 3 and abs(fish.pos[2] - 13.5) < 3, fish.pos
+    assert any(snd[0] == mc.SOUND["kEntitySilverfishHurt"] for snd in a.sounds)
+
+
+@test(gamemode="survival")
 def a_player_eats(srv: Server):
     """An item with a `consumable` component is used over time (server/eating.cpp: LivingEntity's
     "using item", Consumable, FoodProperties): begun by use_item if its holder may eat it, shown

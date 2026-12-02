@@ -405,11 +405,14 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
         }
     }
     if (dead_or_dying(row)) {
-        if (full) make_sound(row, hurt_sound(row, source, true));
-        if (player)
-            player_dies(row, source);
-        else
-            die(row, source);
+        // "if (!checkTotemDeathProtection(source)) { if (flag) makeSound(getDeathSound()); die(source); }"
+        if (LIKELY(!death_protection(row, source))) {
+            if (full) make_sound(row, hurt_sound(row, source, true));
+            if (player)
+                player_dies(row, source);
+            else
+                die(row, source);
+        }
     } else if (full) {
         make_sound(row, hurt_sound(row, source, false));  // playHurtSound
     }

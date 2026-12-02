@@ -17,11 +17,11 @@
 // the last bite and the burp. The crumbs are the clients' own (Level.addParticle does nothing
 // on a server).
 //
+// The effects it gives are given when it is eaten (finish_using): what its listeners say - a
+// potion's contents, a stew's effects, an ominous bottle's strength, read off the stack - and then
+// its own consume effects in their order, as rows (server/effects.cpp: consume_effects).
+//
 // What is NOT here:
-//   * effects: what an item gives of them (a golden apple, rotten flesh) is left out, the rest
-//     of it is eaten - what it takes of them (honey, milk) there is nothing to take of; what is
-//     consumed for the effects it gives alone - a potion, the ominous bottle - is not used
-//     (gen_food.UNPORTED_CONSUMABLES);
 //   * vanilla's own sequence of draws: how loud and how high a bite sounds is drawn from the
 //     game's source, not from the entity's;
 //   * statistics, advancements, vibrations (ITEM_INTERACT_START / FINISH, EAT, DRINK).
@@ -152,25 +152,50 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
     Player& p = players_[pi];
     const u32 hand = p.use.hand;
     send(pi, cb::EntityEvent{ents_.net_id(pi), kEventUseFinished});
-    // Consumable.onConsume: the last bite as the ones before it, then what hears of it - the food:
-    // the bite once more, for everyone, and the burp (FoodProperties.onConsume).
+    // Consumable.onConsume: the last bite as the ones before it, then what hears of it.
     use_sound(pi, e);
-    if (e.food) {
+    Inventory& inv = p.menu.inv;
+    ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    const ItemStack used = stack;  // (the stack as it was: what its components say is read of this)
+    const u32 item = stack.item();
+    // "stack.consume(1, user)" - taken here, before what follows: an effect may be the end of its
+    // drinker, and what it carried falls then. (Vanilla takes it after, off the stack that fell:
+    // the same is left on the ground, nothing.)
+    if (!p.instabuild()) stack.shrink(1);
+    // The listeners (ConsumableListener), in the order ItemStack.getAllOfType finds them: what the
+    // stack's own patch holds first - a potion's contents, a stew's effects, an ominous bottle's
+    // strength - then the item's own, which is the food (and those three again, where the stack says
+    // nothing of them: empty, but for a bottle of no strength).
+    namespace component = gen::component;
+    const auto others = [&](bool of_the_patch) {
+        if (UNLIKELY(e.potion) && item::patch_sets(used, component::kPotionContents) == of_the_patch) drink_potion(pi, used);
+        if (UNLIKELY(e.stew) && item::patch_sets(used, component::kSuspiciousStewEffects) == of_the_patch) {
+            std::vector<item::EffectInstance> given;
+            item::stew_effects(used, given);
+            for (const item::EffectInstance& i : given)
+                add_effect(pi, entity::Effect::of(i));  // "new MobEffectInstance(effect, duration)"
+        }
+        if (UNLIKELY(e.ominous) && item::patch_sets(used, component::kOminousBottleAmplifier) == of_the_patch)
+            // "new MobEffectInstance(BAD_OMEN, 120000, value, false, false, true)"
+            add_effect(pi, {120000, static_cast<u8>(gen::effect::kBadOmen), static_cast<u8>(item::ominous_amplifier(used)),
+                            entity::Effect::kShowIcon});
+    };
+    others(true);
+    if (e.food) {  // FoodProperties.onConsume: the bite once more, for everyone, and the burp
         const double x = ents_.x[pi], y = ents_.y[pi], z = ents_.z[pi];
         play_sound(e.sound, cb::Sound::kSourceNeutral, x, y, z, 1.0f, 1.0f + 0.4f * (random_float() - random_float()));
         food_add(p.food, static_cast<i32>(e.nutrition), e.saturation);
         play_sound(gen::sound::kEntityPlayerBurp, cb::Sound::kSourcePlayers, x, y, z, 0.5f,
                    random_float() * (1.0f - 0.9f) + 0.9f);
     }
+    others(false);
+    // ...then the consumable's own effects, in their order.
+    if (!e.effects.empty()) consume_effects(pi, e.effects);
     if (e.teleport > 0.0f) teleport_randomly(pi, e.teleport);
-    // "stack.consume(1, user)", and what the stack as it was says of afterwards: what is left of it
-    // (UseRemainder.convertIntoRemainder: in the hand if that was the last, else with the rest of
-    // what it carries, or on the ground), and how long before the next (UseCooldown.apply).
-    Inventory& inv = p.menu.inv;
-    ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
-    const u32 item = stack.item();
-    if (!p.instabuild()) {
-        stack.shrink(1);
+    // What the stack as it was says of afterwards: what is left of it (UseRemainder.convertIntoRemainder:
+    // in the hand if that was the last, else with the rest of what it carries, or on the ground) -
+    // not for one it killed - and how long before the next (UseCooldown.apply).
+    if (!p.instabuild() && !dead_or_dying(pi)) {
         if (e.remainder != item::kNoRemainder) {
             ItemStack left(e.remainder, 1);
             if (stack.empty())

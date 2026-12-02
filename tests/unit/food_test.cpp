@@ -197,11 +197,76 @@ TEST(Food, WhatIsEatenIsTheItemsOwnComponents) {
     EXPECT_TRUE(milk.consumed() && milk.drink);
     EXPECT_FALSE(milk.food);
     EXPECT_EQ(milk.remainder, static_cast<u32>(it::kBucket));
-    // Not consumed: what has no such component, what is consumed for its effects alone (not used
-    // here), and a bucket of fish - which has food and nothing to eat it by.
-    for (const u32 item : {it::kStone, it::kPotion, it::kOminousBottle, it::kCodBucket})
-        EXPECT_FALSE(of(item).consumed()) << item;
+    // Not consumed: what has no such component, and a bucket of fish - which has food and nothing to eat it by.
+    for (const u32 item : {it::kStone, it::kSplashPotion, it::kCodBucket}) EXPECT_FALSE(of(item).consumed()) << item;
     EXPECT_FALSE(item::edible_of(item::ItemStack()).consumed());
+
+    // What it gives of effects. Its own, as rows in their order (Consumable.onConsumeEffects): a golden apple's
+    // regeneration II and absorption, always; rotten flesh's hunger four times in five; honey takes poison off,
+    // milk everything.
+    namespace gf = proto::gen::food;
+    namespace fx = proto::gen::effect;
+    const item::Edible golden = of(it::kGoldenApple);
+    ASSERT_EQ(golden.effects.size(), 1u);
+    EXPECT_EQ(golden.effects[0].kind, gf::kApplyEffects);
+    EXPECT_EQ(golden.effects[0].probability, 1.0f);
+    const std::span<const item::EffectInstance> given = item::instances_of(golden.effects[0]);
+    ASSERT_EQ(given.size(), 2u);
+    EXPECT_EQ(given[0].effect, fx::kRegeneration);
+    EXPECT_EQ(given[0].amplifier, 1);
+    EXPECT_EQ(given[0].duration, 100);
+    EXPECT_EQ(given[0].flags, 2 | 4);  // not ambient, with its particles and its icon
+    EXPECT_EQ(given[1].effect, fx::kAbsorption);
+    EXPECT_EQ(given[1].duration, 2400);
+    EXPECT_EQ(item::instances_of(of(it::kEnchantedGoldenApple).effects[0]).size(), 4u);
+    EXPECT_EQ(of(it::kRottenFlesh).effects[0].probability, 0.8f);
+    EXPECT_EQ(honey.effects[0].kind, gf::kRemoveEffects);
+    EXPECT_EQ(honey.effects[0].removes, 1ull << fx::kPoison);
+    EXPECT_EQ(milk.effects[0].kind, gf::kClearAllEffects);
+    EXPECT_TRUE(apple.effects.empty() && !apple.potion && !apple.stew && !apple.ominous);
+    // By what the stack holds: a potion's contents (the potion of the registry, then its custom effects), a
+    // stew's effects, an ominous bottle's strength - and nothing where the stack says nothing.
+    const item::Edible potion = of(it::kPotion), bottle = of(it::kOminousBottle);
+    EXPECT_TRUE(potion.consumed() && potion.drink && potion.potion && !potion.food && potion.effects.empty());
+    EXPECT_EQ(potion.remainder, static_cast<u32>(it::kGlassBottle));
+    EXPECT_TRUE(of(it::kSuspiciousStew).stew);
+    EXPECT_TRUE(bottle.ominous);
+    ASSERT_EQ(bottle.effects.size(), 1u);
+    EXPECT_EQ(bottle.effects[0].kind, gf::kPlaySound);
+    std::vector<item::EffectInstance> held;
+    item::potion_effects(item::ItemStack(it::kPotion, 1), held);
+    item::stew_effects(item::ItemStack(it::kSuspiciousStew, 1), held);
+    EXPECT_TRUE(held.empty());
+    EXPECT_EQ(item::ominous_amplifier(item::ItemStack(it::kOminousBottle, 1)), 0u);
+    EXPECT_EQ(item::potion_duration_scale(item::ItemStack(it::kPotion, 1)), 1.0f);
+    {  // potion_contents as it is kept: the potion of slowness IV (id 18: 400 ticks), no colour, one custom effect, no name
+        const u8 contents[] = {1, 18, 0, 1, static_cast<u8>(fx::kJumpBoost), 2, 0x90, 0x03, 0, 1, 1, 0, 0};
+        const u8 scale[] = {0x3E, 0x80, 0x00, 0x00};  // 0.25f
+        item::PatchBuilder patch(0);
+        patch.set(proto::gen::component::kPotionContents, contents);
+        patch.set(proto::gen::component::kPotionDurationScale, scale);
+        item::PatchId id = 0;
+        ASSERT_EQ(patch.build(id), item::Verdict::kOk);
+        const item::ItemStack stack(it::kPotion, 1, id);
+        EXPECT_TRUE(item::patch_sets(stack, proto::gen::component::kPotionContents));
+        item::potion_effects(stack, held);
+        ASSERT_EQ(held.size(), 2u);
+        EXPECT_EQ(held[0].effect, fx::kSlowness);
+        EXPECT_EQ(held[0].amplifier, 3);
+        EXPECT_EQ(held[0].duration, 400);
+        EXPECT_EQ(held[1].effect, fx::kJumpBoost);
+        EXPECT_EQ(held[1].amplifier, 2);
+        EXPECT_EQ(held[1].duration, 400);
+        EXPECT_EQ(held[1].flags, 2 | 4);
+        EXPECT_EQ(item::potion_duration_scale(stack), 0.25f);
+    }
+    // A totem keeps its holder from dying, and gives what its component says: every effect off, then three.
+    std::span<const gf::Consumed> death;
+    ASSERT_TRUE(item::death_protection(item::ItemStack(it::kTotemOfUndying, 1), death));
+    ASSERT_EQ(death.size(), 2u);
+    EXPECT_EQ(death[0].kind, gf::kClearAllEffects);
+    EXPECT_EQ(item::instances_of(death[1]).size(), 3u);
+    EXPECT_FALSE(item::death_protection(item::ItemStack(it::kStone, 1), death));
 }
 
 }  // namespace

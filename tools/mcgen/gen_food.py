@@ -8,13 +8,16 @@ Emitted file:
              the blocks a random teleport lands on (TeleportRandomlyConsumeEffect); the items of #candles
              (CakeBlock.useItemOn).
 
+             kConsumed: the ConsumeEffects of every item's consumable (on_consume_effects) and of its
+             death_protection (death_effects), in their order - mob effects given with a probability, taken or
+             all cleared, a sound - with the effect instances they give in kConsumeInstances; kDeathProtection:
+             the items that keep their holder from dying.
+
 An item is consumed by its `consumable` component (Item.use -> Consumable.startConsuming), and what that
-does when it is done is the component's listeners - `food` - and its on_consume_effects. Effects there are
-none of on this server: an effect that gives, takes or clears them is left out and the row says so
-(kEffectsLeftOut); one that does something else needs a column and a case (server/eating.cpp), and the
-generator stops at one it has none for. Milk, which takes every effect off who drinks it, is drunk for
-nothing but its bucket. What is consumed for the effects it gives and nothing else - a potion, the
-ominous bottle - is not used at all (UNPORTED_CONSUMABLES).
+does when it is done is the component's listeners - `food`, and the three that give effects by what the
+STACK says: `potion_contents`, `suspicious_stew_effects`, `ominous_bottle_amplifier` (a flag each: the
+effects are read off the stack, server/eating.cpp) - and then its on_consume_effects, as rows. A consume
+effect of a type that is new needs a column and a case there, and the generator stops at it.
 """
 from __future__ import annotations
 
@@ -23,14 +26,17 @@ import struct
 from mcgen import die
 
 # Consumables that are not used here, each with what it would take.
-UNPORTED_CONSUMABLES = {
-    "minecraft:potion": "PotionContents.onConsume: effects",
-    "minecraft:ominous_bottle": "OminousBottleAmplifier.onConsume: the bad omen effect",
+UNPORTED_CONSUMABLES: dict[str, str] = {}
+# ConsumableListener components that give effects by what the stack holds: component -> (the flag of its
+# row, what an item's own must be - the stack's patch is what is read, and where it has none, this).
+LISTENERS = {
+    "minecraft:potion_contents": ("kPotion", {}),
+    "minecraft:suspicious_stew_effects": ("kStew", []),
+    "minecraft:ominous_bottle_amplifier": ("kOminous", 0),
 }
+CONSUME_KINDS = ["kApplyEffects", "kRemoveEffects", "kClearAllEffects", "kPlaySound"]
 # Item's methods that the use of a consumable goes through: a class that has its own of one is read first.
 USE_HOOKS = {"use", "finishUsingItem", "getUseDuration", "getUseAnimation", "onUseTick", "releaseUsing", "useOnRelease"}
-# ConsumeEffect types that give or take effects, which there are none of.
-EFFECT_TYPES = {"minecraft:apply_effects", "minecraft:remove_effects", "minecraft:clear_all_effects"}
 # ItemUseAnimation, of what Consumable asks: "animation == DRINK".
 ANIMATIONS = {"eat": 0, "drink": 1}
 
@@ -39,17 +45,81 @@ def f32(x: float) -> float:
     return struct.unpack(">f", struct.pack(">f", x))[0]
 
 
+class Consumed:
+    """ConsumeEffects as rows: lists of them are runs of kConsumed, the instances they give runs of kConsumeInstances."""
+
+    def __init__(self, static_regs: dict):
+        self.effects = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
+        self.sounds = {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()}
+        self.rows: list[tuple] = []          # (kind, first instance, count, probability, mask, sound, comment)
+        self.instances: list[tuple] = []     # (effect, amplifier, flags, duration, comment)
+        self.runs: dict[tuple, int] = {}
+
+    def run(self, name: str, effects: list) -> tuple[int, int]:
+        """(first row, count) of this list of ConsumeEffects; a list seen before is the run it was given then."""
+        made = []
+        for e in effects:
+            kind = e["type"]
+            if kind == "minecraft:apply_effects":
+                if set(e) - {"type", "effects", "probability"}:
+                    die(f"{name}: apply_effects with {sorted(e)}")
+                given = []
+                for x in e["effects"]:
+                    if set(x) - {"id", "duration", "amplifier", "ambient", "show_particles", "show_icon"} or x["id"] not in self.effects:
+                        die(f"{name}: an effect the table has no column for: {x}")      # (a hidden_effect: no word for it)
+                    visible = x.get("show_particles", True)
+                    flags = (1 if x.get("ambient", False) else 0) | (2 if visible else 0) | (4 if x.get("show_icon", visible) else 0)
+                    given.append((self.effects[x["id"]], x.get("amplifier", 0), flags, x.get("duration", 0)))
+                made.append(("kApplyEffects", tuple(given), f32(e.get("probability", 1.0)), 0, None))
+            elif kind == "minecraft:remove_effects":
+                which = e.get("effects")
+                which = [which] if isinstance(which, str) else which
+                if set(e) - {"type", "effects"} or not isinstance(which, list) or any(w not in self.effects for w in which):
+                    die(f"{name}: remove_effects of {e.get('effects')!r} - a tag, or no effect: no word for it")
+                made.append(("kRemoveEffects", (), 1.0, sum(1 << self.effects[w] for w in which), None))
+            elif kind == "minecraft:clear_all_effects":
+                if set(e) - {"type"}:
+                    die(f"{name}: clear_all_effects with {sorted(e)}")
+                made.append(("kClearAllEffects", (), 1.0, 0, None))
+            elif kind == "minecraft:play_sound":
+                if set(e) - {"type", "sound"} or e.get("sound") not in self.sounds:
+                    die(f"{name}: play_sound of {e.get('sound')!r}")
+                made.append(("kPlaySound", (), 1.0, 0, self.sounds[e["sound"]]))
+            else:
+                die(f"{name}: the consume effect {kind} - a column here and a case in server/eating.cpp")
+        key = tuple(made)
+        if not key:
+            return 0, 0
+        if key not in self.runs:
+            self.runs[key] = len(self.rows)
+            for kind, given, probability, mask, sound in made:
+                first = len(self.instances)
+                self.instances.extend(g + (name,) for g in given)
+                self.rows.append((kind, first, len(given), probability, mask, sound, name))
+        return self.runs[key], len(key)
+
+
 def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatten_tags, cfloat32) -> str:
     item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
+    consumed = Consumed(static_regs)
+    protections: list[tuple] = []
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     sounds = {n: e["protocol_id"] for n, e in static_regs["minecraft:sound_event"]["entries"].items()}
     no_item = 0xFFFF
-    rows: list[tuple] = [(0.0, 0.0, 0, 0, no_item, 0, 0, 0, "not consumed")]
+    rows: list[tuple] = [(0.0, 0.0, 0, 0, no_item, 0, 0, 0, 0, 0, "not consumed")]
     row_of = [0] * len(item_ids)
     seen_unported = set()
     for name in sorted(item_ids, key=item_ids.get):
         components = components_of(name)
         consumable = components.get("minecraft:consumable")
+        # DeathProtection: what its holder is given in the place of dying.
+        if (protection := components.get("minecraft:death_protection")) is not None:
+            if set(protection) - {"death_effects"}:
+                die(f"{name}: a death_protection with {sorted(protection)}")
+            protections.append((item_ids[name],) + consumed.run(name, protection.get("death_effects", [])) + (name,))
+        for listener, (_, own) in LISTENERS.items():
+            if listener in components and consumable is not None and components[listener] != own:
+                die(f"{name}: its own {listener} is {components[listener]!r} - what a stack without a patch gives is read as {own!r}")
         if consumable is None:
             continue
         food = components.get("minecraft:food")
@@ -61,19 +131,11 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             die(f"{name}: its class has its own {sorted(own)} - read it, then give gen_food a word for it or enter the item "
                 "in UNPORTED_CONSUMABLES")
         if food is None:
-            # What takes effects away does all it would where there are none; what does more is read first.
-            if any(e["type"] not in ("minecraft:clear_all_effects", "minecraft:remove_effects")
-                   for e in consumable.get("on_consume_effects", [])) or not consumable.get("on_consume_effects"):
-                die(f"{name}: consumed, and no food - what it does is its effects' alone: a case in server/eating.cpp, or "
-                    "UNPORTED_CONSUMABLES")
             food = {}
         if set(consumable) - {"consume_seconds", "animation", "sound", "has_consume_particles", "on_consume_effects"}:
             die(f"{name}: its consumable has fields the table has no column for: {sorted(consumable)}")
         if set(food) - {"nutrition", "saturation", "can_always_eat"}:
             die(f"{name}: its food has fields the table has no column for: {sorted(food)}")
-        listeners = [c for c in components if c in ("minecraft:potion_contents", "minecraft:ominous_bottle_amplifier")]
-        if listeners:
-            die(f"{name}: {listeners} hear of its being consumed (ConsumableListener): no word for that")
         # "(int) (consumeSeconds * 20.0f)"
         ticks = int(f32(f32(consumable.get("consume_seconds", 1.6)) * 20.0))
         if not 0 < ticks < 65536:
@@ -90,20 +152,18 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         if ANIMATIONS[animation]:
             flags.append("kDrink")
         diameter = 0.0
-        for effect in consumable.get("on_consume_effects", []):
-            kind = effect["type"]
-            if kind in EFFECT_TYPES:
-                if "kEffectsLeftOut" not in flags:
-                    flags.append("kEffectsLeftOut")
-            elif kind == "minecraft:teleport_randomly":
-                if set(effect) - {"type", "diameter"}:   # (directional_particles: true unless it says so)
-                    die(f"{name}: teleport_randomly with {sorted(effect)}")
-                diameter = float(effect.get("diameter", 16.0))
-                flags.append("kTeleports")
-            else:
-                die(f"{name}: the consume effect {kind} - a column here and a case in server/eating.cpp")
-        if "minecraft:suspicious_stew_effects" in components and "kEffectsLeftOut" not in flags:
-            flags.append("kEffectsLeftOut")      # SuspiciousStewEffects.onConsume: addEffect, each
+        effects = consumable.get("on_consume_effects", [])
+        if any(e["type"] == "minecraft:teleport_randomly" for e in effects):
+            # (The one consume effect that is a column of the row, not a row of its own: alone, so far.)
+            if len(effects) != 1 or set(effects[0]) - {"type", "diameter"}:   # (directional_particles: true unless it says so)
+                die(f"{name}: teleport_randomly with {sorted(effects[0])}, or beside others: no order for that")
+            diameter = float(effects[0].get("diameter", 16.0))
+            flags.append("kTeleports")
+            effects = []
+        first_effect, effect_count = consumed.run(name, effects)
+        for listener, (flag, _) in LISTENERS.items():
+            if listener in components:
+                flags.append(flag)
         remainder = no_item
         if (left := components.get("minecraft:use_remainder")) is not None:
             if set(left) - {"id"} or left["id"] not in item_ids:      # (a count of one, no components of its own)
@@ -120,12 +180,14 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         if not 0 <= nutrition <= 255:
             die(f"{name}: nutrition {nutrition}")
         row = (f32(food.get("saturation", 0.0)), diameter, ticks, sounds[sound], remainder, cooldown, nutrition, " | ".join(flags),
-               name.split(":", 1)[1])
-        same = next((i for i, r in enumerate(rows) if r[:8] == row[:8]), None)
+               first_effect, effect_count, name.split(":", 1)[1])
+        same = next((i for i, r in enumerate(rows) if r[:10] == row[:10]), None)
         if same is None:
             rows.append(row)
             same = len(rows) - 1
         row_of[item_ids[name]] = same
+    if not protections:
+        die("gen_food: no item has a death_protection any more: read LivingEntity.checkTotemDeathProtection again")
     if seen_unported != set(UNPORTED_CONSUMABLES):
         die(f"UNPORTED_CONSUMABLES names what is no consumable: {sorted(set(UNPORTED_CONSUMABLES) - seen_unported)}")
     if len(rows) > 255:
@@ -151,14 +213,19 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     candles = sorted(item_tags["minecraft:candles"])
 
     o = [hdr, f"""
+#include "effects.hpp"
+
 namespace proto::gen::food {{
 
 // Edible::flags
 inline constexpr unsigned char kFood = 1;           // it has a food component: what it feeds, and who may eat it
 inline constexpr unsigned char kAlwaysEat = 2;      // FoodProperties.canAlwaysEat
 inline constexpr unsigned char kDrink = 4;          // Consumable.animation == DRINK: how it sounds
-inline constexpr unsigned char kEffectsLeftOut = 8; // it gives, takes or clears effects - which there are none of here
 inline constexpr unsigned char kTeleports = 16;     // TeleportRandomlyConsumeEffect, within teleport_diameter
+// ConsumableListeners that give effects by what the stack holds (the item's own holds none):
+inline constexpr unsigned char kPotion = 8;         // potion_contents: PotionContents.onConsume
+inline constexpr unsigned char kStew = 32;          // suspicious_stew_effects: SuspiciousStewEffects.onConsume
+inline constexpr unsigned char kOminous = 64;       // ominous_bottle_amplifier: OminousBottleAmplifier.onConsume
 
 inline constexpr unsigned short kNoItem = {no_item};
 
@@ -172,14 +239,16 @@ struct Edible {{
     unsigned short cooldown;    // UseCooldown.ticks(): (int) (seconds * 20.0f); 0: none
     unsigned char nutrition;    // FoodProperties.nutrition
     unsigned char flags;
+    unsigned short first_effect;  // Consumable.onConsumeEffects: rows [first_effect, first_effect + effects) of kConsumed
+    unsigned char effects;
 }};
 // [0]: an item that is not consumed.
 inline constexpr Edible kEdibles[{len(rows)}] = {{
 """]
-    for sat, diameter, ticks, sound, remainder, cooldown, nutrition, flags, name in rows:
+    for sat, diameter, ticks, sound, remainder, cooldown, nutrition, flags, first_effect, effect_count, name in rows:
         left = "kNoItem" if remainder == no_item else str(remainder)
         o.append(f"    {{{cfloat32(sat)}, {cfloat32(diameter)}, {ticks}, {sound}, {left}, {cooldown}, {nutrition}, "
-                 f"{flags or 0}}},  // {name}\n")
+                 f"{flags or 0}, {first_effect}, {effect_count}}},  // {name}\n")
     o.append(f"}};\n// The row of an item's own components, by item id.\ninline constexpr unsigned char kEdibleOf[{len(row_of)}] = {{\n")
     for i in range(0, len(row_of), 32):
         o.append("    " + ", ".join(map(str, row_of[i:i + 32])) + ",\n")
@@ -190,5 +259,37 @@ inline constexpr Edible kEdibles[{len(rows)}] = {{
         o.append("    " + ", ".join(f"0x{w:016X}ull" for w in lands[i:i + 4]) + ",\n")
     o.append(f"}};\n\n// The items of #candles: what makes a candle cake of a whole cake.\n"
              f"inline constexpr unsigned short kCandles[{len(candles)}] = {{{', '.join(map(str, candles))}}};\n")
+    o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
+    for i, kind in enumerate(CONSUME_KINDS):
+        o.append(f"inline constexpr unsigned char {kind} = {i};\n")
+    o.append(f"""// The effect instances that are given (ApplyStatusEffectsConsumeEffect.effects).
+inline constexpr effect::Instance kConsumeInstances[{max(len(consumed.instances), 1)}] = {{
+""")
+    for effect, amplifier, flags, duration, name in consumed.instances:
+        o.append(f"    {{{effect}, {amplifier}, {flags}, {duration}}},  // {name.split(':', 1)[1]}\n")
+    o.append("""};
+struct Consumed {
+    unsigned char kind;
+    unsigned short first, count;  // kApplyEffects: rows of kConsumeInstances
+    float probability;            // ...given if "random.nextFloat() < probability" - a draw that is always made
+    unsigned long long removes;   // kRemoveEffects: a bit an effect
+    unsigned short sound;         // kPlaySound: a sound event
+};
+""")
+    o.append(f"inline constexpr Consumed kConsumed[{max(len(consumed.rows), 1)}] = {{\n")
+    for kind, first, count, probability, mask, sound, name in consumed.rows:
+        o.append(f"    {{{kind}, {first}, {count}, {cfloat32(probability)}, 0x{mask:X}ull, {0 if sound is None else sound}}},  "
+                 f"// {name.split(':', 1)[1]}\n")
+    o.append(f"""}};
+// DeathProtection, by item: what keeps its holder from dying, and gives it rows [first, first + count) of kConsumed for it.
+struct DeathProtection {{
+    unsigned short item, first;
+    unsigned char count;
+}};
+inline constexpr DeathProtection kDeathProtection[{len(protections)}] = {{
+""")
+    for item, first, count, name in protections:
+        o.append(f"    {{{item}, {first}, {count}}},  // {name.split(':', 1)[1]}\n")
+    o.append("};\n")
     o.append("\n}  // namespace proto::gen::food\n")
     return "".join(o)

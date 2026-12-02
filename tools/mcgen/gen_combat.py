@@ -28,7 +28,6 @@ from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, l
 
 # POST_ATTACK effects that are not run, each with what it would take.
 LEFT_OUT = {
-    ("minecraft:bane_of_arthropods", "minecraft:apply_mob_effect"): "slowness: mob effects",
     ("minecraft:channeling", "minecraft:all_of"): "lightning in a thunderstorm: weather, and the trident that is thrown",
 }
 # Item's methods that a hit goes through, and the classes whose own are ported (src/server/combat.cpp).
@@ -253,7 +252,8 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
         return json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
 
     slots, values = [], {"damage": [], "knockback": [], "smash_damage_per_fallen_block": [], "armor_effectiveness": []}
-    protection, immunity, ignites, thorns, explodes, lunges = [], [], [], [], [], []
+    protection, immunity, ignites, thorns, explodes, lunges, applies = [], [], [], [], [], [], []
+    effect_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
     left_out = set()
     for name in enchantments:
         e = effects_of(name)
@@ -288,6 +288,20 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             what, req = effect["effect"], effect.get("requirements")
             if (name, what["type"]) in LEFT_OUT:
                 left_out.add((name, what["type"]))
+            elif what["type"] == "minecraft:apply_mob_effect":
+                # ApplyMobEffect: one of some effects, for a time and of a strength drawn between two values a
+                # level - for a hit that is its dealer's own, on a victim of some type (bane of arthropods).
+                fields(what, {"type", "to_apply", "min_duration", "max_duration", "min_amplifier", "max_amplifier"}, where)
+                given = what["to_apply"]
+                given = [given] if isinstance(given, str) else given
+                terms = (req or {}).get("terms", [])
+                if not isinstance(given, list) or not 1 <= len(given) <= 4 or any(g not in effect_ids for g in given) or (
+                        req or {}).get("type") != "minecraft:all_of" or len(terms) != 2 or terms[1] != {
+                        "type": "minecraft:damage_source_properties", "predicate": {"is_direct": True}}:
+                    die(f"{where}: an apply_mob_effect the table has no columns for: {effect}")
+                applies.append((eid, *whose, *who_is(terms[0], where), [effect_ids[g] for g in given],
+                                level_value(what["min_duration"], where), level_value(what["max_duration"], where),
+                                level_value(what["min_amplifier"], where), level_value(what["max_amplifier"], where), name))
             elif what["type"] == "minecraft:ignite":
                 # Ignite, for a hit that is its dealer's own (DamageSource.isDirect).
                 if set(what) != {"type", "duration"} or req != {"type": "minecraft:damage_source_properties",
@@ -539,6 +553,15 @@ struct Value {
              "struct Ignite {\n    unsigned short enchantment;\n    unsigned char enchanted, affected;\n    Level seconds;\n};\n")
     o.append(table("Ignite", "kIgnites", [f"    {{{eid}, {a}, {b}, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
                                           for eid, a, b, v, name in ignites]))
+    o.append("// ApplyMobEffect: one of `effects` (minecraft:mob_effect ids), for between `min_duration` and `max_duration`\n"
+             "// seconds and of an amplifier between the two - by a hit that is its dealer's own, where the entity `who`\n"
+             "// is of a type in kTypeSets[types].\n"
+             "struct ApplyEffect {\n    unsigned short enchantment;\n    unsigned char enchanted, affected, who, types;\n"
+             "    unsigned char effects[4];\n    unsigned char effect_count;\n"
+             "    Level min_duration, max_duration, min_amplifier, max_amplifier;\n};\n")
+    o.append(table("ApplyEffect", "kApplyEffects", [
+        f"    {{{eid}, {a}, {b}, {who}, {types}, {{{', '.join(map(str, given))}}}, {len(given)}, {lv(d0)}, {lv(d1)}, {lv(a0)}, "
+        f"{lv(a1)}}},  // {name.split(':', 1)[1]}\n" for eid, a, b, who, types, given, d0, d1, a0, a1, name in applies]))
     o.append("// DamageEntity, then ChangeItemDamage, at `chance`: hurt by between `min` and `max` of `damage_type`, and the\n"
              "// stack worn by `wear`.\nstruct Thorns {\n    unsigned short enchantment;\n    unsigned char enchanted, affected;\n"
              "    Level chance, min, max, wear;\n    unsigned char damage_type;\n};\n")

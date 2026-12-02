@@ -700,6 +700,9 @@ class Game {
     void update_dirty_effects();
     void send_active_effects(u32 pi);
     void set_absorption(u32 row, float absorption);
+    void consume_effects(u32 row, std::span<const proto::gen::food::Consumed> effects);
+    void drink_potion(u32 pi, const ItemStack& stack);
+    bool death_protection(u32 row, const DamageSource& source);
     void on_mob_hurt(u32 row);
     void effects_dirty(u32 row);
     i32 tick_count(u32 row) const;

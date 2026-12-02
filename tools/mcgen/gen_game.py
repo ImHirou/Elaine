@@ -284,7 +284,8 @@ FAMILY_LAYOUTS = {
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
-SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.generic.explode", "entity.item.pickup",
+SOUNDS = ["entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
+          "block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.generic.explode", "entity.item.pickup",
           # (what is hurt and what dies: the server takes these from gen_damage's tables, the tests name them)
           "entity.player.hurt", "entity.player.hurt_on_fire", "entity.player.hurt_drown", "entity.player.death",
           "entity.player.small_fall", "entity.player.big_fall", "entity.generic.small_fall", "entity.generic.big_fall",
@@ -307,7 +308,8 @@ SOUNDS = ["block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.
           "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
           "item.armor.equip_iron", "entity.wind_charge.wind_burst", "item.spear.hit", "item.spear.attack", "item.spear.use",
           "item.spear.lunge_1", "item.shield.block", "item.shield.break"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
-PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator"]
+PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
+             "gust_emitter_large"]
 
 
 def load_gamedata(d) -> dict:
