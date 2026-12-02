@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 776 blocks today. This file is that list, block class by block class,
+of what is **done**: 842 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -174,7 +174,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
 - [x] **SnowyBlock** (1) - `getStateForPlacement`, `updateShape`  
   podzol
 
-## 3. Support: blocks that need something to stand on or hang from (41 of 81 blocks)
+## 3. Support: blocks that need something to stand on or hang from (49 of 81 blocks)
 
 Needs: `canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); each class is its own rule of placement and its own drops. Survival drops need loot tables with a tool.
 
@@ -184,9 +184,9 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   dandelion, golden_dandelion, torchflower, poppy, blue_orchid, allium, azure_bluet, red_tulip, orange_tulip, white_tulip, pink_tulip, oxeye_daisy, cornflower, lily_of_the_valley
 - [x] **AmethystClusterBlock** (4) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `updateShape`  
   amethyst_cluster, large_amethyst_bud, medium_amethyst_bud, small_amethyst_bud
-- [ ] **TallFlowerBlock** (4) - `canSurvive`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
+- [x] **TallFlowerBlock** (4) - `canSurvive`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
   sunflower, lilac, rose_bush, peony
-- [ ] **DoublePlantBlock** (3) - `canSurvive`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
+- [x] **DoublePlantBlock** (3) - `canSurvive`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
   tall_grass, large_fern, pitcher_plant
 - [x] **TorchBlock** (3) - `canSurvive`, `updateShape`  
   torch, soul_torch, copper_torch
@@ -236,7 +236,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   shelf_mushroom
 - [x] **ShortDryGrassBlock** (1) - `canSurvive`, `updateShape`  
   short_dry_grass
-- [ ] **SmallDripleafBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
+- [x] **SmallDripleafBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
   small_dripleaf
 - [ ] **SnowLayerBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `randomTick`, `updateShape`  
   snow
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (4 of 53 blocks)
+## 5. Fluids (5 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -312,12 +312,12 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   seagrass
 - [x] **SpongeBlock** (1) - `neighborChanged`, `onPlace`  
   sponge
-- [ ] **TallSeagrassBlock** (1) - `canSurvive`, `getCloneItemStack`, `getFluidState`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
+- [x] **TallSeagrassBlock** (1) - `canSurvive`, `getCloneItemStack`, `getFluidState`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
   tall_seagrass
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (48 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (56 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -337,7 +337,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   copper_chain, exposed_copper_chain, weathered_copper_chain, oxidized_copper_chain
 - [x] **WeatheringCopperChestBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isRandomlyTicking`, `randomTick`, `shouldChangedStateKeepBlockEntity`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   copper_chest, exposed_copper_chest, weathered_copper_chest, oxidized_copper_chest
-- [ ] **WeatheringCopperDoorBlock** (4) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `neighborChanged`, `onExplosionHit`, `playerWillDestroy`, `randomTick`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
+- [x] **WeatheringCopperDoorBlock** (4) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `neighborChanged`, `onExplosionHit`, `playerWillDestroy`, `randomTick`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   copper_door, exposed_copper_door, weathered_copper_door, oxidized_copper_door
 - [ ] **WeatheringCopperGolemStatueBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isRandomlyTicking`, `randomTick`, `shouldChangedStateKeepBlockEntity`, `triggerEvent`, `updateShape`, `useItemOn`  
   copper_golem_statue, exposed_copper_golem_statue, weathered_copper_golem_statue, oxidized_copper_golem_statue
@@ -347,7 +347,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   cut_copper_slab, exposed_cut_copper_slab, weathered_cut_copper_slab, oxidized_cut_copper_slab
 - [x] **WeatheringCopperStairBlock** (4) - `getExplosionResistance`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   cut_copper_stairs, exposed_cut_copper_stairs, weathered_cut_copper_stairs, oxidized_cut_copper_stairs
-- [ ] **WeatheringCopperTrapDoorBlock** (4) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `neighborChanged`, `onExplosionHit`, `randomTick`, `updateShape`, `useWithoutItem`  
+- [x] **WeatheringCopperTrapDoorBlock** (4) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `neighborChanged`, `onExplosionHit`, `randomTick`, `updateShape`, `useWithoutItem`  
   copper_trapdoor, exposed_copper_trapdoor, weathered_copper_trapdoor, oxidized_copper_trapdoor
 - [x] **WeatheringLanternBlock** (4) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   copper_lantern, exposed_copper_lantern, weathered_copper_lantern, oxidized_copper_lantern
@@ -438,21 +438,21 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
 - [ ] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
-## 7. Blocks that answer a click without a menu (1 of 136 blocks)
+## 7. Blocks that answer a click without a menu (50 of 136 blocks)
 
 Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand changes, the block changes state, a sound plays.
 
 - [ ] **FlowerPotBlock** (40) - `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`, `useItemOn`, `useWithoutItem`  
   flower_pot, potted_torchflower, potted_oak_sapling, potted_spruce_sapling, potted_birch_sapling, potted_jungle_sapling, potted_acacia_sapling, potted_cherry_sapling, potted_dark_oak_sapling, potted_pale_oak_sapling, potted_poplar_sapling, potted_mangrove_propagule, potted_fern, potted_dandelion, potted_golden_dandelion, potted_poppy, potted_blue_orchid, potted_allium, potted_azure_bluet, potted_red_tulip, potted_orange_tulip, potted_white_tulip, potted_pink_tulip, potted_oxeye_daisy, potted_cornflower, potted_lily_of_the_valley, potted_wither_rose, potted_red_mushroom, potted_brown_mushroom, potted_dead_bush, potted_cactus, potted_bamboo, potted_crimson_fungus, potted_warped_fungus, potted_crimson_roots, potted_warped_roots, potted_azalea_bush, potted_flowering_azalea_bush, potted_open_eyeblossom, potted_closed_eyeblossom
-- [ ] **DoorBlock** (18) - `canSurvive`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
+- [x] **DoorBlock** (18) - `canSurvive`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   oak_door, iron_door, spruce_door, birch_door, jungle_door, acacia_door, cherry_door, dark_oak_door, pale_oak_door, mangrove_door, poplar_door, bamboo_door, crimson_door, warped_door, waxed_copper_door, waxed_exposed_copper_door, waxed_weathered_copper_door, waxed_oxidized_copper_door
-- [ ] **TrapDoorBlock** (18) - `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
+- [x] **TrapDoorBlock** (18) - `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
   oak_trapdoor, spruce_trapdoor, birch_trapdoor, jungle_trapdoor, acacia_trapdoor, cherry_trapdoor, dark_oak_trapdoor, pale_oak_trapdoor, mangrove_trapdoor, poplar_trapdoor, bamboo_trapdoor, iron_trapdoor, crimson_trapdoor, warped_trapdoor, waxed_copper_trapdoor, waxed_exposed_copper_trapdoor, waxed_weathered_copper_trapdoor, waxed_oxidized_copper_trapdoor
 - [ ] **CandleBlock** (17) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onExplosionHit`, `onProjectileHit`, `updateShape`, `useItemOn`  
   candle, white_candle, orange_candle, magenta_candle, light_blue_candle, yellow_candle, lime_candle, pink_candle, gray_candle, light_gray_candle, cyan_candle, purple_candle, blue_candle, brown_candle, green_candle, red_candle, black_candle
 - [ ] **CandleCakeBlock** (17) - `canSurvive`, `getAnalogOutputSignal`, `getCloneItemStack`, `hasAnalogOutputSignal`, `onExplosionHit`, `onProjectileHit`, `updateShape`, `useItemOn`, `useWithoutItem`  
   candle_cake, white_candle_cake, orange_candle_cake, magenta_candle_cake, light_blue_candle_cake, yellow_candle_cake, lime_candle_cake, pink_candle_cake, gray_candle_cake, light_gray_candle_cake, cyan_candle_cake, purple_candle_cake, blue_candle_cake, brown_candle_cake, green_candle_cake, red_candle_cake, black_candle_cake
-- [ ] **FenceGateBlock** (13) - `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
+- [x] **FenceGateBlock** (13) - `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
   oak_fence_gate, spruce_fence_gate, birch_fence_gate, jungle_fence_gate, acacia_fence_gate, cherry_fence_gate, dark_oak_fence_gate, pale_oak_fence_gate, mangrove_fence_gate, poplar_fence_gate, bamboo_fence_gate, crimson_fence_gate, warped_fence_gate
 - [ ] **CopperBulbBlock** (4) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`  
   waxed_copper_bulb, waxed_exposed_copper_bulb, waxed_weathered_copper_bulb, waxed_oxidized_copper_bulb

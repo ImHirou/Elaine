@@ -230,7 +230,9 @@ too, which becomes the same block by its own `updateShape`.
 
 A stack's transformer is its item's: `block_transformer` is not a component a patch may set
 here (it may take it away). A rule whose result is a block the server cannot simulate - copper
-doors, trapdoors, bulbs, lightning rods, golem statues - does nothing. A honeycomb is used up
+bulbs, lightning rods, golem statues - does nothing. A copper door's transforms are its own
+(`update_from_neighbors: false`): the half that was clicked is set, and the other half takes
+after it - asked of its neighbours first, the new half would be made the old block again. A honeycomb is used up
 and the axe wears by what its transform says (`item_damage_per_use`, `Game::hurt_and_break`) -
 but a creative player's. Compared with a vanilla 26.3 server by
 `tools/vanilla/swing_probe.py`: the blocks, sounds and level events are the same; the one
@@ -442,7 +444,7 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - **Experience** from ores, sculk and spawners (`DropExperienceBlock.spawnAfterBreak`): there are
   no orbs. The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`) and the exhaustion of a
   block mined: there are neither.
-- **A block whose class is not ported** - a door, a bed, a plant of two blocks, a shulker box,
+- **A block whose class is not ported** - a bed, a shulker box,
   redstone ore; they are in imported and generated worlds - is mined by `Block`'s own rules: its
   class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, so its other half
   stays, and it drops what its table gives. What a block entity that is kept as a tag would add
@@ -1568,8 +1570,9 @@ condition of the table like any other (`server/loot.cpp`), beside the ones that 
 gives seeds one time in eight (`random_chance`), a dead bush up to two sticks.
 
 Nothing grows. Bone meal is an item's doing; saplings, crops and mushrooms have random ticks
-that want trees and light rules; plants of two blocks break as a pair; a pot is a click. Each
-of those is a class that is not entered, so none of them can be placed.
+that want trees and light rules; a pot is a click. Each
+of those is a class that is not entered, so none of them can be placed. (Plants of two blocks
+are there: "What opens, and what is two blocks".)
 
 **Copper.** The copper stairs, slabs, bars, chains, lanterns and grates that are not waxed
 weather as the full block does (`ChangeOverTimeBlock`, the same random tick), and
@@ -1577,6 +1580,61 @@ weather as the full block does (`ChangeOverTimeBlock`, the same random tick), an
 layout a family, that is the next block's first state plus this state's offset
 (`BlockInfo::next_stage`). Weathering stopped being a kind of block for that - it is whatever
 has a next stage.
+
+### What opens, and what is two blocks (`server/openables.cpp`, `server/double_plants.cpp`)
+
+**Fence gates, trapdoors and doors** are three classes with one life: a state from how they
+are placed, `open` flipped by a click (`useWithoutItem`), set by a signal (`neighborChanged`:
+`hasNeighborSignal`, which today means a block of redstone beside them) and flipped by a burst
+of wind (`onExplosionHit`). What differs between oak and iron is no code: a block's
+`BlockSetType` (a gate's `WoodType`) is a field of the block in gamedata, and gen.py puts what
+is asked of it into `BlockInfo::alt` - the sound of opening, the sound of closing, and two bits,
+`canOpenByHand` and `canOpenByWindCharge`. Iron answers no to both; copper yes; a gate is not
+asked. The details that a client can see are the classes': a gate turns round to open away
+from who clicks it and sits low while a wall stands on a side it joins; a trapdoor on a side
+hangs in the half that was clicked, on a floor it is hinged towards its player; a door's hinge
+is away from the door beside it, towards the side with more of a wall (`isCollisionShapeFullBlock`
+of the four blocks left and right), else on the side of the block that was clicked
+(`DoorBlock.getHinge`, comparison for comparison). Whoever clicks hears nothing from the
+server - its client made the sound - and a signal's opening is heard by all. The flags of each
+`setBlock` are vanilla's: a click sets a door and a gate with 10 and a trapdoor with 2, which
+here is "clients, no neighbours" for both, since the fourth flag is a client's.
+
+A burst of wind is an explosion that breaks nothing (`Blast::breaks` false: the mace's wind
+burst, what was wind charged). It used to stop at "nothing here is triggered"; now every block
+it reaches is asked (`Game::explosion_hit`), and what it reaches is
+`SimpleExplosionDamageCalculator`'s: no block resists it but the two of
+`#blocks_wind_charge_explosions` (`block_flag::kWindProof`), so a ray passes walls
+(`world::blast_positions`, `wind`).
+
+**Two blocks, one thing.** A door, tall grass, a large fern, the tall flowers, the pitcher
+plant, the small dripleaf and tall seagrass have a `half` (`Game::two_halves`). Placing is
+`BlockItem.place` with three additions, in its order: the block above must give way too
+(`getStateForPlacement`, asked before the state is made); a `DoubleHighBlockItem` - every door
+and most of the plants, not the pitcher plant - first sets the block above to air, or to water
+where water is (`clear_for_upper_half`); and after the lower half is set the class sets the
+upper one (`setPlacedBy`: `door_placed`, `double_plant_placed`). From then on the halves hold
+each other through `updateShape`. A plant's half without its other half is air, and so is the
+lower half without its ground. A door's half is *the other half's state with its own `half`* -
+the block too: that one line is how a click on either half opens both, how a signal at one
+powers both, and how wax, an axe and the weather, which change one block, change the door
+(`WeatheringCopperDoorBlock` ticks its lower half alone). A command sets halves one by one and
+may set what cannot stand - vanilla's does (`BlockInput.place`: a state its neighbours make air
+is set as it was written, and the properties that were spelled out are put back on whatever
+block its neighbours made of it - by name, since that may be another door's).
+
+Breaking has two rules of its own. Whoever gets no drop - a creative player - and breaks the
+upper half takes the lower one first, silently and without a drop
+(`DoublePlantBlock.preventDropFromBottomPart`, which a door borrows), because the lower half is
+the one whose table drops. And a plant drops *before* it goes, in `playerWillDestroy`, while
+both halves stand - tall grass's table asks whether the other half is there - so `playerDestroy`
+is `Block`'s for air: the exhaustion, and nothing more (`Game::destroy_block` knows the kind).
+The half that then goes by itself drops what its table gives no tool: nothing, for the upper
+half of a flower and for either half of grass; the flower itself, for the lower half of one
+whose upper half was mined.
+
+An open trapdoor over a ladder that hangs on the wall the trapdoor is hinged to is something to
+climb (`LivingEntity.trapdoorUsableAsLadder`, in `Game::climbable`): a fall is over there.
 
 ### Water and lava (`world/fluid.*`, `server/fluids.cpp`)
 
@@ -1725,7 +1783,7 @@ as everywhere, what a fluid state's shape was *first asked for with* (see "Physi
 
 ### Compared with vanilla
 
-`tools/vanilla/block_probe.py` runs both servers through the same 192 steps - two bots, one
+`tools/vanilla/block_probe.py` runs both servers through the same 262 steps - two bots, one
 building, one watching from three blocks off, and the console - and compares what each bot is
 told: every block change, level event, falling block, primed TNT and dropped item, in the
 order it came and by the tick it came in. It starts the servers itself; vanilla gets a new flat world every time.
@@ -1772,6 +1830,24 @@ In the last recordings nothing differs, in any step, for either bot. What that c
   where nothing holds it, falling with its item when the block it hangs from goes; chains
   along three axes; an end rod on a rod turning round; glazed terracotta facing its player;
   two mushroom blocks losing the skin between them and one keeping it lost; a copper grate;
+- **what opens** (section `doors`): a gate by where its player looks, opened, turned round to
+  open the other way, low beside a wall, open under a block of redstone and clicked while it is,
+  placed beside one; trapdoors on a floor, on both halves of a side, on a stone and under one,
+  opened and shut, an iron one that a hand does not open and a signal does; doors hinged by
+  the click, by the door beside them, by a wall, opened by either half, under a signal at the
+  upper half, refused under a stone, an iron one; the ground dug from under a door, its upper
+  half and its lower half broken by a creative player; an oxidized copper door waxed by one
+  half and unwaxed by the other, scraped and oxidizing again, a copper door weathering all the
+  way with both halves one block whenever a client is told; a door's halves set by the console
+  one at a time, alone, in the air, and an upper half of another wood on a lower one; a wet
+  trapdoor's water leaving it; and a burst of wind (a bat that was wind charged, killed) opening
+  a gate, a trapdoor and a door and leaving an iron door and a gate under a signal as they are;
+- **plants of two blocks** (section `tall`): a sunflower on grass and not on stone or under a
+  block; tall grass, a large fern, a pitcher plant, tall grass into short grass; a small
+  dripleaf on clay and not on grass, facing its player; either half broken by a creative
+  player, the ground dug from under one; halves set by the console, upper first; a dripleaf in
+  water over soil and the soil taken away; tall seagrass in two sources of water and its upper
+  half destroyed;
 - **shapes by command**: `/setblock` of a fence between two stones, of stairs beside stairs and
   into a corner, of a pane with arms nobody holds (the properties that were spelled out stay,
   the others are the neighbours' doing), of one set `strict`; `/fill` of a row of walls, and of
@@ -1842,19 +1918,24 @@ tick queue under load and the random pass belong with the first claim that any o
 
 - **Of the fluids.** Bubble columns: water over soul sand or magma is water. Ice does not
   melt. A block of an imported world that holds water and is of a class that is not ported (a
-  trapdoor, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
+  ladder, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
   gap with a name (`RANDOM_TICK_GAPS`), so lava lights no block (what falls into it burns: see "Physics"). A block of an imported world that is not placeable here and
   gives way to water (a lever, a rail) goes without a drop: what a block drops is known for
   the blocks that can be placed.
 - **Of the plants**: everything that grows or spreads (saplings, crops, stems, mushrooms,
-  bamboo, vines, bone meal on anything), the ones that are two blocks tall, the ones that act
+  bamboo, vines, bone meal on anything - so tall seagrass is set by a command and grown by
+  nothing, and the pitcher crop is not there), the ones that act
   on who walks into them (the wither rose, sweet berries), eyeblossoms, flower pots; and
   candles, which lie four to a block as petals do but are lit and put out.
 - **Of the shapes**: a fence takes no lead (`FenceBlock.useWithoutItem`: nothing is on one, and
   the click passes as it does in vanilla then); a wall under bamboo or pointed dripstone -
   blocks whose collision shape depends on where they stand - reads the shape they have in the
-  middle of their cell; and what is not ported is not placed: fence gates, doors, trapdoors,
+  middle of their cell; and what is not ported is not placed:
   the path, the light block, carved pumpkins, what grows on faces.
+- **Of what opens**: no mob opens a door (`DoorBlock.setOpen` with an entity, `isPathfindable`);
+  no game event is made (`BLOCK_OPEN`, `BLOCK_CLOSE`: nothing listens); the signal is a block
+  of redstone's and nothing else's; and in a packet that names several blocks of one section -
+  both halves of a door - the order is this server's, where vanilla's is a hash set's.
 - **The weather.** Nothing rains or snows on a block (`tickPrecipitation`), no lightning, and
   rain takes nothing from the sky's light. (The time of day does: see "Time".)
 - **Game rules.** `random-tick-speed` and `advance-time` are settings of the server; blocks and
@@ -2316,7 +2397,7 @@ the difficulty (it counts as on normal) and the game rules (vanilla's defaults: 
 everything that can hurt does); experience; a mob's own `drop_chances` and `DeathLootTable`, and what
 nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
 rider, a raid's captain - which is as the mob is made; who lit a
-TNT; an open trapdoor over a ladder as something to climb; fire as a block, lightning, anvils,
+TNT; fire as a block, lightning, anvils,
 stalactites, the world border, a wither's or a warden's own; statistics and advancements.
 
 ## Combat (src/server/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
@@ -2426,7 +2507,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 - Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
   hit it; `Player.deflectProjectile` (nothing flies); teams; the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
-  landing; what a burst of wind triggers (doors, buttons, bells: none of them is ported); the
+  landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported); the
   dismounting a spear does (nobody rides); what an entity does when it is clicked (`interact` is
   read for the crouch it carries, no more); the impulse context is not kept in a player's file;
   statistics and advancements.
@@ -2891,7 +2972,7 @@ What does differ, and is a gap rather than a difference of the import:
 - **Entities** of the imported world are not shown (the armor stand and the emeralds of the
   fixture): they are kept, unread.
 - **Blocks the server does not simulate** stand as they were saved: water does not flow, a lamp
-  does not react, a door does not open. (`AGENTS.md`, rule 9: a block whose class is not ported
+  does not react, a button does not click. (`AGENTS.md`, rule 9: a block whose class is not ported
   does nothing rather than something invented.)
 
 ### What is not there
@@ -4497,8 +4578,9 @@ Roughly in dependency order:
 7. **Blocks**: `docs/blocks-roadmap.md`. Neighbour updates, scheduled ticks and random ticks
    are there (see "Block updates"), so a block class is its own hooks now and no longer a
    missing system; slabs, stairs, fences, panes and walls are done ("A state that is a
-   shape"). Next: plants and what else needs something to stand on, and the blocks that
-   answer a click - doors, trapdoors, fence gates. Fluid ticks are there, water and lava flow
+   shape"); so are the blocks that open at a click - doors, trapdoors, fence gates - and the
+   plants of two blocks ("What opens, and what is two blocks"). Next: what else needs something
+   to stand on, and what grows. Fluid ticks are there, water and lava flow
    ("Water and lava"), the water of a waterlogged block with them, and the sponge takes it up;
    what is in them floats, sinks, is carried and burns ("In water and lava"); buckets pour them out and take them up ("Buckets"). Then redstone, the other block entities. And what the first four still lack:
    experience orbs.
