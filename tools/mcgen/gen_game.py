@@ -232,6 +232,8 @@ PORTED_BLOCKS = {
     "StemBlock": ("kStem", "kPlaceDefault", _PLANT | {"getCloneItemStack", "getShape", "randomTick", "createBlockStateDefinition"}),
     "AttachedStemBlock": ("kAttachedStem", None, _PLANT | {
         "getCloneItemStack", "getShape", "mirror", "rotate", "createBlockStateDefinition"}),
+    # Shears make a carved pumpkin of it, turned to who did it, and the seeds fall out (server/block_entities.cpp).
+    "PumpkinBlock": ("kPumpkin", "kPlaceDefault", {"useItemOn"}),
     # A carved pumpkin and a jack o'lantern: turned to who places it, and - on two blocks of snow, or on
     # the T of iron - the golem those make (server/golems.cpp: CarvedPumpkinBlock.trySpawnGolem). The
     # copper golem it makes of a block of copper is not made: see the file.
@@ -298,7 +300,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
                "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake",
                "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
-               "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin"]
+               "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"}
@@ -400,7 +402,7 @@ SOUNDS = ["entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the 
           "entity.player.small_fall", "entity.player.big_fall", "entity.generic.small_fall", "entity.generic.big_fall",
           "entity.pig.hurt", "entity.pig.death", "entity.zombie.hurt", "entity.zombie.death",
           "entity.armor_stand.break", "block.barrel.open", "block.barrel.close", "block.copper_chest.open",
-          "block.sponge.absorb", "block.wet_sponge.dries", "block.glass.place",
+          "block.sponge.absorb", "block.wet_sponge.dries", "block.glass.place", "block.pumpkin.carve",
           "block.copper_chest.close", "block.copper_chest_weathered.open", "block.copper_chest_weathered.close",
           "block.copper_chest_oxidized.open", "block.copper_chest_oxidized.close", "block.chest.locked",
           "item.dye.use", "item.ink_sac.use", "item.glow_ink_sac.use", "item.honeycomb.wax_on",

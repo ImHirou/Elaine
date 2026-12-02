@@ -34,6 +34,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "server/command.hpp"
+#include "server/loot.hpp"
 #include "server/game.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
@@ -238,7 +239,7 @@ std::span<const u8> nameless(nbt::Tag entry, base::ByteBuf& scratch);
 
 // BlockState.useItemOn, then (main hand only) useWithoutItem, for the blocks that override one:
 // true when the click was the block's (InteractionResult.SUCCESS).
-Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
+Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand, u32 face) {
     Player& p = players_[pi];
     // A spectator's click opens what has a menu (BlockState.getMenuProvider) and does nothing
     // else. It needs no key (LockCode.canUnlock), and is none of a chest's openers (startOpen).
@@ -258,6 +259,29 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             else
                 consume(pi, hand);
             return Used::kSuccess;
+        case block_kind::kPumpkin: {  // PumpkinBlock.useItemOn: shears carve it
+            if (held.item() != gen::item::kShears) return Used::kPass;
+            // The face that was clicked gets the eyes - or, of the top and the bottom, the side its carver stands on.
+            const u32 dir =
+                face == world::kUp || face == world::kDown ? world::opposite(horizontal_direction(ents_.yaw[pi])) : face;
+            // "dropFromBlockInteractLootTable(CARVE_PUMPKIN, ...)": the seeds, out of the face, a little to one side.
+            std::vector<ItemStack> seeds;
+            block_drops(state, pos, held, true, seeds, loot::kCarvePumpkin);
+            for (const ItemStack& stack : seeds) {
+                const double vx = 0.05 * world::kStepX[dir] + random_double() * 0.02;
+                const double vz = 0.05 * world::kStepZ[dir] + random_double() * 0.02;
+                spawn_item(stack, pos.x + 0.5 + world::kStepX[dir] * 0.65, pos.y + 0.1, pos.z + 0.5 + world::kStepZ[dir] * 0.65,
+                           vx, 0.05, vz, 0, 0);
+            }
+            play_sound(gen::sound::kBlockPumpkinCarve, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+                       1.0f);
+            // (A carved pumpkin's states are its `facing`: north, south, west, east. On snow or iron it is a golem at once.)
+            set_block(pos, static_cast<BlockState>(
+                               world::block_info_of(static_cast<BlockState>(gen::block::kCarvedPumpkin)).first_state +
+                               (dir - world::kNorth)));
+            hurt_and_break(pi, hand, 1);
+            return Used::kSuccess;
+        }
         case block_kind::kCake: {
             const world::BlockInfo& cake = world::block_info_of(state);
             const u32 bites = state - cake.first_state;  // (its one property: 0 to 6)

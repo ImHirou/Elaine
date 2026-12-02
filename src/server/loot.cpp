@@ -319,11 +319,22 @@ u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]) {
     return run.made;
 }
 
+const u32 kCarvePumpkin = rows::kCarvePumpkin;
+
+u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]) {
+    if (!table) return 0;
+    Run run{ctx, out};
+    run.run(rows::kTables[table]);
+    return run.made;
+}
+
 }  // namespace loot
 
-// Block.getDrops(state, level, pos, blockEntity, breaker, tool). The block entity is the one at
+// Block.getDrops(state, level, pos, blockEntity, breaker, tool) - or, of a table that is named
+// (`interact`), Block.dropFromBlockInteractLootTable: the same questions, another table. The block entity is the one at
 // `pos`: asked while it is still there.
-void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity, std::vector<ItemStack>& out) {
+void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bool by_entity, std::vector<ItemStack>& out,
+                       u32 interact) {
     struct Asked {
         Game* game;
         BlockPos pos;
@@ -339,7 +350,7 @@ void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bo
                       [](void* user) { return static_cast<Asked*>(user)->game->random_float(); },
                       [](void* user, u32 bound) { return static_cast<Asked*>(user)->game->random_int(bound); }};
     loot::Drop drops[loot::kMaxDrops];
-    const u32 n = loot::block_loot(ctx, drops);
+    const u32 n = interact ? loot::table_loot(ctx, interact, drops) : loot::block_loot(ctx, drops);
     for (u32 i = 0; i < n; ++i) {
         if (drops[i].count <= 0) continue;  // nothing of it (a mushroom block, most times)
         ItemStack stack(drops[i].item, 1);

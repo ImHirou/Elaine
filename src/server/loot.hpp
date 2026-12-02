@@ -56,5 +56,8 @@ inline constexpr u32 kMaxDrops = 8;  // (gen::loot::kMaxBlockDrops and kMaxEntit
 u32 block_loot(const Context& ctx, Drop out[kMaxDrops]);
 // ...and of the table of the entity type ctx.who[0] is of.
 u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]);
+// ...and a table by itself (a row of gen::loot::kTables): what a click on a block gives.
+u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]);
+extern const u32 kCarvePumpkin;  // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
 
 }  // namespace server::loot

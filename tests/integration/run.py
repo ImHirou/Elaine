@@ -3456,6 +3456,46 @@ def golems_are_built(srv: Server):
     assert len(golems("kSnowGolem")) == 2
 
 
+@test()
+def a_pumpkin_is_carved(srv: Server):
+    """Shears on a pumpkin: a carved one, its eyes on the face that was clicked - or, of its top, towards
+    its carver - and the seeds fall out of that face; on two blocks of snow it is a golem at once."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    carved = mc.BLOCK["kCarvedPumpkin"]                  # (its default state faces north: the first of north, south, west, east)
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def seeds() -> list:
+        return [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kItem"]]
+
+    put((8, -60, 6), "pumpkin")
+    click(a, (8, -60, 6), 4, seq=1, cursor=(0.0, 0.5, 0.5))     # a bare hand: nothing
+    assert collect(a).get((8, -60, 6)) in (None, mc.BLOCK["kPumpkin"]) and not seeds()
+    give(a, 36, I["kShears"], 1)
+    sounds = len(a.sounds)
+    click(a, (8, -60, 6), 4, seq=2, cursor=(0.0, 0.5, 0.5))     # its west face
+    assert collect(a).get((8, -60, 6)) == carved + 2
+    (drop,) = seeds()
+    assert drop.spawned[0] == (8.5 - 0.65, -60 + 0.1, 6.5), drop.spawned
+    assert any(x[0] == mc.SOUND["kBlockPumpkinCarve"] for x in a.sounds[sounds:]), a.sounds[sounds:]
+    click(a, (8, -60, 6), 4, seq=3, cursor=(0.0, 0.5, 0.5))     # a carved pumpkin is carved no further
+    collect(a)
+    assert len(seeds()) == 1
+    # On snow: carved, and so a golem.
+    put((8, -60, 10), "snow_block")
+    put((8, -59, 10), "snow_block")
+    put((8, -58, 10), "pumpkin")
+    click(a, (8, -58, 10), 2, seq=4, cursor=(0.5, 0.5, 0.0))
+    changes = collect(a)
+    assert all(changes.get((8, y, 10)) == AIR for y in (-60, -59, -58)), changes
+    assert [e for e in a.entities.values() if e.type == mc.ENTITY_TYPE["kSnowGolem"]]
+
+
 @test(random_tick_speed=4096, simulation_distance=2)
 def random_ticks(srv: Server):
     """Random ticks, a great many of them a tick so that nobody has to wait: grass takes bare

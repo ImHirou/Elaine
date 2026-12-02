@@ -921,7 +921,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     section("golems")
     if console and wanted():
         at = place(40)
-        hotbar("kSnowBlock", "kCarvedPumpkin", "kIronBlock", "kJackOLantern")
+        hotbar("kSnowBlock", "kCarvedPumpkin", "kIronBlock", "kJackOLantern", "kPumpkin")
+        b.give(36 + 5, "kShears", 1)                           # (a tool comes one at a time)
         console("gamerule minecraft:mob_griefing false")       # (vanilla's: no snow under the golem. Ours has no such rule)
         idle(2)
         step("B stands two blocks of snow on each other", lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1))))
@@ -932,6 +933,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("...and puts a jack o'lantern on it: an iron golem", lambda: (b.select(3), b.use(at(2, 2, 3))), ticks=1)
         step("the console takes it away", lambda: console("tp @e[type=minecraft:iron_golem] ~ -200 ~"), ticks=4, loose=True)
         step("a pumpkin on one block of snow is a pumpkin", lambda: (b.select(0), b.use(at(3, 0, 1)), b.select(1), b.use(at(3, 1, 1))))
+        step("B sets a pumpkin down and takes shears to its west face: carved, and the seeds fall out of it",
+             lambda: (b.select(4), b.use(at(1, 0, 2)), b.select(5), against(at(1, 1, 2), WEST)))
+        step("...another, and its top: its face is turned to B", lambda: (b.select(4), b.use(at(3, 0, 2)), b.select(5), b.use(at(3, 1, 2))))
+        step("...a carved one again: nothing", lambda: b.use(at(3, 1, 2)))
+        step("B carves a pumpkin that stands on two blocks of snow: a snow golem", ticks=1,
+             action=lambda: (b.select(0), b.use(at(2, 0, 1)), b.use(at(2, 1, 1)), b.select(4), b.use(at(2, 2, 1)), b.select(5),
+                             against(at(2, 3, 1), SOUTH)))
+        step("the console takes it away", lambda: console("tp @e[type=minecraft:snow_golem] ~ -200 ~"), ticks=4, loose=True)
+        console("kill @e[type=minecraft:item]")
         console("gamerule minecraft:mob_griefing true")
         idle(2)
 

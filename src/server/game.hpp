@@ -854,7 +854,7 @@ class Game {
     bool break_block(proto::BlockPos pos, bool drop, i32 limit = kUpdateLimit);
     // ---- what a block drops (server/loot.cpp)
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
-                     std::vector<ItemStack>& out);
+                     std::vector<ItemStack>& out, u32 interact = 0);
     void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
     void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
@@ -998,7 +998,7 @@ class Game {
     // player is shown its own arm swing).
     // (kConsume: the click is taken and no arm swings.)
     enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail, kConsume };
-    Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand, u32 face);
     Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     // ---- buckets (server/buckets.cpp)

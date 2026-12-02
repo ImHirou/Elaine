@@ -344,7 +344,8 @@ namespace proto::gen::mining {
     # EntityType.getDefaultLootTable, by entity type id
     types = {t["name"]: t for t in game["entities"]["types"]}
     entity_tables = [loot.entity_table(types[name].get("loot_table")) for name in sorted(entity_ids, key=entity_ids.get)]
-    return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, cfloat32)}
+    interact = {k: loot.interact_table(name) for k, name in INTERACT_TABLES.items()}
+    return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, cfloat32, interact)}
 
 
 # ----------------------------------------------------------------------------- loot
@@ -388,6 +389,11 @@ FORMULAS = {"minecraft:ore_drops": "kOreDrops", "minecraft:uniform_bonus_count":
             "minecraft:binomial_with_bonus_count": "kBinomialBonus"}
 ENTRY_KINDS = ["kItem", "kAlternatives", "kDynamic", "kEmpty", "kTable", "kTagItems"]
 NONE = 0xFFFF
+
+
+# BuiltInLootTables that a click on a block runs (Block.dropFromBlockInteractLootTable), by the name the
+# server has for each (gen::loot::k*): shears on a pumpkin.
+INTERACT_TABLES = {"kCarvePumpkin": "minecraft:carve/pumpkin"}
 
 
 class LootCompiler:
@@ -849,7 +855,18 @@ class LootCompiler:
             self.table_ids[name] = self.pools_of(t)
         return self.table_ids[name]
 
-    def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, cfloat32) -> str:
+    def interact_table(self, name: str) -> int:
+        """A table the game's code names for what a click on a block gives (Block.dropFromBlockInteractLootTable)."""
+        if name not in self.table_ids:
+            self.block, self.where = "", f"loot table {name}"
+            t = self.read("loot_table", name)
+            self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
+            if t.get("type") != "minecraft:block_interact":
+                die(f"{self.where}: a table of type {t.get('type')}")
+            self.table_ids[name] = self.pools_of(t)
+        return self.table_ids[name]
+
+    def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, cfloat32, interact: dict) -> str:
         o = [hdr, """
 // The loot tables of blocks and of entities (data/minecraft/loot_table/blocks, entities), as rows for
 // server/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
@@ -950,7 +967,8 @@ struct Enchanted {
                  f"inline constexpr unsigned short kEntityTable[{len(entity_tables)}] = {{\n")
         for k in range(0, len(entity_tables), 24):
             o.append("    " + ", ".join(map(str, entity_tables[k:k + 24])) + ",\n")
-        o.append("};\n")
+        o.append("};\n// The tables the game's code names for what a click on a block gives (BuiltInLootTables), as rows of kTables.\n")
+        o.extend(f"inline constexpr unsigned short {k} = {at};\n" for k, at in interact.items())
         # Mob.dropCustomDeathLoot: what the enchantments say of the chance that something a mob wears drops - the two
         # effect components EnchantmentHelper asks for there, each of one enchantment in the jar.
         drops, keeps = [], []

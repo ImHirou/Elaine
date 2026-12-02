@@ -206,7 +206,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // stands twice in handleUseItemOn - and so sends two packets; the second begins the same
         // swing again in the same tick, which no client can tell from one.
         last_use_face_ = u.direction;
-        Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand) : Used::kPass;
+        Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand, u.direction) : Used::kPass;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
         if (p.spectator()) used = Used::kPass;
