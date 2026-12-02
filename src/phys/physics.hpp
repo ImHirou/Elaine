@@ -176,6 +176,7 @@ struct Body {
     // it came down on, with how far it had fallen.
     bool landed = false;
     world::BlockState landed_on = 0;
+    i32 landed_at[3] = {0, 0, 0};  // ...and where that block is (FarmlandBlock.fallOn makes dirt of it)
     double landed_distance = 0;
     // Entity.movementThisTick and finalMovementsThisTick. Vanilla keeps two lists; the first
     // only ever holds what move() recorded this tick and is emptied into the second before

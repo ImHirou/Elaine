@@ -42,14 +42,17 @@ PORTED_ENTITY_HOOKS = {
     ("stepOn", "MagmaBlock"): "kHotFloor",             # burns the living
     ("entityInside", "CactusBlock"): "kInsideCactus",
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
+    ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
+    ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
 }
 # What hurts: read off these classes for every block, placeable or not - the world's generator
 # puts a cactus where no player can, and what lives is pricked by it all the same.
 #   Block.fallOn, the classes with their own (how far the fall counts, and what for):
-FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow"]
+FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow", "kFallFarmland"]
 FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kFallSlime", "PowderSnowBlock": "kFallPowderSnow",
            "PointedDripstoneBlock": "kFallPlain",   # (but its tip, pointing up: STALAGMITE_TIP below)
-           "FarmlandBlock": "kFallPlain", "TurtleEggBlock": "kFallPlain"}   # (trampled first - not here - then Block's)
+           "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
+           "TurtleEggBlock": "kFallPlain"}      # (trampled first - not here - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
 STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor"}
 STEP_ON_NOTHING = {"RedStoneOreBlock", "SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)

@@ -467,6 +467,7 @@ BLOCK_FLAGS = [
     ("kPlaceDripleaf", 28, "SmallDripleafBlock: the same, turned to the player and wet in water (props::small_dripleaf)"),
     ("kPlaceBed", 29, "AbstractBedBlock: the foot, the way the player looks, where the block beyond it gives way "
                       "(props::bed); the head follows (setPlacedBy)"),
+    ("kPlaceFarmland", 30, "FarmlandBlock: its base block (alt[0]: dirt) where farmland cannot stay"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
@@ -474,6 +475,14 @@ BLOCK_FLAGS = [
     ("kCustomClone", 0x400, "overrides getCloneItemStack: \"pick block\" gives something other than a plain stack of its item"),
     ("kSettable", 0x800, "its class is ported and no item places it (a fluid's block): /setblock and /fill may set it"),
     ("kWindProof", 0x1000, "#blocks_wind_charge_explosions: a burst of wind does not get past it (SimpleExplosionDamageCalculator)"),
+]
+
+# proto::gen::state::kGrow: what farmland and what grows on it ask of a state - tags of blocks.
+GROW_FLAGS = [
+    ("kGrowsCrops", "#grows_crops: as the ground around a crop, it makes it grow faster (CropBlock.getGrowthSpeed)"),
+    ("kMaintainsFarmland", "#maintains_farmland: as the block on farmland, it keeps it from becoming dirt again"),
+    ("kSupportsCrops", "#supports_crops: a crop stands on it (CropBlock.mayPlaceOn)"),
+    ("kSupportsNetherWart", "#supports_nether_wart: nether wart stands on it (NetherWartBlock.mayPlaceOn)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -988,6 +997,8 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         support_of[b["name"]] = [support_bits.setdefault(supporting(r), 1 << len(support_bits)) for r in rules]
     if len(support_bits) > 8:
         die("state::kSupport is one byte a state: more than eight different rules of what a plant stands on")
+    grow_sets = [block_id_set(tagged(why.split(":", 1)[0][1:])) for _, why in GROW_FLAGS]   # (each is a tag, named first)
+    grow = bytes(sum(1 << k for k, members in enumerate(grow_sets) if st["block"][i] in members) for i in range(n))
     support = bytearray(n)
     for accepts, mask in support_bits.items():
         for i in range(n):
@@ -1293,6 +1304,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         "state_connect.bin": bytes(connect),
         "state_wall_above.bin": bytes(wall_above),
         "state_support.bin": bytes(support),
+        "state_grow.bin": grow,
         "state_stand.bin": bytes(stand),
     }
 
@@ -1368,6 +1380,9 @@ namespace proto::gen::state {
     o.append("\n// kRandom[state]\n")
     for name, why in RANDOM_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{rbit[name]:02X};  // {why}\n")
+    o.append("\n// kGrow[state]\n")
+    for i, (name, why) in enumerate(GROW_FLAGS):
+        o.append(f"inline constexpr unsigned char {name} = 0x{1 << i:02X};  // {why}\n")
     o.append("\n// kConnect[state]\n")
     for name, why in CONNECT_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{cbit[name]:02X};  // {why}\n")
@@ -1409,6 +1424,10 @@ inline constexpr unsigned char kWallAbove[] = {
 inline constexpr unsigned char kSupport[] = {
 #embed "state_support.bin"
 };
+inline constexpr unsigned char kGrow[] = {
+#embed "state_grow.bin"
+};
+static_assert(sizeof kGrow == sizeof kSupport);
 // What a state is to somebody who looks for a place to stand up (DismountHelper.findSafeDismountLocation,
 // for a player): out of a bed, and where it comes back to one.
 inline constexpr unsigned char kStandDangerous = 1;  // EntityType.isBlockDangerous: it burns or pricks
@@ -1566,6 +1585,9 @@ struct BlockInfo {
                                 //   under it must have; kSmallDripleaf: [0] the same, [1] the bit it asks for in water
                                 // kGate, kTrapdoor, kDoor: [0] the sound of its opening, [1] of its closing,
                                 //   [2] kOpensByHand | kOpensByWind
+                                // kCrop: [1] the age it grows to, and 0x100 if its random
+                                //   tick draws one in three first, [2] the state it is at that age where that is another block
+                                // kFarmland: [0] the block it is again when it cannot stay (dirt)
                                 // kBed: [0] its BedRule where it stands (bed_rule::*), [1] how high one lies in it, in
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
@@ -1771,6 +1793,17 @@ namespace proto::gen {
                     game["blocks"][bare]["fields"]["weatherState"] != gb["fields"]["weatherState"])):
                 die(f"{name}: a waxed copper chest without an unwaxed one of its age, or the other way round")
             alt = [sound(gb["fields"]["openSound"]), sound(gb["fields"]["closeSound"]), first[bare] if waxed else 0]
+        elif own_kind == "kCrop":
+            # The state of an age is first_state + age: `age` is the one property, from 0.
+            top, draws, grown = gen_game.CROPS[gb["class"][0]]
+            ages = [p["values"] for p in gb["properties"] if p["name"] == "age"]
+            if len(gb["properties"]) != 1 or not ages or ages[0] != [str(a) for a in range(top + (0 if grown else 1))]:
+                die(f"{name}: a crop whose states are not its ages 0..{top}")
+            alt = [0, top | (0x100 if draws else 0), default_of(grown) if grown else 0]
+        elif own_kind == "kFarmland":
+            if [(p["name"], p["values"]) for p in gb["properties"]] != [("moisture", [str(m) for m in range(8)])]:
+                die(f"{name}: farmland whose states are not its moisture 0..7")
+            alt = [default_of(gb["fields"]["baseBlock"]), 0, 0]
         elif own_kind in gen_game.PLANT_KINDS:
             alt = (support_of[name] + [0, 0])[:3]
         elif own_kind in ("kGate", "kTrapdoor", "kDoor"):

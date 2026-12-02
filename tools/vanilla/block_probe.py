@@ -113,7 +113,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "tnt")
+            "tall", "beds", "crops", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -863,6 +863,47 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console destroys the foot of the bed of straw", lambda: setblock(at(-3, 1, 12), "minecraft:air destroy"), ticks=12)
         step("the console clears the place", ticks=12,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-8, 1, 4), at(8, 3, 20), "minecraft:air")))
+
+    # ---- farmland and what grows on it. Random ticks, so: every step waits for what it expects, and
+    # compares the places it names; what is left standing when the section ends has nothing more to do
+    # (ours ticks at this speed all the time). How long a stage takes is chance; what comes of it is not.
+    section("crops")
+    if console and random_ticks and wanted():
+        at = place(38)
+        hotbar("kWheatSeeds")
+        grass, dirt, farmland = mc.BLOCK["kGrassBlock"], mc.BLOCK["kDirt"], mc.BLOCK["kFarmland"]
+        random_ticks(True)
+        idle(4)
+        step("the console sets water into the ground and farmland three blocks from it: wet through", ticks=400,
+             action=lambda: (setblock(at(0, 0, 2), "minecraft:water"), setblock(at(3, 0, 2), "minecraft:farmland")),
+             until=lambda blocks: blocks.get(at(3, 0, 2)) == farmland + 7, about=[at(3, 0, 2)])
+        step("B sows wheat on grass: nothing; and on the farmland", lambda: (b.select(0), b.use(at(2, 0, 4)), b.use(at(3, 0, 2))),
+             ticks=4, about=[at(2, 1, 4), at(3, 0, 2)])    # (the wheat may be a stage older already: the next step's)
+        step("...it grows up, and the farmland stays", ticks=600,
+             until=lambda blocks: blocks.get(at(3, 1, 2)) == mc.BLOCK["kWheat"] + 7, about=[at(3, 1, 2), at(3, 0, 2)])
+        step("the console sets beetroots and the torchflower's crop on farmland beside it: three stages, and the flower", ticks=600,
+             action=lambda: (setblock(at(2, 0, 2), "minecraft:farmland"), setblock(at(2, 1, 2), "minecraft:beetroots"),
+                             setblock(at(4, 0, 2), "minecraft:farmland"), setblock(at(4, 1, 2), "minecraft:torchflower_crop")),
+             until=lambda blocks: (blocks.get(at(2, 1, 2)) == mc.BLOCK["kBeetroots"] + 3 and
+                                   blocks.get(at(4, 1, 2)) == mc.BLOCK["kTorchflower"]),
+             about=[at(2, 1, 2), at(4, 1, 2), at(2, 0, 2), at(4, 0, 2)])
+        step("...nether wart on soul sand: three stages", ticks=600,
+             action=lambda: (setblock(at(1, 0, 4), "minecraft:soul_sand"), setblock(at(1, 1, 4), "minecraft:nether_wart")),
+             until=lambda blocks: blocks.get(at(1, 1, 4)) == mc.BLOCK["kNetherWart"] + 3, about=[at(1, 1, 4)])
+        step("the console sets farmland and a stone on it: dirt", ticks=40,
+             action=lambda: (setblock(at(3, 0, 4), "minecraft:farmland"), setblock(at(3, 1, 4), "minecraft:stone")),
+             until=lambda blocks: blocks.get(at(3, 0, 4)) == dirt, about=[at(3, 0, 4), at(3, 1, 4)])
+        step("...farmland with a fence gate on it: it stays, and is wet", ticks=400,
+             action=lambda: (setblock(at(4, 0, 4), "minecraft:farmland"), setblock(at(4, 1, 4), "minecraft:oak_fence_gate")),
+             until=lambda blocks: blocks.get(at(4, 0, 4)) == farmland + 7, about=[at(4, 0, 4), at(4, 1, 4)])
+        step("...farmland far from the water: dirt again, and grass before long", ticks=600,
+             action=lambda: setblock(at(6, 0, 6), "minecraft:farmland"),
+             until=lambda blocks: blocks.get(at(6, 0, 6)) == grass, about=[at(6, 0, 6)])
+        step("the console takes the farmland from under the wheat: the wheat goes with it", ticks=6, loose=True,
+             action=lambda: setblock(at(3, 0, 2), "minecraft:stone"), about=[at(3, 1, 2), at(3, 0, 2)])
+        console("kill @e[type=minecraft:item]")
+        random_ticks(False)
+        idle(4)
 
     section("tnt")
     at = place(6)

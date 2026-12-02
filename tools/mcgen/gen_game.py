@@ -72,6 +72,9 @@ _DOUBLE_PLANT = {"canSurvive", "getSeed", "isPathfindable", "propagatesSkylightD
 # (server/beds.cpp). getSeed is the client's, isPathfindable a mob's.
 _BED = {"getSeed", "getShape", "isPathfindable", "mirror", "rotate", "updateShape", "useWithoutItem",
         "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "setPlacedBy"}
+# CropBlock: a plant on farmland that grows by its random tick (server/crops.cpp). entityInside is a
+# ravager's (gen_physics.PORTED_ENTITY_HOOKS), getCloneItemStack the seed - which is the block's item.
+_CROP = _PLANT | {"entityInside", "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick", "createBlockStateDefinition"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -210,6 +213,19 @@ PORTED_BLOCKS = {
     "SmallDripleafBlock": ("kSmallDripleaf", "kPlaceDripleaf",
                            _DOUBLE_PLANT | {"getFluidState", "getMaxVerticalOffset", "getShape", "mirror", "rotate"},
                            "DoubleHighBlockItem"),
+    # ---- what grows on farmland, and the farmland (server/crops.cpp). A crop is its `age`: how old it gets and
+    # what it is then is CROPS below. Farmland is wet near water, dries, and is dirt again under what is
+    # solid, when it has dried out with nothing growing on it, and under what lands on it.
+    "FarmlandBlock": ("kFarmland", "kPlaceFarmland", {
+        "canSurvive", "getShape", "isPathfindable", "randomTick", "tick", "updateShape", "useShapeForLightOcclusion",
+        "createBlockStateDefinition", "fallOn", "getStateForPlacement"}),
+    "CropBlock": ("kCrop", "kPlaceDefault", _CROP),
+    "CarrotBlock": ("kCrop", "kPlaceDefault", _CROP),
+    "PotatoBlock": ("kCrop", "kPlaceDefault", _CROP),
+    "BeetrootBlock": ("kCrop", "kPlaceDefault", _CROP),
+    "TorchflowerCropBlock": ("kCrop", "kPlaceDefault", _CROP),
+    "NetherWartBlock": ("kNetherWart", "kPlaceDefault", _PLANT | {
+        "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick", "createBlockStateDefinition"}),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
@@ -221,6 +237,13 @@ PORTED_BLOCKS = {
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
 # getSleepHeight: the top of the state's own shape, or (StrawBedBlock) of the foot's whichever
 # half is asked.
+# CropBlock, by class: getMaxAge(), whether its randomTick draws one in three before it does anything
+# (BeetrootBlock, TorchflowerCropBlock: "if (random.nextInt(3) != 0) super.randomTick"), and the
+# block getStateForAge(max) is where that is not a state of its own (the torchflower, whose crop
+# has two ages and never says it is grown). BlockInfo::alt of a kCrop: [1] the age and 0x100 for
+# the draw, [2] the grown state or 0.
+CROPS = {"CropBlock": (7, False, None), "CarrotBlock": (7, False, None), "PotatoBlock": (7, False, None),
+         "BeetrootBlock": (3, True, None), "TorchflowerCropBlock": (2, True, "minecraft:torchflower")}
 BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
@@ -263,11 +286,12 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
                "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake",
-               "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed"]
+               "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
+               "kNetherWart"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
-RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst"}
-RANDOM_TICK_ALWAYS = {"kBuddingAmethyst"}
+RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart"}
+RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart"}
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.

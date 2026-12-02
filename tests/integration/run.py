@@ -3312,6 +3312,63 @@ def redstone_lamp(srv: Server):
 
 
 @test(random_tick_speed=4096, simulation_distance=2)
+def crops_grow_on_farmland(srv: Server):
+    """Farmland and what grows on it, with a great many random ticks a tick: farmland dries out and is
+    dirt again, is wet near water, keeps what grows on it and is trampled; wheat, beetroots, the
+    torchflower's crop and nether wart grow to their last age; a crop goes with its farmland."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    farmland, wheat = B["kFarmland"], B["kWheat"]
+    soil = (B["kDirt"], B["kGrassBlock"])                # (dirt in the open is grass a tick later, at this speed)
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def becomes(pos: tuple, want, seen: dict) -> None:
+        """The block at `pos` is one of `want` - already, in what a command's ticks brought, or before long."""
+        want = want if isinstance(want, tuple) else (want,)
+        if seen.get(pos) not in want:
+            until(a, lambda ch: ch.get(pos) in want, ticks=400)
+
+    # Dry, with nothing on it: dirt again.
+    becomes((8, -61, 12), soil, put((8, -61, 12), "farmland"))
+    # Water three blocks away: wet through, and it stays.
+    put((5, -61, 6), "water")
+    becomes((8, -61, 6), farmland + 7, put((8, -61, 6), "farmland"))
+    # Wheat on it, set by a seed in a hand: seven stages older, and no more.
+    give(a, 36, I["kWheatSeeds"], 4)
+    click(a, (8, -61, 6), 1, seq=1)
+    seen = until(a, lambda ch: ch.get((8, -60, 6)) == wheat + 7, ticks=400)
+    assert seen.get((8, -61, 6), farmland + 7) == farmland + 7, seen   # (the click is answered with the block clicked)
+    settle(a, ticks=10)
+    assert collect(a) == {}, "grown wheat on wet farmland: nothing is left to happen"
+    # The others: beetroots have four ages, the torchflower's crop is the flower at its third, nether wart
+    # grows on soul sand and asks for no farmland.
+    for i, (crop, last) in enumerate((("beetroots", B["kBeetroots"] + 3), ("torchflower_crop", B["kTorchflower"]),
+                                      ("carrots", B["kCarrots"] + 7), ("potatoes", B["kPotatoes"] + 7))):
+        put((7 - i, -61, 8), "farmland")
+        becomes((7 - i, -60, 8), last, put((7 - i, -60, 8), crop))
+    put((8, -61, 10), "soul_sand")
+    becomes((8, -60, 10), B["kNetherWart"] + 3, put((8, -60, 10), "nether_wart"))
+    # The farmland goes: so does the wheat on it.
+    assert put((8, -61, 6), "stone").get((8, -60, 6)) == AIR
+    # Stone on farmland: dirt, a tick on. A fence gate keeps it (#maintains_farmland).
+    put((6, -61, 6), "farmland")
+    becomes((6, -61, 6), B["kDirt"], put((6, -60, 6), "stone"))
+    put((7, -61, 6), "farmland")
+    seen = put((7, -60, 6), "oak_fence_gate")
+    seen.update(collect(a, ticks=10))
+    assert seen.get((7, -61, 6), farmland + 7) == farmland + 7, seen
+    # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does).
+    becomes((6, -61, 4), farmland + 7, put((6, -61, 4), "farmland"))
+    becomes((6, -61, 4), soil, run_command(a, "summon cow 6.5 -57 4.5")["blocks"])
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
 def random_ticks(srv: Server):
     """Random ticks, a great many of them a tick so that nobody has to wait: grass takes bare
     dirt and dies under stone, copper weathers, amethyst buds."""

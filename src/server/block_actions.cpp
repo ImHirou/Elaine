@@ -524,6 +524,8 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceDoublePlant:
         case block_flag::kPlaceDripleaf: return double_plant_for_placement(pi, block, kind, at);
         case block_flag::kPlaceBed: return bed_for_placement(pi, block);
+        case block_flag::kPlaceFarmland:  // FarmlandBlock.getStateForPlacement: dirt where farmland cannot stay
+            return farmland_survives(at) ? block.default_state : block.alt[0];
         case block_flag::kPlaceDefault: return block.default_state;                       // Block.getStateForPlacement
         default: return shaped_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/block_shapes.cpp
     }

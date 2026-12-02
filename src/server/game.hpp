@@ -116,6 +116,9 @@ class Game {
     static constexpr u32 kUpdateAll = kUpdateNeighbors | kUpdateClients;
     static constexpr i32 kUpdateLimit = 512;                  // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
     static constexpr u32 kLevelEventDestroyBlock = 2001;      // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
+    // Relative: which parts of a teleport its client takes as offsets from where it is.
+    static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
+    static constexpr u32 kRelAll = 255;
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
     static constexpr u32 kLevelEventWaterEvaporating = 2009;  // LevelEvent.PARTICLES_WATER_EVAPORATING: a cloud where water went
 
@@ -613,7 +616,7 @@ class Game {
     void tick_untickable_vitals();
     bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully);
     void breathe(u32 row, bool eyes_in_water, double eye_y);
-    void fall_on(u32 row, world::BlockState state, double distance, bool carefully);
+    void fall_on(u32 row, world::BlockState state, proto::BlockPos at, double distance, bool carefully);
     void cause_fall_damage(u32 row, double distance, float modifier, u32 type);
     void knockback(u32 row, double power, double xd, double zd);
     void mark_hurt(u32 row);
@@ -901,7 +904,17 @@ class Game {
     void tick_spreading(world::BlockState state, proto::BlockPos pos);
     void tick_weathering(world::BlockState state, proto::BlockPos pos);
     void tick_budding_amethyst(proto::BlockPos pos);
-    u32 raw_brightness(proto::BlockPos pos) const;
+    u32 raw_brightness(proto::BlockPos pos) const { return raw_brightness(pos, sky_darken_); }
+    u32 raw_brightness(proto::BlockPos pos, i32 darken) const;
+    // ---- farmland and what grows on it (server/crops.cpp)
+    bool farmland_survives(proto::BlockPos pos) const;
+    bool near_water(proto::BlockPos pos) const;
+    void tick_farmland(world::BlockState state, proto::BlockPos pos);
+    void turn_to_base_block(world::BlockState state, proto::BlockPos pos);
+    void trample(u32 row, proto::BlockPos pos, double distance);
+    float growth_speed(u32 block, proto::BlockPos pos) const;
+    bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
+    void tick_crop(world::BlockState state, proto::BlockPos pos);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;

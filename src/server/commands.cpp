@@ -55,7 +55,6 @@ constexpr u8 kEventPermissionLevel = 24;       // EntityEvent.PERMISSION_LEVEL_A
 constexpr i32 kMaxBlockModifications = 32768;  // GameRules.MAX_BLOCK_MODIFICATIONS
 constexpr i32 kGiveMaxStacks = 100;            // GiveCommand.MAX_ALLOWED_ITEMSTACKS
 // net.minecraft.world.entity.Relative, as the bits of player_position.
-constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
 // SoundSource, by ordinal.
 constexpr std::string_view kSoundSources = "master|music|record|weather|block|hostile|neutral|player|ambient|voice|ui";
 

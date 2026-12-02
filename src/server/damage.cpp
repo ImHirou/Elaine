@@ -704,9 +704,16 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
 }
 
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
-void Game::fall_on(u32 row, world::BlockState state, double distance, bool carefully) {
+void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distance, bool carefully) {
     const gp::Material& on = gp::kMaterials[gp::kState[state] >> gp::kMaterialShift];
     switch (on.fall) {
+        case gp::kFallFarmland: {  // FarmlandBlock.fallOn: dirt again under what is large enough, then Block's
+            const entity::Handle self = ents_.handle(row);
+            trample(row, at, distance);
+            if ((row = ents_.resolve(self)) == kNone) return;
+            cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
+            break;
+        }
         case gp::kFallHay: cause_fall_damage(row, distance, 0.2f, dmg::kFall); break;
         case gp::kFallHoney:  // (its slide sound is not sent)
             entity_event(row, kEventHoneyFall);
@@ -780,6 +787,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const u8 hurts = body.hurts;
     const bool landed = body.landed;
     const world::BlockState landed_on = body.landed_on;
+    const BlockPos landed_at{body.landed_at[0], body.landed_at[1], body.landed_at[2]};
     const double landed_distance = body.landed_distance;
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
@@ -808,7 +816,7 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         row = ents_.resolve(self);
     }
     if (landed) {
-        fall_on(row, landed_on, landed_distance, carefully);
+        fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;

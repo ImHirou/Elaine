@@ -360,7 +360,11 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             return dir == world::opposite(cluster_facing(state, info)) && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kPlant:
         case block_kind::kSegmented:  // VegetationBlock: whatever changes beside it, it looks at what it stands on
-            return can_survive(state, pos) ? state : world::kAir;
+        case block_kind::kCrop:
+        case block_kind::kNetherWart: return can_survive(state, pos) ? state : world::kAir;
+        case block_kind::kFarmland:  // FarmlandBlock: under what is solid it is dirt again, a tick on
+            if (dir == world::kUp && !farmland_survives(pos)) schedule_tick(pos, state, 1);
+            return state;
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
         case block_kind::kSmallDripleaf: return double_plant_update(state, info, pos, dir, neighbour);
@@ -436,6 +440,10 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
         case block_kind::kPlant:
         case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
+        case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
+            return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
+        case block_kind::kCrop: return crop_survives(info, pos);
+        case block_kind::kFarmland: return farmland_survives(pos);
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
         case block_kind::kSmallDripleaf: return double_plant_can_survive(state, info, pos);
@@ -494,6 +502,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             if ((st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && pos.y >= world_.min_y())
                 fall(pos, state);
             break;
+        case block_kind::kFarmland:  // FarmlandBlock.tick
+            if (!farmland_survives(pos)) turn_to_base_block(state, pos);
+            break;
         default: break;
     }
 }
@@ -549,18 +560,24 @@ void Game::random_tick(BlockState state, BlockPos pos) {
                 set_block(pos, static_cast<BlockState>(gen::block::kNetherrack));
             break;
         case block_kind::kBuddingAmethyst: tick_budding_amethyst(pos); break;
+        case block_kind::kFarmland: tick_farmland(state, pos); break;
+        case block_kind::kCrop: tick_crop(state, pos); break;
+        case block_kind::kNetherWart:  // NetherWartBlock: one tick in ten it is a stage older (no light asked)
+            if (random_int(10) == 0) set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
+            break;
         default: break;
     }
 }
 
-// LevelLightEngine.getRawBrightness(pos, Level.getSkyDarken()): the brighter of the block's
-// light and the sky's - the sky's less what the time of day takes from it (sky_darken_: none by
-// day, eleven levels in the middle of the night; there is no weather to take more).
-u32 Game::raw_brightness(BlockPos pos) const {
+// LevelLightEngine.getRawBrightness(pos, darken): the brighter of the block's light and the
+// sky's - the sky's less `darken`. Level.getMaxLocalRawBrightness passes what the time of day
+// takes (sky_darken_: none by day, eleven levels in the middle of the night; there is no weather
+// to take more) - grass asks so; a crop passes nothing, and grows by night under an open sky.
+u32 Game::raw_brightness(BlockPos pos, i32 darken) const {
     const world::LightEngine& light = world_.light();
     const i32 block = static_cast<i32>(light.light(world::LightEngine::kBlock, pos.x, pos.y, pos.z));
     const i32 sky = world_.has_skylight() ? static_cast<i32>(light.light(world::LightEngine::kSky, pos.x, pos.y, pos.z)) : 0;
-    return static_cast<u32>(std::max(block, sky - sky_darken_));
+    return static_cast<u32>(std::max(block, sky - darken));
 }
 
 // SpreadingSnowyBlock.randomTick (grass, mycelium): soil again under what smothers it; in the

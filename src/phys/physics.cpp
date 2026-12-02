@@ -785,7 +785,9 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
         // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
         if (k.living && b.fall_distance > 0) {
             b.landed = true;
-            b.landed_on = block_at(w, on_pos(w, m, b, 0.2f));
+            const BlockXyz under = on_pos(w, m, b, 0.2f);
+            b.landed_on = block_at(w, under);
+            b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
             b.landed_distance = b.fall_distance;
         }
         b.fall_distance = 0;
@@ -1034,7 +1036,9 @@ void player_moved(World& w, const Kind& k, const Motion& m, Body& b, const doubl
     if (on_ground) {
         if (b.fall_distance > 0) {
             b.landed = true;
-            b.landed_on = block_at(w, on_pos(w, m, b, 0.2f));
+            const BlockXyz under = on_pos(w, m, b, 0.2f);
+            b.landed_on = block_at(w, under);
+            b.landed_at[0] = under.x, b.landed_at[1] = under.y, b.landed_at[2] = under.z;
             b.landed_distance = b.fall_distance;
         }
         b.fall_distance = 0;
