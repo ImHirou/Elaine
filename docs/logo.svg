@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Elaine">
+  <title>Elaine</title>
+  <!-- Three equal lines around the front edge of a cube, in isometric view: the left face, then the right. -->
+  <polygon fill="#3FA9F5" points="28,156.9 128,214.6 128,186.9 28,129.2"/>
+  <polygon fill="#2B8FE0" points="128,214.6 228,156.9 228,129.2 128,186.9"/>
+  <polygon fill="#7C93FF" points="28,113 128,170.7 128,143 28,85.3"/>
+  <polygon fill="#6079F0" points="128,170.7 228,113 228,85.3 128,143"/>
+  <polygon fill="#A385FF" points="28,69.1 128,126.8 128,99.1 28,41.4"/>
+  <polygon fill="#8A6BF2" points="128,126.8 228,69.1 228,41.4 128,99.1"/>
+</svg>
