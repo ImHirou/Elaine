@@ -17,9 +17,9 @@
 // crouching one transmits; LivingEntity.setSprinting; Mob.finalizeSpawn.
 //
 // Not here, and refused where it is asked for (attribute_refused): a scale other than 1 - an
-// entity is moved, pushed and hit at the size of its type. Not written by anything here: what
-// effects add (what a stack gives its holder is: equipment_changed), a zombie's or a horse's own
-// draws in finalizeSpawn.
+// entity is moved, pushed and hit at the size of its type. Not written by anything here: a
+// zombie's or a horse's own draws in finalizeSpawn. (What a stack gives its holder is written
+// here - equipment_changed - and what an effect gives in server/effects.cpp: effect_modifiers.)
 #include <algorithm>
 #include <bit>
 

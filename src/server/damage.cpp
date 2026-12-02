@@ -24,8 +24,11 @@
 // Before any of it, what a player holds up may take the hit (apply_item_blocking: a shield's
 // BLOCKS_ATTACKS).
 //
+// What an effect keeps off (fire resistance, resistance), the hits it has in store (absorption)
+// and the stack in its hand that keeps it from dying (Game::death_protection) stand where
+// vanilla has them; the effects themselves are server/effects.cpp's.
+//
 // What is NOT here, each left out where vanilla has it:
-//   * effects (resistance, fire resistance), the totem, absorption;
 //   * a difficulty: damage that scales with it (DamageScaling: an explosion's, a mob's) is what
 //     it is on normal;
 //   * game rules - the damage a player takes of each kind, keepInventory, showDeathMessages: as

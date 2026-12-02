@@ -13,8 +13,7 @@ Emitted file:
 An enchantment's effect is data in vanilla, and any JSON could stand there; the jar's own are a handful of
 shapes, and this reads exactly those. An effect, a requirement or a field that is none of them stops the
 generator: it wants a row here and a case in src/item/combat.cpp or src/server/combat.cpp, written from its class
-(net.minecraft.world.item.enchantment.effects). What gives or takes mob effects, of which there are none on this
-server, and what needs weather is left out by name (LEFT_OUT).
+(net.minecraft.world.item.enchantment.effects). What needs weather is left out by name (LEFT_OUT).
 
 Inputs: reports/item_components (`mcgen.py reports`), the jar's enchantments and its item, entity type and
 damage type tags.

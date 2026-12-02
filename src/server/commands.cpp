@@ -1997,7 +1997,6 @@ void Game::init_commands() {
     r.add("difficulty easy", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty normal", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty hard", cmd::kGamemasters, &C::difficulty);
-    r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("effect clear [<targets:entities> [<effect:mob_effect>]]", cmd::kGamemasters, &C::effect_clear);
     r.add(
         "effect give <targets:entities> <effect:mob_effect> [<seconds:int(1,1000000)> [<amplifier:int(0,255)> "
@@ -2005,6 +2004,7 @@ void Game::init_commands() {
         cmd::kGamemasters, &C::effect_give);
     r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
           cmd::kGamemasters, &C::effect_give);
+    r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,
           &C::fill);
     r.add(

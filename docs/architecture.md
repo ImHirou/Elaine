@@ -208,7 +208,7 @@ whole before an entity is made of it; what this server cannot make is refused in
 own: a baby (`Age` below 0), a small armor stand, a marker - each another body to the physics,
 which has no recording of them - and a name with a part of a text that is not read. Not read
 at all: what a class below those saves (a pig's variant, a villager's trades), `UUID`,
-effects, passengers. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of what moves here (a mob, a primed
+passengers. Its `attributes` are read ("Attributes", below). `NoGravity` reaches the body of what moves here (a mob, a primed
 TNT, a falling block: `Entity.getGravity` is 0 for it), and stays with its chunk.
 
 ### Wax and the axe (`server/transformers.cpp`)
@@ -442,7 +442,6 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - **Experience** from ores, sculk and spawners (`DropExperienceBlock.spawnAfterBreak`): there are
   no orbs. The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`) and the exhaustion of a
   block mined: there are neither.
-- **Haste, conduit power and mining fatigue**: there are no effects.
 - **A block whose class is not ported** - a door, a bed, a plant of two blocks, a shulker box,
   redstone ore; they are in imported and generated worlds - is mined by `Block`'s own rules: its
   class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, so its other half
@@ -615,7 +614,7 @@ measurement can show, and none that it can rule out.
   a frame.
 - What nobody writes: the modifiers of what is worn and held by itself (the
   `attribute_modifiers` component is not read: a pickaxe's attack speed, a helmet's armor - what
-  the stack's *enchantments* give is written, "Mining"), effects (which are permanent modifiers there),
+  the stack's *enchantments* give is written, "Mining"),
   what a zombie, a horse or a slime draws or sets for
   itself (`Zombie.handleAttributes`, `AbstractHorse.randomizeAttributes`,
   `AbstractCubeMob.setSize`), a baby's speed. (The frost of powder snow on the speed is written:
@@ -2165,8 +2164,8 @@ latter, and one cache miss an item was two thirds of the pass.
 
 What lives has health, and everything that takes of it goes one way. This is vanilla 26.3's
 `LivingEntity.hurtServer` with `Player`'s and `ServerPlayer`'s in front of it - with what a
-shield takes and what armor and its enchantments keep off ("Combat", below), and without
-effects, totems and absorption, which are not here and are left out whole.
+shield takes and what armor and its enchantments keep off ("Combat", below), and with what an
+effect keeps off, the hits it has in store and the totem in its hand ("Mob effects").
 
 ### One way down (`Game::hurt`)
 
@@ -2312,7 +2311,7 @@ it expects, never for a number of ticks.
 
 ### What is not there
 
-What a mob's attack would be (nothing here attacks but players: "Combat"); effects on a hit; damage that scales with
+What a mob's attack would be (nothing here attacks but players: "Combat"); damage that scales with
 the difficulty (it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
 everything that can hurt does); experience; a mob's own `drop_chances` and `DeathLootTable`, and what
 nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
@@ -2338,8 +2337,9 @@ their effects are data, any JSON could stand there, and the jar's own are a hand
 a value added by level, for an entity of a type or damage of a tag; set alight; hurt and wear at
 a chance; a burst of wind; the four things lunge does - each of which is a row of its own kind
 and a few lines in `item/combat.cpp` or `server/combat.cpp`. An effect, a requirement or a field
-that is none of them stops the generator. What needs mob effects (bane of arthropods' slowness)
-or weather (channeling) is left out by name.
+that is none of them stops the generator. Bane of arthropods' slowness is such a row too
+(`apply_mob_effect`: one of some effects, for a time and of a strength drawn between two values
+a level - `Game::add_effect`, "Mob effects"). What needs weather (channeling) is left out by name.
 
 A stack's weapon is its item's, as its tool is: a patch may take one of these components away,
 and one that sets another is refused where it arrives. ENCHANTMENTS and MINIMUM_ATTACK_CHARGE,
@@ -2424,7 +2424,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 - Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
   float: the same to what a velocity packet can say.
 - Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
-  hit it; mob effects on a hit; `Player.deflectProjectile` (nothing flies); teams; the dust a
+  hit it; `Player.deflectProjectile` (nothing flies); teams; the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
   landing; what a burst of wind triggers (doors, buttons, bells: none of them is ported); the
   dismounting a spear does (nobody rides); what an entity does when it is clicked (`interact` is
@@ -2496,11 +2496,8 @@ rest or on the ground; the cooldown.
 
 ### What is left out
 
-There are no effects on this server. An item that gives some (a golden apple, rotten flesh, a
-spider's eye, suspicious stew) is eaten for the rest of what it is; one that takes them away
-(honey: poison; milk: all of them) does all it would, there being none; and what is consumed for
-the effects it gives and nothing else - a potion, the ominous bottle - is not used at all
-(`UNPORTED_CONSUMABLES`). How loud and how high a bite sounds is drawn from the game's source,
+What an item gives of effects is given ("Mob effects": the order of `Consumable.onConsume`).
+How loud and how high a bite sounds is drawn from the game's source,
 not the entity's own sequence. A candle on a whole cake makes a candle cake in vanilla; that
 block's class is not ported, and the click does nothing.
 
@@ -2522,8 +2519,125 @@ are read (`/data get`), and every `set_health` is compared with its saturation. 
 
 `swing_probe.py`, section `eat`: an apple by a creative player, what a full survivor may and may
 not eat, a stew, honey, milk, every way a use ends, the off hand, an adventurer, a cake, chorus
-fruit with its teleport and cooldown. No step differs. (Vanilla swings the arm twice for a slice
+fruit with its teleport and cooldown - and what gives effects (below). No step differs but one that
+is told there. (Vanilla swings the arm twice for a slice
 of cake - the same branch stands twice in `handleUseItemOn` - which the diff counts as once.)
+
+## Mob effects (src/entity/effects.*, src/server/effects.cpp, tools/mcgen/gen_effects.py)
+
+`LivingEntity.activeEffects`, `MobEffectInstance` and the classes of `net.minecraft.world.effect`,
+from the 26.3 jar.
+
+### Where they are kept
+
+Nearly no entity has an effect, so nothing of this is a column of the entity table. An entity's
+effects are a record of its own (`entity::Effects`, by slot, like what a tag said of it): a word
+with a bit an effect - what `hasEffect` asks, and all that a tick, a hit or a swing reads of an
+entity that has none - and a short list in the order the effects came in. Vanilla's order is that
+of a `HashMap` whose keys hash by where the JVM put them: its tick, its tag, its particles and its
+packets walk the effects in an order that is another with every run, so there is none to copy;
+the probes sort.
+
+An effect is `entity::Effect` (eight bytes: ticks, which, amplifier, how it is shown) and what lies
+under it (`Active::hidden`). `MobEffectInstance.update` is where that comes from: a stronger and
+shorter effect given over a weaker one keeps the weaker as its `hiddenEffect`; a weaker and longer
+one given under a stronger goes under it - and vanilla's answer to that is "nothing changed", so
+`/effect give` says it failed. When the upper one ends, the one under it comes up
+(`downgradeToHiddenEffect`), with whatever time it has left: its durations ran down beside the
+upper one's.
+
+### What follows from a write (`Game::add_effect`, `remove_effect`, `tick_effects`)
+
+- **Attributes.** Twelve effects are attribute modifiers and nothing else (`gen::effect::kModifiers`:
+  speed, strength, haste's and mining fatigue's `attack_speed`, jump boost's `safe_fall_distance`...).
+  They are permanent modifiers of the effect's own id, their amount times the level, written through
+  `Game::change_attribute` like every other - and so saved with the attributes, as in vanilla,
+  which is why loading an entity's `active_effects` runs no hook: a mob summoned with the tag of
+  an effect and without the tag of its modifier has the effect and not the speed, there as here.
+  What rests on an attribute is looked at where vanilla looks - at once, when an effect is updated
+  or removed (`refreshDirtyAttributes`): health over a `max_health` that went, hits in store over
+  a `max_absorption` that went.
+- **Who is told.** The entity's own client, of every effect as it is (`update_mob_effect` - with
+  the "blend" flag when it is new - `remove_mob_effect`, all of them again as it joins); nobody
+  else. `ServerEntity.sendPairingData` sends no effects, and the client of somebody who merely
+  sees an entity computes nothing from them.
+- **What the others see** is the entity's data, made of its effects when the tracker is about to
+  send (`update_dirty_effects`: `LivingEntity.updateDirtyEffects`, which vanilla runs from
+  `updateDataBeforeSync`) and not where they changed - an effect given and taken in one tick shows
+  nothing. The particles are one a visible effect; whether they are all ambient is a flag of its own,
+  which stays as it was when the last effect goes; the glow and the invisibility are bits of the
+  shared flags, set by the effect or by what a tag said (`Glowing`; an armor stand's `Invisible`,
+  which is that entity's whole say), kept apart from the effect so that an effect that ends does
+  not take a tag's glow with it. One oddity is copied: a list with a coloured particle in it is
+  told again whenever the effects were looked at, changed or not - `ColorParticleOption` has no
+  `equals`, so to `SynchedEntityData` a new list is never the old one.
+- **The tick.** `tickEffects` is the last thing of `LivingEntity.baseTick`, after the fire, the
+  wall, the water and the counters of a hit, before `aiStep` - and that is where it stands among
+  the tick's hurts (`Game::tick_health`): poison bites after the fire had its turn at the
+  cooldown. A mob's effects are the game's ticks; a player's are its own, loops of its server,
+  frozen game or not. What has effects is not put to sleep. The physics runs before the health
+  here and after the effects in vanilla, so what an effect says of how an entity moves is asked
+  ahead (`entity::moving_after_tick`: the effects as this tick's turn at them will leave them) -
+  an effect in its last tick moves nothing, and what comes up from under it moves by its own
+  strength. Held bit for bit to a recording (`physics_probe.py`, the lot `fx_`).
+- **Java's shifts.** Poison bites every `25 >> amplifier` ticks, and an amplifier goes to 255: Java
+  shifts an int by the low five bits of the count, so amplifier 32 is amplifier 0 again
+  (`java_shr`, `java_shl`). In C++ the same expression is undefined.
+
+### What gives them
+
+`/effect` (`EffectCommands`, with `CommandResponseTracker`'s count: what does not live is not
+counted, and a target nothing changed for is none). A tag (`active_effects`). What is consumed, in
+the order of `Consumable.onConsume`: the components that hear of it first - `ItemStack.getAllOfType`
+walks the stack's patch before the item's own components, so a potion's contents, a stew's effects
+and an ominous bottle's strength, which a stack has by its patch, come before the food (the order
+among an item's own is a hash map's by identity; nothing here hangs on it) - then the consumable's
+own effects, as rows. A potion's instant effect is done at once and in full
+(`applyInstantaneousEffect(level, player, player, ...)`: a player's own draught of harming is magic
+it did itself, `indirect_magic`); any other is an effect it has, for its time by
+`potion_duration_scale`. A chance is drawn where it is one too. A totem (`death_protection`, the
+item's own): `checkTotemDeathProtection` stands where a hit would be the end. Bane of arthropods;
+a turtle helmet, every tick its wearer's eyes are out of the water - and told every tick, as in
+vanilla, for the effect it has is a tick shorter than the one it is given.
+
+The stack is taken before the effects are given, where vanilla takes it after: a draught that
+kills its drinker falls with what it carried there, and is shrunk to nothing where it lies; here
+it is gone before, and no bottle is left to the dead either way.
+
+### What is not there
+
+An effect whose consequence needs what this server has not is kept, ticked, shown, told and
+saved all the same - the precedent is an attribute nothing reads: bad omen, raid omen and trial
+omen (no raid, no trial spawner; a bad omen becomes a raid omen in a village, of which there is
+none - which is all it does on a vanilla server in a world without one), hero of the village, luck
+(no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
+slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
+makes something of. Splash and lingering potions and tipped arrows want things that fly; the
+beacon and the conduit are block entities that are not ported; what a mob gives its victim wants
+a brain.
+
+A player's body is not moved by the server (see "A player's body"): its levitation, its jump and
+its slow fall are its client's, which has been told the effects and the attributes it computes
+them from; the server only counts no fall under the two that reset it.
+
+### Compared with vanilla
+
+`command_probe.py`, section `effect`: every way of writing `/effect` with every answer; the
+packets and the data of each; an effect over and under another; a mob's health tick by tick under
+poison, wither, regeneration and the instant ones, with a fire to share the cooldown with;
+resistance, fire resistance, absorption; what is undead, what is immune; a tag's effects; a
+player's - each waited for, and taken off in the step that gave it - its death and its return. No
+step differs. Not compared, and told there: how long a player's effect lasts yet (loops of its
+server), which of two effects comes first (the map's order: sorted), what a husk and a spider drop.
+
+`swing_probe.py`: `eat` - a golden apple and an enchanted one, a potion with a custom effect in it,
+a potion of harming, a stew, an ominous bottle, honey under poison, milk under three effects, a
+totem; `mine` - stone under haste V, glass under mining fatigue II; `hit` - strength, weakness, a
+blind fist from the air, bane of arthropods on a spider. They are the same but for one step: after
+a potion of harming a vanilla server plays the footstep of the body it moves by itself.
+
+What the dead and the hurt leave - silverfish, cobwebs, a burst of wind - are draws of the
+server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hurt`).
 
 ## The world's life cycle (src/world/dimension.*, store.*, region.*, chunk_io.*, src/base/workers.*, src/server/chunks.cpp, persist.cpp, import.cpp)
 
@@ -2784,7 +2898,7 @@ What does differ, and is a gap rather than a difference of the import:
 
 - **Players of an imported world.** `players/` of a vanilla world is left alone: whoever played
   there starts anew here. Of our own players, what is not kept is what does not exist yet -
-  experience, effects, an ender chest.
+  experience, an ender chest.
 - **A whole terrain generator.** Flat ground, the overworld's bare rock ("World generation"), or
   nothing.
 - **Export** back to Anvil; a converter for worlds saved by another data version.
@@ -4082,7 +4196,7 @@ None of it is touched unless a command runs.
   profile); in online mode Mojang would have to be asked.
 - Suggestions the server computes (`ask_server`) are answered for `/time` (see "Time"); `/op`
   and `/deop` still leave their argument to the client's own completion of player names.
-- Every command about something that does not exist: weather, game modes, effects, experience, scoreboards and teams, `execute`,
+- Every command about something that does not exist: weather, experience, scoreboards and teams, `execute`,
   `clear` (the inventory can do it; its item predicates are the work), bans and the whitelist.
 
 ## Chat (src/server/chat.cpp)
