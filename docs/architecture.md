@@ -444,10 +444,10 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
 - **Experience** from ores, sculk and spawners (`DropExperienceBlock.spawnAfterBreak`): there are
   no orbs. The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`) and the exhaustion of a
   block mined: there are neither.
-- **A block whose class is not ported** - a bed, a shulker box,
+- **A block whose class is not ported** - a shulker box,
   redstone ore; they are in imported and generated worlds - is mined by `Block`'s own rules: its
-  class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, so its other half
-  stays, and it drops what its table gives. What a block entity that is kept as a tag would add
+  class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, and it drops what its
+  table gives. What a block entity that is kept as a tag would add
   to its stack is not read (`gen_mining.UNREAD_COPIES`): a shulker box drops empty, a banner
   plain, a cracked pot nothing (its sherds are `DynamicLoot`).
 - **A TOOL component of a stack's own** is refused as before (`item/components.cpp`); one that a
@@ -1635,6 +1635,74 @@ whose upper half was mined.
 
 An open trapdoor over a ladder that hangs on the wall the trapdoor is hinged to is something to
 climb (`LivingEntity.trapdoorUsableAsLadder`, in `Game::climbable`): a fall is over there.
+
+### Beds, sleep and the night (`server/beds.cpp`, `server/sleep.hpp`)
+
+In 26.x a bed is `AbstractBedBlock` with two subclasses - `BedBlock`, the sixteen coloured ones, and
+`StrawBedBlock` - and neither has a block entity or an item class of its own. What a bed *does* is
+no longer its class's or its dimension's: it asks an environment attribute where it stands
+(`gameplay/bed_rule`, `gameplay/straw_bed_rule`) for a `BedRule` - when one may sleep in it
+(`always`, `when_dark`, `never`), when it becomes the place its sleeper comes back to, whether a
+click destroys it (the nether's and the end's: `BedBlock` explodes then) and whether it is gone
+when its sleeper rises (straw). There is one dimension here, so the generator reads the
+overworld's two rules into the block (`BlockInfo::alt[0]`), looks that no biome and no timeline
+changes them, and stops at a rule the code has no word for. Beside it: how high one lies in the
+bed, in sixteenths (`getSleepHeight`: the top of the shape, a bed of straw's of its foot), and
+the level event its breaking is seen by.
+
+**The block.** The foot is placed, the way its player looks, if the block beyond it gives way;
+`setPlacedBy` sets the head. `updateShape` makes a half as occupied as its other half and takes
+it away without one - through `Level.destroyBlock`, so it is the head's loot table that drops the
+bed whichever half went first, and a creative player's breaking of the foot takes the head
+first, without a drop (`playerWillDestroy`). `Level.destroyBlock` asks the block how it is seen
+to break (`spawnDestroyParticles`: level event 2001, a bed of straw's 2014, to everybody);
+`Block.playerWillDestroy` does not - a player's breaking is 2001 to the others whatever the class.
+
+**Lying down** is `ServerPlayer.startSleepInBed`, and its order is odd enough to matter: too far
+(three blocks, two up or down, of either half), something that suffocates over the bed, *then* the
+place to come back to is set, then "you can sleep only at night", then a monster within eight
+blocks (five up or down; not for a creative player; `Monster.isPreventingPlayerRest`, a flag of
+the entity type). So a click by day makes a bed one's own. Who lies down is put on the bed
+(`LivingEntity.startSleeping`: the middle of the head, an eighth of a block over what the bed is
+high), the head becomes occupied and the foot with it, and pose and `SLEEPING_POS_ID` go to
+everyone who sees it and to its own client, which shows the "leave bed" button by them. A
+sleeper is a fifth of a block each way (`pose_size`), is not pushed about by its own packets -
+a move of more than a block is answered with where it lies - and has no velocity.
+
+**Rising** is `ServerPlayer.stopSleepInBed(forceful, updateList)`: `animate` WAKE_UP to everyone
+and itself, the bed free, a bed of straw heard to go and gone (`onStopSleeping`), then
+`AbstractBedBlock.findStandUpPosition` - ten places round the bed, the side its sleeper looked
+to first, then the two on it; each asked of `DismountHelper.findSafeDismountLocation` (a floor
+under it, room for a player, nothing that burns or pricks on the first round); over another bed
+the places beside the lower one come before the ones on this - and it stands there, turned to
+the bed. It is called where vanilla calls it: the client's `player_command`, a hit that gets
+past invulnerability, a teleport, leaving, the tick that finds it day or the bed gone. One that
+rose by itself may not sleep "deeply" again at once: its counter goes on from a hundred to a
+hundred and ten.
+
+**Where one comes back to** is `ServerPlayer.respawnConfig` - a block, the yaw and pitch it had
+there, and whether a command forced it (`/spawnpoint`). `PlayerList.respawn` asks
+`findRespawnAndUseSpawnBlock` first: beside the bed, if a bed is there and its rule makes it such
+a place now; right in the block, if the place is forced and one can stand there
+(`isPossibleToRespawnInThis`); else the world's spawn - and then the place is forgotten and the
+client is sent game event 0, at which it says the bed was missing or obstructed. Vanilla asks
+the blocks of that place wherever they are and loads the chunk on the spot; here a chunk that is
+not in the world is asked of the workers, and the player comes back when it is there
+(`Game::respawn_chunks_ready`, asked again by the player's own tick).
+
+**The night** is `SleepStatus`, two counts: who is in the level and no spectator, and who of them
+sleeps. They are counted again whenever one of them may have changed, and when one did while
+anybody sleeps or slept, everyone reads over the hotbar how many sleep of how many it takes.
+`ServerLevel.tick` asks, before its time passes and whether or not the game stands: do enough
+sleep, and enough of them for a hundred ticks of their own? Then the overworld's clock goes to
+its marker `wake_up_from_sleep` - the next multiple of a day - if time passes at all, and
+everyone rises. How many is enough is `max(1, ceil(active * percentage / 100))`, in an int
+that may wrap and a float; a rule over a hundred lets nobody sleep a night away, and says so.
+
+Differences from vanilla: none that `block_probe.py` (section beds) or `command_probe.py`
+(section sleep) show. Not there: the exploding bed, sleep's statistics (so no phantom), the
+advancement, villagers and their beds, pistons, the weather that sleep would clear and the storm
+one may sleep through by day.
 
 ### Water and lava (`world/fluid.*`, `server/fluids.cpp`)
 
@@ -4491,9 +4559,10 @@ becomes of a hole in the grass. What differs is listed here:
 
 ### Not there
 
-Weather (and what rain takes from the sky's light), game rules as such (`/gamerule`), beds and
-sleeping (the one thing in vanilla that moves a clock without a command), everything else the
-timelines carry for a server - when monsters burn, when villagers work.
+Weather (and what rain takes from the sky's light), game rules as such (`/gamerule` has two),
+everything else the timelines carry for a server - when monsters burn, when villagers work.
+(The one thing in vanilla that moves a clock without a command, a night that is slept through,
+is in "Beds, sleep and the night".)
 
 ## Wire format handling
 
