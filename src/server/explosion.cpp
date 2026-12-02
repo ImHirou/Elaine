@@ -166,7 +166,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
     float strengths[world::kBlastRays];
     for (float& strength : strengths) strength = random_float();
-    world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_);
+    world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_, !kind.breaks);
     for (usize i = blown_.size(); i > 1; --i) std::swap(blown_[i - 1], blown_[random_int(static_cast<u32>(i))]);
 
     const u64 rays_done = base::now_ns();
@@ -311,9 +311,12 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     // does not: it goes off), stacks of one kind are gathered up to 16, and the block is gone.
     collected_.clear();
     for (const world::BlockAt at : blown_) {
-        if (!kind.breaks) break;  // (TRIGGER_BLOCK: a door, a button, a bell would answer - none of them is here)
         const BlockPos pos{at.x, at.y, at.z};
         const BlockState state = world_.block(pos.x, pos.y, pos.z);
+        if (!kind.breaks) {  // TRIGGER_BLOCK: what opens is opened and shut (a button, a bell would answer too - neither is here)
+            explosion_hit(state, pos);
+            continue;
+        }
         if (state == world::kAir || world::is_air(state)) continue;
         const world::BlockInfo& info = world::block_info_of(state);
         if (info.kind != block_kind::kTnt) {

@@ -31,7 +31,8 @@ from mcgen import die
 #   hooks     every BlockBehaviour / Block method the class chain overrides, as gamedata lists
 #             them. The port was written against exactly this set: a hook that appears or
 #             disappears in a new version means the class has to be read again.
-#   item      (optional) the class of the item that places it, when that is not plain BlockItem
+#   item      (optional) the class of the item that places it, when that is not plain BlockItem - a
+#             tuple of classes where the blocks of one class have items of several
 _WEATHERS = {"isRandomlyTicking", "randomTick"}
 _SLAB = {"canBeReplaced(BlockState,BlockPlaceContext)", "getFluidState", "getShape", "isPathfindable", "updateShape",
          "useShapeForLightOcclusion", "createBlockStateDefinition", "getStateForPlacement"}
@@ -55,6 +56,18 @@ _SEGMENTS = _PLANT | {"canBeReplaced(BlockState,BlockPlaceContext)", "getShape",
 _SIGN = {"canSurvive", "getFluidState", "getMenuProvider", "getShape", "mirror", "rotate", "triggerEvent", "updateShape",
          "useItemOn", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "isPossibleToRespawnInThis",
          "setPlacedBy"}
+# What opens: a state from how it is placed, a click, a signal, a burst of wind (server/openables.cpp).
+_GATE = {"getBlockSupportShape", "getCollisionShape", "getOcclusionShape", "getShape", "isPathfindable", "mirror",
+         "neighborChanged", "onExplosionHit", "rotate", "updateShape", "useWithoutItem", "createBlockStateDefinition",
+         "getStateForPlacement"}
+_TRAPDOOR = {"getFluidState", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
+             "updateShape", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}
+_DOOR = {"canSurvive", "getSeed", "getShape", "isPathfindable", "mirror", "neighborChanged", "onExplosionHit", "rotate",
+         "updateShape", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy",
+         "setPlacedBy"}
+# DoublePlantBlock: a plant of two blocks, each half gone with the other (server/double_plants.cpp).
+_DOUBLE_PLANT = {"canSurvive", "getSeed", "isPathfindable", "propagatesSkylightDown", "updateShape",
+                 "createBlockStateDefinition", "getStateForPlacement", "playerDestroy", "playerWillDestroy", "setPlacedBy"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -173,14 +186,39 @@ PORTED_BLOCKS = {
     # changes (SpongeBlock.tryAbsorbWater: server/fluids.cpp). A wet one dries where water does not stay.
     "SpongeBlock": ("kSponge", "kPlaceDefault", {"neighborChanged", "onPlace"}),
     "WetSpongeBlock": ("kWetSponge", "kPlaceDefault", {"onPlace", "animateTick"}),
+    # ---- what opens. The sounds are its BlockSetType's (a gate's its WoodType's), and so is whether
+    # a hand and a burst of wind open it (BlockInfo::alt). isPathfindable is a mob's question.
+    "FenceGateBlock": ("kGate", "kPlaceGate", _GATE),
+    "TrapDoorBlock": ("kTrapdoor", "kPlaceTrapdoor", _TRAPDOOR),
+    "WeatheringCopperTrapDoorBlock": ("kTrapdoor", "kPlaceTrapdoor", _TRAPDOOR | _WEATHERS),
+    # A door is two blocks, placed by a DoubleHighBlockItem; each half is what the other is (updateShape),
+    # which is how a signal, wax, an axe and the weather reach the second one. getSeed is the client's.
+    "DoorBlock": ("kDoor", "kPlaceDoor", _DOOR, "DoubleHighBlockItem"),
+    "WeatheringCopperDoorBlock": ("kDoor", "kPlaceDoor", _DOOR | _WEATHERS, "DoubleHighBlockItem"),
+    # ---- plants of two blocks. The pitcher plant's item is a plain BlockItem: the block above is
+    # not cleared before it is placed, and the upper half is set all the same (setPlacedBy).
+    # TallFlowerBlock adds bone meal, SmallDripleafBlock too: an item's business, and there is none.
+    "DoublePlantBlock": ("kDoublePlant", "kPlaceDoublePlant", _DOUBLE_PLANT, ("DoubleHighBlockItem", "BlockItem")),
+    "TallFlowerBlock": ("kDoublePlant", "kPlaceDoublePlant", _DOUBLE_PLANT, "DoubleHighBlockItem"),
+    # In water alone, and always a source of it (getFluidState); no item: seagrass grows into it (bone meal).
+    "TallSeagrassBlock": ("kTallSeagrass", None, _DOUBLE_PLANT | {"getCloneItemStack", "getFluidState", "getShape"}),
+    # Turned to who places it, wet where it stands in water - both halves by themselves.
+    "SmallDripleafBlock": ("kSmallDripleaf", "kPlaceDripleaf",
+                           _DOUBLE_PLANT | {"getFluidState", "getMaxVerticalOffset", "getShape", "mirror", "rotate"},
+                           "DoubleHighBlockItem"),
 }
+# The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
+# opens and shuts them (Game::explosion_hit); any other takes them like every block.
+EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
-ITEMLESS_PORTED = {"LiquidBlock"}
+ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
-# two rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
-# and gives the block the bit of its rule (BlockInfo::alt[0]).
+# rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
+# and gives the block the bit of its rule (BlockInfo::alt[0]) - of two rules, where the class has
+# one for dry land and one for water (alt[0], alt[1]). Of a plant of two blocks it is the lower
+# half's rule: the upper one stands on the lower.
 PLANT_SUPPORT = {
     "FlowerBlock": "#supports_vegetation",
     "TallGrassBlock": "#supports_vegetation",
@@ -198,11 +236,19 @@ PLANT_SUPPORT = {
     "CactusFlowerBlock": "cactus_flower",
     # LeafLitterBlock.canSurvive: isFaceSturdy(UP) of the block below - no tag at all.
     "LeafLitterBlock": "sturdy_top",
+    "DoublePlantBlock": "#supports_vegetation",
+    "TallFlowerBlock": "#supports_vegetation",
+    # TallSeagrassBlock.mayPlaceOn: isFaceSturdy(UP) and not #cannot_support_seagrass.
+    "TallSeagrassBlock": "seagrass",
+    # SmallDripleafBlock.mayPlaceOn: #supports_small_dripleaf - or, standing in a source of water, #supports_vegetation.
+    "SmallDripleafBlock": ("#supports_small_dripleaf", "#supports_vegetation"),
 }
+PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf")
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
-               "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake"]
+               "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake",
+               "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst"}
@@ -212,11 +258,13 @@ RANDOM_TICK_ALWAYS = {"kBuddingAmethyst"}
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
 WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", "WeatheringCopperStairBlock",
                       "WeatheringCopperBarsBlock", "WeatheringCopperChainBlock", "WeatheringLanternBlock",
-                      "WeatheringCopperGrateBlock", "WeatheringCopperChestBlock"}
+                      "WeatheringCopperGrateBlock", "WeatheringCopperChestBlock", "WeatheringCopperTrapDoorBlock",
+                      "WeatheringCopperDoorBlock"}   # (a door by its lower half: Game::random_tick)
 # Classes whose updateShape only asks for the tick of the water in a waterlogged block
 # (ticks.scheduleTick(pos, Fluids.WATER, ...), then super): their dry states carry no kHookShape,
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
-NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock"}
+NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
+                 "TrapDoorBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -248,6 +296,8 @@ STATE_LAYOUTS = {
     "minecraft:large_amethyst_bud": _CLUSTER,
     "minecraft:amethyst_cluster": _CLUSTER,
     "minecraft:snow": [("layers", ["1", "2", "3", "4", "5", "6", "7", "8"])],
+    # (LivingEntity.trapdoorUsableAsLadder: an open trapdoor over a ladder that hangs as it does)
+    "minecraft:ladder": [("facing", ["north", "south", "west", "east"]), ("waterlogged", ["true", "false"])],
 }
 # The same for whole families: props::<name> has the strides (no kFirst: BlockInfo::first_state),
 # and every block whose own class is one of the classes has exactly this layout.
@@ -281,6 +331,14 @@ FAMILY_LAYOUTS = {
     "sign": ({"StandingSignBlock"}, [("rotation", _SIXTEEN), _WET]),
     "wall_sign": ({"WallSignBlock", "WallHangingSignBlock"}, [("facing", _HORIZONTAL), _WET]),
     "hanging_sign": ({"CeilingHangingSignBlock"}, [("attached", _BOOL), ("rotation", _SIXTEEN), _WET]),
+    "gate": ({"FenceGateBlock"}, [("facing", _HORIZONTAL), ("in_wall", _BOOL), ("open", _BOOL), ("powered", _BOOL)]),
+    "trapdoor": ({"TrapDoorBlock", "WeatheringCopperTrapDoorBlock"},
+                 [("facing", _HORIZONTAL), ("half", ["top", "bottom"]), ("open", _BOOL), ("powered", _BOOL), _WET]),
+    "door": ({"DoorBlock", "WeatheringCopperDoorBlock"},
+             [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), ("hinge", ["left", "right"]), ("open", _BOOL),
+              ("powered", _BOOL)]),
+    "double_plant": ({"DoublePlantBlock", "TallFlowerBlock", "TallSeagrassBlock"}, [("half", ["upper", "lower"])]),
+    "small_dripleaf": ({"SmallDripleafBlock"}, [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), _WET]),
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
@@ -307,7 +365,10 @@ SOUNDS = ["entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the 
           "entity.player.attack.knockback", "entity.player.attack.sweep", "entity.player.attack.nodamage",
           "item.mace.smash_air", "item.mace.smash_ground", "item.mace.smash_ground_heavy", "enchant.thorns.hit",
           "item.armor.equip_iron", "entity.wind_charge.wind_burst", "item.spear.hit", "item.spear.attack", "item.spear.use",
-          "item.spear.lunge_1", "item.shield.block", "item.shield.break"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
+          "item.spear.lunge_1", "item.shield.block", "item.shield.break",
+          # (what opens sounds as its BlockSetType or WoodType says - BlockInfo::alt; the tests name these)
+          "block.fence_gate.open", "block.fence_gate.close", "block.wooden_trapdoor.open", "block.wooden_trapdoor.close",
+          "block.iron_trapdoor.open", "block.wooden_door.open", "block.wooden_door.close", "block.copper_door.open"]     # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 
@@ -345,7 +406,7 @@ def load_gamedata(d) -> dict:
 
 
 def ported_block(game_block: dict):
-    """(kind, placement, item class) of a block whose own class is ported, else None. Checks the hook set."""
+    """(kind, placement, item classes) of a block whose own class is ported, else None. Checks the hook set."""
     cls = game_block["class"][0]
     if cls not in PORTED_BLOCKS:
         return None
@@ -353,7 +414,8 @@ def ported_block(game_block: dict):
     if set(game_block["hooks"]) != hooks:
         die(f"{game_block['name']}: {cls} overrides {sorted(set(game_block['hooks']) ^ hooks)} differently from the version "
             "the server's port was written against - read the class again, then update PORTED_BLOCKS")
-    return kind, place, item[0] if item else "BlockItem"
+    classes = item[0] if item else "BlockItem"
+    return kind, place, (classes,) if isinstance(classes, str) else classes
 
 
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its

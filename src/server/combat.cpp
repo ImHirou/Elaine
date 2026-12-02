@@ -271,8 +271,7 @@ bool Game::can_crit(u32 pi, u32 row) const {
     const phys::Body& body = movers_[ents_.slot[pi]].body;
     if (UNLIKELY(ents_.effects.has(ents_.slot[pi], gen::effect::kBlindness))) return false;
     if (!(body.fall_distance > 0.0) || (ents_.flags[pi] & flag::kOnGround)) return false;
-    const world::BlockState in = world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi]));
-    if (in != world::kAir && (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable)) return false;
+    if (climbable({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])})) return false;
     if (body.in_water) return false;
     if (!living(row)) return false;
     return !((ents_.shared_flags[pi] >> entity::shared_flag::kSprinting) & 1);

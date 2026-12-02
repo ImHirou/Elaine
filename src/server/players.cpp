@@ -212,9 +212,7 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
         const i32 distance = cm(dx * dx + dz * dz);
         if (distance <= 0) return;
         // "else if (onClimbable())" comes before the ground: the block its feet are in.
-        const world::BlockState in = world_.block(floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi]));
-        namespace gp = proto::gen::physics;
-        if (UNLIKELY(in != world::kAir) && (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable)) return;
+        if (UNLIKELY(climbable({floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])}))) return;
         cause_exhaustion(pi, food::kExhaustionSprint * static_cast<float>(distance) * 0.01f);
     }
 }

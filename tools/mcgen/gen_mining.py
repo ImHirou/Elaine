@@ -31,6 +31,13 @@ HOOK_KINDS = ["kNone", "kIce", "kInfested", "kExperience"]
 MINING_HOOKS = {
     # TntBlock.playerWillDestroy primes an unstable TNT: block_kind::kTnt, in Game::player_will_destroy.
     ("playerWillDestroy", "TntBlock"): "kNone",
+    # DoorBlock.playerWillDestroy: a creative player's breaking of the upper half takes the lower one without a
+    # drop (DoublePlantBlock.preventDropFromBottomPart): block_kind::kDoor, in Game::player_will_destroy.
+    ("playerWillDestroy", "DoorBlock"): "kNone",
+    # DoublePlantBlock.playerWillDestroy: the same - and for anybody else the drop falls there, while both halves
+    # stand; playerDestroy then is Block's for air, which drops nothing (Game::destroy_block, by the block's kind).
+    ("playerWillDestroy", "DoublePlantBlock"): "kNone",
+    ("playerDestroy", "DoublePlantBlock"): "kNone",
     # IceBlock.playerDestroy: water where the ice was, unless the tool keeps ice from melting.
     ("playerDestroy", "IceBlock"): "kIce",
     # InfestedBlock.spawnAfterBreak: a silverfish, unless the tool keeps it in.

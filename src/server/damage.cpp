@@ -1126,9 +1126,26 @@ void Game::tick_food(u32 pi) {
 // phys::player_tick). This server does not; what vanilla takes from that travel is done by rule:
 //  - the ground under it is where its client says it is (vanilla asks its own collision as well);
 //  - on something to climb its fall is over (LivingEntity.handleOnClimbable), in the air alone
-//    (travelInAir) - but an open trapdoor over a ladder is nothing to climb here yet;
+//    (travelInAir);
 //  - what vanilla's body runs into ahead of its client - lava, a tick sooner - is met when the
 //    client gets there.
+// LivingEntity.onClimbable, of the block an entity's feet are in (but for what a spectator and a
+// glider are told): it is in #climbable - or an open trapdoor over a ladder that hangs on the
+// wall the trapdoor is hinged to (trapdoorUsableAsLadder).
+bool Game::climbable(proto::BlockPos pos) const {
+    const world::BlockState in = world_.block(pos.x, pos.y, pos.z);
+    if (LIKELY(in == world::kAir)) return false;
+    if (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable) return true;
+    const world::BlockInfo& info = world::block_info_of(in);
+    namespace props = gen::props;
+    if (LIKELY(info.kind != gen::block_kind::kTrapdoor) || (in - info.first_state) / props::trapdoor::kOpenStride % 2 != 0)
+        return false;
+    const world::BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
+    return world::block_of(below) == world::block_of(static_cast<world::BlockState>(gen::block::kLadder)) &&
+           (below - props::ladder::kFirst) / props::ladder::kFacingStride ==
+               (in - info.first_state) / props::trapdoor::kFacingStride;
+}
+
 void Game::tick_player_body(u32 pi) {
     Player& p = players_[pi];
     const u32 slot = ents_.slot[pi];
@@ -1150,8 +1167,9 @@ void Game::tick_player_body(u32 pi) {
         body.fall_distance = 0;  // Player.aiStep: "if (abilities.flying) resetFallDistance()"
     } else if (!spectator && !body.in_water && !(body.lava_height > 0)) {
         // LivingEntity.onClimbable, as travelInAir asks: the block its feet are in.
-        const world::BlockState in = world_.block(floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2]));
-        if (UNLIKELY(in != world::kAir) && (gp::kMaterials[gp::kState[in] >> gp::kMaterialShift].flags & gp::kClimbable)) {
+        const proto::BlockPos feet{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};
+        const world::BlockState in = world_.block(feet.x, feet.y, feet.z);
+        if (UNLIKELY(in != world::kAir) && climbable(feet)) {
             body.fall_distance = 0;
             const auto is = [block = world::block_of(in)](u32 state) {  // FallLocation.blockToFallLocation
                 return block == world::block_of(static_cast<world::BlockState>(state));

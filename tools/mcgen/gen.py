@@ -459,12 +459,19 @@ BLOCK_FLAGS = [
                        "looks at that holds it; alt = the standing block's default state, the wall block's first state"),
     ("kPlaceHangingSign", 23, "HangingSignItem: under what holds it when the player looks up, else between two walls; "
                               "alt = the ceiling block's default state, the wall block's first state"),
+    ("kPlaceGate", 24, "FenceGateBlock: the way the player looks, low between walls, open under a signal (props::gate)"),
+    ("kPlaceTrapdoor", 25, "TrapDoorBlock: on the face or the half that was clicked, open under a signal (props::trapdoor)"),
+    ("kPlaceDoor", 26, "DoorBlock: the lower half, the way the player looks, hinged by what stands beside it "
+                       "(props::door); the upper half follows (setPlacedBy)"),
+    ("kPlaceDoublePlant", 27, "DoublePlantBlock: the lower half where the block above gives way; the upper half follows"),
+    ("kPlaceDripleaf", 28, "SmallDripleafBlock: the same, turned to the player and wet in water (props::small_dripleaf)"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
     ("kCustomReplace", 0x200, "overrides canBeReplaced(state, context): kReplaceable alone does not decide"),
     ("kCustomClone", 0x400, "overrides getCloneItemStack: \"pick block\" gives something other than a plain stack of its item"),
     ("kSettable", 0x800, "its class is ported and no item places it (a fluid's block): /setblock and /fill may set it"),
+    ("kWindProof", 0x1000, "#blocks_wind_charge_explosions: a burst of wind does not get past it (SimpleExplosionDamageCalculator)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -544,6 +551,7 @@ EXCEPTIONS_FOR_CONNECTION = ("minecraft:barrier", "minecraft:carved_pumpkin", "m
 
 ITEM_FLAGS = [
     ("kPlainBlockItem", 0x1, "the item class is exactly BlockItem (no place() override)"),
+    ("kDoubleHigh", 0x2, "DoubleHighBlockItem: the block above is cleared - air, or water where water is - before its block is set"),
     ("kHasMaxDamage", 0x4, "default components hold MAX_DAMAGE"),
     ("kHasDamage", 0x8, "default components hold DAMAGE (always 0 there)"),
     ("kEquipRestricted", 0x10, "its EQUIPPABLE lists allowed_entities, and players are not among them"),
@@ -574,8 +582,8 @@ def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) 
     if item is None or block["game_master"]:
         return 0
     if ported and ported[1]:
-        if item["class"] != ported[2]:
-            die(f"{block['name']}: its item is a {item['class']}, the port of its class places it with a {ported[2]}")
+        if item["class"] not in ported[2]:
+            die(f"{block['name']}: its item is a {item['class']}, the port of its class places it with a {' or a '.join(ported[2])}")
         return next(value for name, value, _ in BLOCK_FLAGS if name == ported[1])
     if item["class"] != "BlockItem" or block["entity_block"]:
         return 0
@@ -938,7 +946,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         rule = gen_game.PLANT_SUPPORT.get(gb["class"][0])
         if rule is None:
             return None
-        if rule.startswith("field:"):
+        if isinstance(rule, str) and rule.startswith("field:"):
             rule = gb["fields"].get(rule[6:], "")
             if not rule.startswith("#minecraft:"):
                 die(f"{block_name}: its {gb['class'][0]} names no tag of blocks it stands on")
@@ -955,6 +963,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
             return bytes(1 if st["block"][i] in members or (cols["sturdy_center"][i] >> up) & 1 else 0 for i in range(n))
         if rule == "sturdy_top":
             return bytes((cols["sturdy_full"][i] >> up) & 1 for i in range(n))
+        if rule == "seagrass":
+            members = block_id_set(tagged("cannot_support_seagrass"))
+            return bytes(1 if (cols["sturdy_full"][i] >> up) & 1 and st["block"][i] not in members else 0 for i in range(n))
         die(f"gen_game.PLANT_SUPPORT: {rule} is not a rule gen.py knows")
 
     def block_id_set(ids: set[int]) -> set[int]:
@@ -966,13 +977,13 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     for b in ext_blocks:
         rule = support_rule(b["name"])
         if rule is None:
-            if (ported_of[b["name"]] or (None,))[0] in ("kPlant", "kSegmented"):
+            if (ported_of[b["name"]] or (None,))[0] in gen_game.PLANT_KINDS:
                 die(f"{b['name']}: a plant whose class has no entry in gen_game.PLANT_SUPPORT")
             continue
-        if (ported_of[b["name"]] or (None,))[0] not in ("kPlant", "kSegmented"):
+        if (ported_of[b["name"]] or (None,))[0] not in gen_game.PLANT_KINDS:
             die(f"{b['name']}: in gen_game.PLANT_SUPPORT, and not a ported plant")
-        accepts = supporting(rule)
-        support_of[b["name"]] = support_bits.setdefault(accepts, 1 << len(support_bits))
+        rules = (rule,) if isinstance(rule, str) else rule
+        support_of[b["name"]] = [support_bits.setdefault(supporting(r), 1 << len(support_bits)) for r in rules]
     if len(support_bits) > 8:
         die("state::kSupport is one byte a state: more than eight different rules of what a plant stands on")
     support = bytearray(n)
@@ -1472,7 +1483,10 @@ struct BlockInfo {
     unsigned short flags;       // kPlace* kind in the low bits, then the k* bits below
     unsigned short alt[3];      // states its placement kind chooses between (see kPlace*) - and then, by kind:
                                 // kSpreading: [2] the soil it dies into
-                                // kPlant, kSegmented: [0] the bit of state::kSupport the state under it must have
+                                // kPlant, kSegmented, kDoublePlant, kTallSeagrass: [0] the bit of state::kSupport the state
+                                //   under it must have; kSmallDripleaf: [0] the same, [1] the bit it asks for in water
+                                // kGate, kTrapdoor, kDoor: [0] the sound of its opening, [1] of its closing,
+                                //   [2] kOpensByHand | kOpensByWind
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
                                 // becomes, with the properties it has (+ state - first_state); 0: it does not
     unsigned short place_sound, break_sound, fall_sound;  // sound_event registry ids (SoundType: placed, broken, landed on)
@@ -1499,6 +1513,8 @@ struct ItemInfo {
     unsigned char kind;         // item_kind::*: the class whose use the server implements
 };
 inline constexpr unsigned short kNoBlock = 0xFFFF;
+inline constexpr unsigned short kOpensByHand = 1;  // BlockSetType.canOpenByHand
+inline constexpr unsigned short kOpensByWind = 2;  // BlockSetType.canOpenByWindCharge
 inline constexpr unsigned char kNoBlockEntity = 0xFF;
 inline constexpr unsigned char kNoEquipSlot = 0xFF;
 inline constexpr float kFastCookingSpeed = %sf;  // AbstractFurnaceBlockEntity.getSpeedMultiplier of a fuel in a smoker or a blast furnace
@@ -1601,6 +1617,7 @@ namespace proto::gen {
     weathering_next = game["statics"]["net.minecraft.world.level.block.WeatheringCopper"]["NEXT_BY_BLOCK"]
     wax_off = game["statics"]["net.minecraft.world.item.HoneycombItem"]["WAX_OFF_BY_BLOCK"]
     copper_chests = tagged("copper_chests")
+    wind_proof = tagged("blocks_wind_charge_explosions")
     t.append(f"inline constexpr BlockInfo kBlocks[{len(ext_blocks)}] = {{\n")
     for b in ext_blocks:
         name = b["name"]
@@ -1621,6 +1638,7 @@ namespace proto::gen {
             # (StairBlock.getExplosionResistance is its base block's: what blockdata.json has, and the
             # same as its own setting - checked below.)
             overridden = [h for h in drop_hooks if h in gb["hooks"] and (h, gb["hooks"][h]) != ("getExplosionResistance", "StairBlock")]
+            overridden = [h for h in overridden if (h, gb["hooks"][h] in gen_game.EXPLOSION_HIT_PORTED) != ("onExplosionHit", True)]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
             # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)
@@ -1662,8 +1680,19 @@ namespace proto::gen {
                     game["blocks"][bare]["fields"]["weatherState"] != gb["fields"]["weatherState"])):
                 die(f"{name}: a waxed copper chest without an unwaxed one of its age, or the other way round")
             alt = [sound(gb["fields"]["openSound"]), sound(gb["fields"]["closeSound"]), first[bare] if waxed else 0]
-        elif own_kind in ("kPlant", "kSegmented"):
-            alt = [support_of[name], 0, 0]
+        elif own_kind in gen_game.PLANT_KINDS:
+            alt = (support_of[name] + [0, 0])[:3]
+        elif own_kind in ("kGate", "kTrapdoor", "kDoor"):
+            # What opens it and how it sounds: its BlockSetType's - a gate's sounds its WoodType's, and
+            # FenceGateBlock asks its type nothing before a hand or a burst of wind opens it.
+            kind_of_set = gb["fields"]["type"]
+            if own_kind == "kGate":
+                opens = [kind_of_set["fenceGateOpen"], kind_of_set["fenceGateClose"], True, True]
+            else:
+                which = "door" if own_kind == "kDoor" else "trapdoor"
+                opens = [kind_of_set[which + "Open"], kind_of_set[which + "Close"], kind_of_set["canOpenByHand"],
+                         kind_of_set["canOpenByWindCharge"]]
+            alt = [sound(opens[0]), sound(opens[1]), (1 if opens[2] else 0) | (2 if opens[3] else 0)]
         # ChangeOverTimeBlock: every block of the family counts when one of them weathers, ported or not.
         weather = 0
         if "WeatheringCopper" in gb["interfaces"]:
@@ -1694,6 +1723,7 @@ namespace proto::gen {
         f |= bf["kGameMaster"] if b["game_master"] else 0
         f |= bf["kCustomReplace"] if not hook_default(b, "canBeReplaced") else 0
         f |= bf["kCustomClone"] if b["class"] in custom_clone else 0
+        f |= bf["kWindProof"] if b["id"] in wind_proof else 0
         # A ported class without an item: nothing places it, a command may set it.
         if ported and b["item"] == "minecraft:air":
             if gb["class"][0] not in gen_game.ITEMLESS_PORTED or b["game_master"]:
@@ -1743,6 +1773,7 @@ namespace proto::gen {
                 die(f"{name}: a second egg of {spawns['id']} - SpawnEggItem.byId would find either")
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
         f = itf["kPlainBlockItem"] if it["class"] == "BlockItem" else 0
+        f |= itf["kDoubleHigh"] if it["class"] == "DoubleHighBlockItem" else 0
         f |= itf["kStandingAndWall"] if it["class"] in ("StandingAndWallBlockItem", "HangingSignItem") else 0
         blk = block_ids[it["block"]] if "block" in it else 0xFFFF
         stack = comps.get("minecraft:max_stack_size", 1)

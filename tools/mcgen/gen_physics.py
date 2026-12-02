@@ -57,7 +57,8 @@ STEP_ON_NOTHING = {"RedStoneOreBlock", "SculkSensorBlock", "SculkShriekerBlock",
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
-                            "WallHangingSignBlock"}   # (the plank it hangs from, by its axis)
+                            "WallHangingSignBlock",    # (the plank it hangs from, by its axis)
+                            "FenceGateBlock"}          # (none while it is open, by its axis shut)
 
 MATERIAL_FLAGS = [
     ("kFence", 0x1, "#fences: an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),

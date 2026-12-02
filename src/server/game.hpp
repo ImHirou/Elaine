@@ -884,6 +884,29 @@ class Game {
     u32 stairs_shape(u32 facing, bool top, proto::BlockPos pos) const;
     static bool slab_can_be_replaced(world::BlockState state, const ItemStack& held, const proto::sb::UseItemOn& u,
                                      bool replacing_clicked);
+    // ---- what opens: gates, trapdoors, doors (server/openables.cpp)
+    world::BlockState openable_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
+                                             proto::BlockPos at, bool replacing_clicked) const;
+    world::BlockState openable_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                      world::BlockState neighbour) const;
+    void door_placed(proto::BlockPos at, world::BlockState state);
+    bool door_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    bool door_may_weather(world::BlockState state) const;
+    void open_sound(const world::BlockInfo& info, proto::BlockPos pos, bool opening, u32 but);
+    void toggle_trapdoor(world::BlockState state, proto::BlockPos pos, u32 but);
+    void openable_neighbor_changed(world::BlockState state, proto::BlockPos pos, u32 source_block);
+    void explosion_hit(world::BlockState state, proto::BlockPos pos);
+    // ---- blocks of two halves: tall plants, and what a door shares with them (server/double_plants.cpp)
+    static bool two_halves(u32 kind);
+    static bool upper_half(world::BlockState state, const world::BlockInfo& info);
+    void clear_for_upper_half(proto::BlockPos at);
+    world::BlockState double_plant_for_placement(u32 pi, const world::BlockInfo& block, u32 kind, proto::BlockPos at) const;
+    void double_plant_placed(proto::BlockPos at, world::BlockState state);
+    bool double_plant_can_survive(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState double_plant_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                          world::BlockState neighbour) const;
+    void prevent_drop_from_bottom_part(u32 pi, proto::BlockPos pos, world::BlockState state);
+    bool climbable(proto::BlockPos pos) const;  // LivingEntity.onClimbable (server/damage.cpp)
     // Which chunks are simulated (server/chunks.cpp).
     void move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
     void simulate_adopted(world::Chunk& c);
@@ -906,6 +929,7 @@ class Game {
     // player is shown its own arm swing).
     enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail };
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     // ---- buckets (server/buckets.cpp)
     Used use_bucket(u32 pi, const ItemStack& held, u32 hand);
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
@@ -968,7 +992,8 @@ class Game {
     struct Blast {
         float knockback = 1.0f;       // getKnockbackMultiplier
         bool damages = true;          // shouldDamageEntity
-        bool breaks = true;           // the blocks in reach go (else: they are at most triggered - which none here is)
+        bool breaks = true;           // the blocks in reach go - else it is a burst of wind: they are triggered
+                                      // (Game::explosion_hit), and reach is SimpleExplosionDamageCalculator's
         bool flying_unmoved = false;  // SimpleExplosionDamageCalculator: who flies is not thrown
         bool block_particles = true;  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES in the packet
         u32 small_particle, large_particle, sound;

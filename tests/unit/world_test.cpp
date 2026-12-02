@@ -826,9 +826,14 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
             // facing: four walls - of a sign with and without water in it
             ASSERT_EQ(block_info_of(info.alt[1]).state_count, kind == block_flag::kPlaceTorch ? 4u : 8u) << block_name(b);
         } else {
-            // Placeable: its item is a plain block item that places exactly this block.
+            // Placeable: its item is a plain block item that places exactly this block - or, of a block of
+            // two halves, one that clears the block above first (DoubleHighBlockItem).
             ASSERT_EQ(item_info(info.item).block, b) << block_name(b);
-            ASSERT_TRUE(item_info(info.item).flags & item_flag::kPlainBlockItem) << block_name(b);
+            ASSERT_TRUE(item_info(info.item).flags & (item_flag::kPlainBlockItem | item_flag::kDoubleHigh)) << block_name(b);
+            if (item_info(info.item).flags & item_flag::kDoubleHigh)
+                ASSERT_TRUE(kind == block_flag::kPlaceDoor || kind == block_flag::kPlaceDoublePlant ||
+                            kind == block_flag::kPlaceDripleaf)
+                    << block_name(b);
         }
         ASSERT_FALSE(info.flags & block_flag::kGameMaster) << block_name(b);
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),

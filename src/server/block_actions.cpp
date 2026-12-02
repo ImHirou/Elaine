@@ -353,7 +353,8 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     const u32 kind = block.flags & block_flag::kPlaceMask;
     // (A stack with components may ask for something of the block entity that is not done here:
     // can_apply_item_to_block.)
-    if (kind == block_flag::kPlaceNone || !(item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall)) ||
+    if (kind == block_flag::kPlaceNone ||
+        !(item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) ||
         !can_apply_item_to_block(item.block, held)) {
         LOG_DEBUG("%s: placing %.*s is not implemented yet", players_[pi].name.c_str(),
                   static_cast<int>(world::block_name(item.block).size()), world::block_name(item.block).data());
@@ -381,17 +382,27 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
         at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
         if (!replaceable(state_for_client(at), false)) return false;
     }
+    // DoorBlock / DoublePlantBlock.getStateForPlacement: a block of two halves needs the block above
+    // to give way as well, under the build height's last block.
+    if (two_halves(block.kind) && !(at.y < world_.max_y() && replaceable(state_for_client({at.x, at.y + 1, at.z}), replacing)))
+        return false;
     const BlockState state = state_for_placement(pi, u, block, kind, at, replacing);
     if (state == world::Section::kNoState) return false;  // getPlacementState: null
     // BlockItem.canPlace: the block can be there (canSurvive), and nobody stands there.
     if (!can_survive(state, at) || obstructed(state, at)) return false;
-    if (!set_block(at, state)) return false;  // above or below the build height
+    if (item.flags & item_flag::kDoubleHigh) clear_for_upper_half(at);  // DoubleHighBlockItem.placeBlock
+    if (!set_block(at, state)) return false;                            // above or below the build height
     // What the stack carries for the block and its block entity: its components, a tag.
     const world::BlockInfo& placed = world::block_info_of(world_.block(at.x, at.y, at.z));
     if (held.has_patch() && world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
         apply_item_to_block(at, held);
-    if (sign_kind(placed.kind) && world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
-        sign_placed(pi, at);  // setPlacedBy
+    if (world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state)) {  // setPlacedBy
+        if (sign_kind(placed.kind)) sign_placed(pi, at);
+        // The upper half of what has two (DoorBlock, DoublePlantBlock): as the lower one is now.
+        if (placed.kind == gen::block_kind::kDoor) door_placed(at, world_.block(at.x, at.y, at.z));
+        if (two_halves(placed.kind) && placed.kind != gen::block_kind::kDoor)
+            double_plant_placed(at, world_.block(at.x, at.y, at.z));
+    }
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player
     // (its client made the sound when it predicted the block). Vanilla's floats, as written.
@@ -499,6 +510,11 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
             return static_cast<BlockState>(gen::props::redstone_lamp::kFirst + (has_neighbour_signal(at) ? 0 : 1));
         case block_flag::kPlaceConcretePowder:  // ConcretePowderBlock.shouldSolidify: concrete in water, or beside it
             return world::holds_water(state_for_client(at)) || touches_water(at) ? block.alt[0] : block.default_state;
+        case block_flag::kPlaceGate:
+        case block_flag::kPlaceTrapdoor:
+        case block_flag::kPlaceDoor: return openable_for_placement(pi, u, block, kind, at, replacing_clicked);
+        case block_flag::kPlaceDoublePlant:
+        case block_flag::kPlaceDripleaf: return double_plant_for_placement(pi, block, kind, at);
         case block_flag::kPlaceDefault: return block.default_state;                       // Block.getStateForPlacement
         default: return shaped_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/block_shapes.cpp
     }
@@ -517,6 +533,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     const world::BlockInfo& block = world::block_info(block_id);
     // BlockBehaviour.getCloneItemStack is `new ItemStack(asItem())`; the blocks that answer
     // otherwise (crops, potted plants, banners...) cannot be in the world yet.
+    // TallSeagrassBlock.getCloneItemStack: "new ItemStack(Blocks.SEAGRASS)" - it has no item of its own.
+    if (block.kind == gen::block_kind::kTallSeagrass) return pick_item(pi, ItemStack(gen::item::kSeagrass, 1));
     if (block.flags & block_flag::kCustomClone) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),
                   world::block_name(block_id).data());

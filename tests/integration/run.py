@@ -3633,6 +3633,287 @@ def fences_panes_and_walls(srv: Server):
     assert shows(collect(a), {(9, -60, 10): stone, (9, -60, 11): fence("en"), (8, -60, 10): cobble(east="low", west="low", up=False)})
 
 
+
+def gate(block: str, facing: str = "north", in_wall: bool = False, open: bool = False, powered: bool = False) -> int:
+    """facing x in_wall x open x powered; the default is north, shut."""
+    return (mc.BLOCK[block] - 7 + FACING4.index(facing) * 8 + (0 if in_wall else 4) + (0 if open else 2) +
+            (0 if powered else 1))
+
+
+def trapdoor(block: str, facing: str = "north", half: str = "bottom", open: bool = False, powered: bool = False,
+             wet: bool = False) -> int:
+    """facing x half (top, bottom) x open x powered x waterlogged; the default is north, bottom, shut, dry."""
+    return (mc.BLOCK[block] - 15 + FACING4.index(facing) * 16 + ("top", "bottom").index(half) * 8 + (0 if open else 4) +
+            (0 if powered else 2) + (0 if wet else 1))
+
+
+def door(block: str, facing: str = "north", half: str = "lower", hinge: str = "left", open: bool = False,
+         powered: bool = False) -> int:
+    """facing x half (upper, lower) x hinge (left, right) x open x powered; the default is north, lower, left, shut."""
+    return (mc.BLOCK[block] - 11 + FACING4.index(facing) * 16 + ("upper", "lower").index(half) * 8 +
+            ("left", "right").index(hinge) * 4 + (0 if open else 2) + (0 if powered else 1))
+
+
+def two_builders(srv: Server) -> tuple:
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    return a, b
+
+
+def heard(c: Client, since: int) -> list:
+    """The sounds since: (sound, source, where) - and each at a pitch a door is heard at."""
+    assert all(s[3] == 1.0 and f32(0.9) <= s[4] <= 1.0 for s in c.sounds[since:]), c.sounds[since:]
+    return [s[:3] for s in c.sounds[since:]]
+
+
+@test()
+def gates_open(srv: Server):
+    """A fence gate faces the way its player looks and opens away from who clicks it; it is low
+    between walls, and open while a block of redstone is beside it. Who opens it hears nothing of
+    the server - its client made the sound."""
+    a, b = two_builders(srv)
+    oak = lambda **kw: gate("kOakFenceGate", **kw)   # noqa: E731
+    OPEN, SHUT = mc.SOUND["kBlockFenceGateOpen"], mc.SOUND["kBlockFenceGateClose"]
+    for slot, item in enumerate(("kOakFenceGate", "kCobblestoneWall", "kRedstoneBlock")):
+        give(a, 36 + slot, I[item], 16)
+    pos, mid = (8, -60, 5), (8.5, -59.5, 5.5)
+    hold(a, 0)
+    look(a, 0.0, 0.0)                                   # south
+    click(a, (8, -61, 5), 1, seq=1)
+    assert shows(collect(a), {pos: oak(facing="south")})
+    collect(b)
+    own, others = len(a.sounds), len(b.sounds)
+    click(a, pos, 2, seq=2)                             # open: it faced that way already
+    assert shows(collect(a), {pos: oak(facing="south", open=True)})
+    assert collect(b) == {pos: oak(facing="south", open=True)}
+    assert heard(b, others) == [(OPEN, 4, mid)] and len(a.sounds) == own
+    click(a, pos, 2, seq=3)
+    assert shows(collect(a), {pos: oak(facing="south")})
+    collect(b)
+    assert heard(b, others) == [(OPEN, 4, mid), (SHUT, 4, mid)]
+    look(a, 180.0, 0.0)                                 # from the other side: it turns round to open away
+    click(a, pos, 2, seq=4)
+    assert shows(collect(a), {pos: oak(facing="north", open=True)})
+    click(a, pos, 2, seq=5)
+    assert shows(collect(a), {pos: oak(facing="north")})
+    # A wall on a side it joins: it sits low.
+    hold(a, 1)
+    click(a, (7, -61, 5), 1, seq=6)
+    assert shows(collect(a), {pos: oak(facing="north", in_wall=True)})
+    # A signal opens it, for everyone to hear, and shuts it as it goes.
+    hold(a, 2)
+    own = len(a.sounds)
+    click(a, (9, -61, 5), 1, seq=7)
+    assert shows(collect(a), {pos: oak(facing="north", in_wall=True, open=True, powered=True)})
+    assert heard(a, own) == [(OPEN, 4, mid)]
+    dig(a, (9, -60, 5), seq=8)
+    assert shows(collect(a), {pos: oak(facing="north", in_wall=True)})
+    assert heard(a, own) == [(OPEN, 4, mid), (SHUT, 4, mid)]
+    # ...and one that is placed beside a signal is open from the first.
+    click(a, (11, -61, 5), 1, seq=9)
+    hold(a, 0)
+    look(a, 0.0, 0.0)
+    click(a, (12, -61, 5), 1, seq=10)
+    assert shows(collect(a), {(12, -60, 5): oak(facing="south", open=True, powered=True)})
+
+
+@test()
+def trapdoors_open(srv: Server):
+    """A trapdoor lies on the floor hinged towards its player, or hangs on the side that was
+    clicked in the half that was clicked; a hand opens the wooden one and not the iron one, a
+    signal both; in a source of water it is wet."""
+    a, b = two_builders(srv)
+    make_op(srv, a, "Alice")
+    oak = lambda **kw: trapdoor("kOakTrapdoor", **kw)   # noqa: E731
+    iron = lambda **kw: trapdoor("kIronTrapdoor", **kw)   # noqa: E731
+    for slot, item in enumerate(("kOakTrapdoor", "kStone", "kIronTrapdoor", "kRedstoneBlock")):
+        give(a, 36 + slot, I[item], 16)
+    hold(a, 0)
+    look(a, 0.0, 0.0)                                   # south
+    click(a, (8, -61, 5), 1, seq=1)
+    assert shows(collect(a), {(8, -60, 5): oak()})      # hinged on the north side: towards who looks south
+    hold(a, 1)
+    click(a, (10, -61, 5), 1, seq=2)
+    hold(a, 0)
+    click(a, (10, -60, 5), 4, seq=3, cursor=upper(4))
+    assert shows(collect(a), {(9, -60, 5): oak(facing="west", half="top")})
+    click(a, (10, -60, 5), 5, seq=4, cursor=lower(5))
+    assert shows(collect(a), {(11, -60, 5): oak(facing="east")})
+    collect(b)
+    own, others = len(a.sounds), len(b.sounds)
+    click(a, (8, -60, 5), 1, seq=5)
+    assert shows(collect(a), {(8, -60, 5): oak(open=True)})
+    collect(b)
+    assert heard(b, others) == [(mc.SOUND["kBlockWoodenTrapdoorOpen"], 4, (8.5, -59.5, 5.5))] and len(a.sounds) == own
+    click(a, (8, -60, 5), 1, seq=6)
+    assert shows(collect(a), {(8, -60, 5): oak()})
+    collect(b)
+    assert heard(b, others)[1:] == [(mc.SOUND["kBlockWoodenTrapdoorClose"], 4, (8.5, -59.5, 5.5))]
+    # Iron: no hand opens it (the click is the hand's, which holds nothing), a signal does.
+    hold(a, 2)
+    click(a, (8, -61, 3), 1, seq=7)
+    assert shows(collect(a), {(8, -60, 3): iron()})
+    hold(a, 8)
+    click(a, (8, -60, 3), 1, seq=8)
+    assert shows(collect(a), {(8, -60, 3): iron()})
+    hold(a, 3)
+    own = len(a.sounds)
+    click(a, (9, -61, 3), 1, seq=9)
+    assert shows(collect(a), {(8, -60, 3): iron(open=True, powered=True)})
+    assert heard(a, own) == [(mc.SOUND["kBlockIronTrapdoorOpen"], 4, (8.5, -59.5, 3.5))]
+    # Into a source of water.
+    run_command(a, "setblock 6 -60 11 water")
+    hold(a, 0)
+    click(a, (6, -61, 11), 1, seq=10)
+    assert shows(collect(a), {(6, -60, 11): oak(wet=True)})
+
+
+@test()
+def doors(srv: Server):
+    """A door is two blocks: the lower half placed, the upper one after it, hinged by where it was
+    clicked and by what stands beside it. Either half opens both, a signal at either half too.
+    It goes with what it stands on, and leaves one door; a creative player's breaking leaves none."""
+    a, b = two_builders(srv)
+    make_op(srv, a, "Alice")
+    OPEN, SHUT = mc.SOUND["kBlockWoodenDoorOpen"], mc.SOUND["kBlockWoodenDoorClose"]
+
+    def both(block: str = "kOakDoor", **kw) -> tuple:
+        return door(block, half="lower", **kw), door(block, half="upper", **kw)
+
+    for slot, item in enumerate(("kOakDoor", "kStone", "kRedstoneBlock", "kIronDoor")):
+        give(a, 36 + slot, I[item], 16)
+    hold(a, 0)
+    look(a, 0.0, 0.0)                                   # south
+    lo, up = (8, -60, 5), (8, -59, 5)
+    click(a, (8, -61, 5), 1, seq=1, cursor=(0.25, 1.0, 0.5))
+    lower, upper_ = both(facing="south", hinge="right")  # (looking south, the west half of the block: on the right)
+    assert shows(collect(a), {lo: lower, up: upper_})
+    assert collect(b) == {lo: lower, up: upper_}
+    # The door beside it is hinged on the other side, wherever it was clicked.
+    click(a, (9, -61, 5), 1, seq=2, cursor=(0.25, 1.0, 0.5))
+    lower2, upper2 = both(facing="south", hinge="left")
+    assert shows(collect(a), {(9, -60, 5): lower2, (9, -59, 5): upper2})
+    collect(b)
+    # A click on either half opens both.
+    own, others = len(a.sounds), len(b.sounds)
+    click(a, up, 2, seq=3)
+    lower, upper_ = both(facing="south", hinge="right", open=True)
+    assert shows(collect(a), {lo: lower, up: upper_})
+    assert collect(b) == {lo: lower, up: upper_}
+    assert heard(b, others) == [(OPEN, 4, (8.5, -58.5, 5.5))] and len(a.sounds) == own
+    click(a, lo, 2, seq=4)
+    lower, upper_ = both(facing="south", hinge="right")
+    assert shows(collect(a), {lo: lower, up: upper_})
+    collect(b)
+    assert heard(b, others)[1:] == [(SHUT, 4, (8.5, -59.5, 5.5))]
+    # A signal beside the upper half opens both, and everyone hears it.
+    lower, upper_ = both(facing="south", hinge="right", open=True, powered=True)
+    assert shows(run_command(a, "setblock 7 -59 5 redstone_block")["blocks"], {lo: lower, up: upper_})
+    assert heard(a, own) == [(OPEN, 4, (8.5, -58.5, 5.5))]
+    lower, upper_ = both(facing="south", hinge="right")
+    assert shows(run_command(a, "setblock 7 -59 5 air")["blocks"], {lo: lower, up: upper_})
+    # Not where the block above does not give way.
+    run_command(a, "setblock 12 -59 5 stone")
+    click(a, (12, -61, 5), 1, seq=5)
+    assert collect(a).get((12, -60, 5), AIR) == AIR
+    # An iron door: no hand opens it.
+    hold(a, 3)
+    click(a, (5, -61, 5), 1, seq=6)
+    lower3, upper3 = both("kIronDoor", facing="south", hinge="left")
+    assert shows(collect(a), {(5, -60, 5): lower3, (5, -59, 5): upper3})
+    hold(a, 8)
+    click(a, (5, -60, 5), 2, seq=7)
+    assert shows(collect(a), {(5, -60, 5): lower3})
+    # What it stands on goes: so does the door, and leaves itself once.
+    collect(b)
+    dig(a, (8, -61, 5), seq=8)
+    assert shows(collect(a), {lo: AIR, up: AIR})
+    collect(b)
+    assert [e.data[D_ITEM][1][1] for e in items_of(b, "kOakDoor")] == [1]
+    # A creative player breaks the upper half: both are gone, seen and heard, and nothing drops.
+    events = len(b.level_events)
+    dig(a, (9, -59, 5), seq=9)
+    assert shows(collect(a), {(9, -60, 5): AIR, (9, -59, 5): AIR})
+    collect(b)
+    assert len(items_of(b, "kOakDoor")) == 1
+    assert (2001, (9, -60, 5), lower2, False) in b.level_events[events:], b.level_events[events:]
+
+
+@test()
+def plants_of_two_blocks(srv: Server):
+    """A tall flower is placed as two halves where both have room, on what a flower stands on; each
+    half goes with the other and with the ground. A creative player's breaking leaves nothing; the
+    ground going leaves the flower; shears take tall grass as grass."""
+    a, b = two_builders(srv)
+    make_op(srv, a, "Alice")
+    SUN, GRASS, DRIP = mc.BLOCK["kSunflower"], mc.BLOCK["kTallGrass"], mc.BLOCK["kSmallDripleaf"]
+    for slot, item in enumerate(("kSunflower", "kStone", "kPitcherPlant", "kSmallDripleaf", "kShears")):
+        give(a, 36 + slot, I[item], 16 if item != "kShears" else 1)
+    hold(a, 0)
+    look(a, 0.0, 0.0)
+    click(a, (8, -61, 12), 1, seq=1)
+    assert shows(collect(a), {(8, -60, 12): SUN, (8, -59, 12): SUN - 1})
+    assert collect(b) == {(8, -60, 12): SUN, (8, -59, 12): SUN - 1}
+    # Not on stone, and not under a block.
+    hold(a, 1)
+    click(a, (10, -61, 12), 1, seq=2)
+    hold(a, 0)
+    click(a, (10, -60, 12), 1, seq=3)
+    assert collect(a).get((10, -59, 12), AIR) == AIR
+    run_command(a, "setblock 12 -59 12 stone")
+    click(a, (12, -61, 12), 1, seq=4)
+    assert collect(a).get((12, -60, 12), AIR) == AIR
+    # A creative player's breaking: of the lower half, of the upper half - both go, nothing drops.
+    collect(b)
+    dig(a, (8, -60, 12), seq=5)
+    assert shows(collect(a), {(8, -60, 12): AIR, (8, -59, 12): AIR})
+    click(a, (8, -61, 12), 1, seq=6)
+    collect(a)
+    events = len(b.level_events)
+    dig(a, (8, -59, 12), seq=7)
+    assert shows(collect(a), {(8, -60, 12): AIR, (8, -59, 12): AIR})
+    collect(b)
+    assert not items_of(b, "kSunflower")
+    assert (2001, (8, -60, 12), SUN, False) in b.level_events[events:], b.level_events[events:]
+    # The ground goes: the flower with it, and lies there.
+    click(a, (8, -61, 12), 1, seq=8)
+    collect(a)
+    dig(a, (8, -61, 12), seq=9)
+    assert shows(collect(a), {(8, -60, 12): AIR, (8, -59, 12): AIR})
+    collect(b)
+    assert [e.data[D_ITEM][1][1] for e in items_of(b, "kSunflower")] == [1]
+    # The pitcher plant's item is a plain block item: two halves all the same.
+    hold(a, 2)
+    click(a, (6, -61, 12), 1, seq=10)
+    PITCHER = mc.BLOCK["kPitcherPlant"]
+    assert shows(collect(a), {(6, -60, 12): PITCHER, (6, -59, 12): PITCHER - 1})
+    # A small dripleaf wants clay (or water over soil), and faces who places it.
+    hold(a, 3)
+    click(a, (4, -61, 12), 1, seq=11)
+    assert collect(a).get((4, -60, 12), AIR) == AIR
+    run_command(a, "setblock 4 -61 12 clay")
+    click(a, (4, -61, 12), 1, seq=12)
+    # facing x half x waterlogged: the default is north, lower, dry; who looks south is faced north.
+    assert shows(collect(a), {(4, -60, 12): DRIP, (4, -59, 12): DRIP - 2})
+    # Who mines tall grass with shears gets grass of it - two, for the two halves - and no more of the other half.
+    assert run_command(a, "setblock 8 -59 10 tall_grass[half=upper]")["blocks"] == {(8, -59, 10): GRASS - 1}
+    assert run_command(a, "setblock 8 -60 10 tall_grass[half=lower]")["blocks"] == {(8, -60, 10): GRASS}
+    change_mode(a, "gamemode survival")
+    a.send("move_player_status_only", b"\x01")
+    collect(a)
+    hold(a, 4)
+    mark = len(a.entity_log)
+    dig(a, (8, -60, 10), seq=13)
+    assert shows(collect(a), {(8, -60, 10): AIR, (8, -59, 10): AIR})
+    assert items_at(a, (8, -60, 10), mark) == [(I["kShortGrass"], 2)]
+    assert server_menu(a)[36 + 4] == (I["kShears"], 1, {"kDamage": 1})
+
+
 @test()
 def lanterns_chains_and_other_shapes(srv: Server):
     """A lantern hangs or stands by where its player looks and what is there to hold it, and
@@ -6993,6 +7274,7 @@ def a_survivor_uses_up_what_it_uses(srv: Server):
     hold(a, 2)
     use(a, 7, *DOWN_AT_FEET)
     assert collect(a)[feet] == air     # (and what had begun to flow from it)
+    collect(a, ticks=12)               # (...the rest of which dries up a few ticks later: not while the menu is asked for)
     menu = server_menu(a)
     assert menu[38] == plain("kBucket") and menu[36] == plain("kWaterBucket"), menu[36:40]
     # The egg: a pig, and no egg.
@@ -9089,6 +9371,52 @@ def the_world_hurts_a_player(srv: Server):
     come_back(b)
     settle(a, b)
     assert b.health == 20.0
+
+
+@test()
+def an_open_trapdoor_over_a_ladder_is_climbed():
+    """LivingEntity.trapdoorUsableAsLadder: an open trapdoor is something to climb where a ladder
+    hangs under it on the wall it is hinged to - a fall is over there - and nowhere else."""
+    world = tempfile.mkdtemp(prefix="world-trapdoor-")
+    srv = None
+    try:
+        hatch = {"id": "minecraft:oak_trapdoor", "properties": {"facing": "north", "half": "bottom", "open": "true",
+                                                                 "powered": "false", "waterlogged": "false"}}
+        anvil_world(world, extra={(6, 4, 6): "minecraft:ladder", (6, 5, 6): hatch, (9, 5, 9): hatch})
+        srv = Server(EXE, world=world, start_timeout=30, gamemode="survival")
+        a, b = srv.client(), srv.client()
+        join(a, "Alice")
+        join(b, "Bob")
+        a.expect("player_info_update")
+        a.ignore = {"player_info_update", "player_info_remove"}
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b, ticks=6)
+        by = -60.0
+
+        def at(x: float, y: float, on_ground: bool) -> None:
+            b.send("move_player_pos", struct.pack(">dddB", x, y, x, 1 if on_ground else 0))
+
+        # Down thirty blocks into the trapdoor over the ladder, then off it onto the ground beside: nothing.
+        at(6.5, by + 30, False)
+        at(6.5, by + 1.5, False)
+        settle(a, b, ticks=3)
+        at(4.5, by + 1.5, False)
+        at(4.5, by, True)
+        settle(a, b)
+        assert b.health == 20.0 and not b.damage_events, (b.health, b.damage_events)
+        # The same into a trapdoor with no ladder under it: the fall goes on, and ends on the ground.
+        at(9.5, by + 30, False)
+        at(9.5, by + 1.5, False)
+        settle(a, b, ticks=3)
+        at(11.5, by + 1.5, False)
+        at(11.5, by, True)
+        settle(a, b)
+        assert b.health == 0.0, b.health
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()

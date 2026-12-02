@@ -112,7 +112,8 @@ from world_probe import PORT, SERVER_DIR, Vanilla  # noqa: E402
 from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
-SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "tnt")
+SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
+            "tall", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -684,6 +685,151 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("and then it is quiet", ticks=10)
 
     # ---- TNT, last, for what it leaves: a signal reaches the six blocks around it in an order
+    # ---- what opens: gates, trapdoors, doors - how each is placed, a click, a signal, what a door's halves do together
+    section("doors")
+    at = place(28)
+    hotbar("kStone", "kOakFenceGate", "kCobblestoneWall", "kRedstoneBlock", "kOakTrapdoor", "kIronTrapdoor", "kOakDoor", "kIronDoor")
+    step("B places a gate", lambda: (b.select(1), b.use(at(0, 0, 2))))
+    step("B opens it", lambda: b.use(at(0, 1, 2)))
+    step("B shuts it, turns north and opens it", lambda: (b.use(at(0, 1, 2)), b.look(180.0, 0.0), b.use(at(0, 1, 2)), b.look(0.0, 0.0)))
+    step("B shuts it and sets a wall beside it", lambda: (b.use(at(0, 1, 2)), b.select(2), b.use(at(1, 0, 2))))
+    step("B sets a block of redstone on its other side", lambda: (b.select(3), b.use(at(-1, 0, 2))))
+    step("B clicks the gate that a signal holds open, twice", lambda: (b.use(at(0, 1, 2)), b.use(at(0, 1, 2))))
+    step("B breaks the block of redstone", lambda: b.dig(at(-1, 1, 2)), ticks=12)
+    step("B, looking west, places a gate beside a block of redstone",
+         lambda: (b.use(at(-2, 0, 2)), b.look(90.0, 0.0), b.select(1), b.use(at(-3, 0, 2)), b.look(0.0, 0.0)))
+    step("B breaks the wall", lambda: b.dig(at(1, 1, 2)), ticks=12)
+    # Trapdoors: on the floor, on the two halves of a side, under a block.
+    step("B places a stone, a trapdoor on the floor, and one on each half of the stone's sides",
+         lambda: (b.select(0), b.use(at(0, 0, 4)), b.select(4), b.use(at(2, 0, 4)),
+                  b.use(at(0, 1, 4), face=WEST, cursor=upper[WEST]), b.use(at(0, 1, 4), face=EAST, cursor=lower[EAST])))
+    step("B, looking east, places one on the stone and one under a stone",
+         lambda: (b.look(-90.0, 0.0), b.use(at(0, 1, 4)), b.select(0), b.use(at(0, 1, 4), face=NORTH, cursor=upper[NORTH]),
+                  b.use(at(0, 1, 3)), b.dig(at(0, 1, 3)), b.select(4), b.use(at(0, 2, 3), face=0, cursor=(0.5, 0.0, 0.5)), b.look(0.0, 0.0)))
+    step("B opens the trapdoor on the floor", lambda: b.use(at(2, 1, 4)))
+    step("B shuts it, and opens the one on the upper half", lambda: (b.use(at(2, 1, 4)), b.use(at(-1, 1, 4), face=WEST, cursor=side[WEST])))
+    step("B places an iron trapdoor and clicks it with another", lambda: (b.select(5), b.use(at(-3, 0, 4)), b.use(at(-3, 1, 4))))
+    step("B clicks it with an empty hand", lambda: (b.select(8), b.use(at(-3, 1, 4))))
+    step("B sets a block of redstone beside it", lambda: (b.select(3), b.use(at(-4, 0, 4))))
+    step("B breaks the block of redstone", lambda: b.dig(at(-4, 1, 4)), ticks=12)
+    step("B sets a block of redstone beside the open wooden one, and breaks it", lambda: (b.use(at(-2, 0, 4)), b.dig(at(-2, 1, 4))), ticks=12)
+    # Doors: the hinge by the click, by the door beside it, by the wall beside it.
+    at = place(30)
+    step("B places a door, clicking the west half of the ground", lambda: (b.select(6), b.use(at(0, 0, 3), cursor=(0.25, 1.0, 0.5))))
+    step("...one beside it, clicking the west half too", lambda: b.use(at(1, 0, 3), cursor=(0.25, 1.0, 0.5)))
+    step("...one by the east half, apart", lambda: b.use(at(-2, 0, 3), cursor=(0.75, 1.0, 0.5)))
+    step("B builds a wall of two stones and places a door at its west side, clicking the west half",
+         lambda: (b.select(0), b.use(at(4, 0, 3)), b.use(at(4, 1, 3)), b.select(6), b.use(at(3, 0, 3), cursor=(0.25, 1.0, 0.5))))
+    step("B, looking east, places a door", lambda: (b.look(-90.0, 0.0), b.use(at(-4, 0, 3), cursor=(0.5, 1.0, 0.25)), b.look(0.0, 0.0)))
+    step("B opens the first door by its upper half", lambda: b.use(at(0, 2, 3), face=NORTH, cursor=side[NORTH]))
+    step("B shuts it by its lower half", lambda: b.use(at(0, 1, 3), face=NORTH, cursor=side[NORTH]))
+    step("B sets a stone and a block of redstone on it, beside the upper half of the door that stands apart",
+         lambda: (b.select(0), b.use(at(-3, 0, 3)), b.select(3), b.use(at(-3, 1, 3))))
+    step("B clicks the door a signal holds open", lambda: b.use(at(-2, 1, 3), face=NORTH, cursor=side[NORTH]))
+    step("B breaks the block of redstone", lambda: b.dig(at(-3, 2, 3)), ticks=12)
+    step("B tries a door under a stone",
+         lambda: (b.select(0), b.use(at(4, 2, 3), face=NORTH, cursor=side[NORTH]), b.select(6), b.use(at(4, 0, 2))))
+    step("B places an iron door and clicks it with an empty hand", lambda: (b.select(7), b.use(at(2, 0, 1)), b.select(8), b.use(at(2, 1, 1))))
+    step("B digs the ground from under the first door", lambda: b.dig(at(0, 0, 3)), ticks=12)
+    step("B breaks the upper half of the second", lambda: b.dig(at(1, 2, 3)), ticks=12)
+    step("B breaks the lower half of the one by the wall", lambda: b.dig(at(3, 1, 3)), ticks=12)
+    step("B sets a stone into the upper half of the one that stands apart", lambda: (b.dig(at(-2, 2, 3)), b.select(0), b.use(at(-3, 1, 3))), ticks=12)
+    # Copper: wax and the axe reach both halves by one of them (a sneaking player's: the door takes the click of any other).
+    # Oxidized, which is as far as copper goes: the other server's random ticks never stop.
+    at = place(32)
+    hotbar("kOxidizedCopperDoor", "kHoneycomb", "kStone", "kOxidizedCopperTrapdoor", "kCopperDoor")
+    if wanted():
+        b.give(36 + 2, "kIronAxe", 1)
+        idle(3)
+    step("B places an oxidized copper door and a trapdoor of it", lambda: (b.select(0), b.use(at(0, 0, 3)), b.select(3), b.use(at(2, 0, 3))))
+    step("B clicks the door with a honeycomb", lambda: (b.select(1), b.use(at(0, 1, 3), face=NORTH, cursor=side[NORTH])))
+    step("B, sneaking, waxes the lower half", lambda: (sneak(True), b.use(at(0, 1, 3), face=NORTH, cursor=side[NORTH]), sneak(False)))
+    step("B, sneaking, takes the wax off by the upper half",
+         lambda: (b.select(2), sneak(True), b.use(at(0, 2, 3), face=NORTH, cursor=side[NORTH]), sneak(False)))
+    step("B, sneaking, waxes the trapdoor and takes the wax off",
+         lambda: (sneak(True), b.select(1), b.use(at(2, 1, 3)), b.select(2), b.use(at(2, 1, 3)), sneak(False)))
+    if console:
+        step("the console sets the lower half of a door alone, and one in the air", ticks=6,
+             action=lambda: (setblock(at(6, 1, 10), "minecraft:oak_door"), setblock(at(8, 3, 10), "minecraft:oak_door")))
+        step("the console sets a stone beside each", ticks=6,
+             action=lambda: (setblock(at(6, 1, 11), "minecraft:stone"), setblock(at(8, 3, 11), "minecraft:stone")))
+        step("the console sets a stone under the one in the air, and takes it away", ticks=8,
+             action=lambda: (setblock(at(8, 2, 10), "minecraft:stone"), setblock(at(8, 2, 10), "minecraft:air")))
+        step("the console sets an upper half on the lower one: of another door, open", ticks=6,
+             action=lambda: setblock(at(6, 2, 10), "minecraft:spruce_door[half=upper,open=true]"))
+        # A burst of wind (what was wind charged dies) opens what a hand opens - not what is of iron, not what a
+        # signal holds. Of cherry but for one gate: the sounds come in the order the burst takes its blocks in, which is drawn.
+        def wind() -> None:
+            setblock(at(1, 1, 16), "minecraft:oak_fence_gate")
+            setblock(at(-1, 1, 16), "minecraft:cherry_trapdoor")
+            for y, half in ((1, "lower"), (2, "upper")):
+                setblock(at(0, y, 17), f"minecraft:cherry_door[half={half}]")
+                setblock(at(0, y, 15), f"minecraft:iron_door[half={half}]")
+            setblock(at(2, 1, 15), "minecraft:redstone_block")
+            setblock(at(1, 1, 15), "minecraft:cherry_fence_gate[open=true,powered=true]")
+            x, y, z = at(0, 1, 16)
+            console(f'summon minecraft:bat {x}.5 {y} {z}.5 {{NoAI:1b,active_effects:[{{id:"minecraft:wind_charged",duration:2000}}]}}')
+        step("the console stands a gate, a trapdoor, a door, an iron door and a gate under a signal around a bat that is wind charged (a bat leaves nothing)", wind,
+             ticks=6)
+        step("...and kills the bat: the burst opens the first three", lambda: console("kill @e[type=minecraft:bat]"), ticks=30)
+        step("the console sets a wet trapdoor, open: its water leaves it", ticks=12,
+             action=lambda: setblock(at(-4, 1, 12), "minecraft:oak_trapdoor[waterlogged=true,open=true]"))
+        step("the console sets a stone in its place", lambda: setblock(at(-4, 1, 12), "minecraft:stone"), ticks=40)
+    if random_ticks and wanted():
+        oxidized = range(mc.BLOCK["kOxidizedCopperDoor"] - 11, mc.BLOCK["kOxidizedCopperDoor"] - 11 + 64)
+        random_ticks(True)
+        idle(4)
+        step("B, sneaking, scrapes the door by its lower half: it oxidizes again, both halves", ticks=2400,
+             action=lambda: (b.select(2), sneak(True), b.use(at(0, 1, 3), face=NORTH, cursor=side[NORTH]), sneak(False)),
+             about=[at(0, 1, 3), at(0, 2, 3)], until=lambda blocks: blocks.get(at(0, 1, 3)) in oxidized and blocks.get(at(0, 2, 3)) in oxidized)
+        step("B places a copper door: it weathers all the way, the upper half with the lower", ticks=4800,
+             action=lambda: (b.select(4), b.use(at(-2, 0, 3))), about=[at(-2, 1, 3), at(-2, 2, 3)],
+             until=lambda blocks: blocks.get(at(-2, 1, 3)) in oxidized and blocks.get(at(-2, 2, 3)) in oxidized)
+        random_ticks(False)
+        idle(4)
+
+    # ---- plants of two blocks: both halves or none, each gone with the other
+    section("tall")
+    at = place(34)
+    hotbar("kStone", "kSunflower", "kTallGrass", "kPitcherPlant", "kSmallDripleaf", "kClay", "kLargeFern", "kShears")
+    step("B places a sunflower on the grass, and tries one on a stone",
+         lambda: (b.select(1), b.use(at(0, 0, 2)), b.select(0), b.use(at(1, 0, 2)), b.select(1), b.use(at(1, 1, 2))))
+    step("B tries a sunflower under a stone", lambda: (b.select(0), b.use(at(1, 1, 2), face=EAST, cursor=upper[EAST]), b.use(at(2, 1, 2)),
+                                                       b.dig(at(2, 1, 2)), b.select(1), b.use(at(2, 0, 2))))
+    step("B places tall grass, a large fern and a pitcher plant", lambda: (b.select(2), b.use(at(-1, 0, 2)), b.select(6), b.use(at(-2, 0, 2)),
+                                                                           b.select(3), b.use(at(-3, 0, 2))))
+    step("B places tall grass into short grass", lambda: (console and setblock(at(-4, 1, 2), "minecraft:short_grass"), b.select(2),
+                                                          b.use(at(-4, 0, 2))))
+    step("B tries a small dripleaf on the grass, and places one on clay",
+         lambda: (b.select(4), b.use(at(0, 0, 4)), b.select(5), b.use(at(1, 0, 4)), b.select(4), b.use(at(1, 1, 4))))
+    step("B, looking west, places one on clay too", lambda: (b.select(5), b.use(at(3, 0, 4)), b.look(90.0, 0.0), b.select(4), b.use(at(3, 1, 4)),
+                                                             b.look(0.0, 0.0)))
+    # (Tall grass that breaks by itself leaves seeds one time in eight: here a creative player breaks it, which leaves nothing.)
+    step("B breaks the lower half of the sunflower", lambda: b.dig(at(0, 1, 2)), ticks=12)
+    step("B places it again and breaks the upper half", lambda: (b.select(1), b.use(at(0, 0, 2)), b.dig(at(0, 2, 2))), ticks=12)
+    step("B places it again and digs the ground from under it", lambda: (b.use(at(0, 0, 2)), b.dig(at(0, 0, 2))), ticks=12)
+    step("B breaks the lower half of the tall grass", lambda: b.dig(at(-1, 1, 2)), ticks=12)
+    step("B breaks the upper half of the large fern", lambda: b.dig(at(-2, 2, 2)), ticks=12)
+    step("B digs the ground from under the pitcher plant", lambda: b.dig(at(-3, 0, 2)), ticks=12)
+    step("B sets a stone into the upper half of a dripleaf", lambda: (b.select(0), b.use(at(1, 2, 4), face=NORTH, cursor=side[NORTH])), ticks=12)
+    step("B breaks the clay under the other", lambda: b.dig(at(3, 1, 4)), ticks=12)
+    if console:
+        floor(at)
+        step("the console sets the two halves of a sunflower on stone, upper first", ticks=6,
+             action=lambda: (setblock(at(0, 2, 8), "minecraft:sunflower[half=upper]"), setblock(at(0, 1, 8), "minecraft:sunflower")))
+        step("the console sets a stone beside the lower half", lambda: setblock(at(1, 1, 8), "minecraft:stone"), ticks=8)
+        step("the console sets soil, a source of water on it, and a small dripleaf in the water", ticks=14,
+             action=lambda: (setblock(at(4, 1, 12), "minecraft:dirt"), setblock(at(4, 2, 12), "minecraft:water"),
+                             setblock(at(4, 2, 12), "minecraft:small_dripleaf[waterlogged=true]"),
+                             setblock(at(4, 3, 12), "minecraft:small_dripleaf[half=upper]")))
+        step("the console takes the soil away", lambda: setblock(at(4, 1, 12), "minecraft:air"), ticks=30)
+        step("the console sets two sources of water on the floor, one on the other, and tall seagrass in them", ticks=14,
+             action=lambda: (setblock(at(-4, 1, 12), "minecraft:water"), setblock(at(-4, 2, 12), "minecraft:water"),
+                             setblock(at(-4, 1, 12), "minecraft:tall_seagrass"),
+                             setblock(at(-4, 2, 12), "minecraft:tall_seagrass[half=upper]")))
+        step("the console destroys its upper half", lambda: setblock(at(-4, 2, 12), "minecraft:air destroy"), ticks=30)
+        step("the console clears the place", lambda: fill(at(-8, 1, 4), at(8, 3, 20), "minecraft:air"), ticks=30)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")

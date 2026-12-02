@@ -401,6 +401,33 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     mine("an unbreakable pickaxe", *at_once("stone", LASTING))
     mine("a torch with the pickaxe: no wear", *hold("torch", 0, PICK, "none"))
     mine("a torch with shears: wear", *hold("torch", 0, SHEARS, "none"))
+    # Blocks of two halves: the console stands both, B mines one. A plant drops as B begins on it, while both halves
+    # stand (DoublePlantBlock.playerWillDestroy), and the half that goes by itself afterwards drops what no tool gets.
+    # (Tall grass by hand leaves seeds one time in eight: not played.)
+
+    def two(what: str, slot: int, until: int = 0, top: bool = False):
+        at = {}
+
+        def start():
+            pos = above(ground(0, -2))
+            up = above(pos)
+            lock.console(f"setblock {up[0]} {up[1]} {up[2]} minecraft:{what}[half=upper]")
+            lock.console(f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:{what}[half=lower]")
+            at.update(pos=up if top else pos)
+            lock.sync()
+            b.select(slot)
+            lock.sync()
+            b.c.send_together(b.destroy_packet(START_DESTROY, at["pos"]), ("punch",))
+        return start, until, (lambda: b.stop_destroy(at["pos"])) if until else None
+
+    mine("tall grass with shears, by its lower half: grass for both halves", *two("tall_grass", SHEARS))
+    mine("...and by its upper half", *two("tall_grass", SHEARS, top=True))
+    mine("a sunflower by its lower half", *two("sunflower", HAND))
+    mine("a sunflower by its upper half: the lower half leaves it", *two("sunflower", HAND, top=True))
+    mine("a small dripleaf with shears", *two("small_dripleaf", SHEARS))
+    # A door by hand: a ninetieth a tick.
+    mine("a door by its upper half: the lower half leaves it", *two("oak_door", HAND, 65, top=True))
+    mine("a door by its lower half", *two("oak_door", HAND, 65))
     # (Off the ground a block takes five times as long - and is not played: a vanilla server moves a player by
     # itself too, every tick (LivingEntity.travel: a player's MoveSimulationType), and whether it is on the ground is
     # what that found unless a packet of the same tick said otherwise. A bot that says "in the air" and stands is on
@@ -429,6 +456,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("the console makes B creative to mine", lambda: lock.console(f"gamemode creative {name_b}"))
     mine("a creative sword breaks nothing", *hold("stone", 0, SWORD, "none"))
     mine("a creative pickaxe breaks at once, drops nothing and does not wear", *hold("stone", 0, PICK, "none"))
+    mine("a creative player breaks a door by its upper half: nothing drops", *two("oak_door", HAND, top=True))
+    mine("...and a sunflower", *two("sunflower", HAND, top=True))
     # ---- hits (Player.attack): B is a survivor with a hotbar of weapons, and what it hits is a pig
     # the console stands east of it, where the steps before left nothing standing - one that has its wits (a mob without them is not moved by a
     # blow on a vanilla server: LivingEntity.aiStep travels only what isEffectiveAi) but no speed to
@@ -1053,7 +1082,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     # same swing again in the same tick: one row.
                     if not (name == "swing_animation" and st.get("part") == "eat" and rows and rows[-1] == row):
                         rows.append(row)
-            elif name in ("disconnect", "set_action_bar_text", "section_blocks_update", "sound_entity"):
+            elif name == "section_blocks_update":
+                # The blocks of one section that changed in a tick, in the order of a hash set of the server's
+                # (ChunkHolder's ShortOpenHashSet): sorted - both halves of a door go in one tick.
+                section = r.take(8).hex()
+                rows.append((name, f"{section} " + " ".join(f"{v:x}" for v in sorted(r.varlong() for _ in range(r.varint())))))
+            elif name in ("disconnect", "set_action_bar_text", "sound_entity"):
                 rows.append((name, h[:40]))
         if hits:
             # What the tracker tells - whose velocity, health, flags, attributes and hands are what - comes

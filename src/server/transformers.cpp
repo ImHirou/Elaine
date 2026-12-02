@@ -9,7 +9,10 @@
 // block_transforms; world::block_transform reads them): every rule of the axe is "this block becomes that one with its
 // properties", and that is all the code below can run. The hoe and the shovel are not ported (they
 // have no transforms here), and a rule whose result is a block the server cannot simulate - a
-// door, a trapdoor, a bulb, a lightning rod, a golem statue - does nothing.
+// bulb, a lightning rod, a golem statue - does nothing. A door's transforms say that the new
+// state is not to be asked of its neighbours first (update_from_neighbors: false - it would be
+// made the other half's old block again): the half that was clicked is set, and the other
+// half takes after it (DoorBlock.updateShape).
 //
 // A stack's transformer is its item's own: the component is not one a patch may set here
 // (item/components.cpp), only take away. What the transform says the tool wears by, it wears by

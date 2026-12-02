@@ -811,7 +811,7 @@ bool clip_hits_fall_resetting(const Dimension& w, const double from[3], const do
 // ---------------------------------------------------------------------------- explosions
 
 void blast_positions(const Dimension& w, double x, double y, double z, float radius, std::span<const float, kBlastRays> strengths,
-                     BlastScratch& scratch, std::vector<BlockAt>& out) {
+                     BlastScratch& scratch, std::vector<BlockAt>& out, bool wind) {
     constexpr float kStep = 0.3f, kLoss = 0.22500001f;
     constexpr double kStepD = 0.30000001192092896;  // (double) 0.3f
     constexpr double kHorizontalLimit = 3.0e7;      // Level.isInWorldBoundsHorizontal
@@ -854,7 +854,9 @@ void blast_positions(const Dimension& w, double x, double y, double z, float rad
                     if (resistance == kUnknown) {
                         const BlockState state = w.block(bx, by, bz);
                         resistance = state == kAir || is_air(state) ? kNoResistance : block_info_of(state).explosion_resistance;
-                        if (flags_of(state) & state::kHasFluid)
+                        if (wind)  // "block.is(immuneBlocks) ? Optional.of(3600000.0f) : Optional.empty()"
+                            resistance = (block_info_of(state).flags & block_flag::kWindProof) ? 3600000.0f : kNoResistance;
+                        else if (flags_of(state) & state::kHasFluid)
                             resistance = std::max(
                                 resistance,
                                 block_info_of(static_cast<BlockState>(state::fluid_legacy_of(state))).explosion_resistance);

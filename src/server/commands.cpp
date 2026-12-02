@@ -687,10 +687,25 @@ bool Game::destroy_block_with_drops(BlockPos pos) { return break_block(pos, true
 bool Game::place_block_input(BlockPos pos, const cmd::BlockArg& block, u32 flags) {
     BlockState state = flags & kUpdateKnownShape ? block.state : update_from_neighbour_shapes(block.state, pos);
     if (world::is_air(state)) state = block.state;
-    // overwriteWithDefinedProperties
-    const u32 first = world::block_info(block.block).first_state;
+    // overwriteWithDefinedProperties: "if (state.hasProperty(property)) state = state.setValue(property, value)" -
+    // of the state its neighbours made of it, which may be another block's (the upper half of a
+    // door is what the lower half is): the property of that name, where that block has it.
+    const u32 now_block = world::block_of(state);
+    const u32 first = world::block_info(now_block).first_state;
     for (const auto& [index, value] : block.given) {
-        const world::BlockProperty p = world::block_property(block.block, index);
+        world::BlockProperty p = world::block_property(block.block, index);
+        if (now_block != block.block) {
+            const world::BlockProperty asked = p;
+            p = {};
+            for (u32 i = 0; i < world::block_property_count(now_block); ++i) {
+                const world::BlockProperty q = world::block_property(now_block, i);
+                // (A property is one object in vanilla: the same name with the same values.)
+                if (q.name == asked.name && q.values.size() == asked.values.size() &&
+                    std::equal(q.values.begin(), q.values.end(), asked.values.begin()))
+                    p = q;
+            }
+            if (p.values.empty()) continue;
+        }
         const u32 now = (state - first) / p.stride % static_cast<u32>(p.values.size());
         state = static_cast<BlockState>(state + (static_cast<i32>(value) - static_cast<i32>(now)) * static_cast<i32>(p.stride));
     }

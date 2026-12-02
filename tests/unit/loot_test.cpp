@@ -198,6 +198,18 @@ TEST(Loot, WhatAStateSaysAndWhatIsAround) {
     World upper;
     upper.below = state_of("minecraft:tall_grass[half=lower]");
     EXPECT_EQ(loot("minecraft:tall_grass[half=upper]", shears, upper), (Drops{{it::kShortGrass, 2}}));
+    // What else has two halves drops by its lower one alone: a door, a tall flower - whichever half was broken,
+    // the other goes by itself, and one of the two is the lower.
+    EXPECT_EQ(loot("minecraft:oak_door[half=lower]", hand), (Drops{{it::kOakDoor, 1}}));
+    EXPECT_EQ(loot("minecraft:oak_door[half=upper,open=true]", hand), Drops{});
+    EXPECT_EQ(loot("minecraft:waxed_copper_door[half=lower,facing=east]", hand), (Drops{{it::kWaxedCopperDoor, 1}}));
+    EXPECT_EQ(loot("minecraft:sunflower[half=lower]", hand), (Drops{{it::kSunflower, 1}}));
+    EXPECT_EQ(loot("minecraft:sunflower[half=upper]", hand), Drops{});
+    // ...and what only shears take gives each half to them, and nothing to a hand.
+    EXPECT_EQ(loot("minecraft:small_dripleaf[half=upper]", shears), (Drops{{it::kSmallDripleaf, 1}}));
+    EXPECT_EQ(loot("minecraft:small_dripleaf[half=lower]", hand), Drops{});
+    EXPECT_EQ(loot("minecraft:tall_seagrass[half=lower]", shears), (Drops{{it::kSeagrass, 2}}));
+    EXPECT_EQ(loot("minecraft:tall_seagrass[half=upper]", hand), Drops{});
     // A chest drops as itself, with its block entity's name; a stone does not ask for one.
     const Got chest = loot("minecraft:chest", hand);
     EXPECT_EQ(chest, (Drops{{it::kChest, 1}}));

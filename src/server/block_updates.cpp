@@ -288,7 +288,6 @@ bool Game::run_next(usize at) {
 
 // BlockBehaviour.neighborChanged, for the classes that have one.
 void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
-    (void)source_block;
     if (LIKELY(!(st::kHooks[state] & st::kHookNeighbor))) return;
     switch (world::block_info_of(state).kind) {
         case block_kind::kTnt:  // TntBlock: a signal beside it sets it off
@@ -308,6 +307,9 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
         }
         case block_kind::kLiquid: liquid_changed(state, pos); break;  // LiquidBlock: its fluid is ticked
         case block_kind::kSponge: try_absorb_water(pos); break;       // SpongeBlock: water has come beside it, perhaps
+        case block_kind::kGate:
+        case block_kind::kTrapdoor:
+        case block_kind::kDoor: openable_neighbor_changed(state, pos, source_block); break;  // open while a signal arrives
         default: break;
     }
 }
@@ -352,6 +354,11 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kPlant:
         case block_kind::kSegmented:  // VegetationBlock: whatever changes beside it, it looks at what it stands on
             return can_survive(state, pos) ? state : world::kAir;
+        case block_kind::kDoublePlant:
+        case block_kind::kTallSeagrass:
+        case block_kind::kSmallDripleaf: return double_plant_update(state, info, pos, dir, neighbour);
+        case block_kind::kGate:
+        case block_kind::kDoor: return openable_update(state, info, pos, dir, neighbour);
         case block_kind::kConcretePowder:  // ConcretePowderBlock: water beside it makes it concrete
             if (touches_water(pos)) return info.alt[0];
             [[fallthrough]];
@@ -421,6 +428,10 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
         case block_kind::kPlant:
         case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
+        case block_kind::kDoublePlant:
+        case block_kind::kTallSeagrass:
+        case block_kind::kSmallDripleaf: return double_plant_can_survive(state, info, pos);
+        case block_kind::kDoor: return door_can_survive(state, info, pos);
         case block_kind::kLantern: {  // LanternBlock: Block.canSupportCenter of what it hangs from or stands on
             if ((state - info.first_state) / props::lantern::kHangingStride != 0)  // (hanging: true, false)
                 return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
@@ -520,6 +531,7 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         // WeatheringCopperChestBlock.randomTick: the left half of a pair weathers, and takes the
         // right one with it (CopperChestBlock.updateShape) - while nobody has the chest open.
         if (info.kind == block_kind::kChest && !copper_chest_may_weather(state, pos)) return;
+        if (info.kind == block_kind::kDoor && !door_may_weather(state)) return;
         return tick_weathering(state, pos);
     }
     switch (info.kind) {

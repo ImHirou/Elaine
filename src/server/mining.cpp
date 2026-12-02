@@ -245,14 +245,18 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     const bool can_destroy = !creative && has_correct_tool(pi, adjusted);
     // Block.getDrops, for playerDestroy below: asked here, while the block entity is there to be
     // asked for its name (vanilla keeps the block entity in hand past the block's removal).
+    // (A plant of two blocks has dropped already: DoublePlantBlock.playerWillDestroy - and its
+    // playerDestroy is Block's for air, which costs the breath of it and drops nothing.)
+    const bool dropped =
+        two_halves(world::block_info_of(adjusted).kind) && world::block_info_of(adjusted).kind != block_kind::kDoor;
     mined_.clear();
-    if (can_destroy) block_drops(adjusted, pos, destroyed_with, true, mined_);
+    if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_);
     // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
     const bool changed = remove_block(pos);
     // (Block.destroy: MovingPistonBlock's alone.)
     if (creative) return true;
     mine_block(pi, adjusted);
-    if (changed && can_destroy) player_destroy(pi, pos, adjusted, destroyed_with);
+    if (changed && can_destroy) player_destroy(pi, pos, dropped ? world::kAir : adjusted, destroyed_with);
     mined_.clear();
     return true;
 }
@@ -263,6 +267,20 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     if (world::block_info_of(state).kind == block_kind::kTnt && !players_[pi].instabuild() &&
         (state - props::tnt::kFirst) / props::tnt::kUnstableStride == 0)
         prime_tnt(pos, 80, true);
+    // DoorBlock, DoublePlantBlock: who gets no drop takes the lower half with the upper one, without
+    // one (a door: "preventsBlockDrops() || !hasCorrectToolForDrops", and no door asks for a tool) -
+    // and a plant drops here for anybody else, while both its halves stand (Block.dropResources).
+    if (const u32 kind = world::block_info_of(state).kind; two_halves(kind)) {
+        if (players_[pi].instabuild()) {
+            prevent_drop_from_bottom_part(pi, pos, state);
+        } else if (kind != block_kind::kDoor) {
+            mined_.clear();
+            block_drops(state, pos, players_[pi].menu.inv.selected_item(), true, mined_);
+            for (ItemStack& stack : mined_) pop_resource(pos, std::move(stack));
+            mined_.clear();
+            spawn_after_break(state, pos, players_[pi].menu.inv.selected_item());
+        }
+    }
     // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
     // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
     level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state), pi);
