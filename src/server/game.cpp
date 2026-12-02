@@ -221,6 +221,7 @@ void Game::run(const std::atomic<bool>& stop) {
                 camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? kNone : ents_.resolve(players_[pi].camera);
         }
         tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
+        update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
         tracker_.tick(out_.data());
         track_ns += base::now_ns() - t1;
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities
@@ -531,6 +532,11 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
     if (saved) p.food = saved->food;  // FoodData.readAdditionalSaveData
+    // ...the hits it had in store, and its effects - put back with no hook (their modifiers are
+    // among its attributes); its client hears of them below.
+    if (saved && saved->absorption != 0.0f)
+        ents_.set_absorption(pi, saved->absorption);  // (synchronized data: its client is told)
+    if (saved && !saved->effects.empty()) load_effects(pi, std::move(saved->effects));
     // Entity.load: the breath it had left, the fire it was on (a player's rest at -getFireImmuneTicks()),
     // how far it had fallen.
     {
@@ -605,6 +611,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     // ServerLevel.addNewPlayer -> ChunkMap.updatePlayerStatus: the view is the player's from here
     // on. Its chunks go out batch by batch, from the end of this tick on (send_chunks).
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+    send_active_effects(pi);  // PlayerList.sendActivePlayerEffects
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
 }
@@ -618,6 +625,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
 // (vanilla draws a spot around it).
 void Game::respawn(u32 pi) {
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
+    effects_of_the_dead(pi, false);                                 // (remove(DISCARDED), then: no effect makes anything of that)
     const u32 slot = ents_.slot[pi];
     Player& p = players_[pi];
     Mover& mv = movers_[slot];
@@ -657,11 +665,14 @@ void Game::respawn(u32 pi) {
     ents_.set_air(pi, ents_.max_air(pi));
     ents_.set_frozen(pi, 0);
     ents_.make_cold(pi).fire = 0;
+    ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
+    ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
     set_health(pi, max_health(pi));
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
     if (!p.spectator()) p.menu.inv.selected = 0;
+    // (A new entity's flags, which nobody was told: its client has made a new player too, and
+    // whoever sees it again sees it appear.)
     ents_.shared_flags[pi] = 0;
-    ents_.dirty[pi] |= 1u << proto::gen::entity_data::entity::kSharedFlags;
     ents_.set_shared_flag(pi, entity::shared_flag::kInvisible, p.spectator());
     ents_.set_pose(pi, pose::kStanding);
     p.camera = Player::kNoCamera;
@@ -692,7 +703,7 @@ void Game::respawn(u32 pi) {
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
-    // (set_experience: there is none here. No effects, no post effects.)
+    // (set_experience: there is none here. sendActivePlayerEffects: one that died has none. No post effects.)
     send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the level begins to load, how it ticks
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
@@ -814,6 +825,11 @@ void Game::save_player(u32 pi) {
     d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
     d.health = health(pi);
     d.food = p.food;
+    d.absorption = ents_.absorption(pi);
+    {
+        const std::span<const entity::Active> effects = ents_.effects.list(ents_.slot[pi]);
+        d.effects.assign(effects.begin(), effects.end());
+    }
     {
         const phys::Body& body = movers_[ents_.slot[pi]].body;
         d.air = static_cast<i16>(ents_.air(pi));

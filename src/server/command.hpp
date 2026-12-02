@@ -100,6 +100,7 @@ enum class Type : u8 {
     kAttribute,          // attribute: an entity attribute (minecraft:attribute), its id in `integer`
     kAttributeModifier,  // attribute_modifier: an identifier; the server suggests the modifiers the line's attribute has
     kDamageType,         // damage_type: a kind of damage (minecraft:damage_type), its id in `integer`
+    kMobEffect,          // mob_effect: an effect (minecraft:mob_effect), its id in `integer`
 };
 
 // "~1": relative to where the source is; "^1": along where it looks (all three or none).

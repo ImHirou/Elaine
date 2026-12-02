@@ -38,7 +38,18 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_f32(p, d.food.saturation);
     p = proto::put_f32(p, d.food.exhaustion);
     p = proto::put_be32(p, static_cast<u32>(d.food.timer));
-    out.commit(p);
+    p = proto::put_f32(p, d.absorption);
+    out.commit(proto::put_u8(p, static_cast<u8>(d.effects.size())));
+    for (const entity::Active& a : d.effects) {
+        const u32 hidden = std::min<u32>(static_cast<u32>(a.hidden.size()), record::kPlayerHiddenEffects);
+        p = out.reserve(8 + hidden * 6);
+        p = proto::put_u8(proto::put_u8(proto::put_u8(p, a.now.effect), a.now.amplifier), a.now.flags);
+        p = proto::put_u8(proto::put_be32(p, static_cast<u32>(a.now.duration)), static_cast<u8>(hidden));
+        for (u32 i = 0; i < hidden; ++i)
+            p = proto::put_be32(proto::put_u8(proto::put_u8(p, a.hidden[i].amplifier), a.hidden[i].flags),
+                                static_cast<u32>(a.hidden[i].duration));
+        out.commit(p);
+    }
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -102,6 +113,39 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         if (out.food.level < 0 || out.food.level > 20 || !(out.food.saturation >= 0.0f && out.food.saturation <= 20.0f) ||
             !(out.food.exhaustion >= 0.0f && out.food.exhaustion <= 40.0f) || out.food.timer < 0 || out.food.timer > 80)
             return false;
+    }
+    out.absorption = 0.0f;
+    out.effects.clear();
+    if (version >= 6) {
+        out.absorption = r.f32();
+        const u32 k = r.u8v();
+        if (!r.ok || k > entity::fx::kCount || !(out.absorption >= 0.0f && out.absorption <= 2048.0f)) return false;
+        u64 seen = 0;
+        const auto shown = [](u8 flags) {
+            return (flags & ~(entity::Effect::kAmbient | entity::Effect::kVisible | entity::Effect::kShowIcon)) == 0;
+        };
+        for (u32 i = 0; i < k; ++i) {
+            entity::Active a;
+            a.now.effect = r.u8v();
+            a.now.amplifier = r.u8v();
+            a.now.flags = r.u8v();
+            a.now.duration = static_cast<i32>(r.be32());
+            const u32 hidden = r.u8v();
+            // An effect there is, once, shown as an effect can be, for a time that is one.
+            if (!r.ok || a.now.effect >= entity::fx::kCount || ((seen >> a.now.effect) & 1) || !shown(a.now.flags) ||
+                a.now.duration < entity::Effect::kInfinite || hidden > record::kPlayerHiddenEffects)
+                return false;
+            seen |= 1ull << a.now.effect;
+            for (u32 h = 0; h < hidden; ++h) {
+                entity::Effect& below = a.hidden.emplace_back();
+                below.effect = a.now.effect;
+                below.amplifier = r.u8v();
+                below.flags = r.u8v();
+                below.duration = static_cast<i32>(r.be32());
+                if (!r.ok || !shown(below.flags) || below.duration < entity::Effect::kInfinite) return false;
+            }
+            out.effects.push_back(std::move(a));
+        }
     }
     return r.done();
 }

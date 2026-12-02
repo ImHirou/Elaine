@@ -597,6 +597,14 @@ class Game {
     text::Text death_message(u32 pi);
     void tick_player_health(u32 pi);
     void tick_player_body(u32 pi);
+    // (mob effects, of what only server/effects.cpp calls)
+    void effect_modifiers(u32 row, u32 effect, i32 amplifier);
+    void on_effect_added(u32 row, const entity::Effect& e);
+    void on_effect_updated(u32 row, const entity::Effect& e, bool refresh);
+    void on_effect_removed(u32 row, const entity::Effect& e);
+    void effect_moves(u32 row, u32 effect);
+    bool apply_effect_tick(u32& row, const entity::Effect& e);
+    void on_mob_removed(u32 row, const entity::Effect& e);
 
     // ---- a hit by hand (server/combat.cpp)
     void on_attack(u32 pi, const proto::sb::Attack& a);
@@ -677,6 +685,29 @@ class Game {
     static void read_attributes_tag(nbt::Tag list, std::vector<TagAttribute>& out);
     void write_attributes_tag(u32 row, nbt::Writer& w) const;
 
+    // ---- mob effects (server/effects.cpp). An entity's are entity::Effects' (ents_.effects), which
+    // anybody reads - ents_.effects.has(slot, fx::kX), amplifier(slot, fx::kX); whoever gives or
+    // takes one does it here, because more follows than the list: its attributes, who is told,
+    // what the entity's data shows.
+    bool can_be_affected(u32 row, u32 effect) const;
+    bool add_effect(u32 row, entity::Effect e, u32 source_slot = kNone);
+    bool remove_effect(u32 row, u32 effect);
+    bool remove_all_effects(u32 row);
+    void effects_of_the_dead(u32 row, bool killed);
+    void apply_instant_effect(u32 row, u32 effect, u32 amplifier, double scale, u32 owner_slot);
+    bool tick_effects(u32 row);
+    void tick_untickable_effects();
+    void update_dirty_effects();
+    void send_active_effects(u32 pi);
+    void set_absorption(u32 row, float absorption);
+    void on_mob_hurt(u32 row);
+    void effects_dirty(u32 row);
+    i32 tick_count(u32 row) const;
+    static u32 find_effect(std::string_view name);
+    static void read_effects_tag(nbt::Tag list, std::vector<entity::Active>& out);
+    void load_effects(u32 row, std::vector<entity::Active>&& effects);
+    void write_effects_tag(u32 row, nbt::Writer& w) const;
+
     // ---- the world's clocks (server/time.cpp)
     void tick_clocks(bool runs);
     void send_clocks(u32 pi);
@@ -745,6 +776,7 @@ class Game {
         entity::Cold cold;
         bool has_cold = false;
         std::vector<TagAttribute> attributes;  // `attributes`
+        std::vector<entity::Active> effects;   // `active_effects`
         bool has_health = false;               // `Health`, as the tag has it: what it may be is the attribute's to say
         float health = 0;
         double motion[3] = {0, 0, 0};
@@ -1171,6 +1203,9 @@ class Game {
     std::vector<entity::Handle> attr_pending_;
     // ...and what lives, nothing ticks, and was hit: its counters, and its death (tick_untickable_vitals).
     std::vector<entity::Handle> vitals_pending_;
+    // What lives, has effects and no tick here (tick_untickable_effects); and whose effects changed
+    // since the tracker last sent (update_dirty_effects).
+    std::vector<entity::Handle> effects_pending_, effects_dirty_;
     std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
     std::vector<u32> push_scratch_;
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about

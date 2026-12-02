@@ -144,6 +144,7 @@ void Game::tick_entities() {
     entities_ticked_ = true;
     refresh_pending_attributes();
     tick_untickable_vitals();
+    tick_untickable_effects();
     if (UNLIKELY(!worn_pending_.empty())) show_worn();
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     for (u32 i = 0; i < n; ++i) {
@@ -259,12 +260,12 @@ void Game::tick_living(u32 slot, u32 row) {
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
     bool hurting = false;
     if (UNLIKELY(burnt.burned || burnt.lava || mv.body.hurts || mv.body.landed || mv.body.freezes || mv.body.melted ||
-                 !mv.vitals.at_rest() || ents_.cold(row) != nullptr)) {
+                 !mv.vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
         const bool holds_breath =
             (mv.body.hurts & phys::kEyesInWater) && !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
         hurting = burnt.burned || burnt.lava || (mv.body.hurts & ~phys::kEyesInWater) || mv.body.landed || !mv.vitals.at_rest() ||
                   holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mv.body.freezes ||
-                  mv.body.melted || ents_.frozen(row) > 0;
+                  mv.body.melted || ents_.frozen(row) > 0 || ents_.effects.any(slot);
         if (hurting && !tick_health(row, mv.body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
         movers_[slot].body.hurts = 0;
     }

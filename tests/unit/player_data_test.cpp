@@ -76,6 +76,12 @@ Bytes head5(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw,
     out[0] = 5;
     return out;
 }
+// Version 6: and behind that the hits it has in store, and its effects.
+Bytes head6(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 6;
+    return out;
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -164,11 +170,24 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.fall_distance = 3.25;
     d.frozen = 40;
     d.food = {17, 2.5f, 3.75f, 42};
+    d.absorption = 3.5f;
+    // Strength II for a minute over strength I for eight (and that over one that lasts for ever),
+    // shown as an effect is; then poison, ambient and with no particles.
+    namespace fx = entity::fx;
+    entity::Active strength{{1200, static_cast<u8>(fx::kStrength), 1, 6}, {}};
+    strength.hidden.push_back({9600, static_cast<u8>(fx::kStrength), 0, 6});
+    strength.hidden.push_back({-1, static_cast<u8>(fx::kStrength), 0, 4});
+    d.effects.push_back(strength);
+    d.effects.push_back({{90, static_cast<u8>(fx::kPoison), 255, 1}, {}});
 
+    const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
+                          Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
+                          Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head5(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head6(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
-        vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42);
+        vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
+        effects;
     EXPECT_EQ(written(d), expected);
 
     PlayerData back;
@@ -194,7 +213,42 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.food.saturation, 2.5f);
     EXPECT_EQ(back.food.exhaustion, 3.75f);
     EXPECT_EQ(back.food.timer, 42);
+    EXPECT_EQ(back.absorption, 3.5f);
+    ASSERT_EQ(back.effects.size(), 2u);
+    EXPECT_EQ(back.effects[0].now, strength.now);
+    EXPECT_EQ(back.effects[0].hidden, strength.hidden);
+    EXPECT_EQ(back.effects[1].now, d.effects[1].now);
+    EXPECT_TRUE(back.effects[1].hidden.empty());
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before there were effects says nothing of them: the player has none, and no hits in
+// store. And what is no effect is no file.
+TEST(PlayerData, AnOlderFileHasNoEffects) {
+    namespace fx = entity::fx;
+    PlayerData d;
+    d.absorption = 4.0f;
+    d.effects.push_back({{20, 0, 0, 6}, {}});  // must not survive the read
+    const Bytes body = stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0);
+    ASSERT_TRUE(read_player(head5(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d));
+    EXPECT_EQ(d.absorption, 0.0f);
+    EXPECT_TRUE(d.effects.empty());
+    const auto with = [&](const Bytes& tail) { return read_player(head6(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + tail, d); };
+    const Bytes speed = Bytes{static_cast<u8>(fx::kSpeed), 0, 6} + be32(100) + Bytes{0};
+    EXPECT_TRUE(with(f32(0.0f) + Bytes{0}));
+    EXPECT_TRUE(with(f32(0.0f) + Bytes{1} + speed));
+    EXPECT_EQ(d.effects.size(), 1u);
+    EXPECT_FALSE(with({})) << "cut short";
+    EXPECT_FALSE(with(f32(-1.0f) + Bytes{0}));
+    EXPECT_FALSE(with(f32(std::numeric_limits<float>::quiet_NaN()) + Bytes{0}));
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{1})) << "an effect that is not there";
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{2} + speed + speed)) << "the same effect twice";
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{static_cast<u8>(fx::kCount), 0, 6} + be32(100) + Bytes{0}))
+        << "no effect of that id";
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 8} + be32(100) + Bytes{0})) << "a flag there is none of";
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 6} + be32(0xFFFFFFFEu) + Bytes{0})) << "less than for ever";
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{1} + Bytes{0, 0, 6} + be32(100) + Bytes{17})) << "more under it than a file holds";
+    EXPECT_FALSE(with(f32(0.0f) + Bytes{0} + Bytes{0})) << "something behind it";
 }
 
 // A file of before there was health says nothing of it: the player has all it may have, as a new

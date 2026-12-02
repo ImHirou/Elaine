@@ -54,6 +54,7 @@ namespace dmg = proto::gen::damage;
 namespace gp = proto::gen::physics;
 namespace flag = entity::flag;
 namespace attr = entity::attr;
+namespace fx = proto::gen::effect;
 
 namespace {
 
@@ -331,6 +332,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     }
     // LivingEntity.hurtServer
     if (dead_or_dying(row)) return false;
+    // "if (source.is(DamageTypeTags.IS_FIRE) && hasEffect(MobEffects.FIRE_RESISTANCE)) return false"
+    if (UNLIKELY(ents_.effects.has(ents_.slot[row], fx::kFireResistance)) && source.is(dmg::kTagIsFire)) return false;
     if (damage < 0.0f) damage = 0.0f;
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
@@ -414,7 +417,10 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (UNLIKELY(full && source.type == dmg::kThorns) && (row = ents_.by_slot(slot)) != kNone)
         play_sound(gen::sound::kEnchantThornsHit, player ? cb::Sound::kSourcePlayers : cb::Sound::kSourceHostile, ents_.x[row],
                    ents_.y[row], ents_.z[row], 1.0f, 1.0f);
-    return !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
+    const bool success = !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
+    // "for (MobEffectInstance effect : getActiveEffects()) effect.onMobHurt(level, this, source, damage)"
+    if (UNLIKELY(success && ents_.effects.any(slot)) && (row = ents_.by_slot(slot)) != kNone) on_mob_hurt(row);
+    return success;
 }
 
 // LivingEntity.applyItemBlocking, of a player (nothing else uses an item): how much of a hit what
@@ -536,11 +542,17 @@ float Game::after_armor(u32 row, const DamageSource& source, float damage) {
     return hit::after_armor(damage, fraction);
 }
 
-// LivingEntity.getDamageAfterMagicAbsorb, of which there are the enchantments (there is no
-// resistance to have): what the stacks it holds and wears keep off this kind of damage, summed
-// (EnchantmentHelper.getDamageProtection), a twenty-fifth a point.
+// LivingEntity.getDamageAfterMagicAbsorb: what resistance keeps off - a fifth a level, all of it
+// from the fifth on - and then the enchantments: what the stacks it holds and wears keep off this
+// kind of damage, summed (EnchantmentHelper.getDamageProtection), a twenty-fifth a point.
 float Game::after_magic(u32 row, const DamageSource& source, float damage) const {
     if (source.is(dmg::kTagBypassesEffects)) return damage;
+    if (const i32 resistance = ents_.effects.amplifier(ents_.slot[row], fx::kResistance);
+        UNLIKELY(resistance >= 0) && !source.is(dmg::kTagBypassesResistance)) {
+        const i32 absorb = 25 - (resistance + 1) * 5;
+        const float v = damage * static_cast<float>(absorb);
+        damage = std::max(v / 25.0f, 0.0f);
+    }
     if (!(damage > 0.0f)) return 0.0f;
     if (source.is(dmg::kTagBypassesEnchantments)) return damage;
     const u64 tags = source.kind().tags;
@@ -551,14 +563,26 @@ float Game::after_magic(u32 row, const DamageSource& source, float damage) const
     return protection > 0.0f ? hit::after_protection(damage, protection) : damage;
 }
 
-// LivingEntity.actuallyHurt: what armor and its enchantments leave of a hit comes off the health.
-// (No effect stands between, and no absorption.)
+// LivingEntity.actuallyHurt: what armor, resistance and the enchantments leave of a hit comes off
+// the hits it has in store (absorption) first, and off its health then.
 void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
     damage = after_armor(row, source, damage);
     damage = after_magic(row, source, damage);
+    const bool player = row < players_.size();
+    if (const float absorption = ents_.absorption(row); UNLIKELY(absorption != 0.0f)) {
+        // "damage = Math.max(damage - getAbsorptionAmount(), 0); setAbsorptionAmount(getAbsorptionAmount() - (original -
+        // damage))"
+        const float original = damage;
+        damage = std::max(damage - absorption, 0.0f);
+        set_absorption(row, absorption - (original - damage));
+    }
     if (damage == 0.0f) return;
-    if (row < players_.size()) record_damage(row, source, damage);  // (a mob's CombatTracker is read by nobody)
+    if (player) record_damage(row, source, damage);  // (a mob's CombatTracker is read by nobody)
     set_health(row, health(row) - damage);
+    // LivingEntity's own - not Player's, which is written without it - takes what got through off
+    // the store once more: "setAbsorptionAmount(getAbsorptionAmount() - damage)". (There is none
+    // left where anything got through; the line is vanilla's.)
+    if (!player && UNLIKELY(ents_.absorption(row) != 0.0f)) set_absorption(row, ents_.absorption(row) - damage);
     // Player.actuallyHurt: "causeFoodExhaustion(source.getFoodExhaustion())" - what its type says.
     if (row < players_.size()) cause_exhaustion(row, source.kind().exhaustion);
 }
@@ -596,6 +620,11 @@ bool Game::tick_vitals(u32 row) {
     if (v.cooldown > 0 && !player) --v.cooldown;
     if (dead_or_dying(row) && v.death_time < entity::kDeathDuration && ++v.death_time == entity::kDeathDuration) {
         entity_event(row, cb::EntityEvent::kPoof);
+        // "remove(RemovalReason.KILLED)": its effects hear of it first (triggerOnDeathMobEffects) -
+        // and what they do may make entities.
+        const entity::Handle self = ents_.handle(row);
+        effects_of_the_dead(row, true);
+        if ((row = ents_.resolve(self)) == kNone) return false;
         if (!player) {
             remove_entity(ents_.slot[row]);
             return false;
@@ -693,10 +722,16 @@ void Game::breathe(u32 row, bool eyes_in_water, double eye_y) {
         eyes_in_water = false;
     const bool player = row < players_.size();
     const u32 slot = ents_.slot[row];
-    // Out of the water - or in it, if it is what cannot drown (MobEffectUtil.shouldEffectsRefillAirsupply
-    // is true of what has no effect at all) - its air comes back: increaseAirSupply.
-    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) ||
+    // Out of the water - or in it, if it is what cannot drown: what breathes water, what an effect
+    // lets (MobEffectUtil.hasWaterBreathing: water breathing, conduit power, the breath of the
+    // nautilus), a player nothing hurts - its air comes back: increaseAirSupply. Unless the breath
+    // of the nautilus is all that keeps it (shouldEffectsRefillAirsupply): then its air stays as it is.
+    const u64 effects = ents_.effects.mask(slot);
+    const bool breath = (effects >> fx::kBreathOfTheNautilus) & 1;
+    const bool gills = ((effects >> fx::kWaterBreathing) | (effects >> fx::kConduitPower)) & 1;
+    if (!eyes_in_water || (dmg::kEntity[ents_.type[row]].flags & dmg::kBreathesWater) || breath || gills ||
         (player && (players_[row].abilities().flags & Abilities::kInvulnerable))) {
+        if (UNLIKELY(eyes_in_water && breath && !gills)) return;
         if (air < most) ents_.set_air(row, std::min(air + 4, most));
         return;
     }
@@ -747,6 +782,12 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         breathe(row, (hurts & phys::kEyesInWater) != 0, eye_y);
     }
     if (const entity::Vitals& v = vitals_of(row); (!v.at_rest() || dead_or_dying(row)) && !tick_vitals(row)) return false;
+    // ...and, last of LivingEntity.baseTick, its effects (tickEffects): what poisons it poisons it
+    // after the fire, the wall and the water had their turn at the cooldown, and before the fall.
+    if (UNLIKELY(ents_.effects.any(ents_.slot[row]))) {
+        if (!tick_effects(row)) return false;
+        row = ents_.resolve(self);
+    }
     if (landed) {
         fall_on(row, landed_on, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
@@ -1110,7 +1151,7 @@ void Game::tick_player_body(u32 pi) {
     // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
     if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
-               ents_.frozen(pi) == 0))
+               ents_.frozen(pi) == 0 && !ents_.effects.any(slot)))
         return;
     tick_health(pi, body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), p.shift);
 }

@@ -31,6 +31,7 @@
 
 #include "base/types.hpp"
 #include "entity/attributes.hpp"
+#include "entity/effects.hpp"
 #include "item/stack.hpp"
 #include "proto/gen/current.hpp"
 
@@ -97,6 +98,10 @@ inline constexpr u16 kNameVisible = 1, kSilent = 2, kInvulnerable = 4;          
 inline constexpr u16 kNoAi = 8, kPersistent = 16, kLeftHanded = 32, kPickUpLoot = 64;  // Mob
 inline constexpr u16 kAgeLocked = 128;                                                 // AgeableMob
 inline constexpr u16 kShowArms = 256, kNoBasePlate = 512, kMarker = 1024;              // ArmorStand
+// What a tag said and an effect may say too: the shared flag is either's (Entity.hasGlowingTag;
+// ArmorStand.invisible, which is that entity's whole say in whether it is seen).
+inline constexpr u16 kGlowing = 2048, kInvisible = 4096;
+inline constexpr u16 kEffectAmbience = 8192;  // LivingEntity.DATA_EFFECT_AMBIENCE_ID, as it was last set
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
@@ -105,6 +110,7 @@ struct Cold {
     std::vector<u8> data;                       // `data`: a compound of anybody's (CustomData), type and payload; empty: none
     std::vector<std::string> tags;              // Tags (Entity.getTags)
     float health = -1.0f;                       // LivingEntity's; below 0: its type's maximum
+    float absorption = 0.0f;                    // LivingEntity.absorptionAmount (a player's: DATA_PLAYER_ABSORPTION_ID)
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
     float pose[6][3] = {};        // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
     i32 age = 0, forced_age = 0;  // AgeableMob
@@ -150,6 +156,9 @@ class Store {
     // ...and what every living entity has, most of them only as their type has it: attributes,
     // by slot too. Read them freely; write them through the game (server/attributes.cpp).
     Attributes attrs{*this};
+    // ...and what few of them have at a time: mob effects, by slot. Read them freely; write
+    // them through the game (server/effects.cpp).
+    Effects effects;
 
     Handle handle(u32 ei) const { return (static_cast<u64>(slot_gen_[slot[ei]]) << kSlotBits) | slot[ei]; }
     // The row a handle refers to, kNone if that entity is gone.
@@ -250,6 +259,17 @@ class Store {
             c.health = v;
             dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kHealth;
         }
+    }
+    // LivingEntity.getAbsorptionAmount / internalSetAbsorptionAmount, the value as it is to be
+    // (the game clamps it). A player's is synchronized data; another entity's is a field.
+    float absorption(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->absorption : 0.0f;
+    }
+    void set_absorption(u32 ei, float v) {
+        if (v == absorption(ei)) return;
+        make_cold(ei).absorption = v;
+        if (ei < players_) dirty[ei] |= 1u << proto::gen::entity_data::player::kPlayerAbsorption;
     }
     // The stack an item entity is (ItemEntity.setItem). Always dirty: vanilla compares the
     // objects, and a stack that was set is never the one that was there.

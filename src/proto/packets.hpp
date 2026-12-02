@@ -810,6 +810,21 @@ ALWAYS_INLINE u8* put_entity_block_pos(u8* p, u32 accessor, u64 packed) {
     p[1] = static_cast<u8>(entity_data::serializer::kBlockPos);
     return put_be64(p + 2, packed);
 }
+// PARTICLES (LivingEntity.DATA_EFFECT_PARTICLES): "ParticleTypes.STREAM_CODEC.apply(ByteBufCodecs.list())" -
+// how many, and of each its type and that type's options: none for a SimpleParticleType, the colour
+// as an int (ARGB) for a ColorParticleOption - which `coloured` is the one type of here. An element
+// is {type, argb}; 2 + 5 + 9 bytes an element at most.
+template <class Particles>
+ALWAYS_INLINE u8* put_entity_particles(u8* p, u32 accessor, const Particles& particles, u32 coloured) {
+    p[0] = static_cast<u8>(accessor);
+    p[1] = static_cast<u8>(entity_data::serializer::kParticles);
+    p = put_varint(p + 2, static_cast<u32>(particles.size()));
+    for (const auto& particle : particles) {
+        p = put_varint(p, particle.type);
+        if (particle.type == coloured) p = put_be32(p, particle.argb);
+    }
+    return p;
+}
 // ITEM_STACK: the one value here without a fixed size - 2 + item_bound() bytes.
 ALWAYS_INLINE u8* put_entity_item(u8* p, u32 accessor, const ItemView& v) {
     p[0] = static_cast<u8>(accessor);
@@ -912,10 +927,11 @@ struct EntityEvent {
     static constexpr u8 kDeath = 3;  // EntityEvent.DEATH: it dies (LivingEntity.die)
     // LivingEntity.entityEventForEquipmentBreak: what was in that hand broke.
     static constexpr u8 kMainHandBreak = 47, kOffHandBreak = 48;
-    static constexpr u8 kSwapHands = 55;       // LivingEntity.handleHandSwap: main and off hand traded places
-    static constexpr u8 kPoof = 60;            // EntityEvent.POOF: the cloud something that died leaves (tickDeath)
-    static constexpr u8 kDrownParticles = 67;  // the bubbles of something that drowns
-    i32 id;                                    // an int here, not a VarInt
+    static constexpr u8 kSwapHands = 55;           // LivingEntity.handleHandSwap: main and off hand traded places
+    static constexpr u8 kProtectedFromDeath = 35;  // EntityEvent.PROTECTED_FROM_DEATH: a totem did its work
+    static constexpr u8 kPoof = 60;                // EntityEvent.POOF: the cloud something that died leaves (tickDeath)
+    static constexpr u8 kDrownParticles = 67;      // the bubbles of something that drowns
+    i32 id;                                        // an int here, not a VarInt
     u8 event;
     usize bound() const { return 5; }
     u8* encode(u8* p) const { return put_u8(put_be32(p, static_cast<u32>(id)), event); }
@@ -949,6 +965,35 @@ struct SetHealth {
     float saturation;
     usize bound() const { return 4 + 5 + 4; }
     u8* encode(u8* p) const { return put_f32(put_varint(put_f32(p, health), food), saturation); }
+};
+
+// update_mob_effect (ClientboundUpdateMobEffectPacket): an effect of an entity as it is now - sent
+// to the entity's own client (and to whoever rides it): nobody else is told what effects an
+// entity has, only what its data shows of them. The effect by its id in minecraft:mob_effect
+// (holderRegistry: no + 1); the duration in ticks, -1 for one that lasts for ever.
+struct UpdateMobEffect {
+    static constexpr u32 kId = ids::play::cb::kUpdateMobEffect;
+    static constexpr u8 kAmbient = 1, kVisible = 2, kShowIcon = 4;  // MobEffectInstance's: isAmbient, isVisible, showIcon
+    static constexpr u8 kBlend = 8;  // "shouldBlend": it is new to the entity - a client fades it in
+    i32 id;
+    u32 effect;
+    u32 amplifier;
+    i32 duration;
+    u8 flags;
+    usize bound() const { return 5 + 5 + 5 + 5 + 1; }
+    u8* encode(u8* p) const {
+        p = put_varint(put_varint(put_varint(p, static_cast<u32>(id)), effect), amplifier);
+        return put_u8(put_varint(p, static_cast<u32>(duration)), flags);
+    }
+};
+
+// remove_mob_effect (ClientboundRemoveMobEffectPacket)
+struct RemoveMobEffect {
+    static constexpr u32 kId = ids::play::cb::kRemoveMobEffect;
+    i32 id;
+    u32 effect;
+    usize bound() const { return 5 + 5; }
+    u8* encode(u8* p) const { return put_varint(put_varint(p, static_cast<u32>(id)), effect); }
 };
 
 // damage_event (ClientboundDamageEventPacket): an entity took a hit - what a client makes its

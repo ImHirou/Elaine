@@ -55,7 +55,11 @@ bool Game::in_range_of_ground(u32 pi) const {
 void Game::send_abilities(u32 pi) {
     const Player& p = players_[pi];
     send(pi, cb::PlayerAbilities{p.abilities().flags});
-    ents_.set_shared_flag(pi, shared_flag::kInvisible, p.spectator());  // updateInvisibilityStatus: there are no effects
+    // ServerPlayer.setGameMode: "updateEffectVisibility()" - a spectator is not seen and shows no
+    // effect; anybody else by the effects it has (updateInvisibilityStatus, when the tracker next sends).
+    ents_.set_shared_flag(pi, shared_flag::kInvisible,
+                          p.spectator() || ents_.effects.has(ents_.slot[pi], gen::effect::kInvisibility));
+    effects_dirty(pi);
 }
 
 // ServerPlayer.setGameMode, with ServerPlayerGameMode.changeGameModeForPlayer in it, in their

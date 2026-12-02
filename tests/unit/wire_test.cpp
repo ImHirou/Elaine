@@ -164,6 +164,58 @@ TEST(Packets, SpectatorLayouts) {
 // What a hit, a death and a return are told with (26.3: ClientboundSetHealthPacket,
 // ClientboundDamageEventPacket, ClientboundHurtAnimationPacket, ClientboundPlayerCombatKillPacket /
 // Enter / End, ClientboundRespawnPacket with its CommonPlayerSpawnInfo, ServerboundClientCommandPacket).
+// Mob effects (26.3: ClientboundUpdateMobEffectPacket - "writeVarInt(entityId); MobEffect.STREAM_CODEC;
+// writeVarInt(amplifier); writeVarInt(durationTicks); writeByte(flags)" - ClientboundRemoveMobEffectPacket, and
+// the PARTICLES entity data: ParticleTypes.STREAM_CODEC over a list, a ColorParticleOption's colour an int).
+TEST(Packets, MobEffectLayoutsAreTheJars) {
+    u8 buf[256];
+    const auto encoded = [&](const auto& pkt) {
+        const u8* end = pkt.encode(buf);
+        EXPECT_LE(static_cast<usize>(end - buf), pkt.bound());
+        return Reader(buf, static_cast<usize>(end - buf));
+    };
+    {  // an effect that lasts for ever is -1 ticks: five bytes of VarInt
+        Reader r = encoded(cb::UpdateMobEffect{300, 39, 255, -1, cb::UpdateMobEffect::kVisible | cb::UpdateMobEffect::kBlend});
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.varint(), 39u);
+        EXPECT_EQ(r.varint(), 255u);
+        EXPECT_EQ(static_cast<i32>(r.varint()), -1);
+        EXPECT_EQ(r.u8v(), 2 | 8);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = encoded(cb::UpdateMobEffect{1, 0, 0, 600, 7});
+        EXPECT_EQ(r.varint(), 1u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_EQ(r.varint(), 600u);
+        EXPECT_EQ(r.u8v(), 7);
+        EXPECT_TRUE(r.done());
+    }
+    {
+        Reader r = encoded(cb::RemoveMobEffect{300, 18});
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.varint(), 18u);
+        EXPECT_TRUE(r.done());
+    }
+    {  // two particles: the coloured one with its colour, another with nothing
+        struct P {
+            u32 type, argb;
+        };
+        const P shown[] = {{28, 0xFF33EBFFu}, {124, 0}};
+        const u8* end = cb::put_entity_particles(buf, 10, std::span<const P>(shown), 28);
+        Reader r(buf, static_cast<usize>(end - buf));
+        EXPECT_EQ(r.u8v(), 10);
+        EXPECT_EQ(r.varint(), 17u);  // EntityDataSerializers.PARTICLES
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.varint(), 28u);
+        EXPECT_EQ(r.be32(), 0xFF33EBFFu);
+        EXPECT_EQ(r.varint(), 124u);
+        EXPECT_TRUE(r.done());
+        EXPECT_LE(static_cast<usize>(end - buf), 7u + 9u * 2u);
+    }
+}
+
 TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
     u8 buf[256];
     const auto encoded = [&](const auto& pkt) {

@@ -4172,6 +4172,96 @@ def attributes_are_told(srv: Server):
 
 
 @test()
+def effects_are_given_and_taken(srv: Server):
+    """/effect (EffectCommands) and what follows from an effect: the entity's own client is told
+    of it (update_mob_effect, remove_mob_effect) and of the attributes it changes; whoever sees
+    the entity is shown its particles, its glow and that it is not seen - by its data, nothing
+    else; a stronger and shorter one lies over a weaker one and gives way to it; poison takes
+    health tick by tick and regeneration gives it back. What a vanilla server sends for every
+    way of writing the command is compared by tools/vanilla/command_probe.py."""
+    E, A, D = mc.EFFECT, mc.ATTRIBUTE, mc.DATA
+    SPEED = A["kMovementSpeed"]
+    walk = 0.10000000149011612
+    a, b = srv.client(), srv.client()
+    a.ignore = b.ignore = {"player_info_update"}
+    ja = join(a, "Alice")
+    join(b, "Bob")
+    a.send("player_loaded")
+    b.send("player_loaded")
+    settle(a, b, ticks=6)
+    make_op(srv, a, "Alice")
+    ida = ja["login"]["entity_id"]
+    alice = player_name("Alice")
+
+    def said(line: str, ticks: int = 3) -> dict:
+        got = run_command(a, line, ticks=ticks)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    # Speed II for thirty seconds: her client is told of the effect (and that it is new: it fades
+    # in), and of what it makes of her speed - a modifier the effect names, twice its amount.
+    speed = tr("effect.minecraft.speed")
+    assert said("effect give @s minecraft:speed 30 1") == tr("commands.effect.give.success.single", speed, alice, 30)
+    settle(a, b, ticks=3)
+    assert a.effect_log[0] == ("update", ida, E["kSpeed"], 1, 600, 2 | 4 | 8), a.effect_log
+    amplifier, duration, flags = a.effects[ida][E["kSpeed"]]
+    assert (amplifier, flags) == (1, 6) and duration == 600
+    assert a.own_attributes[SPEED] == (walk, [("minecraft:effect.speed", 0.20000000298023224 * 2, 2)]), a.own_attributes[SPEED]
+    # Bob is told nothing of her effects - he sees the swirl: one particle an effect, in its colour.
+    assert b.effect_log == []
+    assert b.entities[ida].data[D["kEffectParticles"]] == (mc.SERIALIZER["kParticles"], [(E["kColouredParticle"], 0xFF33EBFF)])
+    # A shorter one of the same strength changes nothing: what she has outlasts it.
+    assert said("effect give @s minecraft:speed 20 1") == failure(tr("commands.effect.give.failed"))
+    # A stronger one for a shorter time lies over it; the weaker one comes back when that is over.
+    mark = len(a.effect_log)
+    assert said("effect give @s speed 1 3") == tr("commands.effect.give.success.single", speed, alice, 1)
+    assert a.effect_log[mark] == ("update", ida, E["kSpeed"], 3, 20, 6)
+    until(a, lambda _: a.effects[ida][E["kSpeed"]][0] == 1, ticks=60)
+    assert 500 < a.effects[ida][E["kSpeed"]][1] < 600
+    settle(a, b, ticks=3)
+    assert a.own_attributes[SPEED][1] == [("minecraft:effect.speed", 0.20000000298023224 * 2, 2)]
+    # Hidden particles hide the icon too; what glows glows for everyone, what is invisible is not seen.
+    assert said("effect give @s glowing infinite 0 true") == tr("commands.effect.give.success.single", tr("effect.minecraft.glowing"), alice, 0)
+    assert a.effects[ida][E["kGlowing"]] == (0, -1, 0)
+    assert said("effect give @s invisibility 10").get("translate") == "commands.effect.give.success.single"
+    settle(a, b, ticks=3)
+    assert b.entities[ida].data[D_FLAGS][1] & 0x60 == 0x60
+    assert [p for p, _ in b.entities[ida].data[D["kEffectParticles"]][1]] == [E["kColouredParticle"]] * 2   # (not the glow's: hidden)
+    # One effect taken off, then all of them: the modifier goes with the effect, the flags with theirs.
+    assert said("effect clear @s minecraft:invisibility") == tr("commands.effect.clear.specific.success.single", tr("effect.minecraft.invisibility"), alice)
+    assert said("effect clear @s minecraft:invisibility") == failure(tr("commands.effect.clear.specific.failed"))
+    assert said("effect clear") == tr("commands.effect.clear.everything.success.single", alice)
+    settle(a, b, ticks=3)
+    assert a.effects[ida] == {} and a.own_attributes[SPEED] == (walk, [])
+    assert b.entities[ida].data[D_FLAGS][1] & 0x60 == 0 and b.entities[ida].data[D["kEffectParticles"]][1] == []
+    assert said("effect clear @s") == failure(tr("commands.effect.clear.everything.failed"))
+    wrong = run_command(a, "effect give @s minecraft:flying")["said"]
+    assert wrong[0]["extra"][0] == tr("argument.resource.not_found", "minecraft:flying", "minecraft:mob_effect"), wrong
+
+    # A mob: poison takes a point every twenty-fifth tick down to one, regeneration gives them back.
+    srv.console("summon pig 9.5 -60 9.5 {NoAI:1b}")
+    settle(a, b, ticks=8)
+    (pig,) = of_type(a, "kPig")
+    assert said("effect give @e[type=pig] poison 4 4").get("translate") == "commands.effect.give.success.single"
+    until(a, lambda _: D_HEALTH in a.entities[pig].data and a.entities[pig].data[D_HEALTH][1] < 10.0, ticks=120)
+    assert a.entities[pig].data[D["kEffectParticles"]][1] == [(E["kColouredParticle"], 0xFF87A363)]
+    until(a, lambda _: a.entities[pig].data[D["kEffectParticles"]][1] == [], ticks=200)
+    low = a.entities[pig].data[D_HEALTH][1]
+    assert 1.0 <= low < 10.0, low
+    assert said("effect give @e[type=pig] regeneration 5 5").get("translate") == "commands.effect.give.success.single"
+    until(a, lambda _: a.entities[pig].data[D_HEALTH][1] == 10.0, ticks=200)
+    # What it has is what it saves: the effect as a tag.
+    assert said("effect give @e[type=pig] minecraft:slowness infinite 2 true").get("translate") == "commands.effect.give.success.single"
+    got = said("data get entity @e[type=pig,limit=1] active_effects")
+    assert "minecraft:slowness" in mc.snbt(got) or "slowness" in str(got), got
+    # ...and an instant one is over with its tick.
+    assert said("effect clear @e[type=pig] regeneration").get("translate") == "commands.effect.clear.specific.success.single"
+    assert said("effect give @e[type=pig] instant_damage").get("translate") == "commands.effect.give.success.single"
+    settle(a, b, ticks=10)
+    assert a.entities[pig].data[D_HEALTH][1] == 4.0, a.entities[pig].data
+
+
+@test()
 def attribute_command(srv: Server):
     """/attribute (AttributeCommand): a base that is set, modifiers that are added and taken off,
     what each is worth - told to its own client as it changes, reached as far as it says, kept
@@ -4892,7 +4982,7 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "fill", "gamemode", "gamerule", "give", "help", "kick",
+    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "fill", "gamemode", "gamerule", "give", "help", "kick",
                             "kill", "list", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
@@ -6654,6 +6744,12 @@ def a_player_comes_back(srv: Server):
     srv.wait_log("Applied 3.0 damage to Bob")
     settle(a, b)
     assert b.health == 17.0
+    # ...and its effects: strength for ever, four hits in store for ten minutes.
+    srv.console("effect give Bob minecraft:strength infinite 1")
+    srv.console("effect give Bob minecraft:absorption 600")
+    srv.wait_log("Applied effect Absorption to Bob")
+    settle(a, b)
+    assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
     b.close()
     a.expect("player_info_remove")
     settle(a, ticks=6)
@@ -6670,6 +6766,15 @@ def a_player_comes_back(srv: Server):
     assert jb["teleport"]["pos"] == where and jb["teleport"]["rot"] == looks, jb["teleport"]
     assert jb["teleport"]["id"] == 1 and jb["teleport"]["relative"] == 0
     assert b.health == 17.0 and a.entities[jb["login"]["entity_id"]].data[D_HEALTH] == (mc.SERIALIZER["kFloat"], 17.0)
+    # What it had of effects it has: told as it joined (and not as something new: nothing fades in),
+    # shown to Alice by its particles - and the hits it had in store are still there.
+    bob = jb["login"]["entity_id"]
+    strength, absorption = mc.EFFECT["kStrength"], mc.EFFECT["kAbsorption"]
+    assert [(what, effect, flags) for what, _, effect, _, _, flags in b.effect_log] == [("update", strength, 6), ("update", absorption, 6)]
+    assert b.effects[bob][strength] == (1, -1, 6) and b.effects[bob][absorption][0] == 0
+    assert 11000 < b.effects[bob][absorption][1] < 12000, b.effects[bob]
+    assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
+    assert len(a.entities[bob].data[mc.DATA["kEffectParticles"]][1]) == 2
     assert jb["abilities"][0] == 0x01 | 0x02 | 0x04 | 0x08, jb["abilities"]     # ...and flying
     assert jb["center"] == (0, 0)
     assert b.menu_log[:2] == [("set_held_slot", 1), ("container_set_content", 1)], b.menu_log[:2]
@@ -9754,6 +9859,11 @@ def the_world_is_kept():
                     '{id:"minecraft:gravity",base:0.02d},{id:"minecraft:max_health",base:40d,modifiers:['
                     '{id:"test:more",amount:0.5d,operation:"add_multiplied_base"}]}]}')
         srv.console("summon cow 22.5 -60 20.5")
+        # ...and one with effects: slow for ever, and hard to hurt without showing it.
+        srv.console('summon sheep 24.5 -60 20.5 {Tags:["dazed"],NoAI:1b,Glowing:1b}')
+        srv.console("effect give @e[tag=dazed] minecraft:slowness infinite 2")
+        srv.console("effect give @e[tag=dazed] minecraft:resistance infinite 1 true")
+        srv.console("effect give @e[tag=dazed] minecraft:glowing 1")
         settle(a, ticks=3)
         srv.console("data get entity @e[type=cow,limit=1] attributes")
         cows = re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1)
@@ -9818,6 +9928,16 @@ def the_world_is_kept():
         srv.wait_log("Pig has the following entity data: 33.0f")
         srv.console("data get entity @e[type=cow,limit=1] attributes")
         assert re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1) == cows
+        # The sheep has its effects, what they made of its speed - and glows by its tag, not by the
+        # effect, which was over long ago.
+        srv.console("data get entity @e[tag=dazed,limit=1] active_effects")
+        effects = re.search(r"Sheep has the following entity data: (.*)", srv.wait_log("Sheep has the following entity data")).group(1)
+        assert effects == ('[{duration: -1, show_icon: 1b, amplifier: 2b, id: "minecraft:slowness"}, '
+                           '{duration: -1, show_icon: 0b, amplifier: 1b, id: "minecraft:resistance", show_particles: 0b}]'), effects
+        srv.console("attribute @e[tag=dazed,limit=1] minecraft:movement_speed modifier value get minecraft:effect.slowness")
+        srv.wait_log("value of modifier minecraft:effect.slowness on attribute Speed for entity Sheep is -0.4500")
+        srv.console("data get entity @e[tag=dazed,limit=1] Glowing")
+        srv.wait_log("Sheep has the following entity data: 1b")
         # Alice is back where she stood, with what she had; Bob too, and he had nothing.
         a = srv.client()
         ja = join(a, "Alice", view=3)

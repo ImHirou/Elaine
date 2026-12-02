@@ -82,6 +82,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.on_ground = flag(tag, "OnGround");
     out.no_gravity = flag(tag, "NoGravity");
     out.glowing = flag(tag, "Glowing");
+    if (out.glowing) c.bits |= cold::kGlowing;  // Entity.hasGlowingTag: what an effect leaves alone when it ends
     c.fire = static_cast<i16>(number(tag, "Fire", 0));
     c.air = number(tag, "Air", entity::kFullAir);  // (getIntOr("Air", getMaxAirSupply()))
     c.portal_cooldown = number(tag, "PortalCooldown", 0);
@@ -129,6 +130,10 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             why = "Entities with that many attribute modifiers";
             return false;
         }
+        // "internalSetAbsorptionAmount(input.getFloatOr("AbsorptionAmount", 0.0f))", then the effects it has.
+        if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric())
+            c.absorption = static_cast<float>(absorbed.as_double());
+        read_effects_tag(tag.get("active_effects"), out.effects);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
             out.health = static_cast<float>(health.as_double());
             out.has_health = true;
@@ -163,6 +168,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     // ---- the kinds that are something of their own
     if (type == entity_type::kArmorStand) {
         out.invisible = flag(tag, "Invisible");
+        if (out.invisible) c.bits |= cold::kInvisible;
         if (flag(tag, "ShowArms")) c.bits |= cold::kShowArms;
         if (flag(tag, "NoBasePlate")) c.bits |= cold::kNoBasePlate;
         c.disabled_slots = number(tag, "DisabledSlots", 0);
@@ -227,6 +233,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed ||
+                   c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -269,7 +276,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         else if (most != type_health(ents_.type[row]))
             health = most, healthy = true;
     }
-    if (!t.has_cold && !healthy) return;
+    // "activeEffects.put(...)" of each, with no hook: their modifiers came with the attributes.
+    std::vector<entity::Active> effects = std::move(t.effects);
+    if (!t.has_cold && !healthy) {
+        if (!effects.empty()) load_effects(row, std::move(effects));
+        return;
+    }
     const bool worn = std::any_of(std::begin(t.cold.worn), std::end(t.cold.worn), [](const ItemStack& s) { return !s.empty(); });
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
@@ -280,6 +292,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         equipment_changed(row, tracker_.shown_equipment(row), c.worn);  // (its attributes, as with its first tick)
         tracker_.show_equipment(row, c.worn, out_.data());
     }
+    if (!effects.empty()) load_effects(row, std::move(effects));
     wake(slot);
 }
 
@@ -312,10 +325,11 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 // What a tag said of an entity, as a tag again: the keys read_entity_tag reads of what is cold.
 // For the chunk's bytes - and so in no order but this one.
 void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
-    if (ents_.shared_flags[row] & (1u << 6)) w.put_byte("Glowing", 1);
-    if (ents_.type[row] == entity_type::kArmorStand && (ents_.shared_flags[row] & (1u << 5))) w.put_byte("Invisible", 1);
     if (const i32 fire = fire_of(row)) w.put_short("Fire", static_cast<i16>(fire));
     const entity::Cold* c = ents_.cold(row);
+    if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
+    if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
+    write_effects_tag(row, w);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     // Its health - also where nothing ever set it, but it may have more or less than its type:
     // read back without one, it would be given all it may have (apply_entity_tag).
@@ -335,6 +349,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     }
     if (!c->data.empty()) w.put_raw("data", nbt::kCompound, {c->data.data() + 1, c->data.size() - 1});
     if (info.living && c->health >= 0.0f) w.put_float("Health", c->health);
+    if (info.living && c->absorption != 0.0f) w.put_float("AbsorptionAmount", c->absorption);
     if (std::any_of(std::begin(c->worn), std::end(c->worn), [](const ItemStack& s) { return !s.empty(); })) {
         w.begin_compound("equipment");
         for (u32 slot = 0; slot < equip::kCount; ++slot) {

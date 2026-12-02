@@ -25,7 +25,7 @@ constexpr double kMotionTolerance = 1.0E-7;
 // The fixed-size values (the longest set is a player's six; a falling block's position fits in two of them); an
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
-constexpr usize kDataEntriesMax = 10 * cb::kEntityDataEntryMax + 6 * 14;
+constexpr usize kDataEntriesMax = 12 * cb::kEntityDataEntryMax + 6 * 14;
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -257,6 +257,8 @@ u32 Tracker::non_default(u32 e) const {
         if (c->bits & cold::kNameVisible) mask |= bit_of(ed::entity::kCustomNameVisible);
         if (c->bits & cold::kSilent) mask |= bit_of(ed::entity::kSilent);
         if (c->ticks_frozen) mask |= bit_of(ed::entity::kTicksFrozen);
+        if (c->bits & cold::kEffectAmbience) mask |= bit_of(ed::living_entity::kEffectAmbience);
+        if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
         if (s_.type[e] == entity_type::kArmorStand) {
             if (c->bits & (cold::kShowArms | cold::kNoBasePlate | cold::kMarker)) mask |= bit_of(ed::armor_stand::kClientFlags);
             for (u32 i = 0; i < 6; ++i)
@@ -265,6 +267,7 @@ u32 Tracker::non_default(u32 e) const {
             mask |= bit_of(ed::mob::kMobFlags);
         }
     }
+    if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
     if (e < s_.players()) {
         mask |= bit_of(ed::living_entity::kHealth);
         if (s_.living_flags[e]) mask |= bit_of(ed::living_entity::kLivingEntityFlags);
@@ -305,6 +308,15 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
         p = cb::put_entity_byte(p, ed::living_entity::kLivingEntityFlags, s_.living_flags[e]);
     if ((mask & bit_of(ed::living_entity::kHealth)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_float(p, ed::living_entity::kHealth, s_.health(e));
+    // What its effects show: the particles of the visible ones, and whether those are all ambient.
+    if (UNLIKELY(mask & (bit_of(ed::living_entity::kEffectParticles) | bit_of(ed::living_entity::kEffectAmbience))) &&
+        entity_type::kInfo[s_.type[e]].living) {
+        if (mask & bit_of(ed::living_entity::kEffectParticles))
+            p = cb::put_entity_particles(p, ed::living_entity::kEffectParticles, s_.effects.particles(s_.slot[e]),
+                                         fx::kColouredParticle);
+        if (mask & bit_of(ed::living_entity::kEffectAmbience))
+            p = cb::put_entity_bool(p, ed::living_entity::kEffectAmbience, c && (c->bits & cold::kEffectAmbience));
+    }
     if (UNLIKELY(c != nullptr)) {
         if (s_.type[e] == entity_type::kArmorStand) {  // ArmorStand.DATA_CLIENT_FLAGS: 4 arms, 8 no base plate, 16 marker
             if (mask & bit_of(ed::armor_stand::kClientFlags))
@@ -341,6 +353,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
         p = cb::put_entity_varint(p, ed::avatar::kPlayerMainHand, ed::serializer::kHumanoidArm, s_.main_hand[e]);
     if (mask & bit_of(ed::avatar::kPlayerModeCustomisation))
         p = cb::put_entity_byte(p, ed::avatar::kPlayerModeCustomisation, s_.skin_parts[e]);
+    if (UNLIKELY(mask & bit_of(ed::player::kPlayerAbsorption)) && e < s_.players())
+        p = cb::put_entity_float(p, ed::player::kPlayerAbsorption, s_.absorption(e));
     return p;
 }
 
@@ -400,7 +414,8 @@ void Tracker::sync_attributes(u32 e) {
 void Tracker::write_data(u32 e, u32 mask, base::ByteBuf& to) {
     data_.clear();
     const Cold* const c = s_.cold(e);
-    u8* entries = data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) + (c ? c->name.size() + 4 : 0));
+    u8* entries = data_.reserve(kDataEntriesMax + 2 + item_bound(item::view(s_.item[e])) + (c ? c->name.size() + 4 : 0) + 7 +
+                                9 * s_.effects.particles(s_.slot[e]).size());
     const u8* end = put_data(entries, e, mask);
     write_packet(to, threshold_, cb::SetEntityData{s_.net_id(e), {entries, static_cast<usize>(end - entries)}});
 }

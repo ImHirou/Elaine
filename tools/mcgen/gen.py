@@ -55,6 +55,7 @@ import worldgen
 import gen_attributes
 import gen_combat
 import gen_damage
+import gen_effects
 import gen_food
 import gen_commands
 import gen_game
@@ -2425,6 +2426,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["lang.hpp"] = gen_commands.emit_lang(hdr, version)
     tables["attributes.hpp"] = gen_attributes.emit(hdr, d, static_regs, game)
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
+    tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

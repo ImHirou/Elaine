@@ -519,7 +519,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     if (c.bits & cold::kSilent) w.put_byte("Silent", 1);
     // (What stands still because nothing here moves it has the flag too; that is not vanilla's NoGravity.)
     if ((ents_.flags[row] & entity::flag::kNoGravity) && body) w.put_byte("NoGravity", 1);
-    if (ents_.shared_flags[row] & (1u << 6)) w.put_byte("Glowing", 1);
+    if (c.bits & cold::kGlowing) w.put_byte("Glowing", 1);  // "if (hasGlowingTag)": not what an effect makes glow
     if (c.ticks_frozen > 0) w.put_int("TicksFrozen", c.ticks_frozen);
     if (!c.tags.empty()) {
         // Entity.tags is a HashSet: they are saved in the order of its buckets, which is the
@@ -551,9 +551,10 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_float("Health", health(row));
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
-        w.put_float("AbsorptionAmount", 0.0f);
+        w.put_float("AbsorptionAmount", ents_.absorption(row));
         w.put_int("current_impulse_context_reset_grace_time", 0);
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
+        write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", 0);
         w.begin_compound("Brain");
         w.begin_compound("memories");
@@ -617,7 +618,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
     } else if (type == gen::entity_type::kArmorStand) {  // ---- ArmorStand
-        w.put_byte("Invisible", (ents_.shared_flags[row] & (1u << 5)) != 0);
+        w.put_byte("Invisible", (c.bits & cold::kInvisible) != 0);
         w.put_byte("Small", 0);
         w.put_byte("ShowArms", (c.bits & cold::kShowArms) != 0);
         w.put_int("DisabledSlots", c.disabled_slots);

@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (5)
+//     u8      version (6)
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -23,6 +23,11 @@
 //     f32     ...its saturation (saturationLevel)                                      not before version 5
 //     f32     ...its exhaustion (exhaustionLevel)
 //     i32     ...and the timer of what its food does to its health (tickTimer)
+//     f32     the hits it has in store (absorptionAmount)                            - this and what follows
+//     u8      k, at most the number of effects there are; then k of its effects        not before version 6
+//             (LivingEntity.activeEffects, in their order), each
+//               u8 the effect, u8 its amplifier, u8 how it is shown (entity::Effect::flags), i32 the ticks it
+//               lasts yet (-1: for ever), u8 h (at most 16) and h x (u8, u8, i32) the same of what lies under it
 //
 // Big-endian, like everything else that is kept (server/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -32,6 +37,7 @@
 #include <span>
 
 #include "base/buf.hpp"
+#include "entity/effects.hpp"
 #include "server/food.hpp"
 #include "server/game_mode.hpp"
 #include "server/inventory.hpp"
@@ -56,10 +62,13 @@ struct PlayerData {
     double fall_distance = 0;
     i32 frozen = 0;
     Food food;  // FoodData; as a new one's where the file says nothing of it (of a version before 5)
+    float absorption = 0.0f;
+    std::vector<entity::Active> effects;  // none where the file says nothing of them (of a version before 6)
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 5;
+inline constexpr u8 kPlayerVersion = 6;
+inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold
 inline constexpr u8 kPlayerOnGround = 1, kPlayerFlying = 2;
 }  // namespace record

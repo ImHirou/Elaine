@@ -77,7 +77,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
-          "respawn", "set_entity_motion", "change_difficulty"}
+          "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -88,6 +88,7 @@ SIGN_SOUNDS = {mc.SOUND[k]: k for k in ("kBlockChestLocked", "kItemDyeUse", "kIt
                                         "kItemHoneycombWaxOn", "kBlockSignWaxedInteractFail")}
 # What the eggs of the section "eggs" make.
 EGG_KINDS = {mc.ENTITY_TYPE[k] for k in ("kPolarBear", "kIronGolem", "kCreeper")}
+EFFECT_NAMES = {v: k[1:] for k, v in mc.EFFECT.items() if k not in ("kCount", "kColouredParticle", "kAmbientAlpha")}
 UUID_RX = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -126,7 +127,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "attribute", "damage", "death", "difficulty", "food", "permissions")
+            "tick", "gamemode", "attribute", "damage", "death", "difficulty", "food", "effect", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -1308,7 +1309,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         # The test world is peaceful, where a player is hurt by nothing that scales with the
         # difficulty and heals by itself (compare.py starts ours as vanilla's is). For both sections,
         # or the one that is played: what is hurt in the first is to be as hurt in the second.
-        if not only or any(word in name for name in ("damage", "death") for word in only):
+        if not only or any(word in name for name in ("damage", "death", "effect") for word in only):
             type_on_console("difficulty normal" if on else "difficulty peaceful")
             type_on_console(f"gamerule minecraft:natural_health_regeneration {'false' if on else 'true'}")
 
@@ -1594,6 +1595,221 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"tp {name_b} {home[b]}")
     run("gamemode creative @a")
 
+    # ---- mob effects: /effect, what a client is told of them, what each does
+    section("effect")
+    if wanted():
+        hurting(True)
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run(f"gamemode survival {name_b}")
+    # (B begins anew: what it has eaten and how it is hurt is what came before's.)
+    if wanted():
+        step(f"B begins anew: /kill {name_b}", lambda: a.say(f"kill {name_b}"), until=gone)
+        back(b)
+
+    def b_speed_is(amplifier: int) -> bool:
+        """B's speed is of this strength, by the last it was told of it."""
+        last = None
+        for kind, data in b.log:
+            if kind == "update_mob_effect":
+                r = mc.Reader(bytes.fromhex(data))
+                if r.varint() and r.varint() == mc.EFFECT["kSpeed"]:
+                    last = r.varint()
+        return last == amplifier
+
+    def b_is_rid_of(effect: str) -> "callable":
+        """until=: B was told that this effect is over, since now."""
+        mark, wanted_id = len(b.log), mc.EFFECT[effect]
+
+        def told(_log) -> bool:
+            for kind, data in b.log[mark:]:
+                if kind == "remove_mob_effect":
+                    r = mc.Reader(bytes.fromhex(data))
+                    r.varint()
+                    if r.varint() == wanted_id:
+                        return True
+            return False
+        return told
+
+    # Every way of writing it, and what each says.
+    run("effect give @s minecraft:speed")                   # thirty seconds of it
+    run("effect give @s minecraft:speed 20")                # a shorter one of the same strength: nothing
+    run("effect give @s minecraft:speed 60 1")              # stronger and longer: it is that one now
+    run("effect give @s speed 5 0")                         # weaker and shorter: nothing
+    run("effect give @s speed 120 0")                       # weaker and longer: it lies under the other - and "failed"
+    run("attribute @s minecraft:movement_speed get")
+    run("effect give @s speed infinite 2 true")             # no particles: no icon
+    run("data get entity @s active_effects[0].amplifier")
+    run("data get entity @s active_effects[0].show_icon")
+    run("data get entity @s active_effects[0].hidden_effect.amplifier")
+    run("data get entity @s active_effects[0].hidden_effect.hidden_effect.amplifier")
+    run("effect clear @s speed")
+    run("effect clear @s speed")
+    run("attribute @s minecraft:movement_speed get")
+    run("effect give @s minecraft:instant_health")          # an instant one: a tick, "0 seconds"
+    run("effect give @s minecraft:instant_health 5 2")
+    run("effect give @s minecraft:night_vision infinite")
+    run("effect give @s glowing 30 0 true")
+    run("effect give @s invisibility 30")
+    run("effect give @s health_boost 30 4")
+    run("effect give @s absorption 30 1")
+    run("data get entity @s AbsorptionAmount")
+    run("effect give @s bad_omen 30 2")                     # heard by everyone near
+    run("effect give @s jump_boost 30 1")
+    run("attribute @s minecraft:safe_fall_distance get")
+    run("effect clear")
+    run("effect clear")
+    run("data get entity @s AbsorptionAmount")
+    run("effect give @s minecraft:nonsense")
+    run("effect give @s speed 0")
+    run("effect give @s speed 1000001")
+    run("effect give @s speed 1 256")
+    run("effect give @s speed infinite -1")
+    run("effect give @s speed 10 1 maybe")
+    run("effect")
+    run("effect give")
+    run("effect give @s")
+    run("effect clear Nobody")
+    run("effect clear @s nonsense")
+    run("effect give @s speed", b)                           # not an operator's
+    # Mobs. Poison takes a point every twenty-fifth tick, down to one; wither every fortieth, to
+    # the end; regeneration gives one every fiftieth - each twice as often a level.
+    fox = "@e[tag=fx,limit=1]"
+    run('summon pig ~ ~ ~3 {Tags:["fx"],NoAI:1b}')
+    # (Its ticks are the game's: how long each of what it has lasts yet is the same on both servers.)
+    run(f"effect give {fox} speed 60 1")
+    run(f"effect give {fox} speed 120 0")
+    run(f"effect give {fox} speed 10 3")
+    run(f"data get entity {fox} active_effects")
+    run(f"effect clear {fox}")
+    run(f"effect give {fox} poison 5 0", ticks=30)
+    run(f"data get entity {fox} Health")
+    run(f"data get entity {fox} active_effects", ticks=80)
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} poison 30 4", ticks=30)          # every tick: down to one, and no further
+    run(f"data get entity {fox} Health")
+    run(f"effect clear {fox}")
+    run(f"effect give {fox} regeneration 4 1", ticks=85)
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} wither 4 0", ticks=85)
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} instant_health 1 0", ticks=3)
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} instant_damage", ticks=25)
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} instant_health 3 0", ticks=6)    # three ticks of it
+    run(f"data get entity {fox} Health")
+    # What stands between a hit and its health: resistance takes a fifth a level, fire resistance all
+    # of a fire, absorption the hit itself.
+    run(f"effect give {fox} resistance 30 1")
+    run(f"damage {fox} 5", ticks=20)
+    run(f"data get entity {fox} Health")
+    run(f"damage {fox} 1 minecraft:out_of_world", ticks=20)  # which nothing resists
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} resistance 30 4")
+    run(f"damage {fox} 5", ticks=20)                         # all of it: nothing
+    run(f"effect clear {fox} resistance")
+    run(f"effect give {fox} fire_resistance 30")
+    run(f"damage {fox} 2 minecraft:on_fire", ticks=20)
+    run(f"damage {fox} 2 minecraft:lava", ticks=20)
+    run(f"effect give {fox} absorption 30 0")
+    run(f"data get entity {fox} AbsorptionAmount")
+    run(f"damage {fox} 3", ticks=20)
+    run(f"data get entity {fox} AbsorptionAmount")
+    run(f"data get entity {fox} Health")
+    run(f"damage {fox} 3", ticks=20)                         # the last of it, and the effect with it
+    run(f"data get entity {fox} AbsorptionAmount")
+    run(f"data get entity {fox} Health")
+    run(f"data get entity {fox} active_effects")
+    run(f"effect give {fox} health_boost 30 2")
+    run(f"effect give {fox} instant_health 1 3", ticks=3)
+    run(f"data get entity {fox} Health")
+    run(f"effect clear {fox}")                               # what it had more than it may have now is gone
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} glowing 30")
+    run(f"effect give {fox} invisibility 30 0 true")
+    run(f"effect clear {fox}")
+    run("kill @e[tag=fx]", ticks=25)
+    run("kill @e[type=item,distance=..8]")
+    # Which hit the cooldown lets through: a fire it is on and a poison that bites every tick take their
+    # turns in the order of its tick - the fire first.
+    run('summon pig ~ ~ ~3 {Tags:["fx"],NoAI:1b,Fire:200s,Health:10f}')
+    run(f"effect give {fox} poison 3 4", ticks=7)
+    run(f"data get entity {fox} Health", ticks=9)
+    run(f"data get entity {fox} Health", ticks=11)
+    run(f"data get entity {fox} Health", ticks=13)
+    run(f"data get entity {fox} Health", ticks=40)
+    run(f"data get entity {fox} Health")
+    run(f"effect give {fox} wither 3 3", ticks=17)
+    run(f"data get entity {fox} Health", ticks=30)
+    run("kill @e[tag=fx]", ticks=25)
+    run("kill @e[type=item,distance=..8]")
+    # What is dead already: healing harms it, harm heals it, and neither poison nor regeneration is its.
+    husk = "@e[tag=fh,limit=1]"
+    run('summon husk ~ ~ ~3 {Tags:["fh"],NoAI:1b}')
+    run(f"effect give {husk} instant_health", ticks=25)
+    run(f"data get entity {husk} Health")
+    run(f"effect give {husk} instant_damage", ticks=3)
+    run(f"data get entity {husk} Health")
+    run(f"effect give {husk} poison")
+    run(f"effect give {husk} regeneration")
+    run(f"effect give {husk} wither 2", ticks=45)
+    run(f"data get entity {husk} Health")
+    run('summon spider ~ ~ ~5 {Tags:["fh"],NoAI:1b}')
+    run("effect give @e[tag=fh] poison")                     # none of the two
+    run("effect give @e[tag=fh] speed 30")                   # both
+    run("effect clear @e[tag=fh]")
+    run("kill @e[tag=fh]", ticks=25)
+    run("kill @e[type=item,distance=..8]")
+    # An effect a tag gives: it is there - and of what it does to attributes, what the tag says.
+    run('summon pig ~ ~ ~3 {Tags:["fx"],NoAI:1b,Glowing:1b,active_effects:[{id:"minecraft:speed",amplifier:1b,duration:400},'
+        '{id:"minecraft:glowing",duration:20,show_particles:0b},{id:"minecraft:nonsense",duration:20},'
+        '{id:"minecraft:slowness",amplifier:2b,duration:100,ambient:1b,hidden_effect:{amplifier:0b,duration:300,show_icon:0b}}]}')
+    # (Which comes first in the list is the order of a map of the JVM's: each is asked for by its name.)
+    speed, slowness = 'active_effects[{id:"minecraft:speed"}]', 'active_effects[{id:"minecraft:slowness"}]'
+    run(f"data get entity {fox} {speed}")
+    run(f"data get entity {fox} {slowness}", ticks=40)
+    run(f"attribute {fox} minecraft:movement_speed get")
+    run(f"data get entity {fox} Glowing")
+    run(f'data get entity {fox} active_effects[{{id:"minecraft:glowing"}}]', ticks=80)   # over, as is the stronger slowness
+    run(f"data get entity {fox} {slowness}")                  # ...what lay under it
+    run(f"attribute {fox} minecraft:movement_speed get")
+    run("kill @e[tag=fx]", ticks=25)
+    run("kill @e[type=item,distance=..8]")
+    # A player, whose ticks are its server's loops: each effect is waited for.
+    run(f"effect give {name_b} instant_damage", ticks=20)
+    run(f"data get entity {name_b} Health")
+    step(f"/effect give {name_b} poison 2", lambda: a.say(f"effect give {name_b} poison 2"), until=b_is_rid_of("kPoison"))
+    run(f"data get entity {name_b} Health")
+    step(f"/effect give {name_b} regeneration 3", lambda: a.say(f"effect give {name_b} regeneration 3"),
+         until=b_is_rid_of("kRegeneration"))
+    run(f"data get entity {name_b} Health")
+    run(f"effect give {name_b} resistance 30 1")
+    run(f"damage {name_b} 5", ticks=20)
+    run(f"effect give {name_b} absorption 30 0")
+    run(f"damage {name_b} 3", ticks=20)
+    run(f"data get entity {name_b} AbsorptionAmount")
+    run(f"effect give {name_b} fire_resistance 30")
+    run(f"damage {name_b} 2 minecraft:on_fire", ticks=20)
+    run(f"effect give {name_b} saturation 1 2", ticks=3)
+    run(f"data get entity {name_b} foodSaturationLevel")
+    run(f"effect give {name_b} glowing 30")
+    run(f"effect give {name_b} invisibility 30 0 true")
+    step(f"/effect give {name_b} speed 1 3: over one that lasts", lambda: (a.say(f"effect give {name_b} speed 60 0"),
+                                                                           a.say(f"effect give {name_b} speed 1 3")),
+         until=lambda _log: b_speed_is(0) and b.log[-1][0] != "update_mob_effect" and
+         next(kind for kind, _ in reversed(b.log) if kind in ("update_mob_effect", "update_attributes")) == "update_attributes")
+    run(f"data get entity {name_b} Health")
+    # It dies: none of it is left to who comes back.
+    step(f"/kill {name_b}, with effects", lambda: a.say(f"kill {name_b}"), until=gone)
+    back(b)
+    run(f"data get entity {name_b} active_effects")
+    run(f"attribute {name_b} minecraft:movement_speed get")
+    run(f"tp {name_b} {home[b]}")
+    run("gamemode creative @a")
+    if wanted():
+        hurting(False)
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -1837,6 +2053,15 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         if st.get("section") != "food" or st["step"].startswith("B begins anew"):
             return [(name, f"health {health!r} food {food}")], []
         return [(name, f"health {health!r} food {food} saturation {saturation!r}")], []
+    if name in ("update_mob_effect", "remove_mob_effect"):
+        eid, effect = r.varint(), EFFECT_NAMES[r.varint()]
+        if name == "remove_mob_effect":
+            return [(name, f"{whose(eid)}: {effect}")], []
+        amplifier, duration, flags = r.varint(), r.svarint(), r.u8()
+        # (Of an effect that came up from under another, how long it lasts yet is as long as the
+        # player's server took over the one above it - loops, not ticks.)
+        left = "<what is left>" if "over one that lasts" in st["step"] and not flags & 8 and amplifier == 0 else duration
+        return [(name, f"{whose(eid)}: {effect} {amplifier} for {left} flags {flags}")], []
     if name == "damage_event":
         eid, kind = r.varint(), mc.load_registry("damage_type")[r.varint()]
         cause, direct = r.varint(), r.varint()
@@ -1875,6 +2100,18 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         eid = r.varint()
         data = mc.read_entity_data(r)
         shown = {mc.DATA["kPose"]: "pose", mc.DATA["kHealth"]: "health", mc.DATA["kAirSupply"]: "air"}
+        if st.get("section") == "effect":
+            # What its effects show: whether it is seen and glows (the two flags of the eight),
+            # the particles - one a visible effect, in the order of a map of the JVM's: sorted - and
+            # whether they are all ambient; a player's hits in store.
+            shown.update({mc.DATA["kEffectParticles"]: "particles", mc.DATA["kEffectAmbience"]: "ambience"})
+            if whose(eid) != "another's":
+                shown[mc.DATA["kPlayerAbsorption"]] = "absorption"
+            if mc.DATA["kSharedFlags"] in data:
+                data[mc.DATA["kSharedFlags"]] = (0, data[mc.DATA["kSharedFlags"]][1] & 0x60)
+                shown[mc.DATA["kSharedFlags"]] = "unseen 32, glowing 64:"
+            if mc.DATA["kEffectParticles"] in data:
+                data[mc.DATA["kEffectParticles"]] = (0, sorted(data[mc.DATA["kEffectParticles"]][1], key=str))
         # (A mob as it appears: vanilla says how healthy it is, ours where that is not its kind's.)
         fresh = whose(eid) == "another's" and st["step"].lstrip("/").split(" ")[0] in ("summon", "tp")
         if "peaceful, and it does" in st["step"]:     # (the health on the way to whole: see set_health)
@@ -1935,10 +2172,15 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") in ("damage", "death", "food") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
+            if st.get("section") in ("damage", "death", "food", "effect") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
                         rows.append(row)
+                    # (Effects that go together go in the order of a map of the JVM's: sorted.)
+                    at = len(rows) - 1
+                    while row[0] == "remove_mob_effect" and at > 0 and rows[at - 1][0] == row[0] and rows[at - 1][1] > rows[at][1]:
+                        rows[at - 1], rows[at] = rows[at], rows[at - 1]
+                        at -= 1
                 appeared.extend(made[1])
                 continue
             if name == "player_chat":
@@ -2191,6 +2433,13 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 rows.append(("  (not compared)", f"a command tree: {sorted(tree['children'])}"))
         if blocks:
             rows.append(("blocks", str(sorted(blocks.items()))))
+        if st.get("section") == "effect":
+            # What a husk and a spider leave is drawn: how many stacks, and of what - so neither the
+            # items that appear nor the answer to their being taken away is compared.
+            if st["step"].startswith("/kill @e[type=item"):
+                rows, appeared = [("  (not compared)", "what the dead left, taken away")], []
+            elif st["step"].startswith("/kill @e[tag=fh"):
+                appeared = [row for row in appeared if row != ("add_entity", "an item")]
         key, again = st["step"], 1
         while key in out:            # a step that is taken more than once is told apart by its turn
             again += 1

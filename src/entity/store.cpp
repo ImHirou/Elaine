@@ -99,6 +99,7 @@ void Store::destroy(u32 ei, Moves& moved) {
         cold_of_slot_[s] = 0;
     }
     attrs.destroy(s);
+    effects.destroy(s);
     slot_gen_[s] = (slot_gen_[s] + 1) & kGenMask;
     if (slot_gen_[s] == 0) slot_gen_[s] = 1;
     free_slots_.push_back(s);

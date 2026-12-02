@@ -88,11 +88,11 @@ void Game::attribute_changed(u32 row, u32 a) {
         // next tick: tick_player_health.)
         if (a == attr::kBlockInteractionRange || a == attr::kEntityInteractionRange || a == attr::kWaypointTransmitRange)
             dirty_[row] |= kAttrDirty;
-        if (a == attr::kMaxHealth && slot < movers_.size()) movers_[slot].attr_update = true;
+        if ((a == attr::kMaxHealth || a == attr::kMaxAbsorption) && slot < movers_.size()) movers_[slot].attr_update = true;
         return;
     }
     const bool physics = (kPhysics >> a) & 1;
-    if (!physics && a != attr::kMaxHealth) return;
+    if (!physics && a != attr::kMaxHealth && a != attr::kMaxAbsorption) return;
     if (slot < movers_.size() && (movers_[slot].kind == gp::kMoverLiving || movers_[slot].kind == gp::kMoverArmorStand)) {
         Mover& mv = movers_[slot];
         if (physics)
@@ -123,6 +123,11 @@ void Game::refresh_attributes(u32 row) {
     if (slot < movers_.size()) movers_[slot].attr_update = false;
     const float most = max_health(row);
     if (health(row) > most) set_health(row, most);
+    // "else if (attribute.is(Attributes.MAX_ABSORPTION)) { if (getAbsorptionAmount() > max) setAbsorptionAmount(max); }"
+    if (const float held = ents_.absorption(row); UNLIKELY(held != 0.0f)) {
+        const float limit = static_cast<float>(ents_.attrs.value(slot, attr::kMaxAbsorption));
+        if (held > limit) ents_.set_absorption(row, limit);
+    }
 }
 
 // What lives and has no tick here: its first tick's look at its speed, and the refresh above,

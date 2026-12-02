@@ -215,11 +215,13 @@ add_library(core STATIC
   src/item/food.cpp
   src/item/combat.cpp
   src/entity/attributes.cpp
+  src/entity/effects.cpp
   src/server/attributes.cpp
   src/server/damage.cpp
   src/server/combat.cpp
   src/server/mining.cpp
   src/server/eating.cpp
+  src/server/effects.cpp
   src/server/loot.cpp
   src/entity/store.cpp
   src/entity/tracker.cpp
@@ -301,6 +303,7 @@ if(MC_TESTS)
       tests/unit/damage_test.cpp
       tests/unit/item_test.cpp
       tests/unit/mining_test.cpp
+      tests/unit/effects_test.cpp
       tests/unit/food_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp

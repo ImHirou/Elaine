@@ -86,6 +86,7 @@ MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGe
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
 PARTICLE = _constants("static_ids.hpp", "particle")
+EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
@@ -486,6 +487,12 @@ class Client:
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
+        # The effects the client knows of an entity - its own, mostly: a vanilla server tells nobody
+        # else's - as handleUpdateMobEffect keeps them: {entity id: {effect id: (amplifier, duration, flags)}},
+        # flags 1 ambient, 2 visible, 4 show icon. And every such packet as it came:
+        # ("update", entity, effect, amplifier, duration, flags with 8 = blend) / ("remove", entity, effect).
+        self.effects: dict[int, dict[int, tuple]] = {}
+        self.effect_log: list[tuple] = []
         self.difficulty = None                 # change_difficulty: (id, locked)
         self.cooldowns: list[tuple] = []       # every cooldown: (group, ticks)
         self.damage_events: list[tuple] = []
@@ -558,6 +565,16 @@ class Client:
         if name == "set_health":
             self.health, self.food, self.saturation = r.f32(), r.varint(), r.f32()
             self.health_log.append((self.health, self.food, self.saturation))
+        elif name == "update_mob_effect":   # ClientboundUpdateMobEffectPacket: entity, effect, amplifier, duration, flags
+            eid, effect, amplifier, duration, flags = r.varint(), r.varint(), r.varint(), r.svarint(), r.u8()
+            assert eid == self.entity_id or eid in self.entities, f"update_mob_effect for unknown entity {eid}"
+            assert not flags & ~15, f"update_mob_effect with flags {flags}"
+            self.effects.setdefault(eid, {})[effect] = (amplifier, duration, flags & 7)
+            self.effect_log.append(("update", eid, effect, amplifier, duration, flags))
+        elif name == "remove_mob_effect":   # ClientboundRemoveMobEffectPacket: entity, effect
+            eid, effect = r.varint(), r.varint()
+            self.effects.get(eid, {}).pop(effect, None)
+            self.effect_log.append(("remove", eid, effect))
         elif name == "cooldown":            # handleItemCooldown: Identifier cooldownGroup, VarInt duration (0: over)
             self.cooldowns.append((r.str(), r.varint()))
         elif name == "change_difficulty":   # handleChangeDifficulty: Difficulty.STREAM_CODEC (its id), locked
@@ -593,6 +610,7 @@ class Client:
                 self.own_data = {}
             if not info["kept"] & 1:
                 self.own_attributes = {}
+            self.effects.clear()            # a new LocalPlayer: the server says again what it has
             self.death_message = None
         r.done()
 
@@ -939,7 +957,7 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
-HEALTH_PACKETS = {"set_health", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
+HEALTH_PACKETS = {"set_health", "update_mob_effect", "remove_mob_effect", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}
 
 
@@ -1374,6 +1392,13 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = (r.f32(), r.f32(), r.f32())
         elif ser == SERIALIZER["kBlockPos"]:
             value = unpack_block_pos(r.u64())
+        elif ser == SERIALIZER["kParticles"]:
+            # ParticleTypes.STREAM_CODEC, a list of: the type, then its options - of the types an
+            # effect shows, the coloured swirl alone has any (ColorParticleOption: an int, ARGB).
+            value = []
+            for _ in range(r.varint()):
+                kind = r.varint()
+                value.append((kind, r.u32()) if kind == EFFECT["kColouredParticle"] else (kind, None))
         else:
             raise AssertionError(f"entity data of serializer {ser} is not known to the test client")
         assert index not in out, f"entity data {index} twice in one packet"

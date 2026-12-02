@@ -1142,6 +1142,92 @@ struct Game::Commands {
                         tr("commands.kill.success.multiple").arg(static_cast<u32>(slots.size())));
     }
 
+    // ---- /effect clear [<targets> [<effect>]]
+    // ---- /effect give <targets> <effect> [<seconds> | infinite] [<amplifier>] [<hideParticles>]
+    // EffectCommands. What is told is CommandResponseTracker's count of the targets something
+    // changed for (NON_ZERO): one of them by its name, more by their number, none an error; what
+    // does not live is not counted at all.
+    struct Tracked {
+        u32 changed = 0;
+        Text only;
+    };
+    static void track(Game& g, Tracked& t, u32 row, bool changed) {
+        if (!changed) return;
+        if (++t.changed == 1) t.only = g.display_name(row);
+    }
+    static i32 effect_feedback(Invocation& in, const Tracked& t, std::string_view key, const Text* effect, const i32* seconds) {
+        std::string k(key);
+        if (t.changed == 0) return in.fail(tr(k + ".failed"));
+        Text message = tr(k + (t.changed == 1 ? ".success.single" : ".success.multiple"));
+        if (effect) message.arg(*effect);
+        if (t.changed == 1)
+            message.arg(t.only);
+        else
+            message.arg(t.changed);
+        if (seconds) message.arg(*seconds);
+        in.success(message);
+        return static_cast<i32>(t.changed);
+    }
+    static i32 effect_clear(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (in.has("targets")) {
+            if (!entities(in, "targets", slots)) return 0;
+        } else {
+            slots.resize(1);
+            if (!self(in, slots[0])) return 0;
+        }
+        Tracked t;
+        if (!in.value("effect")) {  // (the argument: the command itself is a literal of that name)
+            for (const u32 slot : slots)
+                if (const u32 row = g.ents_.by_slot(slot); row != kNone && g.living(row)) {
+                    const bool changed = g.remove_all_effects(row);
+                    track(g, t, g.ents_.by_slot(slot), changed);
+                }
+            return effect_feedback(in, t, "commands.effect.clear.everything", nullptr, nullptr);
+        }
+        const u32 effect = static_cast<u32>(in.integer("effect"));
+        for (const u32 slot : slots)
+            if (const u32 row = g.ents_.by_slot(slot); row != kNone && g.living(row)) {
+                const bool changed = g.remove_effect(row, effect);
+                track(g, t, g.ents_.by_slot(slot), changed);
+            }
+        const Text name = tr(gen::effect::kInfo[effect].description_id);
+        return effect_feedback(in, t, "commands.effect.clear.specific", &name, nullptr);
+    }
+    static i32 effect_give(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!entities(in, "targets", slots)) return 0;
+        const u32 effect = static_cast<u32>(in.integer("effect"));
+        const gen::effect::Info& info = gen::effect::kInfo[effect];
+        // computeDurationInTicks: an instant effect lasts as many ticks as it was given seconds -
+        // one, where it was given none - anything else twenty a second, thirty seconds, or for ever.
+        i32 duration;
+        if (in.has("seconds") || in.has("infinite")) {
+            const i32 seconds = in.has("infinite") ? -1 : static_cast<i32>(in.integer("seconds"));
+            duration = info.instantaneous || seconds == -1 ? seconds : seconds * 20;
+        } else {
+            duration = info.instantaneous ? 1 : 600;
+        }
+        const u32 amplifier = in.has("amplifier") ? static_cast<u32>(in.integer("amplifier")) : 0;
+        const cmd::Value* hide = in.value("hideParticles");
+        // "new MobEffectInstance(effect, duration, amplifier, false, particles)": the icon goes with the particles.
+        const u8 flags = hide && hide->flag ? 0 : entity::Effect::kVisible | entity::Effect::kShowIcon;
+        const u32 source = g.player_of(in.source);
+        const u32 by = source == kNone ? kNone : g.ents_.slot[source];
+        Tracked t;
+        for (const u32 slot : slots)
+            if (const u32 row = g.ents_.by_slot(slot); row != kNone && g.living(row)) {
+                const bool changed =
+                    g.add_effect(row, {duration, static_cast<u8>(effect), static_cast<u8>(amplifier), flags}, by);
+                track(g, t, g.ents_.by_slot(slot), changed);
+            }
+        const Text name = tr(info.description_id);
+        const i32 seconds = duration / 20;
+        return effect_feedback(in, t, "commands.effect.give", &name, &seconds);
+    }
+
     // ---- /damage <target> <amount> [<damageType> [at <location> | by <entity> [from <cause>]]]
     // DamageCommand: one hit of that kind - from a place, or by an entity (what hit) on behalf of
     // another (who is to blame; the same, unless it says so).
@@ -1912,6 +1998,13 @@ void Game::init_commands() {
     r.add("difficulty normal", cmd::kGamemasters, &C::difficulty);
     r.add("difficulty hard", cmd::kGamemasters, &C::difficulty);
     r.add("me <action:message>", cmd::kAll, &C::me);
+    r.add("effect clear [<targets:entities> [<effect:mob_effect>]]", cmd::kGamemasters, &C::effect_clear);
+    r.add(
+        "effect give <targets:entities> <effect:mob_effect> [<seconds:int(1,1000000)> [<amplifier:int(0,255)> "
+        "[<hideParticles:bool>]]]",
+        cmd::kGamemasters, &C::effect_give);
+    r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
+          cmd::kGamemasters, &C::effect_give);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,
           &C::fill);
     r.add(

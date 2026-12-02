@@ -31,6 +31,7 @@
 #define PROTO_GEN_MINING_HPP "proto/gen/v777/mining.hpp"  // destroy times, the tools of items (item/tool.cpp only)
 #define PROTO_GEN_FOOD_HPP "proto/gen/v777/food.hpp"      // what is eaten: the items' consumable and food (item/food.cpp only)
 #define PROTO_GEN_COMBAT_HPP "proto/gen/v777/combat.hpp"  // what a hit reads of the stacks in it (through item/combat.hpp)
+#define PROTO_GEN_EFFECTS_HPP "proto/gen/v777/effects.hpp"  // mob effects: what each is, who is immune, what a potion holds
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"      // the loot tables of blocks (server/loot.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)
