@@ -1,0 +1,17 @@
+# Item stacks
+
+Pass them by value (`item::ItemStack`, 8 bytes); a copy of one with components takes a
+reference on its patch, so move where a copy is not meant. Nothing from a client becomes a stack except
+through `item::read_untrusted`, nothing from a tag except through `item::stack_from_nbt`; the server makes
+a patch of its own with `item::PatchBuilder`. A new component gets a decoder in `src/item/components.cpp`
+written from both of its vanilla codecs (StreamCodec = layout, Codec = ranges) with a test of hand-written
+bytes, and its tag form both ways in `src/item/codec.cpp` (the Codec over NbtOps: what a command spells,
+what `/data get` shows) with its cases in `tools/vanilla/component_probe.py` - the probe asks a vanilla
+server for the tag of every stack it hands it. An item class whose use the server implements (beyond
+placing a block) is entered in `PORTED_ITEMS` (gen_game.py) with every hook it overrides, as a block class
+is in `PORTED_BLOCKS`; `ItemInfo::kind` says which it is (`item_kind::kSpawnEgg`), and its `useOn` is a
+case where `Game::on_use_item_on` asks the item, its `use` one in `Game::on_use_item`. An item that acts by its
+`block_transformer` component (26.x: the axe, the hoe, the shovel are no classes) is not a class to enter: the
+transformer is entered in `PORTED_TRANSFORMERS` (gen_game.py) when every transform of its file is one the
+generator has a table for - it stops at the first that is not - or in `UNPORTED_TRANSFORMERS` with what it
+would take; `world::block_transform` reads the table, `Game::transform_block` runs it.

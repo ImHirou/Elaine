@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Elaine</title>
+    <meta name="description" content="A Minecraft: Java Edition server written from scratch in C++, built for 500 players on one machine.">
+    <meta name="theme-color" content="#0d0f14">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/Monocraft.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top">
+        <div class="top-in">
+            <a class="brand" href="index.html"><img src="logo.svg" alt="" width="32" height="32">Elaine</a>
+            <nav>
+                <a href="index.html" aria-current="page">Home</a>
+                <a href="roadmap.html">Roadmap</a>
+                <a href="start.html">Get started</a>
+                <a href="design.html">Design</a>
+                <a href="contribute.html">Contribute</a>
+            </nav>
+            <div class="out">
+                <a href="https://github.com/ImHirou/Elaine">GitHub</a>
+                <a href="https://ko-fi.com/mcelaine">Ko-fi</a>
+            </div>
+        </div>
+    </header>
+    <main>
+        <section class="hero">
+            <h1>A Minecraft server for <em>500 players</em> on one machine.</h1>
+            <p class="lead">Java Edition 26.3. Written from scratch in C++. Not a fork, not a wrapper.</p>
+            <a class="btn main" href="start.html">Get started</a>
+            <a class="btn" href="https://github.com/ImHirou/Elaine">Source</a>
+        </section>
+        <div class="grid">
+            <div class="card c1">
+                <h3>Fast by design</h3>
+                <p>io_uring, lock-free threads, SIMD. One send per player per tick.</p>
+            </div>
+            <div class="card c2">
+                <h3>Vanilla on the wire</h3>
+                <p>An unmodified client cannot tell it from vanilla.</p>
+            </div>
+            <div class="card c3">
+                <h3>Checked, not guessed</h3>
+                <p>Every system is compared with a real vanilla server before it is called done.</p>
+            </div>
+        </div>
+    </main>
+    <footer>
+        <div>
+            <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+            <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+        </div>
+    </footer>
+</body>
+</html>

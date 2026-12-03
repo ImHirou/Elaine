@@ -1,0 +1,55 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Commands - Elaine</title>
+    <meta name="description" content="Every vanilla command and whether Elaine has it.">
+    <meta name="theme-color" content="#0d0f14">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/Monocraft.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top">
+        <div class="top-in">
+            <a class="brand" href="index.html"><img src="logo.svg" alt="" width="32" height="32">Elaine</a>
+            <nav>
+                <a href="index.html">Home</a>
+                <a href="roadmap.html" aria-current="page">Roadmap</a>
+                <a href="start.html">Get started</a>
+                <a href="design.html">Design</a>
+                <a href="contribute.html">Contribute</a>
+            </nav>
+            <div class="out">
+                <a href="https://github.com/ImHirou/Elaine">GitHub</a>
+                <a href="https://ko-fi.com/mcelaine">Ko-fi</a>
+            </div>
+        </div>
+    </header>
+    <main>
+        <h1>Commands</h1>
+        <p class="lead">Vanilla's commands, with the permission level each needs. A done command may still lack some of its forms.</p>
+        <div class="tools">
+            <input id="q" type="search" placeholder="Search a command: teleport" aria-label="Search" autocomplete="off" spellcheck="false" autofocus>
+            <div class="seg">
+                <button class="btn" data-f="all" aria-pressed="true">All</button>
+                <button class="btn" data-f="1" aria-pressed="false">Done</button>
+                <button class="btn" data-f="0" aria-pressed="false">Not yet</button>
+            </div>
+        </div>
+        <p class="key" id="count"></p>
+        <div id="list" data-list="commands"></div>
+        <noscript><p class="note">This list needs JavaScript.</p></noscript>
+        <script src="data.js"></script>
+        <script src="app.js"></script>
+    </main>
+    <footer>
+        <div>
+            <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+            <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+        </div>
+    </footer>
+</body>
+</html>

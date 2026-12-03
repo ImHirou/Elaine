@@ -1,0 +1,18 @@
+# Block updates
+
+A block's reaction to the world is a case in the hook functions of `server/block_updates.cpp`
+(`neighbor_changed`, `update_shape`, `on_place`, `tick_block`, `random_tick`, `can_survive`), written from the method of
+its class and named after it; which states have which hook is generated (`state::kHooks`). The orders are vanilla's
+and stay: neighbours are told W E D U N S, shapes are asked W E N S D U, ticks run by (time, priority, order of
+scheduling). A block with a `randomTick` is entered in `RANDOM_TICK_KINDS` (gen_game.py) - and in `RANDOM_TICK_ALWAYS`
+unless `world::Dimension` can count when its tick has something to do (as it does for what spreads and what dies):
+a section that is counted as dormant is not ticked, and the `dev` build stops when one changes a block. A block
+whose state is its shape answers in `server/block_shapes.cpp` (`shaped_for_placement`, `shaped_update`): its
+properties are one layout for the whole family (`FAMILY_LAYOUTS` in gen_game.py, checked for every block of it),
+and what it asks of the blocks around it is a bit a state (`state::kConnect`, `state::kWallAbove`: tags, classes
+and shapes, made into tables by gen.py) - never a list of blocks in code. What opens asks its `BlockSetType` (a gate its `WoodType`) for its sounds and for whether a hand or the wind opens it: a field of the block that gen.py puts into `BlockInfo::alt`, never the name of a wood or a metal in code. A block of two halves (`Game::two_halves`) is placed by `Game::place_block` alone - the room above asked for, the upper half set after the lower (`door_placed`, `double_plant_placed`) - and a command sets its halves one by one, as vanilla's does. A class whose `updateShape` only asks
+for the tick of the water in it is entered in `NO_SHAPE_HOOK` (its dry states have no shape hook; the tick of a wet block's
+water is asked for in `Game::update_shape`, for every class at once). A plant (`VegetationBlock`) is entered in
+`PLANT_SUPPORT` with the rule of what it stands on - a tag, mostly - which gen.py makes a bit a state
+(`state::kSupport`); the block names its bit, the code names no rule. New behaviour gets its steps in
+`tools/vanilla/block_probe.py` and is compared with the vanilla server before it is called done.

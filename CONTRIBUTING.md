@@ -58,7 +58,7 @@ python3 tests/integration/run.py build/release/elaine -k join    # one scenario
 tools/check.py -k join --unit 'Cfb8*'                   # the three lines above in one, saying only what failed
 ```
 
-The full list of commands is in AGENTS.md ("Commands").
+The commands are in AGENTS.md ("Commands"), all of them in docs/commands.md.
 
 ## Done means
 
@@ -70,7 +70,7 @@ The full list of commands is in AGENTS.md ("Commands").
   ```
   `tools/check.py full` does both of these.
 - New behaviour has its test: a packet layout a unit test that decodes it field by field, a flow an
-  integration scenario, physics a recording (AGENTS.md, "Testing rules" and "Conventions").
+  integration scenario, physics a recording (docs/testing.md and docs/conventions/).
 - What a client can observe was compared with vanilla, and the pull request says how: *verified
   against the jar*, *compared with a vanilla server (probe, result)*, or *not verified*. All three
   are acceptable answers; a missing one is not.
@@ -78,7 +78,7 @@ The full list of commands is in AGENTS.md ("Commands").
   edited by hand.
 - Every new source file begins with `// SPDX-License-Identifier: GPL-3.0-or-later` (`#` in Python,
   shell and CMake).
-- The Status table in AGENTS.md and the goals in README.md still tell the truth.
+- The Status table in docs/status.md and the goals in README.md still tell the truth.
 
 `tools/ci/checks.sh` runs the cheap half of this list (headers, formatting, the roadmap); CI runs
 all of it.

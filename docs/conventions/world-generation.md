@@ -1,0 +1,97 @@
+# World generation
+
+`src/worldgen` is a port of 26.3's generator, and it is right when a chunk is vanilla's for the
+same seed, block for block. Never from memory, and not from what is known of 1.18 - 1.21: 26.x rewrote it. The density
+functions are run from what vanilla *compiled* (`mcgen.py worldgen` dumps the samplers; `gen_worldgen.py` makes the
+program of them), not from the data pack's JSON: a sampler class that is new in the dump is ported in `density.cpp` -
+both `value` and `volume`, which are two methods in vanilla and not the same bits - and entered in `SAMPLERS`. Keep
+vanilla's expressions, in float where it has float, and its *order of questions*: a context's caches answer by what
+they were asked before, a biome search by the search before it, an aquifer by which cell was asked first. A random
+draw is of the source vanilla has at that place (`random.hpp`: separate types, no virtual call). The material rule
+is run from tables of the jar's rule files (`MaterialTables` in gen_worldgen.py: a named rule compiled wherever it is
+named, a type that is new stops the generator); what a rule or a condition means is a case in `material.cpp`, written
+from its class - with what the class remembers for a column or a block, and nothing more. A draw is a statement of
+its own wherever two stand in one expression (`carver.cpp`): Java evaluates left to right, C++ as it likes. New behaviour gets
+a script in `WorldgenGolden.java` - the jar's own classes asked, their answers written down, floats as bits; a whole
+chunk step by step through `ChunkMaker` - `mcgen.py worldgen golden --emit`, and a test in
+`tests/unit/worldgen_test.cpp` that replays it, and is then held to a vanilla server
+(`tools/vanilla/compare.py terrain_probe`: what vanilla saved of chunks nothing has run in), before it is called done. A generator is called by several workers
+at once: what a call works with is its thread's (`generator.cpp`), and a chunk's terrain reads nothing of another chunk.
+What reaches from one chunk into another - features - is done in `ChunkGenerator::decorate`, an area of sixteen chunks a
+task, in the order of `world/gen_pipeline.hpp`; a change there is held to `tests/unit/gen_pipeline_test.cpp` (the same
+chunks the long way, by any order of requests, with what is kept thrown away at random).
+**Features** (`feature.*`, `region.*`): what a biome puts into a chunk is tables (`tools/mcgen/gen_features.py`, from the jar's
+`placed_feature/` and `feature/` and from `features.json` - the one order vanilla sorts all biomes' features into, which seeds
+each feature's random source); what a kind of placement or a type of feature *does* is a function written from its class.
+A type is ported by its function in `feature.cpp`, its name in `PORTED_FEATURES` (gen_features.py; a type in neither that
+list nor `UNPORTED_FEATURES` stops the generator) and its table; what is made of an unported type is left out of a
+decoration (`Placed::ported`), and nothing else moves by that. A predicate that asks only which block state is at a place - a
+tag, blocks, a fluid, "solid", a sturdy face - is a set of block states made by the generator, never a list in code; the
+sets are held to vanilla's own predicates over every state (`WorldgenFeature.StateSetsAreVanillasPredicates`). Keep
+`FeaturePlacer`'s order - a placement makes all its positions, with all their draws, before the first goes on - and every
+draw a statement of its own. Code reads and writes the world through `worldgen::Region` only: its rules of the edge are about
+the nine chunks around the one decorated, so a chunk comes out the same in any rectangle. `Math.sin` and `Math.cos` are
+`jmath::sin` and `jmath::cos`, never the C library's (HotSpot's last bit is its own): they are the JVM's for the arguments
+it was asked about, so a new formula that makes an angle of a float is a domain in `WorldgenMath.java` first (its sine in
+C++ and in Java are one algorithm: change both or neither). What the code asks of a block state by itself - is it a
+liquid, may snow lie on it, does its face occlude - is a set too, with a name (`kSet...`: made by gen_features.py from
+what the extractors say, never worked out from memory of what a block is). Whether a block can stay where a feature puts
+it (`canSurvive`: `survive.hpp`) is a set the jar made wherever the block asks about one block only; a class that asks
+more is a rule written from it (`_survive_row` in gen_features.py, a case in `survives`), of sets with names that the
+golden script has too - and every rule is held to the method itself in worlds drawn at random
+(`WorldgenFeature.BlocksStayWhereVanillasWould`). A state provider is a row; what one can come to give (`outcomes`) is
+known to the generator, which makes the tables a feature looks the state up in. New behaviour gets its records in
+`WorldgenFeatures.golden` (`mcgen.py worldgen golden --emit`, `tests/unit/feature_test.cpp`): a kind of feature is entered in
+`KINDS_TO_ATTEMPT` with biomes that have it - it is placed there again and again, on what the attempts before left, and
+every attempt compared - and whole decorations follow by themselves ("ported"). **Trees** (`tree.cpp`, tables: `gen_trees.py`): a trunk
+placer, a foliage placer, a root placer, a decorator is a function named after its class, and a row of numbers; a type that is new
+stops the generator. The blocks a tree set are kept in `JavaHashSet`s and nothing else - a decorator walks them with a draw a block, and
+`updateLeaves` takes leaves off them - because the order of a Java `HashSet` is part of the outcome (`java_hash.*`: written from how
+OpenJDK's HashMap behaves, buckets that become trees included, and held to a JVM's sets by `AHashSetOfPositionsHasTheJvmsOrder`; never
+a `std::unordered_set`, never sorted). A property of a state is read and set through `worldgen/props.hpp` (`ft::Prop`: a name and its
+values, entered in `PROPS` of gen_trees.py), never by a table of states written out. What `BlockState.updateShape` does at a tree's
+edge is a rule a class in `worldgen/shape.hpp`, entered in `SHAPES` (gen_trees.py) and held to the method itself in worlds drawn at
+random (`BlocksTakeTheShapeVanillasWould`); a class without a rule is counted when it is met (`Region::Counts::unported_shapes`), and
+tests and probes hold that at nothing - port the class then, do not guess. `Math.pow` and `Math.log` have no table of the JVM's
+answers (their arguments are doubles): `jmath::pow` and `jmath::log` are the nearest double to the true value, which HotSpot's mostly
+is - so nothing may hang on their last bit. What uses them rounds to a whole number (`speleothem_height`: the C library's functions
+where that number is plain, our own where it is within a millionth of the next), and is held to the JVM's whole numbers by the
+hundred thousand; a new use is written the same way and gets its own numbers in `WorldgenMath.java`. **Structure templates** (`template.cpp`, tables: `gen_templates.py`): a template is the jar's `.nbt` as the game holds it once it is loaded - the extractor writes its
+blocks in the order `StructureTemplate` keeps them, and `BlockState.rotate` of every state - never read from the file by a reader of our own; a processor is a row and a
+case, a type that is new stops the generator, and so does a block of a template that takes a fluid or carries a block entity in a way the code has no word for
+(`check_liquids`, `check_block_entities`). Keep `placeInWorld`'s order: the draw for the palette though there is one, every block through the processors before one is
+set, then the water, then the edge, then every block told of its six neighbours (`update_from_neighbour_shapes`). A block entity a feature fills in is written as the tag
+the chunk in the making saves (`end_block_entity`), and the golden test holds every such tag to the jar's as text. Where two part, `WORLDGEN_TRACE` and
+`FEATURE_TRACE` (`<kind>:<chunk x>:<chunk z>:<attempt>`) have both sides say every block that attempt sets. `mcgen.py
+pseudo` writes a value that is assigned twice (`x = y = f()`, a `dup`) as two calls: where two draws stand in a row with
+the same arguments, look at `javap -c`. Then it is held to a vanilla server by `tools/vanilla/compare.py feature_probe`
+before it is called done.
+**Structures** (`structure.*`, `starts.*`, tables: `gen_structures.py`): what starts in a chunk is a function of the seed and the chunk
+(`ChunkGenerator::make_starts`, a square of 16 x 16 chunks a task), and what a start may ask is what vanilla's `structure_starts` asks:
+the climate through the chunk's one sampler (`StartClimate` - in vanilla's order of questions, like everything that goes through a
+context with caches) and a column of terrain (`base_height`, `base_column`: no chunk, no structure's bend in it) - never a chunk. A
+structure is made when it is entered in `PORTED_STRUCTURES`, and a structure set is ported whole or not at all: the generator stops at
+one ported in part, because the structures of a set that is tried share the sampler, and one left out would leave its questions out.
+One that is not ported is in the tables all the same - its place in the registry is another's seed - and in a world as vanilla has a
+structure whose biomes a data pack emptied, which is the world `structure_probe.py` holds a server of some structures to. A world has
+the structures it was made with (`world.json`), not the ones the server has come to make since. A square of starts is bytes without
+pointers (`starts.hpp`) that nothing changes once it is made; what a thread finds out late - where a stronghold moved to - is the
+thread's own (`RingSearch`), never the world's. What a chunk's terrain adds for the structures in it is `Beard` (`beard.*`), bound
+to the chunk's context (`NoiseChunk`'s, never a column's): `value` and `volume` are vanilla's two methods and stay two, the sum is
+of floats in the order the pieces and then the joints come, and the kernel is the JVM's table (`beard.bin`), not a `pow` of ours. A chunk's references to the starts of one structure are in the order of fastutil's
+`LongOpenHashSet` (`java_hash.*`, held to the real one), those of different structures in the order of the registry - vanilla's
+order there is where the JVM put its objects. **A structure made by code** (`pieces.*`) is two functions written from its classes:
+how it starts (`make_start`: `findGenerationPoint`, then the biome of the place, then the pieces - what the pieces draw is drawn
+last, as in `Structure.generate`) and what placing a piece does (`postProcess`, on `Placing`: `StructurePiece`'s helpers by their
+names, in the piece's own coordinates). The states a piece sets are named in `PIECE_STATES` (gen_structures.py) and nowhere else;
+a set of blocks it asks about is a `PIECE_SETS` row; mirroring and turning a state is the JVM's table (`worldgen_turns.bin`), never
+a rule of ours. A piece is what its structure made it: what placing teaches it and the next chunk needs goes into the chunks
+(`Region::latest_note` / `put_note`), and a piece that fits into one chunk needs none. A mob a piece makes is the tag it is to be
+made of (`add_mob`: id, place, rotation), and what making it draws from the region's source (`Mob.finalizeSpawn`: three draws; a
+cat's look and voice) is drawn where vanilla draws it - the next thing in the chunk that asks that source (the pyramid's cellar, a
+patch of sculk) goes on from there, and the golden holds the source after every chunk. A block of a structure that a tree or a
+template comes to stand against is told (`updateShape`): its class needs a rule in `worldgen/shape.hpp` (stairs, fences and chests
+have theirs, shared with the game in `world/shapes.hpp`), or the tests' `unported_shapes` will say so. New behaviour gets its script
+in `WorldgenStructures.golden` - a ported structure gets its sites there by itself: what starts around each as tags, and the area
+about it decorated, chunk for chunk - and its test in `tests/unit/structure_test.cpp`, then `compare.py structure_probe` before it
+is called done.

@@ -1,0 +1,76 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Design - Elaine</title>
+    <meta name="description" content="Why Elaine is fast: threads, rings, batching and data layout.">
+    <meta name="theme-color" content="#0d0f14">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/Monocraft.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top">
+        <div class="top-in">
+            <a class="brand" href="index.html"><img src="logo.svg" alt="" width="32" height="32">Elaine</a>
+            <nav>
+                <a href="index.html">Home</a>
+                <a href="roadmap.html">Roadmap</a>
+                <a href="start.html">Get started</a>
+                <a href="design.html" aria-current="page">Design</a>
+                <a href="contribute.html">Contribute</a>
+            </nav>
+            <div class="out">
+                <a href="https://github.com/ImHirou/Elaine">GitHub</a>
+                <a href="https://ko-fi.com/mcelaine">Ko-fi</a>
+            </div>
+        </div>
+    </header>
+    <main>
+        <h1>Design</h1>
+        <p class="lead">Performance is the product. When speed and elegance disagree, speed wins.</p>
+        <div class="grid">
+            <div class="card c1">
+                <h3>Three kinds of threads</h3>
+                <p>Reactor threads own the sockets, one io_uring each. One tick thread owns all game state. Workers read files, compress and generate. They share nothing mutable.</p>
+            </div>
+            <div class="card c2">
+                <h3>No locks</h3>
+                <p>Threads exchange data only through single-producer, single-consumer rings. No mutex on any per-packet or per-tick path.</p>
+            </div>
+            <div class="card c3">
+                <h3>One send per player per tick</h3>
+                <p>A tick's packets go into one buffer per player. All buffers are encrypted in one batch, eight streams interleaved, then sent once.</p>
+            </div>
+            <div class="card c1">
+                <h3>Serialize once</h3>
+                <p>What goes to more than one player is encoded, framed and compressed once, then copied.</p>
+            </div>
+            <div class="card c2">
+                <h3>Data follows access</h3>
+                <p>Entities are parallel arrays, not objects. Hot paths have no heap allocation, no virtual calls, no exceptions.</p>
+            </div>
+            <div class="card c3">
+                <h3>Bytes are the cost</h3>
+                <p>With encryption on, every outbound byte is an AES block. A byte saved in a packet for N viewers is saved N times.</p>
+            </div>
+            <div class="card c1">
+                <h3>The jar is the specification</h3>
+                <p>Packet layouts, ids and behaviour are read from the official jar and compared with a running vanilla server. Nothing is written from memory or a wiki.</p>
+            </div>
+            <div class="card c2">
+                <h3>A number, or it is not faster</h3>
+                <p>A performance change comes with before and after from the benchmarks: release build, same machine.</p>
+            </div>
+        </div>
+    </main>
+    <footer>
+        <div>
+            <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+            <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+        </div>
+    </footer>
+</body>
+</html>

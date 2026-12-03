@@ -28,9 +28,10 @@ fi
 
 python3 tools/mcgen/mcgen.py check || fail=1
 
-# The roadmap is generated from the jar's block classes: it needs the cache `mcgen.py setup` leaves.
+# The roadmap, and the site's list of blocks and commands, are generated from the jar's block classes and its
+# commands: they need the cache `mcgen.py setup` leaves.
 python3 tools/mcgen/roadmap.py --check || {
-    echo "docs/blocks-roadmap.md is stale: python3 tools/mcgen/roadmap.py"
+    echo "docs/blocks-roadmap.md or site/data.js is stale: python3 tools/mcgen/roadmap.py"
     fail=1
 }
 

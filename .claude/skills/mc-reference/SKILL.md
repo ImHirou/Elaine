@@ -293,7 +293,7 @@ The vanilla server takes `--world <name>` (and `--universe <dir>`): another worl
 - Static block/item/entity ids are assigned at runtime: they come only from `mcgen.py reports`, which executes the
   jar — ask the user first (see AGENTS.md).
 - To observe vanilla's runtime behaviour (packet order, timings), the vanilla server may be run from
-  `.cache/vanilla-server/` under the rules in AGENTS.md ("The vanilla server as a reference"). Never touch
+  `.cache/vanilla-server/` under the rules in docs/vanilla-reference.md ("The vanilla server as a reference"). Never touch
   `eula.txt`. `tools/vanilla/entity_probe.py` records what one bot is told about another on any server
   and diffs two recordings - the bytecode says what a packet looks like, this says when vanilla sends it
   (it is how the server-side simulation of players, saved `OnGround`, and the lazily created attributes

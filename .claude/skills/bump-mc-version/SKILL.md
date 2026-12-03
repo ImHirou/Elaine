@@ -79,5 +79,5 @@ cmake --build --preset dev && ASAN_OPTIONS=detect_leaks=1 python3 tests/integrat
 The integration client reads ids and the protocol number from the generated headers, so it follows the bump; its
 parsers do not — a layout you changed in C++ must be changed there too.
 
-Finally update the Status table in `AGENTS.md`, and tell the user which layouts changed and that a real-client join
+Finally update the Status table in `docs/status.md`, and tell the user which layouts changed and that a real-client join
 test on NEW is still theirs to do.

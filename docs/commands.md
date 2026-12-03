@@ -1,0 +1,58 @@
+# Commands
+
+Every command with its notes. The short list is in AGENTS.md.
+
+```sh
+cmake --preset release && cmake --build --preset release   # -O3, x86-64-v3, LTO  -> build/release/elaine
+cmake --build --preset release --target server_exe         # while iterating: only what is about to be run - server_exe
+                                                           # (elaine), unit_tests or bench, several may be named. Each is
+                                                           # an LTO link of the whole program: 10 s alone, 40 s when all
+                                                           # three run at once, which is what a build without --target does
+ctest --preset release                                     # unit tests + integration tests; wants server_exe and unit_tests
+tools/check.py -k chest --unit 'Container*'                # build what these need, run them, print a line a step and only
+                                                           # what failed; --failed: the scenarios that failed last time;
+                                                           # `tools/check.py full`: everything "done" asks for (the verify skill)
+cmake --preset dev && cmake --build --preset dev           # Debug + ASan/UBSan + DCHECKs; --target server_exe is all the
+                                                           # line below needs: no tests, no benchmarks, a third fewer files
+ASAN_OPTIONS=detect_leaks=1 python3 tests/integration/run.py build/dev/elaine   # must be clean before "done"
+
+build/release/unit_tests --gtest_filter='Cfb8*'            # one unit suite
+python3 tests/integration/run.py build/release/elaine -k join   # one scenario; --slow adds the timer tests (15 s .. 5 min);
+                                                           # -j 0: sixteen side by side, the longest first (all of them:
+                                                           # 50 s, not five minutes); several binaries are one pool
+python3 tests/integration/run.py build/release/elaine -k crowd_500 --slow   # 500 bots in sight of each other: tick time, bytes
+build/release/bench [filter]                               # micro-benchmarks (release/native builds only); `bench tracker` = entities,
+                                                           # `bench item` / `bench menu` / `bench pickup` = items, `bench nbt` / `bench text`,
+                                                           # `bench craft` / `bench furnace` / `bench collide` / `bench clip` / `bench blast` = blocks,
+                                                           # `bench physics` = an entity's tick, by what it is doing (ns per entity),
+                                                           # `bench command` = reading a command line, encoding its answer,
+                                                           # `bench attributes` = asking, changing and telling an attribute
+build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
+                                                           # (`level-seed`, `level-type` - minecraft:normal, the default as in
+                                                           # vanilla, or minecraft:flat - say what a world that is made new is,
+                                                           # `generate-structures` whether it has the structures this server makes)
+                                                           # (`difficulty`: peaceful, easy, normal - the default here - or hard; `natural-health-regeneration`
+                                                           # and `pvp`: the game rules of those names; `players-sleeping-percentage`:
+                                                           # that rule too - how many of a hundred must sleep for a night to pass)
+                                                           # (`gamemode` and `force-gamemode`: what a newcomer is, and whether
+                                                           # everyone who joins is; creative unless it is set)
+                                                           # (and `random-tick-speed`, `advance-time`, `water-source-conversion`,
+                                                           # `lava-source-conversion` and `tick-rate`: game rules, and what
+                                                           # `/tick rate` begins at, in vanilla)
+                                                           # (`generation-cache-mb`: how much of what the generator made beyond
+                                                           # what was asked for is kept for the chunks beside it)
+                                                           # its stdin is the console: `op <name>` there makes the first operator
+                                                           # the world is kept in ./world (--level-name=<dir>; --level-name= keeps
+                                                           # nothing): a directory with a vanilla world in it is imported first
+
+./install.sh                                               # a fresh clone, once: packages, the jar, the generated tables, a release
+                                                           # build (it runs Mojang's code - see "Protocol data")
+python3 tools/mcgen/mcgen.py --help                        # protocol data pipeline
+python3 tools/mcgen/mcgen.py setup                         # only the tables: whatever of fetch / reports / blockdata / gamedata /
+                                                           # worldgen is not done yet, then generate, then compare with the lock
+python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact that only exists at runtime (shapes, hooks,
+                                                           # fields, attributes, enums, menus): see the mc-reference skill
+python3 tools/mcgen/roadmap.py                             # after porting a block class or adding a command: docs/blocks-roadmap.md, site/data.js (--check: stale?)
+```
+
+Other presets: `native` (`-march=native`, for the production box), `profile` (frame pointers + `-g`, for `perf`).

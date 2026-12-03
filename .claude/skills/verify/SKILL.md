@@ -77,4 +77,4 @@ timings go wrong, scenarios fail that would not have).
 ## Not this skill's
 
 Benchmarks and anything about speed: the `perf` skill. Comparing with the vanilla server: the probes in
-`tools/vanilla/` (AGENTS.md, "The vanilla server as a reference").
+`tools/vanilla/` (docs/vanilla-reference.md, "The vanilla server as a reference").

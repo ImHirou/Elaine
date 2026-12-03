@@ -1,0 +1,56 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Get started - Elaine</title>
+    <meta name="description" content="Build and run Elaine: requirements and four commands.">
+    <meta name="theme-color" content="#0d0f14">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/Monocraft.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top">
+        <div class="top-in">
+            <a class="brand" href="index.html"><img src="logo.svg" alt="" width="32" height="32">Elaine</a>
+            <nav>
+                <a href="index.html">Home</a>
+                <a href="roadmap.html">Roadmap</a>
+                <a href="start.html" aria-current="page">Get started</a>
+                <a href="design.html">Design</a>
+                <a href="contribute.html">Contribute</a>
+            </nav>
+            <div class="out">
+                <a href="https://github.com/ImHirou/Elaine">GitHub</a>
+                <a href="https://ko-fi.com/mcelaine">Ko-fi</a>
+            </div>
+        </div>
+    </header>
+    <main>
+        <h1>Get started</h1>
+        <p class="lead">Linux 6.0+ on x86-64 (AVX2, AES-NI). GCC 15+ or a recent Clang.</p>
+<pre><span class="p">$</span> git clone https://github.com/ImHirou/elaine
+<span class="p">$</span> cd elaine
+<span class="p">$</span> ./install.sh                                <span class="c"># packages, Mojang's jar, generated tables, build</span>
+<span class="p">$</span> build/release/elaine --online-mode=false    <span class="c"># join localhost with a 26.3 client</span></pre>
+        <p class="note"><code>install.sh</code> downloads Mojang's server jar under
+            <a href="https://aka.ms/MinecraftEULA">Mojang's terms</a>. The protocol tables are generated from it and
+            are not in the repository.</p>
+        <h2>Good to know</h2>
+        <ul>
+            <li>Any <code>server.properties</code> key works as <code>--key=value</code>.</li>
+            <li>The world is kept in <code>./world</code>. A vanilla world put there is imported.</li>
+            <li>Stdin is the console: <code>op &lt;name&gt;</code> makes the first operator.</li>
+            <li>Tests: <code>ctest --preset release</code>.</li>
+        </ul>
+    </main>
+    <footer>
+        <div>
+            <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+            <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+        </div>
+    </footer>
+</body>
+</html>

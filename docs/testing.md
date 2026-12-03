@@ -1,0 +1,47 @@
+# Testing rules
+
+The whole of them; AGENTS.md has the gate.
+
+- Every packet layout gets a unit test that decodes field by field (`tests/unit/wire_test.cpp` pattern) and,
+  if it is part of a flow, an assertion in `tests/integration/run.py`.
+- `tests/integration/mcproto.py` is an independent implementation (own framing, zlib, OpenSSL via
+  ctypes). Keep it independent: never import server code or copy constants other than the generated ids.
+  Its `Client` keeps a model of the entities it was shown (`c.entities`) and of its own menu (`c.slots`,
+  `c.cursor`), written from the vanilla client's handlers; scenarios assert on that model, and `settle()`
+  waits whole server ticks. `server_menu()` in run.py makes the server send its whole menu (a click with
+  a stale state id): the way to see what the server holds rather than what the client believes.
+- Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
+  when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
+  a flat one (`Server` says `level-type=minecraft:flat`; the server's own default is terrain) unless the scenario
+  asks for terrain (`@test(level_type="minecraft:normal")`), and so do the probes that start ours (`compare.py`,
+  `block_probe.py`) -
+  and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):
+  grass under a block that was placed dies whenever chance has it, and what a scenario is told must not depend on when.
+  Its server ticks five times as fast as vanilla's (`tick-rate=100`, `TICK_RATE` in run.py): a scenario counts
+  ticks, not seconds, so that is a fifth of the waiting. One that measures ticks or times something by the clock
+  asks for vanilla's rate (`@test(tick_rate=20)`: the crowds, `heavy_stacks`), and a window in seconds is a number
+  of ticks times `srv.tick`. What a worker does takes its own time, not ticks: a scenario waits for it (the chunks
+  of a view: `sync_chunks`), never a number of ticks. A server of a world of terrain that is new is waited for until it
+  says where the world begins (`Server` in run.py does): its first chunks are made before the game runs.
+  A world that comes back is compared as frames: the chunks one client was sent before, another after, byte
+  for byte (`frames()`). A vanilla world for the import is written out by hand (`anvil_world()` in run.py, from
+  the jar's layouts), as NBT is.
+- NBT in tests is written out by hand, never by the code under test: `tests/unit/nbt_bytes.hpp` (C++) builds
+  tags from the layouts in the jar, `mc.nbt()` / `Reader.nbt()` in mcproto.py are the test client's own
+  reader and writer (`mc.snbt()` prints a value; a dict keeps the wire's entry order, so `mc.nbt(read) ==
+  mc.nbt(expected)` compares bytes). What a *codec* makes of a tag is not a layout and cannot be checked by
+  reading alone: extend `tools/vanilla/component_probe.py` and compare with the vanilla server.
+- The integration tests prove framing, crypto, compression and sequencing. They do **not** prove that a
+  layout matches the vanilla client — that comes from reading the jar. Say "verified against the jar"
+  or "not verified" in your summary; a real-client check is the user's to run.
+- Scenarios run side by side (`run.py -j`, which ctest and `tools/check.py` use), each in a process of its own:
+  a scenario shares nothing with another - no fixed port, no file outside its own world - and waits for events
+  (`settle()`, `wait_log()`), not for an amount of time. One that measures the server's ticks with every core
+  to itself (the crowds of `--slow`) is `@test(alone=True)` and runs after the rest; one that fills cores and measures nothing
+  (a world of terrain, `many_players`) is `@test(heavy=True)`: after the pool, two at a time on eight threads. A client joins with the smallest view (`join()`'s
+  default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
+- Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
+  the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
+  (The dev build leaves the sanitizers off seven files: the terrain's arithmetic - noise, density, biomes, aquifers,
+  the surface, the carvers. A chunk with its features needs the terrain of 96, and instrumented it took the scenarios
+  of such worlds a minute each; CMakeLists.txt has the numbers. Everything that places a feature keeps them.)

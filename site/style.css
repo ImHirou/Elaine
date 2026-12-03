@@ -1,0 +1,499 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+
+/* Monocraft: SIL OFL 1.1, fonts/OFL.txt. */
+@font-face {
+    font-family: "Monocraft";
+    src: url("fonts/Monocraft.woff2") format("woff2");
+    font-display: swap;
+}
+
+:root {
+    --bg: #0d0f14;
+    --panel: #161922;
+    --edge: #2a2f3d;
+    --edge-light: #3a4154;
+    --shadow: #05060a;
+    --text: #d7dbe6;
+    --muted: #8a90a3;
+    /* The logo's three bands, bottom to top. */
+    --azure: #3fa9f5;
+    --peri: #7c93ff;
+    --violet: #a385ff;
+    color-scheme: dark;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    background: var(--bg);
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 "Monocraft", ui-monospace, monospace;
+    font-variant-ligatures: none;
+    -webkit-font-smoothing: none;
+    font-smooth: never;
+    text-rendering: optimizeSpeed;
+}
+
+a {
+    color: var(--azure);
+    text-decoration: none;
+}
+
+a:hover {
+    color: #fff;
+    text-decoration: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 4px;
+}
+
+:focus-visible {
+    outline: 2px solid var(--violet);
+    outline-offset: 2px;
+}
+
+/* Header */
+
+.top {
+    background: var(--panel);
+    /* Three lines, as in the logo. */
+    box-shadow: 0 2px 0 var(--violet), 0 4px 0 var(--peri), 0 6px 0 var(--azure);
+    margin-bottom: 6px;
+}
+
+.top-in {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 0 16px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 24px;
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 0;
+    color: #fff;
+    font-size: 24px;
+    line-height: 1;
+}
+
+.brand:hover {
+    text-decoration: none;
+}
+
+.brand img {
+    width: 32px;
+    height: 32px;
+}
+
+nav {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 1;
+    column-gap: 4px;
+}
+
+nav a {
+    padding: 14px 10px 10px;
+    color: var(--muted);
+    border-bottom: 4px solid transparent;
+}
+
+nav a:hover {
+    color: #fff;
+    text-decoration: none;
+    border-bottom-color: var(--edge-light);
+}
+
+nav a[aria-current] {
+    color: #fff;
+    border-bottom-color: var(--peri);
+}
+
+.out {
+    display: flex;
+    gap: 16px;
+}
+
+.out a {
+    color: var(--muted);
+}
+
+.out a:hover {
+    color: #fff;
+}
+
+/* Page */
+
+main {
+    flex: 1;
+    width: 100%;
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 40px 16px 56px;
+}
+
+h1,
+h2,
+h3 {
+    margin: 0;
+    font-weight: normal;
+    color: #fff;
+    line-height: 1.25;
+}
+
+h1 {
+    font-size: 32px;
+    margin-bottom: 16px;
+}
+
+h2 {
+    font-size: 20px;
+    margin: 40px 0 12px;
+}
+
+h3 {
+    font-size: 16px;
+    margin-bottom: 8px;
+}
+
+p {
+    margin: 0 0 12px;
+    max-width: 68ch;
+}
+
+.lead {
+    color: var(--muted);
+    margin-bottom: 28px;
+}
+
+.hero {
+    padding: 32px 0 8px;
+}
+
+.hero h1 {
+    font-size: 40px;
+    max-width: 20ch;
+}
+
+.hero h1 em {
+    font-style: normal;
+    color: var(--peri);
+}
+
+/* Minecraft's button: light edge above and to the left, dark below and to the right. */
+.btn {
+    display: inline-block;
+    padding: 8px 18px;
+    margin: 8px 12px 0 0;
+    color: #fff;
+    background: #3d4458;
+    border: 2px solid var(--shadow);
+    box-shadow: inset 2px 2px 0 #646d88, inset -2px -2px 0 #262b39;
+}
+
+.btn:hover {
+    color: #fff;
+    text-decoration: none;
+    background: #4a5370;
+    border-color: #fff;
+}
+
+.btn.main {
+    background: #4d5fc4;
+    box-shadow: inset 2px 2px 0 #8e9cff, inset -2px -2px 0 #33408c;
+}
+
+.btn.main:hover {
+    background: #6074e0;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 20px;
+    margin-top: 28px;
+}
+
+.card {
+    background: var(--panel);
+    border: 2px solid var(--edge);
+    border-top: 4px solid var(--c, var(--peri));
+    box-shadow: 4px 4px 0 var(--shadow);
+    padding: 16px;
+}
+
+.card p:last-child,
+.card ul:last-child {
+    margin-bottom: 0;
+}
+
+.card p {
+    color: var(--muted);
+}
+
+.c1 {
+    --c: var(--azure);
+}
+
+.c2 {
+    --c: var(--peri);
+}
+
+.c3 {
+    --c: var(--violet);
+}
+
+ul {
+    margin: 0 0 12px;
+    padding: 0;
+    list-style: none;
+}
+
+li {
+    padding-left: 20px;
+    position: relative;
+}
+
+li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 9px;
+    width: 8px;
+    height: 8px;
+    background: var(--c, var(--peri));
+}
+
+.card h3 small {
+    float: right;
+    font-size: 16px;
+    color: var(--muted);
+}
+
+/* Roadmap: how far a counted item is. */
+.bar {
+    display: block;
+    height: 6px;
+    margin: 2px 0 8px;
+    background: var(--edge);
+}
+
+.bar i {
+    display: block;
+    height: 100%;
+    background: var(--c);
+}
+
+.n {
+    float: right;
+    color: var(--muted);
+}
+
+code,
+pre {
+    font: inherit;
+    font-variant-ligatures: none;
+}
+
+code {
+    color: #fff;
+    background: var(--panel);
+    padding: 0 4px;
+}
+
+pre {
+    margin: 0 0 16px;
+    padding: 14px 16px;
+    overflow-x: auto;
+    scrollbar-color: var(--edge-light) #090a0e;
+    background: #090a0e;
+    border: 2px solid var(--edge);
+    box-shadow: 4px 4px 0 var(--shadow);
+    color: #fff;
+    line-height: 1.7;
+}
+
+pre .c {
+    color: var(--muted);
+}
+
+pre .p {
+    color: var(--violet);
+    user-select: none;
+}
+
+.note {
+    border-left: 4px solid var(--azure);
+    padding: 2px 0 2px 14px;
+    color: var(--muted);
+}
+
+/* Footer */
+
+footer {
+    border-top: 2px solid var(--edge);
+    color: var(--muted);
+    font-size: 16px;
+}
+
+footer div {
+    max-width: 1040px;
+    margin: 0 auto;
+    padding: 16px;
+}
+
+footer p {
+    margin: 0;
+    max-width: none;
+}
+
+@media (max-width: 640px) {
+    .hero h1 {
+        font-size: 28px;
+    }
+
+    h1 {
+        font-size: 24px;
+    }
+
+    .out {
+        padding: 0 0 10px;
+    }
+
+    nav {
+        order: 3;
+        flex-basis: 100%;
+    }
+
+    .brand {
+        flex: 1;
+    }
+}
+
+/* Blocks and Commands: a search box, a filter, the list. */
+
+.tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.tools input {
+    flex: 1;
+    min-width: 220px;
+    padding: 8px 12px;
+    font: inherit;
+    color: #fff;
+    background: #090a0e;
+    border: 2px solid var(--edge-light);
+    border-radius: 0;
+    box-shadow: inset 2px 2px 0 var(--shadow);
+    outline: none;
+}
+
+.tools input:focus {
+    border-color: var(--peri);
+}
+
+.tools input::placeholder {
+    color: var(--muted);
+}
+
+.seg {
+    display: flex;
+}
+
+.seg .btn {
+    margin: 0 0 0 -2px;
+    font: inherit;
+    cursor: pointer;
+}
+
+.seg .btn:first-child {
+    margin-left: 0;
+}
+
+.seg .btn[aria-pressed="true"] {
+    background: #4d5fc4;
+    box-shadow: inset 2px 2px 0 #33408c, inset -2px -2px 0 #8e9cff;
+}
+
+#list h2 {
+    font-size: 16px;
+    margin: 28px 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--edge);
+}
+
+#list h2 small {
+    float: right;
+    font-size: 16px;
+    color: var(--muted);
+}
+
+.items {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    column-gap: 20px;
+    margin: 12px 0 0;
+}
+
+.items li {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.items .on::before {
+    background: var(--azure);
+}
+
+.items .off {
+    color: var(--muted);
+}
+
+.items .off::before {
+    background: none;
+    border: 2px solid var(--edge-light);
+}
+
+.aka {
+    color: var(--muted);
+}
+
+[hidden] {
+    display: none !important;
+}
+
+.key {
+    color: var(--muted);
+    margin: 12px 0 0;
+}
+
+.key b {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin: 0 6px 0 12px;
+    background: var(--azure);
+}
+
+.key b.off {
+    background: none;
+    border: 2px solid var(--edge-light);
+}
