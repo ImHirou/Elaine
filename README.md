@@ -6,6 +6,7 @@
 
 [![CI](https://github.com/ImHirou/elaine/actions/workflows/ci.yml/badge.svg)](https://github.com/ImHirou/elaine/actions/workflows/ci.yml)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](LICENSE)
+[![Website](https://img.shields.io/badge/website-imhirou.github.io%2FElaine-7c93ff.svg)](https://imhirou.github.io/Elaine/)
 [![Support me on Ko-fi](https://img.shields.io/badge/support%20me-Ko--fi-ff5e5b.svg?logo=ko-fi&logoColor=white)](https://ko-fi.com/mcelaine)
 
 > NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
