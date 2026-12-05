@@ -106,6 +106,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from container_probe import Prober  # noqa: E402
 from world_probe import PORT, SERVER_DIR, Vanilla  # noqa: E402
@@ -1271,7 +1273,7 @@ def record_ours(exe: str, out: str, name_a: str, name_b: str, only: set | None =
 
         record(port, out, name_a, name_b, lambda fast: None, console, only)
     finally:
-        proc.terminate()
+        plat.ask_stop(proc)
         code = proc.wait(timeout=30)
         log.close()
         print((tmp / "server.log").read_text().strip())

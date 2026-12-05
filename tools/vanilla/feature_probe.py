@@ -78,13 +78,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from entity_probe import Bot  # noqa: E402
 from terrain_probe import MIN_Y, SECTIONS, SEED, STOPS, States, region_chunks, unpack, write_world  # noqa: E402
 from world_probe import JAVA, PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  # noqa: E402
 
 WORLD = "feature-probe"
-JFR = str(Path(JAVA).with_name("jfr"))
+JFR = str(Path(JAVA).with_name(plat.exe("jfr")))
 # ChunkStatus, in order: what a chunk has been through.
 STATUSES = ("empty", "structure_starts", "structure_references", "biomes", "terrain", "features", "initialize_light", "light", "spawn", "full")
 # Heightmap.Types that a chunk keeps once its terrain is made (ChunkStatus.FINAL_HEIGHTMAPS).
@@ -174,7 +176,7 @@ PACK = "only-some-features"
 
 def dump_tool(exe: str) -> Path:
     """build/<preset>/feature_dump beside the server `exe`, built."""
-    tool = Path(exe).resolve().parent / "feature_dump"
+    tool = Path(exe).resolve().parent / plat.exe("feature_dump")
     built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "feature_dump"], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0 or not tool.exists():
         raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")

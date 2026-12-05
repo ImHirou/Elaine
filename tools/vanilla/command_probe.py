@@ -68,6 +68,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from inventory_probe import Actor  # noqa: E402
 from pace import VIEW, Lockstep, console_of  # noqa: E402

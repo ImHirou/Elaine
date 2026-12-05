@@ -64,13 +64,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
+import host  # noqa: E402
 import mcproto as mc  # noqa: E402
 from entity_probe import Bot  # noqa: E402
 from mcproto import varint  # noqa: E402
 
 VERSION = mc.META["version"]
 SERVER_DIR = ROOT / ".cache" / "vanilla-server"
-JAVA = "/usr/lib/jvm/java-25-openjdk/bin/java"
+JAVA = host.java("/usr/lib/jvm/java-25-openjdk/bin/java")
 PORT = 25577
 
 # The bot stands on the ground in the middle; plots are 7 x 7 platforms on an 8-block grid
@@ -779,7 +782,7 @@ class Vanilla:
                 raise SystemExit(f"server.properties must have {must}")
         jar = ROOT / ".cache" / "mc" / VERSION / "server.jar"
         self.log = open(log_path, "w")
-        self.proc = subprocess.Popen([JAVA, "-Xms1G", "-Xmx2G", "-jar", str(jar), "--nogui"], cwd=SERVER_DIR, text=True, bufsize=1,
+        self.proc = subprocess.Popen([JAVA, *host.java_flags(), "-Xms1G", "-Xmx2G", "-jar", str(jar), "--nogui"], cwd=SERVER_DIR, text=True, bufsize=1,
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.lines: queue.Queue[str] = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()

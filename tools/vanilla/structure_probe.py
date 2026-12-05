@@ -71,6 +71,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 import feature_probe as fp  # noqa: E402
 from entity_probe import Bot  # noqa: E402
@@ -134,7 +136,7 @@ def structures_of(tag: dict) -> dict | None:
 
 def ported_structures(exe: str) -> list[str]:
     """The structures src/worldgen makes (build/<preset>/structure_dump beside the server `exe`)."""
-    tool = Path(exe).resolve().parent / "structure_dump"
+    tool = Path(exe).resolve().parent / plat.exe("structure_dump")
     built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "structure_dump"], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0 or not tool.exists():
         raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
@@ -470,7 +472,7 @@ def diff(a_path: str, b_path: str) -> int:
 def attempts(exe: str, vanilla_path: str) -> int:
     """Every chunk the server gave its starts: the structures it tried there against the ones src/worldgen would."""
     theirs = json.loads(Path(vanilla_path).read_text())
-    tool = Path(exe).resolve().parent / "structure_dump"
+    tool = Path(exe).resolve().parent / plat.exe("structure_dump")
     built = subprocess.run(["cmake", "--build", "--preset", tool.parent.name, "--target", "structure_dump"], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0 or not tool.exists():
         raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")

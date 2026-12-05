@@ -43,12 +43,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
+import host  # noqa: E402
 import mcproto as mc  # noqa: E402
 from entity_probe import Bot  # noqa: E402
 
 VERSION = mc.META["version"]
 SERVER_DIR = ROOT / ".cache" / "vanilla-server"
-JAVA = "/usr/lib/jvm/java-25-openjdk/bin/java"
+JAVA = host.java("/usr/lib/jvm/java-25-openjdk/bin/java")
 PORT = 25577
 OUR_PORT = 25591
 LINE = re.compile(r"^\[\d\d:\d\d:\d\d\] \[([^\]]*)\]: (.*)$")
@@ -111,7 +114,8 @@ class Vanilla:
                 raise SystemExit(f"server.properties must have {must}")
         jar = ROOT / ".cache" / "mc" / VERSION / "server.jar"
         self.log = open(log_path, "w")
-        self.proc = subprocess.Popen([JAVA, "-Xms1G", "-Xmx2G", "-jar", str(jar), "--nogui", "--world", world, *options], cwd=SERVER_DIR,
+        self.proc = subprocess.Popen([JAVA, *host.java_flags(), "-Xms1G", "-Xmx2G", "-jar", str(jar), "--nogui", "--world", world, *options],
+                                     cwd=SERVER_DIR,
                                      text=True, bufsize=1, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         self.lines: queue.Queue[str] = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
@@ -274,7 +278,7 @@ def record_ours(exe: str, world: str, out: str) -> None:
             time.sleep(0.05)
         record(OUR_PORT, out)
     finally:
-        proc.terminate()
+        plat.ask_stop(proc)
         proc.wait(timeout=30)
         log.close()
         print((tmp / "server.log").read_text().strip())

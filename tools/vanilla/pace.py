@@ -65,7 +65,11 @@ def ticks(n: float) -> float:
 
 
 def console_of(path: str):
-    """Types on a server's console: compare.py makes its stdin a FIFO and hands the probes its path."""
+    """Types on a server's console: compare.py makes its stdin a FIFO and hands the probes its path
+    (or, where there are no FIFOs, the address of what types on it: tools/vanilla/host.py)."""
+    if path.startswith("tcp:"):
+        import host
+        return host.console_writer(path).write_line
     fd = os.open(path, os.O_WRONLY)
 
     def type_line(line: str) -> None:

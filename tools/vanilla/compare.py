@@ -65,9 +65,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
+sys.path.insert(0, str(HERE))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
+import host  # noqa: E402
 import mcproto as mc  # noqa: E402
 SERVER_DIR = ROOT / ".cache" / "vanilla-server"
-JAVA = "/usr/lib/jvm/java-25-openjdk/bin/java"
+JAVA = host.java("/usr/lib/jvm/java-25-openjdk/bin/java")
 
 
 def game_mode_options() -> list[str]:
@@ -92,12 +96,19 @@ def vanilla_port() -> int:
 
 
 class Server:
-    """A server whose stdin is a FIFO: the probes type on its console by writing to that path."""
+    """A server whose stdin is a FIFO: the probes type on its console by writing to that path.
+    (Where there are no FIFOs - host.RELAY - its stdin is a pipe of this process, and the path is
+    the address of the relay that types on it.)"""
 
     def __init__(self, what: str, cmd: list[str], cwd: Path, ready: str, work: Path):
         self.what, self.ready = what, ready
         self.console = work / f"{what}.console"
         self.log_path = work / f"{what}.log"
+        if host.RELAY:
+            self.proc = subprocess.Popen(cmd, cwd=cwd, stdin=subprocess.PIPE, stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT)
+            self.relay = host.ConsoleRelay(self.proc.stdin)
+            self.console = self.relay.address
+            return
         os.mkfifo(self.console)
         self.fd = os.open(self.console, os.O_RDWR)      # held open: a writer that leaves is no end of file
         self.proc = subprocess.Popen(cmd, cwd=cwd, stdin=self.fd, stdout=open(self.log_path, "w"), stderr=subprocess.STDOUT)
@@ -110,19 +121,27 @@ class Server:
             time.sleep(0.1)
 
     def type(self, line: str) -> None:
+        if host.RELAY:
+            self.relay.write(line.encode() + b"\n")
+            return
         os.write(self.fd, line.encode() + b"\n")
 
     def stop(self, gently: str | None) -> int | None:
         if self.proc.poll() is None:
             if gently:
                 self.type(gently)
+            elif host.RELAY:
+                self.type("stop")               # (plat.ask_stop, through the relay that owns the pipe)
             else:
                 self.proc.terminate()
             try:
                 self.proc.wait(timeout=60)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        os.close(self.fd)
+        if host.RELAY:
+            self.relay.close()
+        else:
+            os.close(self.fd)
         return self.proc.returncode
 
 
@@ -132,20 +151,18 @@ class Server:
 # a server is held by a process that outlives the run that started it, and what is known of it lies
 # in SPARE_DIR - <stamp>.json (pids, port, world), .console (the FIFO that is its stdin), .log, and
 # .claim once a run has taken it (that run's pid; made with O_EXCL, so two runs at once take two).
+# Where consoles are relays (host.RELAY) there is no .console: the relay's address is in the .json,
+# as "console" - and a server is only taken by a run that reaches consoles the way it was started.
+# On Windows a pid is given out again within seconds, so a process is named by its pid and when it
+# was started ("born", "holder_born", and the second word of a .claim).
 
 SPARE_DIR = SERVER_DIR / "compare-spare"
 SPARE_IDLE = 20 * 60.0                          # seconds a server waits to be taken
 PROBE_WORLD = "compare-probe"                   # vanilla's world for a session is PROBE_WORLD-<stamp>
 
 
-def alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        pass
-    return True
+def alive(pid: int, born: int | None = None) -> bool:
+    return plat.alive(pid, born)
 
 
 def hold(stamp: str, port: int) -> int:
@@ -155,16 +172,22 @@ def hold(stamp: str, port: int) -> int:
     world = SERVER_DIR / f"{PROBE_WORLD}-{stamp}"
     if world.exists() or state.exists():
         raise SystemExit(f"{world} or {state} is there already")
-    os.mkfifo(console)
-    fd = os.open(console, os.O_RDWR)            # held open: a writer that leaves is no end of file
+    if not host.RELAY:
+        os.mkfifo(console)
+        fd = os.open(console, os.O_RDWR)        # held open: a writer that leaves is no end of file
     jar = ROOT / ".cache" / "mc" / mc.META["version"] / "server.jar"
     started = time.time()
     # A server that waits is memory: 0.7 GB and growing as the JVM starts by itself, 0.5 GB and no
     # more with a heap it cannot grow past and the collector that keeps nothing aside (2026-11-30).
-    proc = subprocess.Popen([JAVA, "-Xmx1G", "-XX:+UseSerialGC", "-jar", str(jar), "--nogui", "--world", world.name, "--port", str(port)],
-                            cwd=SERVER_DIR, stdin=fd, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    proc = subprocess.Popen([JAVA, *host.java_flags(), "-Xmx1G", "-XX:+UseSerialGC", "-jar", str(jar), "--nogui", "--world", world.name,
+                             "--port", str(port)],
+                            cwd=SERVER_DIR, stdin=subprocess.PIPE if host.RELAY else fd, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    about = {"stamp": stamp, "holder": os.getpid(), "pid": proc.pid, "port": port, "started": started}
+    if host.RELAY:
+        relay = host.ConsoleRelay(proc.stdin)
+        about.update(console=relay.address, born=plat.born(proc.pid), holder_born=plat.born(os.getpid()))
     tmp = state.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"stamp": stamp, "holder": os.getpid(), "pid": proc.pid, "port": port, "started": started}))
+    tmp.write_text(json.dumps(about))
     tmp.replace(state)
     told = None
     try:
@@ -175,20 +198,31 @@ def hold(stamp: str, port: int) -> int:
                     proc.kill()
                 continue
             try:
-                taken_by = int(claim.read_text())
-            except (OSError, ValueError):       # (not taken; or taken this instant, the pid not written yet)
+                taker = claim.read_text().split()
+                taken_by, taker_born = int(taker[0]), (int(taker[1]) if len(taker) > 1 else None)
+            except (OSError, ValueError, IndexError):   # (not taken; or taken this instant, the pid not written yet)
                 taken_by = None
-            if (not claim.exists() and time.time() - started > SPARE_IDLE) or (taken_by is not None and not alive(taken_by)):
-                os.write(fd, b"tick unfreeze\ntick rate 20\nstop\n")     # (frozen is how a probe that broke off leaves it)
+            if (not claim.exists() and time.time() - started > SPARE_IDLE) or (taken_by is not None and not alive(taken_by, taker_born)):
+                unfreeze_and_stop = b"tick unfreeze\ntick rate 20\nstop\n"     # (frozen is how a probe that broke off leaves it)
+                if host.RELAY:
+                    relay.write(unfreeze_and_stop)
+                else:
+                    os.write(fd, unfreeze_and_stop)
                 told = time.time()
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-        os.close(fd)
+        if host.RELAY:
+            relay.close()
+        else:
+            os.close(fd)
         shutil.rmtree(world, ignore_errors=True)
         for path in (console, log, state, claim, SPARE_DIR / f"{stamp}.holder"):
-            path.unlink(missing_ok=True)
+            if plat.WINDOWS and path.exists():
+                plat.remove(path)               # (the server that has just ended lets go of its log a moment later)
+            else:
+                path.unlink(missing_ok=True)
     return 0
 
 
@@ -200,10 +234,12 @@ def held() -> list[dict]:
             it = json.loads(state.read_text())
         except (OSError, ValueError):
             continue
-        if alive(it["holder"]):
+        if alive(it["holder"], it.get("holder_born")):
             out.append(it)
             continue
-        if alive(it["pid"]):                    # (a pid may be another's by now: only what says it is this server)
+        if plat.WINDOWS:                        # (the pid and when it was started: this server and no other)
+            plat.kill(it["pid"], it.get("born"))
+        elif alive(it["pid"]):                  # (a pid may be another's by now: only what says it is this server)
             try:
                 if f"{PROBE_WORLD}-{it['stamp']}".encode() in Path(f"/proc/{it['pid']}/cmdline").read_bytes():
                     os.kill(it["pid"], 15)
@@ -226,7 +262,7 @@ def start_held() -> str:
         free.bind(("127.0.0.1", 0))
         port = free.getsockname()[1]
     SPARE_DIR.mkdir(exist_ok=True)
-    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--hold", stamp, str(port)], start_new_session=True,
+    subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--hold", stamp, str(port)], **plat.detached(),
                      stdin=subprocess.DEVNULL, stdout=open(SPARE_DIR / f"{stamp}.holder", "w"), stderr=subprocess.STDOUT)
     return stamp
 
@@ -237,6 +273,8 @@ class Vanilla:
     def __init__(self):
         taken = None
         for it in held():
+            if ("console" in it) != host.RELAY:  # (started by a run that reaches consoles the other way)
+                continue
             taken = self.take(it["stamp"])
             if taken:
                 break
@@ -249,10 +287,14 @@ class Vanilla:
                     raise SystemExit("the vanilla server's holder did not start:\n" + (SPARE_DIR / f"{stamp}.holder").read_text()[-2000:])
                 time.sleep(0.05)
             taken = self.take(stamp)
-        self.stamp, self.pid, self.port = taken["stamp"], taken["pid"], taken["port"]
+        self.stamp, self.pid, self.port, self.born = taken["stamp"], taken["pid"], taken["port"], taken.get("born")
         self.console = SPARE_DIR / f"{self.stamp}.console"
         self.log_path = SPARE_DIR / f"{self.stamp}.log"
-        self.fd = os.open(self.console, os.O_RDWR)
+        if host.RELAY:
+            self.console = taken["console"]
+            self.writer = host.console_writer(self.console)
+        else:
+            self.fd = os.open(self.console, os.O_RDWR)
 
     @staticmethod
     def take(stamp: str) -> dict | None:
@@ -260,7 +302,7 @@ class Vanilla:
             fd = os.open(SPARE_DIR / f"{stamp}.claim", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
         except FileExistsError:
             return None
-        os.write(fd, str(os.getpid()).encode())
+        os.write(fd, (f"{os.getpid()} {plat.born(os.getpid())}" if plat.WINDOWS else str(os.getpid())).encode())
         os.close(fd)
         try:
             return json.loads((SPARE_DIR / f"{stamp}.json").read_text())
@@ -276,21 +318,27 @@ class Vanilla:
     def wait_ready(self, timeout: float) -> None:
         end = time.time() + timeout
         while "Done (" not in (log := self.log()):
-            if not alive(self.pid) or time.time() > end:
+            if not alive(self.pid, self.born) or time.time() > end:
                 raise SystemExit("the vanilla server did not start:\n" + log[-2000:])
             time.sleep(0.1)
 
     def type(self, line: str) -> None:
+        if host.RELAY:
+            self.writer.write_line(line)
+            return
         os.write(self.fd, line.encode() + b"\n")
 
     def release(self, work: Path) -> None:
         """Told to stop, and not waited for: its holder sees it out and removes its world."""
         (work / "vanilla.log").write_text(self.log())
-        if alive(self.pid):
+        if alive(self.pid, self.born):
             self.type("tick unfreeze")          # (a probe leaves it so; this is for one that broke off)
             self.type("tick rate 20")
             self.type("stop")
-        os.close(self.fd)
+        if host.RELAY:
+            self.writer.close()
+        else:
+            os.close(self.fd)
 
 
 def stop_held() -> int:
@@ -298,16 +346,21 @@ def stop_held() -> int:
     waiting = []
     for it in held():
         if Vanilla.take(it["stamp"]):
-            fd = os.open(SPARE_DIR / f"{it['stamp']}.console", os.O_RDWR)
-            os.write(fd, b"stop\n")
-            os.close(fd)
+            if "console" in it:                 # (a relay's address: host.RELAY, when it was started)
+                writer = host.console_writer(it["console"])
+                writer.write(b"stop\n")
+                writer.close()
+            else:
+                fd = os.open(SPARE_DIR / f"{it['stamp']}.console", os.O_RDWR)
+                os.write(fd, b"stop\n")
+                os.close(fd)
             waiting.append(it)
         else:
             print(f"the server on port {it['port']} is in use (or stopping): left alone")
     end = time.time() + 90
-    while any(alive(it["holder"]) for it in waiting) and time.time() < end:
+    while any(alive(it["holder"], it.get("holder_born")) for it in waiting) and time.time() < end:
         time.sleep(0.1)
-    left = [it for it in waiting if alive(it["holder"])]
+    left = [it for it in waiting if alive(it["holder"], it.get("holder_born"))]
     print(f"stopped {len(waiting) - len(left)} vanilla server(s)" + (f"; {len(left)} still stopping" if left else ""))
     return int(bool(left))
 
@@ -364,7 +417,7 @@ def main() -> int:
     ap.add_argument("probes", nargs="*", help="command_probe, component_probe, container_probe, ..., block_probe, terrain_probe, feature_probe")
     ap.add_argument("-k", action="append", default=[], metavar="WORD", help="only the parts of a probe named so (repeatable)")
     ap.add_argument("-v", action="store_true", help="print the diffs in full")
-    ap.add_argument("--exe", default=str(ROOT / "build" / "release" / "elaine"))
+    ap.add_argument("--exe", default=str(plat.exe(ROOT / "build" / "release" / "elaine")))
     ap.add_argument("--keep", metavar="DIR", help="leave the recordings and logs in this directory")
     ap.add_argument("--tick-rate", type=float, default=200.0, metavar="N",
                     help="loops a second of a server whose game stands still: how soon it reads what a probe sends (pace.py)")

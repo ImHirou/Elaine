@@ -58,6 +58,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests" / "integration"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from entity_probe import Bot  # noqa: E402
 from world_probe import PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  # noqa: E402
@@ -274,7 +276,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
 # ----------------------------------------------------------------------------- ours
 
 def record_ours(exe: str, out: str, seed: int) -> None:
-    tool = Path(exe).resolve().parent / "terrain_dump"
+    tool = Path(exe).resolve().parent / plat.exe("terrain_dump")
     preset = tool.parent.name
     built = subprocess.run(["cmake", "--build", "--preset", preset, "--target", "terrain_dump"], cwd=ROOT, capture_output=True, text=True)
     if built.returncode != 0 or not tool.exists():
