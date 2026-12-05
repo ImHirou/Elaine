@@ -1405,6 +1405,7 @@ final class WorldgenFeatures {
         for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values())
             facts.put("kSetCollisionFaceFull " + direction.getName(), state -> net.minecraft.world.level.block.Block.isFaceFull(state.getCollisionShape(
                 net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO), direction));
+        facts.put("kSet of campfires", state -> state.is(net.minecraft.tags.BlockTags.CAMPFIRES));
         // Structure templates: what LavaSubmergedBlockProcessor leaves standing in lava.
         facts.put("kSet whose shape is a whole block", state -> net.minecraft.world.level.block.Block.isShapeFullBlock(state.getShape(
             net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO)));

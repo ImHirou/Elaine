@@ -49,6 +49,7 @@ PROPS = [
     ("kPotentSulfurState", "potent_sulfur_state", ["dry", "wet", "dormant", "erupting", "continuous"]),
     ("kPart", "part", ["head", "foot"]),
     ("kOccupied", "occupied", ["true", "false"]),
+    ("kLit", "lit", ["true", "false"]),
 ]
 
 TRUNKS = {

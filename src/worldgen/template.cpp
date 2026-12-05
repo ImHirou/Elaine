@@ -146,7 +146,8 @@ struct Placer {
     }
 
     // StructureProcessor.processBlock, one after the other: what becomes of a block, or nothing.
-    bool process(FeatureWork::TemplateBlock& b, const TemplateSettings& s) {
+    // `local_y`: how high the block is in its template.
+    bool process(FeatureWork::TemplateBlock& b, const TemplateSettings& s, i32 local_y) {
         // (StructurePlaceSettings.getRandom(pos): the settings' source, or one of the block's place.)
         const auto drawn = [&](auto&& with) {
             if (s.random) return with(*s.random);
@@ -180,6 +181,21 @@ struct Placer {
                         b.state = static_cast<u16>(blk::kLava);
                     break;
                 case ft::ProcessorOp::kCapped: break;  // (all of its work is done once every block is through: cap)
+                case ft::ProcessorOp::kJigsawReplacement: {
+                    // JigsawReplacementProcessor: a jigsaw block is the state its tag names - nothing, where
+                    // that is a structure void or no state at all - and carries no tag any more.
+                    if (b.tag == 0 || tpl::kTags[b.tag - 1].kind != tpl::TagKind::kJigsaw) break;
+                    const u16 becomes = tpl::kJigsaws[tpl::kTags[b.tag - 1].jigsaw].state;
+                    if (becomes == 0xFFFF || world::block_of(becomes) == world::block_of(blk::kStructureVoid)) return false;
+                    b.state = becomes;
+                    b.tag = 0;
+                    b.tagged = false;
+                    break;
+                }
+                case ft::ProcessorOp::kGravity:
+                    // GravityProcessor (WORLD_SURFACE_WG, -1): on the ground of its column, as the terrain was made.
+                    b.pos.y = region.height(world::heightmap::kWorldSurfaceWg, b.pos.x, b.pos.z) - 1 + local_y;
+                    break;
             }
         }
         return true;
@@ -206,6 +222,15 @@ struct Placer {
     // SimpleWaterloggedBlock.placeLiquid: water handed to a block that can hold it.
     void place_liquid(Pos p, u16 state, u16 fluid_of) {
         if (!in_state_set(ft::kSetTakesWater, state) || !in_state_set(ft::kSetWaterSource, fluid_of)) return;
+        if (in_state_set(ft::kSetCampfires, state)) {
+            // CampfireBlock.placeLiquid: it goes out. (One that burned reaches for its block entity as it
+            // does - which a chunk in the making then saves in full: that is not followed, and counted.)
+            if (prop::flag(state, ft::Prop::kLit)) {
+                trace_unported("a campfire put out by the state", state);
+                region.note_unported_shapes(1);
+            }
+            state = prop::with_flag(state, ft::Prop::kLit, false);
+        }
         region.set_block(p.x, p.y, p.z, prop::with_flag(state, ft::Prop::kWaterlogged, true), 3);
         region.schedule_tick(p.x, p.y, p.z, world::fluid::kWater, true);
     }
@@ -288,6 +313,12 @@ struct Placer {
             }
             w.end_compound();
             region.add_entity(static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(z)), {tag.data, tag.len});
+            if (s.finalize_entities) {
+                // (A mob of a jigsaw's template is made as one that spawns, and draws from the region's
+                // source as its kind does: none is followed yet.)
+                trace_unported("finalizeSpawn of the entity (a word of the template tables)", e.id);
+                region.note_unported_shapes(1);
+            }
         }
     }
 
@@ -315,7 +346,7 @@ struct Placer {
                                          0,
                                          0};
             if (!whole && s.boxed && !s.box.contains(b.pos.x, b.pos.y, b.pos.z)) continue;
-            if (!process(b, s)) continue;
+            if (!process(b, s, made.y)) continue;
             // (A block entity's tag goes with the block it was made for: a processor that made another
             // block of it and left the tag is one this has no word for.)
             if (b.tag != 0 && b.loot == 0 && tpl::kTags[b.tag - 1].kind == tpl::TagKind::kBlockEntity &&
@@ -386,7 +417,7 @@ struct Placer {
                 ++i;
             }
         }
-        if (!placed.empty()) {
+        if (!placed.empty() && !s.known_shape) {
             // The blocks at the template's edge and their neighbours are told of each other, then every
             // block that was set of all six of its own.
             work.shape.assign((box.cells() + 63) / 64, 0);
@@ -413,6 +444,29 @@ Pos template_size(u32 id) {
 }
 
 std::string_view template_name(u32 id) { return tpl::kTemplates[id].name; }
+
+void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out) {
+    const tpl::Template& t = tpl::kTemplates[id];
+    if (t.palettes == 0) return;
+    // (A piece of a jigsaw has one palette: gen_jigsaw.py holds every template of a pool to that.)
+    const tpl::Palette& palette = tpl::kPalettes[t.palette];
+    const tpl::Block* const of = blocks_of(palette);
+    for (u32 i = 0; i < palette.count; ++i) {
+        if (of[i].tag == 0) continue;
+        const tpl::Tag& tag = tpl::kTags[t.tag + of[i].tag - 1];
+        if (tag.kind != tpl::TagKind::kJigsaw) continue;
+        const tpl::Jigsaw& j = tpl::kJigsaws[tag.jigsaw];
+        const Pos local = transform(Pos{of[i].x, of[i].y, of[i].z}, kMirrorNone, rotation, Pos{0, 0, 0});
+        out.push_back({{position.x + local.x, position.y + local.y, position.z + local.z},
+                       turned_state(of[i].state, kMirrorNone, rotation),
+                       j.name,
+                       j.target,
+                       j.pool,
+                       j.rollable,
+                       j.placement_priority,
+                       j.selection_priority});
+    }
+}
 
 Pos transform(Pos p, u32 mirror, u32 rotation, Pos pivot) {
     i32 x = p.x, z = p.z;
@@ -488,7 +542,9 @@ void TemplatePlacer::replace_jigsaws(u32 id, Pos position, const TemplateSetting
         const Pos local = transform(Pos{of[i].x, of[i].y, of[i].z}, s.mirror, s.rotation, s.pivot);
         const Pos at{position.x + local.x, position.y + local.y, position.z + local.z};
         if (s.boxed && !s.box.contains(at.x, at.y, at.z)) continue;
-        region_.set_block(at.x, at.y, at.z, tpl::kJigsaws[tag.jigsaw].state, 3);
+        // (A tag that names no state: air - TemplateStructurePiece.postProcess goes on with what it had.)
+        const u16 becomes = tpl::kJigsaws[tag.jigsaw].state;
+        region_.set_block(at.x, at.y, at.z, becomes == 0xFFFF ? world::kAir : becomes, 3);
     }
 }
 

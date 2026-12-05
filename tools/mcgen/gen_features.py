@@ -1045,6 +1045,8 @@ def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) 
     for name in pieces["templates"]:
         t.template(name)
     piece_lists = {name: t.processor_list({"processors": spec}) for name, spec in pieces["processors"].items()}
+    import gen_jigsaw
+    jigsaw = gen_jigsaw.JigsawTables(t, version, vanilla, pieces["jigsaw"])
     t.make_shapes()
     order = t.order
     if len(order["steps"]) != len(STEPS):
@@ -1446,6 +1448,7 @@ struct Placed {
         ("kSetSpeleothems", "of speleothems", tag("speleothems")),
         ("kSetContinuousGeyser", "under which potent sulfur erupts without end", tag("causes_continuous_geyser_eruptions")),
         ("kSetPeriodicGeyser", "under which potent sulfur erupts now and then", tag("causes_periodic_geyser_eruptions")),
+        ("kSetCampfires", "of campfires", tag("campfires")),                                                         # CampfireBlock.placeLiquid
         ("kSetShapeFull", "whose shape is a whole block", sets.facts["shape_full"]),                                # Block.isShapeFullBlock(state.getShape())
         ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
          sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
@@ -1573,7 +1576,7 @@ inline constexpr unsigned char kCorrections[] = {
     # places as the tables stand, so that vanilla's side of a whole decoration is made of the same.
     (vdir(version) / "worldgen" / "ported_features.txt").write_text("".join(f"{t.placed_names[at]}\n" for at in range(t.named) if t.placed[at][3]))
     return {"worldgen_features.hpp": "".join(out), "worldgen_state_sets.bin": t.sets.bytes() or b"\0",
-            **t.blob.emit(hdr), "_template_ids": dict(t.blob.ids),
+            **t.blob.emit(hdr), "_template_ids": dict(t.blob.ids), **jigsaw.emit(hdr, t.blob.names),
             "worldgen_math.hpp": math_hpp, "worldgen_math.bin": math,
             "_stats": {"placed_features": len(t.placed), "placed_features_named": t.named, "placed_features_ported": ported, "placed_features_whose_placements_are": where,
                        "features": len(t.features.rows), "feature_types_waiting": len(t.unported_types),

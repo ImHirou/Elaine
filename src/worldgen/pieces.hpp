@@ -43,6 +43,12 @@ bool make_start(StartContext& ctx, u32 structure);
 void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, i64 decoration_seed, u32 step,
                       const References& starts);
 
+// Beardifier.forStructuresInChunk: what the terrain of the chunk gives way to - the pieces, and the
+// joints of jigsaw pieces, of the starts it refers to whose structure asks for it, within twelve
+// blocks of the chunk - gathered into `out`, in the order the starts are referred to.
+class Beard;
+void collect_beard(const References& starts, i32 cx, i32 cz, Beard& out);
+
 // StructureStart.createTag: a start as the tag a chunk saves it as, its pieces as they were made -
 // the entries of a compound the caller has begun (Writer::root), and its end.
 void write_start_tag(nbt::Writer& w, const Start& start, const u8* base);

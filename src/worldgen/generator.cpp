@@ -5,6 +5,7 @@
 
 #include "world/chunk_io.hpp"
 #include "world/gen_chunk.hpp"
+#include "worldgen/beard.hpp"
 #include "worldgen/carver.hpp"
 #include "worldgen/climate.hpp"
 #include "worldgen/feature.hpp"
@@ -28,6 +29,8 @@ struct Work {
     Sampler starts, column;
     RingSearch rings;
     Terrain terrain;
+    References references;  // what a chunk's terrain gives way to: the starts it refers to...
+    Beard beard;            // ...as a density
     BiomeGrid grid;
     CarvingMask mask;
     u16 biome[Terrain::kSections * 64];
@@ -50,12 +53,12 @@ Work& work_for(const Overworld& world) {
 
 // A chunk as the `biomes` and `terrain` statuses leave it: its cells' biomes in w.biome, and the
 // terrain.
-Terrain& make_terrain(Work& w, const Overworld& world, i32 cx, i32 cz) {
+Terrain& make_terrain(Work& w, const Overworld& world, i32 cx, i32 cz, const Beard* beard) {
     w.biomes.reset();
     fill_biome_grid(w.biomes, cx, cz, settings::kMinY, Terrain::kSections, w.grid, w.biome);
     Terrain& t = w.terrain;
     t.begin(cx, cz);
-    NoiseChunk chunk(world, w.terrain_sampler, cx, cz);
+    NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard);
     fill_from_noise(chunk, t);
     build_surface(world, chunk, w.grid, t);
     CarverBiomes carver_biomes{w.uncached};
@@ -90,11 +93,18 @@ world::GenStarts* OverworldGenerator::make_starts(i32 sx, i32 sz) {
     return square;
 }
 
-void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround&, world::GenChunk& out) {
+void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {
     namespace wg = proto::gen::worldgen;
     namespace hm = world::heightmap;
     Work& w = work_for(world_);
-    const Terrain& t = make_terrain(w, world_, cx, cz);
+    // (NoiseBasedChunkGenerator.createNoiseChunk: the terrain gives way to what stands in the chunk.)
+    const Beard* beard = nullptr;
+    if (placements_.any()) {
+        w.references.collect(around, cx, cz);
+        collect_beard(w.references, cx, cz, w.beard);
+        beard = &w.beard;
+    }
+    const Terrain& t = make_terrain(w, world_, cx, cz, beard);
     out.x = cx;
     out.z = cz;
     out.sections_count = static_cast<u8>(Terrain::kSections);

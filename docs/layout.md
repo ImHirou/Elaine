@@ -67,7 +67,8 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               mineshaft.cpp (mineshafts: the room and what grows from it, piece by piece), template.* (StructureTemplate.placeInWorld
               for whoever places a template: palettes, processors, block entities, water, entities, the block updates; and the two
               features that are a template), template_pieces.cpp (the structures whose pieces are templates: igloo, shipwrecks,
-              ocean ruins, ruined portals),
+              ocean ruins, ruined portals), jigsaw.cpp (jigsaw structures: JigsawPlacement - a start
+              assembled of the elements of template pools - a piece's element placed, and what the terrain gives way to),
               generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
               mth.hpp (Mth's and Java's arithmetic, as written)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), tracker.* (who sees whom + the per-tick

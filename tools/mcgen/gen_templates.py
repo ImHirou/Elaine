@@ -24,7 +24,7 @@ class TemplateBlob:
         if not path.exists():
             die("gen_templates: worldgen/templates.bin is missing - run: mcgen.py worldgen")
         data = path.read_bytes()
-        if data[:8] != b"WGTMPL01":
+        if data[:8] != b"WGTMPL02":
             die("gen_templates: worldgen/templates.bin is not this generator's - run: mcgen.py worldgen")
         at = 8
 
@@ -99,11 +99,12 @@ class TemplateBlob:
         """Every state a template that was asked for can put down."""
         out = {state for _, _, _, state, _ in self.blocks()}
         for name in self.ids:
-            out |= {tag["state"] for tag in self.all[name]["tags"] if tag["kind"] == 2}
+            out |= {tag["state"] for tag in self.all[name]["tags"] if tag["kind"] == 2 and tag["state"] >= 0}
         return out
 
     def emit(self, hdr: str) -> dict:
         names: dict[str, int] = {}
+        self.names = names   # (gen_jigsaw.py looks words up)
         word = lambda s: names.setdefault(s, len(names))
         held = bytearray()
         blocks = bytearray()
@@ -119,15 +120,17 @@ class TemplateBlob:
                     tags.append((1, 0, 0, word(tag["word"]), 0, 0, 0))
                 elif tag["kind"] == 2:
                     tags.append((2, 0, 0, 0, 0, 0, len(jigsaws)))
-                    jigsaws.append((word(tag["name"]), word(tag["target"]), word(tag["pool"]), word(tag["joint"]), tag["state"], tag["placement_priority"],
-                                    tag["selection_priority"]))
+                    if tag["joint"] not in ("rollable", "aligned"):
+                        die(f"gen_templates: a jigsaw of {name} is joined {tag['joint']}: JigsawBlockEntity.JointType had rollable and aligned")
+                    jigsaws.append((word(tag["name"]), word(tag["target"]), word(tag["pool"]), "true" if tag["joint"] == "rollable" else "false",
+                                    tag["state"] if tag["state"] >= 0 else 0xFFFF, tag["placement_priority"], tag["selection_priority"]))
                 else:
                     tags.append((3, 0, 0, 0, 0, 0, 0))
             first_palette = len(palettes)
             for palette in made["palettes"]:
                 palettes.append((len(blocks) // 8, len(palette) // 11))
                 for x, y, z, state, tag in struct.iter_unpack("<3Bii", palette):
-                    if not 0 <= state < 65536 or not 0 <= tag < 65536:
+                    if not 0 <= state < 65535 or not 0 <= tag < 65536:
                         die(f"gen_templates: {name} has a block that 16 bits do not count")
                     blocks += struct.pack("<3BxHH", x, y, z, state, tag)
             first_entity = len(entities)
@@ -183,9 +186,12 @@ struct Tag {{
     u32 bytes, len;
     u16 jigsaw;
 }};
-// A jigsaw block: its names (kNames), the state it becomes, and its priorities.
+// A jigsaw block, as the game reads its tag (StructureTemplate.JigsawBlockInfo): its name, the name
+// it looks for and the pool it draws from (kNames), whether what joins it may be turned about it
+// (JointType.ROLLABLE), the state it becomes (0xFFFF: none - its tag names no state), its priorities.
 struct Jigsaw {{
-    u16 name, target, pool, joint;
+    u16 name, target, pool;
+    bool rollable;
     u16 state;
     i32 placement_priority, selection_priority;
 }};
@@ -411,7 +417,7 @@ def check_liquids(t) -> None:
         classes |= set(game[name]["class"]) - {"Block", "BlockBehaviour"}
     if classes:
         says = {c.rsplit(".", 1)[1] for c in classes_declaring(t.version, {"net.minecraft.world.level.block." + c for c in classes}, "placeLiquid")}
-        if not says <= {"SlabBlock"}:
+        if not says <= {"SlabBlock", "CampfireBlock"}:   # (a double slab takes none; a campfire that takes water goes out)
             die(f"gen_features: placeLiquid is declared by {sorted(says)}, of blocks that stand in structure templates: read the class")
 
 
@@ -471,8 +477,11 @@ def emit_templates(t, out: list[str]) -> None:
 // kRule: kProcessorRules[rules .. rules + rule_count), the first that holds says what the block
 // becomes. kBlockAge: stone cracks and gathers moss, `value` its mossiness. kLavaSubmerged: lava
 // stays where the block does not fill its place. kCapped: its rules, for no more than `set` blocks
-// of the whole template. (BlackstoneReplaceProcessor is the nether's.)
-enum class ProcessorOp : u8 { kBlockIgnore, kBlockRot, kProtectedBlocks, kRule, kBlockAge, kLavaSubmerged, kCapped };
+// of the whole template. (BlackstoneReplaceProcessor is the nether's.) And two that no file names,
+// which a piece of a jigsaw structure has (SinglePoolElement.getSettings): kJigsawReplacement - a
+// jigsaw block becomes the state it names; kGravity - a block lies on the ground of its column, as
+// high over it as it is in the template less one (GravityProcessor on WORLD_SURFACE_WG, -1).
+enum class ProcessorOp : u8 { kBlockIgnore, kBlockRot, kProtectedBlocks, kRule, kBlockAge, kLavaSubmerged, kCapped, kJigsawReplacement, kGravity };
 struct Processor {
     ProcessorOp op;
     float value;

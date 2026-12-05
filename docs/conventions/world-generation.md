@@ -102,7 +102,16 @@ template comes to stand against is told (`updateShape`), and a template tells ev
 draws (coral that dies, kelp that grows a head) draws from the level's source. **A structure made of templates** (`template_pieces.cpp`)
 keeps in its piece which template, where and how turned; what its class does around `super.postProcess` - a height asked of the chunk,
 a marker's chest or mob, netherrack - is written where the class has it, and a mob's `finalizeSpawn` is followed draw for draw as in a
-world that is young and not peaceful (a drowned: `add_drowned`). **A server's order** is not all one order: a chunk a server read
+world that is young and not peaceful (a drowned: `add_drowned`). **A jigsaw structure** (`jigsaw.cpp`, tables: `gen_jigsaw.py`) is entered in
+`PORTED_STRUCTURES` and nowhere else: its pools - the start pool, and every pool a jigsaw of a template of those names, and the
+fallbacks - their elements, the templates and the processors of those come into the tables by themselves, and an element's saved tag is
+the game's own (`pools.bin`). The assembly is `JigsawPlacement`'s, statement for statement: every list it shuffles is shuffled with the
+start's source in vanilla's order (templates of a pool, the four rotations, an element's jigsaws), room is a box less the boxes taken
+out of it (`Room`: what vanilla's `VoxelShape` is for boxes of whole blocks), and a piece that lies on the ground asks the column of
+terrain. What a family brings that is new - a mob of a template (`finalizeSpawn`'s draws from the region's source), a processor, a
+block entity, aliases of pools - stops the generator or is counted (`WORLDGEN_UNPORTED`) until it is written. The terrain gives way to
+a structure that asks for it in `make_base` (`collect_beard`: pieces and junctions in the order the chunk refers to the starts).
+**A server's order** is not all one order: a chunk a server read
 back from its file walks its references to one structure's starts in the order of a set made of the saved list
 (`References::collect(..., read_back)`), which no chunk of ours ever is - `structure_probe.py` finds out which chunks a recording
 has of that kind, and replays them so. A class that has a say in what its blocks replace (`canBeReplaced`) says it with a set (`Placing::keep`). What a

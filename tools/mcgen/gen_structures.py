@@ -43,7 +43,8 @@ SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid", "mineshaft", "mineshaft_mesa",
                                "igloo", "shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm",
                                "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
-                               "ruined_portal_ocean", "ruined_portal_nether"}
+                               "ruined_portal_ocean", "ruined_portal_nether",
+                               "trail_ruins"}
 
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
 PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT",
@@ -112,7 +113,8 @@ def needs(version: str) -> dict:
         if value is None:
             die(f"gen_structures: {cls} has no {field} any more: read the class")
         templates += [value] if isinstance(value, str) else value
-    return {"templates": templates, "processors": piece_processors(made["loot_tables"])}
+    jigsaw = [s["name"] for s in made["structures"] if s["type"] == "jigsaw" and s["name"] in PORTED_STRUCTURES]
+    return {"templates": templates, "processors": piece_processors(made["loot_tables"]), "jigsaw": jigsaw}
 
 # The block states the pieces set, by a name of our own: a block, and the properties that are not
 # its default's (BlockState.setValue). src/worldgen/pieces.cpp names no state any other way.
@@ -243,8 +245,9 @@ def cstr(s: str) -> str:
 
 
 class StructureTables:
-    def __init__(self, version: str, vanilla, possible: list[str]):
+    def __init__(self, version: str, vanilla, possible: list[str], jigsaw_params: dict[str, int]):
         self.vanilla = vanilla
+        self.jigsaw_params = jigsaw_params
         self.made = worldgen.load(version, "structures")
         self.biome_ids = {strip(name): i for i, name in enumerate(vanilla.entries("worldgen/biome"))}  # the registry as clients are sent it
         if len(self.biome_ids) > 128:
@@ -284,6 +287,8 @@ class StructureTables:
             if set(own) != set(wanted):
                 die(f"gen_structures: {name} has the fields {sorted(own)}: src/worldgen reads {sorted(wanted)} of a {kind}")
 
+        if kind == "jigsaw":
+            return self.jigsaw_params.get(name, 0)   # (a row of jigsaw::kStructures, of one that is ported: gen_jigsaw.py)
         if kind == "mineshaft":
             fields("mineshaft_type")
             kinds = ["normal", "mesa"]   # MineshaftStructure.Type, by its ordinal
@@ -489,8 +494,8 @@ alignas(2) inline constexpr unsigned char kTurnBytes[] = {{
     return {"worldgen_turns.hpp": header, "worldgen_turns.bin": blob}
 
 
-def emit(hdr: str, version: str, vanilla, possible: list[str], blocks, template_ids: dict[str, int]) -> dict:
-    t = StructureTables(version, vanilla, possible)
+def emit(hdr: str, version: str, vanilla, possible: list[str], blocks, template_ids: dict[str, int], jigsaw_params: dict[str, int]) -> dict:
+    t = StructureTables(version, vanilla, possible, jigsaw_params)
     beard = vdir(version) / "worldgen" / "beard.bin"
     if not beard.exists() or beard.stat().st_size != 24 * 24 * 24 * 4:
         die("gen_structures: worldgen/beard.bin is missing or not Beardifier's kernel of 24 x 24 x 24 floats - run: mcgen.py worldgen")
@@ -519,7 +524,8 @@ struct Structure {{
     bool ported;    // src/worldgen makes it; one that is not never starts
     u64 biomes[2];  // where it may start: a bit a biome, by the id clients are sent
     // What its file says beyond that, by its type: a mineshaft's kind (MineshaftStructure.Type), whether a
-    // shipwreck is beached, an ocean ruin's row of kOceanRuins, a ruined portal's of kPortals.
+    // shipwreck is beached, an ocean ruin's row of kOceanRuins, a ruined portal's of kPortals, a jigsaw
+    // structure's of jigsaw::kStructures.
     u16 param;
 }};
 

@@ -43,6 +43,7 @@ bool make_start(StartContext& ctx, u32 structure) {
     // Structure.findGenerationPoint of the class, then isValidBiome of the place it found, and only
     // then the pieces (GenerationStub.getPiecesBuilder): what they draw is drawn last.
     switch (s.type) {
+        case st::Type::kJigsaw: return start_jigsaw(ctx, structure, random);
         case st::Type::kMineshaft: return start_mineshaft(ctx, structure, random);
         case st::Type::kIgloo: return start_igloo(ctx, structure, random);
         case st::Type::kShipwreck: return start_shipwreck(ctx, structure, random);
@@ -782,6 +783,7 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
             case PieceType::kShipwreckPiece:
             case PieceType::kOceanRuin:
             case PieceType::kRuinedPortal: place_template_piece(p, piece, of, i); break;
+            case PieceType::kJigsaw: place_jigsaw(p, piece, of); break;
             default: DCHECK(false); break;
         }
     }
@@ -856,6 +858,7 @@ void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
             case PieceType::kShipwreckPiece:
             case PieceType::kOceanRuin:
             case PieceType::kRuinedPortal: write_template_piece(w, start, p); break;
+            case PieceType::kJigsaw: write_jigsaw(w, start, p, base); break;
             default: break;
         }
         w.end_compound();

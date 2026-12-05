@@ -268,6 +268,7 @@ add_library(core STATIC
   src/worldgen/pieces.cpp
   src/worldgen/mineshaft.cpp
   src/worldgen/template_pieces.cpp
+  src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
   src/item/components.cpp

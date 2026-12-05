@@ -28,6 +28,10 @@ struct TemplateSettings {
     bool boxed = false;  // boundingBox: nothing is set beyond `box`...
     Box box{};
     bool waterlog = true;  // LiquidSettings.APPLY_WATERLOGGING: water stays in what is put into it
+    // knownShape: the blocks are as they are to stand - none is told of its neighbours once it is set.
+    bool known_shape = false;
+    // finalizeEntities: a mob of the template is made as one that spawns (Mob.finalizeSpawn).
+    bool finalize_entities = false;
     // setRandom: the source a palette and a processor draw from. None: one made of the place asked
     // about - the template's for its palette, a block's for what becomes of it.
     FeatureRandom* random = nullptr;
@@ -47,6 +51,21 @@ struct TemplateSettings {
 Pos template_size(u32 id);
 // The name a template goes by, without its namespace ("igloo/top").
 std::string_view template_name(u32 id);
+// A jigsaw block of a template, as StructureTemplate.JigsawBlockInfo has it: where it is, its state
+// (which way it looks and where its top is), its name, the name it looks for and the pool it draws
+// from - words of the template tables, compared and looked up by number - whether what joins it may
+// be turned about it, and its priorities.
+struct TemplateJigsaw {
+    Pos pos;
+    u16 state;
+    u16 name, target, pool;
+    bool rollable;
+    i32 placement_priority, selection_priority;
+};
+// StructureTemplate.getJigsaws(position, rotation): the jigsaws of a template that lies there, turned
+// so, in the template's order - added to `out`.
+void template_jigsaws(u32 id, Pos position, u32 rotation, std::vector<TemplateJigsaw>& out);
+
 // StructureTemplate.transform: where a block of a template comes to lie, from the template's place.
 Pos transform(Pos p, u32 mirror, u32 rotation, Pos pivot);
 // StructureTemplate.getBoundingBox(position, rotation, pivot, mirror)

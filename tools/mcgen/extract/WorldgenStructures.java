@@ -475,6 +475,7 @@ final class WorldgenStructures {
             held.add(k.getSimpleName(), statics(k));
         root.add("pieces", held);
         root.addProperty("templates", templates(registries));
+        root.addProperty("pools", pools(registries));
         return root;
     }
 
@@ -543,7 +544,7 @@ final class WorldgenStructures {
      *      saves once it has read the tag - the entries of BlockEntity.saveWithFullMetadata but for id,
      *      x, y, z and LootTableSeed, as they are written
      *   1  a structure block's that marks a place (StructureMode.DATA): the word it carries
-     *   2  a jigsaw's: name, target, pool, joint, the state it becomes, its two priorities
+     *   2  a jigsaw's: name, target, pool, joint, the state it becomes (-1: its tag names none), its two priorities
      *   3  any other: a block entity's tag that no block entity reads (a structure block of another mode,
      *      a block without a block entity)
      * An entity is where it stands (Vec3) and the block it is at, how it is turned, whether its tag
@@ -554,7 +555,7 @@ final class WorldgenStructures {
         var manager = manager(registries);
         java.util.TreeSet<String> ids = templateIds();
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("WGTMPL01");
+        o.magic("WGTMPL02");
         o.i32(ids.size());
         var blocks = registries.lookupOrThrow(Registries.BLOCK);
         int tagCount = 0, blockCount = 0, entityCount = 0;
@@ -622,6 +623,36 @@ final class WorldgenStructures {
         return ids.size();
     }
 
+    /**
+     * pools.bin: of every template pool of the game, in the order of their names, each of its elements as a
+     * piece of a jigsaw structure saves it (PoolElementStructurePiece: "pool_element", StructurePoolElement.CODEC) -
+     * the entries of the compound, as they are written. What a pool is otherwise, its file says.
+     */
+    static int pools(RegistryAccess registries) throws Exception {
+        var pools = registries.lookupOrThrow(Registries.TEMPLATE_POOL);
+        var ops = registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE);
+        WorldgenGolden.Out o = new WorldgenGolden.Out();
+        o.magic("WGPOOL01");
+        java.util.TreeMap<String, net.minecraft.world.level.levelgen.structure.pools.StructureTemplatePool> byName = new java.util.TreeMap<>();
+        pools.listElements().forEach(holder -> byName.put(holder.key().identifier().toString(), holder.value()));
+        o.i32(byName.size());
+        for (var e : byName.entrySet()) {
+            o.str(e.getKey());
+            @SuppressWarnings("unchecked")
+            List<com.mojang.datafixers.util.Pair<net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement, Integer>> raw =
+                (List<com.mojang.datafixers.util.Pair<net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement, Integer>>)
+                    WorldgenFeatures.field(e.getValue().getClass(), "rawTemplates").get(e.getValue());
+            o.i32(raw.size());
+            for (var pair : raw) {
+                o.i32(pair.getSecond());
+                var saved = net.minecraft.world.level.levelgen.structure.pools.StructurePoolElement.CODEC.encodeStart(ops, pair.getFirst()).getOrThrow();
+                blob(o, entries((net.minecraft.nbt.CompoundTag) saved));
+            }
+        }
+        o.save(WorldgenRef.out.resolve("pools.bin"));
+        return byName.size();
+    }
+
     /** Every block that stands in a structure template of the game, or that a jigsaw of one becomes. */
     @SuppressWarnings("unchecked")
     static java.util.Set<net.minecraft.world.level.block.Block> templateBlocks(RegistryAccess registries) throws Exception {
@@ -680,18 +711,24 @@ final class WorldgenStructures {
             return;
         }
         if (state.is(net.minecraft.world.level.block.Blocks.JIGSAW)) {
+            // (As the game reads it: StructureTemplate.JigsawBlockInfo.parse - with what is not said, said.)
+            var info = net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.JigsawBlockInfo.parse(
+                new net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureBlockInfo(BlockPos.ZERO, state, nbt));
             o.u8(2);
-            for (String key : new String[] {"name", "target", "pool", "joint"}) o.str(nbt.getStringOr(key, ""));
+            o.str(info.name().toString());
+            o.str(info.target().toString());
+            o.str(info.pool().identifier().toString());
+            o.str(info.jointType().getSerializedName());
             String becomes = nbt.getStringOr("final_state", "minecraft:air");
-            BlockState target = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+            int target = -1;  // (no state: a piece of a jigsaw structure leaves the block out, a template piece makes it air)
             try {
-                target = net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(blocks, becomes, true).blockState();
+                target = net.minecraft.world.level.block.Block.getId(net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(blocks, becomes, true).blockState());
             } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
-                System.err.println("worldgen: templates: " + template + " has a jigsaw that becomes " + becomes + ", which is no state (vanilla makes it air)");
+                System.err.println("worldgen: templates: " + template + " has a jigsaw that becomes " + becomes + ", which is no state");
             }
-            o.i32(net.minecraft.world.level.block.Block.getId(target));
-            o.i32(nbt.getIntOr("placement_priority", 0));
-            o.i32(nbt.getIntOr("selection_priority", 0));
+            o.i32(target);
+            o.i32(info.placementPriority());
+            o.i32(info.selectionPriority());
             return;
         }
         if (!(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock maker)) {
@@ -1121,7 +1158,7 @@ final class WorldgenStructures {
     }
 
     /** The structures whose pieces reach further than the four chunks a site decorates. */
-    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm");
+    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm", "trail_ruins");
 
     /**
      * Of every structure of WIDE that is ported, the first site of each world once more, and wide: a square of

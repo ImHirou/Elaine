@@ -47,6 +47,8 @@
     "proto/gen/v777/worldgen_beard.hpp"  // ...the kernel the ground gives way to a structure by (worldgen/beard.cpp only)
 #define PROTO_GEN_WORLDGEN_TURNS_HPP \
     "proto/gen/v777/worldgen_turns.hpp"  // ...every block state turned and mirrored (worldgen/placing.hpp, template.cpp)
+#define PROTO_GEN_WORLDGEN_JIGSAW_HPP \
+    "proto/gen/v777/worldgen_jigsaw.hpp"  // ...the pools and elements of jigsaw structures (worldgen/jigsaw.cpp only)
 #define PROTO_GEN_WORLDGEN_TEMPLATES_HPP \
     "proto/gen/v777/worldgen_templates.hpp"  // ...the structure templates (worldgen/template.cpp only)
 

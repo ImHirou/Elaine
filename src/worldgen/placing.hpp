@@ -325,4 +325,12 @@ void place_template_piece(Placing& p, const Piece& piece, const References::Of& 
 // addAdditionalSaveData of such a piece.
 void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece);
 
+// ---------------------------------------------------------------------------- jigsaw.cpp
+
+// JigsawStructure.findGenerationPoint, and the start it comes to.
+bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random);
+// PoolElementStructurePiece.postProcess, and what the piece saves.
+void place_jigsaw(Placing& p, const Piece& piece, const References::Of& of);
+void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base);
+
 }  // namespace worldgen

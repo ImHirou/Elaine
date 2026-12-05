@@ -1005,7 +1005,7 @@ inline constexpr BlendedLayer kBlendedLayers[{len(blended)}] = {{
     out.append(emit_spawn(settings, dict(tables.roots)))
     out.append("\n}  // namespace proto::gen::worldgen\n")
     features = gen_features.emit(hdr, version, vanilla, blocks, settings, gen_structures.needs(version))
-    structures = gen_structures.emit(hdr, version, vanilla, biomes, blocks, features["_template_ids"])
+    structures = gen_structures.emit(hdr, version, vanilla, biomes, blocks, features["_template_ids"], features["_jigsaw_params"])
     return {"worldgen.hpp": "".join(out), "worldgen_climate.hpp": emit_climate(hdr, climate),
             "worldgen_heightmaps.bin": state_bits(version, vanilla, blocks),
             "worldgen_state_facts.bin": state_facts(version, blocks),

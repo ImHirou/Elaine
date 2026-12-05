@@ -1,0 +1,496 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Jigsaw structures (JigsawStructure, JigsawPlacement and its Placer, StructureTemplatePool and its
+// elements, PoolElementStructurePiece of the 26.3 jar): villages, outposts, trail ruins and their
+// like - a piece drawn from a start pool, and from every jigsaw block of a piece that stands one
+// drawn from the pool that block names, turned and set against it where there is room.
+//
+// All of it is decided as the structure starts, from the seed and the chunk: which elements, where,
+// how turned. Room is a box less the boxes taken out of it (vanilla's VoxelShape, which for boxes of
+// whole blocks is that): the space around the start for what is set beside a piece, a piece's own
+// box for what is set inside it. A piece that lies on the ground asks the terrain's column for its
+// height. What is left for a chunk's decoration is to place each piece's element where the start
+// put it (PoolElementStructurePiece.postProcess).
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <string>
+
+#include "worldgen/beard.hpp"
+#include "worldgen/placing.hpp"
+#include "worldgen/template.hpp"
+
+#include PROTO_GEN_WORLDGEN_HPP
+#include PROTO_GEN_WORLDGEN_JIGSAW_HPP
+
+namespace worldgen {
+
+namespace {
+
+namespace jg = proto::gen::worldgen::jigsaw;
+using jg::ElementType;
+
+// Piece::own of a PoolElementStructurePiece: its element (jg::kElements), how it is turned, where it
+// lies (position), groundLevelDelta, and its junctions - where they are, in bytes from the start's
+// pieces, and how many.
+enum : u32 { kElement, kTurned, kPosX, kPosY, kPosZ, kGroundDelta, kJunctions, kJunctionCount };
+
+// A JigsawJunction.
+struct Junction {
+    i32 x, ground_y, z, delta_y;
+    i32 rigid;  // destProjection
+};
+
+constexpr i32 kUnset = INT32_MIN;
+constexpr u16 kNoName = 0xFFFF;  // (the jigsaw FeaturePoolElement makes has no name: any jigsaw that looks its way takes it)
+
+u32 front(u16 jigsaw_state) { return jg::kFront[jigsaw_state - jg::kJigsawFirst]; }
+u32 top(u16 jigsaw_state) { return jg::kTop[jigsaw_state - jg::kJigsawFirst]; }
+
+// StructurePoolElement.getBoundingBox. (Not of the empty element, which has none.)
+Box element_box(u32 element, Pos at, u32 rotation) {
+    const jg::Element& e = jg::kElements[element];
+    switch (e.type) {
+        case ElementType::kSingle:
+        case ElementType::kLegacySingle: return template_box(e.a, at, rotation, Pos{0, 0, 0}, kMirrorNone);
+        case ElementType::kList: {
+            // ListPoolElement: around all of its elements that have a box.
+            Box box{};
+            bool any = false;
+            for (u32 i = e.a; i < u32{e.a} + e.children; ++i) {
+                if (jg::kElements[jg::kChildren[i]].type == ElementType::kEmpty) continue;
+                const Box of = element_box(jg::kChildren[i], at, rotation);
+                if (any)
+                    box.take_in(of);
+                else
+                    box = of;
+                any = true;
+            }
+            DCHECK(any);
+            return box;
+        }
+        default: return {at.x, at.y, at.z, at.x, at.y, at.z};  // FeaturePoolElement: its size is nothing
+    }
+}
+
+// Util.shuffle: from the end, each with one drawn from those before it and itself.
+template <class T>
+void shuffle(std::vector<T>& list, usize from, StartRandom& random) {
+    for (usize i = list.size() - from; i > 1; --i)
+        std::swap(list[from + i - 1], list[from + static_cast<usize>(random.next_int(static_cast<i32>(i)))]);
+}
+
+// StructurePoolElement.getShuffledJigsawBlocks: an element's jigsaws where it lies, in an order that
+// is drawn - and then the ones of a higher selection priority first.
+void element_jigsaws(u32 element, Pos at, u32 rotation, StartRandom& random, std::vector<TemplateJigsaw>& out) {
+    out.clear();
+    const jg::Element* e = &jg::kElements[element];
+    if (e->type == ElementType::kList) e = &jg::kElements[jg::kChildren[e->a]];  // (ListPoolElement: its first element's)
+    switch (e->type) {
+        case ElementType::kSingle:
+        case ElementType::kLegacySingle:
+            template_jigsaws(e->a, at, rotation, out);
+            shuffle(out, 0, random);
+            std::stable_sort(out.begin(), out.end(), [](const TemplateJigsaw& a, const TemplateJigsaw& b) {
+                return a.selection_priority > b.selection_priority;
+            });
+            return;
+        case ElementType::kFeature:
+            // One that looks down, at the feature's place: what looks up at it from below takes it.
+            out.push_back({at, jg::kJigsawDownSouth, kNoName, jg::kEmptyName, jg::kEmptyName, true, 0, 0});
+            return;
+        default: return;
+    }
+}
+
+// JigsawBlock.canAttach
+bool can_attach(const TemplateJigsaw& source, const TemplateJigsaw& target) {
+    if (front(source.state) != world::opposite(front(target.state))) return false;
+    if (!source.rollable && top(source.state) != top(target.state)) return false;
+    return target.name == kNoName || source.target == target.name;
+}
+
+// The room there is for pieces: a box, less the boxes of what was set into it. (Shapes.joinIsNotEmpty
+// of it and a piece's box a quarter of a block in from its faces: is all of the piece in what is left?)
+struct Room {
+    Box bounds;
+    std::vector<Box> taken;
+
+    bool has(const Box& box) const {
+        if (box.x0 < bounds.x0 || box.x1 > bounds.x1 || box.y0 < bounds.y0 || box.y1 > bounds.y1 || box.z0 < bounds.z0 ||
+            box.z1 > bounds.z1)
+            return false;
+        for (const Box& other : taken)
+            if (other.intersects(box)) return false;
+        return true;
+    }
+};
+
+struct Made {  // a PoolElementStructurePiece in the making
+    u32 element;
+    Pos at;
+    i32 ground_delta;
+    u32 rotation;
+    Box box;
+    std::vector<Junction> junctions;
+};
+
+struct Placer {
+    StartContext& ctx;
+    StartRandom& random;
+    const jg::Structure& structure;
+    std::vector<Made> pieces;
+    std::vector<Room> rooms;
+    struct State {
+        u32 piece, room;
+        i32 depth;
+    };
+    // SequencedPriorityIterator: the pieces whose jigsaws are still to be followed - those of the
+    // highest placement priority first, and of one priority in the order they were added.
+    std::map<i32, std::vector<State>, std::greater<i32>> placing;
+    std::vector<TemplateJigsaw> source_jigsaws, target_jigsaws;
+    std::vector<u16> targets;
+
+    static const jg::Pool* pool_of(u16 word) {
+        // (PoolAliasLookup: none of the structures that are made has aliases - gen_jigsaw.py stops at one that has.)
+        const u16 row = word == kNoName ? u16{0xFFFF} : jg::kPoolOfName[word];
+        return row == 0xFFFF ? nullptr : &jg::kPools[row];
+    }
+    static bool usable(const jg::Pool* pool) { return pool && (pool->count != 0 || pool == &jg::kPools[jg::kEmptyPool]); }
+
+    // StructureTemplatePool.getShuffledTemplates, added to `targets`.
+    void shuffled_templates(const jg::Pool& pool) {
+        const usize from = targets.size();
+        targets.insert(targets.end(), jg::kPoolElements + pool.first, jg::kPoolElements + pool.first + pool.count);
+        shuffle(targets, from, random);
+    }
+
+    // JigsawPlacement.Placer.tryPlacingChildren: for every jigsaw of the piece, the first element of
+    // its pool - then of the pool's fallback - that, turned some way, has a jigsaw to match and room.
+    void try_placing_children(u32 source_index, u32 context_room, i32 depth) {
+        const u32 source_element = pieces[source_index].element;
+        const Pos source_at = pieces[source_index].at;
+        const u32 source_rotation = pieces[source_index].rotation;
+        const bool source_rigid = jg::kElements[source_element].rigid;
+        const Box source_box = pieces[source_index].box;
+        const i32 source_ground_delta = pieces[source_index].ground_delta;
+        u32 source_room = ~0u;
+        element_jigsaws(source_element, source_at, source_rotation, random, source_jigsaws);
+        const std::vector<TemplateJigsaw> jigsaws =
+            source_jigsaws;  // (the list is the thread's: what is placed below fills it anew)
+        for (const TemplateJigsaw& sj : jigsaws) {
+            const u32 direction = front(sj.state);
+            const Pos target_jigsaw_at{sj.pos.x + world::kStepX[direction], sj.pos.y + world::kStepY[direction],
+                                       sj.pos.z + world::kStepZ[direction]};
+            const i32 source_local_y = sj.pos.y - source_box.y0;
+            i32 base_height_here = kUnset;
+            const jg::Pool* const pool = pool_of(sj.pool);
+            if (!usable(pool)) continue;
+            const jg::Pool* const fallback = pool->fallback == 0xFFFF ? nullptr : &jg::kPools[pool->fallback];
+            if (!usable(fallback)) continue;
+            u32 room = context_room;
+            if (source_box.contains(target_jigsaw_at.x, target_jigsaw_at.y, target_jigsaw_at.z)) {
+                if (source_room == ~0u) {
+                    source_room = static_cast<u32>(rooms.size());
+                    rooms.push_back({source_box, {}});
+                }
+                room = source_room;
+            }
+            targets.clear();
+            if (depth != structure.max_depth) shuffled_templates(*pool);
+            shuffled_templates(*fallback);
+            const std::vector<u16> elements = targets;
+            bool placed = false;
+            for (usize ti = 0; ti < elements.size() && !placed; ++ti) {
+                const u32 target_element = elements[ti];
+                if (jg::kElements[target_element].type == ElementType::kEmpty) break;
+                const bool target_rigid = jg::kElements[target_element].rigid;
+                // Rotation.getShuffled
+                std::vector<u32> rotations{kRotationNone, kClockwise90, kClockwise180, kCounterclockwise90};
+                shuffle(rotations, 0, random);
+                for (usize ri = 0; ri < 4 && !placed; ++ri) {
+                    const u32 target_rotation = rotations[ri];
+                    element_jigsaws(target_element, Pos{0, 0, 0}, target_rotation, random, target_jigsaws);
+                    const Box hack_box = element_box(target_element, Pos{0, 0, 0}, target_rotation);
+                    // The "expansion hack": a low piece is taken for as tall as the tallest piece that could be set into it.
+                    i32 expand_to = 0;
+                    if (structure.expansion_hack && hack_box.y1 - hack_box.y0 + 1 <= 16) {
+                        for (const TemplateJigsaw& tj : target_jigsaws) {
+                            const u32 d = front(tj.state);
+                            if (!hack_box.contains(tj.pos.x + world::kStepX[d], tj.pos.y + world::kStepY[d],
+                                                   tj.pos.z + world::kStepZ[d]))
+                                continue;
+                            const jg::Pool* const child = pool_of(tj.pool);
+                            if (!child) continue;
+                            const i32 fallback_size = child->fallback == 0xFFFF ? 0 : jg::kPools[child->fallback].max_size;
+                            expand_to = std::max(expand_to, std::max(child->max_size, fallback_size));
+                        }
+                    }
+                    for (const TemplateJigsaw& tj : target_jigsaws) {
+                        if (!can_attach(sj, tj)) continue;
+                        const Pos raw_at{target_jigsaw_at.x - tj.pos.x, target_jigsaw_at.y - tj.pos.y,
+                                         target_jigsaw_at.z - tj.pos.z};
+                        const Box raw_box = element_box(target_element, raw_at, target_rotation);
+                        const i32 target_local_y = tj.pos.y;
+                        const i32 delta_y = source_local_y - target_local_y + world::kStepY[direction];
+                        i32 target_box_y;
+                        if (source_rigid && target_rigid) {
+                            target_box_y = source_box.y0 + delta_y;
+                        } else {
+                            if (base_height_here == kUnset)
+                                base_height_here =
+                                    base_height(ctx.world, ctx.column, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
+                            target_box_y = base_height_here - target_local_y;
+                        }
+                        const i32 y_offset = target_box_y - raw_box.y0;
+                        Box target_box = raw_box;
+                        target_box.y0 += y_offset, target_box.y1 += y_offset;
+                        const Pos target_at{raw_at.x, raw_at.y + y_offset, raw_at.z};
+                        if (expand_to > 0) {
+                            const i32 new_size = std::max(expand_to + 1, target_box.y1 - target_box.y0);
+                            target_box.y1 = std::max(target_box.y1, target_box.y0 + new_size);
+                        }
+                        if (!rooms[room].has(target_box)) continue;
+                        rooms[room].taken.push_back(target_box);
+                        const i32 target_ground_delta =
+                            target_rigid ? source_ground_delta - delta_y : 1;  // (getGroundLevelDelta)
+                        i32 junction_y;
+                        if (source_rigid) {
+                            junction_y = source_box.y0 + source_local_y;
+                        } else if (target_rigid) {
+                            junction_y = target_box_y + target_local_y;
+                        } else {
+                            if (base_height_here == kUnset)
+                                base_height_here =
+                                    base_height(ctx.world, ctx.column, sj.pos.x, sj.pos.z, proto::gen::worldgen::kWorldSurfaceWg);
+                            junction_y = base_height_here + delta_y / 2;
+                        }
+                        pieces[source_index].junctions.push_back({target_jigsaw_at.x,
+                                                                  junction_y - source_local_y + source_ground_delta,
+                                                                  target_jigsaw_at.z, delta_y, target_rigid});
+                        Made target{target_element, target_at, target_ground_delta, target_rotation, target_box, {}};
+                        target.junctions.push_back(
+                            {sj.pos.x, junction_y - target_local_y + target_ground_delta, sj.pos.z, -delta_y, source_rigid});
+                        pieces.push_back(std::move(target));
+                        if (depth + 1 <= structure.max_depth)
+                            placing[sj.placement_priority].push_back({static_cast<u32>(pieces.size() - 1), room, depth + 1});
+                        placed = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+};
+
+}  // namespace
+
+// JigsawStructure.findGenerationPoint and JigsawPlacement.addPieces.
+bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
+    const st::Structure& s = st::kStructures[structure];
+    const jg::Structure& j = jg::kStructures[s.param];
+    const u64* biomes = ctx.placements.biomes(structure);
+    // (HeightProvider.sample: a number, or one drawn between two - UniformHeight.)
+    const i32 height = j.start_low == j.start_high ? j.start_low : random.next_int(j.start_high - j.start_low + 1) + j.start_low;
+    const Pos start{ctx.cx * 16, height, ctx.cz * 16};
+    const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
+    const jg::Pool& pool = jg::kPools[j.start_pool];
+    if (pool.count == 0) return false;
+    const u32 element =
+        jg::kPoolElements[pool.first + static_cast<u32>(random.next_int(static_cast<i32>(pool.count)))];  // getRandomTemplate
+    if (jg::kElements[element].type == ElementType::kEmpty) return false;
+    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}};
+    // (getRandomNamedJigsaw: the start is set so that its jigsaw of that name comes to lie at the place asked for.)
+    Pos anchored = start;
+    if (j.start_jigsaw != 0xFFFF) {
+        element_jigsaws(element, start, rotation, random, placer.source_jigsaws);
+        bool found = false;
+        for (const TemplateJigsaw& jigsaw : placer.source_jigsaws)
+            if (jigsaw.name == j.start_jigsaw) {
+                anchored = jigsaw.pos;
+                found = true;
+                break;
+            }
+        if (!found) return false;
+    }
+    const Pos local{anchored.x - start.x, anchored.y - start.y, anchored.z - start.z};
+    const Pos adjusted{start.x - local.x, start.y - local.y, start.z - local.z};
+    Made center{element, adjusted, 1, rotation, element_box(element, adjusted, rotation), {}};
+    const i32 center_x = (center.box.x1 + center.box.x0) / 2, center_z = (center.box.z1 + center.box.z0) / 2;
+    i32 bottom_y = adjusted.y;
+    if (j.heightmap != 0) {
+        if (!ctx.climate.could_exist_in_column(biomes, center_x, center_z, settings::kMinY,
+                                               settings::kMinY + settings::kHeight - 1))
+            return false;
+        bottom_y = start.y + base_height(ctx.world, ctx.column, center_x, center_z, j.heightmap);
+    }
+    const i32 up = bottom_y - (center.box.y0 + center.ground_delta);
+    center.box.y0 += up, center.box.y1 += up;
+    center.at.y += up;
+    // isStartTooCloseToWorldHeightLimits
+    const i32 world_top = settings::kMinY + settings::kHeight - 1;
+    if ((j.pad_bottom | j.pad_top) != 0 &&
+        (center.box.y0 < settings::kMinY + j.pad_bottom || center.box.y1 > world_top - j.pad_top))
+        return false;
+    const i32 center_y = bottom_y + local.y;
+    if (!valid_biome(ctx, biomes, center_x, center_y, center_z)) return false;
+
+    // The pieces: the start, and - if anything may be set against it - whatever its jigsaws lead to,
+    // no further from its middle than the structure allows.
+    const Box center_box = center.box;
+    placer.pieces.push_back(std::move(center));
+    if (j.max_depth > 0) {
+        Room around{{center_x - j.max_horizontal, std::max(center_y - j.max_vertical, settings::kMinY + j.pad_bottom),
+                     center_z - j.max_horizontal, center_x + j.max_horizontal,
+                     std::min(center_y + j.max_vertical + 1, world_top + 1 - j.pad_top) - 1, center_z + j.max_horizontal},
+                    {center_box}};
+        placer.rooms.push_back(std::move(around));
+        placer.try_placing_children(0, 0, 0);
+        while (!placer.placing.empty()) {
+            auto first = placer.placing.begin();
+            const Placer::State state = first->second.front();
+            first->second.erase(first->second.begin());
+            if (first->second.empty()) placer.placing.erase(first);
+            placer.try_placing_children(state.piece, state.room, state.depth);
+        }
+    }
+
+    std::vector<Piece> pieces(placer.pieces.size());
+    std::vector<Junction> junctions;
+    Box around = placer.pieces[0].box;
+    for (usize i = 0; i < pieces.size(); ++i) {
+        const Made& made = placer.pieces[i];
+        Piece& p = pieces[i];
+        p = Piece{};
+        p.box = made.box;
+        p.type = static_cast<u8>(PieceType::kJigsaw);
+        p.orientation = kNoDirection;
+        p.own[kElement] = static_cast<i32>(made.element);
+        p.own[kTurned] = static_cast<i32>(made.rotation);
+        p.own[kPosX] = made.at.x, p.own[kPosY] = made.at.y, p.own[kPosZ] = made.at.z;
+        p.own[kGroundDelta] = made.ground_delta;
+        p.own[kJunctions] = static_cast<i32>(pieces.size() * sizeof(Piece) + junctions.size() * sizeof(Junction));
+        p.own[kJunctionCount] = static_cast<i32>(made.junctions.size());
+        junctions.insert(junctions.end(), made.junctions.begin(), made.junctions.end());
+        around.take_in(made.box);
+    }
+    std::vector<u8> held(pieces.size() * sizeof(Piece) + junctions.size() * sizeof(Junction));
+    std::memcpy(held.data(), pieces.data(), pieces.size() * sizeof(Piece));
+    if (!junctions.empty())
+        std::memcpy(held.data() + pieces.size() * sizeof(Piece), junctions.data(), junctions.size() * sizeof(Junction));
+    if (s.adaptation != st::Adaptation::kNone) around = around.inflated(12);
+    ctx.out.add(ctx.cx, ctx.cz, structure, static_cast<u32>(pieces.size()), around, held.data(), held.size());
+    return true;
+}
+
+// ---------------------------------------------------------------------------- placing
+
+namespace {
+
+// StructurePoolElement.place. False: nothing of it was placed (which ends a list of elements).
+bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog) {
+    const jg::Element& e = jg::kElements[element];
+    switch (e.type) {
+        case ElementType::kEmpty: return true;
+        case ElementType::kFeature: {
+            // FeaturePoolElement: the placed feature, at the element's place.
+            Decorator decorator(p.region, p.work);
+            return decorator.place(e.a, p.random, at, nullptr);
+        }
+        case ElementType::kList:
+            for (u32 i = e.a; i < u32{e.a} + e.children; ++i)
+                if (!place_element(p, jg::kChildren[i], at, rotation, waterlog)) return false;
+            return true;
+        default: break;
+    }
+    // SinglePoolElement.getSettings: the part of the template that lies in the chunk, its blocks as they
+    // are to stand, its jigsaws what they name; then the element's own processors, and - of one that
+    // lies on the ground - each block at the height of its column. A legacy element leaves its air out.
+    TemplateSettings s;
+    s.rotation = rotation;
+    s.boxed = true;
+    s.box = p.chunk;
+    s.known_shape = true;
+    s.finalize_entities = true;
+    s.waterlog = e.liquid == 0 ? waterlog : e.liquid == 1;
+    const bool legacy = e.type == ElementType::kLegacySingle;
+    if (!legacy) s.add(ft::piece::kIgnoreStructureBlock);
+    s.add(ft::Processor{ft::ProcessorOp::kJigsawReplacement, 0.0f, 0, 0, 0});
+    s.add(ft::ProcessorList{e.processors, e.processor_count});
+    if (!e.rigid) s.add(ft::Processor{ft::ProcessorOp::kGravity, 0.0f, 0, 0, 0});
+    if (legacy) s.add(ft::piece::kIgnoreStructureAndAir);
+    // (The element's markers go through the processors once more and are handed to handleDataMarker,
+    // which does nothing: no source of numbers they share is drawn from, and nothing is set.)
+    return TemplatePlacer(p.region, p.work).place(e.a, at, s, p.random, 18);
+}
+
+}  // namespace
+
+void place_jigsaw(Placing& p, const Piece& piece, const References::Of& of) {
+    const jg::Structure& j = jg::kStructures[st::kStructures[of.start->structure].param];
+    place_element(p, static_cast<u32>(piece.own[kElement]), {piece.own[kPosX], piece.own[kPosY], piece.own[kPosZ]},
+                  static_cast<u32>(piece.own[kTurned]), j.waterlog);
+}
+
+void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base) {
+    static constexpr std::string_view kRotations[4] = {"NONE", "CLOCKWISE_90", "CLOCKWISE_180", "COUNTERCLOCKWISE_90"};
+    const jg::Structure& j = jg::kStructures[st::kStructures[start.structure].param];
+    const jg::Element& e = jg::kElements[piece.own[kElement]];
+    w.put_int("PosX", piece.own[kPosX]);
+    w.put_int("PosY", piece.own[kPosY]);
+    w.put_int("PosZ", piece.own[kPosZ]);
+    w.put_int("ground_level_delta", piece.own[kGroundDelta]);
+    w.begin_compound("pool_element");
+    w.put_raw({jg::kTagBytes + e.tag, e.tag_len});
+    w.end_compound();
+    w.put_string("rotation", kRotations[piece.own[kTurned]]);
+    const u32 count = static_cast<u32>(piece.own[kJunctionCount]);
+    w.begin_list("junctions", count ? nbt::kCompound : nbt::kEnd, count);
+    for (u32 i = 0; i < count; ++i) {
+        Junction junction;
+        std::memcpy(&junction, base + start.data + piece.own[kJunctions] + usize{i} * sizeof(Junction), sizeof junction);
+        w.begin_compound();
+        w.put_int("source_x", junction.x);
+        w.put_int("source_ground_y", junction.ground_y);
+        w.put_int("source_z", junction.z);
+        w.put_int("delta_y", junction.delta_y);
+        w.put_string("dest_proj", junction.rigid ? "rigid" : "terrain_matching");
+        w.end_compound();
+    }
+    if (!j.waterlog) w.put_string("liquid_settings", "ignore_waterlogging");
+}
+
+// Beardifier.forStructuresInChunk: of the starts a chunk refers to whose structure the terrain gives
+// way to, every piece within twelve blocks of the chunk - a jigsaw's piece if it stands rigid, with
+// the joints it has there; any other piece as it is.
+void collect_beard(const References& starts, i32 cx, i32 cz, Beard& out) {
+    out.clear();
+    const i32 min_x = cx * 16, min_z = cz * 16;
+    for (const References::Of& of : starts.list) {
+        const st::Structure& s = st::kStructures[of.start->structure];
+        if (s.adaptation == st::Adaptation::kNone) continue;
+        const Beard::Adjustment adjustment = static_cast<Beard::Adjustment>(s.adaptation);
+        const Piece* pieces = pieces_of(*of.start, of.base);
+        for (u32 i = 0; i < of.start->pieces; ++i) {
+            const Piece& piece = pieces[i];
+            if (!piece.box.intersects(min_x - 12, min_z - 12, min_x + 15 + 12, min_z + 15 + 12)) continue;  // isCloseToChunk
+            if (static_cast<PieceType>(piece.type) != PieceType::kJigsaw) {
+                out.add(piece.box, adjustment, 0);
+                continue;
+            }
+            if (jg::kElements[piece.own[kElement]].rigid) out.add(piece.box, adjustment, piece.own[kGroundDelta]);
+            for (i32 k = 0; k < piece.own[kJunctionCount]; ++k) {
+                Junction junction;
+                std::memcpy(&junction,
+                            of.base + of.start->data + piece.own[kJunctions] + static_cast<usize>(k) * sizeof(Junction),
+                            sizeof junction);
+                if (junction.x > min_x - 12 && junction.z > min_z - 12 && junction.x < min_x + 15 + 12 &&
+                    junction.z < min_z + 15 + 12)
+                    out.add_junction(junction.x, junction.ground_y, junction.z);
+            }
+        }
+    }
+}
+
+}  // namespace worldgen
