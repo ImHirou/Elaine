@@ -81,14 +81,14 @@ class Stdin {
 
     bool ok() const { return ok_; }
     // Blocks. What was read, or <= 0: the input ended, cannot be read (a background job without
-    // the terminal), or stop() was called.
+    // the terminal), or stop() was called. After that it is not called again.
     isize read(char* buf, usize n);
     void stop();  // any thread; the read that is waiting returns
 
   private:
     bool ok_ = false;
-    isize handle_ = -1;  // Linux: the eventfd that wakes the poll; Windows: the reading thread
-    std::atomic<u32> stopping_{0};
+    std::atomic<isize> handle_{-1};  // Linux: the eventfd that wakes the poll; Windows: the reading thread
+    std::atomic<u32> state_{0};      // Windows: 1 = asked to stop, 2 = the reader is out
 };
 
 // ---- stopping --------------------------------------------------------------------------------

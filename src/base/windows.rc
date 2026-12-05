@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What every executable carries on Windows: its manifest (1 = the process's own, 24 = RT_MANIFEST).
+1 24 "base/windows.manifest"

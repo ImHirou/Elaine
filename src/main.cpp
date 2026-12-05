@@ -50,6 +50,10 @@ int main(int argc, char** argv) {
     std::atomic<u32> online{0};
     server::Prelogin prelogin(s, online);
 
+    if (s.net_threads > net::Reactor::kMaxThreads) {
+        LOG_WARN("net-threads=%u: this system's network backend runs %u", s.net_threads, net::Reactor::kMaxThreads);
+        s.net_threads = net::Reactor::kMaxThreads;
+    }
     std::vector<std::unique_ptr<net::Reactor>> reactors;
     for (u32 i = 0; i < s.net_threads; ++i) {
         net::ReactorConfig rc;

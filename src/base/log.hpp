@@ -7,7 +7,9 @@ namespace base {
 enum class LogLevel { Debug, Info, Warn, Error };
 
 void set_log_level(LogLevel level);
-void log_write(LogLevel level, const char* fmt, ...) __attribute__((format(printf, 2, 3), cold));
+// gnu_printf: C99's conversions (%zu, %lld), which is what `printf` means on Linux and what the
+// C runtime does on Windows - where the compiler takes `printf` for the conversions of the 1990s.
+void log_write(LogLevel level, const char* fmt, ...) __attribute__((format(gnu_printf, 2, 3), cold));
 bool log_enabled(LogLevel level);
 
 }  // namespace base

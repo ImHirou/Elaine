@@ -27,8 +27,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS ON)          # gnu++23: #embed, __attribute__((assume)), statement attributes
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-  message(FATAL_ERROR "Linux x86-64 only for now: the reactor is io_uring and the hot paths use AVX2/BMI2/AES-NI")
+# Linux is what the server is built for and measured on; Windows runs it (docs/conventions/platforms.md).
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$" OR NOT CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  message(FATAL_ERROR "Linux or Windows on x86-64: the network has a backend for these two, and the hot paths use AVX2/BMI2/AES-NI")
+endif()
+if(WIN32)
+  if(NOT MINGW)
+    message(FATAL_ERROR "On Windows the compiler is MinGW-w64's GCC - MSYS2's UCRT64 (install.ps1) or a cross-compiler "
+      "(the windows-cross preset): the code is gnu++23 with GCC's attributes and #embed, which MSVC does not have")
+  endif()
+  enable_language(RC)  # the manifest every executable carries (src/base/windows.rc)
+  if(MC_SANITIZE)
+    message(STATUS "MC_SANITIZE=${MC_SANITIZE} is left out: MinGW-w64's GCC has no sanitizers (the dev preset is a debug build here)")
+    set(MC_SANITIZE "")
+  endif()
 endif()
 
 # ---------------------------------------------------------------------------- flags
@@ -37,10 +49,17 @@ target_compile_options(mc_flags INTERFACE
   -march=${MC_ARCH}
   -maes -mpclmul                      # not implied by x86-64-v3; AES-CFB8 needs AES-NI
   -Wall -Wextra -Wshadow -Wno-unused-parameter
-  -fno-plt -fno-semantic-interposition -fvisibility=hidden
   -fno-math-errno -fno-trapping-math  # NOT -ffast-math: game physics must match vanilla's IEEE results
   -ffp-contract=off                   # ...which also rules out fusing a*b+c into an FMA: Java never does
 )
+if(WIN32)
+  # Windows 10's API. One file to copy: the compiler's runtime and the libraries are linked in. A thread's
+  # stack as large as Linux gives one (the default here is 1 MiB, and world generation is deep).
+  target_compile_definitions(mc_flags INTERFACE _WIN32_WINNT=0x0A00)
+  target_link_options(mc_flags INTERFACE -static -Wl,--stack,8388608)
+else()
+  target_compile_options(mc_flags INTERFACE -fno-plt -fno-semantic-interposition -fvisibility=hidden)  # (ELF's)
+endif()
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   target_compile_options(mc_flags INTERFACE -Wno-c23-extensions)  # #embed in C++23 mode
 endif()
@@ -91,11 +110,42 @@ endfunction()
 
 # ---------------------------------------------------------------------------- dependencies
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(URING REQUIRED IMPORTED_TARGET liburing>=2.4)
-pkg_check_modules(DEFLATE REQUIRED IMPORTED_TARGET libdeflate)
-pkg_check_modules(YYJSON REQUIRED IMPORTED_TARGET yyjson)
+# mc_pkg(<name> <module>): the target pkg::<name>. On Windows it is the static library, with what its .pc
+# file says a static link needs (libdeflate's wants a macro undefined, OpenSSL's a handful of system
+# libraries); elsewhere it is PkgConfig::<name> as pkg_check_modules makes it.
+function(mc_pkg name module)
+  pkg_check_modules(${name} ${ARGN} IMPORTED_TARGET ${module})
+  if(NOT ${name}_FOUND)
+    return()
+  endif()
+  if(WIN32)
+    add_library(pkg::${name} INTERFACE IMPORTED)
+    target_include_directories(pkg::${name} INTERFACE ${${name}_STATIC_INCLUDE_DIRS})
+    target_compile_options(pkg::${name} INTERFACE ${${name}_STATIC_CFLAGS_OTHER})
+    target_link_directories(pkg::${name} INTERFACE ${${name}_STATIC_LIBRARY_DIRS})
+    target_link_libraries(pkg::${name} INTERFACE ${${name}_STATIC_LIBRARIES})
+  else()
+    add_library(pkg::${name} ALIAS PkgConfig::${name})
+  endif()
+  set(${name}_FOUND TRUE PARENT_SCOPE)
+endfunction()
+if(WIN32)
+  # No liburing (the reactor's backend is the system's completion ports) and no libcurl (the one request
+  # is WinHTTP's).
+  set(OPENSSL_USE_STATIC_LIBS TRUE)
+  set(MC_SYSTEM_LIBS ws2_32 mswsock winhttp synchronization winmm)
+  set(MC_CRYPTO_LIBS bcrypt)  # what a static libcrypto takes its random bytes from
+  set(MC_PLATFORM_SOURCES src/base/platform_win.cpp src/server/session_auth_winhttp.cpp)
+else()
+  mc_pkg(URING liburing>=2.4 REQUIRED)
+  find_package(CURL REQUIRED)
+  set(MC_SYSTEM_LIBS pkg::URING)
+  set(MC_HTTP_LIBS CURL::libcurl)
+  set(MC_PLATFORM_SOURCES src/base/platform_linux.cpp src/server/session_auth_curl.cpp)
+endif()
+mc_pkg(DEFLATE libdeflate REQUIRED)
+mc_pkg(YYJSON yyjson REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS Crypto)
-find_package(CURL REQUIRED)
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------- generated tables
@@ -108,7 +158,7 @@ file(STRINGS ${CMAKE_SOURCE_DIR}/src/proto/gen/current.hpp mc_gen_line REGEX "#d
 string(REGEX REPLACE ".*\"(.+)\".*" "\\1" MC_GEN_DIR "${mc_gen_line}")
 if(NOT IS_DIRECTORY ${CMAKE_SOURCE_DIR}/src/${MC_GEN_DIR})
   message(FATAL_ERROR "src/${MC_GEN_DIR}/ is not there: it is generated from Mojang's jar, not kept in git.\n"
-    "Run ./install.sh (everything, once) or: python3 tools/mcgen/mcgen.py setup")
+    "Run ./install.sh (Windows: install.ps1) - everything, once - or: python3 tools/mcgen/mcgen.py setup")
 endif()
 option(MC_GENERATED_CHECK "Stop a build whose generated tables are not what their lock says" ON)
 if(MC_GENERATED_CHECK)
@@ -162,7 +212,7 @@ add_library(core STATIC
   src/base/log.cpp
   src/base/java_number.cpp
   src/base/workers.cpp
-  src/base/platform_linux.cpp
+  ${MC_PLATFORM_SOURCES}
   src/proto/wire.cpp
   src/proto/frame.cpp
   src/proto/static_data.cpp
@@ -177,7 +227,6 @@ add_library(core STATIC
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/session_auth.cpp
-  src/server/session_auth_curl.cpp
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp
@@ -245,8 +294,8 @@ add_library(core STATIC
   src/server/console.cpp
 )
 target_link_libraries(core
-  PUBLIC mc_flags PkgConfig::URING Threads::Threads
-  PRIVATE mc_core_flags PkgConfig::DEFLATE PkgConfig::YYJSON OpenSSL::Crypto CURL::libcurl)
+  PUBLIC mc_flags ${MC_SYSTEM_LIBS} Threads::Threads
+  PRIVATE mc_core_flags pkg::DEFLATE pkg::YYJSON OpenSSL::Crypto ${MC_CRYPTO_LIBS} ${MC_HTTP_LIBS})
 mc_needs_generated(core)
 if(MC_SANITIZE)
   # World generation is arithmetic by the million a chunk. Unoptimized and under ASan a scenario that
@@ -279,14 +328,31 @@ if(MC_PCH)
   set_source_files_properties(${mc_plain_sources} PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
+# Every executable on Windows carries the manifest: UTF-8 as the code page of the process, so that a path
+# with letters outside the user's code page is a path - fopen's, std::filesystem's, yyjson's alike.
+function(mc_executable target)
+  if(WIN32)
+    target_sources(${target} PRIVATE ${CMAKE_SOURCE_DIR}/src/base/windows.rc)
+  endif()
+endfunction()
+
 add_executable(server_exe src/main.cpp)
+mc_executable(server_exe)
 set_target_properties(server_exe PROPERTIES OUTPUT_NAME ${MC_EXE})
 target_link_libraries(server_exe PRIVATE core mc_core_flags)
 mc_needs_generated(server_exe)
 mc_lto_cache(server_exe)
 
 if(MC_TESTS)
-  find_package(GTest)
+  if(WIN32)  # the static one, as its .pc file describes it (the package's CMake files name the DLL)
+    mc_pkg(GTEST_MAIN gtest_main)
+    if(GTEST_MAIN_FOUND)
+      set(GTest_FOUND TRUE)
+      add_library(GTest::gtest_main ALIAS pkg::GTEST_MAIN)
+    endif()
+  else()
+    find_package(GTest)
+  endif()
   if(GTest_FOUND)
     enable_testing()
     add_executable(unit_tests
@@ -327,6 +393,7 @@ if(MC_TESTS)
       tests/unit/structure_test.cpp
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)
+    mc_executable(unit_tests)
     if(MC_PCH)
       target_precompile_headers(unit_tests PRIVATE <gtest/gtest.h>)  # a second of every test file
     endif()
@@ -344,18 +411,21 @@ endif()
 # What tools/vanilla/terrain_probe.py asks the generator with. Built when the probe is run, not with `all`.
 add_executable(terrain_dump EXCLUDE_FROM_ALL tools/vanilla/terrain_dump.cpp)
 target_link_libraries(terrain_dump PRIVATE core mc_core_flags)
+mc_executable(terrain_dump)
 mc_needs_generated(terrain_dump)
 mc_lto_cache(terrain_dump)
 
 # ...and what tools/vanilla/feature_probe.py has decorate chunks in a vanilla server's order.
 add_executable(feature_dump EXCLUDE_FROM_ALL tools/vanilla/feature_dump.cpp)
 target_link_libraries(feature_dump PRIVATE core mc_core_flags)
+mc_executable(feature_dump)
 mc_needs_generated(feature_dump)
 mc_lto_cache(feature_dump)
 
 # ...and what tools/vanilla/structure_probe.py asks about a world's structures.
 add_executable(structure_dump EXCLUDE_FROM_ALL tools/vanilla/structure_dump.cpp)
 target_link_libraries(structure_dump PRIVATE core mc_core_flags)
+mc_executable(structure_dump)
 mc_needs_generated(structure_dump)
 mc_lto_cache(structure_dump)
 
@@ -363,6 +433,7 @@ if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
     bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
+  mc_executable(bench)
   mc_needs_generated(bench)
   mc_lto_cache(bench)
 endif()

@@ -103,15 +103,15 @@ void local_time(std::time_t seconds, std::tm& out) { localtime_r(&seconds, &out)
 
 // ---------------------------------------------------------------------------- the console's input
 
-Stdin::Stdin() : handle_(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) { ok_ = handle_ >= 0; }
+Stdin::Stdin() : handle_(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) { ok_ = handle_.load() >= 0; }
 
 Stdin::~Stdin() {
-    if (handle_ >= 0) ::close(static_cast<int>(handle_));
+    if (handle_.load() >= 0) ::close(static_cast<int>(handle_.load()));
 }
 
 isize Stdin::read(char* buf, usize n) {
     for (;;) {
-        pollfd fds[2] = {{STDIN_FILENO, POLLIN, 0}, {static_cast<int>(handle_), POLLIN, 0}};
+        pollfd fds[2] = {{STDIN_FILENO, POLLIN, 0}, {static_cast<int>(handle_.load()), POLLIN, 0}};
         if (poll(fds, 2, -1) < 0) {
             if (errno == EINTR) continue;
             return -1;
@@ -125,7 +125,7 @@ isize Stdin::read(char* buf, usize n) {
 
 void Stdin::stop() {
     const u64 one = 1;
-    if (::write(static_cast<int>(handle_), &one, sizeof one) < 0) {}  // wakes the poll
+    if (::write(static_cast<int>(handle_.load()), &one, sizeof one) < 0) {}  // wakes the poll
 }
 
 // ---------------------------------------------------------------------------- stopping

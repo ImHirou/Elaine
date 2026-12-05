@@ -95,7 +95,7 @@ Dimension::~Dimension() {
     map_.for_each([this](Chunk& c) {
         ticks_.release(c);
         fluid_ticks_.release(c);
-        std::free(c.frame);
+        base::aligned_delete(c.frame);
         free_block_entities(c);
         std::free(c.biomes);
         std::free(c.keep.bytes);
@@ -365,7 +365,7 @@ void Dimension::unload(Chunk& c) {
     light_.unload_chunk(c);
     for (u32 si = 0; si < sections_; ++si) c.sections[si].release(alloc_);
     frame_bytes_ -= c.frame_len;
-    std::free(c.frame);
+    base::aligned_delete(c.frame);
     free_block_entities(c);
     std::free(c.biomes);
     std::free(c.keep.bytes);
@@ -395,7 +395,8 @@ void Dimension::encode(Chunk& c) {
     write_chunk_packet(scratch_, threshold_, c);
     frame_bytes_ += scratch_.len;
     frame_bytes_ -= c.frame_len;
-    u8* f = static_cast<u8*>(std::realloc(c.frame, scratch_.len));
+    // (aligned_*: the frame may be a ByteBuf's storage, which frame_done hands over.)
+    u8* f = static_cast<u8*>(base::aligned_realloc(c.frame, 64, scratch_.len));
     if (UNLIKELY(!f)) std::abort();
     std::memcpy(f, scratch_.data, scratch_.len);
     c.frame = f;
@@ -439,7 +440,7 @@ void Dimension::frame_done(base::Task& t) {
     if (c && c->frame_version == job->version && !c->frame_valid) {
         d.frame_bytes_ += job->out.len;
         d.frame_bytes_ -= c->frame_len;
-        std::free(c->frame);
+        base::aligned_delete(c->frame);
         c->frame = job->out.data;  // the buffer's memory is the frame's from here on
         c->frame_len = job->out.len;
         c->frame_valid = true;

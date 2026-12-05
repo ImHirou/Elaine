@@ -28,13 +28,21 @@
       "generator": "Ninja",
       "binaryDir": "build/dev",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "MC_SANITIZE": "address,undefined" }
+    },
+    {
+      "name": "windows-cross",
+      "displayName": "Windows release, cross-compiled on Linux (tools/cross/sysroot.py first)",
+      "inherits": "release",
+      "binaryDir": "build/windows-cross",
+      "toolchainFile": "cmake/mingw-w64.cmake"
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
     { "name": "native", "configurePreset": "native" },
     { "name": "profile", "configurePreset": "profile" },
-    { "name": "dev", "configurePreset": "dev" }
+    { "name": "dev", "configurePreset": "dev" },
+    { "name": "windows-cross", "configurePreset": "windows-cross" }
   ],
   "testPresets": [
     { "name": "release", "configurePreset": "release", "output": { "outputOnFailure": true } },

@@ -132,6 +132,14 @@ class Reactor {
     void run();                     // blocks until stop(); call on the reactor's own thread
     void stop();                    // any thread
 
+    // How many reactors may listen on one port: on Linux each has a listener of its own
+    // (SO_REUSEPORT), and Windows has nothing of the kind.
+#if defined(_WIN32)
+    static constexpr u32 kMaxThreads = 1;
+#else
+    static constexpr u32 kMaxThreads = 0xFFFFFFFF;
+#endif
+
     u32 index() const { return index_; }
     u32 max_conns() const { return cfg_.max_conns; }
 
