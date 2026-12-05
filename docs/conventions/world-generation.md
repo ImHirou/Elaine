@@ -80,7 +80,7 @@ thread's own (`RingSearch`), never the world's. What a chunk's terrain adds for 
 to the chunk's context (`NoiseChunk`'s, never a column's): `value` and `volume` are vanilla's two methods and stay two, the sum is
 of floats in the order the pieces and then the joints come, and the kernel is the JVM's table (`beard.bin`), not a `pow` of ours. A chunk's references to the starts of one structure are in the order of fastutil's
 `LongOpenHashSet` (`java_hash.*`, held to the real one), those of different structures in the order of the registry - vanilla's
-order there is where the JVM put its objects. **A structure made by code** (`pieces.*`) is two functions written from its classes:
+order there is where the JVM put its objects. **A structure made by code** (`pieces.*`; `placing.hpp` is what one is written with, and a structure of many pieces has a file of its own: `mineshaft.cpp`) is two functions written from its classes:
 how it starts (`make_start`: `findGenerationPoint`, then the biome of the place, then the pieces - what the pieces draw is drawn
 last, as in `Structure.generate`) and what placing a piece does (`postProcess`, on `Placing`: `StructurePiece`'s helpers by their
 names, in the piece's own coordinates). The states a piece sets are named in `PIECE_STATES` (gen_structures.py) and nowhere else;
@@ -91,7 +91,11 @@ made of (`add_mob`: id, place, rotation), and what making it draws from the regi
 cat's look and voice) is drawn where vanilla draws it - the next thing in the chunk that asks that source (the pyramid's cellar, a
 patch of sculk) goes on from there, and the golden holds the source after every chunk. A block of a structure that a tree or a
 template comes to stand against is told (`updateShape`): its class needs a rule in `worldgen/shape.hpp` (stairs, fences and chests
-have theirs, shared with the game in `world/shapes.hpp`), or the tests' `unported_shapes` will say so. New behaviour gets its script
-in `WorldgenStructures.golden` - a ported structure gets its sites there by itself: what starts around each as tags, and the area
-about it decorated, chunk for chunk - and its test in `tests/unit/structure_test.cpp`, then `compare.py structure_probe` before it
+have theirs, shared with the game in `world/shapes.hpp`), or the tests' `unported_shapes` will say so. A class that has a say in what its blocks replace (`canBeReplaced`) says it with a set (`Placing::keep`). What a
+structure's file says beyond what every structure's does is one number (`PARAMS` in gen_structures.py, `Structure::param`): a
+mineshaft's wood. New behaviour gets its script
+in `WorldgenStructures.golden` - a ported structure gets its sites there by itself: what starts around each as tags (a start of
+many pieces as a number made of its tag: `WORLDGEN_TEXTS` and `STRUCTURE_TEXTS` name a directory both sides write the text to), and
+the area about it decorated, chunk for chunk; one whose pieces reach further is entered in `WIDE` there too, and is decorated over a
+square of nine areas in the pipeline's own order - and its test in `tests/unit/structure_test.cpp`, then `compare.py structure_probe` before it
 is called done.

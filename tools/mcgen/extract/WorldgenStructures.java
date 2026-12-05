@@ -488,7 +488,7 @@ final class WorldgenStructures {
         RegistryAccess registries = world.registries();
         java.util.Random script = new java.util.Random(0x57A27);
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("WGSTRU02");
+        o.magic("WGSTRU03");
         Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
         var setRegistry = registries.lookupOrThrow(Registries.STRUCTURE_SET);
         var noise = world.settings().noiseSettings();
@@ -808,7 +808,7 @@ final class WorldgenStructures {
                                 squares.i32(x);
                                 squares.i32(z);
                                 squares.i32(registry.getId(e.getKey()));
-                                squares.str(e.getValue().createTag(context, chunk.getPos()).toString());
+                                squares.str(brief(seed + " " + x + " " + z + " " + registry.getId(e.getKey()), e.getValue().createTag(context, chunk.getPos()).toString()));
                                 ++count;
                             }
                         }
@@ -824,22 +824,98 @@ final class WorldgenStructures {
                 o.i64(stand.last.getRandom().nextLong());
             }
             for (int dz = 0; dz < 4; ++dz)
-                for (int dx = 0; dx < 4; ++dx) {
-                    ProtoChunk chunk = stand.chunks.get(WorldgenFeatures.Stand.key(x0 + dx, z0 + dz));
-                    WorldgenFeatures.chunkState(o, stand, chunk);
-                    o.i32(chunk.getEntities().size());
-                    for (net.minecraft.nbt.CompoundTag entity : chunk.getEntities()) {
-                        o.str(entity.getStringOr("id", ""));
-                        var pos = entity.getListOrEmpty("Pos");
-                        for (int i = 0; i < 3; ++i) o.f64(pos.getDoubleOr(i, Double.NaN));
-                        var rotation = entity.getListOrEmpty("Rotation");
-                        for (int i = 0; i < 2; ++i) o.f32(rotation.getFloatOr(i, Float.NaN));
-                        ++entities;
-                    }
-                }
+                for (int dx = 0; dx < 4; ++dx) entities += chunk(o, stand, x0 + dx, z0 + dz);
             System.err.println("worldgen: golden structures: " + site[1] + " at " + cx + ", " + cz + " of the world " + seed + ": " + count + " starts around");
         }
         System.err.println("worldgen: golden structures: " + found.size() + " sites of " + ported.size() + " structures, " + starts + " starts, " + entities + " entities");
+        wide(o, registries, sets, found);
+    }
+
+    /** What a chunk has become (WorldgenFeatures.chunkState), and the entities put into it: what each is, and where. */
+    static int chunk(WorldgenGolden.Out o, WorldgenFeatures.Stand stand, int cx, int cz) throws Exception {
+        ProtoChunk chunk = stand.chunks.get(WorldgenFeatures.Stand.key(cx, cz));
+        WorldgenFeatures.chunkState(o, stand, chunk);
+        o.i32(chunk.getEntities().size());
+        for (net.minecraft.nbt.CompoundTag entity : chunk.getEntities()) {
+            o.str(entity.getStringOr("id", ""));
+            var pos = entity.getListOrEmpty("Pos");
+            for (int i = 0; i < 3; ++i) o.f64(pos.getDoubleOr(i, Double.NaN));
+            var rotation = entity.getListOrEmpty("Rotation");
+            for (int i = 0; i < 2; ++i) o.f32(rotation.getFloatOr(i, Float.NaN));
+        }
+        return chunk.getEntities().size();
+    }
+
+    /**
+     * A start's tag as the script holds it: the text, or - of a start of many pieces - how long the text is and a
+     * number made of it. (WORLDGEN_TEXTS=<directory>: every such text is written there, under what it is the tag
+     * of, for whoever looks for where two part.)
+     */
+    static String brief(String what, String text) throws Exception {
+        if (text.length() <= 2048) return text;
+        String texts = System.getenv("WORLDGEN_TEXTS");
+        if (texts != null && !texts.isEmpty()) {
+            java.nio.file.Files.createDirectories(java.nio.file.Path.of(texts));
+            java.nio.file.Files.writeString(java.nio.file.Path.of(texts, "vanilla " + what + ".txt"), text.replace("},{", "},\n{") + "\n");
+        }
+        long h = 0xcbf29ce484222325L;
+        for (byte b : text.getBytes(java.nio.charset.StandardCharsets.UTF_8)) h = (h ^ (b & 0xFF)) * 0x100000001b3L;
+        return "#" + Long.toHexString(h) + ":" + text.length();
+    }
+
+    /** The structures whose pieces reach further than the four chunks a site decorates. */
+    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa");
+
+    /**
+     * Of every structure of WIDE that is ported, the first site of each world once more, and wide: a square of
+     * WORLDGEN_WIDE (3) areas of 4 x 4 chunks a side, the areas where src/world/gen_pipeline.hpp has them and the
+     * start in the middle one - its terrain, then every chunk of it that an area wholly inside the square has in
+     * its middle decorated, in the pipeline's order (order()): pass by pass, area by area. Of each of those chunks,
+     * where it is and the next long of the region's source after it; then what every chunk of the square has become.
+     */
+    static void wide(WorldgenGolden.Out o, RegistryAccess registries, java.util.Set<String> sets, List<Object[]> found) throws Exception {
+        final int n = WorldgenFeatures.env("WORLDGEN_WIDE", 3);
+        List<Object[]> sites = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Object[] site : found)
+            if (WIDE.contains((String) site[1]) && seen.add(site[0] + " " + site[1])) sites.add(site);
+        o.i32(sites.size());
+        int decorated = 0, entities = 0;
+        for (Object[] site : sites) {
+            long seed = (Long) site[0];
+            int cx = (Integer) site[2], cz = (Integer) site[3];
+            int x0 = Math.floorDiv(cx, 4) * 4 - 4 * (n / 2), z0 = Math.floorDiv(cz, 4) * 4 - 4 * (n / 2), side = 4 * n;
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
+            stand.onlySets = sets;
+            o.i64(seed);
+            o.str((String) site[1]);
+            o.i32(x0);
+            o.i32(z0);
+            o.i32(n);
+            for (int dz = 0; dz < side; ++dz)
+                for (int dx = 0; dx < side; ++dx) stand.terrain(x0 + dx, z0 + dz);
+            List<int[]> chunks = new ArrayList<>();
+            for (int dz = 0; dz < side; ++dz)
+                for (int dx = 0; dx < side; ++dx) {
+                    int x = x0 + dx, z = z0 + dz, pass = pass(x, z);
+                    // (the area of its pass that has the chunk in its middle: is all of it in the square?)
+                    int ax = Math.floorDiv(x - SHIFT_X[pass], 4) * 4 + SHIFT_X[pass], az = Math.floorDiv(z - SHIFT_Z[pass], 4) * 4 + SHIFT_Z[pass];
+                    if (ax >= x0 && az >= z0 && ax + 4 <= x0 + side && az + 4 <= z0 + side) chunks.add(new int[] {x, z});
+                }
+            chunks.sort(Comparator.comparingLong(c -> order(c[0], c[1])));
+            o.i32(chunks.size());
+            for (int[] c : chunks) {
+                stand.decorate(c[0], c[1]);
+                o.i32(c[0]);
+                o.i32(c[1]);
+                o.i64(stand.last.getRandom().nextLong());
+            }
+            decorated += chunks.size();
+            for (int dz = 0; dz < side; ++dz)
+                for (int dx = 0; dx < side; ++dx) entities += chunk(o, stand, x0 + dx, z0 + dz);
+            System.err.println("worldgen: golden structures: " + site[1] + " at " + cx + ", " + cz + " of the world " + seed + ", wide: " + chunks.size() + " chunks decorated");
+        }
+        System.err.println("worldgen: golden structures: " + sites.size() + " wide sites, " + decorated + " chunks decorated, " + entities + " entities");
     }
 
     // ------------------------------------------------------------------------------- what a server saves of it

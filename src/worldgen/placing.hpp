@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the structures that are made by code are written with: StructurePiece's helpers, as its
+// classes use them (net.minecraft.world.level.levelgen.structure.StructurePiece of the 26.3 jar),
+// and what a structure may ask as it starts (Structure.GenerationContext). For the files that hold
+// those structures - pieces.cpp, mineshaft.cpp - and nobody else: it brings the tables' names with it.
+#pragma once
+
+#include <algorithm>
+#include <concepts>
+#include <string_view>
+#include <vector>
+
+#include "base/buf.hpp"
+#include "worldgen/pieces.hpp"
+#include "worldgen/props.hpp"
+
+#include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
+#include PROTO_GEN_WORLDGEN_TURNS_HPP
+
+namespace worldgen {
+
+namespace st = proto::gen::worldgen::structure;
+namespace wg = proto::gen::worldgen;
+namespace ps = st::ps;
+namespace hm = world::heightmap;
+using st::PieceType;
+
+// Direction, by its ordinal.
+enum : i32 { kNoDirection = -1, kDown = 0, kUp = 1, kNorth = 2, kSouth = 3, kWest = 4, kEast = 5 };
+// Direction.get2DDataValue: what a saved piece says of its orientation.
+constexpr i32 kData2d[6] = {-1, -1, 2, 0, 1, 3};
+// Direction.getClockWise, of the four that have one.
+constexpr u32 kClockwise[6] = {0, 0, kEast, kWest, kNorth, kSouth};
+
+inline bool in(const u64* set, u32 state) { return set[state >> 6] >> (state & 63) & 1; }
+inline bool has(const u64 biomes[2], u32 biome) { return (biomes[biome >> 6] >> (biome & 63)) & 1; }
+inline bool is_block(u16 state, u16 of) { return world::block_of(state) == world::block_of(of); }
+
+// BlockState.rotate, BlockState.mirror
+inline u16 turned(u16 state, st::Turn by) { return load_le<u16>(st::kTurnBytes + (usize{state} * st::kTurns + by) * 2); }
+
+// ---------------------------------------------------------------------------- how a structure starts
+
+// ChunkGenerator.getFirstOccupiedHeight
+inline i32 first_occupied(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
+    return base_height(ctx.world, ctx.column, x, z, heightmap) - 1;
+}
+
+// Structure.GenerationContext.couldValidBiomeExistOnTopOfChunkCenter
+inline bool could_exist_on_chunk_centre(StartContext& ctx, const u64* biomes) {
+    return ctx.climate.could_exist_in_column(biomes, ctx.cx * 16 + 8, ctx.cz * 16 + 8, settings::kMinY - 1,
+                                             settings::kMinY + settings::kHeight - 1);
+}
+
+// Structure.GenerationContext.isValidBiome: the biome of the cell the place is in.
+inline bool valid_biome(StartContext& ctx, const u64* biomes, i32 x, i32 y, i32 z) {
+    return has(biomes, ctx.climate.biome(x >> 2, y >> 2, z >> 2));
+}
+
+// StructurePiece.getRandomHorizontalDirection
+inline i32 random_direction(StartRandom& random) {
+    static constexpr i32 kHorizontal[4] = {kNorth, kEast, kSouth, kWest};  // Direction.Plane.HORIZONTAL
+    return kHorizontal[random.next_int(4)];
+}
+
+// What a start is made of before it is a start: its pieces, and the box around them
+// (StructurePiecesBuilder).
+struct PieceList {
+    std::vector<Piece> pieces;
+
+    // StructurePiecesBuilder.findCollisionPiece
+    bool collides(const Box& box) const {
+        for (const Piece& piece : pieces)
+            if (piece.box.intersects(box)) return true;
+        return false;
+    }
+    // StructurePiecesBuilder.getBoundingBox
+    Box box() const {
+        Box around = pieces[0].box;
+        for (const Piece& piece : pieces) around.take_in(piece.box);
+        return around;
+    }
+};
+
+// ---------------------------------------------------------------------------- StructurePiece
+
+// A piece while it is placed in a chunk: what StructurePiece gives its classes to build with.
+// Coordinates are the piece's own - x across, z into it, y up from its floor - and the piece's
+// direction says where that is in the world; a state that is set is mirrored and turned to match.
+struct Placing {
+    Region& region;
+    FeatureRandom& random;  // the decoration's source, seeded for the structure
+    Box chunk;              // ChunkGenerator.getWritableArea: the chunk, from one block over the world's floor
+    Box box;                // the piece's box, as it is by now
+    i32 orientation;
+    bool mirror, turn;  // Mirror.LEFT_RIGHT, Rotation.CLOCKWISE_90 (StructurePiece.setOrientation)
+    // StructurePiece.canBeReplaced, for a class that has a say: the states a block of the piece does
+    // not take the place of (a bit a state), or null.
+    const u64* keep = nullptr;
+
+    Placing(Region& r, FeatureRandom& source, const Piece& piece)
+        : region(r),
+          random(source),
+          chunk{r.center_x() * 16,
+                Region::kMinY + 1,
+                r.center_z() * 16,
+                r.center_x() * 16 + 15,
+                Region::kMinY + Region::kHeight - 1,
+                r.center_z() * 16 + 15},
+          box(piece.box),
+          orientation(piece.orientation),
+          mirror(piece.orientation == kSouth || piece.orientation == kWest),
+          turn(piece.orientation == kWest || piece.orientation == kEast) {}
+
+    i32 world_x(i32 x, i32 z) const {
+        switch (orientation) {
+            case kNorth:
+            case kSouth: return box.x0 + x;
+            case kWest: return box.x1 - z;
+            case kEast: return box.x0 + z;
+            default: return x;
+        }
+    }
+    i32 world_y(i32 y) const { return orientation == kNoDirection ? y : y + box.y0; }
+    i32 world_z(i32 x, i32 z) const {
+        switch (orientation) {
+            case kNorth: return box.z1 - z;
+            case kSouth: return box.z0 + z;
+            case kWest:
+            case kEast: return box.z0 + x;
+            default: return z;
+        }
+    }
+    Region::Pos world_pos(i32 x, i32 y, i32 z) const { return {world_x(x, z), world_y(y), world_z(x, z)}; }
+
+    // StructurePiece.placeBlock
+    void place_block(u16 state, i32 x, i32 y, i32 z) {
+        const Region::Pos at = world_pos(x, y, z);
+        if (!chunk.contains(at.x, at.y, at.z)) return;
+        if (keep && in(keep, region.block(at.x, at.y, at.z))) return;
+        if (mirror) state = turned(state, st::kMirrorLeftRight);
+        if (turn) state = turned(state, st::kClockwise90);
+        region.set_block(at.x, at.y, at.z, state, 2);
+        // (Whatever is there now, were the block refused: a fluid is let run.)
+        const world::FluidState fluid = world::fluid_of(region.block(at.x, at.y, at.z));
+        if (world::fluid_type(fluid) != world::fluid::kEmpty)
+            region.schedule_tick(at.x, at.y, at.z, world::fluid_type(fluid), true);
+        if (in(st::kSetShapeCheck, state)) region.mark_post_process(at.x, at.y, at.z);
+    }
+    // StructurePiece.getBlock: air, for a block beyond the chunk that is decorated.
+    u16 get_block(i32 x, i32 y, i32 z) {
+        const Region::Pos at = world_pos(x, y, z);
+        return chunk.contains(at.x, at.y, at.z) ? region.block(at.x, at.y, at.z) : world::kAir;
+    }
+    // StructurePiece.generateBox: `edge` on the faces of the box, `fill` within.
+    void generate_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, u16 edge, u16 fill, bool skip_air) {
+        for (i32 y = y0; y <= y1; ++y)
+            for (i32 x = x0; x <= x1; ++x)
+                for (i32 z = z0; z <= z1; ++z) {
+                    if (skip_air && world::is_air(get_block(x, y, z))) continue;
+                    const bool on_edge = y == y0 || y == y1 || x == x0 || x == x1 || z == z0 || z == z1;
+                    place_block(on_edge ? edge : fill, x, y, z);
+                }
+    }
+    void generate_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, u16 state) {
+        generate_box(x0, y0, z0, x1, y1, z1, state, state, false);
+    }
+    // ...and with a BlockSelector: `next(edge)` says what each block is - asked for every block of
+    // the box, whether it lies in the chunk or not, so that what it draws does not depend on the chunk.
+    template <class Selector>
+        requires std::invocable<Selector&, bool>
+    void generate_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, Selector&& next) {
+        for (i32 y = y0; y <= y1; ++y)
+            for (i32 x = x0; x <= x1; ++x)
+                for (i32 z = z0; z <= z1; ++z) {
+                    const u16 state = next(y == y0 || y == y1 || x == x0 || x == x1 || z == z0 || z == z1);
+                    place_block(state, x, y, z);
+                }
+    }
+    // StructurePiece.generateAirBox
+    void generate_air_box(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) {
+        for (i32 y = y0; y <= y1; ++y)
+            for (i32 x = x0; x <= x1; ++x)
+                for (i32 z = z0; z <= z1; ++z) place_block(ps::kAir, x, y, z);
+    }
+    // StructurePiece.isInterior: under the ground the terrain was made with - the sea's floor - and
+    // in the chunk.
+    bool is_interior(i32 x, i32 y, i32 z) {
+        const Region::Pos at = world_pos(x, y + 1, z);
+        if (!chunk.contains(at.x, at.y, at.z)) return false;
+        return at.y < region.height(hm::kOceanFloorWg, at.x, at.z);
+    }
+    // StructurePiece.generateMaybeBox: each block of the box by a draw of its own - made for every
+    // block, wherever it lies - and, with `inside`, only under the ground.
+    void generate_maybe_box(float probability, i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, u16 edge, u16 fill, bool skip_air,
+                            bool inside) {
+        for (i32 y = y0; y <= y1; ++y)
+            for (i32 x = x0; x <= x1; ++x)
+                for (i32 z = z0; z <= z1; ++z) {
+                    if (random.next_float() > probability) continue;
+                    if (skip_air && world::is_air(get_block(x, y, z))) continue;
+                    if (inside && !is_interior(x, y, z)) continue;
+                    const bool on_edge = y == y0 || y == y1 || x == x0 || x == x1 || z == z0 || z == z1;
+                    place_block(on_edge ? edge : fill, x, y, z);
+                }
+    }
+    // StructurePiece.maybeGenerateBlock
+    void maybe_generate_block(float probability, i32 x, i32 y, i32 z, u16 state) {
+        if (random.next_float() < probability) place_block(state, x, y, z);
+    }
+    // StructurePiece.generateUpperHalfSphere: the upper half of the ellipsoid the box holds, a little
+    // more than it (floats, as vanilla has them).
+    void generate_upper_half_sphere(i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1, u16 fill, bool skip_air) {
+        const float diag_x = static_cast<float>(x1 - x0 + 1);
+        const float diag_y = static_cast<float>(y1 - y0 + 1);
+        const float diag_z = static_cast<float>(z1 - z0 + 1);
+        const float cx = static_cast<float>(x0) + diag_x / 2.0f;
+        const float cz = static_cast<float>(z0) + diag_z / 2.0f;
+        for (i32 y = y0; y <= y1; ++y) {
+            const float ny = static_cast<float>(y - y0) / diag_y;
+            for (i32 x = x0; x <= x1; ++x) {
+                const float nx = (static_cast<float>(x) - cx) / (diag_x * 0.5f);
+                for (i32 z = z0; z <= z1; ++z) {
+                    const float nz = (static_cast<float>(z) - cz) / (diag_z * 0.5f);
+                    if (skip_air && world::is_air(get_block(x, y, z))) continue;
+                    const float dist = nx * nx + ny * ny + nz * nz;
+                    if (dist <= 1.05f) place_block(fill, x, y, z);
+                }
+            }
+        }
+    }
+    // StructurePiece.isReplaceableByStructures
+    static bool replaceable_by_structures(u16 state) {
+        return world::is_air(state) || in_state_set(ft::kSetLiquid, state) || in(st::kSetReplaceablePlants, state);
+    }
+    // StructurePiece.fillColumnDown: the state as it is, down through whatever a structure may
+    // replace to the ground.
+    void fill_column_down(u16 state, i32 x, i32 start_y, i32 z) {
+        Region::Pos at = world_pos(x, start_y, z);
+        if (!chunk.contains(at.x, at.y, at.z)) return;
+        for (;; --at.y) {
+            if (!replaceable_by_structures(region.block(at.x, at.y, at.z)) || at.y <= Region::kMinY + 1) return;
+            region.set_block(at.x, at.y, at.z, state, 2);
+        }
+    }
+    // ScatteredFeaturePiece.updateHeightPositionToLowestGroundHeight: the piece comes to stand on the
+    // lowest ground under any of it - in whichever chunk - the first time it is placed.
+    bool update_height_position_to_lowest_ground_height(i32& height_position, i32 offset) {
+        if (height_position >= 0) return true;
+        i32 lowest = Region::kMinY + Region::kHeight;
+        for (i32 z = box.z0; z <= box.z1; ++z)
+            for (i32 x = box.x0; x <= box.x1; ++x) lowest = std::min(lowest, region.height(hm::kMotionBlockingNoLeaves, x, z));
+        height_position = lowest;
+        const i32 up = height_position - box.y0 + offset;
+        box.y0 += up;
+        box.y1 += up;
+        return true;
+    }
+    // ScatteredFeaturePiece.updateAverageGroundHeight: the piece comes to stand at the mean height
+    // of the ground under the part of it that lies in the chunk - the first time it is placed.
+    bool update_average_ground_height(i32& height_position, i32 offset) {
+        if (height_position >= 0) return true;
+        i32 total = 0, count = 0;
+        for (i32 z = box.z0; z <= box.z1; ++z)
+            for (i32 x = box.x0; x <= box.x1; ++x) {
+                if (!chunk.contains(x, 64, z)) continue;
+                total += region.height(hm::kMotionBlockingNoLeaves, x, z);
+                ++count;
+            }
+        if (count == 0) return false;
+        height_position = total / count;
+        const i32 up = height_position - box.y0 + offset;
+        box.y0 += up;
+        box.y1 += up;
+        return true;
+    }
+};
+
+inline bool solid_render(Region& region, i32 x, i32 y, i32 z) { return in_state_set(ft::kSetSolidRender, region.block(x, y, z)); }
+
+// StructurePiece.reorient
+u16 reorient(Region& region, i32 x, i32 y, i32 z, u16 state);
+// StructurePiece.createChest, at a block of the world; and at a block of the piece.
+bool create_chest(Placing& p, i32 x, i32 y, i32 z, std::string_view loot);
+bool create_chest_in(Placing& p, i32 x, i32 y, i32 z, std::string_view loot);
+// StructurePiece.createDispenser
+bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_view loot);
+// A mob a piece makes, as the tag it is to be made of; and what Mob.finalizeSpawn draws from the
+// region's source.
+void add_mob(Region& region, std::string_view id, Region::Pos at);
+void finalize_mob(XoroshiroRandom& region_random);
+
+// What a note of a piece is kept under (world::GenNote): the start, and which of its pieces.
+inline world::GenNote note_key(const Start& start, u32 piece) {
+    world::GenNote key{};
+    key.start_x = start.cx;
+    key.start_z = start.cz;
+    key.structure = start.structure;
+    key.piece = static_cast<u16>(piece);
+    return key;
+}
+
+// ---------------------------------------------------------------------------- mineshaft.cpp
+
+// MineshaftStructure.findGenerationPoint, and the start it comes to.
+bool start_mineshaft(StartContext& ctx, u32 structure, StartRandom& random);
+// postProcess of a mineshaft's piece - the `index`th of its start.
+void place_mineshaft(Placing& p, const Piece& piece, const References::Of& of, u32 index);
+// addAdditionalSaveData of a mineshaft's piece.
+void write_mineshaft(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base);
+
+}  // namespace worldgen

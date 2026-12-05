@@ -159,6 +159,13 @@ def liquid_containers(t) -> int:
     return sum(1 << s["id"] for name, block in t.blocks.blocks.items() if "LiquidBlockContainer" in game[name]["interfaces"] for s in block["states"])
 
 
+def falling_blocks(t) -> int:
+    """The states of the blocks that fall (instanceof FallingBlock)."""
+    import gamedata
+    game = {b["name"]: b for b in gamedata.load(t.version, "blocks")["blocks"]}
+    return sum(1 << s["id"] for name, block in t.blocks.blocks.items() if "FallingBlock" in game[name]["class"] for s in block["states"])
+
+
 def check_block_entities(t) -> None:
     """A block entity a template leaves is one src/worldgen/template.cpp can write the tag of: a brushable block's."""
     import gamedata

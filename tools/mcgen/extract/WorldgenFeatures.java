@@ -1398,6 +1398,11 @@ final class WorldgenFeatures {
         facts.put("kSet under which potent sulfur erupts now and then", state -> state.is(net.minecraft.tags.BlockTags.CAUSES_PERIODIC_GEYSER_ERUPTIONS));
         facts.put("kSet that holds no fluid, or a source of one", state -> state.getFluidState().isEmpty() || state.getFluidState().isSource());
         facts.put("kSet that holds lava", state -> state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA));
+        // Structures: what a mineshaft's corridor hangs a chain from (MineShaftCorridor.canHangChainBelow, Block.canSupportCenter).
+        facts.put("kSet a mineshaft hangs a chain from", state -> !state.is(net.minecraft.tags.BlockTags.UNSTABLE_BOTTOM_CENTER)
+            && state.isFaceSturdy(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO, net.minecraft.core.Direction.DOWN,
+                net.minecraft.world.level.block.SupportType.CENTER)
+            && !(state.getBlock() instanceof net.minecraft.world.level.block.FallingBlock));
         facts.put("kSet that is solid", BlockState::isSolid);
         facts.put("kSet that holds water and nothing else of a fluid", state -> state.getFluidState().isEmpty()
             || state.getFluidState().is(net.minecraft.world.level.material.Fluids.WATER));

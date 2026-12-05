@@ -19,7 +19,7 @@ is compared with a real vanilla server before it is called done.
 | ✅ Done                 | 🚧 In progress      | ⬜ Planned            |
 | ---------------------- | ------------------- | -------------------- |
 | Protocol 26.3          | Blocks (873/1286)   | Mob AI               |
-| Encryption             | Structures (4/48)   | Mob spawning         |
+| Encryption             | Structures (6/48)   | Mob spawning         |
 | Chunks & light         | Terrain generation  | Redstone             |
 | World saving           | Commands (31)       | Nether               |
 | Anvil worldtype import | Block entities      | The End              |

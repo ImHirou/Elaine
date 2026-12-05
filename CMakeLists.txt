@@ -266,6 +266,7 @@ add_library(core STATIC
   src/worldgen/starts.cpp
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
+  src/worldgen/mineshaft.cpp
   src/worldgen/generator.cpp
   src/phys/physics.cpp
   src/item/components.cpp

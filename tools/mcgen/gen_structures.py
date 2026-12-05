@@ -40,10 +40,15 @@ REDUCTIONS = {"default": "kDefault", "legacy_type_1": "kLegacyType1", "legacy_ty
 SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 
 # The structures src/worldgen makes, by name. Every other is in the tables and never starts.
-PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid"}
+PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid", "mineshaft", "mineshaft_mesa"}
 
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
-PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY"]
+PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT"]
+
+# What a structure's file says beyond what every structure has, as one number (Structure::param): by type, the field and its values.
+PARAMS = {
+    "mineshaft": ("mineshaft_type", ["normal", "mesa"]),   # MineshaftStructure.Type, by its ordinal
+}
 
 # The block states the pieces set, by a name of our own: a block, and the properties that are not
 # its default's (BlockState.setValue). src/worldgen/pieces.cpp names no state any other way.
@@ -109,6 +114,23 @@ PIECE_STATES = {
     "kCobblestoneStairsFacingWest": "cobblestone_stairs[facing=west]",
     "kSandstoneStairsFacingWest": "sandstone_stairs[facing=west]",
     "kTripwireHookFacingWestAttachedTrue": "tripwire_hook[facing=west,attached=true]",
+    # Mineshafts (MineshaftStructure.Type: the wood of a kind).
+    "kCaveAir": "cave_air",
+    "kCobweb": "cobweb",
+    "kSpawner": "spawner",
+    "kIronChain": "iron_chain",
+    "kRailNorthSouth": "rail[shape=north_south]",
+    "kRailEastWest": "rail[shape=east_west]",
+    "kWallTorchFacingSouth": "wall_torch[facing=south]",
+    "kWallTorchFacingNorth": "wall_torch[facing=north]",
+    "kOakPlanks": "oak_planks",
+    "kOakFenceWestTrue": "oak_fence[west=true]",
+    "kOakFenceEastTrue": "oak_fence[east=true]",
+    "kDarkOakLog": "dark_oak_log",
+    "kDarkOakPlanks": "dark_oak_planks",
+    "kDarkOakFence": "dark_oak_fence",
+    "kDarkOakFenceWestTrue": "dark_oak_fence[west=true]",
+    "kDarkOakFenceEastTrue": "dark_oak_fence[east=true]",
 }
 # Sets of block states a piece asks about (a tag or a list in vanilla's code): a name, the blocks.
 PIECE_SETS = {
@@ -119,6 +141,13 @@ PIECE_SETS = {
     "kSetTreasureFloor": ["sandstone", "stone", "andesite", "granite", "diorite"],
     # StructurePiece.isReplaceableByStructures, beyond air and liquids.
     "kSetReplaceablePlants": ["glow_lichen", "seagrass", "tall_seagrass"],
+    # MineShaftPiece.canBeReplaced: what a mineshaft of a kind has set, and leaves as it is.
+    "kSetMineshaftWood": ["oak_planks", "oak_log", "oak_fence", "iron_chain"],
+    "kSetMineshaftMesaWood": ["dark_oak_planks", "dark_oak_log", "dark_oak_fence", "iron_chain"],
+}
+# Biome tags a piece asks about: a name, the tag.
+PIECE_BIOMES = {
+    "kMineshaftBlocking": "mineshaft_blocking",   # MineShaftPiece.isInInvalidLocation
 }
 
 
@@ -143,7 +172,7 @@ class StructureTables:
             die("gen_structures: more than 128 biomes: a structure's biomes are two words of bits")
         # BiomeSource.possibleBiomes: the biomes of the world. A structure with none of them never starts in it.
         self.possible = self.biomes(possible, "the overworld")
-        self.structures = []   # (name, type, step, index in step, adaptation, ported, biome bits)
+        self.structures = []   # (name, type, step, index in step, adaptation, ported, biome bits, param)
         self.index = {}
         in_step: dict[int, int] = {}
         for i, s in enumerate(self.made["structures"]):
@@ -156,7 +185,8 @@ class StructureTables:
             place = in_step.get(s["step"], 0)
             in_step[s["step"]] = place + 1
             self.index[s["name"]] = i
-            self.structures.append((s["name"], s["type"], s["step"], place, s["terrain_adaptation"], s["name"] in PORTED_STRUCTURES, self.biomes(s["biomes"], s["name"])))
+            self.structures.append((s["name"], s["type"], s["step"], place, s["terrain_adaptation"], s["name"] in PORTED_STRUCTURES, self.biomes(s["biomes"], s["name"]),
+                                    self.param(s["name"], s["type"])))
         for name in PORTED_STRUCTURES:
             if name not in self.index:
                 die(f"gen_structures: PORTED_STRUCTURES names {name}, which is no structure")
@@ -164,6 +194,30 @@ class StructureTables:
         names = [s["name"] for s in self.made["sets"]]
         for s in self.made["sets"]:
             self.sets.append(self.set(s, names))
+
+    def param(self, name: str, kind: str) -> int:
+        """What the structure's file says of the field its type has (PARAMS)."""
+        if kind not in PARAMS:
+            return 0
+        field, values = PARAMS[kind]
+        value = json.loads(self.vanilla.zip.read(f"data/minecraft/worldgen/structure/{name}.json")).get(field)
+        if value not in values:
+            die(f"gen_structures: {name} has {field} = {value}: src/worldgen knows {values}")
+        return values.index(value)
+
+    def biome_tag(self, tag: str) -> int:
+        """The biomes of a tag, as bits."""
+        raw = self.vanilla.tags("worldgen/biome")
+        def resolve(name: str, seen: tuple = ()) -> list[str]:
+            if name in seen or "minecraft:" + name not in raw:
+                die(f"gen_structures: the biome tag {name} is none, or is made of itself")
+            out = []
+            for v in raw["minecraft:" + name]:
+                if isinstance(v, dict):
+                    die(f"gen_structures: the biome tag {name} has an entry that need not be there: src/worldgen has no word for that")
+                out += resolve(strip(v[1:]), seen + (name,)) if v.startswith("#") else [v]
+            return out
+        return self.biomes(resolve(tag), "#" + tag)
 
     def biomes(self, listed: list[str], what: str) -> int:
         bits = 0
@@ -345,6 +399,7 @@ struct Structure {{
     Adaptation adaptation;
     bool ported;    // src/worldgen makes it; one that is not never starts
     u64 biomes[2];  // where it may start: a bit a biome, by the id clients are sent
+    u16 param;      // what its file says beyond that, by its type: a mineshaft's kind (MineshaftStructure.Type)
 }};
 
 // BiomeSource.possibleBiomes: the biomes of the overworld.
@@ -353,9 +408,9 @@ inline constexpr u64 kPossibleBiomes[2] = {words(t.possible)};
 inline constexpr u32 kStructureCount = {len(t.structures)};
 inline constexpr Structure kStructures[kStructureCount] = {{
 """]
-    for name, kind, step, place, adaptation, ported, biomes in t.structures:
+    for name, kind, step, place, adaptation, ported, biomes, param in t.structures:
         out.append(f"    {{{cstr(name)}, Type::{TYPES[kind]}, {step}, {place}, Adaptation::{['kNone', 'kBury', 'kBeardThin', 'kBeardBox', 'kEncapsulate'][ADAPTATIONS.index(adaptation)]}, "
-                   f"{'true' if ported else 'false'}, {words(biomes)}}},\n")
+                   f"{'true' if ported else 'false'}, {words(biomes)}, {param}}},\n")
     out.append("};\n\nnamespace id {\n")
     for i, (name, *_) in enumerate(t.structures):
         out.append(f"inline constexpr u32 k{''.join(part.capitalize() for part in name.split('_'))} = {i};\n")
@@ -434,6 +489,9 @@ inline constexpr Set kSets[kSetCount] = {{
             for state in blocks.blocks["minecraft:" + block]["states"]:
                 bits[state["id"] >> 6] |= 1 << (state["id"] & 63)
         out.append(f"inline constexpr u64 {name}[{len(bits)}] = {{{', '.join(f'0x{w:x}ull' for w in bits)}}};\n")
+    out.append("\n// Biome tags the pieces ask about: a bit a biome.\n")
+    for name, tag in PIECE_BIOMES.items():
+        out.append(f"inline constexpr u64 {name}[2] = {words(t.biome_tag(tag))};  // #{tag}\n")
     variants, sounds = cat_draws(vanilla)
     out.append(f"""
 // What the cat of a swamp hut is drawn from, by the region's source: so many variants a cat that

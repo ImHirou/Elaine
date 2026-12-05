@@ -342,6 +342,7 @@ PLACED = {
     "minecraft:tesh": {"BB", "HPos", "Witch", "Cat"},
     "minecraft:tejp": {"BB", "HPos", "placedMainChest", "placedHiddenChest", "placedTrap1", "placedTrap2"},
     "minecraft:tedp": {"BB", "HPos", "hasPlacedChest0", "hasPlacedChest1", "hasPlacedChest2", "hasPlacedChest3"},
+    "minecraft:mscorridor": {"hps"},
 }
 
 

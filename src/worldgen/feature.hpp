@@ -210,5 +210,8 @@ u32 pick_weighted(const ft::Entry* entries, u32 first, u32 count, i32 total, Fea
 // What a block entity saves besides what it holds, as a chunk in the making writes it
 // (BlockEntity.saveWithFullMetadata): closes the tag.
 void end_block_entity(nbt::Writer& w, std::string_view id, Pos at);
+// SpawnerBlockEntity.setEntityId, of a spawner that was just set: the tag a new spawner saves, with
+// the one mob it makes. Nothing where there is no block entity.
+void set_spawner(Region& region, Pos at, std::string_view mob);
 
 }  // namespace worldgen

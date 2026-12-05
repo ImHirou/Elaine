@@ -1282,30 +1282,34 @@ bool Decorator::place_monster_room(FeatureRandom& random, Pos origin) {
             break;
         }
     safe_set(origin, static_cast<u16>(blk::kSpawner));
-    if (is_block(at(origin.x, origin.y, origin.z), blk::kSpawner) && region.block_entity(origin.x, origin.y, origin.z)) {
+    if (is_block(at(origin.x, origin.y, origin.z), blk::kSpawner)) {
         // SpawnerBlockEntity.setEntityId: a skeleton, a zombie (twice as likely) or a spider.
         constexpr std::string_view kMobs[4] = {"minecraft:skeleton", "minecraft:zombie", "minecraft:zombie", "minecraft:spider"};
-        const std::string_view mob = kMobs[random.next_int(4)];
-        tag.len = 0;
-        nbt::Writer w(tag);
-        w.root(nbt::kCompound);
-        w.put_short("Delay", 20);
-        w.put_short("MinSpawnDelay", 200);
-        w.put_short("MaxSpawnDelay", 800);
-        w.put_short("SpawnCount", 4);
-        w.put_short("MaxNearbyEntities", 6);
-        w.put_short("RequiredPlayerRange", 16);
-        w.put_short("SpawnRange", 4);
-        w.begin_compound("SpawnData");
-        w.begin_compound("entity");
-        w.put_string("id", mob);
-        w.end_compound();
-        w.end_compound();
-        w.begin_list("SpawnPotentials", nbt::kEnd, 0);
-        end_block_entity(w, "minecraft:mob_spawner", origin);
-        region.set_block_entity_tag(origin.x, origin.y, origin.z, {tag.data, tag.len});
+        if (region.block_entity(origin.x, origin.y, origin.z)) set_spawner(region, origin, kMobs[random.next_int(4)]);
     }
     return true;
+}
+
+void set_spawner(Region& region, Pos at, std::string_view mob) {
+    if (!region.block_entity(at.x, at.y, at.z)) return;
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    w.put_short("Delay", 20);
+    w.put_short("MinSpawnDelay", 200);
+    w.put_short("MaxSpawnDelay", 800);
+    w.put_short("SpawnCount", 4);
+    w.put_short("MaxNearbyEntities", 6);
+    w.put_short("RequiredPlayerRange", 16);
+    w.put_short("SpawnRange", 4);
+    w.begin_compound("SpawnData");
+    w.begin_compound("entity");
+    w.put_string("id", mob);
+    w.end_compound();
+    w.end_compound();
+    w.begin_list("SpawnPotentials", nbt::kEnd, 0);
+    end_block_entity(w, "minecraft:mob_spawner", at);
+    region.set_block_entity_tag(at.x, at.y, at.z, {tag.data, tag.len});
 }
 
 }  // namespace worldgen

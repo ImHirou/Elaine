@@ -6,6 +6,8 @@
 
 #include <array>
 #include <bit>
+#include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <string>
@@ -58,6 +60,34 @@ constexpr u64 kFnv = 0xcbf29ce484222325ull;
 u64 fnv(u64 h, u32 v) {
     for (u32 i = 0; i < 4; ++i) h = (h ^ ((v >> (8 * i)) & 0xFF)) * 0x100000001b3ull;
     return h;
+}
+
+// A start's tag as the script holds it (WorldgenStructures.brief): the text, or - of a start of many
+// pieces - how long the text is and a number made of it. With STRUCTURE_TEXTS=<directory> in the
+// environment every such text is written there, as the script's are with WORLDGEN_TEXTS.
+std::string brief(const std::string& what, const std::string& text) {
+    if (text.size() <= 2048) return text;
+    if (const char* dir = std::getenv("STRUCTURE_TEXTS"); dir && *dir) {
+        std::string lines;
+        for (usize i = 0; i < text.size(); ++i) {  // (a piece a line)
+            if (text.compare(i, 3, "},{") == 0) {
+                lines += "},\n";
+                ++i;
+            } else {
+                lines += text[i];
+            }
+        }
+        if (std::FILE* f = std::fopen((std::string(dir) + "/ours " + what + ".txt").c_str(), "w")) {
+            std::fputs(lines.c_str(), f);
+            std::fputc('\n', f);
+            std::fclose(f);
+        }
+    }
+    u64 h = kFnv;
+    for (const char c : text) h = (h ^ static_cast<u8>(c)) * 0x100000001b3ull;
+    char out[48];
+    std::snprintf(out, sizeof out, "#%llx:%zu", static_cast<unsigned long long>(h), text.size());
+    return out;
 }
 
 // The script, read once: its parts lie one behind the other.
@@ -122,7 +152,7 @@ struct Golden {
 
     Golden() {
         In in;
-        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGSTRU02");
+        EXPECT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGSTRU03");
         in.p += 8;
         worlds.resize(in.num<u32>());
         for (World& w : worlds) {
@@ -537,6 +567,37 @@ TEST(Structure, ABeardIsAddedToTheFinalDensity) {
     for (u32 i = 0; i < v.size(); ++i) ASSERT_EQ(std::bit_cast<u32>(with[i]), std::bit_cast<u32>(without[i])) << i;
 }
 
+// The entities of a chunk against the script's: what each is, where it stands and how it is turned.
+void expect_entities(In& in, const world::GenChunk& c, const std::string& where, u32& seen) {
+    const u32 entities = in.num<u32>();
+    ASSERT_EQ(c.entity_count, entities) << where << ": the entities of chunk " << c.x << ", " << c.z;
+    const u8* p = c.entities.data();
+    for (u32 e = 0; e < entities; ++e) {
+        const u32 len = load_le<u32>(p);
+        nbt::Doc doc;
+        ASSERT_EQ(doc.parse({p + 4, len}), nbt::Error::kNone);
+        p += 4 + len;
+        const nbt::Tag tag = doc.root();
+        const std::string id = in.str();
+        EXPECT_EQ(tag.get("id").str(), id) << where;
+        u32 at = 0;
+        for (const nbt::Tag v : tag.get("Pos").elements()) {
+            const double want_at = in.num<double>();
+            EXPECT_EQ(v.as_double(), want_at) << where << ": where the " << id << " stands (" << at << ")";
+            ++at;
+        }
+        EXPECT_EQ(at, 3u);
+        at = 0;
+        for (const nbt::Tag v : tag.get("Rotation").elements()) {
+            const float want_turn = in.num<float>();
+            EXPECT_EQ(static_cast<float>(v.as_double()), want_turn) << where << ": how the " << id << " is turned (" << at << ")";
+            ++at;
+        }
+        EXPECT_EQ(at, 2u);
+        ++seen;
+    }
+}
+
 // The structures that are ported, each where it starts (WorldgenStructures.sites): in a world
 // that has those structures and no other, what starts in the squares around a site is what
 // vanilla starts there, piece for piece as the tag a chunk saves; and the area of 4 x 4 chunks
@@ -604,10 +665,11 @@ TEST(Structure, PortedStructuresAreVanillas) {
                     write_start_tag(w, start, square.base);
                     nbt::Doc doc;
                     ASSERT_EQ(doc.parse({tag.data, tag.len}), nbt::Error::kNone);
-                    std::string text =
+                    const std::string text =
                         std::to_string(start.cx) + " " + std::to_string(start.cz) + " " + std::to_string(start.structure) + " ";
-                    nbt::print_snbt(doc.root(), text);
-                    made.push_back(std::move(text));
+                    std::string tag_text;
+                    nbt::print_snbt(doc.root(), tag_text);
+                    made.push_back(text + brief(std::to_string(seed) + " " + text, tag_text));
                 }
             }
         std::vector<std::string> want(in.num<u32>());
@@ -667,35 +729,76 @@ TEST(Structure, PortedStructuresAreVanillas) {
             EXPECT_EQ(t.entities, c.entities);
             EXPECT_EQ(t.tags, c.tags);
             expect_chunk(in, c, where);
-            // The entities: what each is, where it stands and how it is turned.
-            const u32 entities = in.num<u32>();
-            ASSERT_EQ(c.entity_count, entities) << where << ": the entities of chunk " << c.x << ", " << c.z;
-            const u8* p = c.entities.data();
-            for (u32 e = 0; e < entities; ++e) {
-                const u32 len = load_le<u32>(p);
-                nbt::Doc doc;
-                ASSERT_EQ(doc.parse({p + 4, len}), nbt::Error::kNone);
-                p += 4 + len;
-                const nbt::Tag tag = doc.root();
-                const std::string id = in.str();
-                EXPECT_EQ(tag.get("id").str(), id) << where;
-                u32 at = 0;
-                for (const nbt::Tag v : tag.get("Pos").elements()) {
-                    const double want_at = in.num<double>();
-                    EXPECT_EQ(v.as_double(), want_at) << where << ": where the " << id << " stands (" << at << ")";
-                    ++at;
-                }
-                EXPECT_EQ(at, 3u);
-                at = 0;
-                for (const nbt::Tag v : tag.get("Rotation").elements()) {
-                    const float want_turn = in.num<float>();
-                    EXPECT_EQ(static_cast<float>(v.as_double()), want_turn)
-                        << where << ": how the " << id << " is turned (" << at << ")";
-                    ++at;
-                }
-                EXPECT_EQ(at, 2u);
-                ++entities_seen;
+            expect_entities(in, c, where, entities_seen);
+        }
+    }
+
+    // The structures that reach further than a site's four chunks, once more and wide
+    // (WorldgenStructures.wide): a square of areas where world/gen_pipeline.hpp has them, every chunk
+    // that an area wholly inside the square has in its middle decorated in the pipeline's order -
+    // pass by pass, area by area - with the region's source after each; then every chunk of the square.
+    const u32 wide = in.num<u32>();
+    for (u32 site = 0; site < wide; ++site) {
+        const i64 seed = in.num<i64>();
+        const std::string name = in.str();
+        const i32 x0 = in.num<i32>(), z0 = in.num<i32>(), n = in.num<i32>(), side = 4 * n;
+        const std::string where =
+            name + ", wide, from " + std::to_string(x0) + ", " + std::to_string(z0) + " of the world " + std::to_string(seed);
+        ASSERT_TRUE(n >= 1 && n <= 4) << where;
+        if (!generator || generator->world().seed() != seed) generator = std::make_unique<OverworldGenerator>(seed, ~u64{0});
+        const i32 sx0 = (x0 - 8) >> 4, sz0 = (z0 - 8) >> 4, sx1 = (x0 + side - 1 + 8) >> 4, sz1 = (z0 + side - 1 + 8) >> 4;
+        ASSERT_LE(sx1 - sx0, 2) << where;
+        ASSERT_LE(sz1 - sz0, 2) << where;
+        std::vector<std::unique_ptr<world::GenStarts>> squares;
+        world::GenAround around;
+        around.sx0 = sx0;
+        around.sz0 = sz0;
+        for (i32 sx = sx0; sx <= sx1; ++sx)
+            for (i32 sz = sz0; sz <= sz1; ++sz) {
+                squares.emplace_back(generator->make_starts(sx, sz));
+                around.squares[(sx - sx0) + (sz - sz0) * 3] = squares.back().get();
             }
+        std::vector<std::unique_ptr<world::GenChunk>> chunks;
+        for (i32 i = 0; i < side * side; ++i) {
+            chunks.push_back(std::make_unique<world::GenChunk>());
+            generator->make_base(x0 + i % side, z0 + i / side, around, *chunks.back());
+        }
+        const u32 decorated = in.num<u32>();
+        u32 seen = 0;
+        static constexpr i32 kShiftX[5] = {0, 0, 2, 2, 0},
+                             kShiftZ[5] = {0, 0, 0, 2, 2};  // GenPipeline::kShiftX / kShiftZ, by pass
+        for (i32 pass = 1; pass <= 4; ++pass)
+            for (i32 az = z0 + kShiftZ[pass]; az + 4 <= z0 + side; az += 4)
+                for (i32 ax = x0 + kShiftX[pass]; ax + 4 <= x0 + side; ax += 4) {
+                    world::GenChunk* sixteen[16];
+                    for (i32 i = 0; i < 16; ++i)
+                        sixteen[i] = chunks[static_cast<usize>((ax + (i & 3) - x0) + (az + (i >> 2) - z0) * side)].get();
+                    Region region(*region_work, generator->world(), sixteen, ax, az, 4, 4);
+                    References references;
+                    for (i32 i = 0; i < 4; ++i) {
+                        const i32 x = ax + 1 + (i & 1), z = az + 1 + (i >> 1);
+                        ASSERT_LT(seen, decorated) << where;
+                        ASSERT_EQ(in.num<i32>(), x) << where << ": the order chunks are decorated in";
+                        ASSERT_EQ(in.num<i32>(), z) << where << ": the order chunks are decorated in";
+                        ++seen;
+                        region.begin(x, z);
+                        references.collect(around, x, z);
+                        Decorator decorator(region, feature_work);
+                        decorator.set_starts(&references);
+                        decorator.decorate();
+                        EXPECT_EQ(region.random().next_long(), in.num<i64>())
+                            << where << ": the region's source after chunk " << x << ", " << z << " (pass " << pass << ")";
+                    }
+                    EXPECT_EQ(region.counts().far_reads, 0u) << where;
+                    EXPECT_EQ(region.counts().refused_writes, 0u) << where;
+                    EXPECT_EQ(region.counts().far_entities, 0u) << where;
+                    EXPECT_EQ(region.counts().unported_shapes, 0u) << where;
+                    region.commit();
+                }
+        ASSERT_EQ(seen, decorated) << where;
+        for (const std::unique_ptr<world::GenChunk>& c : chunks) {
+            expect_chunk(in, *c, where);
+            expect_entities(in, *c, where, entities_seen);
         }
     }
     EXPECT_EQ(in.p, in.end);

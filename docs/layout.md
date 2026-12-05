@@ -62,8 +62,9 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               chunk tries and in which order, the biomes a start asks about), starts.* (what starts in a square of chunks, as
               bytes that are made once and read by many; the starts a chunk refers to), beard.* (the ground giving way to a
               structure: Beardifier, at a block and over a volume), box.hpp (BoundingBox), pieces.* (the structures made by
-              code: how each starts - Structure.generate - what StructurePiece gives its classes to build with, and each
-              piece's postProcess; a start as the tag a chunk saves),
+              code: how each starts - Structure.generate - and each piece's postProcess; a start as the tag a chunk
+              saves), placing.hpp (what they are written with: StructurePiece's helpers, what a start may ask),
+              mineshaft.cpp (mineshafts: the room and what grows from it, piece by piece),
               generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
               mth.hpp (Mth's and Java's arithmetic, as written)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), tracker.* (who sees whom + the per-tick

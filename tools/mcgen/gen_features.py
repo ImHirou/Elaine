@@ -31,7 +31,7 @@ from mcgen import die, vdir
 import worldgen
 from gen_trees import TreeTables, emit_trees
 from gen_caves import CaveTables, emit_caves
-from gen_templates import TemplateTables, emit_templates, liquid_containers, takes_water
+from gen_templates import TemplateTables, emit_templates, falling_blocks, liquid_containers, takes_water
 
 HEIGHTMAPS = ["WORLD_SURFACE_WG", "WORLD_SURFACE", "OCEAN_FLOOR_WG", "OCEAN_FLOOR", "MOTION_BLOCKING", "MOTION_BLOCKING_NO_LEAVES"]
 DIRECTIONS = ["down", "up", "north", "south", "west", "east"]
@@ -1415,6 +1415,8 @@ struct Placed {
         ("kSetSpeleothems", "of speleothems", tag("speleothems")),
         ("kSetContinuousGeyser", "under which potent sulfur erupts without end", tag("causes_continuous_geyser_eruptions")),
         ("kSetPeriodicGeyser", "under which potent sulfur erupts now and then", tag("causes_periodic_geyser_eruptions")),
+        ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
+         sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
         ("kSetSourceIfFluid", "that holds no fluid, or a source of one",                                             # PotentSulfurBlock.isSourceIfFluid
          sets.facts["fluid_source"] | sum(1 << i for i, f in enumerate(sets.fluid_of) if sets.fluid_names[f] == "minecraft:empty")),
     ):
