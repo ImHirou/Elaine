@@ -38,6 +38,7 @@ first and say what you intend. It is cheaper than a pull request that goes the w
 
 ```sh
 ./install.sh                 # once: packages, Mojang's jar, the generated tables, a release build
+                             # (Windows: install.ps1 - the server runs there, and is built for Linux: docs/conventions/platforms.md)
 ```
 
 The protocol tables (`src/proto/gen/v<protocol>/`) are generated from the Minecraft server jar on

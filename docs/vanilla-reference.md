@@ -90,7 +90,9 @@ vanilla server to check behaviour against the real thing: diff its packets again
 upgrade old worlds before importing them. Rules:
 
 - Run it only from `.cache/vanilla-server/`, with the cached official jar and Java 25:
-  `cd .cache/vanilla-server && /usr/lib/jvm/java-25-openjdk/bin/java -jar ../mc/<version>/server.jar --nogui`.
+  `cd .cache/vanilla-server && /usr/lib/jvm/java-25-openjdk/bin/java -jar ../mc/<version>/server.jar --nogui`
+  (on Windows the probes take the JDK mcgen finds, and reach a console through a relay where Linux has a FIFO:
+  `tools/vanilla/host.py`, `docs/conventions/platforms.md`).
   The probes in `tools/vanilla/` (`entity_probe.py`, `inventory_probe.py`, `swing_probe.py`,
   `component_probe.py`, `container_probe.py`, `command_probe.py`) record one scripted session on a server and its console;
   `tools/vanilla/compare.py command_probe component_probe` starts both servers, records

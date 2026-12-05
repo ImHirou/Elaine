@@ -39,6 +39,12 @@ exactly once in each direction, as a `memcpy` into a ring.
 
 ### Reactor (src/net/reactor.*)
 
+What follows is the io_uring backend (`reactor_uring.inl`), which is the one the server is built for. The
+logic around it - connections, framing, the queues, closing - is `reactor.cpp` and is shared with the Windows
+backend (`reactor_iocp.inl`: a completion port, one `AcceptEx`, one receive into a buffer of the connection's
+own and one send in flight per connection, one reactor); a backend is compiled into `reactor.cpp`, so the
+split is no call on the path of a packet. `docs/conventions/platforms.md`.
+
 - Ring flags `SINGLE_ISSUER | DEFER_TASKRUN | SUBMIT_ALL`: completions are processed only when the
   thread enters `io_uring_submit_and_wait_timeout`, so there are no interrupts or task-work storms. The
   ring is created inside `run()` because `SINGLE_ISSUER` binds it to the creating thread.

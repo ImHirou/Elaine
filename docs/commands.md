@@ -47,6 +47,8 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
 
 ./install.sh                                               # a fresh clone, once: packages, the jar, the generated tables, a release
                                                            # build (it runs Mojang's code - see "Protocol data")
+                                                           # Windows: powershell -ExecutionPolicy Bypass -File install.ps1, then
+                                                           # MSYS2's UCRT64 shell for the commands of this file (`python`, not `python3`)
 python3 tools/mcgen/mcgen.py --help                        # protocol data pipeline
 python3 tools/mcgen/mcgen.py setup                         # only the tables: whatever of fetch / reports / blockdata / gamedata /
                                                            # worldgen is not done yet, then generate, then compare with the lock
@@ -55,4 +57,6 @@ python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact tha
 python3 tools/mcgen/roadmap.py                             # after porting a block class or adding a command: docs/blocks-roadmap.md, site/data.js (--check: stale?)
 ```
 
-Other presets: `native` (`-march=native`, for the production box), `profile` (frame pointers + `-g`, for `perf`).
+Other presets: `native` (`-march=native`, for the production box), `profile` (frame pointers + `-g`, for `perf`),
+`windows-cross` (a Windows build made on Linux, after `tools/cross/sysroot.py`: it proves the Windows side compiles
+and links - `docs/conventions/platforms.md`). On Windows `dev` is a debug build without sanitizers.

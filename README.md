@@ -25,7 +25,7 @@ is compared with a real vanilla server before it is called done.
 | Anvil worldtype import | Block entities      | The End              |
 | Physics                | Recipes (1235/1266) | Weather              |
 | Entity tracking        | Enchantments        | Experience           |
-| Inventory              |                     | Projectiles          |
+| Inventory              | Windows support     | Projectiles          |
 | Fluids                 |                     | Vehicles             |
 | Game modes             |                     | Brewing & enchanting |
 | Combat                 |                     | Advancements         |
@@ -34,7 +34,6 @@ is compared with a real vanilla server before it is called done.
 | Day & night            |                     | Proxy support        |
 | Chat                   |                     | Whitelist & bans     |
 |                        |                     | RCON                 |
-|                        |                     | Windows support      |
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md).
 

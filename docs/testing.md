@@ -42,6 +42,8 @@ The whole of them; AGENTS.md has the gate.
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.
 - Before calling work done: `ctest --preset release` passes **and** the integration suite is clean under
   the `dev` preset (ASan/UBSan/LSan) - `tools/check.py full` runs both. The server must exit with code 0 on SIGTERM.
+  That gate is Linux's: on Windows there are no sanitizers, a server is stopped by `stop` on its console (and must
+  exit with 0 then), and `MC_WINDOWS_WAYS=1` runs the scenarios that way on Linux (`docs/conventions/platforms.md`).
   (The dev build leaves the sanitizers off seven files: the terrain's arithmetic - noise, density, biomes, aquifers,
   the surface, the carvers. A chunk with its features needs the terrain of 96, and instrumented it took the scenarios
   of such worlds a minute each; CMakeLists.txt has the numbers. Everything that places a feature keeps them.)

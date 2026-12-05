@@ -46,4 +46,4 @@ body:
     id: system
     attributes:
       label: System
-      description: Distribution, kernel (`uname -r`), compiler
+      description: Distribution, kernel (`uname -r`), compiler - or the version of Windows and of MSYS2's GCC
