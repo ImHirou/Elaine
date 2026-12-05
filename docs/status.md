@@ -1,7 +1,7 @@
 # Status (keep this true)
 
-What is there and what is not, by area. AGENTS.md points here; README.md repeats this table for people, as goals
-with boxes ("Goals"): when a row changes here, tick or add the line there.
+What is there and what is not, by area. AGENTS.md points here; README.md's Roadmap table repeats it for people,
+and `site/roadmap.html` repeats that table: when a row changes here, move or add its cell in both, counts included.
 
 | Area | State |
 |---|---|

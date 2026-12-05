@@ -25,8 +25,9 @@ before working there**, and keep it true when the work changes it:
 Minecraft **26.3**, protocol **777** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
 done and what is not - network, world and world generation, blocks, block updates, block entities, entities,
 attributes, physics, health, combat, hunger, effects, players, items, commands, time, chat, NBT - is
-`docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md repeats it
-for people and is the user's to edit.
+`docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap table
+repeats it for people (and `site/roadmap.html` repeats that table): work that finishes or starts an area moves its
+cell there, counts included. The rest of README.md is the user's to edit.
 
 ## Commands
 
