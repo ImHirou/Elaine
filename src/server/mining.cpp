@@ -340,7 +340,7 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
         tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
         if (player) out(row).append(scratch_.data, scratch_.len);
     } else {
-        u8 value[kVarIntMaxBytes];
+        u8 value[8];  // (put_varint stores eight bytes, whatever the number's length)
         item::PatchBuilder patch(stack.patch());
         patch.set(item::component::kDamage, {value, static_cast<usize>(put_varint(value, static_cast<u32>(now)) - value)});
         item::PatchId id = 0;

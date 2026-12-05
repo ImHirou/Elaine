@@ -446,7 +446,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
         ItemStack stack(drops[i].item, 1);
         if (drops[i].potion != 0xFFFF || drops[i].amplifier >= 0) {
             item::PatchBuilder patch;
-            u8 value[8];
+            u8 value[16];                     // (put_varint stores eight bytes, whatever the number's length)
             if (drops[i].potion != 0xFFFF) {  // PotionContents.EMPTY.withPotion: the potion, no colour, no effects, no name
                 u8* p = value;
                 *p++ = 1;
@@ -490,7 +490,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
             const i32 most = item::max_damage(stack);
             const i32 inner = static_cast<i32>(random_int(static_cast<u32>(std::max(most - 3, 1))));
             const i32 damage = most - static_cast<i32>(random_int(static_cast<u32>(1 + inner)));
-            u8 value[5];
+            u8 value[8];  // (as above)
             item::PatchBuilder patch(stack.patch());
             patch.set(item::component::kDamage,
                       {value, static_cast<usize>(put_varint(value, static_cast<u32>(std::clamp(damage, 0, most))) - value)});
