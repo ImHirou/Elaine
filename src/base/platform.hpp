@@ -92,8 +92,10 @@ class Stdin {
 };
 
 // ---- stopping --------------------------------------------------------------------------------
-// From now on `flag` is set when the server is asked to stop: SIGINT and SIGTERM; Ctrl+C, the
-// window's close button, a logoff. Called once, before any thread is started.
+// From now on `flag` is set when the server is asked to stop: SIGINT and SIGTERM; on Windows
+// Ctrl+C and the window's close button (not a logoff or a shutdown: platform_win.cpp says why),
+// where it also makes the console the server's - UTF-8, no QuickEdit. Called once, before any
+// thread is started.
 void on_stop_request(std::atomic<bool>& flag);
 
 }  // namespace base

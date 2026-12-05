@@ -157,7 +157,8 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               blocks.html and commands.html are lists drawn by app.js from data.js, which tools/mcgen/roadmap.py
               generates (every block and vanilla command, done or not) and checks.sh holds to it
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
-cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset): docs/conventions/platforms.md
+cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset), and check_exe.py, which looks into
+              what it made: docs/conventions/platforms.md
 tests/integration/plat.py, tools/vanilla/host.py  where the tools' two systems differ (stopping a server, a console without a FIFO)
 README.md (goals, by area), CONTRIBUTING.md, SECURITY.md, LICENSE (GPL-3.0), PLUGIN-EXCEPTION
 ```

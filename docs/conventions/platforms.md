@@ -34,6 +34,13 @@ Rules:
 - **The reactor's backend is compiled into `reactor.cpp`** (`#include` at its end), not beside it: on the path of a
   packet nothing is a call into another file. What a backend must give the shared logic is in `reactor_iocp.inl`'s
   head: every operation that was started is reported once, also when it is cancelled.
+- **The stack is aligned to 16 bytes on Win64, and GCC forgets it** (PR target/54412): a 32-byte value - a struct
+  passed by value, a spilled `__m256i` - is moved to the stack with the aligned instruction, which is an access
+  violation whenever the stack stands at 16 mod 32. A `base::Task` passed by value was thirteen such places.
+  `CMakeLists.txt` has the assembler write every such move unaligned (`-Wa,-muse-unaligned-vector-move`, when
+  compiling and at the link, where LTO makes the code), and `tools/cross/check_exe.py` looks into an executable for
+  what got past it. Run it on a cross build before its executables are handed on. (The link-time cache does not
+  notice a changed `-Wa` flag: remove `build/<preset>/lto-cache` after touching one.)
 - **`long` is 32 bits on Windows.** Use `i64` / `u64`; a `long` belongs to an API that asks for one. The log's format
   is checked as `gnu_printf` (`%zu`, `%lld`).
 - **A path is UTF-8** and is handed to the system as it is: `base::open_file` converts, and the manifest every
@@ -45,7 +52,8 @@ Rules:
 | | Linux | Windows |
 |---|---|---|
 | Network | io_uring: multishot accept and receive, provided buffers, a reactor a `net-thread`, each with its own listener (`SO_REUSEPORT`) | An I/O completion port: one `AcceptEx`, one `WSARecv` and one `WSASend` in flight per connection. **One reactor** (`Reactor::kMaxThreads`; `net-threads` is cut to it) |
-| Stopping | SIGTERM / SIGINT; exit code 0 | Ctrl+C, the window's close button, or `stop` on the console; exit code 0. (Ending the process from outside saves nothing: `TerminateProcess` is no request) |
+| Stopping | SIGTERM / SIGINT; exit code 0 | Ctrl+C, or `stop` on the console; exit code 0. The window's close button too, within the five seconds the system gives. **Not** a logoff or a shutdown of the system: Windows does not tell a console process that loads user32, and OpenSSL does - a server that is to outlive them is stopped first. (Ending the process from outside saves nothing: `TerminateProcess` is no request) |
+| The console | The terminal's | Made the server's when it starts: UTF-8 out (the code page is put back at exit), typed lines read as UTF-16, QuickEdit off (a click in the window would hold the tick thread at its next line of the log) |
 | Session server | libcurl | WinHTTP (the system's certificates; no file of them to ship) |
 | The binary | Shared libraries of the distribution | One `elaine.exe`, linked statically: copy it and run it |
 | Sanitizers | `dev` preset: ASan / UBSan / LSan - the gate of AGENTS.md | None (MinGW-w64's GCC has none): `dev` is a debug build with `DCHECK`s. **The gate is Linux's** |
@@ -64,11 +72,15 @@ From Linux, to see that the Windows side still compiles and links (what it makes
 ```sh
 tools/cross/sysroot.py                                     # MSYS2's packages, by sha256, into .cache/cross/sysroot
 cmake --preset windows-cross && cmake --build --preset windows-cross --target server_exe unit_tests
+tools/cross/check_exe.py build/windows-cross/*.exe         # no aligned 32-byte moves in our code (above)
 ```
 
 The compiler is the distribution's `x86_64-w64-mingw32-g++` (Arch: `mingw-w64-gcc`), or one unpacked under
 `.cache/cross/toolchain/usr` (`cmake/mingw-w64.cmake` looks in both). Its link-time warnings are worth reading: it
 found three stack arrays a wide store ran past, which GCC for Linux had not said.
+
+On Windows itself, if GCC says it cannot write the precompiled header (it is some 160 MB, and a GCC hosted on
+Windows has had a limit below that), configure with `-DMC_PCH=OFF`.
 
 **A change to `src/` that touches the seam is cross-built before it is called done**, and its Windows half is said
 to be unverified until somebody ran it there.

@@ -34,6 +34,17 @@ constexpr DWORD kAddrBytes = sizeof(sockaddr_in6) + 16;  // what AcceptEx wants 
 SOCKET sock(base::Socket s) { return static_cast<SOCKET>(s); }
 HANDLE handle(base::Socket s) { return reinterpret_cast<HANDLE>(s); }
 
+// A port that a server has just left may not be given out again at once under
+// SO_EXCLUSIVEADDRUSE, while the connections it had are still ending: a restart waits a moment for
+// it. (A port somebody else holds is refused three seconds later than it would be.)
+int bind_patiently(SOCKET s, const sockaddr* to, int len) {
+    for (u32 attempt = 0;; ++attempt) {
+        const int rc = bind(s, to, len);
+        if (rc == 0 || WSAGetLastError() != WSAEADDRINUSE || attempt == 30) return rc;
+        Sleep(100);
+    }
+}
+
 std::string wsa_error(int code) {
     char text[256];
     DWORD n = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, static_cast<DWORD>(code),
@@ -89,6 +100,11 @@ void Reactor::prepare_socket(base::Socket fd, std::string& remote) {
     const int one = 1;
     setsockopt(sock(fd), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one),
                sizeof one);  // we batch per tick ourselves
+    // An overlapped send that is larger than the socket's buffer is reported done only when the
+    // other end has acknowledged the excess, and the next tick's bytes wait behind it: room for
+    // a burst of chunks.
+    const int room = 1 << 20;
+    setsockopt(sock(fd), SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&room), sizeof room);
     sockaddr_storage ss{};
     int sl = sizeof ss;
     char ip[INET6_ADDRSTRLEN] = "?";
@@ -128,7 +144,7 @@ bool Reactor::listen(std::string& err) {
             closesocket(s);
             return false;
         }
-        rc = bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
+        rc = bind_patiently(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
     } else {
         sockaddr_in a{};
         a.sin_family = AF_INET;
@@ -138,7 +154,7 @@ bool Reactor::listen(std::string& err) {
             closesocket(s);
             return false;
         }
-        rc = bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
+        rc = bind_patiently(s, reinterpret_cast<sockaddr*>(&a), sizeof a);
     }
     if (rc != 0 || ::listen(s, 1024) != 0 || !CreateIoCompletionPort(reinterpret_cast<HANDLE>(s), port_, 0, 0)) {
         err = "bind/listen " + cfg_.bind_ip + ":" + std::to_string(cfg_.port) + ": " + wsa_error(WSAGetLastError());
@@ -150,13 +166,14 @@ bool Reactor::listen(std::string& err) {
 }
 
 void Reactor::wake() {
-    if (!wake_pending_.exchange(true, std::memory_order_acq_rel)) PostQueuedCompletionStatus(port_, 0, 0, nullptr);
+    if (!wake_pending_.exchange(true, std::memory_order_acq_rel) && !PostQueuedCompletionStatus(port_, 0, 0, nullptr))
+        wake_pending_.store(false, std::memory_order_release);  // (not woken: the next wake tries again)
 }
 
 // ---------------------------------------------------------------------------- loop
 
 void Reactor::fail(Pending& p) {
-    p.ov.Internal = 1;  // "not STATUS_SUCCESS": what a completion that failed has there
+    p.ov.Internal = 0xC0000001;  // STATUS_UNSUCCESSFUL: what a completion that failed has there is not 0
     PostQueuedCompletionStatus(port_, 0, 0, &p.ov);
 }
 
@@ -262,8 +279,8 @@ void Reactor::on_accept(bool failed) {
     // Until it is told whose it is, an AcceptEx socket is not a connected one to getpeername()
     // and shutdown().
     const SOCKET from = sock(listen_);
-    setsockopt(sock(s), SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT, reinterpret_cast<const char*>(&from), sizeof from);
-    if (!CreateIoCompletionPort(handle(s), port_, 0, 0)) {
+    if (setsockopt(sock(s), SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT, reinterpret_cast<const char*>(&from), sizeof from) != 0 ||
+        !CreateIoCompletionPort(handle(s), port_, 0, 0)) {
         closesocket(sock(s));
         return;
     }

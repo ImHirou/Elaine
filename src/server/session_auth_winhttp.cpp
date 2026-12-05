@@ -39,9 +39,17 @@ void finish() {}
 
 // A session: WinHTTP keeps the connections of one, so the TLS connection stays warm.
 Client* open() {
+    // The proxy the machine's WinHTTP is set to (netsh winhttp), if any - not the one the system
+    // would look for by itself, which is seconds of the first login.
     const HINTERNET session =
-        WinHttpOpen(L"minecraft-server", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (session) WinHttpSetTimeouts(session, 10000, 10000, 10000, 10000);
+        WinHttpOpen(L"minecraft-server", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (session) {
+        // Each step has its limit here where libcurl has one for the whole request (ten seconds):
+        // short ones for finding and reaching the server, so that all of it stays within a login's time.
+        WinHttpSetTimeouts(session, 3000, 5000, 5000, 10000);
+        DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;  // as libcurl: an answer that points elsewhere is the answer
+        WinHttpSetOption(session, WINHTTP_OPTION_REDIRECT_POLICY, &never, sizeof never);
+    }
     return reinterpret_cast<Client*>(session);
 }
 

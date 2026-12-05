@@ -56,7 +56,12 @@ if(WIN32)
   # Windows 10's API. One file to copy: the compiler's runtime and the libraries are linked in. A thread's
   # stack as large as Linux gives one (the default here is 1 MiB, and world generation is deep).
   target_compile_definitions(mc_flags INTERFACE _WIN32_WINNT=0x0A00)
-  target_link_options(mc_flags INTERFACE -static -Wl,--stack,8388608)
+  # GCC aligns a stack only to 16 bytes on Win64 and still moves 32-byte values to it with the aligned
+  # instruction (PR target/54412): an access violation wherever the stack happens to be at 16 mod 32 - a
+  # Task passed by value was thirteen such places. The assembler is told to write every such move as the
+  # unaligned one, which costs nothing on a CPU with AVX2; at link time too, where LTO makes the code.
+  target_compile_options(mc_flags INTERFACE -Wa,-muse-unaligned-vector-move)
+  target_link_options(mc_flags INTERFACE -static -Wl,--stack,8388608 -Wa,-muse-unaligned-vector-move)
 else()
   target_compile_options(mc_flags INTERFACE -fno-plt -fno-semantic-interposition -fvisibility=hidden)  # (ELF's)
 endif()

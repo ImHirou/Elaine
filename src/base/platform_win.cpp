@@ -213,9 +213,20 @@ isize Stdin::read(char* buf, usize n) {
                 handle_.store(reinterpret_cast<isize>(me));
         }
         const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
-        DWORD got = 0;
-        if (in && in != INVALID_HANDLE_VALUE && ReadFile(in, buf, static_cast<DWORD>(n), &got, nullptr))
+        DWORD got = 0, mode = 0;
+        if (!in || in == INVALID_HANDLE_VALUE) {
+            // (no standard input at all: a service)
+        } else if (GetConsoleMode(in, &mode)) {
+            // A console is read as UTF-16 and handed on as UTF-8: read as bytes it gives the
+            // console's code page, and that is not UTF-8 whatever the process's is.
+            wchar_t typed[1024];
+            const DWORD most = static_cast<DWORD>(std::min<usize>(n / 3, 1024));  // (a unit is three bytes at most)
+            if (ReadConsoleW(in, typed, most, &got, nullptr) && got)
+                result =
+                    WideCharToMultiByte(CP_UTF8, 0, typed, static_cast<int>(got), buf, static_cast<int>(n), nullptr, nullptr);
+        } else if (ReadFile(in, buf, static_cast<DWORD>(n), &got, nullptr)) {
             result = static_cast<isize>(got);
+        }
         if (state_.load() != 0) result = 0;
     }
     if (result <= 0) state_.store(2);
@@ -228,11 +239,15 @@ void Stdin::stop() {
     const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
     // Until the reader says it is out: it may be on its way into the read, and a cancel that
     // comes before the read is lost.
-    for (u32 pass = 0; state_.load() != 2; ++pass) {
+    const ULONGLONG began = GetTickCount64();
+    bool nudged = false;
+    while (state_.load() != 2) {
+        const ULONGLONG waited = GetTickCount64() - began;
         const isize t = handle_.load();
         if (t >= 0) {
             CancelSynchronousIo(reinterpret_cast<HANDLE>(t));
-            if (pass == 50) {
+            if (waited >= 50 && !nudged) {
+                nudged = true;
                 // A console that does not give the read back: a line ends it. (An empty line is
                 // not a command, and the reader drops what comes after it was told to stop.)
                 INPUT_RECORD enter[2]{};
@@ -247,7 +262,7 @@ void Stdin::stop() {
                 WriteConsoleInputW(in, enter, 2, &put);
             }
         }
-        if (pass == 2000) {  // two seconds: the thread is not coming back, and the process is ending
+        if (waited >= 2000) {  // two seconds: the thread is not coming back, and the process is ending
             if (t >= 0) TerminateThread(reinterpret_cast<HANDLE>(t), 0);
             state_.store(2);
             return;
@@ -263,10 +278,13 @@ std::atomic<bool>* g_stop = nullptr;
 
 BOOL WINAPI on_console_event(DWORD event) {
     g_stop->store(true, std::memory_order_relaxed);
-    // Ctrl+C and Ctrl+Break: handled, the server goes on to save and stop. For the rest - the
-    // window was closed, the user logs off, the system shuts down - the process is ended when
-    // this function returns, so it does not return: main() ends the process when it is done
-    // (the system gives it five seconds for a closed window).
+    // Ctrl+C and Ctrl+Break: handled, the server goes on to save and stop. A closed window: the
+    // process is ended when this function returns, so it does not return - main() ends the
+    // process when it is done, and the system gives it five seconds, which a large world may
+    // not be saved in (what was saved before stays whole: world/region.hpp).
+    // A logoff or a shutdown of the system does not come here at all: Windows tells that to
+    // console processes only if they load neither user32 nor gdi32, and OpenSSL loads both. A
+    // server that is to outlive them is stopped by `stop` first, or runs as a service.
     if (event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT) return TRUE;
     Sleep(INFINITE);
     return TRUE;
@@ -276,6 +294,25 @@ BOOL WINAPI on_console_event(DWORD event) {
 void on_stop_request(std::atomic<bool>& flag) {
     g_stop = &flag;
     SetConsoleCtrlHandler(on_console_event, TRUE);
+    // The log is UTF-8, and so is what the console shows of it from here on. (A console keeps its
+    // code page when the process is gone: it is put back.)
+    static const struct Console {
+        UINT out = GetConsoleOutputCP();
+        DWORD mode = 0;
+        bool has_mode = false;
+        Console() {
+            if (out) SetConsoleOutputCP(CP_UTF8);
+            // QuickEdit: a click in the window selects text and holds whoever writes to it - the
+            // tick thread, at its next line of the log - until a key is pressed. Off.
+            const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+            has_mode = in && in != INVALID_HANDLE_VALUE && GetConsoleMode(in, &mode);
+            if (has_mode) SetConsoleMode(in, (mode & ~static_cast<DWORD>(ENABLE_QUICK_EDIT_MODE)) | ENABLE_EXTENDED_FLAGS);
+        }
+        ~Console() {
+            if (out) SetConsoleOutputCP(out);
+            if (has_mode) SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), mode);
+        }
+    } console;
     // Lines of the log as they are written, whatever stderr is (a pipe is fully buffered here).
     std::setvbuf(stderr, nullptr, _IONBF, 0);
 }
