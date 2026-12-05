@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <type_traits>
 
+#include "base/aligned.hpp"
 #include "base/types.hpp"
 
 namespace base {
@@ -24,10 +25,10 @@ class SpscRing {
   public:
     explicit SpscRing(u32 capacity_pow2) : mask_(capacity_pow2 - 1) {
         DCHECK(std::has_single_bit(capacity_pow2));
-        slots_ = static_cast<T*>(std::aligned_alloc(64, ((sizeof(T) * capacity_pow2) + 63) & ~usize{63}));
+        slots_ = static_cast<T*>(aligned_new(64, ((sizeof(T) * capacity_pow2) + 63) & ~usize{63}));
         if (!slots_) std::abort();
     }
-    ~SpscRing() { std::free(slots_); }
+    ~SpscRing() { aligned_delete(slots_); }
     SpscRing(const SpscRing&) = delete;
     SpscRing& operator=(const SpscRing&) = delete;
 
@@ -75,10 +76,10 @@ class SpscBytes {
   public:
     explicit SpscBytes(u32 capacity_pow2) : cap_(capacity_pow2), mask_(capacity_pow2 - 1) {
         DCHECK(std::has_single_bit(capacity_pow2) && capacity_pow2 >= 64);
-        mem_ = static_cast<u8*>(std::aligned_alloc(64, capacity_pow2));
+        mem_ = static_cast<u8*>(aligned_new(64, capacity_pow2));
         if (!mem_) std::abort();
     }
-    ~SpscBytes() { std::free(mem_); }
+    ~SpscBytes() { aligned_delete(mem_); }
     SpscBytes(const SpscBytes&) = delete;
     SpscBytes& operator=(const SpscBytes&) = delete;
 

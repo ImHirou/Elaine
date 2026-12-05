@@ -162,6 +162,7 @@ add_library(core STATIC
   src/base/log.cpp
   src/base/java_number.cpp
   src/base/workers.cpp
+  src/base/platform_linux.cpp
   src/proto/wire.cpp
   src/proto/frame.cpp
   src/proto/static_data.cpp
@@ -176,6 +177,7 @@ add_library(core STATIC
   src/net/reactor.cpp
   src/server/settings.cpp
   src/server/session_auth.cpp
+  src/server/session_auth_curl.cpp
   src/world/block.cpp
   src/world/section.cpp
   src/world/light.cpp

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "proto/frame.hpp"
+#include "temp_dir.hpp"
 #include "world/chunk_io.hpp"
 #include "world/dimension.hpp"
 #include "world/ticks.hpp"
@@ -398,17 +399,6 @@ TEST(ScheduledTicks, OverdueOnesRunAtOnceWhateverTheClockSays) {
     ticks.release(*c);
     later.release(*d);
 }
-
-namespace {
-struct TempDir {
-    std::string path;
-    TempDir() {
-        char name[] = "/tmp/ticks-test-XXXXXX";
-        path = ::mkdtemp(name);
-    }
-    ~TempDir() { std::filesystem::remove_all(path); }
-};
-}  // namespace
 
 TEST(ScheduledTicks, ComeBackWithTheirChunk) {
     TempDir dir;

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What the operating system is asked for, in one place: files, sleeping and waking, the console's
+// input, the request to stop. (Aligned memory is base/aligned.hpp, which everything includes.)
+//
+// The server is built for Linux and measured there; Windows runs it (docs/conventions/platforms.md).
+// Everything here is a call or two of the system behind a name that is the same on both -
+// platform_linux.cpp, platform_win.cpp - and none of it is on a path that runs per packet or per
+// entity. The network is not here: it is a backend of its own (net/reactor_uring.inl,
+// net/reactor_iocp.inl).
+//
+// `_WIN32` and the system's headers are met in this file, base/aligned.hpp, the two implementations
+// and the backends - nowhere else.
+#pragma once
+
+#include <atomic>
+#include <ctime>
+#include <string>
+
+#include "base/types.hpp"
+
+namespace base {
+
+// ---- handles ---------------------------------------------------------------------------------
+// A file and a socket as the system names them: a descriptor, or a HANDLE / SOCKET kept as the
+// integer it is. Negative is "none" on both, so `fd < 0` reads the same everywhere.
+#if defined(_WIN32)
+using File = isize;
+using Socket = isize;
+#else
+using File = int;
+using Socket = int;
+#endif
+inline constexpr File kNoFile = -1;
+inline constexpr Socket kNoSocket = -1;
+
+// ---- files -----------------------------------------------------------------------------------
+enum OpenMode : u32 {
+    kOpenRead = 1,
+    kOpenWrite = 2,
+    kOpenCreate = 4,    // make it if it is not there
+    kOpenTruncate = 8,  // empty it
+};
+// kNoFile when it cannot be opened; file_error() and file_missing() then speak of this call.
+File open_file(const char* path, u32 mode);
+void close_file(File f);
+// The whole range or false. Any number of threads may read one file while one writes it.
+bool pread_all(File f, u8* to, usize n, u64 at);
+bool pwrite_all(File f, const u8* from, usize n, u64 at);
+i64 file_size(File f);   // -1: it cannot be told
+bool sync_file(File f);  // what was written is on the disk (fdatasync)
+// The whole file for this process alone, without waiting (vanilla's DirectoryLock: fcntl's lock
+// there, LockFileEx here - FileChannel.tryLock on either system). The lock goes with the handle.
+bool lock_file(File f);
+// `from` takes the place of `to`, which may be there: a reader sees one or the other, whole.
+bool replace_file(const char* from, const char* to);
+void remove_file(const char* path);
+// Of the call of this thread that failed last.
+std::string file_error();
+bool file_missing();
+
+// ---- threads ---------------------------------------------------------------------------------
+void set_thread_name(const char* name);  // of the calling thread; fifteen characters at most
+// Sleep until `word` is not `expected` any more and somebody says so, or `timeout_ns` have
+// passed; may return early. (std::atomic's own wait has no time limit.)
+void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns);
+void wake_one(std::atomic<u32>& word);
+// Sleep until base::now_ns() is `at_ns`.
+void sleep_until_ns(u64 at_ns);
+
+// ---- time ------------------------------------------------------------------------------------
+void local_time(std::time_t seconds, std::tm& out);
+
+// ---- the console's input ---------------------------------------------------------------------
+// Standard input, read by a thread of its own that another thread can tell to stop.
+class Stdin {
+  public:
+    Stdin();
+    ~Stdin();
+    Stdin(const Stdin&) = delete;
+    Stdin& operator=(const Stdin&) = delete;
+
+    bool ok() const { return ok_; }
+    // Blocks. What was read, or <= 0: the input ended, cannot be read (a background job without
+    // the terminal), or stop() was called.
+    isize read(char* buf, usize n);
+    void stop();  // any thread; the read that is waiting returns
+
+  private:
+    bool ok_ = false;
+    isize handle_ = -1;  // Linux: the eventfd that wakes the poll; Windows: the reading thread
+    std::atomic<u32> stopping_{0};
+};
+
+// ---- stopping --------------------------------------------------------------------------------
+// From now on `flag` is set when the server is asked to stop: SIGINT and SIGTERM; Ctrl+C, the
+// window's close button, a logoff. Called once, before any thread is started.
+void on_stop_request(std::atomic<bool>& flag);
+
+}  // namespace base

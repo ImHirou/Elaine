@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "base/aligned.hpp"
 #include "entity/visibility.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
@@ -33,10 +34,10 @@ constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
 
 template <class T>
 void regrow(T*& p, u32 used, u32 cap) {
-    T* fresh = static_cast<T*>(std::aligned_alloc(64, (static_cast<usize>(cap) * sizeof(T) + 63) & ~usize{63}));
+    T* fresh = static_cast<T*>(base::aligned_new(64, (static_cast<usize>(cap) * sizeof(T) + 63) & ~usize{63}));
     if (UNLIKELY(!fresh)) std::abort();
     if (used) std::memcpy(static_cast<void*>(fresh), p, static_cast<usize>(used) * sizeof(T));
-    std::free(p);
+    base::aligned_delete(p);
     p = fresh;
 }
 
@@ -72,11 +73,11 @@ Tracker::Tracker(Store& store, i32 threshold, u32 range_percent)
 }
 
 Tracker::~Tracker() {
-    std::free(sent_);
-    std::free(range2_);
-    std::free(section_);
-    std::free(cell_pos_);
-    std::free(equip_);
+    base::aligned_delete(sent_);
+    base::aligned_delete(range2_);
+    base::aligned_delete(section_);
+    base::aligned_delete(cell_pos_);
+    base::aligned_delete(equip_);
 }
 
 // Capacities only grow, by doubling (the store's does): amortized, and never on a steady tick.

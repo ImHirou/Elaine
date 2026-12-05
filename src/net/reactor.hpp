@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Reactor: one io_uring event loop on one thread. Owns sockets, inbound decryption, frame
+// Reactor: one event loop on one thread. Owns sockets, inbound decryption, frame
 // splitting/inflating and the send queues. Everything protocol-specific before the play state
 // is delegated to a PreSink on this same thread; play-state packets are copied into an SPSC
 // byte ring for the tick thread and never touch a lock.
+//
+// What asks the system is the backend: io_uring on Linux (reactor_uring.inl - what the server is
+// built for and measured on), I/O completion ports on Windows (reactor_iocp.inl). Both report
+// completions, one receive and one send in flight per connection at most, and everything else -
+// this file and reactor.cpp - is the same for both. A backend is compiled into reactor.cpp, not
+// beside it: nothing on the path of a packet is a call into another file.
 //
 // Thread rules (the whole design hangs on these):
 //   * Conn and every method marked [loop] belong to the reactor thread only.
@@ -11,7 +17,9 @@
 //     it, only the tick thread does (it receives the cipher state in the Join record).
 #pragma once
 
+#if !defined(_WIN32)
 #include <liburing.h>
+#endif
 
 #include <atomic>
 #include <functional>
@@ -21,6 +29,7 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "base/platform.hpp"
 #include "base/spsc.hpp"
 #include "crypto/cfb8.hpp"
 #include "proto/frame.hpp"
@@ -60,7 +69,7 @@ struct OutMsg {
 
 struct Conn {
     // -- hot: touched on every recv/send completion
-    int fd = -1;
+    base::Socket fd = base::kNoSocket;
     u32 slot = 0;
     u32 gen = 1;
     Phase phase = Phase::Handshake;
@@ -106,7 +115,7 @@ struct ReactorConfig {
     std::string bind_ip = "0.0.0.0";
     u16 port = 25565;
     u32 max_conns = 2048;
-    u32 recv_bufs = 2048;  // provided-buffer ring entries (power of two)
+    u32 recv_bufs = 2048;  // io_uring: provided-buffer ring entries (power of two)
     u32 recv_buf_size = 2048;
     u32 inbound_ring_bytes = 8u << 20;
     u64 prelogin_timeout_ns = 30ull * 1'000'000'000ull;
@@ -163,17 +172,19 @@ class Reactor {
     bool promote_to_play(Conn& c, std::span<const u8> blob);
 
   private:
-    enum Op : u64 { kAccept = 1, kRecv, kSend, kWake };
-    static u64 tag(Op op, const Conn& c) {
-        return (static_cast<u64>(op) << 56) | (static_cast<u64>(c.gen & 0xFFFFFF) << 32) | c.slot;
-    }
+    // ---- the backend's (with listen(), run() and wake()) ------------------------------------
+    void io_open();                 // in the constructor: what it needs before listen()
+    void io_close();                // in the destructor, after the connections' sockets
+    void arm_recv(Conn& c);         // one receive in flight: sets c.recv_armed
+    void start_send(Conn& c);       // send what is at c.send_head: sets c.send_busy
+    void shut(Conn& c, bool both);  // our FIN (and, with `both`, whatever makes the operations in flight complete)
+    static void close_socket(base::Socket fd);
+    // TCP_NODELAY, and "ip:port" of the other end.
+    static void prepare_socket(base::Socket fd, std::string& remote);
 
-    io_uring_sqe* sqe();
-    void arm_accept();
-    void arm_recv(Conn& c);
-    void arm_wake();
-    void on_accept(int res, u32 flags);
-    void on_recv(Conn& c, io_uring_cqe* cqe);
+    // ---- shared ------------------------------------------------------------------------------
+    void adopt(base::Socket fd);  // a connection that was accepted: a slot, the sink, the first receive
+    void turn(u64& next_house);   // what a pass of the loop does once the completions are handled
     void on_send(Conn& c, int res);
     void process(Conn& c, u8* data, u32 n);
     void mark_dirty(Conn& c) {
@@ -184,10 +195,8 @@ class Reactor {
     }
     void flush_staged(Conn& c);
     void queue_send(Conn& c, base::ByteBuf* b);
-    void start_send(Conn& c);
     void finish_close(Conn& c);
     void begin_linger(Conn& c);
-    void return_buf(u32 bid);
     void free_slot(Conn& c);
     void recycle(base::ByteBuf* b);
     void drain_outbox();
@@ -198,24 +207,20 @@ class Reactor {
     ReactorConfig cfg_;
     PreSink& sink_;
     u32 index_;
-    int listen_fd_ = -1;
-    int wake_fd_ = -1;
-    u64 wake_val_ = 0;
     std::atomic<bool> stop_{false};
     std::atomic<bool> wake_pending_{false};
     std::atomic<u32> sockets_{0};
 
-    io_uring ring_{};
-    bool ring_ok_ = false;
-    io_uring_buf_ring* br_ = nullptr;
-    u8* recv_mem_ = nullptr;
-    u32 br_pending_ = 0;  // buffers re-added but not yet advanced
-    bool accept_armed_ = false;
+    // What the backend adds to the class: its handles, its own methods.
+#if defined(_WIN32)
+#include "net/reactor_iocp_members.inl"
+#else
+#include "net/reactor_uring_members.inl"
+#endif
 
     std::vector<Conn> conns_;
     std::vector<u32> free_slots_;
     std::vector<u32> dirty_;
-    std::vector<u32> rearm_;          // recv to re-arm after buffers are returned (-ENOBUFS)
     std::vector<u32> pending_leave_;  // Leave records that did not fit in the inbound ring
     base::BufPool pool_;              // reactor-owned buffers (pre-play output)
 

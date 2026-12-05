@@ -2,7 +2,7 @@
 // The server console: lines typed on stdin, handed to the tick thread to be run as commands
 // (vanilla's "Server console handler" thread and DedicatedServer.handleConsoleInputs).
 //
-// A thread of its own blocks in poll() on stdin; each line travels through an SPSC ring, as
+// A thread of its own blocks on stdin (base::Stdin); each line travels through an SPSC ring, as
 // everything between threads does. When stdin ends (a service started with </dev/null) or
 // cannot be read (a background job without the terminal), the thread ends and the server
 // goes on without a console.
@@ -12,6 +12,7 @@
 
 #include <string>
 
+#include "base/platform.hpp"
 #include "base/spsc.hpp"
 
 namespace server {
@@ -34,7 +35,7 @@ class Console {
     base::SpscBytes lines_{1u << 17};
     pthread_t thread_{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
     bool running_ = false;
-    int stop_fd_ = -1;
+    base::Stdin in_;
 };
 
 }  // namespace server

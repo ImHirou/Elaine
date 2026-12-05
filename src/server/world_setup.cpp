@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <fcntl.h>
-#include <unistd.h>
 #include <yyjson.h>
 
 #include <cmath>
@@ -155,7 +153,7 @@ bool write_meta(const std::string& path, const WorldInfo& info, std::string& err
     FILE* f = std::fopen(tmp.c_str(), "wb");
     bool ok = f && std::fwrite(json.data(), 1, json.size(), f) == json.size();
     if (f) ok = std::fclose(f) == 0 && ok;
-    if (ok) ok = std::rename(tmp.c_str(), path.c_str()) == 0;
+    if (ok) ok = base::replace_file(tmp.c_str(), path.c_str());
     if (!ok) err = "cannot write " + path;
     return ok;
 }
@@ -213,7 +211,7 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
 }
 
 WorldInfo::~WorldInfo() {
-    if (lock_fd >= 0) ::close(lock_fd);
+    if (lock_fd >= 0) base::close_file(lock_fd);
 }
 
 bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::string& err) {
@@ -232,14 +230,11 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
         err = "cannot make " + out.dir + ": " + ec.message();
         return false;
     }
-    // DirectoryLock: vanilla's file and vanilla's lock (FileChannel.tryLock is fcntl's), so that
-    // a world is run by one server, whichever kind.
+    // DirectoryLock: vanilla's file and vanilla's lock (FileChannel.tryLock; base::lock_file), so
+    // that a world is run by one server, whichever kind.
     const std::string lock = out.dir + "/session.lock";
-    out.lock_fd = ::open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    struct flock fl{};
-    fl.l_type = F_WRLCK;
-    fl.l_whence = SEEK_SET;
-    if (out.lock_fd < 0 || ::fcntl(out.lock_fd, F_SETLK, &fl) != 0) {
+    out.lock_fd = base::open_file(lock.c_str(), base::kOpenRead | base::kOpenWrite | base::kOpenCreate);
+    if (out.lock_fd < 0 || !base::lock_file(out.lock_fd)) {
         err = "the world in " + out.dir + " is in use by another server (" + lock + " is locked)";
         return false;
     }

@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "base/aligned.hpp"
 #include "base/types.hpp"
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -35,7 +36,7 @@ class BlockPool {
     ~BlockPool() {
         for (void* s : slabs_) {
             WORLD_UNPOISON(s, static_cast<usize>(size_) * per_slab_);
-            std::free(s);
+            base::aligned_delete(s);
         }
     }
 
@@ -72,7 +73,7 @@ class BlockPool {
     };
 
     NOINLINE void refill() {
-        u8* slab = static_cast<u8*>(std::aligned_alloc(64, static_cast<usize>(size_) * per_slab_));
+        u8* slab = static_cast<u8*>(base::aligned_new(64, static_cast<usize>(size_) * per_slab_));
         if (UNLIKELY(!slab)) std::abort();
         slabs_.push_back(slab);
         // Thread the blocks in address order so consecutive allocations are neighbours in memory.
@@ -101,7 +102,7 @@ class ChunkArena {
     ChunkArena(const ChunkArena&) = delete;
     ChunkArena& operator=(const ChunkArena&) = delete;
     ~ChunkArena() {
-        for (void* s : slabs_) std::free(s);
+        for (void* s : slabs_) base::aligned_delete(s);
     }
 
     void* alloc(usize bytes) {
@@ -138,7 +139,7 @@ class ChunkArena {
     static constexpr usize kSlabBytes = 64 * 1024;
     NOINLINE void refill(usize need) {
         const usize n = std::max(need, kSlabBytes);
-        at_ = static_cast<u8*>(std::aligned_alloc(64, n));
+        at_ = static_cast<u8*>(base::aligned_new(64, n));
         if (UNLIKELY(!at_)) std::abort();
         slabs_.push_back(at_);
         left_ = n;

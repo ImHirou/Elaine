@@ -295,10 +295,7 @@ void Game::run(const std::atomic<bool>& stop) {
             // that is made in stages goes on to its next stage now, not a tick later - which would
             // be a tick a stage, with the workers idle in between.
             while (workers_.in_flight() != 0 && workers_.wait(next)) workers_.poll(next);
-            if (base::now_ns() < next) {
-                timespec ts{static_cast<time_t>(next / base::kNsPerSec), static_cast<long>(next % base::kNsPerSec)};
-                clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr);
-            }
+            if (base::now_ns() < next) base::sleep_until_ns(next);
         } else if (now - next > base::kNsPerSec) {
             next = now;  // fell more than a second behind: do not try to replay the backlog
         }

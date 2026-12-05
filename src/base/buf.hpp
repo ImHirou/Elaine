@@ -8,6 +8,7 @@
 
 #include <cstdlib>
 
+#include "base/aligned.hpp"
 #include "base/types.hpp"
 
 namespace base {
@@ -31,7 +32,7 @@ struct ByteBuf {
         o.len = o.cap = o.rd = 0;
         o.next = nullptr;
     }
-    ~ByteBuf() { std::free(data); }
+    ~ByteBuf() { aligned_delete(data); }
 
     ALWAYS_INLINE u8* reserve(usize n) {
         if (UNLIKELY(len + n > cap)) grow(len + n);
@@ -48,7 +49,7 @@ struct ByteBuf {
     }
     ALWAYS_INLINE void clear() { len = rd = 0; }
     void reset() {  // give the memory back (used when a buffer grew far beyond its steady state)
-        std::free(data);
+        aligned_delete(data);
         data = nullptr;
         len = cap = rd = 0;
     }
@@ -68,10 +69,10 @@ struct ByteBuf {
         while (ncap < need) ncap *= 2;
         // 64-byte alignment: buffers are handed to SIMD kernels (cipher, compressor).
         usize bytes = (ncap + kSlack + 63) & ~usize{63};
-        u8* nd = static_cast<u8*>(std::aligned_alloc(64, bytes));
+        u8* nd = static_cast<u8*>(aligned_new(64, bytes));
         if (UNLIKELY(!nd)) std::abort();
         if (len) std::memcpy(nd, data, len);
-        std::free(data);
+        aligned_delete(data);
         data = nd;
         cap = static_cast<u32>(ncap);
     }

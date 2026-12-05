@@ -1,10 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/import.hpp"
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -35,23 +31,15 @@ constexpr u32 kAnvilSector = 4096;
 constexpr u8 kGzip = 1, kZlib = 2, kStored = 3, kLz4 = 4, kExternal = 0x80;
 
 bool read_file(const std::string& path, std::vector<u8>& out) {
-    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    const base::File fd = base::open_file(path.c_str(), base::kOpenRead);
     if (fd < 0) return false;
-    struct stat st{};
-    bool ok = ::fstat(fd, &st) == 0;
+    const i64 size = base::file_size(fd);
+    bool ok = size >= 0;
     if (ok) {
-        out.resize(static_cast<usize>(st.st_size));
-        usize at = 0;
-        while (at < out.size()) {
-            const ssize_t n = ::read(fd, out.data() + at, out.size() - at);
-            if (n <= 0) {
-                ok = false;
-                break;
-            }
-            at += static_cast<usize>(n);
-        }
+        out.resize(static_cast<usize>(size));
+        ok = base::pread_all(fd, out.data(), out.size(), 0);
     }
-    ::close(fd);
+    base::close_file(fd);
     return ok;
 }
 
@@ -586,7 +574,7 @@ bool import_region(const std::string& mca, const std::string& entities_mca, i32 
     }
     for (usize i = 0; i < batch.size(); ++i) batch[i].raw = blobs[i];
     if (!flush()) return false;
-    if (region.fd >= 0 && ::fdatasync(region.fd) != 0) {
+    if (region.fd >= 0 && !base::sync_file(region.fd)) {
         err = out_path + ": cannot be synced";
         return false;
     }

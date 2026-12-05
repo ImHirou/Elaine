@@ -1,12 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "world/region.hpp"
 
-#include <fcntl.h>
 #include <libdeflate.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
-#include <cerrno>
 #include <cstring>
 
 namespace world {
@@ -35,26 +31,10 @@ libdeflate_decompressor* decompressor() {
     return h.d;
 }
 
-std::string os_error(const char* what) { return std::string(what) + ": " + std::strerror(errno); }
+using base::pread_all;
+using base::pwrite_all;
 
-bool pread_all(int fd, u8* to, usize n, u64 at) {
-    while (n) {
-        const ssize_t got = ::pread(fd, to, n, static_cast<off_t>(at));
-        if (got < 0 && errno == EINTR) continue;
-        if (got <= 0) return false;
-        to += got, at += static_cast<u64>(got), n -= static_cast<usize>(got);
-    }
-    return true;
-}
-bool pwrite_all(int fd, const u8* from, usize n, u64 at) {
-    while (n) {
-        const ssize_t put = ::pwrite(fd, from, n, static_cast<off_t>(at));
-        if (put < 0 && errno == EINTR) continue;
-        if (put <= 0) return false;
-        from += put, at += static_cast<u64>(put), n -= static_cast<usize>(put);
-    }
-    return true;
-}
+std::string os_error(const char* what) { return std::string(what) + ": " + base::file_error(); }
 
 u32 sectors_for(u32 bytes) { return (bytes + kRegionSector - 1) / kRegionSector; }
 
@@ -114,24 +94,24 @@ u32 crc32_of(std::span<const u8> bytes) { return libdeflate_crc32(0, bytes.data(
 RegionFile::~RegionFile() { close(); }
 
 void RegionFile::close() {
-    if (fd >= 0) ::close(fd);
-    fd = -1;
+    if (fd >= 0) base::close_file(fd);
+    fd = base::kNoFile;
 }
 
 bool RegionFile::open(const std::string& path, bool create, std::string& err) {
     err.clear();
-    fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC | (create ? O_CREAT : 0), 0644);
+    fd = base::open_file(path.c_str(), base::kOpenRead | base::kOpenWrite | (create ? u32{base::kOpenCreate} : 0u));
     if (fd < 0) {
-        if (errno != ENOENT || create) err = os_error(path.c_str());
+        if (!base::file_missing() || create) err = os_error(path.c_str());
         return false;
     }
-    struct stat st{};
-    if (::fstat(fd, &st) != 0) {
+    i64 size = base::file_size(fd);
+    if (size < 0) {
         err = os_error(path.c_str());
         return false;
     }
     u8 head[16];
-    if (st.st_size == 0) {  // a new region: nothing but a header
+    if (size == 0) {  // a new region: nothing but a header
         std::memcpy(head, kMagic, 8);
         store_le<u32>(head + 8, kRegionSector);
         store_le<u32>(head + 12, 0);
@@ -141,8 +121,8 @@ bool RegionFile::open(const std::string& path, bool create, std::string& err) {
             err = os_error(path.c_str());
             return false;
         }
-        st.st_size = static_cast<off_t>(zero.size());
-    } else if (static_cast<u64>(st.st_size) < kHeaderBytes || !pread_all(fd, head, sizeof head, 0) ||
+        size = static_cast<i64>(zero.size());
+    } else if (static_cast<u64>(size) < kHeaderBytes || !pread_all(fd, head, sizeof head, 0) ||
                std::memcmp(head, kMagic, 8) != 0 || load_le<u32>(head + 8) != kRegionSector) {
         err = path + ": not a region file of this server";
         return false;
@@ -151,7 +131,7 @@ bool RegionFile::open(const std::string& path, bool create, std::string& err) {
         err = os_error(path.c_str());
         return false;
     }
-    sectors = std::max(kHeaderSectors, sectors_for(static_cast<u32>(std::min<u64>(static_cast<u64>(st.st_size), 0xFFFFFE00u))));
+    sectors = std::max(kHeaderSectors, sectors_for(static_cast<u32>(std::min<u64>(static_cast<u64>(size), 0xFFFFFE00u))));
     used.assign((sectors + 63) / 64 + 1, 0);
     mark(used, 0, kHeaderSectors, true);
     for (u32 i = 0; i < kRegionChunks; ++i) {
@@ -206,7 +186,7 @@ bool RegionFile::write(std::span<const Put> batch, bool sync, std::string& err) 
         mark(used, at, n, true);
         placed.push_back({put.index, {at, static_cast<u32>(stored.size()), static_cast<u32>(put.raw.size()), crc32_of(stored)}});
     }
-    if (sync && ::fdatasync(fd) != 0) {
+    if (sync && !base::sync_file(fd)) {
         err = os_error("syncing a region");
         ok = false;
     }
@@ -221,7 +201,7 @@ bool RegionFile::write(std::span<const Put> batch, bool sync, std::string& err) 
         old.push_back(table[p.index]);
         table[p.index] = p.now;
     }
-    if (!pwrite_all(fd, reinterpret_cast<const u8*>(table), sizeof table, 16) || (sync && ::fdatasync(fd) != 0)) {
+    if (!pwrite_all(fd, reinterpret_cast<const u8*>(table), sizeof table, 16) || (sync && !base::sync_file(fd))) {
         err = os_error("writing a region's header");
         // Which entries reached the disk is not known: neither the old nor the new sectors are given up.
         return false;
@@ -231,7 +211,7 @@ bool RegionFile::write(std::span<const Put> batch, bool sync, std::string& err) 
     return true;
 }
 
-bool region_read(int fd, const RegionEntry& e, std::vector<u8>& raw, std::string& err) {
+bool region_read(base::File fd, const RegionEntry& e, std::vector<u8>& raw, std::string& err) {
     std::vector<u8> stored(e.bytes);
     if (!pread_all(fd, stored.data(), stored.size(), static_cast<u64>(e.sector) * kRegionSector)) {
         err = "short read";

@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <pthread.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <csignal>
 #include <cstdio>
 #include <memory>
 #include <thread>
 #include <vector>
 
 #include "base/log.hpp"
+#include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "item/codec.hpp"
 #include "net/reactor.hpp"
@@ -23,7 +21,6 @@
 
 namespace {
 std::atomic<bool> g_stop{false};
-void on_signal(int) { g_stop.store(true, std::memory_order_relaxed); }
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -35,14 +32,7 @@ int main(int argc, char** argv) {
     }
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
 
-    struct sigaction sa{};
-    sa.sa_handler = on_signal;
-    sigaction(SIGINT, &sa, nullptr);
-    sigaction(SIGTERM, &sa, nullptr);
-    std::signal(SIGPIPE, SIG_IGN);
-    // The console reads stdin. A background job that tries is stopped by the terminal unless
-    // it says it does not mind: then the read fails and the server runs without a console.
-    std::signal(SIGTTIN, SIG_IGN);
+    base::on_stop_request(g_stop);
 
     item::load_defaults();
 
@@ -78,7 +68,7 @@ int main(int argc, char** argv) {
         threads.emplace_back([&r] {
             char name[16];
             std::snprintf(name, sizeof name, "net-%u", r->index());
-            pthread_setname_np(pthread_self(), name);
+            base::set_thread_name(name);
             r->run();
         });
     }
@@ -86,7 +76,7 @@ int main(int argc, char** argv) {
              static_cast<int>(proto::gen::kVersionName.size()), proto::gen::kVersionName.data(), proto::gen::kProtocolVersion,
              s.bind_ip.c_str(), s.port, s.online_mode ? "online" : "OFFLINE", s.compression_threshold, s.net_threads);
 
-    pthread_setname_np(pthread_self(), "tick");
+    base::set_thread_name("tick");
     {
         server::Console console;
         console.start();

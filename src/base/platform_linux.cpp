@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <fcntl.h>
+#include <linux/futex.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/eventfd.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <cstring>
+
+#include "base/clock.hpp"
+#include "base/platform.hpp"
+
+namespace base {
+
+// ---------------------------------------------------------------------------- files
+
+File open_file(const char* path, u32 mode) {
+    int flags = O_CLOEXEC;
+    flags |= (mode & kOpenWrite) ? ((mode & kOpenRead) ? O_RDWR : O_WRONLY) : O_RDONLY;
+    if (mode & kOpenCreate) flags |= O_CREAT;
+    if (mode & kOpenTruncate) flags |= O_TRUNC;
+    return ::open(path, flags, 0644);
+}
+
+void close_file(File f) { ::close(f); }
+
+bool pread_all(File f, u8* to, usize n, u64 at) {
+    while (n) {
+        const ssize_t got = ::pread(f, to, n, static_cast<off_t>(at));
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) return false;
+        to += got, at += static_cast<u64>(got), n -= static_cast<usize>(got);
+    }
+    return true;
+}
+
+bool pwrite_all(File f, const u8* from, usize n, u64 at) {
+    while (n) {
+        const ssize_t put = ::pwrite(f, from, n, static_cast<off_t>(at));
+        if (put < 0 && errno == EINTR) continue;
+        if (put <= 0) {
+            if (put == 0) errno = EIO;  // (a write that writes nothing says nothing either)
+            return false;
+        }
+        from += put, at += static_cast<u64>(put), n -= static_cast<usize>(put);
+    }
+    return true;
+}
+
+i64 file_size(File f) {
+    struct stat st{};
+    return ::fstat(f, &st) == 0 ? static_cast<i64>(st.st_size) : -1;
+}
+
+bool sync_file(File f) { return ::fdatasync(f) == 0; }
+
+bool lock_file(File f) {
+    struct flock fl{};
+    fl.l_type = F_WRLCK;
+    fl.l_whence = SEEK_SET;
+    return ::fcntl(f, F_SETLK, &fl) == 0;
+}
+
+bool replace_file(const char* from, const char* to) { return std::rename(from, to) == 0; }
+
+void remove_file(const char* path) { ::unlink(path); }
+
+std::string file_error() { return std::strerror(errno); }
+bool file_missing() { return errno == ENOENT; }
+
+// ---------------------------------------------------------------------------- threads
+
+void set_thread_name(const char* name) { pthread_setname_np(pthread_self(), name); }
+
+namespace {
+long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {
+    static_assert(sizeof(std::atomic<u32>) == sizeof(u32));
+    return syscall(SYS_futex, reinterpret_cast<u32*>(&word), op, value, timeout, nullptr, 0);
+}
+}  // namespace
+
+void wait_on(std::atomic<u32>& word, u32 expected, u64 timeout_ns) {
+    const timespec timeout{static_cast<time_t>(timeout_ns / kNsPerSec), static_cast<long>(timeout_ns % kNsPerSec)};
+    futex(word, FUTEX_WAIT_PRIVATE, expected, &timeout);
+}
+
+void wake_one(std::atomic<u32>& word) { futex(word, FUTEX_WAKE_PRIVATE, 1, nullptr); }
+
+void sleep_until_ns(u64 at_ns) {
+    timespec ts{static_cast<time_t>(at_ns / kNsPerSec), static_cast<long>(at_ns % kNsPerSec)};
+    clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &ts, nullptr);
+}
+
+// ---------------------------------------------------------------------------- time
+
+void local_time(std::time_t seconds, std::tm& out) { localtime_r(&seconds, &out); }
+
+// ---------------------------------------------------------------------------- the console's input
+
+Stdin::Stdin() : handle_(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK)) { ok_ = handle_ >= 0; }
+
+Stdin::~Stdin() {
+    if (handle_ >= 0) ::close(static_cast<int>(handle_));
+}
+
+isize Stdin::read(char* buf, usize n) {
+    for (;;) {
+        pollfd fds[2] = {{STDIN_FILENO, POLLIN, 0}, {static_cast<int>(handle_), POLLIN, 0}};
+        if (poll(fds, 2, -1) < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (fds[1].revents) return 0;
+        const ssize_t got = ::read(STDIN_FILENO, buf, n);
+        if (got < 0 && errno == EINTR) continue;
+        return got;  // <= 0: end of input, or not ours to read (EIO: a background job)
+    }
+}
+
+void Stdin::stop() {
+    const u64 one = 1;
+    if (::write(static_cast<int>(handle_), &one, sizeof one) < 0) {}  // wakes the poll
+}
+
+// ---------------------------------------------------------------------------- stopping
+
+namespace {
+std::atomic<bool>* g_stop = nullptr;
+void on_signal(int) { g_stop->store(true, std::memory_order_relaxed); }
+}  // namespace
+
+void on_stop_request(std::atomic<bool>& flag) {
+    g_stop = &flag;
+    struct sigaction sa{};
+    sa.sa_handler = on_signal;
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+    std::signal(SIGPIPE, SIG_IGN);
+    // The console reads stdin. A background job that tries is stopped by the terminal unless
+    // it says it does not mind: then the read fails and the server runs without a console.
+    std::signal(SIGTTIN, SIG_IGN);
+}
+
+}  // namespace base

@@ -21,6 +21,7 @@
 #include <string>
 #include <vector>
 
+#include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
 #include "server/settings.hpp"
@@ -55,7 +56,7 @@ struct WorldInfo {
     bool imported = false;  // made from a vanilla world
     // What time it was when the world was last saved: its count of ticks and its clocks.
     WorldTime time;
-    int lock_fd = -1;
+    base::File lock_fd = base::kNoFile;
 
     WorldInfo() = default;
     WorldInfo(const WorldInfo&) = delete;

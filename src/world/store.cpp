@@ -24,7 +24,7 @@ struct ChunkStore::LoadJob {
     ChunkStore* store;
     Region* region;  // whose file is read, null when none is
     i32 cx, cz;
-    int fd;
+    base::File fd;
     RegionEntry entry;
     Blob* blob;
     u64 seq;
@@ -189,7 +189,7 @@ void ChunkStore::load_known(Region& r, u16 index, u64 seq) {
 void ChunkStore::start_load(Region* r, i32 cx, i32 cz, const RegionEntry& entry, Blob* blob, u64 seq) {
     if (r) ++r->readers;
     if (blob) ++blob->refs;
-    auto* job = new LoadJob{this, r, cx, cz, r ? r->file->fd : -1, entry, blob, seq, nullptr, {}, nullptr};
+    auto* job = new LoadJob{this, r, cx, cz, r ? r->file->fd : base::kNoFile, entry, blob, seq, nullptr, {}, nullptr};
     if (pipeline_ && !r && !blob) {
         // Nothing to read, and the generator's chunk comes in stages: there is no work for a
         // worker yet (load_chunk of nothing only says what the chunk is to be).

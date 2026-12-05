@@ -4,8 +4,6 @@
 // travel in, between the tick thread and the workers.
 #include <gtest/gtest.h>
 
-#include <unistd.h>
-
 #include <bit>
 #include <cmath>
 #include <filesystem>
@@ -17,6 +15,7 @@
 #include "proto/wire.hpp"
 #include "server/files.hpp"
 #include "server/player_data.hpp"
+#include "temp_dir.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 
@@ -135,15 +134,6 @@ item::ItemStack stack_of(const Bytes& in) {
     EXPECT_TRUE(r.done());
     return s;
 }
-
-struct TempDir {
-    std::string path;
-    TempDir() {
-        char name[] = "/tmp/player-test-XXXXXX";
-        path = ::mkdtemp(name);
-    }
-    ~TempDir() { std::filesystem::remove_all(path); }
-};
 
 Bytes on_disk(const std::string& path) {
     std::ifstream in(path, std::ios::binary);

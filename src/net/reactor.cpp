@@ -1,14 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "net/reactor.hpp"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <sys/eventfd.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-#include <cerrno>
 #include <cstdlib>
 
 #include "base/clock.hpp"
@@ -17,7 +9,6 @@
 namespace net {
 
 namespace {
-constexpr u16 kBgid = 0;
 constexpr u64 kLingerNs = 5 * base::kNsPerSec;
 
 u32 max_frame_for(Phase p) {
@@ -43,15 +34,12 @@ Reactor::Reactor(const ReactorConfig& cfg, PreSink& sink, u32 index)
         conns_[i].slot = i;
         free_slots_.push_back(i);
     }
-    wake_fd_ = eventfd(0, EFD_CLOEXEC);
-    if (wake_fd_ < 0) std::abort();
+    io_open();
 }
 
 Reactor::~Reactor() {
-    if (listen_fd_ >= 0) ::close(listen_fd_);
-    if (wake_fd_ >= 0) ::close(wake_fd_);
     for (Conn& c : conns_) {
-        if (c.fd >= 0) ::close(c.fd);
+        if (c.fd >= 0) close_socket(c.fd);
         while (base::ByteBuf* b = c.send_head) {
             c.send_head = b->next;
             delete b;
@@ -62,63 +50,13 @@ Reactor::~Reactor() {
     while (recycled_.pop(b)) delete b;
     OutMsg m;
     while (outbox_.pop(m)) delete m.buf;
-    if (ring_ok_) {
-        if (br_) io_uring_free_buf_ring(&ring_, br_, cfg_.recv_bufs, kBgid);
-        io_uring_queue_exit(&ring_);
-    }
-    std::free(recv_mem_);
-}
-
-bool Reactor::listen(std::string& err) {
-    const bool v6 = cfg_.bind_ip.find(':') != std::string::npos;
-    const int fd = socket(v6 ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) {
-        err = std::string("socket: ") + std::strerror(errno);
-        return false;
-    }
-    const int one = 1, zero = 0;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-    setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &one, sizeof one);  // one listener per reactor
-    int rc;
-    if (v6) {
-        setsockopt(fd, IPPROTO_IPV6, IPV6_V6ONLY, &zero, sizeof zero);
-        sockaddr_in6 a{};
-        a.sin6_family = AF_INET6;
-        a.sin6_port = htons(cfg_.port);
-        if (inet_pton(AF_INET6, cfg_.bind_ip.c_str(), &a.sin6_addr) != 1) {
-            err = "bad IPv6 address: " + cfg_.bind_ip;
-            ::close(fd);
-            return false;
-        }
-        rc = bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
-    } else {
-        sockaddr_in a{};
-        a.sin_family = AF_INET;
-        a.sin_port = htons(cfg_.port);
-        if (inet_pton(AF_INET, cfg_.bind_ip.c_str(), &a.sin_addr) != 1) {
-            err = "bad IPv4 address: " + cfg_.bind_ip;
-            ::close(fd);
-            return false;
-        }
-        rc = bind(fd, reinterpret_cast<sockaddr*>(&a), sizeof a);
-    }
-    if (rc < 0 || ::listen(fd, 1024) < 0) {
-        err = std::string("bind/listen ") + cfg_.bind_ip + ":" + std::to_string(cfg_.port) + ": " + std::strerror(errno);
-        ::close(fd);
-        return false;
-    }
-    listen_fd_ = fd;
-    return true;
+    io_close();
 }
 
 void Reactor::stop() {
     stop_.store(true, std::memory_order_release);
     wake_pending_.store(false);
     wake();
-}
-
-void Reactor::wake() {
-    if (!wake_pending_.exchange(true, std::memory_order_acq_rel)) eventfd_write(wake_fd_, 1);
 }
 
 void Reactor::run_on_loop(std::function<void()> fn) {
@@ -132,152 +70,31 @@ void Reactor::run_on_loop(std::function<void()> fn) {
 
 // ---------------------------------------------------------------------------- loop
 
-io_uring_sqe* Reactor::sqe() {
-    io_uring_sqe* s = io_uring_get_sqe(&ring_);
-    if (UNLIKELY(!s)) {  // SQ full: push what we have to the kernel and retry
-        io_uring_submit(&ring_);
-        s = io_uring_get_sqe(&ring_);
-        if (!s) std::abort();
+// What a pass of the loop does once the backend has handled its completions.
+void Reactor::turn(u64& next_house) {
+    if (tasks_pending_.load(std::memory_order_acquire)) drain_tasks();
+    drain_outbox();
+
+    for (usize i = 0; i < dirty_.size(); ++i) {  // sinks may dirty more connections while we flush
+        Conn& c = conns_[dirty_[i]];
+        flush_staged(c);
+        if (c.open && c.close_after_send && !c.closing && !c.send_busy && !c.send_head) begin_linger(c);
     }
-    return s;
-}
+    dirty_.clear();
 
-void Reactor::arm_accept() {
-    io_uring_sqe* s = sqe();
-    io_uring_prep_multishot_accept(s, listen_fd_, nullptr, nullptr, SOCK_CLOEXEC);
-    s->user_data = static_cast<u64>(kAccept) << 56;
-    accept_armed_ = true;
-}
-
-void Reactor::arm_recv(Conn& c) {
-    io_uring_sqe* s = sqe();
-    io_uring_prep_recv_multishot(s, c.fd, nullptr, 0, 0);
-    s->flags |= IOSQE_BUFFER_SELECT;
-    s->buf_group = kBgid;
-    s->user_data = tag(kRecv, c);
-    c.recv_armed = true;
-}
-
-void Reactor::arm_wake() {
-    io_uring_sqe* s = sqe();
-    io_uring_prep_read(s, wake_fd_, &wake_val_, sizeof wake_val_, 0);
-    s->user_data = static_cast<u64>(kWake) << 56;
-}
-
-void Reactor::return_buf(u32 bid) {
-    io_uring_buf_ring_add(br_, recv_mem_ + static_cast<usize>(bid) * cfg_.recv_buf_size, cfg_.recv_buf_size,
-                          static_cast<u16>(bid), io_uring_buf_ring_mask(cfg_.recv_bufs), static_cast<int>(br_pending_));
-    ++br_pending_;
-}
-
-void Reactor::run() {
-    // The ring is created on the thread that uses it: SINGLE_ISSUER + DEFER_TASKRUN make the
-    // kernel run completion work only when this thread asks for it (no IPIs, no task_work storms).
-    io_uring_params params{};
-    params.flags = IORING_SETUP_SINGLE_ISSUER | IORING_SETUP_DEFER_TASKRUN | IORING_SETUP_SUBMIT_ALL | IORING_SETUP_CQSIZE;
-    params.cq_entries = 16384;
-    int rc = io_uring_queue_init_params(4096, &ring_, &params);
-    if (rc < 0) {  // older kernel: fall back to a plain ring
-        params = {};
-        rc = io_uring_queue_init_params(4096, &ring_, &params);
+    if (!pending_leave_.empty()) {
+        usize kept = 0;
+        for (u32 slot : pending_leave_)
+            if (!push_leave(conns_[slot])) pending_leave_[kept++] = slot;
+        pending_leave_.resize(kept);
+        inbound_.publish();
     }
-    if (rc < 0) {
-        LOG_ERROR("io_uring_queue_init failed: %s", std::strerror(-rc));
-        std::abort();
+
+    const u64 now = base::now_ns();
+    if (now >= next_house) {
+        housekeeping(now);
+        next_house = now + base::kNsPerSec;
     }
-    ring_ok_ = true;
-    io_uring_register_ring_fd(&ring_);
-
-    DCHECK(std::has_single_bit(cfg_.recv_bufs));
-    int err = 0;
-    br_ = io_uring_setup_buf_ring(&ring_, cfg_.recv_bufs, kBgid, 0, &err);
-    if (!br_) {
-        LOG_ERROR("io_uring_setup_buf_ring failed: %s (kernel >= 6.0 required)", std::strerror(-err));
-        std::abort();
-    }
-    const usize recv_bytes = (static_cast<usize>(cfg_.recv_bufs) * cfg_.recv_buf_size + 4095) & ~usize{4095};
-    recv_mem_ = static_cast<u8*>(std::aligned_alloc(4096, recv_bytes));
-    if (!recv_mem_) std::abort();
-    for (u32 i = 0; i < cfg_.recv_bufs; ++i) return_buf(i);
-    io_uring_buf_ring_advance(br_, static_cast<int>(br_pending_));
-    br_pending_ = 0;
-
-    arm_accept();
-    arm_wake();
-    u64 next_house = base::now_ns() + base::kNsPerSec;
-
-    while (!stop_.load(std::memory_order_acquire)) {
-        __kernel_timespec ts{0, 250 * 1'000'000};
-        io_uring_cqe* cqe = nullptr;
-        io_uring_submit_and_wait_timeout(&ring_, &cqe, 1, &ts, nullptr);
-
-        unsigned head;
-        unsigned seen = 0;
-        io_uring_for_each_cqe(&ring_, head, cqe) {
-            ++seen;
-            const u64 ud = cqe->user_data;
-            const Op op = static_cast<Op>(ud >> 56);
-            if (op == kAccept) {
-                on_accept(cqe->res, cqe->flags);
-                continue;
-            }
-            if (op == kWake) {
-                wake_pending_.store(false, std::memory_order_release);
-                arm_wake();
-                continue;
-            }
-            Conn& c = conns_[static_cast<u32>(ud)];
-            const bool live = c.open && (c.gen & 0xFFFFFF) == ((ud >> 32) & 0xFFFFFF);
-            if (op == kRecv) {
-                if (LIKELY(live))
-                    on_recv(c, cqe);
-                else if (cqe->flags & IORING_CQE_F_BUFFER)
-                    return_buf(cqe->flags >> IORING_CQE_BUFFER_SHIFT);
-            } else if (op == kSend && live) {
-                on_send(c, cqe->res);
-            }
-        }
-        io_uring_cq_advance(&ring_, seen);
-
-        inbound_.publish();  // everything parsed in this batch becomes visible to the tick thread at once
-        if (br_pending_) {
-            io_uring_buf_ring_advance(br_, static_cast<int>(br_pending_));
-            br_pending_ = 0;
-        }
-        for (u32 slot : rearm_) {
-            Conn& c = conns_[slot];
-            if (c.open && !c.closing && !c.recv_armed && c.fd >= 0) arm_recv(c);
-        }
-        rearm_.clear();
-        if (!accept_armed_) arm_accept();
-
-        if (tasks_pending_.load(std::memory_order_acquire)) drain_tasks();
-        drain_outbox();
-
-        for (usize i = 0; i < dirty_.size(); ++i) {  // sinks may dirty more connections while we flush
-            Conn& c = conns_[dirty_[i]];
-            flush_staged(c);
-            if (c.open && c.close_after_send && !c.closing && !c.send_busy && !c.send_head) begin_linger(c);
-        }
-        dirty_.clear();
-
-        if (!pending_leave_.empty()) {
-            usize kept = 0;
-            for (u32 slot : pending_leave_)
-                if (!push_leave(conns_[slot])) pending_leave_[kept++] = slot;
-            pending_leave_.resize(kept);
-            inbound_.publish();
-        }
-
-        const u64 now = base::now_ns();
-        if (now >= next_house) {
-            housekeeping(now);
-            next_house = now + base::kNsPerSec;
-        }
-    }
-    // Shutting down: let the sink free the state of connections that never became players.
-    for (Conn& c : conns_)
-        if (c.open && c.phase != Phase::Play) sink_.on_close(*this, c);
 }
 
 void Reactor::housekeeping(u64 now) {
@@ -328,15 +145,9 @@ void Reactor::drain_outbox() {
 
 // ---------------------------------------------------------------------------- accept / recv
 
-void Reactor::on_accept(int res, u32 flags) {
-    if (!(flags & IORING_CQE_F_MORE)) accept_armed_ = false;
-    if (res < 0) {
-        if (res != -EAGAIN && res != -ECONNABORTED) LOG_WARN("accept: %s", std::strerror(-res));
-        return;
-    }
-    const int fd = res;
+void Reactor::adopt(base::Socket fd) {
     if (free_slots_.empty()) {
-        ::close(fd);
+        close_socket(fd);
         return;
     }
     Conn& c = conns_[free_slots_.back()];
@@ -347,50 +158,9 @@ void Reactor::on_accept(int res, u32 flags) {
     c.deadline_ns = base::now_ns() + cfg_.prelogin_timeout_ns;
     set_phase(c, Phase::Handshake);
 
-    const int one = 1;
-    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);  // we batch per tick ourselves
-    sockaddr_storage ss{};
-    socklen_t sl = sizeof ss;
-    char ip[INET6_ADDRSTRLEN] = "?";
-    u16 port = 0;
-    if (getpeername(fd, reinterpret_cast<sockaddr*>(&ss), &sl) == 0) {
-        if (ss.ss_family == AF_INET) {
-            auto* a = reinterpret_cast<sockaddr_in*>(&ss);
-            inet_ntop(AF_INET, &a->sin_addr, ip, sizeof ip);
-            port = ntohs(a->sin_port);
-        } else if (ss.ss_family == AF_INET6) {
-            auto* a = reinterpret_cast<sockaddr_in6*>(&ss);
-            inet_ntop(AF_INET6, &a->sin6_addr, ip, sizeof ip);
-            port = ntohs(a->sin6_port);
-        }
-    }
-    c.remote = std::string(ip) + ":" + std::to_string(port);
+    prepare_socket(fd, c.remote);
     sink_.on_open(*this, c);
     arm_recv(c);
-}
-
-void Reactor::on_recv(Conn& c, io_uring_cqe* cqe) {
-    const bool has_buf = (cqe->flags & IORING_CQE_F_BUFFER) != 0;
-    const u32 bid = cqe->flags >> IORING_CQE_BUFFER_SHIFT;
-    if (!(cqe->flags & IORING_CQE_F_MORE)) c.recv_armed = false;
-    const int res = cqe->res;
-
-    if (res > 0 && has_buf && !c.closing && !c.close_after_send)
-        process(c, recv_mem_ + static_cast<usize>(bid) * cfg_.recv_buf_size, static_cast<u32>(res));
-    if (has_buf) return_buf(bid);
-
-    if (res <= 0) {
-        if (res == -ENOBUFS && !c.closing) {  // provided buffers ran dry; re-arm once they are returned
-            rearm_.push_back(c.slot);
-            return;
-        }
-        close(c);  // EOF or error
-        return;
-    }
-    if (c.closing)
-        finish_close(c);
-    else if (!c.recv_armed)
-        rearm_.push_back(c.slot);
 }
 
 HOT void Reactor::process(Conn& c, u8* data, u32 n) {
@@ -490,15 +260,6 @@ void Reactor::queue_send(Conn& c, base::ByteBuf* b) {
     if (!c.send_busy) start_send(c);
 }
 
-void Reactor::start_send(Conn& c) {
-    base::ByteBuf* b = c.send_head;
-    io_uring_sqe* s = sqe();
-    // MSG_WAITALL: the kernel keeps going on short writes, so one SQE normally covers the buffer.
-    io_uring_prep_send(s, c.fd, b->data + b->rd, b->len - b->rd, MSG_NOSIGNAL | MSG_WAITALL);
-    s->user_data = tag(kSend, c);
-    c.send_busy = true;
-}
-
 void Reactor::on_send(Conn& c, int res) {
     c.send_busy = false;
     if (c.closing) {
@@ -577,22 +338,22 @@ void Reactor::close_after_flush(Conn& c) {
 void Reactor::begin_linger(Conn& c) {
     if (c.lingering || c.closing) return;
     c.lingering = true;
-    ::shutdown(c.fd, SHUT_WR);
+    shut(c, false);
 }
 
 void Reactor::close(Conn& c) {
     if (!c.open || c.fd < 0) return;
     if (!c.closing) {
         c.closing = true;
-        ::shutdown(c.fd, SHUT_RDWR);  // makes the armed recv / in-flight send complete
+        shut(c, true);  // makes the armed recv / in-flight send complete
     }
     finish_close(c);
 }
 
 void Reactor::finish_close(Conn& c) {
     if (!c.closing || c.fd < 0 || c.recv_armed || c.send_busy) return;
-    ::close(c.fd);
-    c.fd = -1;
+    close_socket(c.fd);
+    c.fd = base::kNoSocket;
     sockets_.fetch_sub(1, std::memory_order_relaxed);
     while (base::ByteBuf* b = c.send_head) {
         c.send_head = b->next;
@@ -634,3 +395,10 @@ void Reactor::free_slot(Conn& c) {
 }
 
 }  // namespace net
+
+// The backend, in this translation unit (reactor.hpp says why).
+#if defined(_WIN32)
+#include "net/reactor_iocp.inl"
+#else
+#include "net/reactor_uring.inl"
+#endif

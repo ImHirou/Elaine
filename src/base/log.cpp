@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <ctime>
 
+#include "base/platform.hpp"
+
 namespace base {
 
 static std::atomic<int> g_level{static_cast<int>(LogLevel::Info)};
@@ -20,7 +22,7 @@ void log_write(LogLevel level, const char* fmt, ...) {
     timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     tm tmv;
-    localtime_r(&ts.tv_sec, &tmv);
+    local_time(ts.tv_sec, tmv);
     int n = std::snprintf(line, sizeof line, "[%02d:%02d:%02d.%03ld %s] ", tmv.tm_hour, tmv.tm_min, tmv.tm_sec,
                           ts.tv_nsec / 1000000, kNames[static_cast<int>(level)]);
     va_list ap;

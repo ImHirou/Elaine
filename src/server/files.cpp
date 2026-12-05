@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/files.hpp"
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
-#include <cerrno>
-#include <cstdio>
-#include <cstring>
-
 #include "base/log.hpp"
+#include "base/platform.hpp"
 
 namespace server {
 
@@ -63,27 +56,21 @@ void Files::finish() {
 
 void Files::read_work(base::Task& t) {
     auto* job = static_cast<ReadJob*>(t.data);
-    const int fd = ::open(job->path.c_str(), O_RDONLY | O_CLOEXEC);
+    const base::File fd = base::open_file(job->path.c_str(), base::kOpenRead);
     if (fd < 0) {
-        if (errno != ENOENT) job->error = std::strerror(errno);
+        if (!base::file_missing()) job->error = base::file_error();
         return;
     }
-    struct stat st{};
-    if (::fstat(fd, &st) != 0 || st.st_size < 0 || static_cast<usize>(st.st_size) > kMaxSize) {
+    const i64 size = base::file_size(fd);
+    if (size < 0 || static_cast<usize>(size) > kMaxSize) {
         job->error = "not a file of this server";
-        ::close(fd);
+        base::close_file(fd);
         return;
     }
-    job->bytes.resize(static_cast<usize>(st.st_size));
-    usize got = 0;
-    while (got < job->bytes.size()) {
-        const ssize_t n = ::read(fd, job->bytes.data() + got, job->bytes.size() - got);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        got += static_cast<usize>(n);
-    }
-    ::close(fd);
-    if (got == job->bytes.size())
+    job->bytes.resize(static_cast<usize>(size));
+    const bool whole = base::pread_all(fd, job->bytes.data(), job->bytes.size(), 0);
+    base::close_file(fd);
+    if (whole)
         job->found = true;
     else
         job->error = "short read";
@@ -101,29 +88,17 @@ void Files::read_done(base::Task& t) {
 void Files::write_work(base::Task& t) {
     auto* job = static_cast<WriteJob*>(t.data);
     const std::string tmp = job->path + ".tmp";
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    const base::File fd = base::open_file(tmp.c_str(), base::kOpenWrite | base::kOpenCreate | base::kOpenTruncate);
     if (fd < 0) {
-        job->error = std::strerror(errno);
+        job->error = base::file_error();
         return;
     }
-    usize put = 0;
-    while (put < job->bytes.size()) {
-        const ssize_t n = ::write(fd, job->bytes.data() + put, job->bytes.size() - put);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) break;
-        put += static_cast<usize>(n);
-    }
-    int err = 0;
-    if (put != job->bytes.size())
-        err = errno ? errno : EIO;
-    else if (job->sync && ::fdatasync(fd) != 0)
-        err = errno;
-    ::close(fd);
-    if (!err && std::rename(tmp.c_str(), job->path.c_str()) != 0) err = errno;
-    if (err) {
-        job->error = std::strerror(err);
-        ::unlink(tmp.c_str());
-    }
+    // (The text of what went wrong is taken where it went wrong: closing the file would lose it.)
+    if (!base::pwrite_all(fd, job->bytes.data(), job->bytes.size(), 0) || (job->sync && !base::sync_file(fd)))
+        job->error = base::file_error();
+    base::close_file(fd);
+    if (job->error.empty() && !base::replace_file(tmp.c_str(), job->path.c_str())) job->error = base::file_error();
+    if (!job->error.empty()) base::remove_file(tmp.c_str());
 }
 
 void Files::write_done(base::Task& t) {

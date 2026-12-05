@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "base/aligned.hpp"
+
 namespace entity {
 
 namespace {
@@ -16,11 +18,11 @@ void regrow(T*& p, u32 used, u32 cap) {
     // Rows are moved to the new block as bytes: every column type, item stacks included, can be
     // relocated that way, and all-zero bytes are its empty value.
     const usize bytes = (static_cast<usize>(cap) * sizeof(T) + 63) & ~usize{63};
-    T* fresh = static_cast<T*>(std::aligned_alloc(64, bytes));
+    T* fresh = static_cast<T*>(base::aligned_new(64, bytes));
     if (UNLIKELY(!fresh)) std::abort();
     if (used) std::memcpy(static_cast<void*>(fresh), p, static_cast<usize>(used) * sizeof(T));
     std::memset(static_cast<void*>(fresh + used), 0, bytes - static_cast<usize>(used) * sizeof(T));
-    std::free(p);
+    base::aligned_delete(p);
     p = fresh;
 }
 }  // namespace
@@ -29,7 +31,7 @@ Store::Store() { grow(1024); }
 
 Store::~Store() {
     for (u32 i = 0; i < n_; ++i) item[i] = {};  // the one column whose values own something (a patch reference)
-    each_column([](auto*& col) { std::free(col); });
+    each_column([](auto*& col) { base::aligned_delete(col); });
 }
 
 void Store::grow(u32 cap) {

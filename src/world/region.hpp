@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "base/platform.hpp"
 #include "base/types.hpp"
 
 namespace world {
@@ -44,7 +45,7 @@ struct RegionEntry {
 static_assert(sizeof(RegionEntry) == 16);
 
 struct RegionFile {
-    int fd = -1;
+    base::File fd = base::kNoFile;
     RegionEntry table[kRegionChunks];
     std::vector<u64> used;  // a bit per sector: taken by the header or by a chunk an entry points at
     u32 sectors = 0;        // sectors the bitmap covers
@@ -74,7 +75,7 @@ struct RegionFile {
 
 // Read and inflate the chunk an entry points at. False (with `err`) if the bytes are not what the
 // entry says - a short read, a checksum that does not match, a stream that does not inflate.
-bool region_read(int fd, const RegionEntry& e, std::vector<u8>& raw, std::string& err);
+bool region_read(base::File fd, const RegionEntry& e, std::vector<u8>& raw, std::string& err);
 
 // Deflate / inflate with the calling thread's own (de)compressor.
 void deflate_bytes(std::span<const u8> raw, std::vector<u8>& out);

@@ -6,8 +6,6 @@
 // the code under test.
 #include <gtest/gtest.h>
 
-#include <unistd.h>
-
 #include <atomic>
 #include <filesystem>
 #include <map>
@@ -21,6 +19,7 @@
 #include "proto/wire.hpp"
 #include "server/import.hpp"
 #include "server/persist.hpp"
+#include "temp_dir.hpp"
 #include "world/chunk_codec.hpp"
 #include "world/chunk_io.hpp"
 #include "world/dimension.hpp"
@@ -33,15 +32,6 @@ using namespace world;
 namespace blk = proto::gen::block;
 
 namespace {
-
-struct TempDir {
-    std::string path;
-    TempDir() {
-        char name[] = "/tmp/store-test-XXXXXX";
-        path = ::mkdtemp(name);
-    }
-    ~TempDir() { std::filesystem::remove_all(path); }
-};
 
 constexpr Layout kOverworld{-64, -4, 24, true};
 
@@ -296,7 +286,7 @@ TEST(Region, DamageIsFoundNotParsed) {
         ASSERT_TRUE(file.write({&put, 1}, false, err)) << err;
         entry = file.table[7];
         const u8 flip = 0xFF;
-        ASSERT_EQ(::pwrite(file.fd, &flip, 1, static_cast<off_t>(entry.sector) * kRegionSector + 3), 1);
+        ASSERT_TRUE(base::pwrite_all(file.fd, &flip, 1, static_cast<u64>(entry.sector) * kRegionSector + 3));
         std::vector<u8> raw;
         EXPECT_FALSE(region_read(file.fd, entry, raw, err));
         EXPECT_EQ(err, "checksum does not match");
@@ -306,7 +296,7 @@ TEST(Region, DamageIsFoundNotParsed) {
         RegionFile file;
         ASSERT_TRUE(file.open(path, false, err)) << err;
         RegionEntry bad[2] = {{1u << 20, 100, 100, 0}, {2, 100, 100, 0}};
-        ASSERT_EQ(::pwrite(file.fd, bad, sizeof bad, 16 + 16 * 100), static_cast<ssize_t>(sizeof bad));
+        ASSERT_TRUE(base::pwrite_all(file.fd, reinterpret_cast<const u8*>(bad), sizeof bad, 16 + 16 * 100));
     }
     RegionFile file;
     ASSERT_TRUE(file.open(path, false, err)) << err;
@@ -319,7 +309,7 @@ TEST(Region, DamageIsFoundNotParsed) {
         RegionFile junk;
         ASSERT_TRUE(junk.open(other, true, err));
         const char text[] = "this is not a region";
-        ASSERT_EQ(::pwrite(junk.fd, text, sizeof text, 0), static_cast<ssize_t>(sizeof text));
+        ASSERT_TRUE(base::pwrite_all(junk.fd, reinterpret_cast<const u8*>(text), sizeof text, 0));
     }
     RegionFile junk;
     EXPECT_FALSE(junk.open(other, false, err));

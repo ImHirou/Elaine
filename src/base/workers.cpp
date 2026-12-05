@@ -1,27 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "base/workers.hpp"
 
-#include <linux/futex.h>
 #include <pthread.h>
-#include <sys/syscall.h>
-#include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
 
 #include "base/clock.hpp"
+#include "base/platform.hpp"
 
 namespace base {
 
 namespace {
 constexpr u32 kRing = 4096;  // tasks queued per worker; a full ring makes the owner wait for room
-
-// (std::atomic's own wait has no time limit.)
-long futex(std::atomic<u32>& word, int op, u32 value, const timespec* timeout) {
-    static_assert(sizeof(std::atomic<u32>) == sizeof(u32));
-    return syscall(SYS_futex, reinterpret_cast<u32*>(&word), op, value, timeout, nullptr, 0);
-}
 }  // namespace
 
 Workers::Workers(u32 threads) {
@@ -34,7 +26,7 @@ Workers::Workers(u32 threads) {
             Worker& me = *static_cast<Worker*>(arg);
             char name[16];
             std::snprintf(name, sizeof name, "work-%u", me.index);
-            pthread_setname_np(pthread_self(), name);
+            set_thread_name(name);
             run(me);
             return nullptr;
         };
@@ -69,8 +61,7 @@ void Workers::run(Worker& w) {
             // An owner that sleeps until something is done (wait()) is woken. The count first, then
             // the look: the owner says it sleeps first, then looks at the count.
             w.owner->finished.fetch_add(1, std::memory_order_seq_cst);
-            if (UNLIKELY(w.owner->sleeping.load(std::memory_order_seq_cst) != 0))
-                futex(w.owner->finished, FUTEX_WAKE_PRIVATE, 1, nullptr);
+            if (UNLIKELY(w.owner->sleeping.load(std::memory_order_seq_cst) != 0)) wake_one(w.owner->finished);
         }
         if (any) continue;
         if (w.stop.load(std::memory_order_acquire)) return;
@@ -166,13 +157,11 @@ bool Workers::wait(u64 deadline_ns) {
             if (!w->out.empty()) return true;
         const u64 now = now_ns();
         if (now >= deadline_ns) return false;
-        const u64 left = deadline_ns - now;
-        const timespec timeout{static_cast<time_t>(left / kNsPerSec), static_cast<long>(left % kNsPerSec)};
         // Whatever finished before `seen` was read is in a ring and was found above; whatever
         // finishes after it changes the count, and the kernel does not sleep on a count that is
         // not `seen` - or finds `sleeping` set, and wakes.
         owner_.sleeping.store(1, std::memory_order_seq_cst);
-        futex(owner_.finished, FUTEX_WAIT_PRIVATE, seen, &timeout);
+        wait_on(owner_.finished, seen, deadline_ns - now);
         owner_.sleeping.store(0, std::memory_order_seq_cst);
     }
 }
