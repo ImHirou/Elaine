@@ -6,11 +6,15 @@
 //   StairBlock (getStairsShape, canTakeShape, isStairs)
 //   FenceBlock (connectsTo, isSameFence), IronBarsBlock (attachsTo), WallBlock (connectsTo),
 //   FenceGateBlock.connectsToDirection, Block.isExceptionForConnection
+//   WallBlock (updateShape of a wall under a block: updateSides, makeWallState, shouldRaisePost)
 //
 // A family has one layout of properties (proto::gen::props; mcgen holds every block of it to
 // that), and what a neighbour is to these blocks beyond its sturdy faces is a byte a state
 // (world::state::kConnect).
 #pragma once
+
+#include <algorithm>
+#include <iterator>
 
 #include "world/block.hpp"
 
@@ -93,6 +97,56 @@ inline bool connects(u32 kind, BlockState self, BlockState neighbour, u32 dir) {
         case block_kind::kBars: return face || (c & (st::kConnectBars | st::kConnectWall));
         default: return (c & st::kConnectWall) || face || (c & st::kConnectBars) || gate;  // a wall
     }
+}
+
+// ---- WallBlock: east, north, south (none, low, tall), up, waterlogged, west
+enum : u32 { kSideNone, kSideLow, kSideTall };  // WallSide
+inline constexpr u32 kWallStride[6] = {
+    0, 0, props::wall::kNorthStride, props::wall::kSouthStride, props::wall::kWestStride, props::wall::kEastStride};
+inline u32 wall_side(BlockState s, const BlockInfo& info, u32 dir) { return (s - info.first_state) / kWallStride[dir] % 3; }
+
+// What a wall reads off the state on top of it, which stands at (x, ., z): which of the wall's parts
+// the underside of its collision shape covers. A shape that is moved about in its block by where
+// the block is (BlockBehaviour.Properties.offsetType: bamboo, pointed dripstone - two numbers of
+// four bits off Mth.getSeed(x, 0, z)) covers what it covers there.
+inline u32 wall_above(BlockState above, i32 x, i32 z) {
+    const u32 a = st::kWallAbove[above];
+    if (LIKELY(!(a & st::kWallAboveMoves))) return a;
+    u64 seed = static_cast<u64>(static_cast<i64>(static_cast<i32>(static_cast<u32>(x) * 3129871u))) ^
+               (static_cast<u64>(static_cast<i64>(z)) * 116129781ull);
+    seed = seed * seed * 42317861ull + seed * 11ull;
+    const u64 bits = static_cast<u64>(static_cast<i64>(seed) >> 16);
+    const u32 at = static_cast<u32>(bits & 15) | static_cast<u32>((bits >> 8) & 15) << 4;
+    const unsigned short* const row = std::lower_bound(std::begin(st::kWallMovedStates), std::end(st::kWallMovedStates), above);
+    return st::kWallAboveMoved[static_cast<usize>(row - st::kWallMovedStates) * 256 + at];
+}
+
+// WallBlock.updateShape(level, state, topPos, topNeighbour, north, east, south, west): the sides
+// that are connected are tall where the block on top covers them, low where it does not
+// (updateSides, makeWallState); then the post (shouldRaisePost).
+// `a`: what the wall reads off the block on top of it (wall_above).
+inline BlockState wall_block(const BlockInfo& info, bool waterlogged, u32 a, const bool connected[6]) {
+    u32 side[6] = {};
+    u32 state = info.first_state;
+    for (u32 dir = world::kNorth; dir <= world::kEast; ++dir) {
+        side[dir] = !connected[dir] ? kSideNone : ((a >> (dir - world::kNorth)) & 1) ? kSideTall : kSideLow;
+        state += side[dir] * kWallStride[dir];
+    }
+    const bool n = side[world::kNorth] == kSideNone, s = side[world::kSouth] == kSideNone;
+    const bool w = side[world::kWest] == kSideNone, e = side[world::kEast] == kSideNone;
+    bool up;
+    if (a & st::kWallPost) {  // a wall with a post stands on it
+        up = true;
+    } else if ((n && s && w && e) || n != s || w != e) {  // alone, an end or a corner
+        up = true;
+    } else if ((side[world::kNorth] == kSideTall && side[world::kSouth] == kSideTall) ||
+               (side[world::kEast] == kSideTall && side[world::kWest] == kSideTall)) {
+        up = false;
+    } else {
+        up = (a & (st::kPostOverride | st::kCoversPost)) != 0;
+    }
+    return static_cast<BlockState>(state + (up ? 0 : props::wall::kUpStride) +
+                                   (waterlogged ? 0 : props::wall::kWaterloggedStride));
 }
 
 }  // namespace world::shapes

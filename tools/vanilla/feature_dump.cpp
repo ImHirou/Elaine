@@ -11,6 +11,8 @@
 //            making asks are written down)
 //
 // --only <file>: of the features of the biomes, only the ones named there (a line each) are placed.
+// "B x z" (with --structures): the server read that chunk back from its file before it decorated it - its
+// references to the starts of one structure are in the order of a set made of the saved list.
 // --structures: the world has the structures src/worldgen makes (tools/vanilla/structure_probe.py), and
 // two steps more - "S x z", "R x z": the chunk got as far as its starts, or as what it refers to, and
 // no further. Beside <out> then lies <out>.structures: "WGSTRUD0", u32 chunks; of each chunk that was
@@ -140,7 +142,7 @@ int main(int argc, char** argv) {
             }
         return around;
     };
-    std::set<At> started, referenced;
+    std::set<At> started, referenced, read_back;
     References references;
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
@@ -154,6 +156,8 @@ int main(int argc, char** argv) {
             started.insert({x, z});
         } else if (what == 'R' && structures) {
             referenced.insert({x, z});
+        } else if (what == 'B' && structures) {
+            read_back.insert({x, z});
         } else if (what == 'T') {
             auto& chunk = chunks[{x, z}];
             if (chunk) continue;
@@ -185,7 +189,7 @@ int main(int argc, char** argv) {
             Decorator decorator(region, feature_work);
             if (!only.empty()) decorator.set_only(only);
             if (generator.has_starts()) {
-                references.collect(around_of(x, z), x, z);
+                references.collect(around_of(x, z), x, z, read_back.count({x, z}) != 0);
                 decorator.set_starts(&references);
             }
             decorator.decorate();
@@ -303,7 +307,7 @@ int main(int argc, char** argv) {
         const usize groups_at = out.size();
         put(out, groups);
         if (referenced.count(at)) {
-            references.collect(around, at.first, at.second);
+            references.collect(around, at.first, at.second, read_back.count(at) != 0);
             for (usize from = 0; from < references.list.size();) {
                 usize to = from;
                 while (to < references.list.size() &&

@@ -487,7 +487,7 @@ def diff(a_path: str, b_path: str) -> int:
             counts["light"] += 1
             continue
         counts["bad"] += 1
-        if counts["bad"] <= 12:
+        if counts["bad"] <= 40:
             print(f"DIFFERENT chunk {key} ({what}): " + "; ".join(said))
     decorated = sum(1 for k, c in their.items() if c["status"] != "full" and k in ours and ours[k]["decorated"])
     print(f"of {counts['edge']} chunks of the world that never ticked, {counts['edge_same']} are still as generation left them; "

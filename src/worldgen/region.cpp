@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/region.hpp"
 
+#include <cstdio>
+#include <cstdlib>
+
 #include "nbt/nbt.hpp"
 
 #include <algorithm>
@@ -229,6 +232,15 @@ const world::GenNote* Region::latest_note(const world::GenNote& key, i32 cx0, i3
 
 void Region::put_note(const world::GenNote& note, i32 cx0, i32 cz0, i32 cx1, i32 cz1) {
     world::put_note([&](i32 x, i32 z) { return chunks_[slot_of(x, z)]; }, center_x_, center_z_, note, cx0, cz0, cx1, cz1);
+}
+
+void trace_unported(const char* what, u32 of) {
+    const char* const path = std::getenv("WORLDGEN_UNPORTED");
+    if (LIKELY(!path)) return;
+    if (std::FILE* f = std::fopen(path, "a")) {
+        std::fprintf(f, "%s %u\n", what, of);
+        std::fclose(f);
+    }
 }
 
 bool Region::tick_is_new(u64 key) {

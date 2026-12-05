@@ -86,15 +86,19 @@ struct FeatureWork {
     // Structure templates (template.cpp).
     struct TemplateBlock {  // a block of a template once the processors are through with it
         Pos pos;
-        u16 state;    // as the template has it: not turned yet
-        bool tagged;  // it carries a tag for its block entity
-        u16 loot;     // kLootTables: what a rule gave that block entity (0: nothing)
+        u16 state;    // as the template has it: neither mirrored nor turned yet
+        u16 tag;      // tpl::kTags, and one more - what it carries besides its state - or 0: nothing
+        bool tagged;  // it has a tag: its own, or one a rule gave it
+        u16 loot;     // kLootTables: what a rule gave its block entity (0: nothing)
         i64 loot_seed;
     };
     std::vector<TemplateBlock> template_blocks;
-    std::vector<Pos> template_placed;  // what was set, in that order
-    std::vector<Pos> template_fill;    // toFill: what may yet take water from beside it
-    JavaHashSet template_locked;       // lockedFluids: the sources the template brought
+    std::vector<i32> template_order;               // CappedProcessor: the blocks, shuffled
+    std::vector<Pos> template_marks;               // TemplatePlacer::markers: where each lies...
+    std::vector<std::string_view> template_words;  // ...and its word
+    std::vector<Pos> template_placed;              // what was set, in that order
+    std::vector<Pos> template_fill;                // toFill: what may yet take water from beside it
+    JavaHashSet template_locked;                   // lockedFluids: the sources the template brought
 };
 
 // IntProvider.sample, HeightProvider.sample.

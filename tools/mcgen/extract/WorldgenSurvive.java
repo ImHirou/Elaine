@@ -97,7 +97,7 @@ final class WorldgenSurvive {
     }
 
     /** Every block state a file of data/minecraft/worldgen names, of features, placed features and state providers. */
-    static List<Block> named() throws Exception {
+    static List<Block> named(RegistryAccess registries) throws Exception {
         TreeMap<String, Block> found = new TreeMap<>();
         java.util.ArrayDeque<com.google.gson.JsonElement> open = new java.util.ArrayDeque<>();
         for (String kind : new String[] {"worldgen/placed_feature", "worldgen/feature", "worldgen/block_state_provider"})
@@ -126,6 +126,8 @@ final class WorldgenSurvive {
                                         Blocks.TALL_SEAGRASS, Blocks.SEA_PICKLE, Blocks.COCOA, Blocks.BROWN_MUSHROOM, Blocks.RED_MUSHROOM,
                                         Blocks.SHELF_MUSHROOM, Blocks.MANGROVE_PROPAGULE, Blocks.CACTUS, Blocks.SUGAR_CANE})
             found.put(BuiltInRegistries.BLOCK.getKey(block).toString(), block);
+        // ...and what the structure templates are built of: a template tells every block it sets of its neighbours.
+        for (Block block : WorldgenStructures.templateBlocks(registries)) found.put(BuiltInRegistries.BLOCK.getKey(block).toString(), block);
         return new ArrayList<>(found.values());
     }
 
@@ -142,7 +144,7 @@ final class WorldgenSurvive {
         Map<String, Integer> setIndex = new HashMap<>();
         JsonObject out = new JsonObject();
         int always = 0, below = 0, code = 0;
-        for (Block block : named()) {
+        for (Block block : named(registries)) {
             // (A set is worked out for one state of a block and tried on the others: few blocks stay by what state they are in.)
             Map<String, byte[]> made = new LinkedHashMap<>();
             for (BlockState state : block.getStateDefinition().getPossibleStates()) {

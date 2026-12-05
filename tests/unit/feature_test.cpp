@@ -581,6 +581,11 @@ TEST(WorldgenFeature, BlocksTakeTheShapeVanillasWould) {
         bool elsewhere = false;
         bool has_tick = false;
         bool has_block_tick(i32, i32, i32, u32) const { return has_tick; }
+        LegacyRandom source{0};
+        LegacyRandom& random() {  // (the script hands every updateShape a source of the seed 0)
+            source = LegacyRandom(0);
+            return source;
+        }
         void reset_countdown(i32, i32, i32) { ticks.push_back(1u << 21); }
         u16 block(i32 x, i32 y, i32 z) const {
             if (x < -1 || x > 1 || y < -2 || y > 2 || z < -1 || z > 1) return rest;

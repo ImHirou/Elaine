@@ -94,8 +94,9 @@ u32 speleothem_thickness(Level& level, u32 block, i32 x, i32 y, i32 z, u32 tip, 
 }
 
 // `level`: block(x, y, z), raw_brightness(x, y, z), schedule_tick(x, y, z, type, fluid),
-// has_block_tick(x, y, z, block) - is a tick of that block asked for there - and
-// reset_countdown(x, y, z): the potent sulfur there reaches for its block entity.
+// has_block_tick(x, y, z, block) - is a tick of that block asked for there -
+// reset_countdown(x, y, z): the potent sulfur there reaches for its block entity - and random():
+// the source a rule draws from (the level's own: LevelAccessor.getRandom).
 // `direction`: from the block to the neighbour whose state is `neighbour`.
 template <class Level>
 u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u16 neighbour, u64& unported) {
@@ -110,6 +111,7 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
     const auto survives_here = [&]() {
         const u16 row = ft::kShapeSurvive[ft::kShapeSurviveAt[block] + (state - world::block_info(block).first_state)];
         if (row == 0xFFFF) {
+            trace_unported("canSurvive of the state", state);
             ++unported;
             return true;
         }
@@ -296,8 +298,103 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             }
             return connected(state) == direction ? with_type(kSingle) : state;
         }
+        case ShapeOp::kWall: {
+            // WallBlock: its sides as they are - or, towards the neighbour, as that now says - under
+            // what stands on it (topUpdate, sideUpdate).
+            namespace shapes = world::shapes;
+            const world::BlockInfo& info = world::block_info(block);
+            const bool wet = shapes::flag(state, info, shapes::props::wall::kWaterloggedStride);
+            if (wet) water_tick();
+            if (direction == world::kDown) return state;
+            bool connected[6] = {};
+            for (u32 d = world::kNorth; d <= world::kEast; ++d)
+                connected[d] = shapes::wall_side(state, info, d) != shapes::kSideNone;
+            if (direction != world::kUp)
+                connected[direction] = shapes::connects(shapes::block_kind::kWall, state, neighbour, direction);
+            const u16 above = direction == world::kUp ? neighbour : level.block(x, y + 1, z);
+            return shapes::wall_block(info, wet, shapes::wall_above(above, x, z), connected);
+        }
+        case ShapeOp::kWallHung:
+            // LadderBlock, WallSignBlock: gone with what it hangs on.
+            if (direction == world::opposite(prop::direction_of(prop::get(state, Prop::kHorizontalFacing))) && !survives_here())
+                return world::kAir;
+            if (prop::flag(state, Prop::kWaterlogged)) water_tick();
+            return state;
+        case ShapeOp::kWallTorch:
+            if (direction == world::opposite(prop::direction_of(prop::get(state, Prop::kHorizontalFacing))) && !survives_here())
+                return world::kAir;
+            return state;
+        case ShapeOp::kTorch: return direction == world::kDown && !survives_here() ? static_cast<u16>(world::kAir) : state;
+        case ShapeOp::kDoor: {
+            // DoorBlock: a half without its other half is gone - or is the other half's, as it stands now.
+            const u32 half = prop::get(state, Prop::kHalf);  // upper, lower
+            if (direction < 2 && (half == 1) == (direction == world::kUp)) {
+                if (ft::kShapeOf[world::block_of(neighbour)] == ShapeOp::kDoor && prop::get(neighbour, Prop::kHalf) != half)
+                    return prop::with(neighbour, Prop::kHalf, half);
+                return world::kAir;
+            }
+            return half == 1 && direction == world::kDown && !survives_here() ? static_cast<u16>(world::kAir) : state;
+        }
+        case ShapeOp::kBed: {
+            // AbstractBedBlock: a half whose other half is gone goes too; one that has it is slept in as it is.
+            const u32 facing = prop::direction_of(prop::get(state, Prop::kHorizontalFacing));
+            const u32 part = prop::get(state, Prop::kPart);  // head, foot
+            if (direction != (part == 1 ? facing : world::opposite(facing))) return state;
+            if (world::block_of(neighbour) != block || prop::get(neighbour, Prop::kPart) == part) return world::kAir;
+            return prop::with_flag(state, Prop::kOccupied, prop::flag(neighbour, Prop::kOccupied));
+        }
+        case ShapeOp::kKelpPlant: {
+            // GrowingPlantBodyBlock, of kelp: it breaks when what it stands on is gone, and is the plant's
+            // head - of an age that is drawn - where nothing of the plant is above it any more.
+            if (direction == world::kDown && !survives_here()) block_tick();
+            if (direction == world::kUp && world::block_of(neighbour) != block &&
+                world::block_of(neighbour) != world::block_of(blk::kKelp))
+                return static_cast<u16>(blk::kKelp + static_cast<u32>(level.random().next_int(25)));
+            water_tick();
+            return state;
+        }
+        case ShapeOp::kCoralBlock:
+        case ShapeOp::kCoralPlant:
+        case ShapeOp::kCoralWallFan: {
+            // CoralBlock, CoralPlantBlock / CoralFanBlock, CoralWallFanBlock: coral that has no water at
+            // it dies - in a while that is drawn (a chunk in the making keeps no delay, but the draw is made).
+            const auto die_if_dry = [&]() {
+                if (op != ShapeOp::kCoralBlock && prop::flag(state, Prop::kWaterlogged)) return;
+                for (u32 d = 0; d < 6; ++d)
+                    if (state_in(ft::kSetHoldsWater,
+                                 level.block(x + world::kStepX[d], y + world::kStepY[d], z + world::kStepZ[d])))
+                        return;
+                level.random().next_int(40);
+                block_tick();
+            };
+            if (op == ShapeOp::kCoralBlock) {
+                die_if_dry();
+                return state;
+            }
+            if (op == ShapeOp::kCoralPlant) {
+                if (direction == world::kDown && !survives_here()) return world::kAir;
+                die_if_dry();
+                if (prop::flag(state, Prop::kWaterlogged)) water_tick();
+                return state;
+            }
+            if (direction == world::opposite(prop::direction_of(prop::get(state, Prop::kHorizontalFacing))) && !survives_here())
+                return world::kAir;
+            if (prop::flag(state, Prop::kWaterlogged)) water_tick();
+            die_if_dry();
+            return state;
+        }
+        case ShapeOp::kDeadCoral:
+            // BaseCoralPlantTypeBlock: dead coral stays while it has something to stand on.
+            if (prop::flag(state, Prop::kWaterlogged)) water_tick();
+            return direction == world::kDown && !survives_here() ? static_cast<u16>(world::kAir) : state;
+        case ShapeOp::kDeadCoralWallFan:
+            if (prop::flag(state, Prop::kWaterlogged)) water_tick();
+            if (direction == world::opposite(prop::direction_of(prop::get(state, Prop::kHorizontalFacing))) && !survives_here())
+                return world::kAir;
+            return state;
         case ShapeOp::kUnported: break;
     }
+    trace_unported("updateShape of the block", block);
     ++unported;
     return state;
 }

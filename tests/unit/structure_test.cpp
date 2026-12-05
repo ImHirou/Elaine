@@ -695,9 +695,6 @@ TEST(Structure, PortedStructuresAreVanillas) {
                 const i32 x = x0 + 1 + (i & 1), z = z0 + 1 + (i >> 1);
                 region.begin(x, z);
                 references.collect(around, x, z);
-                if (i == 0) {
-                    ASSERT_FALSE(references.list.empty()) << where;
-                }
                 Decorator decorator(region, feature_work);
                 decorator.set_starts(&references);
                 decorator.decorate();

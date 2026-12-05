@@ -50,7 +50,7 @@ std::vector<u8> StartsBuilder::finish() {
     return out;
 }
 
-void References::collect(const world::GenAround& around, i32 cx, i32 cz) {
+void References::collect(const world::GenAround& around, i32 cx, i32 cz, bool read_back) {
     list.clear();
     const i32 min_x = cx * 16, min_z = cz * 16;
     for (const world::GenStarts* square : around.squares) {
@@ -82,6 +82,16 @@ void References::collect(const world::GenAround& around, i32 cx, i32 cz) {
                     if (pack_chunk(of.start->cx, of.start->cz) == key) list[at++] = of;
             });
             DCHECK(at == to);
+            if (read_back) {
+                group_.assign(list.begin() + static_cast<std::ptrdiff_t>(from), list.begin() + static_cast<std::ptrdiff_t>(to));
+                set_.clear(static_cast<u32>(to - from));
+                for (const Of& of : group_) set_.add(pack_chunk(of.start->cx, of.start->cz));
+                at = from;
+                set_.each([&](i64 key) {
+                    for (const Of& of : group_)
+                        if (pack_chunk(of.start->cx, of.start->cz) == key) list[at++] = of;
+                });
+            }
         }
         from = to;
     }

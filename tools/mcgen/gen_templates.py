@@ -10,11 +10,224 @@ from __future__ import annotations
 
 import struct
 
-from mcgen import die
+from mcgen import die, vdir
 
-# The tags a template's block may carry that src/worldgen knows how to make a block entity's tag of: the tag as
-# the game prints it, and the block entity it is.
-TEMPLATE_TAGS = {'{components:{},id:"minecraft:brushable_block"}': "minecraft:brushable_block"}
+TAG_KINDS = ["kBlockEntity", "kMarker", "kJigsaw", "kNothing"]
+
+
+class TemplateBlob:
+    """Every structure template of the game as `mcgen.py worldgen` wrote it down (templates.bin: the layout is in
+    WorldgenStructures.templates), and of those the ones src/worldgen is given - in the order they are asked for."""
+
+    def __init__(self, version: str):
+        path = vdir(version) / "worldgen" / "templates.bin"
+        if not path.exists():
+            die("gen_templates: worldgen/templates.bin is missing - run: mcgen.py worldgen")
+        data = path.read_bytes()
+        if data[:8] != b"WGTMPL01":
+            die("gen_templates: worldgen/templates.bin is not this generator's - run: mcgen.py worldgen")
+        at = 8
+
+        def i32() -> int:
+            nonlocal at
+            at += 4
+            return struct.unpack_from("<i", data, at - 4)[0]
+
+        def u8() -> int:
+            nonlocal at
+            at += 1
+            return data[at - 1]
+
+        def raw(n: int) -> bytes:
+            nonlocal at
+            at += n
+            return data[at - n:at]
+
+        text = lambda: raw(i32()).decode()
+        self.all: dict[str, dict] = {}
+        for _ in range(i32()):
+            name = text()
+            size = (i32(), i32(), i32())
+            tags = []
+            for _ in range(i32()):
+                kind = u8()
+                if kind == 0:
+                    tags.append({"kind": 0, "id": text(), "draws": u8(), "keeps": u8(), "bytes": raw(i32())})
+                elif kind == 1:
+                    tags.append({"kind": 1, "word": text()})
+                elif kind == 2:
+                    tags.append({"kind": 2, "name": text(), "target": text(), "pool": text(), "joint": text(), "state": i32(),
+                                 "placement_priority": i32(), "selection_priority": i32()})
+                elif kind == 3:
+                    tags.append({"kind": 3})
+                else:
+                    die(f"gen_templates: {name} has a tag of kind {kind}")
+            palettes = [raw(i32() * 11) for _ in range(i32())]
+            entities = []
+            for _ in range(i32()):
+                x, y, z = struct.unpack_from("<3d", data, at)
+                at += 24
+                bx, by, bz = i32(), i32(), i32()
+                yaw, pitch = struct.unpack_from("<2f", data, at)
+                at += 8
+                entities.append({"pos": (x, y, z), "block": (bx, by, bz), "yaw": yaw, "pitch": pitch, "block_pos": u8(), "id": text(), "bytes": raw(i32())})
+            self.all[name] = {"size": size, "tags": tags, "palettes": palettes, "entities": entities}
+        if at != len(data):
+            die("gen_templates: worldgen/templates.bin does not end where its templates do")
+        self.ids: dict[str, int] = {}
+
+    def add(self, name: str) -> int:
+        name = name if ":" in name else "minecraft:" + name
+        if name not in self.ids:
+            if name not in self.all:
+                die(f"gen_templates: the structure template {name}: the game has none of that name")
+            if any(v > 255 for v in self.all[name]["size"]) or len(self.all[name]["palettes"]) > 255:
+                die(f"gen_templates: {name} is larger than a table's bytes count")
+            self.ids[name] = len(self.ids)
+        return self.ids[name]
+
+    def size(self, name: str) -> tuple[int, int, int]:
+        return self.all[name if ":" in name else "minecraft:" + name]["size"]
+
+    def blocks(self):
+        """(x, y, z, state, tag) of every block of every palette of the templates that were asked for."""
+        for name in self.ids:
+            for palette in self.all[name]["palettes"]:
+                yield from struct.iter_unpack("<3Bii", palette)
+
+    def states(self) -> set[int]:
+        """Every state a template that was asked for can put down."""
+        out = {state for _, _, _, state, _ in self.blocks()}
+        for name in self.ids:
+            out |= {tag["state"] for tag in self.all[name]["tags"] if tag["kind"] == 2}
+        return out
+
+    def emit(self, hdr: str) -> dict:
+        names: dict[str, int] = {}
+        word = lambda s: names.setdefault(s, len(names))
+        held = bytearray()
+        blocks = bytearray()
+        rows, palettes, tags, jigsaws, entities = [], [], [], [], []
+        for name in self.ids:
+            made = self.all[name]
+            first_tag = len(tags)
+            for tag in made["tags"]:
+                if tag["kind"] == 0:
+                    tags.append((0, tag["draws"], tag["keeps"], word(tag["id"]), len(held), len(tag["bytes"]), 0))
+                    held += tag["bytes"]
+                elif tag["kind"] == 1:
+                    tags.append((1, 0, 0, word(tag["word"]), 0, 0, 0))
+                elif tag["kind"] == 2:
+                    tags.append((2, 0, 0, 0, 0, 0, len(jigsaws)))
+                    jigsaws.append((word(tag["name"]), word(tag["target"]), word(tag["pool"]), word(tag["joint"]), tag["state"], tag["placement_priority"],
+                                    tag["selection_priority"]))
+                else:
+                    tags.append((3, 0, 0, 0, 0, 0, 0))
+            first_palette = len(palettes)
+            for palette in made["palettes"]:
+                palettes.append((len(blocks) // 8, len(palette) // 11))
+                for x, y, z, state, tag in struct.iter_unpack("<3Bii", palette):
+                    if not 0 <= state < 65536 or not 0 <= tag < 65536:
+                        die(f"gen_templates: {name} has a block that 16 bits do not count")
+                    blocks += struct.pack("<3BxHH", x, y, z, state, tag)
+            first_entity = len(entities)
+            for e in made["entities"]:
+                entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], word(e["id"]), len(held), len(e["bytes"])))
+                held += e["bytes"]
+            rows.append((name, *made["size"], len(made["palettes"]), first_palette, first_entity, len(made["entities"]), first_tag))
+        if len(tags) > 65535 or len(names) > 65535 or len(jigsaws) > 65535:
+            die("gen_templates: more tags, names or jigsaws than 16 bits count")
+        cstr = lambda v: '"' + v.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        out = [hdr, f"""
+// The structure templates src/worldgen places (tools/mcgen/gen_templates.py), as the game holds them
+// once they are loaded: made of worldgen/templates.bin, which `mcgen.py worldgen` writes of the
+// jar's data/minecraft/structure/. Included by src/worldgen/template.cpp only.
+
+#include <string_view>
+
+#include "base/types.hpp"
+
+namespace proto::gen::worldgen::tpl {{
+
+// A StructureTemplate: its size, its palettes - kPalettes[palette .. palette + palettes), of which
+// one is drawn when it is placed - its entities, and where its tags begin (a block's tag t is
+// kTags[tag + t - 1]).
+struct Template {{
+    std::string_view name;
+    u8 size_x, size_y, size_z, palettes;
+    u32 palette;
+    u32 entity;
+    u16 entities;
+    u16 tag;
+}};
+// A palette: its blocks, kBlocks[first .. first + count), in the order they are kept, processed and set.
+struct Palette {{
+    u32 first, count;
+}};
+struct Block {{
+    u8 x, y, z, spare;
+    u16 state;
+    u16 tag;  // 0: none
+}};
+// What a block carries besides its state. kBlockEntity: its block entity's tag - `name` is the block
+// entity's type, kBytes[bytes .. bytes + len) what it saves once it has read the tag: the entries of
+// its compound but for id, x, y, z and LootTableSeed; `draws`: placing it draws a seed for its loot,
+// `keeps`: and the block entity keeps it (the tag names a loot table). kMarker: a structure block
+// that marks a place for the piece's own code, `name` the word. kJigsaw: kJigsaws[jigsaw]. kNothing:
+// a tag nothing reads.
+enum class TagKind : u8 {{ {", ".join(TAG_KINDS)} }};
+struct Tag {{
+    TagKind kind;
+    bool draws, keeps;
+    u16 name;
+    u32 bytes, len;
+    u16 jigsaw;
+}};
+// A jigsaw block: its names (kNames), the state it becomes, and its priorities.
+struct Jigsaw {{
+    u16 name, target, pool, joint;
+    u16 state;
+    i32 placement_priority, selection_priority;
+}};
+// An entity of a template: where it stands and the block it is at, in the template; how it is
+// turned; `block_pos`: its tag names the block it hangs at; `id` (kNames) what it is; and its tag
+// but for Pos, UUID, Rotation and block_pos - the entries of the compound, kBytes[bytes .. bytes + len).
+struct Entity {{
+    double x, y, z;
+    i32 block_x, block_y, block_z;
+    float yaw, pitch;
+    bool block_pos;
+    u16 id;
+    u32 bytes, len;
+}};
+
+inline constexpr u32 kTemplateCount = {len(rows)};
+inline constexpr Template kTemplates[{max(1, len(rows))}] = {{
+"""]
+        out += [f"    {{{cstr(name.removeprefix('minecraft:'))}, {sx}, {sy}, {sz}, {n}, {first}, {entity}, {count}, {tag}}},\n"
+                for name, sx, sy, sz, n, first, entity, count, tag in rows]
+        out.append(f"}};\ninline constexpr Palette kPalettes[{max(1, len(palettes))}] = {{" + ", ".join(f"{{{a}, {b}}}" for a, b in palettes) + "};\n")
+        out.append(f"inline constexpr Tag kTags[{max(1, len(tags))}] = {{\n")
+        out += [f"    {{TagKind::{TAG_KINDS[kind]}, {str(bool(draws)).lower()}, {str(bool(keeps)).lower()}, {name}, {at}, {n}, {jigsaw}}},\n"
+                for kind, draws, keeps, name, at, n, jigsaw in tags]
+        out.append(f"}};\ninline constexpr Jigsaw kJigsaws[{max(1, len(jigsaws))}] = {{" + ", ".join("{" + ", ".join(map(str, j)) + "}" for j in jigsaws) + "};\n")
+        out.append(f"inline constexpr Entity kEntities[{max(1, len(entities))}] = {{\n")
+        out += [f"    {{{x.hex()}, {y.hex()}, {z.hex()}, {bx}, {by}, {bz}, {cfloat(yaw)}, {cfloat(pitch)}, {str(bool(hangs)).lower()}, {eid}, {at}, {n}}},\n"
+                for x, y, z, bx, by, bz, yaw, pitch, hangs, eid, at, n in entities]
+        out.append(f"}};\ninline constexpr std::string_view kNames[{max(1, len(names))}] = {{\n")
+        out += [f"    {cstr(n)},\n" for n in names]
+        out.append("""};
+alignas(8) inline constexpr unsigned char kBlockBytes[] = {
+#embed "worldgen_template_blocks.bin"
+};
+inline constexpr unsigned char kBytes[] = {
+#embed "worldgen_template_bytes.bin"
+};
+
+}  // namespace proto::gen::worldgen::tpl
+""")
+        return {"worldgen_templates.hpp": "".join(out), "worldgen_template_blocks.bin": bytes(blocks) or b"\0" * 8,
+                "worldgen_template_bytes.bin": bytes(held) or b"\0"}
 
 
 def cfloat(v: float) -> str:
@@ -24,38 +237,15 @@ def cfloat(v: float) -> str:
 class TemplateTables:
     def init_templates(self) -> None:
         from gen_features import Pool
-        self.templates: list = []                 # (size, first block, blocks, name)
-        self.template_of: dict[str, int] = {}
-        self.template_blocks: list = []
-        self.template_states: set[int] = set()    # every state a template or a processor can put down: what is turned
+        self.blob = TemplateBlob(self.version)
+        self.template_states: set[int] = set()    # every state a processor can put down
         self.processors, self.processor_rules = Pool(), Pool()
         self.processor_lists: dict[str, tuple[int, int]] = {}
         self.loot_tables: list[str] = [""]
         self.template_entries, self.template_features, self.fossils, self.fossil_templates = Pool(), Pool(), Pool(), Pool()
 
     def template(self, name: str) -> int:
-        if name in self.template_of:
-            return self.template_of[name]
-        made = self.extra.get("templates", {}).get(name)
-        if made is None:
-            die(f"gen_features: the structure template {name}: worldgen/features.json does not have it - run: mcgen.py worldgen")
-        if len(made["palettes"]) != 1:
-            die(f"gen_features: the structure template {name} has {len(made['palettes'])} palettes: src/worldgen draws none")
-        first = len(self.template_blocks)
-        for block in made["palettes"][0]:
-            x, y, z, state = block[:4]
-            tag = 0
-            if len(block) > 4:
-                if block[4] not in TEMPLATE_TAGS:
-                    die(f"gen_features: a block of {name} carries the tag {block[4]}: src/worldgen/template.cpp makes no block entity of it")
-                tag = 1 + list(TEMPLATE_TAGS).index(block[4])
-            if not all(0 <= v < 128 for v in (x, y, z)):
-                die(f"gen_features: {name} is larger than a table's bytes count")
-            self.template_blocks.append((x, y, z, tag, state))
-            self.template_states.add(state)
-        self.template_of[name] = len(self.templates)
-        self.templates.append((made["size"], first, len(self.template_blocks) - first, name))
-        return self.template_of[name]
+        return self.blob.add(name)
 
     def loot_table(self, name: str) -> int:
         if name not in self.loot_tables:
@@ -74,7 +264,27 @@ class TemplateTables:
         rows = []
         for p in value["processors"]:
             kind = p.get("processor_type", "").removeprefix("minecraft:")
-            if kind == "block_rot":
+            if kind == "block_ignore":
+                if set(p) != {"processor_type", "blocks"}:
+                    die(f"gen_features: a block_ignore processor written as {p!r}")
+                rows.append(("kBlockIgnore", 0.0, self.block_set(p["blocks"]), 0, 0))
+            elif kind == "block_age":
+                if set(p) != {"processor_type", "mossiness"}:
+                    die(f"gen_features: a block_age processor written as {p!r}")
+                rows.append(("kBlockAge", float(p["mossiness"]), 0, 0, 0))
+            elif kind == "lava_submerged_block":
+                if set(p) != {"processor_type"}:
+                    die(f"gen_features: a {kind} processor written as {p!r}")
+                rows.append(("kLavaSubmerged", 0.0, 0, 0, 0))
+            elif kind == "capped":
+                if set(p) != {"processor_type", "delegate", "limit"} or not isinstance(p["limit"], int):
+                    die(f"gen_features: a capped processor written as {p!r}: src/worldgen/template.cpp caps at a number")
+                inner_first, inner_count = self.processor_list({"processors": [p["delegate"]]})
+                inner = self.processors.rows[inner_first]
+                if inner_count != 1 or inner[0] != "kRule":
+                    die("gen_features: a capped processor over another than a rule processor: src/worldgen/template.cpp has none")
+                rows.append(("kCapped", 0.0, p["limit"], inner[3], inner[4]))
+            elif kind == "block_rot":
                 if not set(p) <= {"processor_type", "integrity", "rottable_blocks"}:
                     die(f"gen_features: a block_rot processor written as {p!r}")
                 rottable = 1 + self.block_set(p["rottable_blocks"]) if "rottable_blocks" in p else 0
@@ -100,7 +310,7 @@ class TemplateTables:
                         die(f"gen_features: a processor's rule changes a block entity by {modifier['type']}")
                     output = self.blocks.state(rule["output_state"])
                     self.template_states.add(output)
-                    rules.append((self.rule(rule["input_predicate"]), self.rule(rule["location_predicate"]), output, loot))
+                    rules.append((self.rule(rule["input_predicate"], drawn=True), self.rule(rule["location_predicate"], drawn=True), output, loot))
                 rows.append(("kRule", 0.0, 0, self.processor_rules.run(rules), len(rules)))
             else:
                 die(f"gen_features: a structure processor of the type {kind}: src/worldgen/template.cpp has none")
@@ -167,17 +377,19 @@ def falling_blocks(t) -> int:
 
 
 def check_block_entities(t) -> None:
-    """A block entity a template leaves is one src/worldgen/template.cpp can write the tag of: a brushable block's."""
+    """A block entity a processor's rule leaves is one src/worldgen/template.cpp can write the tag of: a brushable block's."""
     import gamedata
     game = {b["name"]: b for b in gamedata.load(t.version, "blocks")["blocks"]}
     name_of = {s["id"]: name for name, block in t.blocks.blocks.items() for s in block["states"]}
     entity = lambda state: game[name_of[state]].get("block_entity_type")
-    for x, y, z, tag, state in t.template_blocks:
-        if tag and entity(state) != TEMPLATE_TAGS[list(TEMPLATE_TAGS)[tag - 1]]:
-            die(f"gen_features: a block of a structure template carries a tag for another block entity than its own ({name_of[state]})")
     for _, _, output, loot in t.processor_rules.rows:
         if entity(output) not in (None, "minecraft:brushable_block") or (loot and entity(output) is None):
             die(f"gen_features: a processor's rule makes {name_of[output]}, with a block entity src/worldgen/template.cpp cannot write")
+
+
+# Blocks that take a fluid in a way of their own (LiquidBlockContainer without SimpleWaterloggedBlock) and may stand
+# in a template all the same, because their placeLiquid does nothing: each was read.
+OWN_LIQUID_WAYS: set[str] = set()
 
 
 def check_liquids(t) -> None:
@@ -188,16 +400,62 @@ def check_liquids(t) -> None:
     from gen import classes_declaring
     game = {b["name"]: b for b in gamedata.load(t.version, "blocks")["blocks"]}
     name_of = {s["id"]: name for name, block in t.blocks.blocks.items() for s in block["states"]}
-    containers = sorted({name_of[state] for state in t.template_states if "LiquidBlockContainer" in game[name_of[state]]["interfaces"]})
+    states = t.template_states | t.blob.states()
+    containers = sorted({name_of[state] for state in states if "LiquidBlockContainer" in game[name_of[state]]["interfaces"]})
     classes = set()
     for name in containers:
         if "SimpleWaterloggedBlock" not in game[name]["interfaces"]:
-            die(f"gen_features: {name} stands in a structure template and takes a fluid in a way of its own: src/worldgen/template.cpp has none")
+            if name not in OWN_LIQUID_WAYS:
+                die(f"gen_features: {name} stands in a structure template and takes a fluid in a way of its own: read its placeLiquid, and enter it in OWN_LIQUID_WAYS")
+            continue
         classes |= set(game[name]["class"]) - {"Block", "BlockBehaviour"}
     if classes:
         says = {c.rsplit(".", 1)[1] for c in classes_declaring(t.version, {"net.minecraft.world.level.block." + c for c in classes}, "placeLiquid")}
         if not says <= {"SlabBlock"}:
             die(f"gen_features: placeLiquid is declared by {sorted(says)}, of blocks that stand in structure templates: read the class")
+
+
+def emit_age(t, out: list[str]) -> None:
+    """What BlockAgeProcessor makes of a block: the states its code names, and withPropertiesOf for the stairs,
+    slabs and walls it turns mossy."""
+    state = lambda name, **properties: t.blocks.state({"id": "minecraft:" + name, "properties": properties})
+
+    def kept(value) -> int:
+        source = {"type": "minecraft:matching_blocks", "blocks": value}
+        t.extra_tests.append(source)
+        return t.sets.keep(t.sets.blocks_in(value), source)
+
+    pairs = []
+    for tag, to in (("stairs", "mossy_stone_brick_stairs"), ("slabs", "mossy_stone_brick_slab"), ("walls", "mossy_stone_brick_wall")):
+        target = t.blocks.blocks["minecraft:" + to]
+        names = {p for s in target["states"] for p in s.get("properties", {})}
+        for name in sorted(t.sets._tagged(t.sets.block_tags, "minecraft:" + tag, "block")):
+            for s in t.blocks.blocks[name]["states"]:
+                # (BlockBehaviour.withPropertiesOf: every property both blocks have)
+                pairs.append((s["id"], t.blocks.state({"id": "minecraft:" + to, "properties": {k: v for k, v in s.get("properties", {}).items() if k in names}})))
+    pairs.sort()
+    directions = ["north", "east", "south", "west"]   # Direction.Plane.HORIZONTAL
+    halves = ["top", "bottom"]                         # Half.values()
+    if t.blocks.blocks["minecraft:stone_brick_stairs"]["properties"]["half"] != halves:
+        die("gen_templates: the halves of stairs are not top, then bottom")
+    stairs = lambda name: "{" + ", ".join("{" + ", ".join(str(state(name, facing=d, half=h)) for h in halves) + "}" for d in directions) + "}"
+    out.append(f"""
+// BlockAgeProcessor: what its code names, and what a state of stairs, a slab or a wall is as one of
+// mossy stone bricks (withPropertiesOf: kMossy, pairs in the order of the first).
+namespace age {{
+inline constexpr u32 kSetStone = {kept(["minecraft:stone_bricks", "minecraft:stone", "minecraft:chiseled_stone_bricks"])};
+inline constexpr u32 kSetStairs = {kept("#minecraft:stairs")}, kSetSlabs = {kept("#minecraft:slabs")}, kSetWalls = {kept("#minecraft:walls")};
+inline constexpr u32 kSetObsidian = {kept(["minecraft:obsidian"])};
+inline constexpr u16 kCrackedStoneBricks = {state("cracked_stone_bricks")}, kMossyStoneBricks = {state("mossy_stone_bricks")};
+inline constexpr u16 kStoneSlab = {state("stone_slab")}, kStoneBrickSlab = {state("stone_brick_slab")}, kMossyStoneBrickSlab = {state("mossy_stone_brick_slab")};
+inline constexpr u16 kCryingObsidian = {state("crying_obsidian")};
+// Stairs that look one of four ways (north, east, south, west) and are of the top or the bottom half.
+inline constexpr u16 kStoneBrickStairs[4][2] = {stairs("stone_brick_stairs")};
+inline constexpr u16 kMossyStoneBrickStairs[4][2] = {stairs("mossy_stone_brick_stairs")};
+inline constexpr u32 kMossyCount = {len(pairs)};
+inline constexpr u16 kMossy[{len(pairs)}][2] = {{{", ".join(f"{{{a}, {b}}}" for a, b in pairs)}}};
+}}  // namespace age
+""")
 
 
 def emit_templates(t, out: list[str]) -> None:
@@ -207,24 +465,17 @@ def emit_templates(t, out: list[str]) -> None:
 // ---------------------------------------------------------------------------------------------
 // Structure templates (tools/mcgen/gen_templates.py): what src/worldgen/template.cpp places.
 
-// A template as StructureTemplate holds it: its size, and kTemplateBlocks[first .. first + count) in
-// the order they are placed. A block's tag: 0 for none, else which of the tags a block entity is made of.
-struct Template {
-    i32 size_x, size_y, size_z;
-    u32 first, count;
-};
-struct TemplateBlock {
-    i8 x, y, z;
-    u8 tag;
-    u16 state;
-};
-// StructureProcessor: kBlockRot keeps a block with the chance `integrity` (of the blocks of set - 1 only,
-// where set is not 0); kProtectedBlocks leaves what is in the world where that is of the set;
-// kRule: kProcessorRules[rules .. rules + rule_count), the first that holds says what the block becomes.
-enum class ProcessorOp : u8 { kBlockRot, kProtectedBlocks, kRule };
+// StructureProcessor: what becomes of a block of a template before it is set. kBlockIgnore: nothing,
+// where it is of the set. kBlockRot: it is kept with the chance `value` (of the blocks of set - 1
+// only, where set is not 0). kProtectedBlocks: nothing, where what is in the world is of the set.
+// kRule: kProcessorRules[rules .. rules + rule_count), the first that holds says what the block
+// becomes. kBlockAge: stone cracks and gathers moss, `value` its mossiness. kLavaSubmerged: lava
+// stays where the block does not fill its place. kCapped: its rules, for no more than `set` blocks
+// of the whole template. (BlackstoneReplaceProcessor is the nether's.)
+enum class ProcessorOp : u8 { kBlockIgnore, kBlockRot, kProtectedBlocks, kRule, kBlockAge, kLavaSubmerged, kCapped };
 struct Processor {
     ProcessorOp op;
-    float integrity;
+    float value;
     u16 set;
     u16 rules, rule_count;
 };
@@ -232,6 +483,10 @@ struct ProcessorRule {
     u16 input, location;  // kRules: of the block that would be placed, of the block that is there
     u16 output_state;
     u16 loot_table;  // kLootTables: what AppendLoot gives the block entity (0: nothing)
+};
+// A list of processors: kProcessors[first .. first + count).
+struct ProcessorList {
+    u16 first, count;
 };
 // TemplateFeature: kTemplateEntries[entries .. + entry_count) - templates, one drawn by weight - turned any
 // of four ways.
@@ -249,20 +504,8 @@ struct Fossil {
     u16 fossil_processors, fossil_processor_count, overlay_processors, overlay_processor_count;
     i32 max_empty_corners_allowed;
 };
-// BlockState.rotate: a state, and what it is turned clockwise a quarter, a half, and a quarter the
-// other way - for the states a template can put down that turning changes, in the order of the states.
-struct StateRotation {
-    u16 state;
-    u16 to[3];
-};
 """)
-    out.append(f"inline constexpr Template kTemplates[{max(1, len(t.templates))}] = {{\n")
-    out += [f"    {{{size[0]}, {size[1]}, {size[2]}, {first}, {count}}},  // {name.removeprefix('minecraft:')}\n" for size, first, count, name in t.templates]
-    out.append("};\n")
-    out.append(f"inline constexpr TemplateBlock kTemplateBlocks[{max(1, len(t.template_blocks))}] = {{\n")
-    for i in range(0, len(t.template_blocks), 8):
-        out.append("    " + " ".join(f"{{{x},{y},{z},{tag},{state}}}," for x, y, z, tag, state in t.template_blocks[i:i + 8]) + "\n")
-    out.append("};\n")
+    emit_age(t, out)
     out.append(f"inline constexpr Processor kProcessors[{max(1, len(t.processors.rows))}] = {{"
                + ", ".join(f"{{ProcessorOp::{op}, {cfloat(integrity)}, {in_set}, {rules}, {count}}}" for op, integrity, in_set, rules, count in t.processors.rows) + "};\n")
     out.append(f"inline constexpr ProcessorRule kProcessorRules[{max(1, len(t.processor_rules.rows))}] = {{"
@@ -276,12 +519,3 @@ struct StateRotation {
                + ", ".join(f"{{{a}, {b}}}" for a, b in t.fossil_templates.rows) + "};\n")
     out.append(f"inline constexpr Fossil kFossils[{max(1, len(t.fossils.rows))}] = {{"
                + ", ".join("{" + ", ".join(map(str, r)) + "}" for r in t.fossils.rows) + "};\n")
-    rotations = {row[0]: row[1:] for row in t.extra.get("rotations", [])}
-    if not rotations:
-        die("gen_features: worldgen/features.json does not say how block states turn - run: mcgen.py worldgen")
-    turned = sorted(state for state in t.template_states if state in rotations)
-    out.append(f"inline constexpr StateRotation kStateRotations[{max(1, len(turned))}] = {{"
-               + ", ".join(f"{{{state}, {{{rotations[state][0]}, {rotations[state][1]}, {rotations[state][2]}}}}}" for state in turned) + "};\n")
-    out.append(f"inline constexpr u32 kStateRotationCount = {len(turned)};\n")
-    out.append("// The block entities a template's block may carry a tag for (TemplateBlock::tag - 1).\n")
-    out.append(f"inline constexpr std::string_view kTemplateBlockEntities[{len(TEMPLATE_TAGS)}] = {{" + ", ".join(f'"{v}"' for v in TEMPLATE_TAGS.values()) + "};\n")

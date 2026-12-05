@@ -58,7 +58,11 @@ removed afterwards.
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
+import math
+import re
 import shutil
 import struct
 import subprocess
@@ -267,6 +271,77 @@ def record_jar(out: str, vanilla_path: str) -> None:
         print(f"read further off than a decoration writes: {far}")
 
 
+def long_set_order(keys: list[int], expected: int | None = None) -> list[int]:
+    """fastutil's LongOpenHashSet: the keys in the order its iterator gives them, added in the order given - to a
+    new set, or (`expected`) to one made of an array of so many, whose table is another."""
+    mask64 = (1 << 64) - 1
+
+    def mix(k: int) -> int:
+        h = (k & mask64) * 0x9E3779B97F4A7C15 & mask64
+        h ^= h >> 32
+        return (h ^ (h >> 16)) & 0xFFFFFFFF
+
+    def array_size(n: int) -> int:
+        wanted, size = math.ceil(n / 0.75), 2
+        while size < wanted:
+            size <<= 1
+        return size
+
+    def put(table: list, k: int) -> bool:
+        at = mix(k) & (len(table) - 1)
+        while table[at] is not None:
+            if table[at] == k:
+                return False
+            at = (at + 1) & (len(table) - 1)
+        table[at] = k
+        return True
+
+    table: list = [None] * array_size(16 if expected is None else expected)   # (a new set is one for sixteen)
+    size, zero = 0, False
+    for k in keys:
+        if k == 0:
+            if zero:
+                continue
+            zero = True
+        elif not put(table, k):
+            continue
+        size += 1
+        if size - 1 >= min(math.ceil(len(table) * 0.75), len(table) - 1):
+            grown: list = [None] * array_size(size + 1)
+            for old in reversed(table):
+                if old is not None:
+                    put(grown, old)
+            table = grown
+    return ([0] if zero else []) + [k for k in reversed(table) if k is not None]
+
+
+def read_back(theirs: dict) -> set[str]:
+    """The chunks a server read back from their files - before it decorated them, or after: `x,z` of each.
+    A chunk's references to the starts of one structure are a set of chunks, walked in the set's order; a set that
+    grew as createReferences added to it and one made of the list a file holds (which is that order) are two
+    tables, and for some sets two orders. What a server saved says which it had when it saved: the one or the
+    other - a third there is not. Which it had when it decorated the chunk, a file does not say: record_ours
+    takes the one that gives the server's chunk."""
+    def unpacked(v: int) -> tuple[int, int]:
+        x, z = v & 0xFFFFFFFF, (v >> 32) & 0xFFFFFFFF
+        return (x - (1 << 32) if x >= 1 << 31 else x, z - (1 << 32) if z >= 1 << 31 else z)
+
+    keys = set()
+    for key, of in theirs["of"].items():
+        back = False
+        for name, saved in of.get("references", {}).items():
+            saved = [int(v) for v in saved]
+            fresh = long_set_order(sorted(saved, key=unpacked))
+            if saved == fresh:
+                continue
+            if saved != long_set_order(fresh, len(fresh)):
+                raise SystemExit(f"chunk {key} refers to the starts of {name} in an order no set of them has: {[unpacked(v) for v in saved]}")
+            back = True
+        if back:
+            keys.add(key)
+    return keys
+
+
 def record_ours(exe: str, out: str, vanilla_path: str) -> None:
     """src/worldgen (tools/vanilla/feature_dump.cpp --structures) in the server's order, in a world of the structures it makes."""
     theirs = json.loads(Path(vanilla_path).read_text())
@@ -279,9 +354,38 @@ def record_ours(exe: str, out: str, vanilla_path: str) -> None:
                     if fp.rank(status) < fp.rank("terrain") and status != "empty")
     asked = "".join(f"{what} {x} {z}\n" for what, x, z in fp.steps(theirs["events"])) + early
     t0 = time.time()
-    made = subprocess.run([str(tool), str(theirs["seed"]), out, "--structures"], input=asked, text=True, capture_output=True)
-    if made.returncode != 0:
-        raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
+
+    def replay(back: set[str]):
+        made = subprocess.run([str(tool), str(theirs["seed"]), out, "--structures"],
+                              input="".join(f"B {key.replace(',', ' ')}\n" for key in sorted(back)) + asked, text=True, capture_output=True)
+        if made.returncode != 0:
+            raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
+
+    # A chunk the server read back from a file was decorated before that, or after: the replay finds out which -
+    # all of them the one way, all of them the other, and then each the way its own chunk came out the server's
+    # (and what still differs the other way round, once).
+    def differing() -> set[str]:
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            fp.diff(vanilla_path, out)
+        return set(re.findall(r"DIFFERENT chunk (-?\d+,-?\d+)", said.getvalue()))
+
+    back = read_back(theirs)
+    replay(back)
+    if back and (after := differing()):
+        replay(set())
+        before = differing()
+        late = {key for key in back if key in after and key not in before}
+        replay(back - late)
+        if still := differing() & back:
+            flipped = late ^ still
+            replay(back - flipped)
+            if len(differing()) < len(still):
+                late = flipped
+            else:
+                replay(back - late)
+        print(f"{len(back)} chunks the server read back from their files (their references are in the order of a set made of a list): "
+              f"{len(back) - len(late)} replayed as decorated after that, {len(late)} as decorated before")
     r = fp.In(Path(out).read_bytes())
     assert r.bytes(8) == b"FEATDMP2"
     _, count, *counted = r.take("qI6Q")
@@ -343,6 +447,10 @@ PLACED = {
     "minecraft:tejp": {"BB", "HPos", "placedMainChest", "placedHiddenChest", "placedTrap1", "placedTrap2"},
     "minecraft:tedp": {"BB", "HPos", "hasPlacedChest0", "hasPlacedChest1", "hasPlacedChest2", "hasPlacedChest3"},
     "minecraft:mscorridor": {"hps"},
+    "minecraft:iglu": {"BB"},
+    "minecraft:orp": {"BB", "TPY"},
+    "minecraft:shipwreck": {"BB", "TPY", "height_adjusted"},
+    "minecraft:rupo": {"BB"},
 }
 
 

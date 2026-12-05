@@ -153,7 +153,9 @@ bool test(const ft::Rule& rule, u32 state, i32 y) {
             for (i32 i = rule.a; i < rule.a + rule.b; ++i)
                 if (test(ft::kRules[ft::kRuleLists[i]], state, y)) return true;
             return false;
+        case ft::RuleOp::kRandomStateIn: break;  // (a structure processor's, asked with its source: template.cpp)
     }
+    DCHECK(false);
     return false;
 }
 
@@ -1429,7 +1431,7 @@ void Decorator::decorate() {
     biomes[1] &= ft::kPossibleBiomes[1];
     for (u32 step = 0; step < ft::kSteps; ++step) {
         // The structures of the step come before its features.
-        if (starts_ && !record_) place_structures(region, random, decoration_seed, step, *starts_);
+        if (starts_ && !record_) place_structures(region, work_, random, decoration_seed, step, *starts_);
         // The features of every biome that is somewhere in the nine chunks, each once, by index.
         u64 has[ft::kStepWords] = {};
         for (u32 half = 0; half < 2; ++half)

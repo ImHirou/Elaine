@@ -89,6 +89,7 @@ struct PieceList {
 // direction says where that is in the world; a state that is set is mirrored and turned to match.
 struct Placing {
     Region& region;
+    FeatureWork& work;      // the thread's, for what places a template
     FeatureRandom& random;  // the decoration's source, seeded for the structure
     Box chunk;              // ChunkGenerator.getWritableArea: the chunk, from one block over the world's floor
     Box box;                // the piece's box, as it is by now
@@ -98,8 +99,9 @@ struct Placing {
     // not take the place of (a bit a state), or null.
     const u64* keep = nullptr;
 
-    Placing(Region& r, FeatureRandom& source, const Piece& piece)
+    Placing(Region& r, FeatureWork& thread, FeatureRandom& source, const Piece& piece)
         : region(r),
+          work(thread),
           random(source),
           chunk{r.center_x() * 16,
                 Region::kMinY + 1,
@@ -285,6 +287,8 @@ bool create_chest(Placing& p, i32 x, i32 y, i32 z, std::string_view loot);
 bool create_chest_in(Placing& p, i32 x, i32 y, i32 z, std::string_view loot);
 // StructurePiece.createDispenser
 bool create_dispenser(Placing& p, i32 x, i32 y, i32 z, u16 state, std::string_view loot);
+// RandomizableContainerBlockEntity.setLootTable, of a chest that stands: what it saves from then on.
+void set_chest_loot(Region& region, Region::Pos at, std::string_view loot, i64 seed);
 // A mob a piece makes, as the tag it is to be made of; and what Mob.finalizeSpawn draws from the
 // region's source.
 void add_mob(Region& region, std::string_view id, Region::Pos at);
@@ -308,5 +312,17 @@ bool start_mineshaft(StartContext& ctx, u32 structure, StartRandom& random);
 void place_mineshaft(Placing& p, const Piece& piece, const References::Of& of, u32 index);
 // addAdditionalSaveData of a mineshaft's piece.
 void write_mineshaft(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base);
+
+// ---------------------------------------------------------------------------- template_pieces.cpp
+
+// findGenerationPoint of the structures that are made of templates, and the start each comes to.
+bool start_igloo(StartContext& ctx, u32 structure, StartRandom& random);
+bool start_shipwreck(StartContext& ctx, u32 structure, StartRandom& random);
+bool start_ocean_ruin(StartContext& ctx, u32 structure, StartRandom& random);
+bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random);
+// postProcess of a piece that is a template - the `index`th of its start.
+void place_template_piece(Placing& p, const Piece& piece, const References::Of& of, u32 index);
+// addAdditionalSaveData of such a piece.
+void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece);
 
 }  // namespace worldgen

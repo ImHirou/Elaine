@@ -40,15 +40,79 @@ REDUCTIONS = {"default": "kDefault", "legacy_type_1": "kLegacyType1", "legacy_ty
 SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 
 # The structures src/worldgen makes, by name. Every other is in the tables and never starts.
-PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid", "mineshaft", "mineshaft_mesa"}
+PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid", "mineshaft", "mineshaft_mesa",
+                               "igloo", "shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm",
+                               "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
+                               "ruined_portal_ocean", "ruined_portal_nether"}
 
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
-PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT"]
+PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT",
+              "IGLOO_CHEST", "UNDERWATER_RUIN_BIG", "UNDERWATER_RUIN_SMALL"]
 
-# What a structure's file says beyond what every structure has, as one number (Structure::param): by type, the field and its values.
-PARAMS = {
-    "mineshaft": ("mineshaft_type", ["normal", "mesa"]),   # MineshaftStructure.Type, by its ordinal
+PORTAL_PLACEMENTS = ["on_land_surface", "partly_buried", "on_ocean_floor", "in_mountain", "underground", "in_nether"]   # RuinedPortalPiece.VerticalPlacement
+
+# The templates the classes of the structures name in fields of their own (structures.json, "pieces": read off the
+# classes by `mcgen.py worldgen`): a name of ours, the class and the field. One template, or a list of them.
+PIECE_TEMPLATES = {
+    "kIglooTop": ("IglooPieces", "STRUCTURE_LOCATION_IGLOO"),
+    "kIglooMiddle": ("IglooPieces", "STRUCTURE_LOCATION_LADDER"),
+    "kIglooBottom": ("IglooPieces", "STRUCTURE_LOCATION_LABORATORY"),
+    "kShipwreckBeached": ("ShipwreckPieces", "STRUCTURE_LOCATION_BEACHED"),
+    "kShipwreckOcean": ("ShipwreckPieces", "STRUCTURE_LOCATION_OCEAN"),
+    "kWarmRuins": ("OceanRuinPieces", "WARM_RUINS"),
+    "kRuinsBrick": ("OceanRuinPieces", "RUINS_BRICK"),
+    "kRuinsCracked": ("OceanRuinPieces", "RUINS_CRACKED"),
+    "kRuinsMossy": ("OceanRuinPieces", "RUINS_MOSSY"),
+    "kBigRuinsBrick": ("OceanRuinPieces", "BIG_RUINS_BRICK"),
+    "kBigRuinsMossy": ("OceanRuinPieces", "BIG_RUINS_MOSSY"),
+    "kBigRuinsCracked": ("OceanRuinPieces", "BIG_RUINS_CRACKED"),
+    "kBigWarmRuins": ("OceanRuinPieces", "BIG_WARM_RUINS"),
+    "kPortals": ("RuinedPortalStructure", "STRUCTURE_LOCATION_PORTALS"),
+    "kGiantPortals": ("RuinedPortalStructure", "STRUCTURE_LOCATION_GIANT_PORTALS"),
 }
+
+
+def piece_processors(loot: dict) -> dict[str, list]:
+    """The processors the classes of the structures build for their templates, written as the game's own files
+    write processors - so that they become rows as a file's would (gen_templates.py). A name of ours, the list."""
+    block = lambda name: {"predicate_type": "minecraft:block_match", "block": "minecraft:" + name}
+    chance = lambda name, p: {"predicate_type": "minecraft:random_block_match", "block": "minecraft:" + name, "probability": p}
+    always = {"predicate_type": "minecraft:always_true"}
+    becomes = lambda test, to: {"input_predicate": test, "location_predicate": always, "output_state": {"Name": "minecraft:" + to}}
+    ignore = lambda *blocks: [{"processor_type": "minecraft:block_ignore", "blocks": ["minecraft:" + b for b in blocks]}]
+    # OceanRuinPieces.archyRuleProcessor: of the template's sand (or gravel), five blocks at most are suspicious.
+    archy = lambda candidate, to, table: [{"processor_type": "minecraft:capped", "limit": 5, "delegate": {"processor_type": "minecraft:rule", "rules": [
+        {**becomes(block(candidate), to), "block_entity_modifier": {"type": "minecraft:append_loot", "loot_table": loot[table]}}]}}]
+    # RuinedPortalPiece.makeSettings: the gold that is gone, what lava becomes (getLavaProcessorRule), netherrack that is magma.
+    gold = becomes(chance("gold_block", 0.3), "air")
+    magma = becomes(chance("netherrack", 0.07), "magma_block")
+    rules = lambda *of: [{"processor_type": "minecraft:rule", "rules": list(of)}]
+    return {
+        "kIgnoreStructureBlock": ignore("structure_block"),               # BlockIgnoreProcessor.STRUCTURE_BLOCK
+        "kIgnoreStructureAndAir": ignore("air", "structure_block"),       # BlockIgnoreProcessor.STRUCTURE_AND_AIR
+        "kWarmRuinSand": archy("sand", "suspicious_sand", "OCEAN_RUIN_WARM_ARCHAEOLOGY"),
+        "kColdRuinGravel": archy("gravel", "suspicious_gravel", "OCEAN_RUIN_COLD_ARCHAEOLOGY"),
+        "kPortalRules": rules(gold, becomes(chance("lava", 0.2), "magma_block"), magma),
+        "kPortalRulesCold": rules(gold, becomes(block("lava"), "netherrack")),
+        "kPortalRulesOcean": rules(gold, becomes(block("lava"), "magma_block"), magma),
+        "kPortalRulesOceanCold": rules(gold, becomes(block("lava"), "magma_block")),
+        "kPortalProtected": [{"processor_type": "minecraft:protected_blocks", "value": "#minecraft:features_cannot_replace"}],
+        "kLavaSubmerged": [{"processor_type": "minecraft:lava_submerged_block"}],
+    }
+
+
+def needs(version: str) -> dict:
+    """What gen_features.py is to put into its tables for the structures: templates, and lists of processors."""
+    made = worldgen.load(version, "structures")
+    if "pieces" not in made:
+        die("gen_structures: worldgen/structures.json does not say what the pieces' classes hold - run: mcgen.py worldgen")
+    templates = []
+    for cls, field in PIECE_TEMPLATES.values():
+        value = made["pieces"].get(cls, {}).get(field)
+        if value is None:
+            die(f"gen_structures: {cls} has no {field} any more: read the class")
+        templates += [value] if isinstance(value, str) else value
+    return {"templates": templates, "processors": piece_processors(made["loot_tables"])}
 
 # The block states the pieces set, by a name of our own: a block, and the properties that are not
 # its default's (BlockState.setValue). src/worldgen/pieces.cpp names no state any other way.
@@ -131,6 +195,17 @@ PIECE_STATES = {
     "kDarkOakFence": "dark_oak_fence",
     "kDarkOakFenceWestTrue": "dark_oak_fence[west=true]",
     "kDarkOakFenceEastTrue": "dark_oak_fence[east=true]",
+    # The structures that are made of templates.
+    "kSnowBlock": "snow_block",
+    "kLadder": "ladder",
+    "kChestWaterlogged": "chest[waterlogged=true]",
+    "kNetherrack": "netherrack",
+    "kMagmaBlock": "magma_block",
+    "kObsidian": "obsidian",
+    "kJungleLeavesPersistent": "jungle_leaves[persistent=true]",
+    "kVine": "vine",
+    "kVineNorthTrue": "vine[north=true]",
+    "kVineWestTrue": "vine[west=true]",
 }
 # Sets of block states a piece asks about (a tag or a list in vanilla's code): a name, the blocks.
 PIECE_SETS = {
@@ -144,10 +219,14 @@ PIECE_SETS = {
     # MineShaftPiece.canBeReplaced: what a mineshaft of a kind has set, and leaves as it is.
     "kSetMineshaftWood": ["oak_planks", "oak_log", "oak_fence", "iron_chain"],
     "kSetMineshaftMesaWood": ["dark_oak_planks", "dark_oak_log", "dark_oak_fence", "iron_chain"],
+    # OceanRuinPiece.getHeight: #ice. RuinedPortalPiece.canBlockBeReplacedByNetherrackOrMagma: #features_cannot_replace.
+    "kSetIce": "#ice",
+    "kSetFeaturesCannotReplace": "#features_cannot_replace",
 }
 # Biome tags a piece asks about: a name, the tag.
 PIECE_BIOMES = {
     "kMineshaftBlocking": "mineshaft_blocking",   # MineShaftPiece.isInInvalidLocation
+    "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
 }
 
 
@@ -173,6 +252,7 @@ class StructureTables:
         # BiomeSource.possibleBiomes: the biomes of the world. A structure with none of them never starts in it.
         self.possible = self.biomes(possible, "the overworld")
         self.structures = []   # (name, type, step, index in step, adaptation, ported, biome bits, param)
+        self.ocean_ruins, self.portal_setups, self.portals = [], [], []
         self.index = {}
         in_step: dict[int, int] = {}
         for i, s in enumerate(self.made["structures"]):
@@ -196,14 +276,42 @@ class StructureTables:
             self.sets.append(self.set(s, names))
 
     def param(self, name: str, kind: str) -> int:
-        """What the structure's file says of the field its type has (PARAMS)."""
-        if kind not in PARAMS:
-            return 0
-        field, values = PARAMS[kind]
-        value = json.loads(self.vanilla.zip.read(f"data/minecraft/worldgen/structure/{name}.json")).get(field)
-        if value not in values:
-            die(f"gen_structures: {name} has {field} = {value}: src/worldgen knows {values}")
-        return values.index(value)
+        """What the structure's file says beyond what every structure's does (Structure::param): a number, or a row."""
+        value = json.loads(self.vanilla.zip.read(f"data/minecraft/worldgen/structure/{name}.json"))
+        own = {k: v for k, v in value.items() if k not in ("type", "biomes", "spawn_overrides", "step", "terrain_adaptation")}
+
+        def fields(*wanted: str) -> None:
+            if set(own) != set(wanted):
+                die(f"gen_structures: {name} has the fields {sorted(own)}: src/worldgen reads {sorted(wanted)} of a {kind}")
+
+        if kind == "mineshaft":
+            fields("mineshaft_type")
+            kinds = ["normal", "mesa"]   # MineshaftStructure.Type, by its ordinal
+            if own["mineshaft_type"] not in kinds:
+                die(f"gen_structures: {name} is a mineshaft of the kind {own['mineshaft_type']}")
+            return kinds.index(own["mineshaft_type"])
+        if kind == "shipwreck":
+            fields("is_beached")
+            return int(bool(own["is_beached"]))
+        if kind == "ocean_ruin":
+            fields("biome_temp", "large_probability", "cluster_probability")
+            if own["biome_temp"] not in ("warm", "cold"):   # OceanRuinStructure.Type
+                die(f"gen_structures: {name} is an ocean ruin of {own['biome_temp']} waters")
+            self.ocean_ruins.append((own["biome_temp"] == "cold", float(own["large_probability"]), float(own["cluster_probability"])))
+            return len(self.ocean_ruins) - 1
+        if kind == "ruined_portal":
+            fields("setups")
+            first = len(self.portal_setups)
+            for setup in own["setups"]:
+                if set(setup) != {"placement", "air_pocket_probability", "mossiness", "overgrown", "vines", "can_be_cold", "replace_with_blackstone", "weight"} \
+                        or setup["placement"] not in PORTAL_PLACEMENTS:
+                    die(f"gen_structures: a setup of {name} written as {setup}")
+                self.portal_setups.append((PORTAL_PLACEMENTS.index(setup["placement"]), float(setup["air_pocket_probability"]), float(setup["mossiness"]),
+                                           bool(setup["overgrown"]), bool(setup["vines"]), bool(setup["can_be_cold"]), bool(setup["replace_with_blackstone"]),
+                                           float(setup["weight"])))
+            self.portals.append((first, len(own["setups"])))
+            return len(self.portals) - 1
+        return 0
 
     def biome_tag(self, tag: str) -> int:
         """The biomes of a tag, as bits."""
@@ -334,6 +442,17 @@ def cat_draws(vanilla) -> tuple[int, int]:
     return len(of_top), len(vanilla.entries("cat_sound_variant"))
 
 
+def nautilus_draws(vanilla) -> None:
+    """A zombie nautilus a drowned of an ocean ruin rides is one of one variant, whatever the biome
+    (data/minecraft/zombie_nautilus_variant/: of each priority there is one) - which src/worldgen draws among."""
+    priorities: dict[int, int] = {}
+    for name in vanilla.entries("zombie_nautilus_variant"):
+        for selector in json.loads(vanilla.zip.read(f"data/minecraft/zombie_nautilus_variant/{strip(name)}.json"))["spawn_conditions"]:
+            priorities[selector["priority"]] = priorities.get(selector["priority"], 0) + 1
+    if not priorities or any(n != 1 for n in priorities.values()):
+        die(f"gen_structures: the variants of a zombie nautilus are {priorities} a priority: src/worldgen draws among one")
+
+
 def emit_turns(hdr: str, version: str, blocks) -> dict:
     """BlockState.rotate and BlockState.mirror of every state: five states a state."""
     made = worldgen.load(version, "features")
@@ -370,7 +489,7 @@ alignas(2) inline constexpr unsigned char kTurnBytes[] = {{
     return {"worldgen_turns.hpp": header, "worldgen_turns.bin": blob}
 
 
-def emit(hdr: str, version: str, vanilla, possible: list[str], blocks) -> dict:
+def emit(hdr: str, version: str, vanilla, possible: list[str], blocks, template_ids: dict[str, int]) -> dict:
     t = StructureTables(version, vanilla, possible)
     beard = vdir(version) / "worldgen" / "beard.bin"
     if not beard.exists() or beard.stat().st_size != 24 * 24 * 24 * 4:
@@ -399,7 +518,9 @@ struct Structure {{
     Adaptation adaptation;
     bool ported;    // src/worldgen makes it; one that is not never starts
     u64 biomes[2];  // where it may start: a bit a biome, by the id clients are sent
-    u16 param;      // what its file says beyond that, by its type: a mineshaft's kind (MineshaftStructure.Type)
+    // What its file says beyond that, by its type: a mineshaft's kind (MineshaftStructure.Type), whether a
+    // shipwreck is beached, an ocean ruin's row of kOceanRuins, a ruined portal's of kPortals.
+    u16 param;
 }};
 
 // BiomeSource.possibleBiomes: the biomes of the overworld.
@@ -481,9 +602,21 @@ inline constexpr Set kSets[kSetCount] = {{
         out.append(f"inline constexpr u16 {name} = {piece_state(blocks, text)};  // {text}\n")
     out.append("}  // namespace ps\n\n// Sets of block states the pieces ask about: a bit a state.\n")
     states = 1 + max(s["id"] for b in blocks.blocks.values() for s in b["states"])
+    block_tags = vanilla.tags("block")
+
+    def tagged(tag: str, seen: tuple = ()) -> list[str]:
+        if tag in seen or "minecraft:" + tag not in block_tags:
+            die(f"gen_structures: the block tag {tag} is none, or is made of itself")
+        found = []
+        for v in block_tags["minecraft:" + tag]:
+            if isinstance(v, dict):
+                die(f"gen_structures: the block tag {tag} has an entry that need not be there")
+            found += tagged(strip(v[1:]), seen + (tag,)) if v.startswith("#") else [strip(v)]
+        return found
+
     for name, names in PIECE_SETS.items():
         bits = [0] * ((states + 63) // 64)
-        for block in names:
+        for block in (tagged(names[1:]) if isinstance(names, str) else names):
             if "minecraft:" + block not in blocks.blocks:
                 die(f"gen_structures: {name} names the block {block}, which there is none of")
             for state in blocks.blocks["minecraft:" + block]["states"]:
@@ -492,6 +625,61 @@ inline constexpr Set kSets[kSetCount] = {{
     out.append("\n// Biome tags the pieces ask about: a bit a biome.\n")
     for name, tag in PIECE_BIOMES.items():
         out.append(f"inline constexpr u64 {name}[2] = {words(t.biome_tag(tag))};  // #{tag}\n")
+    # The structures that are made of templates.
+    held = t.made["pieces"]
+    tid = lambda name: template_ids[name if ":" in name else "minecraft:" + name]
+    out.append("\n// The templates the structures' classes name (tpl::kTemplates).\nnamespace templates {\n")
+    for name, (cls, field) in PIECE_TEMPLATES.items():
+        value = held[cls][field]
+        if isinstance(value, str):
+            out.append(f"inline constexpr u16 {name} = {tid(value)};  // {strip(value)}\n")
+        else:
+            out.append(f"inline constexpr u16 {name}[{len(value)}] = {{{', '.join(str(tid(v)) for v in value)}}};\n")
+    out.append("}  // namespace templates\n")
+    igloo = held["IglooPieces"]
+    parts = [igloo["STRUCTURE_LOCATION_IGLOO"], igloo["STRUCTURE_LOCATION_LADDER"], igloo["STRUCTURE_LOCATION_LABORATORY"]]
+    triple = lambda v: "{" + ", ".join(map(str, v)) + "}"
+    out.append(f"""
+// IglooPieces: the pivot each of its three templates - the igloo, the ladder, the laboratory - is
+// turned about, and where each lies from the igloo's place.
+inline constexpr i32 kIglooPivots[3][3] = {{{", ".join(triple(igloo["PIVOTS"][p]) for p in parts)}}};
+inline constexpr i32 kIglooOffsets[3][3] = {{{", ".join(triple(igloo["OFFSETS"][p]) for p in parts)}}};
+// ShipwreckPieces: the pivot, and the loot a marker in a wreck names for the chest under it.
+inline constexpr i32 kShipwreckPivot[3] = {triple(held["ShipwreckPieces"]["PIVOT"])};
+struct MarkerLoot {{
+    std::string_view marker, loot;
+}};
+inline constexpr MarkerLoot kShipwreckLoot[{len(held["ShipwreckPieces"]["MARKERS_TO_LOOT"])}] = {{
+""")
+    out += [f"    {{{cstr(marker)}, {cstr(loot)}}},\n" for marker, loot in sorted(held["ShipwreckPieces"]["MARKERS_TO_LOOT"].items())]
+    out.append(f"""}};
+// OceanRuinStructure, by Structure::param.
+struct OceanRuin {{
+    bool cold;  // OceanRuinStructure.Type
+    float large_probability, cluster_probability;
+}};
+inline constexpr OceanRuin kOceanRuins[{max(1, len(t.ocean_ruins))}] = {{{", ".join(f"{{{str(cold).lower()}, {cfloat(large)}, {cfloat(cluster)}}}" for cold, large, cluster in t.ocean_ruins)}}};
+// RuinedPortalStructure, by Structure::param: its setups, kPortalSetups[first .. first + count), of
+// which one is drawn by weight.
+enum class PortalPlacement : u8 {{ kOnLandSurface, kPartlyBuried, kOnOceanFloor, kInMountain, kUnderground, kInNether }};  // RuinedPortalPiece.VerticalPlacement
+struct PortalSetup {{
+    PortalPlacement placement;
+    float air_pocket_probability, mossiness;
+    bool overgrown, vines, can_be_cold, replace_with_blackstone;
+    float weight;
+}};
+struct Portal {{
+    u16 first, count;
+}};
+inline constexpr PortalSetup kPortalSetups[{max(1, len(t.portal_setups))}] = {{
+""")
+    for placement, air, moss, overgrown, vines, cold, blackstone, weight in t.portal_setups:
+        out.append(f"    {{static_cast<PortalPlacement>({placement}), {cfloat(air)}, {cfloat(moss)}, {str(overgrown).lower()}, {str(vines).lower()}, {str(cold).lower()}, "
+                   f"{str(blackstone).lower()}, {cfloat(weight)}}},  // {PORTAL_PLACEMENTS[placement]}\n")
+    out.append(f"}};\ninline constexpr Portal kPortals[{max(1, len(t.portals))}] = {{{', '.join(f'{{{a}, {b}}}' for a, b in t.portals)}}};\n")
+    out.append(f"inline constexpr std::string_view kPortalPlacementNames[{len(PORTAL_PLACEMENTS)}] = {{{', '.join(cstr(n) for n in PORTAL_PLACEMENTS)}}};\n")
+    nautilus_draws(vanilla)
+    out.append(f"// RuinedPortalStructure.PROBABILITY_OF_GIANT_PORTAL\ninline constexpr float kGiantPortalChance = {cfloat(held['RuinedPortalStructure']['PROBABILITY_OF_GIANT_PORTAL'])};\n")
     variants, sounds = cat_draws(vanilla)
     out.append(f"""
 // What the cat of a swamp hut is drawn from, by the region's source: so many variants a cat that

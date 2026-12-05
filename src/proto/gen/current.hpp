@@ -27,12 +27,12 @@
 #define PROTO_GEN_PHYSICS_HPP "proto/gen/v777/physics.hpp"  // what entity physics reads off a block state and an entity type
 #define PROTO_GEN_ATTRIBUTES_HPP \
     "proto/gen/v777/attributes.hpp"  // entity attributes and every type's supplier (through entity/attributes.hpp)
-#define PROTO_GEN_DAMAGE_HPP "proto/gen/v777/damage.hpp"  // damage types, and what an entity type says of being hurt
-#define PROTO_GEN_MINING_HPP "proto/gen/v777/mining.hpp"  // destroy times, the tools of items (item/tool.cpp only)
-#define PROTO_GEN_FOOD_HPP "proto/gen/v777/food.hpp"      // what is eaten: the items' consumable and food (item/food.cpp only)
-#define PROTO_GEN_COMBAT_HPP "proto/gen/v777/combat.hpp"  // what a hit reads of the stacks in it (through item/combat.hpp)
+#define PROTO_GEN_DAMAGE_HPP "proto/gen/v777/damage.hpp"    // damage types, and what an entity type says of being hurt
+#define PROTO_GEN_MINING_HPP "proto/gen/v777/mining.hpp"    // destroy times, the tools of items (item/tool.cpp only)
+#define PROTO_GEN_FOOD_HPP "proto/gen/v777/food.hpp"        // what is eaten: the items' consumable and food (item/food.cpp only)
+#define PROTO_GEN_COMBAT_HPP "proto/gen/v777/combat.hpp"    // what a hit reads of the stacks in it (through item/combat.hpp)
 #define PROTO_GEN_EFFECTS_HPP "proto/gen/v777/effects.hpp"  // mob effects: what each is, who is immune, what a potion holds
-#define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"      // the loot tables of blocks (server/loot.cpp only)
+#define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"        // the loot tables of blocks (server/loot.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)
 #define PROTO_GEN_WORLDGEN_CLIMATE_HPP \
@@ -46,7 +46,9 @@
 #define PROTO_GEN_WORLDGEN_BEARD_HPP \
     "proto/gen/v777/worldgen_beard.hpp"  // ...the kernel the ground gives way to a structure by (worldgen/beard.cpp only)
 #define PROTO_GEN_WORLDGEN_TURNS_HPP \
-    "proto/gen/v777/worldgen_turns.hpp"  // ...every block state turned and mirrored (worldgen/pieces.cpp only)
+    "proto/gen/v777/worldgen_turns.hpp"  // ...every block state turned and mirrored (worldgen/placing.hpp, template.cpp)
+#define PROTO_GEN_WORLDGEN_TEMPLATES_HPP \
+    "proto/gen/v777/worldgen_templates.hpp"  // ...the structure templates (worldgen/template.cpp only)
 
 namespace proto {
 namespace ids = gen::ids;

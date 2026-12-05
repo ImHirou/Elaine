@@ -56,10 +56,16 @@ tests and probes hold that at nothing - port the class then, do not guess. `Math
 answers (their arguments are doubles): `jmath::pow` and `jmath::log` are the nearest double to the true value, which HotSpot's mostly
 is - so nothing may hang on their last bit. What uses them rounds to a whole number (`speleothem_height`: the C library's functions
 where that number is plain, our own where it is within a millionth of the next), and is held to the JVM's whole numbers by the
-hundred thousand; a new use is written the same way and gets its own numbers in `WorldgenMath.java`. **Structure templates** (`template.cpp`, tables: `gen_templates.py`): a template is the jar's `.nbt` as the game holds it once it is loaded - the extractor writes its
-blocks in the order `StructureTemplate` keeps them, and `BlockState.rotate` of every state - never read from the file by a reader of our own; a processor is a row and a
-case, a type that is new stops the generator, and so does a block of a template that takes a fluid or carries a block entity in a way the code has no word for
-(`check_liquids`, `check_block_entities`). Keep `placeInWorld`'s order: the draw for the palette though there is one, every block through the processors before one is
+hundred thousand; a new use is written the same way and gets its own numbers in `WorldgenMath.java`. **Structure templates** (`template.*`, tables: `gen_templates.py`): a template is the jar's `.nbt` as the game holds it once it is loaded - the extractor writes every
+template of the game down (`templates.bin`: each palette's blocks in the order `StructureTemplate` keeps them, the entities, and of a block that carries a tag what its
+block entity *saves* once it has read the tag - the game's own classes asked, never a reader or a writer of ours), and the ones that are asked for by name go into the
+tables (`TemplateBlob`: a feature's, a structure's - `PIECE_TEMPLATES` in gen_structures.py, the names read off the classes' own fields). One function places them for
+everybody (`TemplatePlacer::place`, with `TemplateSettings` for `StructurePlaceSettings`); a processor is a row and a
+case, a type that is new stops the generator, and so does a block of a template that takes a fluid in a way the code has no word for
+(`check_liquids`, `OWN_LIQUID_WAYS`). The processors a class builds in code are written as the game's files write processors (`piece_processors` in gen_structures.py) and
+become rows like a file's; the sets of states they name are held to the jar like every other (`piece_processors.json`, which `generate` writes for the golden script). A
+source of numbers is the one vanilla has at that place: the settings' (a feature sets one), or one made of the block's place (`StructurePlaceSettings.getRandom`); a
+rule's is always the block's own. Keep `placeInWorld`'s order: the draw for the palette though there is one, every block through the processors before one is
 set, then the water, then the edge, then every block told of its six neighbours (`update_from_neighbour_shapes`). A block entity a feature fills in is written as the tag
 the chunk in the making saves (`end_block_entity`), and the golden test holds every such tag to the jar's as text. Where two part, `WORLDGEN_TRACE` and
 `FEATURE_TRACE` (`<kind>:<chunk x>:<chunk z>:<attempt>`) have both sides say every block that attempt sets. `mcgen.py
@@ -90,8 +96,16 @@ a rule of ours. A piece is what its structure made it: what placing teaches it a
 made of (`add_mob`: id, place, rotation), and what making it draws from the region's source (`Mob.finalizeSpawn`: three draws; a
 cat's look and voice) is drawn where vanilla draws it - the next thing in the chunk that asks that source (the pyramid's cellar, a
 patch of sculk) goes on from there, and the golden holds the source after every chunk. A block of a structure that a tree or a
-template comes to stand against is told (`updateShape`): its class needs a rule in `worldgen/shape.hpp` (stairs, fences and chests
-have theirs, shared with the game in `world/shapes.hpp`), or the tests' `unported_shapes` will say so. A class that has a say in what its blocks replace (`canBeReplaced`) says it with a set (`Placing::keep`). What a
+template comes to stand against is told (`updateShape`), and a template tells every block it sets: its class needs a rule in
+`worldgen/shape.hpp` (stairs, fences, bars, walls and chests have theirs, shared with the game in `world/shapes.hpp`), or the tests'
+`unported_shapes` will say so - `WORLDGEN_UNPORTED=<file>` in the environment has every such thing written down, by block. A rule that
+draws (coral that dies, kelp that grows a head) draws from the level's source. **A structure made of templates** (`template_pieces.cpp`)
+keeps in its piece which template, where and how turned; what its class does around `super.postProcess` - a height asked of the chunk,
+a marker's chest or mob, netherrack - is written where the class has it, and a mob's `finalizeSpawn` is followed draw for draw as in a
+world that is young and not peaceful (a drowned: `add_drowned`). **A server's order** is not all one order: a chunk a server read
+back from its file walks its references to one structure's starts in the order of a set made of the saved list
+(`References::collect(..., read_back)`), which no chunk of ours ever is - `structure_probe.py` finds out which chunks a recording
+has of that kind, and replays them so. A class that has a say in what its blocks replace (`canBeReplaced`) says it with a set (`Placing::keep`). What a
 structure's file says beyond what every structure's does is one number (`PARAMS` in gen_structures.py, `Structure::param`): a
 mineshaft's wood. New behaviour gets its script
 in `WorldgenStructures.golden` - a ported structure gets its sites there by itself: what starts around each as tags (a start of

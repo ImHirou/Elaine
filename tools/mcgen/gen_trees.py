@@ -47,6 +47,8 @@ PROPS = [
     ("kWallWest", "west", ["none", "low", "tall"]),
     ("kCanSummon", "can_summon", ["true", "false"]),
     ("kPotentSulfurState", "potent_sulfur_state", ["dry", "wet", "dormant", "erupting", "continuous"]),
+    ("kPart", "part", ["head", "foot"]),
+    ("kOccupied", "occupied", ["true", "false"]),
 ]
 
 TRUNKS = {
@@ -106,10 +108,33 @@ SHAPES = {
     "FenceBlock": "kFence",
     "ChestBlock": "kChest",
     "FlowerPotBlock": "kNone",        # (it goes when it cannot stay, and a pot can stay anywhere)
+    # What the templates of structures are built of (template.cpp tells every block of one of its neighbours).
+    "TrapDoorBlock": "kWaterTick",
+    "IronBarsBlock": "kFence",        # (an arm to what stands on that side: CrossCollisionBlock's, like a fence's)
+    "WallBlock": "kWall",
+    "LadderBlock": "kWallHung",
+    "WallSignBlock": "kWallHung",
+    "WallTorchBlock": "kWallTorch",
+    "BaseTorchBlock": "kTorch",
+    "DoorBlock": "kDoor",
+    "AbstractBedBlock": "kBed",
+    # What an ocean ruin comes to stand among.
+    "CoralBlock": "kCoralBlock",
+    "CoralPlantBlock": "kCoralPlant",
+    "CoralFanBlock": "kCoralPlant",
+    "CoralWallFanBlock": "kCoralWallFan",
+    "BaseCoralPlantTypeBlock": "kDeadCoral",
+    "BaseCoralWallFanBlock": "kDeadCoralWallFan",
+}
+# ...and of a class that is many blocks' with a rule that goes by the block (GrowingPlantBodyBlock: which way it
+# grows, what its head is), the blocks whose rule is written: the block, its rule.
+SHAPES_OF_BLOCKS = {
+    "minecraft:kelp_plant": "kKelpPlant",
 }
 # Which of them ask BlockState.canSurvive.
 SHAPES_THAT_SURVIVE = {"kSurviveOrAir", "kDoublePlant", "kSeagrass", "kCocoa", "kShelfMushroom", "kMangrovePropagule", "kSurviveOrTick",
-                       "kBamboo", "kBambooSapling", "kMossyCarpet"}
+                       "kBamboo", "kBambooSapling", "kMossyCarpet", "kWallHung", "kWallTorch", "kTorch", "kDoor", "kKelpPlant",
+                       "kCoralPlant", "kCoralWallFan", "kDeadCoral", "kDeadCoralWallFan"}
 
 
 class TreeTables:
@@ -322,7 +347,9 @@ class TreeTables:
         shape_of, unported = [], {}
         for name, block in blocks:
             owner = owners[name]
-            if owner in SHAPES:
+            if name in SHAPES_OF_BLOCKS:
+                shape_of.append(SHAPES_OF_BLOCKS[name])
+            elif owner in SHAPES:
                 shape_of.append(SHAPES[owner])
             else:
                 shape_of.append("kUnported")
@@ -522,7 +549,7 @@ struct FallenTree {
 // kShapeSurvive[kShapeSurviveAt[block] + (state - the block's first)] is the row of kSurvive that
 // is the state's (0xFFFF: not ported, and then neither is the shape).
 """)
-    kinds = list(dict.fromkeys(SHAPES.values()))
+    kinds = list(dict.fromkeys([*SHAPES.values(), *SHAPES_OF_BLOCKS.values()]))
     out.append("enum class ShapeOp : u8 { " + ", ".join(kinds + ["kUnported"]) + " };\n")
     out.append("inline constexpr ShapeOp kShapeOf[kPropBlocks] = {\n")
     for i in range(0, len(shape_of), 8):

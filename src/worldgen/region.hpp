@@ -230,6 +230,11 @@ class Region {
     Counts counts_;
 };
 
+// For whoever looks for what Region::Counts::unported_shapes counted: with WORLDGEN_UNPORTED=<file>
+// in the environment, every such thing is written to the file - what it was, and of which block or
+// state (their numbers).
+void trace_unported(const char* what, u32 of);
+
 // Heightmap.primeHeightmaps: each column counted from the top down to the first block that counts
 // for a heightmap - for the heightmaps `types` has a bit of (world::heightmap).
 void prime_heightmaps(world::GenChunk& chunk, u32 types);

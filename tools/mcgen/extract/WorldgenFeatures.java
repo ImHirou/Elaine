@@ -1262,6 +1262,9 @@ final class WorldgenFeatures {
                 try (java.io.Reader reader = found.getValue().openAsReader()) {
                     open.add(com.google.gson.JsonParser.parseReader(reader));
                 }
+        // (The processors the classes of the structures build, as `mcgen.py generate` wrote them down: no file of the game has them.)
+        if (java.nio.file.Files.exists(WorldgenRef.out.resolve("piece_processors.json")))
+            open.add(com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(WorldgenRef.out.resolve("piece_processors.json"))));
         while (!open.isEmpty()) {
             com.google.gson.JsonElement e = open.poll();
             if (e.isJsonArray()) e.getAsJsonArray().forEach(open::add);
@@ -1269,7 +1272,7 @@ final class WorldgenFeatures {
             e.getAsJsonObject().asMap().values().forEach(open::add);
             // (The blocks a structure processor names - what it leaves alone, what it lets rot: sets of states the same way.)
             if (e.getAsJsonObject().has("processor_type"))
-                for (String blocks : new String[] {"value", "rottable_blocks"})
+                for (String blocks : new String[] {"value", "rottable_blocks", "blocks"})
                     if (e.getAsJsonObject().has(blocks)) {
                         JsonObject same = new JsonObject();
                         same.addProperty("type", "minecraft:matching_blocks");
@@ -1398,6 +1401,13 @@ final class WorldgenFeatures {
         facts.put("kSet under which potent sulfur erupts now and then", state -> state.is(net.minecraft.tags.BlockTags.CAUSES_PERIODIC_GEYSER_ERUPTIONS));
         facts.put("kSet that holds no fluid, or a source of one", state -> state.getFluidState().isEmpty() || state.getFluidState().isSource());
         facts.put("kSet that holds lava", state -> state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA));
+        // Structures: a face a ruined portal hangs a vine on (RuinedPortalPiece.maybeAddVines).
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values())
+            facts.put("kSetCollisionFaceFull " + direction.getName(), state -> net.minecraft.world.level.block.Block.isFaceFull(state.getCollisionShape(
+                net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO), direction));
+        // Structure templates: what LavaSubmergedBlockProcessor leaves standing in lava.
+        facts.put("kSet whose shape is a whole block", state -> net.minecraft.world.level.block.Block.isShapeFullBlock(state.getShape(
+            net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO)));
         // Structures: what a mineshaft's corridor hangs a chain from (MineShaftCorridor.canHangChainBelow, Block.canSupportCenter).
         facts.put("kSet a mineshaft hangs a chain from", state -> !state.is(net.minecraft.tags.BlockTags.UNSTABLE_BOTTOM_CENTER)
             && state.isFaceSturdy(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO, net.minecraft.core.Direction.DOWN,
@@ -1976,6 +1986,22 @@ final class WorldgenFeatures {
             collisionFull.add(net.minecraft.world.level.block.Block.stateById(id).isCollisionShapeFullBlock(
                 net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO) ? 1 : 0);
         root.add("collision_full", collisionFull);
+        // Whether a state's shape - what is outlined, not what is walked into - is a whole block (Block.isShapeFullBlock of getShape).
+        JsonArray shapeFull = new JsonArray();
+        for (int id = 0; id < net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size(); ++id)
+            shapeFull.add(net.minecraft.world.level.block.Block.isShapeFullBlock(net.minecraft.world.level.block.Block.stateById(id).getShape(
+                net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) ? 1 : 0);
+        root.add("shape_full", shapeFull);
+        // Which faces of a state's collision shape are whole (Block.isFaceFull of getCollisionShape): a bit a direction, by its ordinal.
+        JsonArray faceFull = new JsonArray();
+        for (int id = 0; id < net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size(); ++id) {
+            var shape = net.minecraft.world.level.block.Block.stateById(id).getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            int bits = 0;
+            for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values())
+                if (net.minecraft.world.level.block.Block.isFaceFull(shape, direction)) bits |= 1 << direction.ordinal();
+            faceFull.add(bits);
+        }
+        root.add("collision_face_full", faceFull);
         templates(root, registries);
         return root;
     }
@@ -2124,6 +2150,9 @@ final class WorldgenFeatures {
                 try (java.io.Reader reader = found.getValue().openAsReader()) {
                     open.add(com.google.gson.JsonParser.parseReader(reader));
                 }
+        // (The processors the classes of the structures build, as `mcgen.py generate` wrote them down: no file of the game has them.)
+        if (java.nio.file.Files.exists(WorldgenRef.out.resolve("piece_processors.json")))
+            open.add(com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(WorldgenRef.out.resolve("piece_processors.json"))));
         while (!open.isEmpty()) {
             com.google.gson.JsonElement e = open.poll();
             if (e.isJsonArray()) e.getAsJsonArray().forEach(open::add);
@@ -2131,7 +2160,7 @@ final class WorldgenFeatures {
             e.getAsJsonObject().asMap().values().forEach(open::add);
             // (The blocks a structure processor names - what it leaves alone, what it lets rot: sets of states the same way.)
             if (e.getAsJsonObject().has("processor_type"))
-                for (String blocks : new String[] {"value", "rottable_blocks"})
+                for (String blocks : new String[] {"value", "rottable_blocks", "blocks"})
                     if (e.getAsJsonObject().has(blocks)) {
                         JsonObject same = new JsonObject();
                         same.addProperty("type", "minecraft:matching_blocks");
@@ -2210,5 +2239,5 @@ final class WorldgenFeatures {
     }
 
     /** Which sections of WorldgenRef want the game loaded with its resources kept. */
-    static final List<String> SECTIONS = List.of("features", "census", "replay", "golden", "survive", "structure_census");
+    static final List<String> SECTIONS = List.of("features", "census", "replay", "golden", "survive", "structure_census", "structures");
 }

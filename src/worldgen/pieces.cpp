@@ -44,6 +44,10 @@ bool make_start(StartContext& ctx, u32 structure) {
     // then the pieces (GenerationStub.getPiecesBuilder): what they draw is drawn last.
     switch (s.type) {
         case st::Type::kMineshaft: return start_mineshaft(ctx, structure, random);
+        case st::Type::kIgloo: return start_igloo(ctx, structure, random);
+        case st::Type::kShipwreck: return start_shipwreck(ctx, structure, random);
+        case st::Type::kOceanRuin: return start_ocean_ruin(ctx, structure, random);
+        case st::Type::kRuinedPortal: return start_ruined_portal(ctx, structure, random);
         case st::Type::kBuriedTreasure: {
             // BuriedTreasureStructure: on the sea's floor at the middle of the chunk (onTopOfChunkCenter).
             if (!could_exist_on_chunk_centre(ctx, biomes)) return false;
@@ -136,6 +140,16 @@ bool create_chest(Placing& p, i32 x, i32 y, i32 z, std::string_view loot) {
         region.set_block_entity_tag(x, y, z, {tag.data, tag.len});
     }
     return true;
+}
+
+void set_chest_loot(Region& region, Region::Pos at, std::string_view loot, i64 seed) {
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    w.put_string("LootTable", loot);
+    if (seed != 0) w.put_long("LootTableSeed", seed);
+    end_block_entity(w, "minecraft:chest", at);
+    region.set_block_entity_tag(at.x, at.y, at.z, {tag.data, tag.len});
 }
 
 // ...at a block of the piece (createChest(level, chunkBB, random, x, y, z, lootTable)).
@@ -749,11 +763,11 @@ void place_desert_pyramid(Placing& p, const Piece& piece, const world::GenNote& 
 }
 
 // StructureStart.placeInChunk: the pieces that reach into the chunk, in their order.
-void place_start(Region& region, FeatureRandom& random, const References::Of& of) {
+void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const References::Of& of) {
     const Piece* pieces = pieces_of(*of.start, of.base);
     for (u32 i = 0; i < of.start->pieces; ++i) {
         const Piece& piece = pieces[i];
-        Placing p(region, random, piece);
+        Placing p(region, work, random, piece);
         if (!piece.box.intersects(p.chunk)) continue;
         switch (static_cast<PieceType>(piece.type)) {
             case PieceType::kBuriedTreasurePiece: place_buried_treasure(p); break;
@@ -764,6 +778,10 @@ void place_start(Region& region, FeatureRandom& random, const References::Of& of
             case PieceType::kMineShaftCorridor:
             case PieceType::kMineShaftCrossing:
             case PieceType::kMineShaftStairs: place_mineshaft(p, piece, of, i); break;
+            case PieceType::kIgloo:
+            case PieceType::kShipwreckPiece:
+            case PieceType::kOceanRuin:
+            case PieceType::kRuinedPortal: place_template_piece(p, piece, of, i); break;
             default: DCHECK(false); break;
         }
     }
@@ -771,7 +789,8 @@ void place_start(Region& region, FeatureRandom& random, const References::Of& of
 
 }  // namespace
 
-void place_structures(Region& region, FeatureRandom& random, i64 decoration_seed, u32 step, const References& starts) {
+void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, i64 decoration_seed, u32 step,
+                      const References& starts) {
     if (starts.list.empty()) return;
     for (u32 at = st::kStepFirst[step]; at < st::kStepFirst[step + 1]; ++at) {
         const u32 structure = st::kStepStructures[at];
@@ -781,7 +800,7 @@ void place_structures(Region& region, FeatureRandom& random, i64 decoration_seed
             if (of.start->structure != structure) continue;
             if (!seeded) random.set_feature_seed(decoration_seed, st::kStructures[structure].index, static_cast<i32>(step));
             seeded = true;
-            place_start(region, random, of);
+            place_start(region, work, random, of);
         }
     }
 }
@@ -833,6 +852,10 @@ void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
             case PieceType::kMineShaftCorridor:
             case PieceType::kMineShaftCrossing:
             case PieceType::kMineShaftStairs: write_mineshaft(w, start, p, base); break;
+            case PieceType::kIgloo:
+            case PieceType::kShipwreckPiece:
+            case PieceType::kOceanRuin:
+            case PieceType::kRuinedPortal: write_template_piece(w, start, p); break;
             default: break;
         }
         w.end_compound();

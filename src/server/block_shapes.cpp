@@ -23,8 +23,6 @@
 // What is NOT here:
 //   * a lead: FenceBlock.useWithoutItem ties the mobs a player leads to the fence. Nothing is on
 //     a lead, so the click passes to the item in hand, as it does in vanilla then;
-//   * a wall under a block whose collision shape depends on where it stands (bamboo, pointed
-//     dripstone) reads the shape that block has in the middle of its cell.
 #include "server/game.hpp"
 #include "world/shapes.hpp"
 
@@ -56,43 +54,9 @@ BlockState slab_block(const BlockInfo& info, u32 type, bool waterlogged) {
     return static_cast<BlockState>(info.first_state + type * props::slab::kTypeStride + (waterlogged ? 0 : 1));
 }
 
-// ---- WallBlock: east, north, south (none, low, tall), up, waterlogged, west
-enum : u32 { kSideNone, kSideLow, kSideTall };  // WallSide
-constexpr u32 kWallStride[6] = {
-    0, 0, props::wall::kNorthStride, props::wall::kSouthStride, props::wall::kWestStride, props::wall::kEastStride};
-u32 wall_side(BlockState s, const BlockInfo& info, u32 dir) { return (s - info.first_state) / kWallStride[dir] % 3; }
-
 // ---- HugeMushroomBlock: down, east, north, south, up, west
 constexpr u32 kMushroomStride[6] = {props::mushroom::kDownStride,  props::mushroom::kUpStride,   props::mushroom::kNorthStride,
                                     props::mushroom::kSouthStride, props::mushroom::kWestStride, props::mushroom::kEastStride};
-
-// WallBlock.updateShape(level, state, topPos, topNeighbour, north, east, south, west): the sides
-// that are connected are tall where the block on top covers them, low where it does not
-// (updateSides, makeWallState); then the post (shouldRaisePost).
-BlockState wall_block(const BlockInfo& info, bool waterlogged, BlockState above, const bool connected[6]) {
-    const u32 a = st::kWallAbove[above];
-    u32 side[6] = {};
-    u32 state = info.first_state;
-    for (u32 dir = world::kNorth; dir <= world::kEast; ++dir) {
-        side[dir] = !connected[dir] ? kSideNone : ((a >> (dir - world::kNorth)) & 1) ? kSideTall : kSideLow;
-        state += side[dir] * kWallStride[dir];
-    }
-    const bool n = side[world::kNorth] == kSideNone, s = side[world::kSouth] == kSideNone;
-    const bool w = side[world::kWest] == kSideNone, e = side[world::kEast] == kSideNone;
-    bool up;
-    if (a & st::kWallPost) {  // a wall with a post stands on it
-        up = true;
-    } else if ((n && s && w && e) || n != s || w != e) {  // alone, an end or a corner
-        up = true;
-    } else if ((side[world::kNorth] == kSideTall && side[world::kSouth] == kSideTall) ||
-               (side[world::kEast] == kSideTall && side[world::kWest] == kSideTall)) {
-        up = false;
-    } else {
-        up = (a & (st::kPostOverride | st::kCoversPost)) != 0;
-    }
-    return static_cast<BlockState>(state + (up ? 0 : props::wall::kUpStride) +
-                                   (waterlogged ? 0 : props::wall::kWaterloggedStride));
-}
 
 }  // namespace
 
@@ -146,7 +110,7 @@ BlockState Game::shaped_for_placement(u32 pi, const sb::UseItemOn& u, const Bloc
             bool connected[6] = {};
             for (u32 dir = world::kNorth; dir <= world::kEast; ++dir)
                 connected[dir] = connects(block_kind::kWall, block.default_state, neighbour(dir), dir);
-            return wall_block(block, wet, neighbour(world::kUp), connected);
+            return wall_block(block, wet, wall_above(neighbour(world::kUp), at.x, at.z), connected);
         }
         case block_flag::kPlaceSegment: {  // SegmentableBlock: one more of what is there, or the first, facing the player
             if (world::block_of(replaced) == world::block_of(block.first_state))
@@ -213,7 +177,8 @@ BlockState Game::shaped_update(BlockState state, const BlockInfo& info, BlockPos
             // topUpdate: the sides as they are, under another block. sideUpdate: one side anew.
             if (dir != world::kUp) connected[dir] = connects(block_kind::kWall, state, neighbour, dir);
             const BlockState above = dir == world::kUp ? neighbour : state_for_client({pos.x, pos.y + 1, pos.z});
-            return wall_block(info, flag(state, info, props::wall::kWaterloggedStride), above, connected);
+            return wall_block(info, flag(state, info, props::wall::kWaterloggedStride), wall_above(above, pos.x, pos.z),
+                              connected);
         }
         case block_kind::kLantern: {  // LanternBlock: what it hangs from or stands on went
             const bool hanging = flag(state, info, props::lantern::kHangingStride);

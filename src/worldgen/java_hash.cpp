@@ -494,6 +494,18 @@ bool LongOpenHashSet::add(i64 key) {
     return true;
 }
 
+void LongOpenHashSet::clear(u32 expected) {
+    // HashCommon.arraySize, HashCommon.maxFill
+    const u64 wanted = static_cast<u64>(std::ceil(static_cast<double>(expected) / static_cast<double>(0.75f)));
+    u32 n = 2;
+    while (n < wanted) n <<= 1;
+    key_.assign(n + 1, 0);
+    n_ = n;
+    max_fill_ = std::min(static_cast<u32>(std::ceil(static_cast<double>(n) * static_cast<double>(0.75f))), n - 1);
+    size_ = 0;
+    has_zero_ = false;
+}
+
 void LongOpenHashSet::rehash(u32 n) {
     std::vector<i64> keys(n + 1, 0);
     const u32 mask = n - 1;

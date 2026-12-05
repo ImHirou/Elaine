@@ -38,6 +38,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ProtoChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.PositionalRandomFactory;
@@ -464,7 +465,257 @@ final class WorldgenStructures {
                 loot.addProperty(f.getName(), ((net.minecraft.resources.ResourceKey<?>) f.get(null)).identifier().toString());
             }
         root.add("loot_tables", loot);
+        // What the classes of the structures that are made of templates keep in their own fields: which templates,
+        // their pivots and offsets, which loot a marker names.
+        JsonObject held = new JsonObject();
+        for (Class<?> k : new Class<?>[] {net.minecraft.world.level.levelgen.structure.structures.IglooPieces.class,
+                                          net.minecraft.world.level.levelgen.structure.structures.ShipwreckPieces.class,
+                                          net.minecraft.world.level.levelgen.structure.structures.OceanRuinPieces.class,
+                                          net.minecraft.world.level.levelgen.structure.structures.RuinedPortalStructure.class})
+            held.add(k.getSimpleName(), statics(k));
+        root.add("pieces", held);
+        root.addProperty("templates", templates(registries));
         return root;
+    }
+
+    static com.google.gson.JsonElement plain(Object v) {
+        if (v instanceof net.minecraft.resources.Identifier || v instanceof String) return new com.google.gson.JsonPrimitive(v.toString());
+        if (v instanceof Number n) return new com.google.gson.JsonPrimitive(n);
+        if (v instanceof net.minecraft.resources.ResourceKey<?> key) return new com.google.gson.JsonPrimitive(key.identifier().toString());
+        if (v instanceof BlockPos pos) {
+            JsonArray a = new JsonArray();
+            a.add(pos.getX());
+            a.add(pos.getY());
+            a.add(pos.getZ());
+            return a;
+        }
+        if (v instanceof Object[] array) {
+            JsonArray a = new JsonArray();
+            for (Object e : array) a.add(plain(e));
+            return a;
+        }
+        if (v instanceof Map<?, ?> map) {
+            JsonObject o = new JsonObject();
+            for (var e : new TreeMap<>(map.entrySet().stream().collect(java.util.stream.Collectors.toMap(x -> x.getKey().toString(), x -> x.getValue()))).entrySet())
+                o.add(e.getKey(), plain(e.getValue()));
+            return o;
+        }
+        return null;
+    }
+
+    /** The static fields of a class that are names, places, numbers, or arrays and maps of those. */
+    static JsonObject statics(Class<?> k) throws Exception {
+        JsonObject o = new JsonObject();
+        for (Field f : k.getDeclaredFields()) {
+            if (!Modifier.isStatic(f.getModifiers())) continue;
+            f.setAccessible(true);
+            com.google.gson.JsonElement value = plain(f.get(null));
+            if (value != null) o.add(f.getName(), value);
+        }
+        return o;
+    }
+
+    // ------------------------------------------------------------------------------- templates
+
+    static final long SEED_HERE = 0x5EED5EED5EED5EEDL;
+
+    /** A compound's entries as they are written: what lies between the beginning of a compound and its end. */
+    static byte[] entries(net.minecraft.nbt.CompoundTag tag) throws Exception {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        net.minecraft.nbt.NbtIo.write(tag, new java.io.DataOutputStream(bytes));
+        byte[] all = bytes.toByteArray();  // (a compound, a name of no letters, the entries, an end)
+        return java.util.Arrays.copyOfRange(all, 3, all.length - 1);
+    }
+
+    static void blob(WorldgenGolden.Out o, byte[] bytes) {
+        o.i32(bytes.length);
+        for (byte b : bytes) o.u8(b);
+    }
+
+    /**
+     * templates.bin: every structure template of the game, as the game holds it once it is loaded
+     * (StructureTemplate): its size; each palette's blocks in the order they are kept - where, which
+     * state, and which of the template's tags; the entities.
+     *
+     * A tag is what a block of a template carries besides its state, and is one of:
+     *   0  a block entity's: the block entity's type, whether it draws a seed for its loot
+     *      (RandomizableContainer) and keeps it (the tag names a loot table), and what the block entity
+     *      saves once it has read the tag - the entries of BlockEntity.saveWithFullMetadata but for id,
+     *      x, y, z and LootTableSeed, as they are written
+     *   1  a structure block's that marks a place (StructureMode.DATA): the word it carries
+     *   2  a jigsaw's: name, target, pool, joint, the state it becomes, its two priorities
+     *   3  any other: a block entity's tag that no block entity reads (a structure block of another mode,
+     *      a block without a block entity)
+     * An entity is where it stands (Vec3) and the block it is at, how it is turned, whether its tag
+     * names the block it hangs at (block_pos), and its tag but for Pos, UUID, Rotation and block_pos.
+     */
+    @SuppressWarnings("unchecked")
+    static int templates(RegistryAccess registries) throws Exception {
+        var manager = manager(registries);
+        java.util.TreeSet<String> ids = templateIds();
+        WorldgenGolden.Out o = new WorldgenGolden.Out();
+        o.magic("WGTMPL01");
+        o.i32(ids.size());
+        var blocks = registries.lookupOrThrow(Registries.BLOCK);
+        int tagCount = 0, blockCount = 0, entityCount = 0;
+        for (String id : ids) {
+            var template = manager.get(net.minecraft.resources.Identifier.parse(id)).orElseThrow();
+            o.str(id);
+            o.i32(template.getSize().getX());
+            o.i32(template.getSize().getY());
+            o.i32(template.getSize().getZ());
+            List<Object> palettes = (List<Object>) WorldgenFeatures.field(template.getClass(), "palettes").get(template);
+            Map<String, Integer> tagOf = new java.util.LinkedHashMap<>();
+            WorldgenGolden.Out tags = new WorldgenGolden.Out(), body = new WorldgenGolden.Out();
+            body.i32(palettes.size());
+            for (Object palette : palettes) {
+                var infos = ((net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.Palette) palette).blocks();
+                body.i32(infos.size());
+                for (var info : infos) {
+                    for (int v : new int[] {info.pos().getX(), info.pos().getY(), info.pos().getZ()}) {
+                        if (v < 0 || v > 255) throw new IllegalStateException(id + " has a block at " + info.pos());
+                        body.u8(v);
+                    }
+                    body.i32(net.minecraft.world.level.block.Block.getId(info.state()));
+                    int tag = 0;
+                    if (info.nbt() != null) {
+                        String key = BuiltInRegistries.BLOCK.getKey(info.state().getBlock()) + " " + info.nbt();
+                        Integer have = tagOf.get(key);
+                        if (have == null) {
+                            have = tagOf.size() + 1;
+                            tagOf.put(key, have);
+                            tag(tags, id, info.state(), info.nbt(), registries, blocks);
+                        }
+                        tag = have;
+                    }
+                    body.i32(tag);
+                    ++blockCount;
+                }
+            }
+            o.i32(tagOf.size());
+            for (byte b : tags.bytes()) o.u8(b);
+            for (byte b : body.bytes()) o.u8(b);
+            tagCount += tagOf.size();
+            List<Object> entities = (List<Object>) WorldgenFeatures.field(template.getClass(), "entityInfoList").get(template);
+            o.i32(entities.size());
+            for (Object e : entities) {
+                var info = (net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.StructureEntityInfo) e;
+                o.f64(info.pos.x);
+                o.f64(info.pos.y);
+                o.f64(info.pos.z);
+                o.i32(info.blockPos.getX());
+                o.i32(info.blockPos.getY());
+                o.i32(info.blockPos.getZ());
+                net.minecraft.nbt.CompoundTag nbt = info.nbt.copy();
+                var rotation = nbt.getListOrEmpty("Rotation");
+                o.f32(rotation.getFloatOr(0, 0.0f));
+                o.f32(rotation.getFloatOr(1, 0.0f));
+                o.u8(nbt.contains("block_pos") ? 1 : 0);
+                for (String key : new String[] {"Pos", "UUID", "Rotation", "block_pos"}) nbt.remove(key);
+                o.str(nbt.getStringOr("id", ""));
+                blob(o, entries(nbt));
+                ++entityCount;
+            }
+        }
+        o.save(WorldgenRef.out.resolve("templates.bin"));
+        System.err.println("worldgen: templates: " + ids.size() + " templates, " + blockCount + " blocks, " + tagCount + " tags, " + entityCount + " entities");
+        return ids.size();
+    }
+
+    /** Every block that stands in a structure template of the game, or that a jigsaw of one becomes. */
+    @SuppressWarnings("unchecked")
+    static java.util.Set<net.minecraft.world.level.block.Block> templateBlocks(RegistryAccess registries) throws Exception {
+        var manager = manager(registries);
+        var blocks = registries.lookupOrThrow(Registries.BLOCK);
+        java.util.Set<net.minecraft.world.level.block.Block> found = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        for (String id : templateIds()) {
+            var template = manager.get(net.minecraft.resources.Identifier.parse(id)).orElseThrow();
+            for (Object palette : (List<Object>) WorldgenFeatures.field(template.getClass(), "palettes").get(template))
+                for (var info : ((net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate.Palette) palette).blocks()) {
+                    found.add(info.state().getBlock());
+                    if (info.nbt() != null && info.state().is(net.minecraft.world.level.block.Blocks.JIGSAW))
+                        try {
+                            found.add(net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(blocks, info.nbt().getStringOr("final_state", "minecraft:air"), true)
+                                .blockState().getBlock());
+                        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                            // (vanilla makes it air)
+                        }
+                }
+        }
+        return found;
+    }
+
+    /** A StructureTemplateManager that reads the game's own templates. */
+    static net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager manager(RegistryAccess registries) throws Exception {
+        var manager = WorldgenFeatures.blank(net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager.class);
+        Field lister = manager.getClass().getDeclaredField("RESOURCE_STRUCTURE_LISTER");
+        lister.setAccessible(true);
+        WorldgenFeatures.set(manager, "structureRepository", new java.util.concurrent.ConcurrentHashMap<>());
+        WorldgenFeatures.set(manager, "sources", List.of(new net.minecraft.world.level.levelgen.structure.templatesystem.loader.ResourceManagerTemplateSource(
+            net.minecraft.util.datafix.DataFixers.getDataFixer(), registries.lookupOrThrow(Registries.BLOCK), WorldgenFeatures.resources,
+            (net.minecraft.resources.FileToIdConverter) lister.get(null))));
+        return manager;
+    }
+
+    /** The names of every structure template the game has. */
+    static java.util.TreeSet<String> templateIds() {
+        java.util.TreeSet<String> ids = new java.util.TreeSet<>();
+        for (var id : WorldgenFeatures.resources.listResources("structure", id -> id.getPath().endsWith(".nbt")).keySet()) {
+            String path = id.getPath();
+            ids.add(id.getNamespace() + ":" + path.substring("structure/".length(), path.length() - ".nbt".length()));
+        }
+        return ids;
+    }
+
+    static void tag(WorldgenGolden.Out o, String template, BlockState state, net.minecraft.nbt.CompoundTag nbt, RegistryAccess registries,
+                    net.minecraft.core.HolderLookup<net.minecraft.world.level.block.Block> blocks) throws Exception {
+        if (state.is(net.minecraft.world.level.block.Blocks.STRUCTURE_BLOCK)) {
+            var mode = nbt.read("mode", net.minecraft.world.level.block.state.properties.StructureMode.LEGACY_CODEC).orElse(null);
+            if (mode == net.minecraft.world.level.block.state.properties.StructureMode.DATA) {
+                o.u8(1);
+                o.str(nbt.getStringOr("metadata", ""));
+            } else {
+                o.u8(3);
+            }
+            return;
+        }
+        if (state.is(net.minecraft.world.level.block.Blocks.JIGSAW)) {
+            o.u8(2);
+            for (String key : new String[] {"name", "target", "pool", "joint"}) o.str(nbt.getStringOr(key, ""));
+            String becomes = nbt.getStringOr("final_state", "minecraft:air");
+            BlockState target = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+            try {
+                target = net.minecraft.commands.arguments.blocks.BlockStateParser.parseForBlock(blocks, becomes, true).blockState();
+            } catch (com.mojang.brigadier.exceptions.CommandSyntaxException e) {
+                System.err.println("worldgen: templates: " + template + " has a jigsaw that becomes " + becomes + ", which is no state (vanilla makes it air)");
+            }
+            o.i32(net.minecraft.world.level.block.Block.getId(target));
+            o.i32(nbt.getIntOr("placement_priority", 0));
+            o.i32(nbt.getIntOr("selection_priority", 0));
+            return;
+        }
+        if (!(state.getBlock() instanceof net.minecraft.world.level.block.EntityBlock maker)) {
+            o.u8(3);
+            return;
+        }
+        net.minecraft.world.level.block.entity.BlockEntity entity = maker.newBlockEntity(BlockPos.ZERO, state);
+        if (entity == null) {
+            o.u8(3);
+            return;
+        }
+        net.minecraft.nbt.CompoundTag read = nbt.copy();
+        boolean draws = entity instanceof net.minecraft.world.RandomizableContainer;
+        if (draws) read.putLong("LootTableSeed", SEED_HERE);
+        entity.loadWithComponents(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, registries, read));
+        net.minecraft.nbt.CompoundTag saved = entity.saveWithFullMetadata(registries);
+        boolean keeps = saved.contains("LootTableSeed");
+        if (keeps && saved.getLongOr("LootTableSeed", 0L) != SEED_HERE) throw new IllegalStateException(template + ": a block entity with a seed of its own");
+        for (String key : new String[] {"id", "x", "y", "z", "LootTableSeed"}) saved.remove(key);
+        o.u8(0);
+        o.str(BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(entity.getType()).toString());
+        o.u8(draws ? 1 : 0);
+        o.u8(keeps ? 1 : 0);
+        blob(o, entries(saved));
     }
 
     // ------------------------------------------------------------------------------- golden
@@ -759,8 +1010,14 @@ final class WorldgenStructures {
             WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
             stand.onlySets = sets;
             stand.starts(0, 0);
+            // (A structure none of whose biomes is the overworld's - the nether's ruined portal, which shares a set
+            // with the others - starts nowhere: it is not looked for.)
+            var possible = stand.maker.generator.getBiomeSource().possibleBiomes();
+            List<String> wanted = new ArrayList<>();
+            for (String name : ported)
+                if (registry.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(name)).biomes().stream().anyMatch(possible::contains)) wanted.add(name);
             Map<String, Integer> have = new TreeMap<>();
-            for (int ring = 0; ring <= radius && have.values().stream().filter(n -> n >= per).count() < ported.size(); ++ring)
+            for (int ring = 0; ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring)
                 for (int x = -ring; x <= ring; ++x)
                     for (int z = -ring; z <= ring; ++z) {
                         if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
@@ -773,7 +1030,7 @@ final class WorldgenStructures {
                             if (have.merge(name, 1, Integer::sum) <= per) found.add(new Object[] {seed, name, x, z});
                         }
                     }
-            for (String name : ported)
+            for (String name : wanted)
                 if (have.getOrDefault(name, 0) < per)
                     WorldgenRef.problem("within " + radius + " chunks of the origin of the world " + seed + " there are " + have.getOrDefault(name, 0) + " starts of " + name);
         }
@@ -864,7 +1121,7 @@ final class WorldgenStructures {
     }
 
     /** The structures whose pieces reach further than the four chunks a site decorates. */
-    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa");
+    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm");
 
     /**
      * Of every structure of WIDE that is ported, the first site of each world once more, and wide: a square of

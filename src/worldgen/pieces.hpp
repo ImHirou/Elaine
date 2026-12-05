@@ -40,7 +40,8 @@ bool make_start(StartContext& ctx, u32 structure);
 // chunk the region has begun: of every structure of the step, in the order of the registry, the
 // starts the chunk refers to are placed (StructureStart.placeInChunk) - with `random` seeded for
 // the structure by its place in the step.
-void place_structures(Region& region, FeatureRandom& random, i64 decoration_seed, u32 step, const References& starts);
+void place_structures(Region& region, FeatureWork& work, FeatureRandom& random, i64 decoration_seed, u32 step,
+                      const References& starts);
 
 // StructureStart.createTag: a start as the tag a chunk saves it as, its pieces as they were made -
 // the entries of a compound the caller has begun (Writer::root), and its end.

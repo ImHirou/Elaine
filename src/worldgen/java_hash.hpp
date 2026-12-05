@@ -138,6 +138,9 @@ class LongOpenHashSet {
         size_ = 0;
         has_zero_ = false;
     }
+    // new LongOpenHashSet(long[] of `expected`): a table for so many, which is not the table a set
+    // that grew to hold them has - and so not its order.
+    void clear(u32 expected);
     u32 size() const { return size_; }
     bool add(i64 key);
     // The keys in the order an iterator gives them.

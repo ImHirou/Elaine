@@ -109,6 +109,15 @@ class StateSets:
         if not full or len(full) != self.count:
             die("gen_features: worldgen/features.json does not say whose collision shape is a whole block - run: mcgen.py worldgen")
         self.facts["collision_full"] = column(full)
+        shape = worldgen.load(version, "features").get("shape_full")
+        if not shape or len(shape) != self.count:
+            die("gen_features: worldgen/features.json does not say whose shape is a whole block - run: mcgen.py worldgen")
+        self.facts["shape_full"] = column(shape)
+        faces = worldgen.load(version, "features").get("collision_face_full")
+        if not faces or len(faces) != self.count:
+            die("gen_features: worldgen/features.json does not say which faces of a collision shape are whole - run: mcgen.py worldgen")
+        for d, name in enumerate(DIRECTIONS):
+            self.facts[f"collision_face_full_{name}"] = column(v >> d & 1 for v in faces)
         # A state's fluid, as much as there is of it (gamedata: FluidState.getAmount).
         import gamedata as _gamedata
         amounts = [f["amount"] for f in _gamedata.load(version, "fluids")["states"]]
@@ -209,6 +218,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         self.modifiers = Pool()
         self.features, self.chances, self.placed_lists, self.weighted = Pool(), Pool(), Pool(), Pool()
         self.rules, self.rule_lists = Pool(), Pool()
+        self.extra_tests: list = []   # rule tests that name a set of states the data's own do not (the golden script is told)
         self.ores, self.ore_targets = Pool(), Pool()
         self.providers, self.provider_rules = Pool(), Pool()
         self.named_providers: dict[str, tuple[int, bool]] = {}
@@ -645,8 +655,9 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
 
     # ---------------------------------------------------------------- rule tests
 
-    def _rule(self, value):
-        """A RuleTest (what an ore may replace): ("in", set of states, as written), or ("row", the row)."""
+    def _rule(self, value, drawn: bool = False):
+        """A RuleTest (what an ore may replace): ("in", set of states, as written), or ("row", the row). `drawn`:
+        it is asked with a source of numbers (a structure processor's rule), and may be one that draws."""
         if not isinstance(value, dict) or not isinstance(value.get("predicate_type"), str):
             die(f"gen_features: a rule test written as {value!r}")
         kind = strip(value["predicate_type"])
@@ -665,6 +676,13 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         if kind == "block_match":
             need("block")
             return ("in", self.sets.of_blocks({value["block"]}), value)
+        if kind == "random_block_match" and drawn:
+            # RandomBlockMatchTest: of the block, and a draw under the probability - made only where it is the block.
+            need("block", "probability")
+            same = {"predicate_type": "minecraft:block_match", "block": value["block"]}
+            self.extra_tests.append(same)
+            return ("row", ("kRandomStateIn", self.sets.keep(self.sets.of_blocks({value["block"]}), same),
+                            struct.unpack("<i", struct.pack("<f", float(value["probability"])))[0]))
         if kind == "height_match":
             need("min_inclusive", "max_inclusive")
             return ("row", ("kHeight", value["min_inclusive"], value["max_inclusive"]))
@@ -691,8 +709,8 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             return self.rules.add(("kStateIn", self.sets.keep(made[1], made[2]), 0))
         return self.rules.add(made[1])
 
-    def rule(self, value) -> int:
-        return self._rule_row(self._rule(value))
+    def rule(self, value, drawn: bool = False) -> int:
+        return self._rule_row(self._rule(value, drawn))
 
     # ---------------------------------------------------------------- where
 
@@ -1020,8 +1038,13 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         return self.features.run([row])
 
 
-def emit(hdr: str, version: str, vanilla, blocks, settings: dict) -> dict:
+def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) -> dict:
+    """`pieces`: what the structures that are made by code need of these tables (gen_structures.needs) - the
+    templates they place, by name, and the processors their classes build, each list under a name."""
     t = FeatureTables(version, vanilla, blocks, settings)
+    for name in pieces["templates"]:
+        t.template(name)
+    piece_lists = {name: t.processor_list({"processors": spec}) for name, spec in pieces["processors"].items()}
     t.make_shapes()
     order = t.order
     if len(order["steps"]) != len(STEPS):
@@ -1132,7 +1155,9 @@ struct Chance {
 
 // RuleTest: what a block state at a height is to an ore. kStateIn: in state set a. kHeight: the
 // block's y is a .. b. kNot: not kRules[a]. kAllOf, kAnyOf: kRuleLists[a .. a + b), in that order.
-enum class RuleOp : u8 { kStateIn, kHeight, kNot, kAllOf, kAnyOf };
+// kRandomStateIn (a structure processor's only): in state set a, and a draw under the float whose
+// bits are b - made only where the state is of the set.
+enum class RuleOp : u8 { kStateIn, kHeight, kNot, kAllOf, kAnyOf, kRandomStateIn };
 struct Rule {
     RuleOp op;
     i32 a, b;
@@ -1372,6 +1397,12 @@ struct Placed {
     emit_trees(t, out)
     emit_caves(t, out)
     emit_templates(t, out)
+    out.append("// The processors the classes of the structures build for their templates (tools/mcgen/gen_structures.py: PIECE_PROCESSORS).\n"
+               "namespace piece {\n")
+    for name, (first, count) in piece_lists.items():
+        out.append(f"inline constexpr ProcessorList {name} = {{{first}, {count}}};\n")
+    out.append("}  // namespace piece\n")
+    (vdir(version) / "worldgen" / "piece_processors.json").write_text(json.dumps({"processors": pieces["processors"], "tests": t.extra_tests}, sort_keys=True))
     # What feature.cpp asks of a state by name: sets like any other, each with a name of its own.
     sets = t.sets
     code = {"kSetLiquid": sets.facts["liquid"], "kSetSnowSurvivesOn": sets.facts["snow_survives_on"],
@@ -1415,6 +1446,7 @@ struct Placed {
         ("kSetSpeleothems", "of speleothems", tag("speleothems")),
         ("kSetContinuousGeyser", "under which potent sulfur erupts without end", tag("causes_continuous_geyser_eruptions")),
         ("kSetPeriodicGeyser", "under which potent sulfur erupts now and then", tag("causes_periodic_geyser_eruptions")),
+        ("kSetShapeFull", "whose shape is a whole block", sets.facts["shape_full"]),                                # Block.isShapeFullBlock(state.getShape())
         ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
          sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
         ("kSetSourceIfFluid", "that holds no fluid, or a source of one",                                             # PotentSulfurBlock.isSourceIfFluid
@@ -1429,6 +1461,8 @@ struct Placed {
         out.append(f"inline constexpr u32 {name} = {sets.keep(bits, names.get(name, name))};\n")
     out.append("// BlockState.isFaceSturdy(direction): a whole face on that side.\n")
     out.append("inline constexpr u32 kSetSturdy[6] = {" + ", ".join(str(sets.keep(sets.facts[f'sturdy_{d}'], f'kSetSturdy {d}')) for d in DIRECTIONS) + "};\n")
+    out.append("// Block.isFaceFull(getCollisionShape(), direction): the collision shape has a whole face on that side.\n")
+    out.append("inline constexpr u32 kSetCollisionFaceFull[6] = {" + ", ".join(str(sets.keep(sets.facts[f'collision_face_full_{d}'], f'kSetCollisionFaceFull {d}')) for d in DIRECTIONS) + "};\n")
     out.append("inline constexpr u32 kSetFaceOccludes[6] = {" + ", ".join(str(sets.keep(sets.facts[f'face_occludes_{d}'], f'kSetFaceOccludes {d}')) for d in DIRECTIONS) + "};\n")
     out.append("// VineBlock.isAcceptableNeighbour: what a vine holds on to, lying in that direction from it.\n")
     out.append("inline constexpr u32 kSetVineAttaches[6] = {" + ", ".join(str(sets.keep(sets.facts[f'vine_attaches_{d}'], f'kSetVineAttaches {d}')) for d in DIRECTIONS) + "};\n")
@@ -1539,6 +1573,7 @@ inline constexpr unsigned char kCorrections[] = {
     # places as the tables stand, so that vanilla's side of a whole decoration is made of the same.
     (vdir(version) / "worldgen" / "ported_features.txt").write_text("".join(f"{t.placed_names[at]}\n" for at in range(t.named) if t.placed[at][3]))
     return {"worldgen_features.hpp": "".join(out), "worldgen_state_sets.bin": t.sets.bytes() or b"\0",
+            **t.blob.emit(hdr), "_template_ids": dict(t.blob.ids),
             "worldgen_math.hpp": math_hpp, "worldgen_math.bin": math,
             "_stats": {"placed_features": len(t.placed), "placed_features_named": t.named, "placed_features_ported": ported, "placed_features_whose_placements_are": where,
                        "features": len(t.features.rows), "feature_types_waiting": len(t.unported_types),

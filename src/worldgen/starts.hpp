@@ -32,8 +32,8 @@ struct Start {
 };
 
 // A StructurePiece, as a start holds it: `Start::data` is where its pieces are, one after the
-// other. What every piece has, and four numbers that are its class's own (worldgen/pieces.cpp says
-// which). It is the piece as its structure made it - what placing it in a chunk teaches it, it
+// other. What every piece has, and eight numbers that are its class's own (the file that makes
+// the piece says which). It is the piece as its structure made it - what placing it in a chunk teaches it, it
 // leaves in the chunks (world::GenNote).
 struct Piece {
     Box box;         // boundingBox
@@ -41,7 +41,7 @@ struct Piece {
     i8 orientation;  // a Direction - 2 north, 3 south, 4 west, 5 east - or -1: it has none
     u16 spare;
     i32 gen_depth;  // genDepth
-    i32 own[4];
+    i32 own[8];
 };
 
 // A square as it is read.
@@ -88,7 +88,11 @@ struct References {
     };
     std::vector<Of> list;
 
-    void collect(const world::GenAround& around, i32 cx, i32 cz);
+    // `read_back`: as a server has them that read the chunk back from its file before it decorated
+    // it - the set of one structure's chunks is then one made of the saved list, and walks them in
+    // another order (SerializableChunkData.unpackStructureReferences). No chunk of ours is such a
+    // chunk: for whoever replays a server's run (tools/vanilla/feature_dump.cpp).
+    void collect(const world::GenAround& around, i32 cx, i32 cz, bool read_back = false);
 
   private:
     LongOpenHashSet set_;

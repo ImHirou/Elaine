@@ -533,6 +533,7 @@ WALL_ABOVE_FLAGS = [
     ("kCoversPost", "...and its post: a straight wall raises one under it"),
     ("kPostOverride", "#wall_post_override: the same, whatever its shape (a torch, a sign)"),
     ("kWallPost", "a wall with a post of its own (`up`): the wall under it has one too"),
+    ("kWallAboveMoves", "its shape lies elsewhere in its block from place to place: the bits are of kWallAboveMoved for where it is"),
 ]
 # proto::gen::state::kFluidFacts: what a state is to a fluid that would flow into it (FlowingFluid).
 FLUID_FACT_FLAGS = [
@@ -908,6 +909,8 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
 
     connect = bytearray(n)
     wall_above = bytearray(n)
+    wall_moved: list[tuple[int, bytes]] = []   # (state, what a wall reads off it by where it is: 16 x 16 offsets)
+    f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]
     cover_cache: dict[tuple, int] = {}
     for b in ext_blocks:
         gb = game["blocks"][b["name"]]
@@ -947,6 +950,24 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                     w |= wbit["kCoversNorth"] << d if covers(rects, test) else 0
                 cover_cache[key] = w
             w = cover_cache[key]
+            # A shape that is moved about in its block by where the block is (BlockBehaviour.Properties.offsetType:
+            # two numbers of four bits off Mth.getSeed(x, 0, z)): what it covers at each of the 256 offsets.
+            offset = gb.get("offset")
+            if offset and boxes:
+                if offset["type"] != "XZ":
+                    die(f"{b['name']}: a collision shape that is moved up and down by where it is: a wall under it has no word for that")
+                most = float(offset["max_horizontal"])
+                moved = bytearray(256)
+                for at in range(256):
+                    dx = min(max((f32((at & 15) / 15.0) - 0.5) * 0.5, -most), most)
+                    dz = min(max((f32((at >> 4) / 15.0) - 0.5) * 0.5, -most), most)
+                    rects = [(q[0] + dx, q[2] + dz, q[3] + dx, q[5] + dz) for q in boxes if q[1] <= 1e-7 < q[4]]
+                    m = wbit["kCoversPost"] if covers(rects, post_test) else 0
+                    for d, test in enumerate(side_tests):
+                        m |= wbit["kCoversNorth"] << d if covers(rects, test) else 0
+                    moved[at] = m | (wbit["kPostOverride"] if b["id"] in post_override else 0)
+                wall_moved.append((i, bytes(moved)))
+                w |= wbit["kWallAboveMoves"]
             w |= wbit["kPostOverride"] if b["id"] in post_override else 0
             if "WallBlock" in chain:
                 if props.get("up") not in ("true", "false"):
@@ -1305,6 +1326,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
                                          (0x80 if full_below[coll[i]] else 0) for i in range(n)),
         "state_connect.bin": bytes(connect),
         "state_wall_above.bin": bytes(wall_above),
+        "state_wall_moved.bin": b"".join(row for _, row in sorted(wall_moved)) or b"\0",
         "state_support.bin": bytes(support),
         "state_grow.bin": grow,
         "state_stand.bin": bytes(stand),
@@ -1421,6 +1443,12 @@ inline constexpr unsigned char kConnect[] = {
 inline constexpr unsigned char kWallAbove[] = {
 #embed "state_wall_above.bin"
 };
+// ...and of a state with kWallAboveMoves, by where it is: kWallMovedStates names the states, in
+// order; a state's row is 256 bytes, by (seed & 15) | (seed >> 8 & 15) << 4 of Mth.getSeed(x, 0, z).
+inline constexpr unsigned short kWallMovedStates[] = {WALL_MOVED_STATES};
+inline constexpr unsigned char kWallAboveMoved[] = {
+#embed "state_wall_moved.bin"
+};
 // What a plant may stand on (VegetationBlock.mayPlaceOn): a bit a rule - a tag of blocks, mostly -
 // and BlockInfo::alt[0] of a plant is the bit of its own. Nothing here names a rule: the plant does.
 inline constexpr unsigned char kSupport[] = {
@@ -1494,7 +1522,7 @@ enum Direction : unsigned char { kDown, kUp, kNorth, kSouth, kWest, kEast };
 //   kOccludes[kOcclusion[from]][direction] >> kOcclusion[to] & 1
 // precomputed with Shapes.faceShapeOccludes() over every pair of face shapes.
 inline constexpr unsigned long long kOccludes[kOcclusionTuples][6] = {
-""")
+""".replace("{WALL_MOVED_STATES}", "{" + ", ".join(str(state) for state, _ in sorted(wall_moved)) + "}"))
     for row in matrix:
         o.append("    {" + ", ".join(f"0x{m:X}ull" for m in row) + "},\n")
     o.append("""};

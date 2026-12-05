@@ -64,7 +64,10 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               structure: Beardifier, at a block and over a volume), box.hpp (BoundingBox), pieces.* (the structures made by
               code: how each starts - Structure.generate - and each piece's postProcess; a start as the tag a chunk
               saves), placing.hpp (what they are written with: StructurePiece's helpers, what a start may ask),
-              mineshaft.cpp (mineshafts: the room and what grows from it, piece by piece),
+              mineshaft.cpp (mineshafts: the room and what grows from it, piece by piece), template.* (StructureTemplate.placeInWorld
+              for whoever places a template: palettes, processors, block entities, water, entities, the block updates; and the two
+              features that are a template), template_pieces.cpp (the structures whose pieces are templates: igloo, shipwrecks,
+              ocean ruins, ruined portals),
               generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
               mth.hpp (Mth's and Java's arithmetic, as written)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), tracker.* (who sees whom + the per-tick
