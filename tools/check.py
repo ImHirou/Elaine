@@ -16,6 +16,9 @@ side by side: the unit tests split in shards, one a core, and the scenarios of e
 (tests/integration/run.py -j 0) - a scenario mostly waits for the server's ticks, so the cores are free
 for the rest. Each of those reports when it is over; it exits with 1 if one failed. `full` takes
 --slow as run.py does.
+
+On Windows the dev preset has no sanitizers (MinGW-w64's GCC has none): `full` builds and tests both
+presets there too, but the gate that "done" asks for is the one a Linux machine runs.
 """
 from __future__ import annotations
 
@@ -28,6 +31,8 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests", "integration"))
+import plat  # noqa: E402
 PROGRESS = re.compile(r"^\[\d+/\d+\] ")
 
 
@@ -76,7 +81,10 @@ def unit(preset: str, pattern: str | None) -> list[Job]:
     """The unit tests in shards (gtest's own: test i runs in shard i mod n), one a core: the longest
     test takes 2.4 s of the 7.3 all of them take in one process."""
     shards = max(1, min(8, os.cpu_count() or 1))
-    cmd = [os.path.join("build", preset, "unit_tests"), "--gtest_brief=1"] + ([f"--gtest_filter={pattern}"] if pattern else [])
+    tests = os.path.join("build", preset, "unit_tests")
+    if plat.WINDOWS:  # (a program by a relative path is looked for from this process's directory there, not the child's)
+        tests = plat.exe(os.path.join(ROOT, tests))
+    cmd = [tests, "--gtest_brief=1"] + ([f"--gtest_filter={pattern}"] if pattern else [])
     return [Job(cmd, dict(os.environ, GTEST_TOTAL_SHARDS=str(shards), GTEST_SHARD_INDEX=str(i))) for i in range(shards)]
 
 
@@ -118,6 +126,7 @@ def scenarios_report(job: Job, args: list[str]) -> bool:
 
 
 def main() -> int:
+    plat.utf8_mode()
     sys.stdout.reconfigure(line_buffering=True)  # a line a step as it ends, also into a file (a run in the background)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("what", nargs="?", choices=["full"])

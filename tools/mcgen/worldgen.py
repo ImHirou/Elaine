@@ -36,7 +36,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from mcgen import ROOT, die, find_tool, vdir, version_info, write_stamp
+from mcgen import JAVA_FLAGS, ROOT, die, find_tool, vdir, version_info, write_stamp
 
 SECTIONS = ("program", "climate", "features", "math", "survive", "structures", "golden", "census", "replay", "structure_census")
 TABLES = ("program", "climate", "features", "math", "survive", "structures")  # what a run without arguments writes, and `generate` reads
@@ -67,7 +67,7 @@ def cmd_worldgen(args) -> None:
     out = out_dir(args.version)
     out.mkdir(exist_ok=True)
     # The JDK's source launcher compiles WorldgenRef.java and the files next to it in memory, as for gamedata.
-    cmd = [java, "--sun-misc-unsafe-memory-access=allow", "-cp", os.pathsep.join(str(j) for j in jars), str(src), str(out), *args.sections]
+    cmd = [java, *JAVA_FLAGS, "--sun-misc-unsafe-memory-access=allow", "-cp", os.pathsep.join(str(j) for j in jars), str(src), str(out), *args.sections]
     print(f"mcgen: running {src.relative_to(ROOT)} against {jars[0].name} ({len(jars) - 1} libraries)", flush=True)
     res = subprocess.run(cmd, cwd=work)
     if res.returncode != 0:

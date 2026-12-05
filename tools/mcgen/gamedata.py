@@ -32,7 +32,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from mcgen import JAVAP_CODE, ROOT, die, find_tool, javap_text, vdir, version_info, write_stamp
+from mcgen import JAVA_FLAGS, JAVAP_CODE, ROOT, die, find_tool, javap_text, vdir, version_info, write_stamp
 
 SECTIONS = ("states", "blocks", "fluids", "items", "entities", "registries", "enums", "statics", "menus")
 
@@ -65,7 +65,7 @@ def cmd_gamedata(args) -> None:
     out.mkdir(exist_ok=True)
     # The JDK's source launcher compiles GameData.java and the files next to it in memory: no build step.
     # (The flag silences the JDK's warning about a library's use of sun.misc.Unsafe.)
-    cmd = [java, "--sun-misc-unsafe-memory-access=allow", "-cp", os.pathsep.join(str(j) for j in jars), str(src), str(out), *args.sections]
+    cmd = [java, *JAVA_FLAGS, "--sun-misc-unsafe-memory-access=allow", "-cp", os.pathsep.join(str(j) for j in jars), str(src), str(out), *args.sections]
     print(f"mcgen: running {src.relative_to(ROOT)} against {jars[0].name} ({len(jars) - 1} libraries)", flush=True)
     res = subprocess.run(cmd, cwd=work)
     if res.returncode != 0:

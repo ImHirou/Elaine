@@ -285,6 +285,7 @@ What the block classes lean on. A milestone below is workable once the systems i
 
 
 def main() -> int:
+    mcgen.utf8_mode()
     files = dict(zip((OUT, SITE), build()))
     if "--check" in sys.argv:
         for path, text in files.items():
@@ -293,7 +294,7 @@ def main() -> int:
         print("roadmap: up to date")
         return 0
     for path, text in files.items():
-        path.write_text(text)
+        path.write_text(text, newline="\n")  # (the files are in git: no \r\n on any system)
         print(f"roadmap: wrote {path.relative_to(ROOT)}")
     return 0
 

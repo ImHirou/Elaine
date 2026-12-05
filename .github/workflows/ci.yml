@@ -102,6 +102,46 @@ jobs:
       - run: cmake --preset release && cmake --build --preset release --target server_exe unit_tests
       - run: build/release/unit_tests
 
+  # Windows is a platform the server runs on - a developer's machine, a small server - not the one it
+  # is built for and measured on (docs/conventions/platforms.md). MSYS2's UCRT64 is its toolchain and
+  # install.ps1 the way in, so that is what runs here; the runner's own MSYS2 and a JDK are there
+  # before it, and it finds them. No sanitizers: MinGW-w64's GCC has none, and the dev preset is a
+  # debug build there. Until this job has been green for a while it does not fail the run.
+  windows:
+    name: Windows (MSYS2 UCRT64), release and debug, all tests
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          release: false   # C:\msys64, the one install.ps1 looks for
+          update: true
+      - name: Mojang's jar and what was extracted from it
+        uses: actions/cache@v4
+        with:
+          path: .cache/mc
+          key: mc-windows-${{ hashFiles('tools/mcgen/mcgen.py', 'tools/mcgen/gamedata.py', 'tools/mcgen/worldgen.py', 'tools/mcgen/extract/**') }}
+          restore-keys: mc-windows-
+      # (mcgen.py setup ends by holding what it generated against the lock: tables that come out
+      # different on Windows stop the job here.)
+      - run: ./install.ps1 -Yes
+        shell: pwsh
+      - run: python tools/vanilla/host.py --selftest
+        shell: msys2 {0}
+      - run: ctest --preset release
+        shell: msys2 {0}
+      - run: cmake --preset dev && cmake --build --preset dev --target server_exe
+        shell: msys2 {0}
+      - run: python tests/integration/run.py build/dev/elaine.exe -j 0
+        shell: msys2 {0}
+
   dco:
     name: Every commit is signed off
     if: github.event_name == 'pull_request'

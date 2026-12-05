@@ -13,11 +13,20 @@ while IFS= read -r f; do
         echo "no SPDX-License-Identifier in its first lines: $f"
         fail=1
     }
-done < <(git ls-files -- '*.cpp' '*.hpp' '*.py' '*.java' '*.sh' '*.cmake' 'CMakeLists.txt')
+done < <(git ls-files -- '*.cpp' '*.hpp' '*.inl' '*.py' '*.java' '*.sh' '*.ps1' '*.rc' '*.cmake' 'CMakeLists.txt')
+
+# A PowerShell script is ASCII: Windows PowerShell reads one without a byte order mark in the machine's
+# code page, and a letter outside ASCII is then whatever that page makes of its bytes.
+while IFS= read -r f; do
+    LC_ALL=C grep -q '[^[:print:][:space:]]' "$f" && {
+        echo "not ASCII: $f"
+        fail=1
+    }
+done < <(git ls-files -- '*.ps1')
 
 # Formatting: everything but src/proto/gen, where current.hpp is laid out by hand and the rest is generated.
 if command -v clang-format >/dev/null; then
-    git ls-files -z -- '*.cpp' '*.hpp' ':!src/proto/gen' | xargs -0 clang-format --dry-run --Werror || {
+    git ls-files -z -- '*.cpp' '*.hpp' '*.inl' ':!src/proto/gen' | xargs -0 clang-format --dry-run --Werror || {
         echo "formatting: run clang-format -i on the files above ($(clang-format --version))"
         fail=1
     }

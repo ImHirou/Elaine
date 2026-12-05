@@ -62,6 +62,23 @@ STATES = {  # Protocols class -> state name used in Mojang's packets.json
 }
 
 
+WINDOWS = sys.platform == "win32"
+# What a JVM is started with on Windows so that it writes what one on Linux writes: its output in
+# UTF-8 whatever the console's code page, and numbers and dates as in English (Mojang's data
+# generator is not ours to make locale-proof). Nothing on Linux: the command is the one it was.
+JAVA_FLAGS = ["-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Dfile.encoding=UTF-8",
+              "-Duser.language=en", "-Duser.country=US"] if WINDOWS else []
+
+
+def utf8_mode() -> None:
+    """Files are UTF-8 whatever the machine's code page is. Linux reads and writes them so already; a
+    Windows python does once it runs in UTF-8 mode, which a process can only be started in - so this
+    one is started again that way, once. Without it the tables come out different from their lock:
+    a JSON file with a `§` in it is not what cp1252 reads."""
+    if WINDOWS and not sys.flags.utf8_mode:
+        raise SystemExit(subprocess.run([sys.executable, "-X", "utf8", *sys.argv], env=dict(os.environ, PYTHONUTF8="1")).returncode)
+
+
 def die(msg: str) -> "None":
     print(f"mcgen: error: {msg}", file=sys.stderr)
     sys.exit(1)
@@ -96,7 +113,7 @@ def download(url: str, dest: Path, sha1: str) -> None:
     if got != sha1:
         tmp.unlink()
         die(f"sha1 mismatch for {url}: got {got}, expected {sha1}")
-    tmp.rename(dest)
+    tmp.replace(dest)  # (over a file whose sha1 was wrong: rename() does that on Linux only)
 
 
 # ----------------------------------------------------------------------------- fetch
@@ -154,11 +171,18 @@ def find_tool(name: str, need_major: int) -> str:
     """Locate a JDK tool whose major version is >= need_major (class files are that new). Asked once
     a run: every candidate is started to say its version, a tenth of a second each."""
     cands = []
+    if WINDOWS:
+        name += ".exe"
     if os.environ.get("JAVA_HOME"):
         cands.append(Path(os.environ["JAVA_HOME"]) / "bin" / name)
     jvm = Path("/usr/lib/jvm")
     if jvm.is_dir():
         cands += sorted((p / "bin" / name for p in jvm.iterdir()), reverse=True)
+    if WINDOWS:
+        # Where the JDKs' installers put them: <Program Files>\<vendor>\<jdk-25...>\bin. (The UCRT64
+        # shell does not take over the Windows PATH, so a JDK that is installed may not be on it.)
+        for programs in {os.environ.get(v) for v in ("ProgramFiles", "ProgramW6432")} - {None}:
+            cands += sorted(Path(programs).glob(f"*/*/bin/{name}"), reverse=True)
     if shutil.which(name):
         cands.append(Path(shutil.which(name)))
     for c in cands:
@@ -238,7 +262,7 @@ def javap_text(version: str, flags: list[str], classes: list[str], client: bool 
     if kept.is_file():
         return kept.read_text()
     tool = find_tool("javap", version_info(version)["java_version"])
-    out = subprocess.run([tool, *flags, "-cp", str(jar), *classes], capture_output=True, text=True)
+    out = subprocess.run([tool, *(f"-J{f}" for f in JAVA_FLAGS), *flags, "-cp", str(jar), *classes], capture_output=True, text=True)
     if out.returncode != 0:
         die(f"javap failed: {out.stderr.strip()}")
     kept.parent.mkdir(exist_ok=True)
@@ -488,7 +512,7 @@ def cmd_reports(args) -> None:
     java = find_tool("java", version_info(args.version)["java_version"])
     work = d / "datagen"
     work.mkdir(exist_ok=True)
-    cmd = [java, "-DbundlerMainClass=net.minecraft.data.Main", "-jar", str(d / "server.jar"),
+    cmd = [java, *JAVA_FLAGS, "-DbundlerMainClass=net.minecraft.data.Main", "-jar", str(d / "server.jar"),
            "--reports", "--output", str(work / "out")]
     print("mcgen: running Mojang data generator:", " ".join(cmd))
     subprocess.run(cmd, cwd=work, check=True)
@@ -522,7 +546,7 @@ def cmd_blockdata(args) -> None:
     src = Path(__file__).resolve().parent / "extract" / "Extract.java"
     out = d / "extract"
     out.mkdir(exist_ok=True)
-    cmd = [java, "-cp", os.pathsep.join(str(j) for j in jars), str(src), str(out / "blockdata.json")]
+    cmd = [java, *JAVA_FLAGS, "-cp", os.pathsep.join(str(j) for j in jars), str(src), str(out / "blockdata.json")]
     print(f"mcgen: running {src.relative_to(ROOT)} against {jars[0].name} ({len(jars) - 1} libraries)")
     subprocess.run(cmd, cwd=work, check=True)
     write_stamp(args.version, "blockdata")
@@ -532,6 +556,7 @@ def cmd_blockdata(args) -> None:
 # ----------------------------------------------------------------------------- main
 
 def main() -> None:
+    utf8_mode()
     ap = argparse.ArgumentParser(prog="mcgen", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", default=DEFAULT_VERSION, help=f"Minecraft version (default {DEFAULT_VERSION})")
     sub = ap.add_subparsers(dest="cmd", required=True)

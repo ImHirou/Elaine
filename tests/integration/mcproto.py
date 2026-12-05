@@ -18,6 +18,7 @@ import os
 import re
 import socket
 import struct
+import sys
 import zlib
 from pathlib import Path
 
@@ -329,7 +330,20 @@ def snbt(v) -> str:
 
 # ----------------------------------------------------------------------------- crypto
 
-_crypto = ctypes.CDLL(ctypes.util.find_library("crypto") or "libcrypto.so.3")
+def _libcrypto() -> str:
+    if sys.platform != "win32":
+        return ctypes.util.find_library("crypto") or "libcrypto.so.3"
+    # Windows: OpenSSL's DLL as MSYS2 names it (libcrypto-3-x64.dll, libcrypto-4-x64.dll), beside the
+    # python that runs this or on the PATH - the UCRT64 shell has both in one directory.
+    import glob
+    for where in [os.path.dirname(sys.executable)] + os.environ.get("PATH", "").split(os.pathsep):
+        found = sorted(glob.glob(os.path.join(where, "libcrypto-*-x64.dll")))
+        if found:
+            return found[-1]
+    return "libcrypto-3-x64.dll"
+
+
+_crypto = ctypes.CDLL(_libcrypto())
 _crypto.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
 _crypto.EVP_aes_128_cfb8.restype = ctypes.c_void_p
 _crypto.EVP_CipherInit_ex.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]

@@ -33,6 +33,8 @@ import traceback
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from mcproto import Client, META, varint  # noqa: E402
 
@@ -108,12 +110,19 @@ class Server:
         # stdin is the server's console: a pipe, so that a test can type on it.
         self.proc = subprocess.Popen([exe] + [f"--{k}={v}" for k, v in opts.items()], stderr=self.log, stdout=self.log,
                                      stdin=subprocess.PIPE)
-        deadline = time.time() + start_timeout
+        deadline = time.time() + (max(start_timeout, 15) if plat.WINDOWS else start_timeout)
         while True:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"server exited with {self.proc.returncode}:\n{self.read_log()}")
             try:
-                socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
+                if plat.AS_WINDOWS:
+                    # Windows answers a connection to a port nobody listens on after two seconds, not at
+                    # once: the server is asked for when its log says it listens.
+                    if "listening on" not in self.read_log():
+                        raise ConnectionRefusedError
+                    socket.create_connection(("127.0.0.1", self.port), timeout=5).close()
+                else:
+                    socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
                 break
             except OSError:
                 if time.time() > deadline:
@@ -128,12 +137,11 @@ class Server:
 
     def cpu_seconds(self) -> float:
         """User + system CPU time the server process has used so far."""
-        with open(f"/proc/{self.proc.pid}/stat") as f:
-            fields = f.read().rsplit(")", 1)[1].split()
-        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+        return plat.process_cpu_seconds(self.proc.pid)
 
     def read_log(self) -> str:
-        self.log.flush()
+        if not self.log.closed:
+            self.log.flush()
         with open(self.log.name) as f:
             return f.read()
 
@@ -155,7 +163,7 @@ class Server:
 
     def stop(self) -> int:
         if self.proc.poll() is None:
-            self.proc.terminate()
+            plat.ask_stop(self.proc)
             try:
                 self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
@@ -167,6 +175,7 @@ class Server:
             os.unlink(self.ops_file)
         if self.own_world:
             shutil.rmtree(self.own_world, ignore_errors=True)
+        self.log.close()  # (the file stays, for whoever reads the log of a server that stopped)
         return self.proc.returncode
 
 
@@ -11348,7 +11357,8 @@ def main() -> int:
     ap.add_argument("--one", help=argparse.SUPPRESS)    # (a scenario by its whole name: what -j starts)
     ap.add_argument("--label", default="", help=argparse.SUPPRESS)  # (...and what it says before that name)
     args = ap.parse_args()
-    exes = [os.path.abspath(e) for e in args.exe]
+    exes = [plat.exe(os.path.abspath(e)) for e in args.exe]
+    plat.fine_timers()
 
     if args.one:
         if len(exes) != 1:
