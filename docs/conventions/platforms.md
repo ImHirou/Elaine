@@ -5,9 +5,10 @@ developer's machine, a small server. Nothing here claims speed on Windows, and n
 what Linux does or cost it time - a change that touches a Linux path says why it is the same code there, or comes
 with numbers (`perf` skill).
 
-State (2026-12-05): the Windows side **builds** (cross-compiled, MinGW-w64 GCC 16.2) and the portable half of its
-tooling runs on Linux; **nothing of it has been run on a Windows machine yet**. Until it has, say "not verified on
-Windows" of whatever you add there.
+State (2026-12-05): the server **runs** on Windows - the cross-compiled `elaine.exe` (MinGW-w64 GCC 16.2) was
+started and played on by two people. **Not run on a Windows machine yet**: `install.ps1`, a native build in MSYS2,
+the unit tests and scenarios, mcgen, the probes (their portable half runs on Linux, below). Say "not verified on
+Windows" of those, and of whatever you add there, until somebody ran it.
 
 ## The seam
 
