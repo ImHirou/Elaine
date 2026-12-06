@@ -80,6 +80,9 @@ constexpr unsigned char kHurtVectors[] = {
 constexpr unsigned char kEffectVectors[] = {
 #embed "data/physics_effects.bin"
 };
+constexpr unsigned char kBubbleVectors[] = {
+#embed "data/physics_bubbles.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -747,6 +750,36 @@ TEST(Physics, ReplaysTheFluidsAVanillaServerRecorded) {
     }
     EXPECT_GE(burned, 3u) << "no item burned: the recording is of something else";
     std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// Columns of bubbles: what is in one is carried up or pulled down, and thrown out or pulled under where air is over
+// its cell (BubbleColumnBlock.entityInside) - items, a primed TNT, armor stands, a giant; under a lid; in and out of
+// one column sideways.
+TEST(Physics, ReplaysTheBubblesAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kBubbleVectors);
+    ASSERT_GE(scenarios.size(), 18u);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        for (const Entity& e : scenarios[i].entities) states += static_cast<u32>(e.states.size());
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// ...and the same with what may rest resting: nothing in a column of bubbles is skipped that would have moved.
+TEST(Physics, WhatIsInBubblesAtRestOrNotComesOutTheSame) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kBubbleVectors);
+    std::vector<std::string> diffs;
+    u64 rested = 0;
+    replay(scenarios, ticking, diffs, true, &rested);
+    for (usize i = 0; i < scenarios.size(); ++i)
+        if (!diffs[i].empty()) ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
 }
 
 TEST(Physics, WhatLiesStillInAFluidIsNotTickedAndComesOutTheSame) {

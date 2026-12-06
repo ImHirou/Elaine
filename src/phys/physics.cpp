@@ -348,15 +348,39 @@ struct Seen {
     }
 };
 
-// BlockPos.betweenCornersInDirection / betweenClosed: every block of the box between two
-// corners. (The order vanilla walks them in only matters to a visitor that stops half way,
-// and the one here stops for a whole batch or not at all.)
+// BlockPos.betweenClosed: every block of the box between two corners, x within y within z. The order is
+// vanilla's, and counts: what one block does to an entity the next may undo (a column of bubbles that is air
+// above in one cell and water in the next).
 template <class F>
 ALWAYS_INLINE bool each_block(i32 ax, i32 ay, i32 az, i32 bx, i32 by, i32 bz, F&& f) {
-    for (i32 y = std::min(ay, by); y <= std::max(ay, by); ++y)
-        for (i32 z = std::min(az, bz); z <= std::max(az, bz); ++z)
+    for (i32 z = std::min(az, bz); z <= std::max(az, bz); ++z)
+        for (i32 y = std::min(ay, by); y <= std::max(ay, by); ++y)
             for (i32 x = std::min(ax, bx); x <= std::max(ax, bx); ++x)
                 if (!f(x, y, z)) return false;
+    return true;
+}
+
+// BlockPos.betweenCornersInDirection(corners, direction): the same blocks from the corner the way comes from,
+// each axis walked the way it leads - y outermost, then the one of x and z it leads along more
+// (Direction.axisStepOrder), then the other.
+template <class F>
+ALWAYS_INLINE bool each_block_along(i32 ax, i32 ay, i32 az, i32 bx, i32 by, i32 bz, const double way[3], F&& f) {
+    const i32 lo[3] = {std::min(ax, bx), std::min(ay, by), std::min(az, bz)};
+    const i32 hi[3] = {std::max(ax, bx), std::max(ay, by), std::max(az, bz)};
+    i32 start[3], step[3];
+    for (u32 a = 0; a < 3; ++a) start[a] = way[a] < 0 ? hi[a] : lo[a], step[a] = way[a] < 0 ? -1 : 1;
+    const u32 second = std::fabs(way[0]) < std::fabs(way[2]) ? 2u : 0u, third = 2u - second;
+    i32 at[3];
+    for (i32 i = 0; i <= hi[1] - lo[1]; ++i) {
+        at[1] = start[1] + step[1] * i;
+        for (i32 j = 0; j <= hi[second] - lo[second]; ++j) {
+            at[second] = start[second] + step[second] * j;
+            for (i32 k = 0; k <= hi[third] - lo[third]; ++k) {
+                at[third] = start[third] + step[third] * k;
+                if (!f(at[0], at[1], at[2])) return false;
+            }
+        }
+    }
     return true;
 }
 
@@ -401,12 +425,12 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
     scratch.clear();
     Seen seen{scratch};
     const Aabb at_start = world::moved(at_target, travel[0] * -1.0, travel[1] * -1.0, travel[2] * -1.0);
-    if (!each_block(floor_i(at_start.min[0]), floor_i(at_start.min[1]), floor_i(at_start.min[2]), floor_i(at_start.max[0]),
-                    floor_i(at_start.max[1]), floor_i(at_start.max[2]), [&](i32 x, i32 y, i32 z) {
-                        if (!visit(x, y, z, 0)) return false;
-                        seen.add(x, y, z);
-                        return true;
-                    }))
+    if (!each_block_along(floor_i(at_start.min[0]), floor_i(at_start.min[1]), floor_i(at_start.min[2]), floor_i(at_start.max[0]),
+                          floor_i(at_start.max[1]), floor_i(at_start.max[2]), travel, [&](i32 x, i32 y, i32 z) {
+                              if (!visit(x, y, z, 0)) return false;
+                              seen.add(x, y, z);
+                              return true;
+                          }))
         return false;
 
     // addCollisionsAlongTravel: the box's leading corner, block by block.
@@ -460,13 +484,13 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
             opposite[k] = floor_i(clamped - size[k] * static_cast<double>(corner[k]));
         }
         const i32 now = iterations;
-        if (!each_block(cell[0], cell[1], cell[2], opposite[0], opposite[1], opposite[2],
-                        [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, now); }))
+        if (!each_block_along(cell[0], cell[1], cell[2], opposite[0], opposite[1], opposite[2], travel,
+                              [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, now); }))
             return false;
     }
-    return each_block(floor_i(at_target.min[0]), floor_i(at_target.min[1]), floor_i(at_target.min[2]), floor_i(at_target.max[0]),
-                      floor_i(at_target.max[1]), floor_i(at_target.max[2]),
-                      [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, iterations + 1); });
+    return each_block_along(floor_i(at_target.min[0]), floor_i(at_target.min[1]), floor_i(at_target.min[2]),
+                            floor_i(at_target.max[0]), floor_i(at_target.max[1]), floor_i(at_target.max[2]), travel,
+                            [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, iterations + 1); });
 }
 
 // HoneyBlock.entityInside: what falls along the side of a honey block slides down it slowly.
@@ -563,8 +587,11 @@ bool collided_with_fluid(const Kind& k, const double from[3], const double to[3]
 // in it, if the box met that. Returns the iterations it took, plus one.
 i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double to[3], i32 max_iterations,
                      Seen& told, FluidEffects& fx, const double old_pos[3], const double in_pos[3]) {
-    // (deflate(1.0E-5f); the box at the target is what decides `isPrecise`, which no block here asks for)
+    // (deflate(1.0E-5f); the box at the target is what decides `isPrecise` - with a leg of a block or more, which
+    // is precise wherever it leads - and a column of bubbles asks for it)
     const Aabb at_target = world::inflated(box_of(k, to), -9.999999747378752e-6, -9.999999747378752e-6, -9.999999747378752e-6);
+    const double leg[3] = {to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+    const bool moved_far = leg[0] * leg[0] + leg[1] * leg[1] + leg[2] * leg[2] > 0.9999900000002526 * 0.9999900000002526;
     i32 last = 0;
     blocks_between(from, to, at_target, w.scratch.along, [&](i32 x, i32 y, i32 z, i32 iteration) {
         if (iteration >= max_iterations) return false;
@@ -597,6 +624,22 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                 b.stuck[0] = 0.8999999761581421, b.stuck[1] = 1.5, b.stuck[2] = 0.8999999761581421;
             }
             if (!fx.snow) fx.snow = true, fx.snow_at[0] = x, fx.snow_at[1] = y, fx.snow_at[2] = z;
+        } else if (inside == gp::kInsideBubblesUp || inside == gp::kInsideBubblesDown) {
+            // BubbleColumnBlock.entityInside, where the entity's box is in the block at the end of this leg
+            // (isPrecise: AABB.intersects(BlockPos)): under air it is thrown out of the water or pulled under
+            // (Entity.onAboveBubbleColumn; its splashes are particles), under anything else carried
+            // (onInsideBubbleColumn) - and has not fallen.
+            if (moved_far || (at_target.min[0] < x + 1.0 && at_target.max[0] > x && at_target.min[1] < y + 1.0 &&
+                              at_target.max[1] > y && at_target.min[2] < z + 1.0 && at_target.max[2] > z)) {
+                const bool down = inside == gp::kInsideBubblesDown;
+                const BlockState above = w.blocks.block(x, y + 1, z);
+                if ((gp::kState[above] & gp::kShapeMask) == gp::kShapeNone && !world::fluid_of(above)) {
+                    m.vel[1] = down ? std::max(-0.9, m.vel[1] - 0.03) : std::min(1.8, m.vel[1] + 0.1);
+                } else {
+                    m.vel[1] = down ? std::max(-0.3, m.vel[1] - 0.03) : std::min(0.7, m.vel[1] + 0.06);
+                    b.fall_distance = 0;
+                }
+            }
         } else if (inside == gp::kInsideBerryBush || inside == gp::kInsideBerries) {
             // SweetBerryBushBlock.entityInside: what lives - but a fox, and a bee - is held by it,
             // and pricked by one that has grown if it moved sideways since its tick began (the

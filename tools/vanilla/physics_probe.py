@@ -79,7 +79,7 @@ PORT = 25577
 # The bot stands on the ground in the middle; plots are 7 x 7 platforms on an 8-block grid
 # around it, stacked every 14 blocks, all within its 2-chunk simulation distance.
 BOT_AT = (-992.5, -60.0, 1008.5)
-PLOT_X0, PLOT_Z0, PLOT_Y0, PLOT_DY, PLOT_LEVELS = -993, 1008, -46, 14, 22
+PLOT_X0, PLOT_Z0, PLOT_Y0, PLOT_DY, PLOT_LEVELS = -993, 1008, -46, 14, 25
 
 
 def fixed(v: float) -> str:
@@ -748,6 +748,39 @@ def scenarios() -> list[Sc]:
         r = random.Random(4000 + k)
         S.append(Sc(f"course_stand_{k}", "armor_stand", (0.5, round(r.choice([0.0, 0.0, r.uniform(0.0, 1.5)]), 3), 0.5), throw(r, 0.3),
                     blocks=course(k % 10), floor=None, step_height=r.choice([None, 0.6, 0.6, 1.0]), ticks=100))
+
+    # ------------------------------------------------------------------ columns of bubbles
+    # (`--only '^fluid_bubble_'` into physics_bubbles.bin.) The column is built as the block it is: over soul sand
+    # and over magma it stands as it was set. What is in it is carried up or pulled down (Entity.onInsideBubbleColumn),
+    # and where air is over the cell it is in, thrown out or pulled under (onAboveBubbleColumn).
+    up, down = "minecraft:bubble_column[drag=false]", "minecraft:bubble_column[drag=true]"
+    sand, hot = "minecraft:soul_sand", "minecraft:magma_block"
+    lid = lambda r, y: tuple((x, y, z, stone) for x in range(-r, r + 1) for z in range(-r, r + 1))
+
+    def bu(name, kind, pos, motion=(0.0, 0.0, 0.0), **kw):
+        S.append(Sc("fluid_bubble_" + name, kind, pos, motion, **kw))
+
+    bu("up_item_drop", "item", (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    bu("up_item_bottom", "item", (0.3, 0.0, 0.6), blocks=pool(1, 4, up), floor=sand, ticks=120)
+    bu("up_item_thrown", "item", (-0.5, 0.8, 0.5), (0.3, 0.1, 0.12), blocks=pool(1, 3, up), floor=sand, ticks=120)
+    bu("up_item_lid", "item", (0.4, 0.5, 0.5), blocks=pool(1, 3, up) + lid(1, 3), floor=sand, ticks=100)
+    bu("down_item_drop", "item", (0.5, 5.0, 0.5), blocks=pool(1, 3, down), floor=hot, ticks=120)
+    bu("down_item_thrown", "item", (-0.5, 2.5, 0.5), (0.2, 0.3, 0.1), blocks=pool(1, 3, down), floor=hot, ticks=100)
+    bu("down_item_lid", "item", (0.4, 2.5, 0.5), blocks=pool(1, 3, down) + lid(1, 3), floor=hot, ticks=80)
+    bu("up_tnt", "tnt", (0.5, 4.0, 0.5), blocks=pool(1, 3, up), floor=sand, nbt=tnt, ticks=160)
+    bu("down_tnt", "tnt", (0.5, 4.0, 0.5), blocks=pool(1, 3, down), floor=hot, nbt=tnt, ticks=100)
+    bu("up_stand_drop", "armor_stand", (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    bu("up_stand_bottom", "armor_stand", (0.5, 0.0, 0.5), blocks=pool(1, 4, up), floor=sand, on_ground=True, ticks=140)
+    bu("up_stand_lid", "armor_stand", (0.5, 0.0, 0.5), blocks=pool(1, 4, up) + lid(1, 4), floor=sand, on_ground=True, ticks=100)
+    bu("down_stand_drop", "armor_stand", (0.5, 5.0, 0.5), blocks=pool(1, 3, down), floor=hot, nbt=safe, ticks=120)
+    bu("down_stand_walk", "armor_stand", (-0.5, 0.0, 0.3), (0.35, 0.0, 0.1), blocks=pool(1, 3, down), floor=hot, nbt=safe, on_ground=True,
+       ticks=80)
+    bu("up_giant", "giant", (0.5, 3.0, 0.5), blocks=pool(2, 3, up), floor=sand, nbt="PersistenceRequired:1b", ticks=120)
+    bu("down_giant", "giant", (0.5, 3.0, 0.5), blocks=pool(2, 3, down), floor=hot, nbt="PersistenceRequired:1b", ticks=100)   # (and the magma burns it)
+    # One column in a pool of water: in and out of it sideways.
+    one = pool(1, 3) + tuple((0, y, 0, up) for y in range(3)) + ((0, -1, 0, sand),)
+    bu("one_item", "item", (-0.4, 2.0, 0.5), (0.12, 0.0, 0.0), blocks=one, ticks=140)
+    bu("one_stand", "armor_stand", (-0.4, 0.0, 0.5), (0.2, 0.0, 0.0), blocks=one, on_ground=True, ticks=140)
     return S
 
 

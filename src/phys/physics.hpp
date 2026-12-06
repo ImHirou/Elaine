@@ -31,7 +31,7 @@
 // A section without fluid costs none of that: World::wet says so before a cell is read.
 //
 // What is NOT here:
-//   * bubble columns; a float goal (a mob with a brain keeps itself up, here it sinks); swimming;
+//   * a float goal (a mob with a brain keeps itself up, here it sinks); swimming;
 //     what stands on a fluid (the strider is not moved at all);
 //   * health: what a tick did to something that has it - it came down from a height, its head is
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below

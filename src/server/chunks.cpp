@@ -323,8 +323,11 @@ void Game::post_process_chunks() {
             const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
             const world::FluidState held = world::fluid_of(state);
             if (held) tick_fluid(pos, world::fluid_type(held));
-            // LiquidBlock.tick is a bubble column over what makes one, which is not there yet.
-            if (world::block_info_of(state).kind == proto::gen::block_kind::kLiquid) continue;
+            // ("blockState.tick": LiquidBlock's - a source of water over what makes bubbles is a column of them.)
+            if (world::block_info_of(state).kind == proto::gen::block_kind::kLiquid) {
+                tick_block(state, pos);
+                continue;
+            }
             const world::BlockState shaped = update_from_neighbour_shapes(state, pos);
             if (shaped != state) set_block(pos, shaped, kUpdateKnownShape | kUpdateSkipContainer);  // (flags 276)
         }

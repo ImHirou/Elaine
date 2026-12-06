@@ -43,6 +43,7 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "CactusBlock"): "kInsideCactus",
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
+    ("entityInside", "BubbleColumnBlock"): "kInsideBubblesUp",   # carried up, or down (Entity.onInsideBubbleColumn)
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
 }
 # What hurts: read off these classes for every block, placeable or not - the world's generator
@@ -57,7 +58,8 @@ FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kF
 STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor"}
 STEP_ON_NOTHING = {"RedStoneOreBlock", "SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)
 #   BlockBehaviour.entityInside
-HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow"}
+HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
+                "BubbleColumnBlock": "kInsideBubblesUp"}   # (one that drags down: a state's, below)
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "WallHangingSignBlock",    # (the plank it hangs from, by its axis)
@@ -79,7 +81,8 @@ MATERIAL_FLAGS = [
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
-INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow"]
+INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",
+          "kInsideBubblesUp", "kInsideBubblesDown"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock"]
@@ -352,6 +355,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
     override("minecraft:pointed_dripstone", {"vertical_direction": ("up",), "thickness": ("tip",)},
              lambda m: m[:6] + ("kFallStalagmite", m[7]))
     override("minecraft:sweet_berry_bush", {"age": ("1", "2", "3")}, lambda m: m[:5] + ("kInsideBerries",) + m[6:])
+    override("minecraft:bubble_column", {"drag": ("true",)}, lambda m: m[:5] + ("kInsideBubblesDown",) + m[6:])
     # Air's material first: the entity code asks for the material of the block under an entity
     # in the air more often than for any other.
     order = sorted(range(len(materials)), key=lambda i: (materials[i] != default, i))

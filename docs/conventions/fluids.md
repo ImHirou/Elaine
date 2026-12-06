@@ -9,7 +9,7 @@ with a memory (`world::fluid_passes`, the search of `spread`) is held to the met
 `tests/unit/fluid_test.cpp`. What decides whether a block gives way to a fluid, or holds one, is a bit a state
 (`state::kFluidFacts`: a tag and an interface in vanilla) - never a list of blocks in code. A scenario that asks *when*
 freezes the game and steps it (`step_game` in run.py): a fluid is counted in game ticks. New behaviour gets its steps in the
-`water`, `lava`, `waterlogged` or `sponge` section of `tools/vanilla/block_probe.py` - the console's, on a floor of stone, out of
+`water`, `lava`, `waterlogged`, `sponge` or `bubbles` section of `tools/vanilla/block_probe.py` - the console's, on a floor of stone, out of
 the bots' reach - and is compared with the vanilla server (`compare.py block_probe -k water -k lava`) before it is called done.
 A class that says otherwise than `SimpleWaterloggedBlock` about taking and giving water is entered in `LIQUID_OVERRIDES`
 (gen_game.py) with what it says, which gen.py turns into a bit of `state::kFluidFacts`.

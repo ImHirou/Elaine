@@ -116,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1363,6 +1363,61 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(6, 3, 5), "minecraft:air"),
                              fill(at(-6, 0, 1), at(6, 0, 5), "minecraft:grass_block"),
                              fill(at(-6, -1, 1), at(6, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+        speed(rest_speed)
+
+    # ---- columns of bubbles (server/fluids.cpp): tick by tick - a second until the water over soul sand is one,
+    # five ticks until it is what a new block under it makes it - and an item that one carries.
+    section("bubbles")
+    if console and wanted():
+        at = place(47)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        step("the console builds a shaft of stone over soul sand, three sources in it: bubbles, a second on", ticks=26,
+             action=lambda: (fill(at(1, 1, 2), at(3, 3, 4), "minecraft:stone"), setblock(at(2, 0, 3), "minecraft:soul_sand"),
+                             fill(at(2, 1, 3), at(2, 3, 3), "minecraft:water")))
+        step("magma under it: they drag down, five ticks on", lambda: setblock(at(2, 0, 3), "minecraft:magma_block"), ticks=10)
+        step("a source set on top, walled in: it is of the column", ticks=10,
+             action=lambda: (fill(at(1, 4, 2), at(3, 4, 4), "minecraft:stone"), setblock(at(2, 4, 3), "minecraft:water")))
+        step("stone under it: water again", lambda: setblock(at(2, 0, 3), "minecraft:stone"), ticks=10)
+        step("soul sand again, and the lowest source taken out: nothing rises through the gap", ticks=30,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:soul_sand"), setblock(at(2, 1, 3), "minecraft:stone")))
+        step("the console sets a column of bubbles on dirt, and tells it of a change: water", ticks=10,
+             action=lambda: (fill(at(-3, 1, 2), at(-1, 1, 4), "minecraft:stone"), setblock(at(-2, 1, 3), "minecraft:bubble_column[drag=false]"),
+                             setblock(at(-2, 0, 3), "minecraft:dirt")))
+        step("a rising column four high, open at the top", ticks=26,
+             action=lambda: (fill(at(-5, 1, 6), at(-3, 4, 8), "minecraft:stone"), setblock(at(-4, 0, 7), "minecraft:soul_sand"),
+                             fill(at(-4, 1, 7), at(-4, 4, 7), "minecraft:water")))
+        # (Ten ticks: while it is in the water every move of it is told. What it is told in the air comes every
+        # twentieth tick of a count that begins a tick apart on the two servers - the afloat section's items stay wet too.)
+        step("an item on its bottom: carried up", ticks=10, follow=True,
+             action=lambda: console(f"summon minecraft:item {at(-4, 1, 7)[0] + 0.5} {at(-4, 1, 7)[1]} {at(-4, 1, 7)[2] + 0.5} "
+                                    '{Item:{id:"minecraft:stone",count:1},PickupDelay:32767s}'))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(6, 5, 9), "minecraft:air"),
+                             fill(at(-6, 0, 1), at(6, 0, 9), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- frosted ice (server/ice.cpp): when it is an age older is drawn, so the steps wait for the water it ends as;
+    # what a change beside it does at once is compared tick by tick.
+    section("ice")
+    if console and wanted():
+        at = place(48)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        water = mc.BLOCK["kWater"]
+        became = lambda cells: (lambda blocks: all(blocks.get(pos) == water for pos in cells))
+        step("noon, and stone under where the ice will be", ticks=4,
+             action=lambda: (console("time set 6000"), fill(at(-6, -1, 1), at(6, -1, 9), "minecraft:stone")))
+        step("a block of frosted ice in the ground: water in the end", lambda: setblock(at(2, 0, 3), "minecraft:frosted_ice"),
+             ticks=400, until=became([at(2, 0, 3)]), about=[at(2, 0, 3)])
+        step("the console fills a row of three", lambda: fill(at(-3, 0, 3), at(-1, 0, 3), "minecraft:frosted_ice"), ticks=4)
+        step("the console sets one, and one beside it", ticks=4,
+             action=lambda: (setblock(at(0, 0, 6), "minecraft:frosted_ice"), setblock(at(1, 0, 6), "minecraft:frosted_ice")))
+        plate = [at(x, 0, z) for x in (-5, -4, -3) for z in (6, 7, 8)]
+        step("the console fills three by three", lambda: fill(at(-5, 0, 6), at(-3, 0, 8), "minecraft:frosted_ice"), ticks=4)
+        step("...and all of it is water in the end", ticks=1200, until=became(plate), about=plate)
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-6, 0, 1), at(6, 0, 9), "minecraft:grass_block"), fill(at(-6, -1, 1), at(6, -1, 9), "minecraft:dirt")))
         speed(rest_speed)
 
     section("tnt")

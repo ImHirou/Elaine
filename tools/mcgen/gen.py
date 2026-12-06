@@ -2144,6 +2144,19 @@ namespace proto::gen {
         die("biome tag #produces_corals_from_bonemeal is missing or empty: read BoneMealItem.growWaterPlant again")
     meal_table.append(f"inline constexpr unsigned short kCoralBiomes[{len(coral_biomes)}] = {{" +
                       ", ".join(str(i) for i in coral_biomes) + "};\n}  // namespace water_meal\n\n")
+    # BubbleColumnBlock.getColumnState / canSurvive, LiquidBlock.tryScheduleBubbleBlockColumn: the blocks a column
+    # of bubbles stands on - and which way it goes over each. What it takes the place of is a source of water
+    # (#bubble_column_can_occupy, a fluid tag: server/fluids.cpp takes it for that).
+    if fluid_tags.get("minecraft:bubble_column_can_occupy") != [fluid_ids["minecraft:water"]]:
+        die("fluid tag #bubble_column_can_occupy is not minecraft:water alone: read BubbleColumnBlock.canOccupy again")
+    meal_table.append("// What a column of bubbles stands on (block ids): #enables_bubble_column_push_up, #enables_bubble_column_drag_down.\n"
+                      "namespace bubbles {\n")
+    for cname, tag in (("kPushUp", "enables_bubble_column_push_up"), ("kDragDown", "enables_bubble_column_drag_down")):
+        members = sorted(by_id[i]["name"] for i in tagged(tag))
+        meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
+                          ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
+                          "};  // " + ", ".join(m.split(":", 1)[1] for m in members) + "\n")
+    meal_table.append("}  // namespace bubbles\n\n")
     if sum(1 for x in ext_blocks if (ported_of[x["name"]] or (None,))[0] == "kCoralBlock") != len(tagged("coral_blocks")):
         die("#coral_blocks holds a block that is no CoralBlock: a sea pickle reads the tag off the kind")
     if no_bone_meal:

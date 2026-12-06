@@ -193,12 +193,25 @@ PORTED_BLOCKS = {
     "LeafLitterBlock": ("kSegmented", "kPlaceSegment", _SEGMENTS),
     # ---- fluids: the block a fluid is by itself (server/fluids.cpp; the flow is world/fluid.*). No
     # item places it - a bucket empties the fluid, /setblock sets the block (ITEMLESS_PORTED).
-    # Its block tick is the bubble column's, of which there is none; its random tick is lava's
+    # Its block tick is the bubble column's (BubbleColumnBlock below); its random tick is lava's
     # (RANDOM_TICK_GAPS); its collision shape is empty for whatever cannot stand on a fluid.
     "LiquidBlock": ("kLiquid", None, {
         "getCollisionShape", "getDrops", "getFluidState", "getRenderShape", "getShape", "isPathfindable", "isRandomlyTicking",
         "neighborChanged", "onPlace", "randomTick", "tick", "updateShape", "propagatesSkylightDown", "skipRendering",
         "createBlockStateDefinition"}),
+    # A column of bubbles: the water over soul sand or magma, as long as it is sources all the way (LiquidBlock
+    # asks for the tick that makes it, the column for the one that keeps it true: server/fluids.cpp). It is a
+    # source of water to everything else; a bucket takes it whole. What it does to what is in it is physics'
+    # (gen_physics.HURTS_INSIDE). No item; animateTick is the client's.
+    "BubbleColumnBlock": ("kBubbleColumn", None, {
+        "canSurvive", "entityInside", "getFluidState", "getRenderShape", "getShape", "tick", "updateShape", "animateTick",
+        "createBlockStateDefinition"}),
+    # Frosted ice (what the frost walker leaves; no item): four ages, older every second or two where it is light
+    # and few of its kind are around, and water at the end - or at once, when the ice beside it went and too
+    # little is left (server/ice.cpp). IceBlock.randomTick is not its own: it does not tick at random.
+    "FrostedIceBlock": ("kFrostedIce", None, {
+        "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
+        "playerDestroy"}),
     # ---- the sponge: it takes up the water around it when it is placed and when a block beside it
     # changes (SpongeBlock.tryAbsorbWater: server/fluids.cpp). A wet one dries where water does not stay.
     "SpongeBlock": ("kSponge", "kPlaceDefault", {"neighborChanged", "onPlace"}),
@@ -367,7 +380,8 @@ EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
-                   "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock"}
+                   "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock", "BubbleColumnBlock",
+                   "FrostedIceBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -412,7 +426,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
                "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot", "kCoralBlock", "kCoral",
-               "kCoralWallFan", "kSeagrass", "kSeaPickle"]
+               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -438,7 +452,8 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
 #   SlabBlock     a double slab takes none
 #   BarrierBlock  takes and gives water only at the hands of a player in creative mode
 #   LiquidBlock   is no SimpleWaterloggedBlock: the fluid's own block, taken whole if it is a source
-LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock"}
+#   BubbleColumnBlock   the same: a source of water, taken whole
+LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock"}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -461,6 +476,8 @@ STATE_LAYOUTS = {
     "minecraft:medium_amethyst_bud": _CLUSTER,
     "minecraft:large_amethyst_bud": _CLUSTER,
     "minecraft:amethyst_cluster": _CLUSTER,
+    "minecraft:bubble_column": [("drag", ["true", "false"])],
+    "minecraft:frosted_ice": [("age", ["0", "1", "2", "3"])],
     "minecraft:snow": [("layers", ["1", "2", "3", "4", "5", "6", "7", "8"])],
     # (LivingEntity.trapdoorUsableAsLadder: an open trapdoor over a ladder that hangs as it does)
     "minecraft:ladder": [("facing", ["north", "south", "west", "east"]), ("waterlogged", ["true", "false"])],

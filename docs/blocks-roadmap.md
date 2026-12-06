@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 994 blocks today. This file is that list, block class by block class,
+of what is **done**: 996 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (45 of 53 blocks)
+## 5. Fluids (47 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -288,13 +288,13 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   water_cauldron, powder_snow_cauldron
 - [x] **LiquidBlock** (2) - `getDrops`, `getFluidState`, `isRandomlyTicking`, `neighborChanged`, `onPlace`, `randomTick`, `tick`, `updateShape`  
   water, lava
-- [ ] **BubbleColumnBlock** (1) - `canSurvive`, `entityInside`, `getFluidState`, `tick`, `updateShape`  
+- [x] **BubbleColumnBlock** (1) - `canSurvive`, `entityInside`, `getFluidState`, `tick`, `updateShape`  
   bubble_column
 - [ ] **CauldronBlock** (1) - `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   cauldron
 - [ ] **ConduitBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `updateShape`  
   conduit
-- [ ] **FrostedIceBlock** (1) - `getCloneItemStack`, `neighborChanged`, `onPlace`, `playerDestroy`, `randomTick`, `tick`  
+- [x] **FrostedIceBlock** (1) - `getCloneItemStack`, `neighborChanged`, `onPlace`, `playerDestroy`, `randomTick`, `tick`  
   frosted_ice
 - [x] **KelpBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   kelp

@@ -2039,8 +2039,7 @@ tick queue under load and the random pass belong with the first claim that any o
 
 ### What is not there
 
-- **Of the fluids.** Bubble columns: water over soul sand or magma is water. Ice does not
-  melt. A block of an imported world that holds water and is of a class that is not ported (a
+- **Of the fluids.** Ice does not melt by itself (frosted ice does: `server/ice.cpp`). A block of an imported world that holds water and is of a class that is not ported (a
   ladder, leaves, a candle) neither takes water nor gives any. Fire: lava's random tick sets fire to what burns around it, and there is no fire - a
   gap with a name (`RANDOM_TICK_GAPS`), so lava lights no block (what falls into it burns: see "Physics"). A block of an imported world that is not placeable here and
   gives way to water (a lever, a rail) goes without a drop: what a block drops is known for
@@ -2337,8 +2336,7 @@ latter, and one cache miss an item was two thirds of the pass.
 ### Compared with vanilla, and what is not there
 
 - In a fluid: a mob sinks. On a vanilla server most of them float - a `FloatGoal`, which is a
-  jump as chance has it, so a brain - and here they walk on the bottom. No bubble columns (the
-  block is not there). The strider, which walks on lava, and the turtle, whose `MoveControl`
+  jump as chance has it, so a brain - and here they walk on the bottom. The strider, which walks on lava, and the turtle, whose `MoveControl`
   gives it a speed of its own in water and out of it (a turtle cannot be made to stand still
   on a vanilla server, so there is nothing to record), are among those that are not moved.
   What is heard: the splash of what goes into water,

@@ -923,7 +923,18 @@ class Game {
     i32 spread_delay(const world::FluidRules& r, proto::BlockPos pos, world::FluidState old, world::FluidState becomes);
     bool should_spread_liquid(proto::BlockPos pos, world::BlockState state);
     void liquid_changed(world::BlockState state, proto::BlockPos pos);
-    void liquid_shape_changed(world::BlockState state, proto::BlockPos pos, world::BlockState neighbour);
+    void liquid_shape_changed(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour);
+    static bool bubbles_occupy(world::BlockState state);
+    static bool bubbles_can_occupy(world::BlockState state);
+    void try_schedule_bubbles(proto::BlockPos pos, world::BlockState state, world::BlockState below);
+    bool bubbles_survive(proto::BlockPos pos) const;
+    void update_bubble_column(proto::BlockPos at, world::BlockState occupy, world::BlockState below);
+    void bubbles_shape_changed(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour);
+    // ---- frosted ice (server/ice.cpp)
+    void melt_ice(proto::BlockPos pos);
+    bool slightly_melt(world::BlockState state, proto::BlockPos pos);
+    bool fewer_frosted_than(proto::BlockPos pos, u32 limit) const;
+    void tick_frosted_ice(world::BlockState state, proto::BlockPos pos);
     bool place_liquid(proto::BlockPos pos, world::BlockState state, world::FluidState fluid);
     u32 pickup_block(proto::BlockPos pos, world::BlockState state, bool creative_player);
     void try_absorb_water(proto::BlockPos pos);

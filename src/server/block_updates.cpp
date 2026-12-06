@@ -330,6 +330,9 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
         }
         case block_kind::kLiquid: liquid_changed(state, pos); break;  // LiquidBlock: its fluid is ticked
         case block_kind::kSponge: try_absorb_water(pos); break;       // SpongeBlock: water has come beside it, perhaps
+        case block_kind::kFrostedIce:  // FrostedIceBlock: the ice beside it went, and too little is left - it melts
+            if (world::block_info(source_block).kind == block_kind::kFrostedIce && fewer_frosted_than(pos, 2)) melt_ice(pos);
+            break;
         case block_kind::kGate:
         case block_kind::kTrapdoor:
         case block_kind::kDoor: openable_neighbor_changed(state, pos, source_block); break;  // open while a signal arrives
@@ -423,7 +426,10 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             schedule_tick(pos, state, kFallDelay);
             return state;
         case block_kind::kLiquid:  // LiquidBlock: a source, or what has one beside it, flows on (server/fluids.cpp)
-            liquid_shape_changed(state, pos, neighbour);
+            liquid_shape_changed(state, pos, dir, neighbour);
+            return state;
+        case block_kind::kBubbleColumn:  // BubbleColumnBlock: it looks again whether it is still one
+            bubbles_shape_changed(state, pos, dir, neighbour);
             return state;
         default: return shaped_update(state, info, pos, dir, neighbour);  // server/block_shapes.cpp
     }
@@ -461,6 +467,9 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
             break;
         case block_kind::kCoral:
         case block_kind::kCoralWallFan: coral_die_tick(state, pos); break;  // a living coral: it looks for water
+        case block_kind::kFrostedIce:  // FrostedIceBlock: "scheduleTick(pos, this, Mth.nextInt(random, 60, 120))"
+            schedule_tick(pos, state, 60 + static_cast<i32>(random_int(61)));
+            break;
         default: break;
     }
 }
@@ -496,6 +505,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kCoral:
         case block_kind::kCoralWallFan: return coral_survives(state, info, pos);
         case block_kind::kSeaPickle: return sea_pickle_survives(pos);
+        case block_kind::kBubbleColumn: return bubbles_survive(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
             return world::face_sturdy(state_for_client({pos.x, pos.y + 1, pos.z}), world::kDown);
@@ -578,6 +588,13 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             if (!can_survive(state, pos)) break_block(pos, true);
             break;
         case block_kind::kLeaves: tick_leaves(state, pos); break;  // LeavesBlock: how far the log is now
+        case block_kind::kLiquid:  // LiquidBlock: a source of water over what makes bubbles is a column of them
+            // (updateColumn(column, level, pos, below) reads what is there now: a chunk's first tick comes with what was.)
+            if (bubbles_occupy(state))
+                update_bubble_column(pos, state_for_client(pos), state_for_client({pos.x, pos.y - 1, pos.z}));
+            break;
+        case block_kind::kBubbleColumn: update_bubble_column(pos, state, state_for_client({pos.x, pos.y - 1, pos.z})); break;
+        case block_kind::kFrostedIce: tick_frosted_ice(state, pos); break;  // server/ice.cpp
         case block_kind::kCoralBlock:
         case block_kind::kCoral:
         case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;  // dead, out of water

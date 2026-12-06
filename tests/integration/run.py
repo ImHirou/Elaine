@@ -6076,6 +6076,83 @@ def seagrass_and_sea_pickles(srv: Server):
     assert a.level_events[events:] == [(1505, (8, -61, 5), 15, False)]
 
 
+@test()
+def bubble_columns(srv: Server):
+    """A source of water over soul sand is a column of bubbles a second on, and so is every source over it; the
+    column is what the block under it makes it - five ticks after that changed: bubbles that drag down over
+    magma, water again over stone (LiquidBlock.tick, BubbleColumnBlock.updateColumn)."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+    up, down, water = B["kBubbleColumn"] + 1, B["kBubbleColumn"], B["kWater"]      # `drag`: true, false
+    shaft = [(8, y, 12) for y in (-60, -59, -58)]
+    for line in ("fill 7 -60 11 9 -58 13 stone", "setblock 8 -61 12 soul_sand", "fill 8 -60 12 8 -58 12 water"):
+        run_command(a, line)
+    assert step_game(a, 19) == {}
+    assert step_game(a, 1) == {pos: up for pos in shaft}
+    assert step_game(a, 40) == {}
+    run_command(a, "setblock 8 -61 12 magma_block")
+    assert step_game(a, 4) == {}
+    assert step_game(a, 1) == {pos: down for pos in shaft}
+    # A source set onto the column is of it five ticks on; water that is no source is not.
+    run_command(a, "setblock 8 -57 12 stone")
+    assert run_command(a, "setblock 8 -57 12 water")["blocks"] == {(8, -57, 12): water}
+    got = step_game(a, 5)
+    assert got.get((8, -57, 12)) == down, got
+    run_command(a, "fill 7 -57 11 9 -57 13 stone")
+    run_command(a, "setblock 8 -61 12 stone")
+    assert step_game(a, 4) == {}
+    assert step_game(a, 1) == {pos: water for pos in shaft}
+    assert step_game(a, 40) == {}
+    # /setblock sets one anywhere; where nothing makes bubbles it is water five ticks after it hears of a change.
+    assert run_command(a, "setblock 8 -60 12 bubble_column[drag=false]")["blocks"] == {(8, -60, 12): up}
+    run_command(a, "setblock 8 -61 12 dirt")
+    assert step_game(a, 5) == {(8, -60, 12): water}
+
+
+@test()
+def frosted_ice_melts(srv: Server):
+    """Frosted ice is an age older every second or two where it is light, and water after its fourth; one that
+    hears the ice beside it go, with fewer than two of its kind left around it, melts at once (FrostedIceBlock.tick,
+    neighborChanged)."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+    ice, water = B["kFrostedIce"], B["kWater"]
+    run_command(a, "time set 6000")
+    at = (8, -61, 12)                                   # in the ground: the water it leaves stays where it is
+    assert run_command(a, "setblock 8 -61 12 frosted_ice")["blocks"] == {at: ice}
+    assert step_game(a, 59) == {}                       # "Mth.nextInt(random, 60, 120)" until its first tick
+    ages = []
+    for _ in range(40):
+        got = step_game(a, 10)
+        assert set(got) <= {at}, got
+        ages += list(got.values())
+        if water in ages:
+            break
+    assert ages == [ice + 1, ice + 2, ice + 3, water], ages
+    assert step_game(a, 60) == {}
+    # One that hears the ice beside it go, with fewer than two of its kind left around it, melts at once. A change
+    # is "the block beside you is now this" from /setblock and /fill, as in vanilla: the second of two set side
+    # by side melts the first, which melts the second - and a row that is filled is water as it is filled.
+    assert run_command(a, "setblock 4 -61 9 frosted_ice")["blocks"] == {(4, -61, 9): ice}
+    assert run_command(a, "setblock 5 -61 9 frosted_ice")["blocks"] == {(4, -61, 9): water, (5, -61, 9): water}
+    assert run_command(a, "fill 10 -61 9 12 -61 9 frosted_ice")["blocks"] == {(x, -61, 9): water for x in (10, 11, 12)}
+    # Two by two it stands (each has two of its kind beside it) until its ticks take it.
+    plate = {(x, -61, z): ice for x in (3, 4) for z in (4, 5)}
+    assert run_command(a, "fill 3 -61 4 4 -61 5 frosted_ice")["blocks"] == plate
+    seen: dict = {}
+    for _ in range(12):
+        seen.update(step_game(a, 100))
+        if all(seen.get(pos) == water for pos in plate):
+            break
+    else:
+        raise AssertionError(f"twelve hundred ticks and ice is left: {seen}")
+    # In the dark it stays as it is: under a roof, at night.
+    run_command(a, "time set 18000")
+    run_command(a, "fill 11 -60 11 13 -60 13 stone")
+    assert run_command(a, "setblock 12 -61 12 frosted_ice")["blocks"] == {(12, -61, 12): ice}
+    assert step_game(a, 150) == {}
+
+
 LAVA_FIZZ = 1501    # LevelEvent.LAVA_FIZZ
 
 

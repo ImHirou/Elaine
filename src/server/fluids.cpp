@@ -6,7 +6,9 @@
 //   FlowingFluid.tick, spread, spreadToSides, spreadTo; WaterFluid and LavaFluid (their numbers,
 //   beforeDestroyingBlock, getSpreadDelay, LavaFluid.spreadTo)
 //   LiquidBlock.onPlace, neighborChanged, updateShape, shouldSpreadLiquid (the hooks that ask
-//   for a fluid's tick: called from server/block_updates.cpp)
+//   for a fluid's tick: called from server/block_updates.cpp), tick, shouldBubbleColumnOccupy,
+//   tryScheduleBubbleBlockColumn; BubbleColumnBlock (updateColumn, canOccupy, getColumnState,
+//   canSurvive, updateShape, tick, pickupBlock)
 // What a fluid asks of the world before it moves - getNewLiquid, getSpread and the rest - is
 // world/fluid.hpp: functions of the blocks alone. What it then does is here, and all of it is
 // Game::set_block: a cell of fluid is a block (FluidState.createLegacyBlock), so its neighbours
@@ -28,11 +30,15 @@
 // (Game::update_shape), flows out through what the block's shape leaves open, and is put into it
 // where a source would form (place_liquid). The sponge takes water up (try_absorb_water).
 //
+// Bubbles: a source of water over soul sand or magma asks for a tick of its block a second on,
+// and is a column of bubbles then - a block of its own, a source of water still - and so is every
+// source over it, as far up as they are sources. The column looks again five ticks after the
+// block under it changed, or after a source came to lie on its top: it is what the block under
+// it makes it - bubbles that rise, bubbles that drag down, or water again.
+//
 // What is NOT here:
 //   * a block of an imported world that holds water and whose class is not ported (a trapdoor,
 //     leaves): it takes no water and gives none, as it does nothing else;
-//   * bubble columns (LiquidBlock.tick, tryScheduleBubbleBlockColumn): water over soul sand or
-//     magma is water;
 //   * lava's random tick (LavaFluid.randomTick: it sets fire to what burns around it): there is
 //     no fire;
 //   * what a block that is not placeable would drop when water washes it away: such a block of
@@ -216,6 +222,10 @@ bool Game::place_liquid(BlockPos pos, BlockState state, FluidState held) {
 // hands of a player in creative mode only).
 u32 Game::pickup_block(BlockPos pos, BlockState state, bool creative_player) {
     const world::BlockInfo& info = world::block_info_of(state);
+    if (info.kind == block_kind::kBubbleColumn) {  // BubbleColumnBlock.pickupBlock: it is a source of water
+        set_block(pos, world::kAir);
+        return proto::gen::item::kWaterBucket;
+    }
     if (info.kind == block_kind::kLiquid) {
         if (state != info.first_state) return 0;  // LEVEL 0: the source
         set_block(pos, world::kAir);
@@ -297,18 +307,91 @@ void Game::wet_sponge_placed(BlockPos pos) {
                (1.0f + random_float() * 0.2f) * 0.7f);
 }
 
-// LiquidBlock.onPlace and neighborChanged: the fluid of the block asks for its tick.
+// LiquidBlock.onPlace and neighborChanged: the fluid of the block asks for its tick - and a
+// source of water over what makes bubbles for the one that makes it a column of them.
 void Game::liquid_changed(BlockState state, BlockPos pos) {
-    if (!should_spread_liquid(pos, state)) return;
-    const FluidState held = world::fluid_of(state);
-    schedule_fluid_tick(pos, world::fluid_type(held), fluid_rules(world::fluid_family(held)).tick_delay);
+    if (should_spread_liquid(pos, state)) {
+        const FluidState held = world::fluid_of(state);
+        schedule_fluid_tick(pos, world::fluid_type(held), fluid_rules(world::fluid_family(held)).tick_delay);
+    }
+    if (bubbles_occupy(state)) try_schedule_bubbles(pos, state, state_for_client({pos.x, pos.y - 1, pos.z}));
 }
 
 // LiquidBlock.updateShape: a source, or a cell beside which a source has appeared, is ticked.
-void Game::liquid_shape_changed(BlockState state, BlockPos pos, BlockState neighbour) {
+void Game::liquid_shape_changed(BlockState state, BlockPos pos, u32 dir, BlockState neighbour) {
     const FluidState held = world::fluid_of(state);
-    if (!world::fluid_source(held) && !world::fluid_source(world::fluid_of(neighbour))) return;
-    schedule_fluid_tick(pos, world::fluid_type(held), fluid_rules(world::fluid_family(held)).tick_delay);
+    if (world::fluid_source(held) || world::fluid_source(world::fluid_of(neighbour)))
+        schedule_fluid_tick(pos, world::fluid_type(held), fluid_rules(world::fluid_family(held)).tick_delay);
+    if (dir == world::kDown && bubbles_occupy(state)) try_schedule_bubbles(pos, state, neighbour);
+}
+
+// ---------------------------------------------------------------------------- bubbles
+
+namespace {
+
+// 1: bubbles rise over it (#enables_bubble_column_push_up: soul sand); 2: they drag down
+// (#enables_bubble_column_drag_down: magma); 0: neither.
+u32 makes_bubbles(BlockState s) {
+    const u32 block = world::block_of(s);
+    for (const u16 b : gen::bubbles::kPushUp)
+        if (b == block) return 1;
+    for (const u16 b : gen::bubbles::kDragDown)
+        if (b == block) return 2;
+    return 0;
+}
+
+}  // namespace
+
+// LiquidBlock.shouldBubbleColumnOccupy: a source of water (#bubble_column_can_occupy), which fills
+// its block.
+bool Game::bubbles_occupy(BlockState state) {
+    return world::block_info_of(state).kind == block_kind::kLiquid && world::holds_water_source(state);
+}
+
+// BubbleColumnBlock.canOccupy: more of the column, or such a source.
+bool Game::bubbles_can_occupy(BlockState state) {
+    return world::block_info_of(state).kind == block_kind::kBubbleColumn || bubbles_occupy(state);
+}
+
+// LiquidBlock.tryScheduleBubbleBlockColumn: over what makes bubbles, a tick of the block a second on.
+void Game::try_schedule_bubbles(BlockPos pos, BlockState state, BlockState below) {
+    if (makes_bubbles(below)) schedule_tick(pos, state, 20);
+}
+
+// BubbleColumnBlock.canSurvive: on more of itself, or on what makes bubbles.
+bool Game::bubbles_survive(BlockPos pos) const {
+    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
+    return world::block_info_of(below).kind == block_kind::kBubbleColumn || makes_bubbles(below) != 0;
+}
+
+// BubbleColumnBlock.updateColumn(column, level, at, occupy, below): the cell at `at`, if it is one a
+// column takes, is what the block under it makes it (getColumnState: as the column under it;
+// rising over soul sand, dragging over magma; else water again - or, if it was water, as it was),
+// and so is every such cell above it, up to the first that is that already. Set without telling
+// the neighbours (flags 2): they take their shapes, which is how the next one up hears.
+void Game::update_bubble_column(BlockPos at, BlockState occupy, BlockState below) {
+    if (!bubbles_can_occupy(occupy)) return;
+    const world::BlockInfo& column = world::block_info_of(static_cast<BlockState>(blk::kBubbleColumn));
+    const u32 makes = makes_bubbles(below);
+    BlockState to = occupy;
+    if (world::block_info_of(below).kind == block_kind::kBubbleColumn)
+        to = below;
+    else if (makes)
+        to = static_cast<BlockState>(column.first_state + (makes == 2 ? 0 : 1));  // `drag`: true, false
+    else if (world::block_info_of(occupy).kind == block_kind::kBubbleColumn)
+        to = static_cast<BlockState>(blk::kWater);
+    set_block(at, to, kUpdateClients);
+    for (BlockPos pos{at.x, at.y + 1, at.z}; bubbles_can_occupy(state_for_client(pos)); ++pos.y)
+        if (!set_block(pos, to, kUpdateClients)) return;
+}
+
+// BubbleColumnBlock.updateShape: its water asks for its tick; and where it cannot stay, the block
+// under it changed, or a source that is no column came to lie on it, it looks again five ticks on.
+void Game::bubbles_shape_changed(BlockState state, BlockPos pos, u32 dir, BlockState neighbour) {
+    schedule_fluid_tick(pos, fluid::kWater, fluid_rules(fluid::kWaterFamily).tick_delay);
+    if (!bubbles_survive(pos) || dir == world::kDown ||
+        (dir == world::kUp && world::block_info_of(neighbour).kind != block_kind::kBubbleColumn && bubbles_can_occupy(neighbour)))
+        schedule_tick(pos, state, 5);
 }
 
 }  // namespace server
