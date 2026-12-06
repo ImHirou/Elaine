@@ -94,7 +94,7 @@ upgrade old worlds before importing them. Rules:
   (on Windows the probes take the JDK mcgen finds, and reach a console through a relay where Linux has a FIFO:
   `tools/vanilla/host.py`, `docs/conventions/platforms.md`).
   The probes in `tools/vanilla/` (`entity_probe.py`, `inventory_probe.py`, `swing_probe.py`,
-  `component_probe.py`, `container_probe.py`, `command_probe.py`) record one scripted session on a server and its console;
+  `component_probe.py`, `container_probe.py`, `loot_probe.py`, `command_probe.py`) record one scripted session on a server and its console;
   `tools/vanilla/compare.py command_probe component_probe` starts both servers, records
   each probe on the two side by side, diffs and stops them (`-k give -k nbt`: only those parts of a probe; `--noise`:
   all of it twice, and each server against itself - what differs there is the probe's noise, not a difference). A probe

@@ -451,7 +451,23 @@ def a_structure_is_in_the_world(srv):
     at = len(srv.read_log())
     srv.console(f"data get block {x} {y} {z}")
     said = srv.wait_log(f"{x}, {y}, {z} has the following block data", since=at)[at:]
-    assert 'LootTable: "minecraft:chests/buried_treasure"' in said and "LootTableSeed: " in said, said
+    assert 'LootTable: "minecraft:chests/buried_treasure"' in said and "LootTableSeed: 8700036683355984946L" in said, said
+    # Dug out and looked into, it holds what vanilla's table makes by that seed (the jar's own answer:
+    # WorldgenLoot.java with WORLDGEN_LOOT_AT) - a heart of the sea among it.
+    srv.console(f"setblock {x} {y + 1} {z} air")       # (a chest under something solid stays shut)
+    srv.console(f"setblock {x} {y + 2} {z} air")
+    taken_to(srv, c, "Alice", x, y + 1, z, 4)
+    collect(c)
+    click(c, (x, y, z), 1, seq=1)
+    collect(c)
+    treasure = {0: ("kEmerald", 1), 1: ("kEmerald", 1), 2: ("kEmerald", 1), 3: ("kIronIngot", 1), 4: ("kCookedSalmon", 1), 5: ("kDiamond", 1),
+                6: ("kIronIngot", 1), 7: ("kDiamond", 1), 8: ("kIronIngot", 1), 9: ("kEmerald", 1), 10: ("kCookedSalmon", 1),
+                11: ("kEmerald", 1), 12: ("kCookedCod", 1), 13: ("kHeartOfTheSea", 1), 14: ("kIronIngot", 2), 15: ("kPotion", 1),
+                16: ("kEmerald", 2), 17: ("kGoldIngot", 1), 18: ("kIronIngot", 1), 19: ("kCookedCod", 1), 20: ("kEmerald", 1),
+                21: ("kEmerald", 5), 22: ("kIronIngot", 1), 23: ("kIronIngot", 1), 24: ("kIronIngot", 1), 25: ("kIronIngot", 1),
+                26: ("kIronIngot", 2)}
+    assert c.window and holds(c.window, treasure), c.window
+    assert list(c.window["slots"][15][2]) == ["kPotionContents"], c.window["slots"][15]     # water breathing
     with open(os.path.join(srv.world, "world.json")) as f:
         structures = json.load(f)["generator"]["structures"]
     assert "minecraft:buried_treasure" in structures and "minecraft:swamp_hut" in structures, structures
@@ -10397,8 +10413,14 @@ def block_entity_tags():
         assert run_command(a, "data get block 8 -60 12 foo")["said"] == [failure(tr("arguments.nbtpath.nothing_found", "foo"))]
         # The same again changes nothing, and that is a failure; a tag that is not loaded is said to be, before a block is touched.
         assert run_command(a, line)["said"] == [failure(tr("commands.setblock.failed"))]
-        got = run_command(a, 'setblock 8 -60 14 chest{LootTable:"chests/simple_dungeon"}')
-        assert got["said"] == [failure("Loot tables of containers are not supported by this server yet")] and not got["blocks"], got
+        # A chest that names a loot table is one that is still to be filled (a_chest_is_filled_from_its_loot_table):
+        # the table by its whole name, no seed where there is none, and nothing of what it is said to hold.
+        got = run_command(a, 'setblock 8 -60 14 chest{LootTable:"chests/simple_dungeon",LootTableSeed:0L,Items:[{id:"stone"}]}')
+        assert got["said"] == [tr("commands.setblock.success", 8, -60, 14)], got
+        assert data((8, -60, 14), "LootTable") == '"minecraft:chests/simple_dungeon"'
+        for gone in ("LootTableSeed", "Items"):
+            assert run_command(a, f"data get block 8 -60 14 {gone}")["said"] == [failure(tr("arguments.nbtpath.nothing_found", gone))]
+        assert run_command(a, "setblock 8 -60 14 air")["said"] == [tr("commands.setblock.success", 8, -60, 14)]
         got = run_command(a, 'setblock 8 -60 14 chest{Items:[{id:"apple",components:{food:{nutrition:1,saturation:1}}}]}')
         assert got["said"] == [failure("Items with components this server does not read are not supported by this server yet")], got
 
@@ -10440,13 +10462,14 @@ def block_entity_tags():
         box = {"Items": '[{count: 5, Slot: 2b, id: "minecraft:stone"}]', "CustomName": '"Box"',
                "components": '{"minecraft:rarity": "rare"}'}
         assert held(placed) == box, held(placed)
-        # ...and one whose item names a loot table is not placed.
+        # ...and one whose item names a loot table is a chest that names it (RandomizableContainerBlockEntity.applyImplicitComponents).
         a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kChest"], 1, {
             "kContainerLoot": mc.nbt({"loot_table": "minecraft:chests/simple_dungeon"})}))
         settle(a)
         click(a, (10, -61, 10), 1, seq=4)
         collect(a)
-        assert run_command(a, "data get block 10 -60 10")["said"] == [failure(tr("commands.data.block.invalid"))]
+        assert data((10, -60, 10), "LootTable") == '"minecraft:chests/simple_dungeon"'
+        assert run_command(a, "setblock 10 -60 10 air")["said"] == [tr("commands.setblock.success", 10, -60, 10)]
 
         # ---- and all of it is there when the server is.
         assert srv.stop() == 0, srv.read_log()
@@ -10932,6 +10955,154 @@ def pick_entity(srv: Server):
     got = pick(stand)
     assert got and got[0][0] == "set_held_slot" and c.slots[36 + c.held_slot] == plain("kArmorStand"), got
     assert pick(item) == [] and pick(far) == [] and pick(4000) == []
+
+
+# What the jar's LootTable.fill puts into 27 empty slots (tools/mcgen/extract/WorldgenLoot.java with
+# WORLDGEN_TEXTS: its own text of every slot, copied here by hand - never what this server made):
+# minecraft:chests/simple_dungeon by the seed 6334925817008931499...
+DUNGEON_SEED = 6334925817008931499
+DUNGEON_BY_SEED = {0: ("kRottenFlesh", 1), 1: ("kRottenFlesh", 1), 4: ("kIronHorseArmor", 1), 7: ("kRottenFlesh", 1), 8: ("kString", 3),
+                   9: ("kGunpowder", 1), 10: ("kEnchantedBook", 1), 11: ("kCoal", 3), 12: ("kGunpowder", 1), 15: ("kCoal", 1),
+                   17: ("kString", 1), 19: ("kString", 1), 21: ("kString", 1), 24: ("kString", 1), 25: ("kRottenFlesh", 1),
+                   26: ("kIronHorseArmor", 1)}
+# ...and by the sequence of the world whose seed is 20261123, twice in a row: what two chests without
+# a seed hold, the first that is looked into and the next.
+DUNGEON_BY_SEQUENCE = (
+    {0: ("kGunpowder", 1), 1: ("kNameTag", 1), 2: ("kRedstone", 1), 3: ("kLeather", 2), 4: ("kString", 1), 6: ("kString", 1),
+     8: ("kString", 1), 11: ("kString", 1), 12: ("kString", 1), 13: ("kString", 1), 14: ("kString", 1), 15: ("kRedstone", 1),
+     19: ("kString", 1), 20: ("kLeather", 2), 22: ("kLeather", 1), 24: ("kGunpowder", 1), 26: ("kLeather", 1)},
+    {0: ("kGoldIngot", 1), 1: ("kRottenFlesh", 5), 2: ("kBread", 1), 3: ("kBone", 1), 4: ("kIronIngot", 3), 5: ("kIronHorseArmor", 1),
+     6: ("kWheat", 1), 9: ("kWheat", 1), 10: ("kRottenFlesh", 1), 12: ("kIronIngot", 1), 13: ("kLeather", 1), 14: ("kRottenFlesh", 1),
+     17: ("kWheat", 1), 18: ("kRottenFlesh", 1), 19: ("kLeather", 1), 21: ("kRottenFlesh", 1), 23: ("kBone", 1), 25: ("kLeather", 2),
+     26: ("kMusicDisc13", 1)})
+
+
+def holds(window: dict, want: dict) -> bool:
+    """The 27 slots of a chest's screen are these stacks (item and count; what a stack carries is the caller's to look at)."""
+    got = {slot: (stack[0], stack[1]) for slot, stack in enumerate(window["slots"][:27]) if stack is not None}
+    return got == {slot: (I[item], count) for slot, (item, count) in want.items()}
+
+
+@test()
+def a_chest_is_filled_from_its_loot_table():
+    """A chest that names a loot table (RandomizableContainer) says so until somebody looks: then it is
+    filled as vanilla fills it - by its seed, or by the world's sequence of that table, which goes
+    on from chest to chest and across a restart - and holds stacks like any other. A spectator is
+    not shown it; breaking it spills what the table made; an item that names a table makes such a chest."""
+    world = tempfile.mkdtemp(prefix="world-loot-")
+    srv = None
+    table = '"minecraft:chests/simple_dungeon"'
+    seeded, kept, first, second, spilled, placed = (8, -60, 12), (10, -60, 12), (12, -60, 12), (6, -60, 12), (8, -60, 14), (10, -60, 14)
+
+    def said_of(pos: tuple) -> str:
+        at = len(srv.read_log())
+        srv.console("data get block %d %d %d" % pos)
+        return srv.wait_log("%d, %d, %d has the following block data" % pos, since=at)[at:]
+
+    def look_into(c: Client, pos: tuple, seq: int) -> dict:
+        click(c, pos, 1, seq=seq)
+        collect(c)
+        assert c.window and c.window["type"] == "kGeneric9x3", c.window
+        return c.window
+
+    try:
+        srv = Server(EXE, world=world, level_seed=20261123)
+        a, b = srv.client(), srv.client()
+        join(a, "Alice")
+        join(b, "Bob")
+        a.expect("player_info_update")
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        for pos in (seeded, kept, spilled):
+            srv.console("setblock %d %d %d chest{LootTable:%s,LootTableSeed:%dL}" % (*pos, table, DUNGEON_SEED))
+        for pos in (first, second):
+            srv.console("setblock %d %d %d chest{LootTable:%s,Items:[{Slot:0b,id:\"stone\"}]}" % (*pos, table))
+        collect(a), collect(b)
+        # Unopened it is its table and its seed, and nothing else: what a tag says it holds beside a table is not read.
+        said = said_of(seeded)
+        assert f"LootTable: {table}" in said and f"LootTableSeed: {DUNGEON_SEED}L" in said and "Items" not in said, said
+        said = said_of(first)
+        assert f"LootTable: {table}" in said and "LootTableSeed" not in said and "Items" not in said, said
+
+        # A spectator is told that it cannot look, and the chest stays as it was.
+        srv.console("gamemode spectator Bob")
+        mode_packets(a), mode_packets(b)
+        settle(a, b)
+        mark = len(b.chat)
+        click(b, seeded, 1, seq=1)
+        collect(b)
+        assert b.window is None and b.chat[mark:] == [("system", {"color": "red", "translate": "container.spectatorCantOpen"}, True)], b.chat[mark:]
+        assert f"LootTable: {table}" in said_of(seeded)
+
+        # Alice looks: what the table makes by that seed, where LootTable.fill puts it.
+        w = look_into(a, seeded, 1)
+        assert holds(w, DUNGEON_BY_SEED), w["slots"][:27]
+        book = w["slots"][10]
+        assert list(book[2]) == ["kStoredEnchantments"] and list(book[2]["kStoredEnchantments"].values()) == [1], book   # knockback I
+        close_window(a)
+        said = said_of(seeded)
+        assert "LootTable" not in said and 'id: "minecraft:enchanted_book"' in said and 'Slot: 26b' in said, said
+        # ...and now the spectator may look as well: it is a chest of stacks.
+        click(b, seeded, 1, seq=2)
+        collect(b)
+        assert b.window and holds(b.window, DUNGEON_BY_SEED), b.window
+        close_window(b)
+
+        # Without a seed: the world's sequence of the table - this chest first.
+        w = look_into(a, first, 2)
+        assert holds(w, DUNGEON_BY_SEQUENCE[0]), w["slots"][:27]
+        close_window(a)
+
+        # Broken unopened, it spills what the table made (Containers.dropContents asks for each stack).
+        a.send("player_action", varint(0) + mc.pack_block_pos(*spilled) + b"\x01" + varint(3))
+        collect(a, ticks=4)
+        lying: dict = {}
+        for e in of_type(a, "kItem").values():
+            item, count, _ = e.data[mc.ITEM_DATA["kItem"]][1]
+            lying[item] = lying.get(item, 0) + count
+        want: dict = {}
+        for item, count in DUNGEON_BY_SEED.values():
+            want[I[item]] = want.get(I[item], 0) + count
+        assert lying == want, (lying, want)
+        srv.console("kill @e[type=item]")
+        collect(a)
+
+        # An item that names a table (CONTAINER_LOOT) makes a chest that names it.
+        srv.console('give Alice chest[container_loot={loot_table:%s,seed:%dL}]' % (table, DUNGEON_SEED))
+        collect(a)
+        click(a, (placed[0], placed[1] - 1, placed[2]), 1, seq=4)
+        collect(a)
+        said = said_of(placed)
+        assert f"LootTable: {table}" in said and f"LootTableSeed: {DUNGEON_SEED}L" in said, said
+        assert holds(look_into(a, placed, 5), DUNGEON_BY_SEED)
+        close_window(a)
+
+        # The server stops and starts: a chest nobody looked into still names its table, and the
+        # sequence goes on where it was.
+        assert srv.stop() == 0, srv.read_log()
+        with open(os.path.join(world, "world.json")) as f:
+            assert list(json.load(f)["random_sequences"]) == ["minecraft:chests/simple_dungeon"]
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        said = said_of(kept)
+        assert f"LootTable: {table}" in said and f"LootTableSeed: {DUNGEON_SEED}L" in said and "Items" not in said, said
+        assert holds(look_into(a, kept, 1), DUNGEON_BY_SEED)
+        close_window(a)
+        assert holds(look_into(a, seeded, 2), DUNGEON_BY_SEED)       # ...and one that was looked into holds what it held
+        close_window(a)
+        w = look_into(a, second, 3)
+        assert holds(w, DUNGEON_BY_SEQUENCE[1]), w["slots"][:27]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()   # (whatever went wrong: no server is left behind)
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()

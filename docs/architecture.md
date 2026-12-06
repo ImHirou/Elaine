@@ -1040,9 +1040,29 @@ that is none, an item that is none, a name that is no text). It is the one way i
   left of the stack's patch becomes the block entity's own `components`;
 - a block entity of an imported world, when its chunk is read (below).
 
-What a tag asks for that this server cannot do - a loot table to roll when the chest is first
-opened, a stack or a text it does not read - is refused before a block is touched, in words of
-our own; an imported one stays the tag it is.
+What a tag asks for that this server cannot do - a stack or a text it does not read - is refused
+before a block is touched, in words of our own; an imported one stays the tag it is.
+
+**A chest that names a loot table** (`RandomizableContainer`: `LootTable` and `LootTableSeed` in
+its tag - which is what generation leaves in a dungeon, a mineshaft, a camp) has no field of its
+own for it: the two entries stay in what the chest keeps beside its stacks (`Chest::keep`, the tag
+that holds its name and its lock), so the chunk format did not change, a chest saves them back
+as `trySaveLootTable` does - and no `Items` - and one that an earlier server kept whole as a tag
+becomes a chest when its chunk is read (`adopt_kept_block_entity`). What a tag says the chest
+holds beside a table is not read, as in vanilla. `Game::unpack_loot` is `unpackLootTable`: called
+before a menu is made of the chest (each half of a pair, the first one first) and before it
+spills, it takes the two entries out and fills the 27 slots by `loot::fill` (`LootTable.fill`:
+"Mining and loot" in docs/conventions) - with a `LegacyRandomSource` of the seed, or, for a seed
+of 0, the world's sequence of that table (`RandomSequences`: a Xoroshiro state per name, begun
+from the world's seed and the name's MD5, kept in `world.json` and drawn on from chest to chest).
+The place it is filled at is the block: the biome there (`Game::biome_at`, `BiomeManager.getBiome`
+over the chunks that are loaded) is what a table's `location_check` is asked about. A spectator
+is not shown such a chest (`RandomizableContainerBlockEntity.canOpen`) and is told so over the
+hotbar. Known differences: a table that is not one of the jar's tables of containers - a data
+pack's, or one of another kind that a command named - fills nothing, where vanilla would run the
+second; nothing else reads a chest's slots yet (no hopper, no comparator), so nothing else fills
+one; and a table's map to a structure is not made (`exploration_map`: the stack is thrown away,
+which is what vanilla does where no structure is found).
 
 `Game::set_block` is the one door every block change of the game goes through, and the port of
 what `LevelChunk.setBlockState` and `Level.setBlock` do around a change: the old block's block
@@ -3000,8 +3020,8 @@ block state is saved as its block's name alone when it is the default one and as
   components, no name, no lock); otherwise it travels as its tag and is loaded when its chunk
   is first read, on the tick thread, where the item codecs may be used
   (`Game::adopt_kept_block_entity`): its name, its lock, its components and the components of
-  what it holds come with it. One that names a loot table, or holds a stack this server does
-  not read, stays its tag - as every other kind of block entity does: a client is told that
+  what it holds come with it (a loot table too: it is filled when somebody looks). One that holds
+  a stack this server does not read stays its tag - as every other kind of block entity does: a client is told that
   it is there, and it does nothing, rather than open as if it were something else.
 - **The scheduled ticks of its fluids** (`fluid_ticks`: `SavedTick`, the fluid by name): read, and
   due so many ticks after the chunk ticks again - unless the list holds anything that is not a

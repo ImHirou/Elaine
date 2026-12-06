@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/types.hpp"
 #include "item/codec.hpp"
@@ -60,8 +61,9 @@ std::string text_of(const ItemStack& stack) {
     return text;
 }
 
-// LootContext.Builder.withOptionalRandomSeed: RandomSource.create(seed), a LegacyRandomSource.
-server::loot::Context context_of(worldgen::LegacyRandom& random) {
+// The context of a container without a place, drawing from `random`.
+template <class Random>
+server::loot::Context context_of(Random& random) {
     static const ItemStack kNoTool;
     server::loot::Context ctx{
         world::kAir,
@@ -69,18 +71,30 @@ server::loot::Context context_of(worldgen::LegacyRandom& random) {
         false,
         &random,
         [](void*, i32) { return world::kAir; },
-        [](void* user) { return static_cast<worldgen::LegacyRandom*>(user)->next_float(); },
-        [](void* user, u32 bound) {
-            return static_cast<u32>(static_cast<worldgen::LegacyRandom*>(user)->next_int(static_cast<i32>(bound)));
-        }};
-    ctx.next_bool = [](void* user) { return static_cast<worldgen::LegacyRandom*>(user)->next_boolean(); };
+        [](void* user) { return static_cast<Random*>(user)->next_float(); },
+        [](void* user, u32 bound) { return static_cast<u32>(static_cast<Random*>(user)->next_int(static_cast<i32>(bound))); }};
+    ctx.next_bool = [](void* user) { return static_cast<Random*>(user)->next_boolean(); };
     return ctx;
+}
+
+// LootTable.fill of 27 empty slots: the number made of them, as the script makes it.
+u64 filled(const server::loot::Context& ctx, u32 table, std::FILE* texts, const std::string& what) {
+    ItemStack slots[27];
+    server::loot::fill(ctx, table, slots, 27);
+    u64 h = 0xcbf29ce484222325ull;
+    for (u32 slot = 0; slot < 27; ++slot) {
+        if (slots[slot].empty()) continue;
+        const std::string line = std::to_string(slot) + ":" + text_of(slots[slot]) + "\n";
+        for (const char c : line) h = (h ^ static_cast<u8>(c)) * 0x100000001b3ull;
+        if (texts) std::fprintf(texts, "%s %s", what.c_str(), line.c_str());
+    }
+    return h;
 }
 
 TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
     item::load_defaults();
     In in;
-    ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "LOOTCH01");
+    ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "LOOTCH02");
     in.p += 8;
     std::FILE* texts = nullptr;
     if (const char* dir = std::getenv("LOOT_TEXTS"); dir && *dir)
@@ -90,8 +104,10 @@ TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
     while (!server::loot::chest_table_name(known).empty()) ++known;
     EXPECT_EQ(tables, known) << "the jar has other tables of containers than the generator made rows of";
     u32 wrong = 0;
+    std::vector<std::string> names;
     for (u32 t = 0; t < tables; ++t) {
         const std::string name = in.str();
+        names.push_back(name);
         const i32 table = server::loot::chest_table(name);
         EXPECT_GE(table, 0) << name;
         const u32 seeds = in.num<u32>();
@@ -100,21 +116,25 @@ TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
             const i64 seed = in.num<i64>();
             const u64 want = in.num<u64>();
             if (table < 0) continue;
+            // LootContext.Builder.withOptionalRandomSeed: RandomSource.create(seed), a LegacyRandomSource.
             worldgen::LegacyRandom random(seed);
-            const server::loot::Context ctx = context_of(random);
-            ItemStack slots[27];
-            server::loot::fill(ctx, static_cast<u32>(table), slots, 27);
-            u64 h = 0xcbf29ce484222325ull;
-            for (u32 slot = 0; slot < 27; ++slot) {
-                if (slots[slot].empty()) continue;
-                const std::string line = std::to_string(slot) + ":" + text_of(slots[slot]) + "\n";
-                for (const char c : line) h = (h ^ static_cast<u8>(c)) * 0x100000001b3ull;
-                if (texts) std::fprintf(texts, "%s %lld %s", name.c_str(), static_cast<long long>(seed), line.c_str());
-            }
-            if (h != want) ++wrong_here;
+            wrong_here += filled(context_of(random), static_cast<u32>(table), texts, name + " " + std::to_string(seed)) != want;
         }
         EXPECT_EQ(wrong_here, 0u) << name << ": of " << seeds << " seeds";
         wrong += wrong_here != 0;
+    }
+    // ---- without a seed: the world's sequence of the table's name, and on from where the last container left it
+    const i64 world_seed = in.num<i64>();
+    for (const std::string& name : names) {
+        const i32 table = server::loot::chest_table(name);
+        worldgen::XoroshiroRandom sequence(worldgen::sequence_seed(world_seed, name));
+        for (u32 k = 0; k < 2; ++k) {
+            const u64 want = in.num<u64>();
+            if (table < 0) continue;
+            const bool same = filled(context_of(sequence), static_cast<u32>(table), texts, name + " sequence") == want;
+            EXPECT_TRUE(same) << name << ": container " << k + 1 << " of the world's sequence";
+            wrong += !same;
+        }
     }
     if (texts) std::fclose(texts);
     EXPECT_EQ(wrong, 0u)

@@ -143,6 +143,18 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                 out.time.clocks[i] = read;
         }
     }
+    if (ok) {  // a sequence is two numbers, or it is not kept: it begins anew when it is asked for
+        yyjson_val* sequences = yyjson_obj_get(root, "random_sequences");
+        usize at, count;
+        yyjson_val *name, *words;
+        yyjson_obj_foreach(sequences, at, count, name, words) {
+            yyjson_val* lo = yyjson_arr_get(words, 0);
+            yyjson_val* hi = yyjson_arr_get(words, 1);
+            if (yyjson_arr_size(words) != 2 || !yyjson_is_int(lo) || !yyjson_is_int(hi)) continue;
+            out.sequences.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
+                                     static_cast<u64>(yyjson_get_sint(lo)), static_cast<u64>(yyjson_get_sint(hi))});
+        }
+    }
     yyjson_doc_free(doc);
     return ok;
 }
@@ -202,6 +214,15 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
         yyjson_mut_obj_add_real(doc, clock, "rate", static_cast<double>(c.rate));
         yyjson_mut_obj_add_bool(doc, clock, "paused", c.paused);
         yyjson_mut_obj_add(clocks, yyjson_mut_strncpy(doc, clock_name(i).data(), clock_name(i).size()), clock);
+    }
+    if (!info.sequences.empty()) {  // (a word as the long it is in vanilla's file)
+        yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
+        for (const WorldInfo::Sequence& s : info.sequences) {
+            yyjson_mut_val* words = yyjson_mut_arr(doc);
+            yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.lo));
+            yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.hi));
+            yyjson_mut_obj_add(sequences, yyjson_mut_strncpy(doc, s.name.data(), s.name.size()), words);
+        }
     }
     char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, nullptr);
     std::string out = text ? text : "";

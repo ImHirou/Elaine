@@ -38,6 +38,8 @@
 #include "server/loot.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
+#include "worldgen/climate.hpp"
+#include "worldgen/random.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -162,6 +164,112 @@ bool Game::chest_other_half(BlockState state, BlockPos pos, BlockPos& other) con
     if (c.type == kSingle) return false;
     other = step(pos, connected_direction(c));
     return true;
+}
+
+// RandomizableContainer.getLootTable() != null: the chest is still to be filled.
+bool Game::has_loot_table(u32 chest) const {
+    nbt::Doc doc;
+    return chests_[chest].keep != kNone && kept_entry(chests_[chest].keep, "LootTable", doc);
+}
+
+// RandomizableContainerBlockEntity.canOpen says no to a spectator while the chest names its table:
+// looking would fill it. ServerPlayer.openMenu, of a menu nobody made, tells a spectator why.
+Game::Used Game::cannot_watch(u32 pi) {
+    system_message(pi, text::Text::translatable("container.spectatorCantOpen").color(text::Color::kRed), true);
+    return Used::kSuccess;
+}
+
+// RandomizableContainer.unpackLootTable: a chest that names a loot table is filled from it, once -
+// by the table's seed, or without one by the world's sequence of that table (LootContext.Builder:
+// MinecraftServer.getRandomSequence) - and names none from then on. A table the jar does not have
+// among those of containers fills nothing (vanilla: a table that does not exist is LootTable.EMPTY;
+// one of another kind it would run, which nothing here does).
+void Game::unpack_loot(u32 chest) {
+    Chest& c = chests_[chest];
+    if (c.keep == kNone) return;
+    nbt::Doc doc;
+    const nbt::Tag named = kept_entry(c.keep, "LootTable", doc);
+    if (!named) return;
+    const std::string name = nbt::to_utf8(named.str());
+    const nbt::Tag seeded = doc.root().get("LootTableSeed");
+    const i64 seed = seeded.numeric() ? seeded.as_long() : 0;
+    // ---- setLootTable(null): the rest of what is kept beside it stays
+    base::ByteBuf rest;
+    nbt::Writer w(rest);
+    w.root(nbt::kCompound);
+    u32 entries = 0;
+    for (const nbt::Tag e : doc.root().entries()) {
+        if (e.name() == "LootTable" || e.name() == "LootTableSeed") continue;
+        w.put_raw(e.name(), e.type, e.bytes());
+        ++entries;
+    }
+    w.end_compound();
+    drop_kept(c.keep);
+    if (entries) c.keep = keep_tag({rest.data, rest.len});
+    world_.mark_dirty(c.x, c.z);
+    const i32 table = loot::chest_table(name);
+    if (table < 0) return;
+    // ---- LootTable.fill, with ORIGIN the middle of the block
+    static const ItemStack kNoTool;
+    worldgen::LegacyRandom seeded_source(seed);
+    WorldInfo::Sequence* const kept_sequence = seed == 0 ? &random_sequence(name) : nullptr;
+    worldgen::XoroshiroRandom sequence_source(kept_sequence ? kept_sequence->lo : 0, kept_sequence ? kept_sequence->hi : 0);
+    struct Source {
+        worldgen::LegacyRandom* legacy;
+        worldgen::XoroshiroRandom* sequence;
+    } source{&seeded_source, kept_sequence ? &sequence_source : nullptr};
+    loot::Context ctx{world::kAir,
+                      &kNoTool,
+                      false,
+                      &source,
+                      [](void*, i32) { return world::kAir; },
+                      [](void* user) {
+                          const Source& s = *static_cast<Source*>(user);
+                          return s.sequence ? s.sequence->next_float() : s.legacy->next_float();
+                      },
+                      [](void* user, u32 bound) {
+                          const Source& s = *static_cast<Source*>(user);
+                          const i32 b = static_cast<i32>(bound);
+                          return static_cast<u32>(s.sequence ? s.sequence->next_int(b) : s.legacy->next_int(b));
+                      }};
+    ctx.next_bool = [](void* user) {
+        const Source& s = *static_cast<Source*>(user);
+        return s.sequence ? s.sequence->next_boolean() : s.legacy->next_boolean();
+    };
+    ctx.biome = biome_at(c.x, c.y, c.z);
+    loot::fill(ctx, static_cast<u32>(table), c.items, Chest::kSlots);
+    if (kept_sequence) kept_sequence->lo = sequence_source.lo, kept_sequence->hi = sequence_source.hi;
+}
+
+// MinecraftServer.getRandomSequence: the world's sequence of that name, begun from the world's
+// seed and the name where nobody drew from it before (RandomSequences.get). Kept with the world.
+WorldInfo::Sequence& Game::random_sequence(std::string_view name) {
+    for (WorldInfo::Sequence& s : info_.sequences)
+        if (s.name == name) return s;
+    const worldgen::Seed128 seed = worldgen::sequence_seed(info_.seed, name);
+    return info_.sequences.emplace_back(WorldInfo::Sequence{std::string(name), seed.lo, seed.hi});
+}
+
+// LevelReader.getBiome(pos): BiomeManager.getBiome - the cell the block is nearest to, by the
+// world's seed as clients know it - of the chunk that cell is in. (A chunk that is not here answers
+// in vanilla by its generator; here the block's own chunk does, with the cell brought into it.)
+u16 Game::biome_at(i32 x, i32 y, i32 z) const {
+    worldgen::QuartCell cell = worldgen::zoom_cell(worldgen::obfuscate_seed(info_.seed), x, y, z);
+    const world::Chunk* chunk = world_.find(cell.x >> 2, cell.z >> 2);
+    if (!chunk) {
+        chunk = world_.find(x >> 4, z >> 4);
+        if (!chunk) return info_.biome;
+        cell.x = std::clamp(cell.x, (x >> 4) * 4, (x >> 4) * 4 + 3), cell.z = std::clamp(cell.z, (z >> 4) * 4, (z >> 4) * 4 + 3);
+    }
+    // ChunkAccess.getNoiseBiome: the cell's height brought into the chunk's
+    const i32 lowest = world_.min_y() >> 2, highest = lowest + static_cast<i32>(world_.sections()) * 4 - 1;
+    const i32 qy = std::clamp(cell.y, lowest, highest);
+    const u32 section = static_cast<u32>((qy - lowest) >> 2);
+    if (chunk->biomes && chunk->biomes[section].count != 0) {
+        const world::BiomeSection& b = chunk->biomes[section];
+        return b.palette[b.index[(qy & 3) << 4 | (cell.z & 3) << 2 | (cell.x & 3)]];
+    }
+    return chunk->biome[section];
 }
 
 // Containers.dropContents: every stack falls out in pieces of 10 to 30, all pieces of a stack
@@ -346,12 +454,14 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             base::ByteBuf named;
             const nbt::Tag name = kept_entry(chests_[barrel].keep, "CustomName", kept);
             const std::span<const u8> title = name ? nameless(name, named) : std::span<const u8>(title_barrel_);
+            if (watching && has_loot_table(barrel)) return cannot_watch(pi);
             if (!watching && !unlocks(chests_[barrel].keep, p.menu.inv.selected_item())) {
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
                              name ? text::Text::encoded(title) : text::Text::translatable("container.barrel"));
                 return Used::kSuccess;
             }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
+            unpack_loot(barrel);                  // RandomizableContainerBlockEntity.createMenu: unpackLootTable
             if (!watching) chest_opened(barrel);  // Container.startOpen comes before the screen opens
             p.open_counted = !watching;
             open_menu(pi, Menu::Kind::kChest, gen::menu::kGeneric9x3, title, 3);
@@ -394,6 +504,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             const std::span<const u8> title = name              ? nameless(name, named)
                                               : second == kNone ? std::span<const u8>(title_chest_)
                                                                 : std::span<const u8>(title_double_chest_);
+            if (watching && (has_loot_table(first) || (second != kNone && has_loot_table(second)))) return cannot_watch(pi);
             // createMenu: both halves have to open (canOpen), or it rattles - from between them.
             if (!watching && (!unlocks(chests_[first].keep, p.menu.inv.selected_item()) ||
                               (second != kNone && !unlocks(chests_[second].keep, p.menu.inv.selected_item())))) {
@@ -407,6 +518,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             }
             // new ChestMenu: Container.startOpen comes before the screen opens.
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
+            unpack_loot(first);  // "first.unpackLootTable(inventory.player); second.unpackLootTable(inventory.player)"
+            if (second != kNone) unpack_loot(second);
             if (!watching) {
                 chest_opened(first);
                 if (second != kNone) chest_opened(second);
@@ -506,13 +619,10 @@ void Game::chest_locked(u32 pi, double x, double y, double z, const text::Text& 
 // ---------------------------------------------------------------------------- a block item's components
 
 // BlockItem.updateBlockStateFromTag, updateCustomBlockEntityTag and updateBlockEntityComponents
-// can all be done here for this stack - or the block is not placed (a chest whose item names a
-// loot table would have to roll it when it is opened).
+// can all be done here for this stack - or the block is not placed.
 bool Game::can_apply_item_to_block(u32 block, const ItemStack& stack) {
     if (!stack.patch()) return true;
     const u32 kind = world::block_info(block).kind;
-    if (chest_kind(kind) && item::effective(stack, item::component::kContainerLoot).state == item::Patches::State::kSet)
-        return false;
     const item::Patches::Found data = item::effective(stack, item::component::kBlockEntityData);
     if (data.state != item::Patches::State::kSet || (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind)))
         return true;
@@ -629,6 +739,26 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     if (const nbt::Tag used = kept_entry(keep, "RecipesUsed", kept)) {
         w.put_raw("RecipesUsed", used.type, used.bytes());
         ++entries;
+    }
+    // RandomizableContainerBlockEntity.applyImplicitComponents: the stack's CONTAINER_LOOT is the
+    // table it is filled from - and without one, the table it had (of its tag) stays.
+    if (const item::Patches::Found loot = item::effective(stack, comp::kContainerLoot); chest && loot.state == State::kSet) {
+        nbt::Doc named;  // SeededContainerLoot, a tag: loot_table, and seed if it is not 0
+        if (named.parse(loot.value, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
+            const nbt::Tag table = named.root().get("loot_table"), seed = named.root().get("seed");
+            if (table.type == nbt::kString) {
+                w.put_raw("LootTable", table.type, table.bytes());
+                if (seed.numeric() && seed.as_long() != 0) w.put_long("LootTableSeed", seed.as_long());
+                ++entries;
+            }
+        }
+    } else if (chest) {
+        nbt::Doc had;
+        if (const nbt::Tag table = kept_entry(keep, "LootTable", had)) {
+            w.put_raw("LootTable", table.type, table.bytes());
+            if (const nbt::Tag seed = had.root().get("LootTableSeed")) w.put_raw("LootTableSeed", seed.type, seed.bytes());
+            ++entries;
+        }
     }
     if (const item::Patches::Found name = item::effective(stack, comp::kCustomName); name.state == State::kSet) {
         w.put_raw("CustomName", static_cast<nbt::Type>(name.value[0]), name.value.subspan(1));

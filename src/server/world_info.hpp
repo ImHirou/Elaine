@@ -6,7 +6,8 @@
 //                                      vanilla's kind of lock - neither takes a world the other has
 //     world.json                       what this server knows of the world: the format and data
 //                                      version it was saved by, its seed, its generator, its spawn -
-//                                      and what time it is: written again with every autosave
+//                                      and what time it is and how far its random sequences have
+//                                      been drawn: written again with every autosave
 //     chunks/minecraft/overworld/      region files of this server's own format (world/region.hpp)
 //     playerstate/<uuid>.bin           what is kept of a player (server/player_data.hpp)
 //
@@ -56,6 +57,14 @@ struct WorldInfo {
     bool imported = false;  // made from a vanilla world
     // What time it was when the world was last saved: its count of ticks and its clocks.
     WorldTime time;
+    // RandomSequences: the sources of numbers the world keeps by name - a loot table's, for a
+    // container that names no seed - each as far as it has been drawn from (a
+    // XoroshiroRandomSource's two words). One is begun when it is first asked for.
+    struct Sequence {
+        std::string name;
+        u64 lo = 0, hi = 0;
+    };
+    std::vector<Sequence> sequences;
     base::File lock_fd = base::kNoFile;
 
     WorldInfo() = default;

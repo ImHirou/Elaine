@@ -1067,6 +1067,14 @@ class Game {
     void run_block_events();
     void tick_furnaces();
     void drop_contents(proto::BlockPos pos, ItemStack* items, u32 n);
+    // A chest that names a loot table (RandomizableContainer): is it still to be filled, the
+    // filling - once, before whatever looks into it or spills it - and what a spectator is told
+    // instead of being shown it.
+    bool has_loot_table(u32 chest) const;
+    void unpack_loot(u32 chest);
+    Used cannot_watch(u32 pi);
+    WorldInfo::Sequence& random_sequence(std::string_view name);
+    u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat

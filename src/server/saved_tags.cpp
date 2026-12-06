@@ -70,15 +70,17 @@ struct ContainerTag {
     ItemStack items[Chest::kSlots];
     i32 lit_remaining = 0, lit_total = 0, cook = 0, cook_total = 0;
     float speed = 1.0f;
-    base::ByteBuf rest;  // CustomName, lock, RecipesUsed, components: a nameless compound; empty for none of them
+    // CustomName, lock, RecipesUsed, components - and LootTable with LootTableSeed, of a chest that is
+    // still to be filled: a nameless compound; empty for none of them
+    base::ByteBuf rest;
 };
 
 // Reads it as vanilla's ValueInput does: what is not there is its default, and of what is
 // wrong vanilla keeps what the failed decode left it (DataResult's partial value) - a stack
 // whose count is none is one of it, a lock one of whose fields is wrong is a lock without
 // that field, an item that does not exist is no stack at all. False, and `why`, where the
-// tag asks for something this server cannot do - a loot table to roll, a stack or a text it
-// does not read: such a tag is not half taken.
+// tag asks for something this server cannot do - a stack or a text it does not read: such a
+// tag is not half taken.
 // `components`: the entries of the block entity's components to keep when the tag is read
 // without them (loadCustomOnly), else none - then the tag's own are read.
 bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_components, nbt::Tag components, ContainerTag& out,
@@ -133,17 +135,24 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_compone
         }
         if (v == text::Result::kOk) entry("CustomName", {value.data, value.len});
     }
-    // ---- the items: ContainerHelper.loadAllItems - unless a chest names a loot table to roll
+    // ---- the items: ContainerHelper.loadAllItems - unless a chest names a loot table to fill it from
+    // (RandomizableContainer.tryLoadLootTable: the table's key and a seed, 0 if there is none; what
+    // the tag says it holds is not read then).
+    bool loot = false;
     if (!furnace) {
-        const nbt::Tag loot = tag.get("LootTable");
+        const nbt::Tag table = tag.get("LootTable");
         proto::Identifier id;
         std::string name;
-        if (loot.type == nbt::kString && proto::parse_identifier(name = nbt::to_utf8(loot.str()), id)) {
-            why = "Loot tables of containers";
-            return false;
+        if (table.type == nbt::kString && proto::parse_identifier(name = nbt::to_utf8(table.str()), id)) {
+            loot = true;
+            if (!any) w.root(nbt::kCompound);
+            any = true;
+            w.put_string("LootTable", std::string(id.ns) + ":" + std::string(id.path));
+            const nbt::Tag seed = tag.get("LootTableSeed");
+            if (seed.numeric() && seed.as_long() != 0) w.put_long("LootTableSeed", seed.as_long());
         }
     }
-    if (const nbt::Tag items = tag.get("Items"); items.type == nbt::kList) {
+    if (const nbt::Tag items = tag.get("Items"); !loot && items.type == nbt::kList) {
         for (const nbt::Tag e : items.elements()) {
             if (e.type != nbt::kCompound) continue;
             // ExtraCodecs.UNSIGNED_BYTE: a number's byte, unsigned; 0 if left out - or if it is no number.
@@ -453,8 +462,11 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
     };
     kept_as_is("lock");  // BaseContainerBlockEntity.saveAdditional: lockKey.addToTag, CustomName
     kept_as_is("CustomName");
-    if (chest_kind(kind)) {
-        items(chests_[ref->data].items, Chest::kSlots);
+    if (chest_kind(kind)) {  // ChestBlockEntity.saveAdditional: "if (!trySaveLootTable(output)) saveAllItems"
+        if (kept_as_is("LootTable"))
+            kept_as_is("LootTableSeed");
+        else
+            items(chests_[ref->data].items, Chest::kSlots);
     } else {  // AbstractFurnaceBlockEntity.saveAdditional
         const Furnace& f = furnaces_[ref->data];
         w.put_int("cooking_time_spent", f.cook);

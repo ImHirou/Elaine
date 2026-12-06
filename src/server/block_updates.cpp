@@ -121,6 +121,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             gone_kind = block_kind::kPlain;
         } else if (chest_kind(gone_kind)) {
             chests_[gone].alive = false;  // ChestBlockEntity.stopOpen does nothing for a removed chest
+            // (Containers.dropContents asks the chest for each stack: one that is still to be filled is filled first)
+            if (spill) unpack_loot(gone);
             if (spill) drop_contents(pos, chests_[gone].items, Chest::kSlots);
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;

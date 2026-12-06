@@ -9,10 +9,14 @@
 // LootTable.fill itself asks the server for its registries; its four steps are called one by one here, by a
 // context put together by hand.
 //
+// After those, for the world of one seed: every table run twice by the world's sequence of its name, as a
+// container without a seed is filled.
+//
 // A record is the table's name and, per seed, a number made of the 27 slots as text - each stack as the tag
 // ItemStack.CODEC writes, printed (Tag.toString: the keys of a compound in their order, so the enchantments
 // of a stack too, which the game holds in a map by identity). WORLDGEN_TEXTS=<dir> writes the texts
-// themselves to <dir>/loot.txt, for whoever looks for where two sides part.
+// themselves to <dir>/loot.txt, for whoever looks for where two sides part - and with
+// WORLDGEN_LOOT_AT="<table> <seed>" what that table makes by that seed as well.
 import java.io.PrintWriter;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
@@ -47,9 +51,34 @@ final class WorldgenLoot {
         return h;
     }
 
+    /** LootTable.fill of a new container, and the number made of its slots. */
+    static long fill(LootTable table, LootContext ctx, Method items, Method slots, Method split, com.mojang.serialization.DynamicOps<net.minecraft.nbt.Tag> ops,
+                     PrintWriter text, String what) throws Exception {
+        SimpleContainer container = new SimpleContainer(SLOTS);
+        @SuppressWarnings("unchecked")
+        it.unimi.dsi.fastutil.objects.ObjectArrayList<ItemStack> made = (it.unimi.dsi.fastutil.objects.ObjectArrayList<ItemStack>) items.invoke(table, ctx);
+        RandomSource random = ctx.getRandom();
+        @SuppressWarnings("unchecked")
+        List<Integer> available = (List<Integer>) slots.invoke(table, container, random);
+        split.invoke(table, made, available.size(), random);
+        for (ItemStack stack : made) {
+            if (available.isEmpty()) break;
+            container.setItem(available.remove(available.size() - 1), stack.isEmpty() ? ItemStack.EMPTY : stack);
+        }
+        long h = 0xCBF29CE484222325L;
+        for (int slot = 0; slot < SLOTS; ++slot) {
+            ItemStack stack = container.getItem(slot);
+            if (stack.isEmpty()) continue;
+            String line = slot + ":" + ItemStack.CODEC.encodeStart(ops, stack).getOrThrow() + "\n";
+            h = fnv(h, line);
+            if (text != null) text.print(what + " " + line);
+        }
+        return h;
+    }
+
     static int golden(Path file, WorldgenRef.World world) throws Exception {
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("LOOTCH01");
+        o.magic("LOOTCH02");
         HolderLookup.Provider lookup = WorldgenRef.env.resources().fullRegistries().lookup();
         WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(world);
         Constructor<ContextMap> noParams = ContextMap.class.getDeclaredConstructor(Map.class);
@@ -77,31 +106,26 @@ final class WorldgenLoot {
             for (int k = 0; k < SEEDS; ++k) {
                 long seed = seeds.nextLong();
                 if (seed == 0) seed = 1;  // (0 is "no seed": the world's sequence)
-                SimpleContainer container = new SimpleContainer(SLOTS);
-                LootContext ctx = context.newInstance(params, RandomSource.create(seed), lookup);
-                // ---- LootTable.fill
-                @SuppressWarnings("unchecked")
-                it.unimi.dsi.fastutil.objects.ObjectArrayList<ItemStack> made =
-                    (it.unimi.dsi.fastutil.objects.ObjectArrayList<ItemStack>) items.invoke(e.getValue(), ctx);
-                RandomSource random = ctx.getRandom();
-                @SuppressWarnings("unchecked")
-                List<Integer> available = (List<Integer>) slots.invoke(e.getValue(), container, random);
-                split.invoke(e.getValue(), made, available.size(), random);
-                for (ItemStack stack : made) {
-                    if (available.isEmpty()) break;
-                    container.setItem(available.remove(available.size() - 1), stack.isEmpty() ? ItemStack.EMPTY : stack);
-                }
-                long h = 0xCBF29CE484222325L;
-                for (int slot = 0; slot < SLOTS; ++slot) {
-                    ItemStack stack = container.getItem(slot);
-                    if (stack.isEmpty()) continue;
-                    String line = slot + ":" + ItemStack.CODEC.encodeStart(ops, stack).getOrThrow() + "\n";
-                    h = fnv(h, line);
-                    if (text != null) text.print(e.getKey() + " " + seed + " " + line);
-                }
                 o.i64(seed);
-                o.i64(h);
+                o.i64(fill(e.getValue(), context.newInstance(params, RandomSource.create(seed), lookup), items, slots, split, ops, text,
+                    e.getKey() + " " + seed));
             }
+        }
+        // A container without a seed draws from the world's sequence of its table (MinecraftServer.getRandomSequence:
+        // RandomSequences.get(key, the world's seed)), and the next one goes on where it stopped: two in a row.
+        o.i64(world.seed());
+        for (Map.Entry<String, LootTable> e : tables.entrySet()) {
+            RandomSource sequence = new net.minecraft.world.RandomSequence(world.seed(), net.minecraft.resources.Identifier.parse(e.getKey())).random();
+            for (int k = 0; k < 2; ++k)
+                o.i64(fill(e.getValue(), context.newInstance(params, sequence, lookup), items, slots, split, ops, text, e.getKey() + " sequence"));
+        }
+        // WORLDGEN_LOOT_AT="<table> <seed>" (with WORLDGEN_TEXTS): that table by that seed too, into the texts only -
+        // what a test of a container that generation made is given to expect.
+        String at = System.getenv("WORLDGEN_LOOT_AT");
+        if (at != null && text != null) {
+            String[] asked = at.trim().split(" ");
+            fill(tables.get(asked[0]), context.newInstance(params, RandomSource.create(Long.parseLong(asked[1])), lookup), items, slots, split, ops, text,
+                asked[0] + " asked " + asked[1]);
         }
         if (text != null) text.close();
         return o.save(file);

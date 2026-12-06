@@ -17,7 +17,12 @@ own order: `flatten_ordered`) - never a list in code. They are held to the jar b
 hundred and fifty seeds each, slot for slot as text (`WorldgenLoot.java`; `WORLDGEN_GOLDEN=loot mcgen.py worldgen golden --emit` is four
 seconds, and `WORLDGEN_TEXTS` / `LOOT_TEXTS` name a directory each side writes its stacks to) - a new function or condition is right when
 that test says so, not before. Two enchantments on one stack are in vanilla in the order of a map by identity: compare such stacks as
-sets, here they are by id. A block entity's part of a drop is asked before the
+sets, here they are by id. In the game a container is filled in one place - `Game::unpack_loot`, before whatever looks into it or spills
+it - and what it names until then is two entries of the tag it keeps (`LootTable`, `LootTableSeed`), never a field that a save could
+forget; what reads a container's slots and is new (a hopper, a comparator) calls it first, as vanilla's `getItem` does. Held to a vanilla
+server by `tools/vanilla/compare.py loot_probe` (half a minute: every table by a seed in a chest a bot opens, a double chest, a barrel, a
+chest broken unopened; `-k tables|seeds|double|barrel|break`), and what the jar says a container holds is written into a scenario by hand
+(`WORLDGEN_LOOT_AT="<table> <seed>"` has the golden script say it: `a_chest_is_filled_from_its_loot_table`, `a_structure_is_in_the_world`). A block entity's part of a drop is asked before the
 block goes. A class with a hook that a player's breaking runs (`attack`, `playerWillDestroy`, `playerDestroy`,
 `spawnAfterBreak`) is entered in `MINING_HOOKS` with what the server does for it. Whatever wears a stack goes through
 `Game::hurt_and_break`; whatever changes what an entity holds or wears goes past `Game::equipment_changed` (it is where

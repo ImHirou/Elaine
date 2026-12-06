@@ -51,6 +51,13 @@ ALWAYS_INLINE Seed128 upgrade_seed(i64 seed) {
 
 // RandomSupport.seedFromHashOf: the MD5 of the name, its two halves as big-endian longs.
 Seed128 seed_from_hash_of(std::string_view name);
+// RandomSequence.createSequence: what the world's sequence of a name begins from - the seed made
+// wider but not yet mixed (upgradeSeedTo128bitUnmixed), the name's hash over it, and then the mixing.
+inline Seed128 sequence_seed(i64 seed, std::string_view key) {
+    const u64 lo = static_cast<u64>(seed) ^ kSilverRatio64, hi = lo + kGoldenRatio64;
+    const Seed128 of_key = seed_from_hash_of(key);
+    return {mix_stafford13(lo ^ of_key.lo), mix_stafford13(hi ^ of_key.hi)};
+}
 // String.hashCode() of the name (which is UTF-8 here and UTF-16 there).
 i32 java_string_hash(std::string_view utf8);
 // BiomeManager.obfuscateSeed: what a client is told of the seed (the `login` packet's hashed
