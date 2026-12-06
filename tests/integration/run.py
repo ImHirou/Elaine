@@ -457,6 +457,71 @@ def a_structure_is_in_the_world(srv):
     assert "minecraft:buried_treasure" in structures and "minecraft:swamp_hut" in structures, structures
 
 
+def taken_to(srv, c: Client, name: str, x: int, y: int, z: int, view: int) -> None:
+    """The console takes a player somewhere far off; the client answers the teleport and has its view there."""
+    srv.console(f"tp {name} {x} {y} {z}")
+    while True:
+        what, r = c.recv()
+        if what == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                  "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            r.done()
+            accept_teleport(c, tp)
+            break
+    c.sync_chunks(view, (x >> 4, z >> 4))
+
+
+def blocks_in(chunks: dict, first: int, states: int = 1) -> list:
+    """Where the chunks have a block whose state is one of `states` from `first`: x, y, z of each."""
+    found = []
+    for (cx, cz), ch in sorted(chunks.items()):
+        for si, section in enumerate(ch["sections"]):
+            blocks = section["blocks"]
+            if blocks["palette"] and not any(first <= state < first + states for state in blocks["palette"]):
+                continue
+            found += [(cx * 16 + (i & 15), si * 16 - 64 + (i >> 8), cz * 16 + (i >> 4 & 15))
+                      for i in range(4096) if first <= mc.paletted_get(blocks, i) < first + states]
+    return found
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def a_village_is_in_the_world(srv):
+    """A structure that is put together of templates: in this world vanilla has a village of the plains
+    sixty chunks from where the world begins, and so has this one - its bell hangs at the block vanilla
+    hangs it at, its paths are trodden, and the world says it has every structure of the overworld."""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    join(c, "Alice", view=3)
+    c.send("player_loaded")
+    taken_to(srv, c, "Alice", 19 * 16 + 8, 120, -59 * 16 + 8, 3)
+    bells = blocks_in(c.chunks, mc.BLOCK["kBell"] - 1, 32)      # (a bell, hung some way: 32 states, the default the second)
+    assert bells == [(297, 72, -941)], bells     # (where the jar's own classes hang it: structure_test's site of this village)
+    paths = blocks_in(c.chunks, mc.BLOCK["kDirtPath"])
+    assert len(paths) > 100, len(paths)
+    with open(os.path.join(srv.world, "world.json")) as f:
+        structures = json.load(f)["generator"]["structures"]
+    assert len(structures) == 48 and {"minecraft:village_plains", "minecraft:stronghold", "minecraft:mansion"} <= set(structures), structures
+
+
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false")
+def a_world_without_structures_has_none(srv):
+    """generate-structures=false: the same ground with nothing built on it or buried in it - where
+    a_structure_is_in_the_world finds its chest there is none - and the world says that it has none."""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    j = join(c, "Alice", view=4)
+    assert j["center"] == (-17, -1), j["center"]
+    c.send("player_loaded")
+    collect(c, ticks=4)
+    x, y, z = -295, 61, 57
+    there = mc.chunk_block(c.chunks[(x >> 4, z >> 4)], x & 15, y, z & 15)
+    assert not mc.BLOCK["kChest"] - 1 <= there <= mc.BLOCK["kChest"] + 22, there
+    with open(os.path.join(srv.world, "world.json")) as f:
+        assert json.load(f)["generator"]["structures"] == []
+
+
 @test(heavy=True)
 def a_world_is_the_same_whoever_makes_it():
     """A chunk of terrain is made in stages on the workers - its features reach into the chunks around
