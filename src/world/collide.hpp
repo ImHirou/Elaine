@@ -24,9 +24,9 @@
 // every block is (air, a full cube, one box), and `slow::` - vanilla's algorithms written out
 // the long way, cell by cell. The unit tests hold the two against each other.
 //
-// Not here: entity colliders (boats, shulkers, happy ghasts), the world border, and shapes
-// that depend on who asks (scaffolding, powder snow, a moving piston) - those count as empty;
-// none can be placed.
+// Not here: entity colliders (boats, shulkers, happy ghasts), the world border, and two of the
+// shapes that depend on who asks (scaffolding, a moving piston) - those count as empty, and
+// neither can be placed. Powder snow's is here: `Who`.
 #pragma once
 
 #include <span>
@@ -85,6 +85,19 @@ struct CollideScratch {  // reused between calls: no allocation once it has grow
     std::vector<Collider> colliders, step_colliders;
 };
 
+// CollisionContext.of(entity), as far as a block here asks who it is: powder snow, which is nothing
+// to most (PowderSnowBlock.getCollisionShape) - but to what has fallen more than two and a half
+// blocks the lower nine tenths of a block (kSnowFalling), and a whole block to a falling block
+// (kSnowFull) and to what walks on it - a rabbit, what wears leather boots - while its feet are
+// above the block and it is not sneaking (kSnowAbove: `bottom` is EntityCollisionContext's
+// entityBottom, its y as the query began). Nobody in particular - a block being placed, a mob an
+// egg puts down - is kSnowNone.
+struct Who {
+    enum : u8 { kSnowNone, kSnowFalling, kSnowFull, kSnowAbove };
+    u8 snow = kSnowNone;
+    double bottom = 0;
+};
+
 // `near`, in the three queries below: what the caller knows the sections around the box to hold
 // (Dimension::holds over cells that include every cell the query reads - one block further
 // than its box on every side), or kAskSections to have the query ask for itself. Whoever asks
@@ -97,15 +110,16 @@ inline constexpr u32 kAskSections = ~0u;
 // step (`max_up_step`: Entity.maxUpStep(); `on_ground`: Entity.onGround() as the move begins),
 // up onto what is in the way.
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             CollideScratch& scratch, u32 near = kAskSections);
+             CollideScratch& scratch, u32 near = kAskSections, Who who = {});
 
 // CollisionGetter.noCollision(entity, box), blocks only: does no collision shape overlap `box`?
-bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections);
+bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, Who who = {});
 
 // Level.findSupportingBlock(entity, box): of the blocks whose collision shape `box` overlaps,
 // the one whose centre is nearest to (x, y, z); of several as near, the one that
 // Vec3i.compareTo puts last (y, then z, then x). False if there is none.
-bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near = kAskSections);
+bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near = kAskSections,
+                      Who who = {});
 
 // BlockGetter.clip(new ClipContext(from, to, Block.OUTLINE, fluid, nobody in particular)): what a
 // look from `from` to `to` is stopped by - the outline of a block, or a fluid of the kind that

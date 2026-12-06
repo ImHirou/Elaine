@@ -12,7 +12,8 @@
 // that is filled puts a full one beside it - if the inventory has none yet.
 //
 // What is NOT here:
-//   * the bucket of a mob (MobBucketItem), of powder snow, of milk: other classes;
+//   * the bucket of a mob (MobBucketItem), of milk: other classes. (The one of powder snow is a
+//     block's item - SolidBucketItem: server/block_actions.cpp - and an empty bucket takes the snow up here.)
 //   * a block of an imported world that holds water and is of a class that is not ported: it
 //     takes none and gives none (server/fluids.cpp), though a bucket emptied at it sounds;
 //   * particles: the smoke where water is poured out and cannot be (the nether has no water).
@@ -102,7 +103,9 @@ Game::Used Game::use_bucket(u32 pi, const ItemStack& held, u32 hand) {
     const u32 taken = pickup_block(pos, clicked, players_[pi].instabuild());
     if (!taken) return Used::kPass;
     // getPickupSound, as Player.playSound: where the player is, to everyone else.
-    play_sound(taken == fluid::kBucket[fluid::kLava] ? gen::sound::kItemBucketFillLava : gen::sound::kItemBucketFill,
+    play_sound(taken == fluid::kBucket[fluid::kLava]   ? gen::sound::kItemBucketFillLava
+               : taken == gen::item::kPowderSnowBucket ? gen::sound::kItemBucketFillPowderSnow
+                                                       : gen::sound::kItemBucketFill,
                cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
     filled_result(pi, hand, ItemStack(taken, 1));
     return Used::kSuccess;

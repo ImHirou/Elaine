@@ -83,6 +83,9 @@ constexpr unsigned char kEffectVectors[] = {
 constexpr unsigned char kBubbleVectors[] = {
 #embed "data/physics_bubbles.bin"
 };
+constexpr unsigned char kSnowVectors[] = {
+#embed "data/physics_snow.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -351,7 +354,9 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             const State& s0 = e.states[0];
             for (u32 a = 0; a < 3; ++a) l.m.pos[a] = s0.pos[a], l.m.vel[a] = s0.vel[a];
             l.b.on_ground = sc.on_ground;  // OnGround:1b in the summon; what it stands on is not known yet
-            l.b.fire_ticks = s0.fire;      // Fire in the summon
+            // (What it wears is not in the file: the scenarios that put leather boots on it say so by their names.)
+            l.b.leather_boots = sc.name.find("boots") != std::string::npos;
+            l.b.fire_ticks = s0.fire;  // Fire in the summon
             // Entity.fireImmune: the type's - and an item's stack may be one that does not burn.
             l.b.fire_immune = gp::kEntity[sc.type].fire_immune || sc.fireproof;
             l.effects = sc.effects;
@@ -769,6 +774,28 @@ TEST(Physics, ReplaysTheBubblesAVanillaServerRecorded) {
         ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
     }
     std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// Powder snow, to who it is something to (world::Who): what has fallen far lands on nine tenths of it and sinks in
+// the tick after, a falling block lands on it, an endermite and an armor stand in leather boots walk on it - and
+// everything else sinks, held.
+TEST(Physics, ReplaysThePowderSnowAVanillaServerRecorded) {
+    for (const bool lazily : {false, true}) {
+        Ticking ticking;
+        const std::vector<Scenario> scenarios = load_vectors(ticking, kSnowVectors);
+        ASSERT_GE(scenarios.size(), 19u);
+        std::vector<std::string> diffs;
+        u64 rested = 0;
+        replay(scenarios, ticking, diffs, lazily, &rested);
+        u32 states = 0, failed = 0;
+        for (usize i = 0; i < scenarios.size(); ++i) {
+            for (const Entity& e : scenarios[i].entities) states += static_cast<u32>(e.states.size());
+            if (diffs[i].empty()) continue;
+            ++failed;
+            ADD_FAILURE() << scenarios[i].name << (lazily ? " (what may rest resting): " : ": ") << diffs[i];
+        }
+        std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+    }
 }
 
 // ...and the same with what may rest resting: nothing in a column of bubbles is skipped that would have moved.

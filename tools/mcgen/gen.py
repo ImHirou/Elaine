@@ -2189,6 +2189,10 @@ namespace proto::gen {
                     die(f"{name}: a bucket of nothing that is not minecraft:bucket, or some fluid's")
             elif content not in holds or game["fluids"]["fluids"][fluid_ids[content]].get("source") != content:
                 die(f"{name}: it holds {content}, which is not a source whose bucket it is")
+        # SolidBucketItem: the server takes it for the bucket of powder snow - its block, its sound.
+        if kind == "kSolidBucket" and game["items"][name]["fields"] != {
+                "block": "minecraft:powder_snow", "placeSound": "minecraft:item.bucket.empty_powder_snow"}:
+            die(f"{name}: a SolidBucketItem of {game['items'][name]['fields']} - server/block_actions.cpp knows the one of powder snow")
         # SpawnEggItem.getType: the type its ENTITY_DATA names - which the server reads from the
         # item's default components, a patch's where it has one. SpawnEggItem.byId is the other
         # way round: every egg whose default names a type, so one egg a type at most.

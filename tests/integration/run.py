@@ -6153,6 +6153,53 @@ def frosted_ice_melts(srv: Server):
     assert step_game(a, 150) == {}
 
 
+@test()
+def powder_snow(srv: Server):
+    """Powder snow is placed out of its bucket (SolidBucketItem) with the bucket's own sound. To an armor stand it
+    is nothing - it sinks to the ground under it - but one in leather boots stands on it, and so does a block that
+    falls (PowderSnowBlock.getCollisionShape: who asks; the unit test replays a vanilla server's recording of it)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    walk(b, jb, 8.5, 20.5, 10)
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    snow = mc.BLOCK["kPowderSnow"]
+    give(a, 36, I["kPowderSnowBucket"])
+    click(a, (8, -61, 12), 1, seq=1)
+    assert shows(collect(a), {(8, -60, 12): snow})
+    assert collect(b) == {(8, -60, 12): snow, (8, -61, 12): mc.BLOCK["kGrassBlock"] - 1}     # (and the grass under it is snowy)
+    settle(a, b)
+    # ("level.playSound(player, pos, getPlaceSound(state), BLOCKS, (volume + 1) / 2, pitch * 0.8)": to the others)
+    assert [snd[:2] + snd[3:] for snd in b.sounds] == [(mc.SOUND["kItemBucketEmptyPowderSnow"], 4, 1.0, 0.800000011920929)], b.sounds
+    assert not a.sounds
+    # A drift of it two deep, and above it: an armor stand, one in leather boots, sand.
+    run_command(a, "fill 2 -60 2 6 -59 6 powder_snow")
+
+    def said(line: str) -> dict:
+        got = run_command(a, line)["said"]
+        assert len(got) == 1, (line, got)
+        return got[0]
+
+    def height(tag: str) -> float:
+        m = said(f"data get entity @e[tag={tag},limit=1] Pos[1]")
+        assert m.get("translate") == "commands.data.entity.query", m
+        return tag_numbers(shown(m["with"][-1]))[0]
+
+    for line in ('summon armor_stand 3.5 -57.5 3.5 {Tags:["bare"]}',
+                 'summon armor_stand 5.5 -57.5 5.5 {Tags:["shod"],equipment:{feet:{id:"minecraft:leather_boots",count:1}}}',
+                 "setblock 3 -56 5 sand"):
+        run_command(a, line)
+    blocks = step_game(a, 100)
+    assert height("bare") == -60.0, "it sank through two blocks of snow to the grass"
+    assert height("shod") == -58.0, "it stands on the snow"
+    assert blocks.get((3, -58, 5)) == mc.BLOCK["kSand"] and (3, -59, 5) not in blocks, blocks
+
+
 LAVA_FIZZ = 1501    # LevelEvent.LAVA_FIZZ
 
 

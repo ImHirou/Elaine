@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 996 blocks today. This file is that list, block class by block class,
+of what is **done**: 997 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (47 of 53 blocks)
+## 5. Fluids (48 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -304,7 +304,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   lava_cauldron
 - [x] **MangrovePropaguleBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `randomTick`, `updateShape`  
   mangrove_propagule
-- [ ] **PowderSnowBlock** (1) - `entityInside`, `fallOn`  
+- [x] **PowderSnowBlock** (1) - `entityInside`, `fallOn`  
   powder_snow
 - [x] **SeaPickleBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   sea_pickle

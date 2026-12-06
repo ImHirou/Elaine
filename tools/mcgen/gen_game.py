@@ -212,6 +212,12 @@ PORTED_BLOCKS = {
     "FrostedIceBlock": ("kFrostedIce", None, {
         "getCloneItemStack", "neighborChanged", "onPlace", "randomTick", "skipRendering", "tick", "createBlockStateDefinition",
         "playerDestroy"}),
+    # Powder snow: what is in it is held and frozen, and has not fallen (physics: gen_physics.HURTS_INSIDE); a
+    # block only to who has fallen far, to a falling block and to what walks on it (world::Who). Its item is the
+    # bucket of it (SolidBucketItem: PORTED_ITEMS), and an empty bucket takes it up.
+    "PowderSnowBlock": ("kPowderSnow", "kPlaceDefault", {
+        "entityInside", "getCollisionShape", "getEntityInsideCollisionShape", "getVisualShape", "isPathfindable", "skipRendering",
+        "fallOn"}, "SolidBucketItem"),
     # ---- the sponge: it takes up the water around it when it is placed and when a block beside it
     # changes (SpongeBlock.tryAbsorbWater: server/fluids.cpp). A wet one dries where water does not stay.
     "SpongeBlock": ("kSponge", "kPlaceDefault", {"neighborChanged", "onPlace"}),
@@ -426,7 +432,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
                "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot", "kCoralBlock", "kCoral",
-               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce"]
+               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce", "kPowderSnow"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -453,7 +459,8 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
 #   BarrierBlock  takes and gives water only at the hands of a player in creative mode
 #   LiquidBlock   is no SimpleWaterloggedBlock: the fluid's own block, taken whole if it is a source
 #   BubbleColumnBlock   the same: a source of water, taken whole
-LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock"}
+#   PowderSnowBlock     taken whole, into a bucket of its own, and seen to break
+LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock", "PowderSnowBlock"}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -554,6 +561,7 @@ SOUNDS = ["block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an 
           "item.axe.strip", "item.axe.scrape", "item.axe.wax_off", "block.sign.waxed_interact_fail",
           "entity.generic.splash", "entity.hostile.splash", "entity.axolotl.splash", "entity.generic.extinguish_fire",
           "entity.generic.burn", "item.bucket.fill", "item.bucket.empty", "item.bucket.fill_lava", "item.bucket.empty_lava",
+          "item.bucket.fill_powder_snow", "item.bucket.empty_powder_snow",
           "block.fire.extinguish",
           # (eating: the sound of a consumable is its row's, gen_food; these are the game's own and the tests')
           "entity.generic.eat", "entity.player.burp", "item.chorus_fruit.teleport", "item.honey_bottle.drink",
@@ -620,7 +628,7 @@ def ported_block(game_block: dict):
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
-ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap"]
+ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -629,6 +637,10 @@ PORTED_ITEMS = {
     # use: the bucket emptied where its holder looks, or filled (server/buckets.cpp). What it
     # holds is BucketItem.content - the fluid whose bucket it is (fluid::kBucket).
     "BucketItem": ("kBucket", {"use"}),
+    # useOn: BlockItem's - its block is placed, with the bucket's own sound (a field: gen.py holds it to the one the
+    # server plays) - and the bucket is empty then (server/block_actions.cpp). The other three are BlockItem's:
+    # what a container item may hold, what an item entity leaves when it is destroyed, the client's tooltip.
+    "SolidBucketItem": ("kSolidBucket", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "useOn"}),
     # useOn: the egg on a block (server/spawn_eggs.cpp). use: thrown into the air or at water far
     # away - not ported yet (world::clip is there for it). shouldPrintOpWarning: the client's tooltip.
     "SpawnEggItem": ("kSpawnEgg", {"useOn", "use", "shouldPrintOpWarning"}),

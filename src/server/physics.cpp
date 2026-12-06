@@ -239,6 +239,9 @@ void Game::tick_living(u32 slot, u32 row) {
         mv.body.levitation = moving.levitation, mv.body.slow_falling = moving.slow_falling;
         mv.body.dolphins_grace = moving.dolphins_grace, mv.body.weaving = moving.weaving;
     }
+    // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr))
+        mv.body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};

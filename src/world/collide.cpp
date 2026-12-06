@@ -281,7 +281,7 @@ ALWAYS_INLINE bool cells_meet(double a0, double a1, double e0, double e1) {
 // shape of one cell is compared with the box by cells_meet(). (Bench "physics: items falling",
 // i5-9300H: 194 ns a tick with every cell read, 138 with the sections asked first.)
 template <bool kLiteral, class F>
-ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 near, F&& f) {
+ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 near, Who who, F&& f) {
     const i32 x0 = floor_i(box.min[0] - kEps) - 1, x1 = floor_i(box.max[0] + kEps) + 1;
     const i32 y0 = floor_i(box.min[1] - kEps) - 1, y1 = floor_i(box.max[1] + kEps) + 1;
     const i32 z0 = floor_i(box.min[2] - kEps) - 1, z1 = floor_i(box.max[2] + kEps) + 1;
@@ -303,18 +303,44 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                 const BlockState s = cells.at(x, y, z);
                 if (LIKELY(s == kAir)) continue;
                 const u32 p = physics::kState[s];
-                const u32 kind = p & physics::kShapeMask;
-                if (kind == physics::kShapeNone) continue;
+                u32 kind = p & physics::kShapeMask;
+                bool snow_box = false;
+                if (kind == physics::kShapeNone) {
+                    // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
+                    if (LIKELY(who.snow == Who::kSnowNone) ||
+                        physics::kMaterials[p >> physics::kMaterialShift].inside != physics::kInsidePowderSnow)
+                        continue;
+                    if (who.snow == Who::kSnowFalling) snow_box = true;
+                    // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F")
+                    else if (who.snow == Who::kSnowAbove && !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6))
+                        continue;
+                    kind = snow_box ? physics::kShapeBox : physics::kShapeCube;
+                }
                 if (type == 1 && !(p & physics::kLarge)) continue;
                 if (type == 2) continue;
                 Collider c;
                 c.x = x, c.y = y, c.z = z;
                 const double bx = static_cast<double>(x), by = static_cast<double>(y), bz = static_cast<double>(z);
-                if (kind == physics::kShapeCube) {
+                if (UNLIKELY(snow_box)) {
+                    // FALLING_COLLISION_SHAPE: Shapes.box(0, 0, 0, 1, 0.9f, 1) - one cell, off the grid of eighths.
+                    static constexpr double kFalling[6] = {0.0, 1.0, 0.0, 0.8999999761581421, 0.0, 1.0};
+                    static constexpr unsigned long long kOneCell = 1;
+                    if (!entity.made) make_box_shape(box, entity);
+                    if (entity.empty) continue;
+                    const Voxels falling{{kFalling, kFalling + 2, kFalling + 4}, {bx, by, bz}, {1, 1, 1}, &kOneCell};
+                    if (!join_is_not_empty(falling, entity.v)) continue;
+                    c.box = {{bx, by, bz}, {1.0 + bx, 0.8999999761581421 + by, 1.0 + bz}};
+                    c.shape = 0;
+                } else if (kind == physics::kShapeCube) {
                     // if (blockShape == Shapes.block() && !box.intersects(x, y, z, x + 1, y + 1, z + 1)) continue;
                     c.box = {{bx, by, bz}, {bx + 1.0, by + 1.0, bz + 1.0}};
                     if (!intersects(box, c.box)) continue;
-                    c.shape = kLiteral ? static_cast<u16>(state::collision_of(s)) : u16{0};
+                    // (Powder snow has no shape of its own in the table: the block's is stone's.)
+                    c.shape = !kLiteral
+                                  ? u16{0}
+                                  : static_cast<u16>(state::collision_of((p & physics::kShapeMask) == physics::kShapeNone
+                                                                             ? static_cast<BlockState>(proto::gen::block::kStone)
+                                                                             : s));
                 } else {
                     // Shapes.joinIsNotEmpty(blockShape.move(pos), entityShape, BooleanOp.AND)
                     if (!entity.made) make_box_shape(box, entity);
@@ -484,13 +510,13 @@ inline constexpr u32 kMaxStepHeights = 64;
 
 template <bool kLiteral>
 ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground,
-                                double out[3], std::vector<Collider>& colliders, std::vector<Collider>& step_colliders,
-                                u32 near) {
+                                double out[3], std::vector<Collider>& colliders, std::vector<Collider>& step_colliders, u32 near,
+                                Who who = {}) {
     out[0] = move[0], out[1] = move[1], out[2] = move[2];
     if (move[0] * move[0] + move[1] * move[1] + move[2] * move[2] == 0) return;  // movement.lengthSqr() == 0
     // collideBoundingBox
     colliders.clear();
-    block_collisions<kLiteral>(w, expand_towards(box, move[0], move[1], move[2]), near, [&](const Collider& c) {
+    block_collisions<kLiteral>(w, expand_towards(box, move[0], move[1], move[2]), near, who, [&](const Collider& c) {
         colliders.push_back(c);
         return false;
     });
@@ -506,7 +532,7 @@ ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const doubl
     Aabb area = expand_towards(grounded, move[0], static_cast<double>(max_up_step), move[2]);
     if (!on_ground_after) area = expand_towards(area, 0.0, -9.999999747378752e-6, 0.0);
     step_colliders.clear();
-    block_collisions<kLiteral>(w, area, near, [&](const Collider& c) {
+    block_collisions<kLiteral>(w, area, near, who, [&](const Collider& c) {
         step_colliders.push_back(c);
         return false;
     });
@@ -528,10 +554,11 @@ ALWAYS_INLINE void collide_impl(const Dimension& w, const Aabb& box, const doubl
 }
 
 template <bool kLiteral>
-ALWAYS_INLINE bool supporting_impl(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near) {
+ALWAYS_INLINE bool supporting_impl(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near,
+                                   Who who = {}) {
     bool found = false;
     double best = std::numeric_limits<double>::max();
-    block_collisions<kLiteral>(w, box, near, [&](const Collider& c) {
+    block_collisions<kLiteral>(w, box, near, who, [&](const Collider& c) {
         // BlockPos.distToCenterSqr(position)
         const double dx = static_cast<double>(c.x) + 0.5 - x, dy = static_cast<double>(c.y) + 0.5 - y,
                      dz = static_cast<double>(c.z) + 0.5 - z;
@@ -556,7 +583,7 @@ ALWAYS_INLINE double spawn_offset_impl(const Dimension& w, i32 x, i32 y, i32 z, 
     Aabb cells{{bx, by, bz}, {bx + 1.0, by + 1.0, bz + 1.0}};
     if (moved_up) cells = expand_towards(cells, 0.0, -1.0, 0.0);
     colliders.clear();
-    block_collisions<kLiteral>(w, cells, kAskSections, [&](const Collider& c) {
+    block_collisions<kLiteral>(w, cells, kAskSections, Who{}, [&](const Collider& c) {
         colliders.push_back(c);
         return false;
     });
@@ -566,16 +593,16 @@ ALWAYS_INLINE double spawn_offset_impl(const Dimension& w, i32 x, i32 y, i32 z, 
 }  // namespace
 
 void collide(const Dimension& w, const Aabb& box, const double move[3], float max_up_step, bool on_ground, double out[3],
-             CollideScratch& scratch, u32 near) {
-    collide_impl<false>(w, box, move, max_up_step, on_ground, out, scratch.colliders, scratch.step_colliders, near);
+             CollideScratch& scratch, u32 near, Who who) {
+    collide_impl<false>(w, box, move, max_up_step, on_ground, out, scratch.colliders, scratch.step_colliders, near, who);
 }
 
-bool no_collision(const Dimension& w, const Aabb& box, u32 near) {
-    return !block_collisions<false>(w, box, near, [](const Collider&) { return true; });
+bool no_collision(const Dimension& w, const Aabb& box, u32 near, Who who) {
+    return !block_collisions<false>(w, box, near, who, [](const Collider&) { return true; });
 }
 
-bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near) {
-    return supporting_impl<false>(w, box, x, y, z, out, near);
+bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3], u32 near, Who who) {
+    return supporting_impl<false>(w, box, x, y, z, out, near, who);
 }
 
 double spawn_offset(const Dimension& w, i32 x, i32 y, i32 z, bool moved_up, const Aabb& box, CollideScratch& scratch) {
@@ -590,7 +617,7 @@ void collide(const Dimension& w, const Aabb& box, const double move[3], float ma
 }
 
 bool no_collision(const Dimension& w, const Aabb& box) {
-    return !block_collisions<true>(w, box, kAskSections, [](const Collider&) { return true; });
+    return !block_collisions<true>(w, box, kAskSections, Who{}, [](const Collider&) { return true; });
 }
 
 bool supporting_block(const Dimension& w, const Aabb& box, double x, double y, double z, i32 out[3]) {

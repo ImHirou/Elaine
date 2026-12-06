@@ -22,6 +22,7 @@
 #include "world/chunk_codec.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
@@ -239,6 +240,13 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
+                // SolidBucketItem.useOn: "player.setItemInHand(hand, BucketItem.getEmptySuccessItem(stack, player))" -
+                // the bucket is empty, but a creative player's.
+                if (held.info().kind == gen::item_kind::kSolidBucket && !p.instabuild()) {
+                    (u.hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand]) =
+                        ItemStack(gen::item::kBucket, 1);
+                    touch_inventory(pi);
+                }
             } else {
                 used = transform_block(pi, u, held);
             }
@@ -367,8 +375,10 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     const u32 kind = block.flags & block_flag::kPlaceMask;
     // (A stack with components may ask for something of the block entity that is not done here:
     // can_apply_item_to_block.)
+    // (SolidBucketItem: a BlockItem with a sound of its own - the bucket of powder snow.)
+    const bool solid_bucket = item.kind == gen::item_kind::kSolidBucket;
     if (kind == block_flag::kPlaceNone ||
-        !(item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) ||
+        !((item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) || solid_bucket) ||
         !can_apply_item_to_block(item.block, held)) {
         LOG_DEBUG("%s: placing %.*s is not implemented yet", players_[pi].name.c_str(),
                   static_cast<int>(world::block_name(item.block).size()), world::block_name(item.block).data());
@@ -437,8 +447,10 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player
     // (its client made the sound when it predicted the block). Vanilla's floats, as written.
-    play_sound(placed.place_sound, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5,
-               (placed.sound_volume + 1.0f) / 2.0f, placed.sound_pitch * 0.8f, pi);
+    // (BlockItem.getPlaceSound: SolidBucketItem's own.)
+    play_sound(solid_bucket ? static_cast<u32>(gen::sound::kItemBucketEmptyPowderSnow) : placed.place_sound,
+               cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, (placed.sound_volume + 1.0f) / 2.0f,
+               placed.sound_pitch * 0.8f, pi);
     return true;
 }
 

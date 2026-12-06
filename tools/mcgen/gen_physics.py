@@ -41,6 +41,10 @@ PORTED_ENTITY_HOOKS = {
     ("fallOn", "HoneyBlock"): "kFallHoney",            # a fifth of it, a sound and particles (not sent)
     ("stepOn", "MagmaBlock"): "kHotFloor",             # burns the living
     ("entityInside", "CactusBlock"): "kInsideCactus",
+    ("entityInside", "PowderSnowBlock"): "kInsidePowderSnow",   # holds, freezes, puts out (and is gone under what burns)
+    ("fallOn", "PowderSnowBlock"): None,                        # no hurt, the thud alone (FALL_ON: kFallPowderSnow)
+    # ...to what has fallen far it is the nine tenths of the block that hold that up (phys::check_inside_leg)
+    ("getEntityInsideCollisionShape", "PowderSnowBlock"): None,
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
     ("entityInside", "BubbleColumnBlock"): "kInsideBubblesUp",   # carried up, or down (Entity.onInsideBubbleColumn)
@@ -68,6 +72,8 @@ CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCol
 # ...and the ones whose getCollisionShape is one shape moved by where the block stands ("SHAPE.move(state.getOffset(pos))";
 # they are `dynamicShape`): the collision query moves it (world::block_collisions, by physics::kMovedShape).
 MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}
+# ...and the one whose shape is as who asks has it (world::Who, in every collision query): nothing in the table.
+ASKED_COLLISION_SHAPE = {"PowderSnowBlock"}
 
 MATERIAL_FLAGS = [
     ("kFence", 0x1, "#fences: an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),
@@ -326,9 +332,10 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
                 elif what in flag:
                     f |= flag[what]
             moved = gb["hooks"].get("getCollisionShape") in MOVED_COLLISION_SHAPE
-            if "getCollisionShape" in gb["hooks"] and gb["hooks"]["getCollisionShape"] not in CONSTANT_COLLISION_SHAPE and not moved:
+            asked = gb["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE
+            if "getCollisionShape" in gb["hooks"] and gb["hooks"]["getCollisionShape"] not in CONSTANT_COLLISION_SHAPE and not moved and not asked:
                 die(f"{name}: a placeable block whose collision shape {gb['hooks']['getCollisionShape']} computes")
-            if s["dynamicShape"] and not moved:
+            if s["dynamicShape"] and not moved and not asked:
                 die(f"{name}: a placeable block with a dynamic shape")
         m = (s["friction"], s["speedFactor"], s["jumpFactor"], s["bounceRestitution"], f, inside, fall, s["fallDistanceReduction"])
         if m not in materials:
@@ -389,7 +396,8 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
             moved_box = box[0]
             kind = 2
         elif name in placeable:
-            if sid < 0:
+            # (Powder snow's does: kShapeNone here, and what it is to somebody is world::Who's to say.)
+            if sid < 0 and game["blocks"][name]["hooks"].get("getCollisionShape") not in ASKED_COLLISION_SHAPE:
                 die(f"{name}: a placeable block whose collision shape depends on who asks")
         state[i] = kind | (4 if is_large else 0) | rank[state_material.get(i, material_of[bid])] << 3
     if moved_box is None:
@@ -575,7 +583,17 @@ struct Shape {
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
                  f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
-    o.append("};\n\n}  // namespace proto::gen::physics\n")
+    # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
+    with zipfile.ZipFile(jar_for(version, client=False)) as z:
+        import json as _json
+        walkers = _json.loads(z.read("data/minecraft/tags/entity_type/powder_snow_walkable_mobs.json"))["values"]
+    walkers = [w.split(":", 1)[1] if isinstance(w, str) else w for w in walkers]
+    if not walkers or any(not isinstance(w, str) or w.startswith("#") or w not in entity_ids for w in walkers):
+        die(f"#powder_snow_walkable_mobs is {walkers}: empty, a tag in it, or a type that is none")
+    o.append("};\n\n// PowderSnowBlock.canEntityWalkOnPowderSnow: the entity types of #powder_snow_walkable_mobs.\n"
+             f"inline constexpr unsigned short kSnowWalkers[{len(walkers)}] = {{" + ", ".join(str(entity_ids[w]) for w in walkers) +
+             "};  // " + ", ".join(walkers) + "\n")
+    o.append("\n}  // namespace proto::gen::physics\n")
     stats = {"materials": len(materials), "shapes_grid": sum(k == 3 for k in kinds),
              "movers": sum(r[1] != "kMoverNone" for r in rows.values())}
     return {"physics.hpp": "".join(o), "state_physics.bin": bytes(state), "_physics_stats": stats}

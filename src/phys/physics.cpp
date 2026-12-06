@@ -80,6 +80,14 @@ BlockXyz on_pos(const World& w, const Motion& m, const Body& b, float offset) {
     return {floor_i(m.pos[0]), floor_i(m.pos[1] - static_cast<double>(offset)), floor_i(m.pos[2])};
 }
 
+// CollisionContext.of(entity), of what a block here asks of it: who it is to powder snow (world::Who).
+ALWAYS_INLINE world::Who who_of(const Kind& k, const Motion& m, const Body& b) {
+    if (UNLIKELY(b.fall_distance > 2.5)) return {world::Who::kSnowFalling, 0.0};
+    if (UNLIKELY(k.falling_block)) return {world::Who::kSnowFull, 0.0};
+    if (UNLIKELY(k.snow_walker || b.leather_boots)) return {world::Who::kSnowAbove, m.pos[1]};  // (nothing here sneaks)
+    return {};
+}
+
 // Entity.checkSupportingBlock: the block it stands on - what a sliver under its feet touches,
 // nearest first; looked for where it came from if it slid off an edge this very tick.
 void check_supporting_block(World& w, const Kind& k, const Motion& m, Body& b, bool on_ground, const double* movement) {
@@ -91,12 +99,14 @@ void check_supporting_block(World& w, const Kind& k, const Motion& m, Body& b, b
     const Aabb box = box_of(k, m.pos);
     Aabb area{{box.min[0], box.min[1] - 1.0e-6, box.min[2]}, {box.max[0], box.min[1], box.max[2]}};
     i32 found[3];
-    bool present = !w.open && world::supporting_block(w.blocks, area, m.pos[0], m.pos[1], m.pos[2], found, w.near);
+    bool present =
+        !w.open && world::supporting_block(w.blocks, area, m.pos[0], m.pos[1], m.pos[2], found, w.near, who_of(k, m, b));
     if (present || b.on_ground_no_blocks) {
         b.has_support = present;
     } else if (movement) {
         area = world::moved(area, -movement[0], 0.0, -movement[2]);
-        present = !w.open && world::supporting_block(w.blocks, area, m.pos[0], m.pos[1], m.pos[2], found, w.near);
+        present =
+            !w.open && world::supporting_block(w.blocks, area, m.pos[0], m.pos[1], m.pos[2], found, w.near, who_of(k, m, b));
         b.has_support = present;
     }
     if (present) b.support[0] = found[0], b.support[1] = found[1], b.support[2] = found[2];
@@ -561,13 +571,12 @@ ALWAYS_INLINE void advance_step(FluidEffects& fx, Body& b, i32 step) {
 // Entity.collidedWithFluid: does the entity's box, on its way from `from` to `to`, meet the
 // fluid of the cell (x, y, z), which stands `height` high in it? AABB.collidedAlongVector: the
 // way of the box's centre against the fluid's box grown by half the entity's size, less 1e-7.
-bool collided_with_fluid(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z, float height) {
+// (Entity.collidedWithShapeMovingFrom, of a box that is the cell (x, y, z) up to `top`.)
+bool collided_with_cell(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z, double top) {
     const Aabb at_from = box_of(k, from);
     double centre[3], end[3], lo[3], hi[3];
     const double cell_lo[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
-    // Fluid.getAABB: the top is a float sum
-    const double cell_hi[3] = {static_cast<double>(x) + 1.0, static_cast<double>(static_cast<float>(y) + height),
-                               static_cast<double>(z) + 1.0};
+    const double cell_hi[3] = {static_cast<double>(x) + 1.0, top, static_cast<double>(z) + 1.0};
     for (u32 a = 0; a < 3; ++a) {
         centre[a] = at_from.min[a] + 0.5 * (at_from.max[a] - at_from.min[a]);  // Mth.lerp(0.5, min, max)
         end[a] = centre[a] + (to[a] - from[a]);
@@ -581,12 +590,17 @@ bool collided_with_fluid(const Kind& k, const double from[3], const double to[3]
     double hit[3];
     return clip_box(lo, hi, centre, end, hit);
 }
+ALWAYS_INLINE bool collided_with_fluid(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z,
+                                       float height) {
+    // Fluid.getAABB: the top is a float sum
+    return collided_with_cell(k, from, to, x, y, z, static_cast<double>(static_cast<float>(y) + height));
+}
 
 // Entity.checkInsideBlocks(from, to, ...) for one straight leg: every block the box passes
 // through that is not air is told (BlockState.entityInside), once a tick, and so is the fluid
 // in it, if the box met that. Returns the iterations it took, plus one.
 i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double to[3], i32 max_iterations,
-                     Seen& told, FluidEffects& fx, const double old_pos[3], const double in_pos[3]) {
+                     Seen& told, FluidEffects& fx, const double old_pos[3]) {
     // (deflate(1.0E-5f); the box at the target is what decides `isPrecise` - with a leg of a block or more, which
     // is precise wherever it leads - and a column of bubbles asks for it)
     const Aabb at_target = world::inflated(box_of(k, to), -9.999999747378752e-6, -9.999999747378752e-6, -9.999999747378752e-6);
@@ -603,6 +617,12 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         // it that none which holds a fluid, or does something to what is in it, has another -
         // so the box is in every block it is asked about, and each is asked once.)
         if (LIKELY(inside == gp::kInsideNone && !fx.counting)) return true;
+        // ...but powder snow's, to what has fallen far: the nine tenths of the block that hold it up
+        // (PowderSnowBlock.getEntityInsideCollisionShape: its collision shape for that entity, where it has
+        // one). What lands on that is not in the snow yet.
+        if (UNLIKELY(inside == gp::kInsidePowderSnow) && b.fall_distance > 2.5 &&
+            !collided_with_cell(k, from, to, x, y, z, static_cast<double>(y) + 0.8999999761581421))
+            return true;
         if (!told.add(x, y, z)) return true;
         if (fx.counting) advance_step(fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
@@ -617,8 +637,10 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             b.hurts |= kHurtCactus;
         } else if (inside == gp::kInsidePowderSnow) {
             // PowderSnowBlock.entityInside: it holds what is not alive, and what is once its feet
-            // are in it (getInBlockState); frost and no fire are the step's effects (flush).
-            if (!k.living || material(w.blocks.block(floor_i(in_pos[0]), floor_i(in_pos[1]), floor_i(in_pos[2]))).inside ==
+            // are in it; frost and no fire are the step's effects (flush). (Entity.getInBlockState is kept from
+            // the tick's first asking only while the entity stays in that block - setPosRaw forgets it with the
+            // block position - so it is the block the feet are in now.)
+            if (!k.living || material(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2]))).inside ==
                                  gp::kInsidePowderSnow) {
                 b.fall_distance = 0;
                 b.stuck[0] = 0.8999999761581421, b.stuck[1] = 1.5, b.stuck[2] = 0.8999999761581421;
@@ -667,11 +689,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
 }
 
 // Entity.applyEffectsFromBlocks(List<Movement>)
-// `old_pos`: Entity.oldPosition(), where it was when its tick began. `in_pos`: where its feet were
-// when the tick first asked which block they are in (Entity.getInBlockState, which is asked once
-// a tick and kept: by what travels through the air before it moves - LivingEntity.onClimbable).
-void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3],
-                   const double in_pos[3]) {
+// `old_pos`: Entity.oldPosition(), where it was when its tick began.
+void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
     if (b.no_physics) return;  // isAffectedByBlocks
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
     // about? (What is left of the method then - a fire that is out is counted as out - changes
@@ -725,13 +744,13 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
                 if (delta[axis] == 0) continue;
                 double to[3];  // Vec3.relative(axis.getPositive(), axisMove)
                 for (u32 a = 0; a < 3; ++a) to[a] = pos[a] + delta[axis] * (a == axis ? 1.0 : 0.0);
-                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx, old_pos, in_pos);
+                left -= check_inside_leg(w, k, m, b, pos, to, left, told, fx, old_pos);
                 pos[0] = to[0], pos[1] = to[1], pos[2] = to[2];
             }
         } else {
-            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx, old_pos, in_pos);
+            left -= check_inside_leg(w, k, m, b, mv.from, mv.to, 16, told, fx, old_pos);
         }
-        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos, in_pos);
+        if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos);
     }
     if (!fx.counting) return;
     flush(fx, b);  // insideEffectCollector.applyAndClear
@@ -789,7 +808,9 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     }
     const double delta[3] = {dx, dy, dz};
     double mv[3] = {dx, dy, dz};
-    if (!w.open) world::collide(w.blocks, box_of(k, m.pos), delta, k.max_up_step, b.on_ground, mv, w.scratch.collide, w.near);
+    if (!w.open)
+        world::collide(w.blocks, box_of(k, m.pos), delta, k.max_up_step, b.on_ground, mv, w.scratch.collide, w.near,
+                       who_of(k, m, b));
     const double len2 = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if (len2 > 1.0e-7 || (dx * dx + dy * dy + dz * dz) - len2 < 1.0e-7) {
         if (UNLIKELY(b.fall_distance != 0 && len2 >= 1)) {
@@ -843,7 +864,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     m.vel[0] = m.vel[0] * factor, m.vel[1] = m.vel[1] * 1.0, m.vel[2] = m.vel[2] * factor;
 }
 
-void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3], const double in_pos[3]) {
+void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]) {
     b.finals = b.moves;  // what move() recorded this tick is final now
     b.moves = 0;
     if (b.finals == 0) {
@@ -861,11 +882,11 @@ void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, cons
             b.finals = 2;
         }
     }
-    apply_effects(w, k, m, b, b.last, b.finals, old_pos, in_pos ? in_pos : m.pos);
+    apply_effects(w, k, m, b, b.last, b.finals, old_pos);
 }
 
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b) {
-    apply_effects(w, k, m, b, b.last, b.finals, m.pos, m.pos);
+    apply_effects(w, k, m, b, b.last, b.finals, m.pos);
 }
 
 Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*random_float)(void*), void* rng) {
@@ -888,7 +909,8 @@ Fate item_tick(World& w, Motion& m, Body& b, u32 tick_count, i32 id, float (*ran
     if (UNLIKELY(w.wet)) look_around(w, kItem, m);  // (a current may have given it a velocity that reaches further)
 
     const Aabb box = box_of(kItem, m.pos);
-    b.no_physics = !w.open && !world::no_collision(w.blocks, world::inflated(box, -1.0e-7, -1.0e-7, -1.0e-7), w.near);
+    b.no_physics =
+        !w.open && !world::no_collision(w.blocks, world::inflated(box, -1.0e-7, -1.0e-7, -1.0e-7), w.near, who_of(kItem, m, b));
     if (UNLIKELY(b.no_physics))
         move_towards_closest_space(w, m, m.pos[0], (box.min[1] + box.max[1]) / 2.0, m.pos[2], random_float, rng);
 
@@ -953,7 +975,8 @@ ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const B
     if (!b.horizontal_collision) return;
     // Entity.isFree: no block in the way of its box moved there, and no fluid in it
     const Aabb box = world::moved(box_of(k, m.pos), m.vel[0], ((m.vel[1] + 0.6000000238418579) - m.pos[1]) + old_y, m.vel[2]);
-    if (world::no_collision(w.blocks, box, world::kAskSections) && !contains_liquid(w, box)) m.vel[1] = 0.30000001192092896;
+    if (world::no_collision(w.blocks, box, world::kAskSections, who_of(k, m, b)) && !contains_liquid(w, box))
+        m.vel[1] = 0.30000001192092896;
 }
 
 // LivingEntity.travelInFluid with no input: travelInWater - or what its class has in its place -
@@ -1048,7 +1071,7 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     m.vel[0] = m.vel[0] * static_cast<double>(friction);
     m.vel[1] = y * static_cast<double>(vertical);
     m.vel[2] = m.vel[2] * static_cast<double>(friction);
-    apply_effects_from_blocks(w, k, m, b, old_pos, old_pos);
+    apply_effects_from_blocks(w, k, m, b, old_pos);
     return Fate::kStays;
 }
 
@@ -1120,7 +1143,7 @@ void player_tick(World& w, const Kind& k, Motion& m, Body& b, const Movement* le
         m.vel[0] = known[0], m.vel[1] = (known[1] - k.gravity) * static_cast<double>(0.98f), m.vel[2] = known[2];
         // SweetBerryBushBlock.entityInside asks a player's known movement, not where it was.
         const double was[3] = {m.pos[0] + known[0], m.pos[1] + known[1], m.pos[2] + known[2]};
-        apply_effects(w, k, m, b, all, n, was, m.pos);
+        apply_effects(w, k, m, b, all, n, was);
         // "if (!isOnFire() && !wasIgnitedThisTick) setRemainingFireTicks(-getFireImmuneTicks())": a
         // player's are twenty (Player.getFireImmuneTicks).
         if (b.fire_ticks <= 0) b.fire_ticks = -20;
@@ -1182,6 +1205,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.burning_time = v.burning_time;
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
+    for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;
     return k;
 }
 

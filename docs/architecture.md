@@ -1900,7 +1900,11 @@ one who does it and the one who watches.
 The same look, with collision shapes, is what concrete powder asks on a fast fall
 (`FallingBlockEntity.tick`: `ClipContext.Block.COLLIDER`, `Fluid.SOURCE_ONLY`).
 
-Not there: the buckets of other classes (a mob's, powder snow, milk); spawn protection
+The bucket of powder snow is a block's item (`SolidBucketItem`: `BlockItem.place` with the
+bucket's own sound, and an empty bucket in the hand afterwards - `Game::place_block`), and an empty
+bucket takes the snow up again (`PowderSnowBlock.pickupBlock`, seen to break).
+
+Not there: the buckets of other classes (a mob's, milk); spawn protection
 (`Level.mayInteract`); the smoke where water is poured out in a dimension that has none; and,
 as everywhere, what a fluid state's shape was *first asked for with* (see "Physics").
 
@@ -2358,9 +2362,15 @@ latter, and one cache miss an item was two thirds of the pass.
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
 - Entities that collide with each other (boats, shulkers), the world border, pistons, climbing.
-  Powder snow holds and freezes what is in it, but has no shape for anybody: to what has fallen
-  more than two and a half blocks, and to what walks in leather boots, vanilla's has one. Pointed
-  dripstone, whose shape is offset by where it stands, has none either.
+  Pointed dripstone, whose shape is offset by where it stands, has none.
+- Powder snow is a block to who it is one to (`world::Who`, which every collision query of an
+  entity is handed: `PowderSnowBlock.getCollisionShape` over `CollisionContext.of(entity)`): the
+  lower nine tenths of it to what has fallen more than two and a half blocks - which lands on
+  that, has not fallen any more, and sinks in from the next tick on - a whole block to a falling
+  block, and to what walks on it (`#powder_snow_walkable_mobs`, leather boots) while its feet are
+  above it. To everything else, nothing: it sinks in, held (19 scenarios recorded,
+  `physics_snow.bin`). One that walks on it and is in it climbs out on a vanilla server - a goal,
+  `ClimbOnTopOfPowderSnowGoal`: a brain - and stays in here. A player's client collides for it.
 
 ## Health and damage (src/entity/damage.hpp, src/server/damage.cpp, tools/mcgen/gen_damage.py)
 
@@ -2461,8 +2471,8 @@ no command can: `Material::fall` (`Block.fallOn`: hay and honey a fifth, slime n
 - Frost (`Game::tick_frost`): powder snow's effects are effects of a *step* of the entity's way
   (`InsideBlockEffectType`, in its order: FREEZE, LAVA_IGNITE, EXTINGUISH - with the block gone
   first if what is in it burns). Which block an entity's feet are "in" (`Entity.getInBlockState`)
-  is asked once a tick and kept, and what travels through the air asks before it moves: `phys`
-  is given that place.
+  is kept from the tick's first asking only while the entity stays in that block (`setPosRaw`
+  forgets it with the block position): it is the block its feet are in when the snow asks.
 - An entity that something hurts, that holds its breath or has frost on it is not at rest: a
   tick that is skipped must be one that changes nothing.
 

@@ -219,9 +219,15 @@ bool Game::place_liquid(BlockPos pos, BlockState state, FluidState held) {
 // BucketPickup.pickupBlock: the fluid is taken out of the block - the bucket it would fill, 0 if
 // there is nothing to take. LiquidBlock: a source goes whole, what flows is not taken.
 // SimpleWaterloggedBlock: the block is dry, and breaks if it cannot stay (BarrierBlock: at the
-// hands of a player in creative mode only).
+// hands of a player in creative mode only). A column of bubbles is a source of water; powder
+// snow goes into a bucket of its own.
 u32 Game::pickup_block(BlockPos pos, BlockState state, bool creative_player) {
     const world::BlockInfo& info = world::block_info_of(state);
+    if (info.kind == block_kind::kPowderSnow) {  // PowderSnowBlock.pickupBlock: gone, and seen to break
+        set_block(pos, world::kAir);
+        level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state));
+        return proto::gen::item::kPowderSnowBucket;
+    }
     if (info.kind == block_kind::kBubbleColumn) {  // BubbleColumnBlock.pickupBlock: it is a source of water
         set_block(pos, world::kAir);
         return proto::gen::item::kWaterBucket;

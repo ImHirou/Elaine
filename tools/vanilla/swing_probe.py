@@ -282,6 +282,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("...and taken up again; the off hand emptied, slot 0", {0: lambda: (b.select(4), b.use()), 3: lambda: (b.give(45, None), b.select(0))},
          ticks=10)
 
+    # The bucket of powder snow is a block's item (SolidBucketItem: BlockItem.place with a sound of its own), and
+    # an empty bucket takes the snow up again (PowderSnowBlock.pickupBlock: seen to break).
+    step("a bucket of powder snow into slot 5, used on the ground east of B: snow",
+         {0: lambda: (b.give(41, "kPowderSnowBucket"), b.select(5)), 2: lambda: b.use_on(ground(1, 0))}, ticks=10)
+    step("the empty bucket takes it up", lambda: (b.select(4), b.look(*beside), b.use()))
+    step("...and takes nothing from the ground it left; slot 0", {0: b.use, 3: lambda: b.select(0)}, ticks=10)
+
     # Wax and the axe (HoneycombItem.useOn; Item.useOn of a stack whose BLOCK_TRANSFORMER is the
     # axe's): the console stands copper, stairs, a log and a pair of copper chests south of B.
     def stands(dx: int, dz: int, what: str) -> tuple:
@@ -330,6 +337,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         "set_creative_mode_slot", struct.pack(">h", 44) + mc.item_stack(mc.ITEM["kDiamond"], 1)))
     step("its water bucket poured out: an empty bucket in the hand", lambda: (b.look(*beside), b.select(3), b.use()))
     step("...and filled again", b.use)
+    step("its bucket of powder snow used: the snow, and an empty bucket in the hand", lambda: (b.select(5), b.use_on(ground(1, 0))))
+    step("...which takes the snow up again", b.use)
     step("honeycomb on the old copper: waxed, and one less", lambda: (b.select(6), b.use_on(spots["old"])))
     step("the console makes B an adventurer", lambda: lock.console(f"gamemode adventure {name_b}"))
     step("a stone placed by an adventurer: nothing", lambda: (b.select(0), b.use_on(ground(1, -1))))

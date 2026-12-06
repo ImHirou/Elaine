@@ -665,8 +665,7 @@ def scenarios() -> list[Sc]:
     hu("snow_goes", "giant", (0.5, 0.0, 0.5), on_ground=True, ticks=250, blocks=((0, 0, 0, snow),),
        events=((165, 0, 0, 0, "minecraft:air"),))
     hu("snow_stray", "stray", (0.5, 0.0, 0.5), on_ground=True, ticks=200, blocks=((0, 0, 0, snow), (0, 1, 0, snow)))
-    # (Nothing falls onto it: to what has fallen far, and to what walks in leather boots, powder snow has a shape - one
-    # that depends on who asks, which the collision code here has no word for. Everything sinks into it.)
+    # (What falls onto it from far up, and what walks on it: the lot `block_snow_`, below.)
     # below the world: four points whenever a hit counts, until nothing is left
     hu("void_pig", "pig", (0.5, 0.0, 0.5), at=(-1040, -131, 1040), floor=None, ticks=70)
     hu("void_giant", "giant", (0.5, 0.0, 0.5), at=(-1056, -131, 1056), floor=None, ticks=60)
@@ -781,6 +780,38 @@ def scenarios() -> list[Sc]:
     one = pool(1, 3) + tuple((0, y, 0, up) for y in range(3)) + ((0, -1, 0, sand),)
     bu("one_item", "item", (-0.4, 2.0, 0.5), (0.12, 0.0, 0.0), blocks=one, ticks=140)
     bu("one_stand", "armor_stand", (-0.4, 0.0, 0.5), (0.2, 0.0, 0.0), blocks=one, on_ground=True, ticks=140)
+
+    # ------------------------------------------------------------------ powder snow, to who it is something to
+    # (`--only '^block_snow_'` into physics_snow.bin.) PowderSnowBlock.getCollisionShape: nothing to most - they sink
+    # into it, held and with no fall to speak of - but the lower nine tenths of a block to what has fallen more than
+    # two and a half blocks (which lands on that, and sinks in the tick after), and a whole block to a falling block,
+    # and to what walks on it while its feet are above it: an endermite, an armor stand in leather boots.
+    drift = lambda r, h=1: tuple((x, y, z, snow) for x in range(-r, r + 1) for z in range(-r, r + 1) for y in range(h))
+    boots = 'equipment:{feet:{id:"minecraft:leather_boots",count:1}}'
+
+    def sn(name, kind, pos, motion=(0.0, 0.0, 0.0), **kw):
+        S.append(Sc("block_snow_" + name, kind, pos, motion, **kw))
+
+    sn("item_far", "item", (0.5, 5.0, 0.5), blocks=drift(1), ticks=120)
+    sn("item_near", "item", (0.4, 2.2, 0.6), blocks=drift(1), ticks=120)
+    sn("item_thrown", "item", (-2.5, 1.4, 0.5), (0.3, 0.2, 0.05), blocks=drift(1, 2), ticks=120)
+    sn("item_deep", "item", (0.5, 6.0, 0.5), blocks=drift(1, 3), ticks=160)
+    sn("tnt_far", "tnt", (0.5, 5.0, 0.5), blocks=drift(1), nbt=tnt, ticks=100)
+    sn("tnt_near", "tnt", (0.5, 2.0, 0.5), blocks=drift(1), nbt=tnt, ticks=100)
+    sn("falling_block", fb, (0.5, 4.0, 0.5), blocks=drift(1), ticks=40)
+    sn("falling_block_edge", fb, (1.2, 3.0, 0.5), (0.05, 0.0, 0.0), blocks=drift(1), ticks=40)
+    sn("stand_far", "armor_stand", (0.5, 5.0, 0.5), blocks=drift(1), ticks=120)
+    sn("stand_near", "armor_stand", (0.5, 1.5, 0.5), blocks=drift(1), ticks=120)
+    sn("stand_deep", "armor_stand", (0.5, 7.0, 0.5), blocks=drift(1, 3), ticks=120)
+    sn("stand_walks_in", "armor_stand", (-2.2, 0.0, 0.5), (0.4, 0.0, 0.0), blocks=drift(1, 2), on_ground=True, ticks=80)
+    sn("boots_on_top", "armor_stand", (0.5, 2.0, 0.5), blocks=drift(1), nbt=boots, ticks=60)
+    sn("boots_far", "armor_stand", (0.5, 6.0, 0.5), blocks=drift(1), nbt=boots, ticks=80)
+    sn("boots_across", "armor_stand", (-0.8, 1.0, 0.5), (0.3, 0.0, 0.0), blocks=drift(1), nbt=boots, on_ground=True, ticks=80)
+    sn("boots_inside", "armor_stand", (0.5, 0.4, 0.5), blocks=drift(1), nbt=boots, ticks=80)
+    sn("boots_step_up", "armor_stand", (-2.2, 0.0, 0.5), (0.4, 0.0, 0.0), blocks=drift(1), nbt=boots, on_ground=True, step_height=1.0, ticks=60)
+    # (One that is in the snow climbs out of it - ClimbOnTopOfPowderSnowGoal, a brain's: not recorded.)
+    sn("endermite_on_top", "endermite", (0.5, 1.6, 0.5), blocks=drift(1), nbt=still, ticks=60)
+    sn("giant_far", "giant", (0.5, 5.0, 0.5), blocks=drift(3), nbt="PersistenceRequired:1b", ticks=80)
     return S
 
 

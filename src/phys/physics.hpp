@@ -37,7 +37,7 @@
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * sounds and vibrations of movement (footsteps), the honey block's slide sound and particles;
-//   * entity colliders (boats, shulkers), the world border, pistons, powder snow, climbing;
+//   * entity colliders (boats, shulkers), the world border, pistons, climbing;
 //   * a brain: living_tick() is LivingEntity.travel with no input. Types that move in a way of
 //     their own (gen_physics.OWN_MOVEMENT: what flies, swims, climbs or flops) are not moved.
 #pragma once
@@ -74,10 +74,17 @@ struct Kind {
     float eye_height = 0.0f;        // EntityDimensions.eyeHeight: where its eyes are over its feet
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
     bool carefully = false;         // Entity.isSteppingCarefully / isSuppressingBounce: it sneaks (a player's alone)
+    // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
+    bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
+    bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
 };
-inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};          // EntityTypes.ITEM, ItemEntity
-inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};           // EntityTypes.TNT, PrimedTnt
-inline constexpr Kind kFallingBlock{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};  // EntityTypes.FALLING_BLOCK, FallingBlockEntity
+inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};  // EntityTypes.ITEM, ItemEntity
+inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};   // EntityTypes.TNT, PrimedTnt
+inline constexpr Kind kFallingBlock = [] {                                // EntityTypes.FALLING_BLOCK, FallingBlockEntity
+    Kind k{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};
+    k.falling_block = true;
+    return k;
+}();
 // A living entity of some size (EntityType) with the default attributes of its type.
 constexpr Kind living_kind(float width, float height, float step_height, double gravity) {
     return {width, height, step_height, gravity, 0.500001f, true};
@@ -167,6 +174,8 @@ struct Body {
     u8 hurts = 0;                 // kHurt*
     bool eyes_in_water = false;   // EntityFluidInteraction: its eyes were in water when it last looked
     bool in_powder_snow = false;  // Entity.isInPowderSnow, as this tick's blocks left it
+    bool leather_boots =
+        false;  // set by its keeper: it wears leather boots, and walks on powder snow (canEntityWalkOnPowderSnow)
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
     u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
     bool ignited = false;  // Entity.igniteForTicks ran: clearFreeze()
@@ -214,8 +223,7 @@ struct World {
 void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, double dz);
 // Entity.applyEffectsFromBlocks(): what the blocks it passed through this tick, and the one it
 // stands on, do to it. `old_pos`: Entity.oldPosition(), where it was when the tick began.
-void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3],
-                               const double in_pos[3] = nullptr);
+void apply_effects_from_blocks(World& w, const Kind& k, Motion& m, Body& b, const double old_pos[3]);
 // Entity.applyEffectsFromBlocksForLastMovements()
 void apply_effects_from_last_movements(World& w, const Kind& k, Motion& m, Body& b);
 
