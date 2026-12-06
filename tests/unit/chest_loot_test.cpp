@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a container's loot table puts into it, against the jar: tests/unit/data/worldgen_loot.bin is
+// LootTable.fill of every table of the type `chest`, for a run of seeds
+// (tools/mcgen/extract/WorldgenLoot.java, `WORLDGEN_GOLDEN=loot mcgen.py worldgen golden --emit`) -
+// per seed a number made of the 27 slots as text. LOOT_TEXTS=<directory> in the environment writes
+// the texts of this side to <directory>/loot.txt, as the script writes its own with WORLDGEN_TEXTS.
+#include <gtest/gtest.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+
+#include "base/types.hpp"
+#include "item/codec.hpp"
+#include "item/stack.hpp"
+#include "nbt/nbt.hpp"
+#include "nbt/snbt.hpp"
+#include "server/loot.hpp"
+#include "worldgen/random.hpp"
+
+using item::ItemStack;
+
+namespace {
+
+constexpr unsigned char kGolden[] = {
+#embed "data/worldgen_loot.bin"
+};
+
+struct In {
+    const unsigned char* p = kGolden;
+    const unsigned char* end = kGolden + sizeof kGolden;
+
+    template <class T>
+    T num() {
+        EXPECT_LE(p + sizeof(T), end);
+        const T v = load_le<T>(p);
+        p += sizeof(T);
+        return v;
+    }
+    std::string str() {
+        const u32 n = num<u32>();
+        std::string text(reinterpret_cast<const char*>(p), n);
+        p += n;
+        return text;
+    }
+};
+
+// A stack as the tag ItemStack.CODEC writes, printed.
+std::string text_of(const ItemStack& stack) {
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    item::stack_to_nbt(stack, w);
+    w.end_compound();
+    nbt::Doc doc;
+    EXPECT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    std::string text;
+    nbt::print_snbt(doc.root(), text);
+    return text;
+}
+
+// LootContext.Builder.withOptionalRandomSeed: RandomSource.create(seed), a LegacyRandomSource.
+server::loot::Context context_of(worldgen::LegacyRandom& random) {
+    static const ItemStack kNoTool;
+    server::loot::Context ctx{
+        world::kAir,
+        &kNoTool,
+        false,
+        &random,
+        [](void*, i32) { return world::kAir; },
+        [](void* user) { return static_cast<worldgen::LegacyRandom*>(user)->next_float(); },
+        [](void* user, u32 bound) {
+            return static_cast<u32>(static_cast<worldgen::LegacyRandom*>(user)->next_int(static_cast<i32>(bound)));
+        }};
+    ctx.next_bool = [](void* user) { return static_cast<worldgen::LegacyRandom*>(user)->next_boolean(); };
+    return ctx;
+}
+
+TEST(ChestLoot, AContainerIsFilledAsVanillaFillsIt) {
+    item::load_defaults();
+    In in;
+    ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "LOOTCH01");
+    in.p += 8;
+    std::FILE* texts = nullptr;
+    if (const char* dir = std::getenv("LOOT_TEXTS"); dir && *dir)
+        texts = std::fopen((std::string(dir) + "/loot.txt").c_str(), "w");
+    const u32 tables = in.num<u32>();
+    u32 known = 0;
+    while (!server::loot::chest_table_name(known).empty()) ++known;
+    EXPECT_EQ(tables, known) << "the jar has other tables of containers than the generator made rows of";
+    u32 wrong = 0;
+    for (u32 t = 0; t < tables; ++t) {
+        const std::string name = in.str();
+        const i32 table = server::loot::chest_table(name);
+        EXPECT_GE(table, 0) << name;
+        const u32 seeds = in.num<u32>();
+        u32 wrong_here = 0;
+        for (u32 k = 0; k < seeds; ++k) {
+            const i64 seed = in.num<i64>();
+            const u64 want = in.num<u64>();
+            if (table < 0) continue;
+            worldgen::LegacyRandom random(seed);
+            const server::loot::Context ctx = context_of(random);
+            ItemStack slots[27];
+            server::loot::fill(ctx, static_cast<u32>(table), slots, 27);
+            u64 h = 0xcbf29ce484222325ull;
+            for (u32 slot = 0; slot < 27; ++slot) {
+                if (slots[slot].empty()) continue;
+                const std::string line = std::to_string(slot) + ":" + text_of(slots[slot]) + "\n";
+                for (const char c : line) h = (h ^ static_cast<u8>(c)) * 0x100000001b3ull;
+                if (texts) std::fprintf(texts, "%s %lld %s", name.c_str(), static_cast<long long>(seed), line.c_str());
+            }
+            if (h != want) ++wrong_here;
+        }
+        EXPECT_EQ(wrong_here, 0u) << name << ": of " << seeds << " seeds";
+        wrong += wrong_here != 0;
+    }
+    if (texts) std::fclose(texts);
+    EXPECT_EQ(wrong, 0u)
+        << "tables that are not filled as the jar fills them (LOOT_TEXTS and WORLDGEN_TEXTS say how each side filled them)";
+    EXPECT_EQ(in.p, in.end);
+}
+
+}  // namespace

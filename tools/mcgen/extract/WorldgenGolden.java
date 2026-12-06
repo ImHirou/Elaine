@@ -929,5 +929,6 @@ final class WorldgenGolden {
         FILES.put("spawn", WorldgenGolden::spawn);
         FILES.put("features", WorldgenFeatures::golden);
         FILES.put("structures", WorldgenStructures::golden);
+        FILES.put("loot", WorldgenLoot::golden);
     }
 }

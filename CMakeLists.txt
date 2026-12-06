@@ -393,6 +393,7 @@ if(MC_TESTS)
       tests/unit/sleep_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
+      tests/unit/chest_loot_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp

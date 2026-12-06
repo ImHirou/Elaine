@@ -34,8 +34,8 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "server/command.hpp"
-#include "server/loot.hpp"
 #include "server/game.hpp"
+#include "server/loot.hpp"
 #include "text/component.hpp"
 #include "text/text.hpp"
 

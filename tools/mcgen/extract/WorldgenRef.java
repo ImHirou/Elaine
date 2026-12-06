@@ -438,6 +438,9 @@ public final class WorldgenRef {
         return root;
     }
 
+    /** What the game was loaded as: its registries, and the resources that are loaded with them (loot tables). */
+    static GameData.Env env;
+
     public static void main(String[] args) throws Exception {
         final PrintStream stdout = System.out;  // Bootstrap redirects System.out into the game log
         out = Path.of(args[0]);
@@ -448,7 +451,7 @@ public final class WorldgenRef {
                 System.exit(2);
             }
         // (a feature reads structure templates out of the game's resources: those sections keep them open)
-        GameData.Env env = wanted.stream().anyMatch(WorldgenFeatures.SECTIONS::contains) ? WorldgenFeatures.load() : GameData.load();
+        env = wanted.stream().anyMatch(WorldgenFeatures.SECTIONS::contains) ? WorldgenFeatures.load() : GameData.load();
         Dump.index(env.registries());
         Files.createDirectories(out);
         for (String name : wanted) {

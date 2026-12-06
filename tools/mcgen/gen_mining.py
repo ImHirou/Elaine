@@ -16,6 +16,7 @@ Inputs: gamedata/states.json and blocks.json, items.json (`mcgen.py gamedata`), 
 from __future__ import annotations
 
 import json
+import struct
 
 import gen_game
 from mcgen import die
@@ -339,14 +340,17 @@ namespace proto::gen::mining {
                         enchantments, enchantment_tags, entity_ids,
                         flatten_tags(vanilla.tags("entity_type"), entity_ids, "minecraft:entity_type"),
                         sorted(flatten_tags(vanilla.tags("damage_type"), damage_ids, "minecraft:damage_type")),   # (gen_damage's kTag* bits)
-                        {n: e["protocol_id"] for n, e in static_regs["minecraft:potion"]["entries"].items()})
+                        {n: e["protocol_id"] for n, e in static_regs["minecraft:potion"]["entries"].items()}, components_of, static_regs)
     tables = [loot.table(name, game["blocks"][name].get("loot_table")) for name in names]
     block_most = max(loot.most.values())
     # EntityType.getDefaultLootTable, by entity type id
     types = {t["name"]: t for t in game["entities"]["types"]}
     entity_tables = [loot.entity_table(types[name].get("loot_table")) for name in sorted(entity_ids, key=entity_ids.get)]
     interact = {k: loot.interact_table(name) for k, name in gen_game.INTERACT_TABLES.items()}
-    return {"mining.hpp": "".join(o), "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, cfloat32, interact)}
+    entity_most = max(loot.most.values())
+    chests = loot.chest_tables()
+    return {"mining.hpp": "".join(o),
+            "loot.hpp": loot.emit(hdr, tables, entity_tables, block_most, entity_most, cfloat32, interact, chests, item_ids)}
 
 
 # ----------------------------------------------------------------------------- loot
@@ -374,9 +378,19 @@ COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBloc
               "kRandomChance", "kLocationCheck", "kEntity",
               # ...and what the tables of entities ask: of the one that died, of who killed it and with what
               "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
-              "kFrogVariant", "kMainhandEnchanted", "kDamageTag"]
+              "kFrogVariant", "kMainhandEnchanted", "kDamageTag",
+              # ...and a container's: of the place it stands at
+              "kBiome"]
 FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCopyName", "kCopyUnread",
-              "kLootingBonus", "kSmelt", "kSetPotion", "kOminousAmplifier"]
+              "kLootingBonus", "kSmelt", "kSetPotion", "kOminousAmplifier",
+              # ...and what the tables of containers shape a stack with
+              "kSetDamage", "kEnchantRandomly", "kEnchantWithLevels", "kSetEnchantment", "kSetStewEffect", "kSetInstrument",
+              "kSetName", "kFiltered", "kDiscard", "kExplorationMap"]
+# SetNameFunction.Target, by the name a table says it by: the component the name becomes.
+NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:custom_name"}
+# The types a table that another names may be of, by the type of the table that names it.
+NESTED_TYPES = {"minecraft:entity": ("minecraft:entity", "minecraft:fishing"),     # (a guardian gives what is fished: a table of fish)
+                "minecraft:chest": ("minecraft:chest",)}
 # LootContext.EntityTarget, by the name a table says it by; DamageSourcePredicate's source_entity and direct_entity are
 # the second and the third.
 WHO = {"this": 0, "attacker": 1, "direct_attacker": 2}
@@ -392,14 +406,42 @@ ENTRY_KINDS = ["kItem", "kAlternatives", "kDynamic", "kEmpty", "kTable", "kTagIt
 NONE = 0xFFFF
 
 
+def flatten_ordered(raw: dict, ids: dict, spec: str, where: str) -> list:
+    """What a HolderSet written as `#tag` holds, in its order: the tag's file, a tag it names in that tag's place,
+    and nothing twice (TagLoader builds a tag of its entries in their order; a HolderSet.Named is that list)."""
+    out: list = []
+
+    def add(tag: str, trail: tuple) -> None:
+        tag = tag if ":" in tag else "minecraft:" + tag
+        if tag not in raw or tag in trail:
+            die(f"{where}: #{tag} is no tag of the jar (or names itself)")
+        for v in raw[tag]:
+            if isinstance(v, dict):
+                die(f"{where}: #{tag} has an entry that may be missing: {v}")
+            if v.startswith("#"):
+                add(v[1:], trail + (tag,))
+            elif v not in ids:
+                die(f"{where}: #{tag} names {v}, which the registry does not have")
+            elif ids[v] not in out:
+                out.append(ids[v])
+    if not spec.startswith("#"):
+        die(f"{where}: {spec} is no tag")
+    add(spec[1:], ())
+    return out
+
+
 class LootCompiler:
     """The jar's loot tables of blocks as rows a small evaluator runs (server/loot.cpp): pools, entries,
     conditions and functions keep their names and their order - which is the order the draws are made in -
     and every one of them is a kind the evaluator has a case for. Anything else stops the generator."""
 
     def __init__(self, vanilla, game: dict, block_ids: dict, item_ids: dict, item_tags: dict, enchantments: list,
-                 enchantment_tags: dict, entity_ids: dict, entity_tags: dict, damage_tags: list, potion_ids: dict):
+                 enchantment_tags: dict, entity_ids: dict, entity_tags: dict, damage_tags: list, potion_ids: dict,
+                 components_of=None, static_regs: dict | None = None):
         self.vanilla, self.game, self.block_ids, self.item_ids, self.item_tags = vanilla, game, block_ids, item_ids, item_tags
+        self.components_of, self.static_regs = components_of, static_regs or {}
+        self.nested = NESTED_TYPES["minecraft:entity"]
+        self.lists, self.stews, self.maps, self.names, self.name_bytes, self.instruments = [], [], [], [], bytearray(), []
         self.enchantment_ids = {name: i for i, name in enumerate(enchantments)}
         self.enchantment_tags, self.entity_ids, self.entity_tags = enchantment_tags, entity_ids, entity_tags
         self.damage_tags, self.potion_ids = damage_tags, potion_ids
@@ -409,6 +451,7 @@ class LootCompiler:
         self.refs, self.floats, self.item_sets, self.set_items, self.enchanted = [], [], [], [], []
         self.block = ""
         self.where = ""
+        self.widest = 1
 
     # ---- small things
     def read(self, kind: str, name: str):
@@ -517,6 +560,14 @@ class LootCompiler:
             if not isinstance(c["chance"], (int, float)):
                 die(f"{self.where}: a random_chance that is not a number")
             return self.intern(self.conds, ("kRandomChance", 0, self.number(c["chance"]), 0, 0))
+        if kind == "minecraft:location_check" and set(c.get("predicate", {})) == {"biomes"}:
+            # LocationCheck of a LocationPredicate that asks for the biome there: of where the container stands.
+            self.keys(c, {"type", "predicate"}, kind)
+            biomes = self.vanilla.entries("worldgen/biome")
+            spec = c["predicate"]["biomes"]
+            if not isinstance(spec, str) or spec not in biomes:
+                die(f"{self.where}: a location_check of the biomes {spec}: one biome by its name is what server/loot.cpp reads")
+            return self.intern(self.conds, ("kBiome", 0, biomes.index(spec), 0, 0))
         if kind == "minecraft:location_check":
             # LocationCheck: of the block so far up or down from where the block was - the other half of a plant.
             self.keys(c, {"type", "offsetY", "predicate"}, kind)
@@ -725,6 +776,82 @@ class LootCompiler:
             if not isinstance(a, dict) or a.get("type") != "minecraft:uniform" or set(a) != {"type", "min", "max"}:
                 die(f"{self.where}: an ominous bottle's amplifier as {a}")
             row = ("kOminousAmplifier", "kUniform", False, cond, int(a["min"]), int(a["max"]), 0)
+        elif kind == "minecraft:set_damage":
+            # SetItemDamageFunction: a float (ContextFloatProvider) - how much of the item is left.
+            self.keys(f, {"type", "damage", "add", "condition"}, kind)
+            d = f["damage"]
+            if isinstance(d, (int, float)):
+                row = ("kSetDamage", "kConstant", bool(f.get("add", False)), cond, 0, 0, self.run(self.floats, [float(d), float(d)]))
+            elif isinstance(d, dict) and d.get("type") == "minecraft:uniform" and set(d) == {"type", "min", "max"}:
+                row = ("kSetDamage", "kUniform", bool(f.get("add", False)), cond, 0, 0, self.run(self.floats, [float(d["min"]), float(d["max"])]))
+            else:
+                die(f"{self.where}: set_damage {d}")
+        elif kind == "minecraft:enchant_randomly":
+            self.keys(f, {"type", "options", "only_compatible", "condition"}, kind)
+            row = ("kEnchantRandomly", "kConstant", bool(f.get("only_compatible", True)), cond, self.enchantment_list(f.get("options")), 0, 0)
+        elif kind == "minecraft:enchant_with_levels":
+            self.keys(f, {"type", "levels", "options", "condition"}, kind)
+            how, lo, hi = self.int_provider(f["levels"], kind)
+            row = ("kEnchantWithLevels", how, False, cond, lo, hi, self.enchantment_list(f.get("options")))
+        elif kind == "minecraft:set_enchantments":
+            # SetEnchantmentsFunction walks a Map.copyOf: of more than one enchantment, in an order that is the JVM's.
+            self.keys(f, {"type", "enchantments", "add", "condition"}, kind)
+            if len(f["enchantments"]) != 1 or not all(isinstance(v, int) for v in f["enchantments"].values()):
+                die(f"{self.where}: set_enchantments of {f['enchantments']}: one enchantment at a level is what server/loot.cpp reads")
+            (name, level), = f["enchantments"].items()
+            row = ("kSetEnchantment", "kConstant", bool(f.get("add", False)), cond, self.enchantment(name), level, 0)
+        elif kind == "minecraft:set_stew_effect":
+            self.keys(f, {"type", "effects", "condition"}, kind)
+            ids = {n: e["protocol_id"] for n, e in self.static_regs["minecraft:mob_effect"]["entries"].items()}
+            rows = []
+            for e in f["effects"]:
+                self.keys(e, {"type", "duration"}, "a stew's effect")
+                how, lo, hi = self.int_provider(e["duration"], kind)
+                if e["type"] not in ids or how != "kUniform":
+                    die(f"{self.where}: a stew of {e}")
+                rows.append((ids[e["type"]], lo, hi))
+            row = ("kSetStewEffect", "kConstant", False, cond, len(rows), 0, self.run(self.stews, rows))
+        elif kind == "minecraft:set_instrument":
+            self.keys(f, {"type", "options", "condition"}, kind)
+            # (an instrument by its name: the component is made of it as a tag's would be)
+            names = flatten_ordered(self.vanilla.tags("instrument"), {n: n for n in self.vanilla.entries("instrument")}, f["options"], self.where)
+            row = ("kSetInstrument", "kConstant", False, cond, len(names), 0, self.run(self.instruments, names))
+        elif kind == "minecraft:set_name":
+            # SetNameFunction without an entity to resolve the name by: the text as it stands.
+            self.keys(f, {"type", "name", "target", "condition"}, kind)
+            name = f["name"]
+            if f["target"] not in NAME_TARGETS or set(name) != {"translate"} or not isinstance(name["translate"], str):
+                die(f"{self.where}: set_name of {name} as {f['target']}: a translation key by itself is what server/loot.cpp reads")
+            key = name["translate"].encode()
+            # (the text as a tag - what ComponentSerialization.CODEC makes of it: a compound of its one string)
+            tag = b"\x0a\x08" + struct.pack(">H", 9) + b"translate" + struct.pack(">H", len(key)) + key + b"\x00"
+            blob = (self.component(NAME_TARGETS[f["target"]]), len(self.name_bytes), len(tag))
+            self.names.append(blob)
+            self.name_bytes += tag
+            row = ("kSetName", "kConstant", False, cond, len(self.names) - 1, 0, 0)
+        elif kind == "minecraft:filtered":
+            # FilteredFunction: the functions of on_pass for a stack the predicate holds for, of on_fail for another.
+            self.keys(f, {"type", "item_filter", "on_pass", "on_fail", "condition"}, kind)
+            if f["item_filter"] != {"predicates": {"minecraft:map_id": {}}}:
+                die(f"{self.where}: filtered by {f['item_filter']}: 'has a map id' is what server/loot.cpp reads")
+            lists = []
+            for key in ("on_pass", "on_fail"):
+                m = f.get(key)
+                lists.append([] if m is None else [self.func(g) for g in (m if isinstance(m, list) else [m])])
+            row = ("kFiltered", "kConstant", False, cond, len(lists[0]), len(lists[1]), self.run(self.refs, lists[0] + lists[1]) if lists[0] + lists[1] else 0)
+        elif kind == "minecraft:discard":
+            self.keys(f, {"type", "condition"}, kind)
+            row = ("kDiscard", "kConstant", False, cond, 0, 0, 0)
+        elif kind == "minecraft:exploration_map":
+            # ExplorationMapFunction: DEFAULT_DECORATION, DEFAULT_ZOOM, DEFAULT_SEARCH_RADIUS, DEFAULT_SKIP_EXISTING.
+            self.keys(f, {"type", "destination", "decoration", "zoom", "search_radius", "skip_existing_chunks", "condition"}, kind)
+            decorations = self.static_regs["minecraft:map_decoration_type"]["entries"]
+            decoration = f.get("decoration", "minecraft:mansion")
+            if decoration not in decorations or not f["destination"].startswith("#"):
+                die(f"{self.where}: a map to {f['destination']} marked {decoration}")
+            m = (f["destination"][1:], decorations[decoration]["protocol_id"], int(f.get("zoom", 2)), int(f.get("search_radius", 50)),
+                 bool(f.get("skip_existing_chunks", True)))
+            row = ("kExplorationMap", "kConstant", False, cond, self.intern(self.maps, m), 0, 0)
         else:
             die(f"{self.where}: loot function {kind} is not one server/loot.cpp knows")
         if not all(-32768 <= v <= 32767 for v in row[4:6]):
@@ -736,6 +863,35 @@ class LootCompiler:
             return 0, 0
         ids = [self.func(f) for f in (m if isinstance(m, list) else [m])]
         return self.run(self.refs, ids), len(ids)
+
+
+    def int_provider(self, v, what: str) -> tuple[str, int, int]:
+        """A ContextIntProvider that is a number or a uniform draw between two: its kind, and the two."""
+        if isinstance(v, (int, float)) and v == int(v):
+            return "kConstant", int(v), int(v)
+        if isinstance(v, dict) and v.get("type") == "minecraft:uniform" and set(v) == {"type", "min", "max"} and all(
+                isinstance(v[k], (int, float)) and v[k] == int(v[k]) for k in ("min", "max")):
+            return "kUniform", int(v["min"]), int(v["max"])
+        die(f"{self.where}: {what} with the number {v}")
+
+    def component(self, name: str) -> int:
+        types = self.static_regs["minecraft:data_component_type"]["entries"]
+        if name not in types:
+            die(f"{self.where}: {name} is no component")
+        return types[name]["protocol_id"]
+
+    def enchantment_list(self, spec) -> int:
+        """A HolderSet of enchantments in its order - a tag's is its file's, the tags it names in their places - as a
+        row of kLists. A function draws from it by place."""
+        if spec is None:
+            die(f"{self.where}: an enchanting function without options: of every enchantment, in the registry's order - write it")
+        if isinstance(spec, list):
+            ids = [self.enchantment(n) for n in spec]
+        elif spec.startswith("#"):
+            ids = flatten_ordered(self.vanilla.tags("enchantment"), self.enchantment_ids, spec, self.where)
+        else:
+            ids = [self.enchantment(spec)]
+        return self.intern(self.lists, (self.run(self.refs, ids), len(ids)))
 
     # ---- entries, pools, tables
     def entry(self, e: dict) -> int:
@@ -767,7 +923,7 @@ class LootCompiler:
             if not isinstance(e["value"], str):
                 die(f"{self.where}: a table written into a table")
             block, where = self.block, self.where
-            table = self.entity_table(e["value"])
+            table = self.named_table(e["value"], self.nested)
             self.block, self.where = block, where
             first, n = self.func_list(e.get("modifier"))
             return self.intern(self.entries, ("kTable", n, cond, table, first, weight))
@@ -816,6 +972,7 @@ class LootCompiler:
             first, n = self.func_list(p.get("modifier"))
             cond = self.cond(p.get("condition"))
             entries = [self.entry(e) for e in p["entries"]]
+            self.widest = max(self.widest, sum(n if kind == "kTagItems" else 1 for kind, n, *_ in (self.entries[e] for e in entries)))
             most += hi * max((self.entry_most(e) for e in entries), default=0)
             pools.append((cond, self.run(self.refs, entries), len(entries), lo, hi, first, n))
         if not pools:
@@ -837,19 +994,40 @@ class LootCompiler:
             die(f"{self.where}: a table of type {t.get('type')}")
         return self.pools_of(t)
 
-    def entity_table(self, name: str | None) -> int:
-        """The table of an entity type - or one such a table names - 0 for one that gives nothing."""
-        if not name:
-            return 0
+    def named_table(self, name: str, types: tuple) -> int:
+        """A table by its name - compiled once - of one of these types."""
         if name not in self.table_ids:
             self.table_ids[name] = 0        # (a table that came to name itself would give nothing: LootTable's breadcrumbs)
             self.block, self.where = "", f"loot table {name}"
             t = self.read("loot_table", name)
             self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
-            if t.get("type") not in ("minecraft:entity", "minecraft:fishing"):     # (a guardian gives what is fished: a table of fish)
+            if t.get("type") not in types:
                 die(f"{self.where}: a table of type {t.get('type')}")
+            if "minecraft:chest" in types and t.get("random_sequence") != name:
+                die(f"{self.where}: its random sequence is {t.get('random_sequence')}: server/loot.cpp takes it to be the table's name")
             self.table_ids[name] = self.pools_of(t)
         return self.table_ids[name]
+
+    def entity_table(self, name: str | None) -> int:
+        """The table of an entity type - or one such a table names - 0 for one that gives nothing."""
+        if not name:
+            return 0
+        self.nested = NESTED_TYPES["minecraft:entity"]
+        return self.named_table(name, self.nested)
+
+    def chest_tables(self) -> list[tuple[str, int]]:
+        """Every table of the jar that fills a container (LootContextParamSets.CHEST), by name: its row."""
+        self.nested = NESTED_TYPES["minecraft:chest"]
+        out = []
+        prefix = "data/minecraft/loot_table/"
+        for path in sorted(self.vanilla.names):
+            if not path.startswith(prefix) or not path.endswith(".json"):
+                continue
+            if json.loads(self.vanilla.zip.read(path)).get("type") != "minecraft:chest":
+                continue
+            name = "minecraft:" + path[len(prefix):-5]
+            out.append((name, self.named_table(name, self.nested)))
+        return sorted(out)
 
     def interact_table(self, name: str) -> int:
         """A table the game's code names for what a click on a block gives (Block.dropFromBlockInteractLootTable)."""
@@ -862,7 +1040,53 @@ class LootCompiler:
             self.table_ids[name] = self.pools_of(t)
         return self.table_ids[name]
 
-    def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, cfloat32, interact: dict) -> str:
+    def emit_enchantments(self, item_ids: dict) -> str:
+        """What EnchantmentHelper.selectEnchantment asks of an enchantment, and of an item (its ENCHANTABLE value)."""
+        def items(spec) -> int:
+            if spec is None:
+                return NONE
+            if isinstance(spec, str) and spec.startswith("#"):
+                tag = spec[1:]
+                if tag not in self.item_tags:
+                    die(f"enchantments: #{tag} is no item tag of the jar")
+                return self.set_of(self.item_tags[tag])
+            return self.set_of(item_ids[n] for n in ([spec] if isinstance(spec, str) else spec))
+
+        def exclusive(spec) -> int:
+            if spec is None:
+                return NONE
+            if isinstance(spec, str) and spec.startswith("#"):
+                if spec[1:] not in self.enchantment_tags:
+                    die(f"enchantments: {spec} is no enchantment tag of the jar")
+                return self.set_of(self.enchantment_tags[spec[1:]])
+            return self.set_of(self.enchantment(n) for n in ([spec] if isinstance(spec, str) else spec))
+        rows = []
+        for name in self.enchantment_ids:
+            e = self.read("enchantment", name)
+            lo, hi = e["min_cost"], e["max_cost"]
+            if set(lo) != {"base", "per_level_above_first"} or set(hi) != {"base", "per_level_above_first"} or not 1 <= e["weight"] <= 255:
+                die(f"{name}: its costs or its weight are not what Enchantment.Cost was")
+            rows.append((e["weight"], e["max_level"], lo["base"], lo["per_level_above_first"], hi["base"], hi["per_level_above_first"],
+                         items(e["supported_items"]), items(e.get("primary_items")), exclusive(e.get("exclusive_set"))))
+        o = [f"// By enchantment.\ninline constexpr Enchantment kEnchantments[{len(rows)}] = {{\n"]
+        o.extend("    {" + ", ".join(map(str, r)) + "},\n" for r in rows)
+        # Enchantable.value of an item's ENCHANTABLE; 0: it has none.
+        names = sorted(item_ids, key=item_ids.get)
+        values = []
+        for name in names:
+            v = self.components_of(name).get("minecraft:enchantable")
+            if v is not None and (set(v) != {"value"} or not 1 <= v["value"] <= 255):
+                die(f"{name}: enchantable as {v}")
+            values.append(v["value"] if v else 0)
+        o.append(f"}};\n// Enchantable.value, by item; 0: an item that is not ENCHANTABLE.\ninline constexpr unsigned char kEnchantable[{len(values)}] = {{\n")
+        for k in range(0, len(values), 32):
+            o.append("    " + ", ".join(map(str, values[k:k + 32])) + ",\n")
+        o.append("};\n")
+        return "".join(o)
+
+    def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, entity_most: int, cfloat32, interact: dict,
+             chests: list, item_ids: dict) -> str:
+        enchantments = self.emit_enchantments(item_ids)     # (first: it makes item sets, which are written out below)
         o = [hdr, """
 // The loot tables of blocks and of entities (data/minecraft/loot_table/blocks, entities), as rows for
 // server/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
@@ -873,7 +1097,9 @@ namespace proto::gen::loot {
 inline constexpr unsigned short kNone = 0xFFFF;
 inline constexpr unsigned kMaxBlockDrops = %d;   // the most stacks one table of a block can make
 inline constexpr unsigned kMaxEntityDrops = %d;  // ...and one of an entity
-""" % (block_most, max(self.most.values()))]
+inline constexpr unsigned kMaxChestDrops = %d;   // ...and one of a container, before a stack is split
+inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of a pool chooses among
+""" % (block_most, entity_most, max(self.most[at] for _, at in chests), self.widest)]
         for ns, kinds in (("cond", COND_KINDS), ("func", FUNC_KINDS), ("number", NUMBER_KINDS + list(FORMULAS.values())), ("entry", ENTRY_KINDS)):
             o.append(f"namespace {ns} {{\n")
             o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, k in enumerate(kinds))
@@ -892,7 +1118,8 @@ inline constexpr unsigned kMaxEntityDrops = %d;  // ...and one of an entity
 // here is (a rider, a raid's captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
 // (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold).
 // kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
-// (damage.hpp: 1 << a) or, with `b` 0, has it not.
+// (damage.hpp: 1 << a) or, with `b` 0, has it not. kBiome: the container stands in biome `a` (worldgen/biome, by
+// name) - and nowhere, never.
 struct Cond {
     unsigned char kind, n;
     unsigned short a, b, c;
@@ -903,6 +1130,13 @@ struct Cond {
 // kLootingBonus: the killer's level of enchantment `a` times a draw between kFloats[`c`] and [`c` + 1], rounded,
 // more - `b` at most in all, if `b` is not 0. kSmelt: what a furnace makes of it. kSetPotion: potion `a` in it.
 // kOminousAmplifier: a draw from `a` to `b`.
+// Of a container's table. kSetDamage: what is left of it is a float between kFloats[`c`] and [`c` + 1] (`how`
+// kConstant: the first, no draw), added to what is left with `add`. kEnchantRandomly: one of kLists[`a`], which
+// must suit the item unless it is a book or `add` (only_compatible) is false. kEnchantWithLevels: as a table
+// would for a cost of `a` (kUniform: from `a` to `b`), out of kLists[`c`]. kSetEnchantment: enchantment `a` at
+// level `b`, more by that with `add`. kSetStewEffect: one of the `a` kStews from `c`. kSetInstrument: one of the
+// `a` kInstruments from `c`. kSetName: kNames[`a`]. kFiltered: for a stack with a map id the `a` functions of
+// kRefs from `c`, for another the `b` after them. kDiscard: no stack. kExplorationMap: kMaps[`a`].
 struct Func {
     unsigned char kind, how;
     bool add;
@@ -935,6 +1169,40 @@ struct ItemSet {
 struct Enchanted {
     unsigned short enchantment, min;
 };
+// A HolderSet in its order: `n` of kRefs from `first`.
+struct List {
+    unsigned short first, n;
+};
+// SetStewEffectFunction.EffectEntry: the effect, for a number of seconds drawn from `lo` to `hi`.
+struct Stew {
+    unsigned short effect;
+    unsigned char lo, hi;
+};
+// SetNameFunction: the component the name becomes, and the name - a text as a tag, `len` of kNameBytes from `at`.
+struct Name {
+    unsigned short component, at, len;
+};
+// ExplorationMapFunction: a map to the nearest structure of the tag `destination`, no further than `radius`
+// chunks, marked with the decoration (map_decoration_type), at `zoom`; `skip`: not to one a map was made to before.
+struct Map {
+    std::string_view destination;
+    unsigned char decoration, zoom, radius;
+    bool skip;
+};
+// Enchantment.definition, of what choosing an enchantment asks: its weight, levels from 1 to `max_level`, what
+// a level costs at least and at most (Cost: `base` + `per` for each level past the first), the items it may be
+// put on (kItemSets) and those a table offers it for (`primary`; kNone: the same), and the enchantments it does
+// not go with (kItemSets, of enchantments; kNone: none).
+struct Enchantment {
+    unsigned char weight, max_level;
+    short min_base, min_per, max_base, max_per;
+    unsigned short supported, primary, exclusive;
+};
+// A table that fills a container, by its name.
+struct Chest {
+    std::string_view name;
+    unsigned short table;
+};
 """)
         o.append(f"inline constexpr Cond kConds[{max(len(self.conds), 1)}] = {{\n")
         o.extend(f"    {{cond::{k}, {n}, {a}, {b}, {c}}},\n" for k, n, a, b, c in self.conds)
@@ -956,6 +1224,19 @@ struct Enchanted {
         o.append(f"inline constexpr unsigned short kSetItems[{max(len(self.set_items), 1)}] = {{" + ", ".join(map(str, self.set_items)) + "};\n")
         o.append(f"inline constexpr Enchanted kEnchanted[{max(len(self.enchanted), 1)}] = {{" +
                  ", ".join(f"{{{e}, {m}}}" for e, m in self.enchanted) + "};\n")
+        o.append(f"inline constexpr List kLists[{max(len(self.lists), 1)}] = {{" + ", ".join(f"{{{a}, {n}}}" for a, n in self.lists) + "};\n")
+        o.append(f"inline constexpr Stew kStews[{max(len(self.stews), 1)}] = {{" + ", ".join(f"{{{e}, {lo}, {hi}}}" for e, lo, hi in self.stews) + "};\n")
+        o.append(f"inline constexpr std::string_view kInstruments[{max(len(self.instruments), 1)}] = {{" +
+                 ", ".join(f'"{n}"' for n in self.instruments) + "};\n")
+        o.append(f"inline constexpr Name kNames[{max(len(self.names), 1)}] = {{" + ", ".join(f"{{{c}, {a}, {n}}}" for c, a, n in self.names) + "};\n")
+        o.append(f"inline constexpr unsigned char kNameBytes[{max(len(self.name_bytes), 1)}] = {{" + ", ".join(map(str, self.name_bytes)) + "};\n")
+        o.append(f"inline constexpr Map kMaps[{max(len(self.maps), 1)}] = {{\n")
+        o.extend(f'    {{"{dest}", {dec}, {zoom}, {radius}, {"true" if skip else "false"}}},\n' for dest, dec, zoom, radius, skip in self.maps)
+        o.append("};\n")
+        o.append(enchantments)
+        o.append(f"// The tables of containers, sorted by name.\ninline constexpr Chest kChests[{len(chests)}] = {{\n")
+        o.extend(f'    {{"{name}", {at}}},\n' for name, at in chests)
+        o.append("};\n")
         o.append(f"// The table of a block, by block id.\ninline constexpr unsigned short kTableOf[{len(tables)}] = {{\n")
         for k in range(0, len(tables), 24):
             o.append("    " + ", ".join(map(str, tables[k:k + 24])) + ",\n")

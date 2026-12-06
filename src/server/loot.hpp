@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A block's loot table, run: what it drops for the tool that broke it (server/loot.cpp). A function
-// of what it is given - the state, the tool, the draws - so that it can be asked without a game.
+// A loot table, run: what a block drops for the tool that broke it, what a mob leaves, what a
+// container holds when it is first looked into (server/loot.cpp). A function of what it is given -
+// the state, the tool, the place, the draws - so that it can be asked without a game.
 #pragma once
+
+#include <string_view>
 
 #include "base/types.hpp"
 #include "item/stack.hpp"
@@ -38,6 +41,14 @@ struct Context {
     const Who* who[3] = {nullptr, nullptr, nullptr};  // this, attacker, direct attacker
     u64 damage_tags = 0;                              // gen::damage::kTag* of what it died of
     bool by_player = false;                           // LootItemKilledByPlayerCondition
+    // ---- of a container's table (LootContextParamSets.CHEST)
+    bool (*next_bool)(void* user) = nullptr;  // RandomSource.nextBoolean
+    // The biome at ORIGIN, where the container stands (worldgen/biome, by name); -1: there is no
+    // ORIGIN, and what asks for one does not hold, or does nothing.
+    i32 biome = -1;
+    // ExplorationMapFunction, past its "is there an ORIGIN": the stack as a map to what
+    // gen::loot::kMaps[map] says - or as it was, where there is no such place.
+    item::ItemStack (*make_map)(void* user, u32 map, const item::ItemStack& stack) = nullptr;
 };
 
 // What a table made: so many of an item - not yet split into stacks, and nothing where the count
@@ -48,7 +59,12 @@ struct Drop {
     bool named;           // CopyComponentsFunction: the block entity's CUSTOM_NAME goes onto it
     u16 potion = 0xFFFF;  // SetPotionFunction: its POTION_CONTENTS are this potion
     i16 amplifier = -1;   // SetOminousBottleAmplifierFunction
+    // What else the functions of a container's table gave it - enchantments, wear, a name: one of
+    // the item with those components. Empty: nothing.
+    item::ItemStack shaped;
 };
+// One of what a drop is, with all it carries.
+item::ItemStack stack_of(const Drop& d);
 
 inline constexpr u32 kMaxDrops = 8;  // (gen::loot::kMaxBlockDrops and kMaxEntityDrops are held to it)
 
@@ -60,5 +76,15 @@ u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]);
 u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]);
 extern const u32 kCarvePumpkin;  // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
 u32 interact_table(u32 index);   // a block transform's own (gen::BlockTransform::loot), as what table_loot takes
+
+// A table that fills a container ("minecraft:chests/simple_dungeon"), as what fill() takes; -1: the
+// jar has none by that name.
+i32 chest_table(std::string_view name);
+std::string_view chest_table_name(u32 index);  // ...and the tables there are, from 0: "" past the last
+// LootTable.fill: what the table makes, shuffled and split, into the slots of `slots` that are
+// empty - in the order the context's source says. (A stack too many is left out, as vanilla
+// leaves it.) The table's functions that make a map or ask for the biome want ctx.biome and
+// ctx.make_map.
+void fill(const Context& ctx, u32 table, item::ItemStack* slots, u32 n);
 
 }  // namespace server::loot
