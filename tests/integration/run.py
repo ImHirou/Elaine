@@ -12880,6 +12880,33 @@ def a_wither_rose_withers(srv: Server):
     assert got.get("translate") == "commands.data.entity.query" and "minecraft:wither" in json.dumps(got), got
 
 
+@test()
+def bone_meal_on_moss(srv: Server):
+    """Bone meal on hanging moss (one more under its tip), on the pale moss carpet (the carpet above it), on glow
+    lichen (one more face) and on the blocks of moss (their patch)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    hold(0, "kBoneMeal")
+    moss = B["kPaleHangingMoss"]
+    put((8, -57, 11), "stone")
+    put((8, -58, 11), "pale_hanging_moss")
+    got = hit((8, -58, 11), face=2, cursor=(0.5, 0.5, 0.0))
+    assert got.get((8, -59, 11)) == moss and got.get((8, -58, 11)) == moss + 1, got
+    put((11, -60, 11), "stone")
+    put((11, -59, 11), "stone")
+    put((10, -60, 11), "pale_moss_carpet")
+    got = hit((10, -60, 11))
+    assert got.get((10, -59, 11)) == B["kPaleMossCarpet"] + 81 + 27, got
+    put((6, -60, 11), "glow_lichen[down=true]")
+    got = hit((6, -60, 11))
+    assert any(pos not in ((6, -60, 11), (6, -59, 11)) and B["kGlowLichen"] - 127 <= state <= B["kGlowLichen"]
+               for pos, state in got.items()), got
+    for block in ("moss_block", "pale_moss_block"):
+        put((8, -61, 6), block)
+        got = hit((8, -61, 6))
+        assert len(got) > 2, (block, got)
+
+
 def main() -> int:
     global EXE
     ap = argparse.ArgumentParser()
