@@ -474,6 +474,8 @@ BLOCK_FLAGS = [
     ("kPlaceVine", 33, "VineBlock: one more face onto the vine that is there, or the first the player looks at that holds one"),
     ("kPlaceBamboo", 34, "BambooStalkBlock: the shoot on the ground, a stalk on a shoot or a stalk, as thick as the one beside it"),
     ("kPlaceChorusPlant", 35, "ChorusPlantBlock: an arm to every side that takes one (props::chorus_plant)"),
+    ("kPlaceLeaves", 36, "LeavesBlock: persistent, wet in water, as far from a log as what is around it says (props::leaves)"),
+    ("kPlacePropagule", 37, "MangrovePropaguleBlock: standing, of the last age, wet in water (props::propagule)"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
@@ -507,6 +509,14 @@ HOLD_FLAGS = [
     ("kFullWater", "full_water", "its fluid is water that fills the block - a source, or falling: kelp is planted there"),
     ("kSupportsBamboo", "#supports_bamboo", "bamboo and its shoot stand on it"),
     ("kSupportsCocoa", "#supports_cocoa", "cocoa hangs on it (CocoaBlock.canSurvive)"),
+]
+
+# proto::gen::state::kTree: what a state is to a tree in the live world (server/trees.cpp) - rules as HOLD_FLAGS has them.
+TREE_FLAGS = [
+    ("kPreventsLeafDecay", "#prevents_nearby_leaf_decay", "leaves beside it are one away from a log (LeavesBlock.getOptionalDistanceAt)"),
+    ("kHasDistance", "leaves", "...and it has leaves' `distance` itself: one more than it is further (props::leaves)"),
+    ("kFlower", "#flowers", "near a sapling, the tree may come with a nest of bees (TreeGrower.hasFlowers)"),
+    ("kHoldsPropagule", "#supports_hanging_mangrove_propagule", "a propagule hangs under it (MangrovePropaguleBlock.canSurvive)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -1072,6 +1082,13 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if rule == "full_water":   # "fluidState.is(FluidTags.WATER) && fluidState.isFull()": getAmount() == 8
             return [fluid_ids[fluid_states[cols["fluid_state"][i]]["fluid"]] in water and fluid_states[cols["fluid_state"][i]]["amount"] == 8
                     for i in range(n)]
+        if rule == "leaves":   # "state.hasProperty(BlockStateProperties.DISTANCE)": the property leaves have, and nothing else
+            has = {k for k, x in enumerate(ext_blocks)
+                   if any(q["name"] == "distance" and q["values"] == [str(d) for d in range(1, 8)] for q in game["blocks"][x["name"]]["properties"])}
+            leaves = {k for k, x in enumerate(ext_blocks) if "LeavesBlock" in game["blocks"][x["name"]]["class"]}
+            if has != leaves:
+                die("TREE_FLAGS: the blocks with a `distance` of 1..7 are not the LeavesBlocks - read LeavesBlock.getOptionalDistanceAt")
+            return [st["block"][i] in has for i in range(n)]
         die(f"HOLD_FLAGS: {rule} is not a rule gen.py knows")
 
     if len(HOLD_FLAGS) > 8:
@@ -1080,6 +1097,10 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     for k, (_, rule, _) in enumerate(HOLD_FLAGS):
         for i, yes in enumerate(holding(rule)):
             holds[i] |= (1 << k) if yes else 0
+    tree = bytearray(n)
+    for k, (_, rule, _) in enumerate(TREE_FLAGS):
+        for i, yes in enumerate(holding(rule)):
+            tree[i] |= (1 << k) if yes else 0
     support = bytearray(n)
     for accepts, mask in support_bits.items():
         for i in range(n):
@@ -1389,6 +1410,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         "state_support.bin": bytes(support),
         "state_grow.bin": grow,
         "state_holds.bin": bytes(holds),
+        "state_tree.bin": bytes(tree),
         "state_face_full.bin": bytes(cols["sturdy_full"][i] | faces_full[coll[i]] | (0x40 if st["solid_render"][i] else 0)
                                      for i in range(n)),
         "state_stand.bin": bytes(stand),
@@ -1472,6 +1494,9 @@ namespace proto::gen::state {
     o.append("\n// kHolds[state]\n")
     for i, (name, _, why) in enumerate(HOLD_FLAGS):
         o.append(f"inline constexpr unsigned char {name} = 0x{1 << i:02X};  // {why}\n")
+    o.append("\n// kTree[state]\n")
+    for i, (name, _, why) in enumerate(TREE_FLAGS):
+        o.append(f"inline constexpr unsigned char {name} = 0x{1 << i:02X};  // {why}\n")
     o.append("\n// kConnect[state]\n")
     for name, why in CONNECT_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{cbit[name]:02X};  // {why}\n")
@@ -1530,6 +1555,9 @@ inline constexpr unsigned char kGrow[] = {
 static_assert(sizeof kGrow == sizeof kSupport);
 inline constexpr unsigned char kHolds[] = {
 #embed "state_holds.bin"
+};
+inline constexpr unsigned char kTree[] = {
+#embed "state_tree.bin"
 };
 // MultifaceBlock.canAttachTo: Block.isFaceFull of the state's support shape or of its collision shape, bit =
 // direction (the face) - what a vine hangs on. And 0x40: BlockState.isSolidRender() (what a mushroom stands on).
@@ -1962,6 +1990,12 @@ namespace proto::gen {
             alt = [default_of(gb["fields"]["baseBlock"]), 0, 0]
         elif own_kind in gen_game.PLANT_KINDS:
             alt = (support_of[name] + [0, 0])[:3]
+        elif own_kind == "kLeaves":
+            # MangroveLeavesBlock takes bone meal: alt = [1, MangrovePropaguleBlock.createNewHangingPropagule() - the
+            # propagule that hangs, of no age, dry: its first state but for `waterlogged` (props::propagule)].
+            if "MangroveLeavesBlock" in gb["class"]:
+                hanging = next(x for x in game["blocks"].values() if x["class"][0] == "MangrovePropaguleBlock")
+                alt = [1, first[hanging["name"]] + 1, 0]
         elif own_kind in ("kGate", "kTrapdoor", "kDoor"):
             # What opens it and how it sounds: its BlockSetType's - a gate's sounds its WoodType's, and
             # FenceGateBlock asks its type nothing before a hand or a burst of wind opens it.

@@ -378,9 +378,12 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kSegmented:  // VegetationBlock: whatever changes beside it, it looks at what it stands on
         case block_kind::kBerryBush:
         case block_kind::kSmallMushroom:
+        case block_kind::kSapling:
         case block_kind::kCrop:
         case block_kind::kStem:
         case block_kind::kNetherWart: return can_survive(state, pos) ? state : world::kAir;
+        case block_kind::kPropagule:
+        case block_kind::kLeaves: return tree_update(state, info, pos, dir, neighbour);  // server/trees.cpp
         case block_kind::kAttachedStem:  // AttachedStemBlock: its fruit gone, it is a grown stem again
             if (dir == world::kNorth + (state - info.first_state) && world::block_of(neighbour) != world::block_of(info.alt[0]))
                 return info.alt[1];
@@ -476,7 +479,9 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
         case block_kind::kPlant:
         case block_kind::kBerryBush:
+        case block_kind::kSapling:
         case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
+        case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
             return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
         case block_kind::kCrop: return crop_survives(info, pos);
@@ -555,6 +560,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kChorusPlant:  // what grows by itself (server/growers.cpp): where it cannot stand, it breaks
             if (!can_survive(state, pos)) break_block(pos, true);
             break;
+        case block_kind::kLeaves: tick_leaves(state, pos); break;  // LeavesBlock: how far the log is now
         default: break;
     }
 }
@@ -616,7 +622,10 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kNetherWart:  // NetherWartBlock: one tick in ten it is a stage older (no light asked)
             if (random_int(10) == 0) set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
             break;
-        default: tick_grower(state, pos); break;  // server/growers.cpp
+        case block_kind::kSapling:
+        case block_kind::kPropagule:
+        case block_kind::kLeaves: tick_tree(state, pos); break;  // server/trees.cpp
+        default: tick_grower(state, pos); break;                 // server/growers.cpp
     }
 }
 

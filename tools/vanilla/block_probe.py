@@ -116,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1121,6 +1121,82 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (fill(at(-4, 1, 1), at(5, 30, 5), "minecraft:air"), fill(at(-4, 0, 1), at(5, 0, 5), "minecraft:grass_block"),
                              fill(at(-4, -2, 1), at(5, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+        speed(rest_speed)
+
+    # ---- trees in the live world (server/trees.cpp): leaves and their log, saplings, the mangrove's propagule. Which
+    # tree a sapling grows into, and after how much bone meal, is drawn: what is compared of a tree is that the
+    # block over its sapling is its trunk - the tree itself is world generation's, and held to the jar there.
+    section("trees")
+    if console and wanted():
+        at = place(43)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        DOWN = 0
+
+        def clear() -> None:
+            step("the console clears the place", ticks=6, loose=True,
+                 action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-10, 1, -5), at(10, 30, 10), "minecraft:air"),
+                                 fill(at(-10, 0, -5), at(10, 0, 10), "minecraft:grass_block"),
+                                 fill(at(-10, -2, -5), at(10, -1, 10), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+
+        speed(0)
+        hotbar("kOakLeaves", "kOakSapling", "kStone", "kBoneMeal", "kMangrovePropagule", "kDarkOakSapling")
+        step("the console sets a log, and a row of three leaves from the far end: each counts from the one before", ticks=8,
+             action=lambda: (setblock(at(-1, 2, 2), "minecraft:oak_log"), setblock(at(2, 2, 2), "minecraft:oak_leaves"),
+                             setblock(at(1, 2, 2), "minecraft:oak_leaves"), setblock(at(0, 2, 2), "minecraft:oak_leaves")))
+        step("B places leaves at the end of the row: they know how far at once, and are a hand's", ticks=4,
+             action=lambda: (b.select(0), against(at(2, 2, 2), EAST)))
+        step("the log goes: one after the other they are seven away", lambda: setblock(at(-1, 2, 2), "minecraft:air"), ticks=12)
+        step("a log beside the far end: they count from there", lambda: setblock(at(3, 2, 3), "minecraft:oak_log"), ticks=12)
+        step("leaves set beside a log that are said to be far: they look", ticks=6,
+             action=lambda: setblock(at(3, 2, 4), "minecraft:oak_leaves[distance=5]"))
+        clear()
+        # Saplings.
+        step("B plants a sapling on grass; on stone: nothing", ticks=4,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:stone"), lock.sync(), b.select(1), b.use(at(2, 0, 3)), b.use(at(0, 0, 3))))
+        step("the grass under it is stone: it goes", lambda: setblock(at(2, 0, 3), "minecraft:stone"), ticks=4)
+        step("a sapling under a stone, and forty bone meals: it takes every one, and has no room to be a tree", ticks=4,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:grass_block"), setblock(at(0, 1, 3), "minecraft:oak_sapling"),
+                             setblock(at(0, 3, 3), "minecraft:stone"), lock.sync(), b.select(3),
+                             [b.use(at(0, 1, 3)) for _ in range(40)]), about=[at(0, 1, 3)])
+        step("one dark oak sapling: no bone meal is taken", ticks=4,
+             action=lambda: (setblock(at(-2, 1, 3), "minecraft:dark_oak_sapling"), lock.sync(), [b.use(at(-2, 1, 3)) for _ in range(4)]))
+        clear()
+        step("a sapling with a fence beside it, and forty bone meals: a trunk over where it stood, and the fence holds on to it", ticks=4,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:oak_sapling"), setblock(at(3, 1, 3), "minecraft:oak_fence"), lock.sync(),
+                             b.select(3), [b.use(at(2, 1, 3)) for _ in range(40)]),
+             about=[at(2, 2, 3), at(3, 1, 3), at(2, 0, 3)], chance=True)
+        step("four dark oaks in a square: one tree, a trunk of four", ticks=4, chance=True,
+             action=lambda: (fill(at(-3, 1, 3), at(-2, 1, 4), "minecraft:dark_oak_sapling"), lock.sync(),
+                             [b.use(at(-2, 1, 3)) for _ in range(40)]),
+             about=[at(-3, 2, 3), at(-2, 2, 3), at(-3, 2, 4), at(-2, 2, 4)])
+        clear()
+        # The propagule.
+        step("the console sets mangrove leaves, and B puts bone meal on them: a propagule hangs under them", ticks=4,
+             action=lambda: (setblock(at(1, 3, 2), "minecraft:mangrove_leaves[persistent=true]"), lock.sync(), b.select(3),
+                             b.use(at(1, 3, 2), face=DOWN, cursor=(0.5, 0.0, 0.5))))
+        step("...and again: nothing, there is no air under them", lambda: b.use(at(1, 3, 2), face=NORTH, cursor=side[NORTH]), ticks=2)
+        step("B puts bone meal on the propagule five times: four ages", ticks=2,
+             action=lambda: [b.use(at(1, 2, 2), face=NORTH, cursor=side[NORTH]) for _ in range(5)])
+        step("the leaves go: it goes", lambda: setblock(at(1, 3, 2), "minecraft:air"), ticks=4, chance=True)
+        step("B plants a propagule on grass, and one on stone: nothing", ticks=4,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:stone"), lock.sync(), b.select(4), b.use(at(2, 0, 3)), b.use(at(0, 0, 3))))
+        step("the console hangs one in the air: it goes", lambda: setblock(at(-2, 3, 3), "minecraft:mangrove_propagule[hanging=true]"),
+             ticks=4, chance=True)
+        clear()
+        # With a great many random ticks a tick: what comes of it.
+        speed(RANDOM_TICK_SPEED)
+        step("leaves by themselves go; beside a log, and set as a hand's, they stay", ticks=900, chance=True,
+             action=lambda: (setblock(at(-1, 2, 2), "minecraft:oak_log"), setblock(at(0, 2, 2), "minecraft:oak_leaves"),
+                             setblock(at(3, 2, 2), "minecraft:oak_leaves[persistent=true]"), setblock(at(3, 2, 4), "minecraft:oak_leaves")),
+             until=lambda blocks: blocks.get(at(3, 2, 4)) == 0, about=[at(0, 2, 2), at(3, 2, 2), at(3, 2, 4)])
+        step("...a birch sapling: its trunk", ticks=900, chance=True, action=lambda: setblock(at(2, 1, 4), "minecraft:birch_sapling"),
+             until=lambda blocks: blocks.get(at(2, 2, 4)) == mc.BLOCK["kBirchLog"], about=[at(2, 2, 4)])
+        step("...a propagule under mangrove leaves: grown, and no further", ticks=900,
+             action=lambda: (setblock(at(-3, 4, 3), "minecraft:mangrove_leaves[persistent=true]"),
+                             setblock(at(-3, 3, 3), "minecraft:mangrove_propagule[hanging=true,age=0]")),
+             until=lambda blocks: blocks.get(at(-3, 3, 3)) == mc.BLOCK["kMangrovePropagule"] - 5 + 33, about=[at(-3, 3, 3)])
+        speed(0)
+        clear()
         speed(rest_speed)
 
     section("tnt")

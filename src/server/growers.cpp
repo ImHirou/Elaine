@@ -740,6 +740,9 @@ bool Game::meal_grower(BlockState state, const BlockInfo& info, BlockPos pos) {
             return true;
         case block_kind::kBambooSapling:
         case block_kind::kBamboo: return meal_bamboo(state, info, pos);
+        case block_kind::kSapling:
+        case block_kind::kPropagule:
+        case block_kind::kLeaves: return meal_tree(state, info, pos);  // server/trees.cpp
         default: return false;  // (a BonemealableBlock that is not ported for it: gen_game.UNPORTED_BONEMEAL)
     }
 }

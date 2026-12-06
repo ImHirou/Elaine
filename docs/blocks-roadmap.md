@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 892 blocks today. This file is that list, block class by block class,
+of what is **done**: 916 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (7 of 53 blocks)
+## 5. Fluids (8 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -302,7 +302,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   kelp_plant
 - [ ] **LavaCauldronBlock** (1) - `entityInside`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   lava_cauldron
-- [ ] **MangrovePropaguleBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `randomTick`, `updateShape`  
+- [x] **MangrovePropaguleBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `randomTick`, `updateShape`  
   mangrove_propagule
 - [ ] **PowderSnowBlock** (1) - `entityInside`, `fallOn`  
   powder_snow
@@ -317,17 +317,17 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (83 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (106 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
 - [x] **WeatheringCopperFullBlock** (12) - `isRandomlyTicking`, `randomTick`  
   copper_block, exposed_copper, weathered_copper, oxidized_copper, cut_copper, exposed_cut_copper, weathered_cut_copper, oxidized_cut_copper, chiseled_copper, exposed_chiseled_copper, weathered_chiseled_copper, oxidized_chiseled_copper
-- [ ] **SaplingBlock** (9) - `canSurvive`, `randomTick`, `updateShape`  
+- [x] **SaplingBlock** (9) - `canSurvive`, `randomTick`, `updateShape`  
   oak_sapling, spruce_sapling, birch_sapling, jungle_sapling, acacia_sapling, cherry_sapling, dark_oak_sapling, pale_oak_sapling, poplar_sapling
-- [ ] **UntintedParticleLeavesBlock** (7) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **UntintedParticleLeavesBlock** (7) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   cherry_leaves, pale_oak_leaves, red_poplar_leaves, orange_poplar_leaves, yellow_poplar_leaves, azalea_leaves, flowering_azalea_leaves
-- [ ] **TintedParticleLeavesBlock** (5) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **TintedParticleLeavesBlock** (5) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   oak_leaves, birch_leaves, jungle_leaves, acacia_leaves, dark_oak_leaves
 - [x] **WeatheringCopperBarsBlock** (4) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   copper_bars, exposed_copper_bars, weathered_copper_bars, oxidized_copper_bars
@@ -395,9 +395,9 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   fire
 - [x] **GrassBlock** (1) - `getStateForPlacement`, `randomTick`, `updateShape`  
   grass_block
-- [ ] **LeavesBlock** (1) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **LeavesBlock** (1) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   spruce_leaves
-- [ ] **MangroveLeavesBlock** (1) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **MangroveLeavesBlock** (1) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   mangrove_leaves
 - [x] **MyceliumBlock** (1) - `getStateForPlacement`, `randomTick`, `updateShape`  
   mycelium

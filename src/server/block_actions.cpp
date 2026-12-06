@@ -557,6 +557,8 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceVine: return vine_for_placement(pi, u, block, at, replacing_clicked);
         case block_flag::kPlaceBamboo: return bamboo_for_placement(at);
         case block_flag::kPlaceChorusPlant: return chorus_plant_at(at);
+        case block_flag::kPlaceLeaves: return leaves_for_placement(block, at);
+        case block_flag::kPlacePropagule: return propagule_for_placement(block, at);
         case block_flag::kPlaceDefault: return block.default_state;                       // Block.getStateForPlacement
         default: return shaped_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/block_shapes.cpp
     }

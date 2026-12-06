@@ -77,6 +77,12 @@ constexpr PoseSize pose_size(u32 pose_now) {
 // The chunk a block coordinate is in (SectionPos.blockToSectionCoord).
 inline i32 chunk_of(double v) { return proto::floor_int(v) >> 4; }
 
+// What a feature of world generation is placed with in the live world (server/trees.cpp).
+struct LiveFeatures;
+struct LiveFeaturesFree {
+    void operator()(LiveFeatures* p) const;
+};
+
 class Game {
   public:
     // `console`: where the server's own command lines come from, null for none. `world`: where
@@ -965,6 +971,21 @@ class Game {
     void tick_mushroom(world::BlockState state, proto::BlockPos pos);
     world::BlockState chorus_plant_at(proto::BlockPos pos) const;
     void tick_chorus_flower(world::BlockState state, proto::BlockPos pos);
+    // ---- trees in the live world (server/trees.cpp)
+    bool grow_feature(u32 feature, proto::BlockPos origin);
+    bool flowers_near(proto::BlockPos pos) const;
+    bool sapling_square(world::BlockState state, proto::BlockPos pos, proto::BlockPos& corner) const;
+    bool grow_tree(world::BlockState state, proto::BlockPos pos);
+    void advance_tree(world::BlockState state, proto::BlockPos pos);
+    bool propagule_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState propagule_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
+    world::BlockState leaves_updated(world::BlockState state, proto::BlockPos pos) const;
+    world::BlockState leaves_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
+    world::BlockState tree_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                  world::BlockState neighbour);
+    void tick_leaves(world::BlockState state, proto::BlockPos pos);
+    void tick_tree(world::BlockState state, proto::BlockPos pos);
+    bool meal_tree(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- golems out of blocks (server/golems.cpp)
     void try_spawn_golem(proto::BlockPos pos);
     void recheck_chest(proto::BlockPos pos);
@@ -1246,6 +1267,7 @@ class Game {
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
     std::unique_ptr<worldgen::OverworldGenerator> noise_generator_;  // the overworld's terrain, of a world that has it
+    std::unique_ptr<LiveFeatures, LiveFeaturesFree> live_features_;  // what a tree grows with, once one has (server/trees.cpp)
     world::ChunkGenerator& generator_;
     world::Dimension world_;
     double spawn_[3] = {8.5, 0, 8.5};  // where a player joins

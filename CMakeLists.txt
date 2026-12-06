@@ -190,6 +190,7 @@ set(MC_GAME_SOURCES
   src/server/double_plants.cpp
   src/server/crops.cpp
   src/server/growers.cpp
+  src/server/trees.cpp
   src/server/golems.cpp
   src/server/beds.cpp
   src/server/block_updates.cpp

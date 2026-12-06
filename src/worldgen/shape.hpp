@@ -528,24 +528,11 @@ struct ShapeBits {
     }
 };
 
-// StructureTemplate.updateShapeAtEdge: every face between a block that was set and one that was
-// not - the block inside is told of its neighbour, then the neighbour of it. The faces in the
-// order of DiscreteVoxelShape.forAllFaces: along z for every (x, y), along y for every (z, x),
-// along x for every (y, z). `flags`: what a block that changes is set with (the caller's, less
-// the bit that tells neighbours). `level`: update_shape's, and set_block and note_unported_shapes.
-template <class Level>
-void update_shape_at_edge(Level& level, const ShapeBits& shape, u32 flags) {
+// DiscreteVoxelShape.forAllFaces: `face(x, y, z, direction)` for every face between a block of the
+// shape and one outside it - along z for every (x, y), along y for every (z, x), along x for every (y, z).
+template <class Face>
+void for_all_faces(const ShapeBits& shape, Face&& face) {
     const ShapeBox& box = shape.box;
-    const auto face = [&](i32 x, i32 y, i32 z, u32 direction) {
-        const i32 nx = x + world::kStepX[direction], ny = y + world::kStepY[direction], nz = z + world::kStepZ[direction];
-        const u16 state = level.block(x, y, z), beside = level.block(nx, ny, nz);
-        u64 unported = 0;
-        const u16 made = update_shape(level, state, x, y, z, direction, beside, unported);
-        if (made != state) level.set_block(x, y, z, made, flags);
-        const u16 made_beside = update_shape(level, beside, nx, ny, nz, world::opposite(direction), made, unported);
-        if (made_beside != beside) level.set_block(nx, ny, nz, made_beside, flags);
-        if (unported) level.note_unported_shapes(unported);
-    };
     const auto run = [&](u32 a_size, u32 b_size, u32 c_size, u32 negative, auto&& at) {
         for (u32 a = 0; a < a_size; ++a)
             for (u32 b = 0; b < b_size; ++b) {
@@ -568,6 +555,24 @@ void update_shape_at_edge(Level& level, const ShapeBits& shape, u32 flags) {
     run(xs, ys, zs, world::kNorth, [&](u32 a, u32 b, u32 c, bool tell, u32 d) { return cell(a, b, c, tell, d); });
     run(zs, xs, ys, world::kDown, [&](u32 a, u32 b, u32 c, bool tell, u32 d) { return cell(b, c, a, tell, d); });
     run(ys, zs, xs, world::kWest, [&](u32 a, u32 b, u32 c, bool tell, u32 d) { return cell(c, a, b, tell, d); });
+}
+
+// StructureTemplate.updateShapeAtEdge: every face between a block that was set and one that was
+// not - the block inside is told of its neighbour, then the neighbour of it, the faces in the
+// order of for_all_faces. `flags`: what a block that changes is set with (the caller's, less
+// the bit that tells neighbours). `level`: update_shape's, and set_block and note_unported_shapes.
+template <class Level>
+void update_shape_at_edge(Level& level, const ShapeBits& shape, u32 flags) {
+    for_all_faces(shape, [&](i32 x, i32 y, i32 z, u32 direction) {
+        const i32 nx = x + world::kStepX[direction], ny = y + world::kStepY[direction], nz = z + world::kStepZ[direction];
+        const u16 state = level.block(x, y, z), beside = level.block(nx, ny, nz);
+        u64 unported = 0;
+        const u16 made = update_shape(level, state, x, y, z, direction, beside, unported);
+        if (made != state) level.set_block(x, y, z, made, flags);
+        const u16 made_beside = update_shape(level, beside, nx, ny, nz, world::opposite(direction), made, unported);
+        if (made_beside != beside) level.set_block(nx, ny, nz, made_beside, flags);
+        if (unported) level.note_unported_shapes(unported);
+    });
 }
 
 }  // namespace worldgen

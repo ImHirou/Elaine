@@ -79,6 +79,12 @@ class Region {
     void begin(i32 chunk_x, i32 chunk_z);
     // Pack what was written; the chunks are their owner's again.
     void commit();
+    // ...or leave them as they came: what was written is forgotten, no section of theirs is touched. (For
+    // chunks that are copies of the live world's, whose sections are not theirs to pack: server/trees.cpp.)
+    void discard() {
+        for (u32 slot = 0; slot < width_ * depth_; ++slot) dirty_[slot] = 0;
+        used_ = 0;
+    }
 
     // The chunk that is decorated.
     world::GenChunk& center() { return *chunks_[nine_ + 1 + width_]; }

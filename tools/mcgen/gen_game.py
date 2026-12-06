@@ -79,6 +79,8 @@ _GROW_HEAD = {"canSurvive", "createBlockStateDefinition", "getShape", "getStateF
               "tick", "updateShape"}
 _GROW_BODY = {"canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getCloneItemStack", "getShape", "getStateForPlacement",
               "tick", "updateShape"}
+_LEAVES = {"getBlockSupportShape", "getFluidState", "getLightDampening", "isRandomlyTicking", "randomTick", "skipRendering",
+           "tick", "updateShape", "animateTick", "createBlockStateDefinition", "getStateForPlacement"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -293,6 +295,18 @@ PORTED_BLOCKS = {
     "ChorusPlantBlock": ("kChorusPlant", "kPlaceChorusPlant", {
         "canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable",
         "propagatesSkylightDown", "tick", "updateShape"}),
+    # ---- trees in the live world (server/trees.cpp). A sapling: a stage older by a random tick or bone meal, and
+    # at its second the tree its TreeGrower names (a field of the block: gen_features makes the tables), four
+    # of a kind in a square the big one. The mangrove's hangs under leaves first, five ages, and stands in water.
+    "SaplingBlock": ("kSapling", "kPlaceDefault", _PLANT | {"getShape", "randomTick", "createBlockStateDefinition"}),
+    "MangrovePropaguleBlock": ("kPropagule", "kPlacePropagule", _PLANT | {
+        "getFluidState", "getShape", "randomTick", "createBlockStateDefinition", "getStateForPlacement"}),
+    # Leaves: how far the nearest log is, found a tick after a block beside them changed; seven away and not
+    # placed by hand, they go by a random tick. A mangrove's take bone meal: a propagule under them.
+    "LeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
+    "TintedParticleLeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
+    "UntintedParticleLeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
+    "MangroveLeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
@@ -354,8 +368,11 @@ PLANT_SUPPORT = {
     # SmallDripleafBlock.mayPlaceOn: #supports_small_dripleaf - or, standing in a source of water, #supports_vegetation.
     "SmallDripleafBlock": ("#supports_small_dripleaf", "#supports_vegetation"),
     "SweetBerryBushBlock": "#supports_vegetation",
+    "SaplingBlock": "#supports_vegetation",
+    # MangrovePropaguleBlock.mayPlaceOn - of one that stands; one that hangs asks the block above (state::kTree).
+    "MangrovePropaguleBlock": "#supports_mangrove_propagule",
 }
-PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush")
+PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush", "kSapling", "kPropagule")
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
@@ -363,11 +380,11 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
-               "kChorusPlant"]
+               "kChorusPlant", "kSapling", "kPropagule", "kLeaves"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
-            "kChorusFlower"}
+            "kChorusFlower", "kSapling", "kPropagule", "kLeaves"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
@@ -461,6 +478,10 @@ FAMILY_LAYOUTS = {
                                             ("west", _BOOL)]),
     "double_plant": ({"DoublePlantBlock", "TallFlowerBlock", "TallSeagrassBlock"}, [("half", ["upper", "lower"])]),
     "small_dripleaf": ({"SmallDripleafBlock"}, [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), _WET]),
+    "sapling": ({"SaplingBlock"}, [("stage", ["0", "1"])]),
+    "propagule": ({"MangrovePropaguleBlock"}, [("age", ["0", "1", "2", "3", "4"]), ("hanging", _BOOL), ("stage", ["0", "1"]), _WET]),
+    "leaves": ({"LeavesBlock", "TintedParticleLeavesBlock", "UntintedParticleLeavesBlock", "MangroveLeavesBlock"},
+               [("distance", ["1", "2", "3", "4", "5", "6", "7"]), ("persistent", _BOOL), _WET]),
     "bed": ({"BedBlock", "StrawBedBlock"}, [("facing", _HORIZONTAL), ("occupied", _BOOL), ("part", ["head", "foot"])]),
 }
 
@@ -575,12 +596,12 @@ PORTED_ITEMS = {
 BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "TorchflowerCropBlock", "StemBlock",
             "KelpBlock", "KelpPlantBlock", "TwistingVinesBlock", "TwistingVinesPlantBlock", "WeepingVinesBlock",
             "WeepingVinesPlantBlock", "CaveVinesBlock", "CaveVinesPlantBlock", "SweetBerryBushBlock", "CocoaBlock",
-            "BambooSaplingBlock", "BambooStalkBlock"}
+            "BambooSaplingBlock", "BambooStalkBlock", "SaplingBlock", "MangrovePropaguleBlock", "MangroveLeavesBlock"}
 UNPORTED_BONEMEAL = {
     "GrassBlock": "grass and flowers around it: placed features in the live world",
     "NyliumBlock": "the nether's vegetation around it: features that are not ported",
     "BonemealableFeaturePlacerBlock": "a patch of moss: a feature in the live world",
-    "AzaleaBlock": "an azalea tree: a feature in the live world",
+    "AzaleaBlock": "an azalea tree: TreeGrower.AZALEA, by the road of a sapling's (server/trees.cpp: Game::grow_feature)",
     "NetherFungusBlock": "a huge fungus: a feature that is not ported",
     "NetherrackBlock": "the nylium beside it spreads onto it",
     "RootedDirtBlock": "hanging roots under it: a class that is not ported",
@@ -592,7 +613,7 @@ UNPORTED_BONEMEAL = {
     "FlowerBedBlock": "one more in the block, or one beside it",
     "TallFlowerBlock": "drops one of itself",
     "SmallDripleafBlock": "grows into a big dripleaf: a class that is not ported",
-    "MushroomBlock": "a huge mushroom: a feature in the live world",
+    "MushroomBlock": "a huge mushroom: a feature, by the road of a sapling's tree (server/trees.cpp: Game::grow_feature)",
 }
 
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it

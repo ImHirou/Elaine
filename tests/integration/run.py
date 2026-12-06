@@ -3919,6 +3919,209 @@ def bone_meal_grows_crops(srv: Server):
 
 
 @test()
+def leaves_know_their_log(srv: Server):
+    """Leaves count how far the nearest log is, a tick after a block beside them changed, each from the one
+    before; leaves a hand places stay as they are placed, and know at once. (No random ticks: nothing goes.)"""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    first = mc.BLOCK["kOakLeaves"] - 27        # distance 1..7 (x 4), persistent true / false (x 2), waterlogged true / false
+    grown = lambda distance: first + (distance - 1) * 4 + 3
+    placed = lambda distance: first + (distance - 1) * 4 + 1
+    seen: dict = {}
+
+    def put(pos: tuple, line: str) -> None:
+        seen.update(run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"])
+
+    def wait(done) -> None:
+        if not done(seen):
+            def both(ch: dict) -> bool:
+                seen.update(ch)
+                return done(seen)
+            until(a, both, ticks=60)
+
+    put((6, -60, 8), "oak_log")
+    for x in (9, 8, 7):                        # from the far end: each is seven away until the row reaches the log
+        put((x, -60, 8), "oak_leaves")
+    wait(lambda ch: [ch.get((x, -60, 8)) for x in (7, 8, 9)] == [grown(1), grown(2), grown(3)])
+    give(a, 36, I["kOakLeaves"], 8)
+    click(a, (9, -60, 8), 5, seq=1, cursor=(1.0, 0.5, 0.5))
+    seen.update(collect(a))
+    assert seen.get((10, -60, 8)) == placed(4), seen.get((10, -60, 8))
+    # The log gone, they are all seven away - the ones that grew and the one that was placed.
+    put((6, -60, 8), "air")
+    wait(lambda ch: [ch.get((x, -60, 8)) for x in (7, 8, 9, 10)] == [grown(7), grown(7), grown(7), placed(7)])
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def leaves_without_a_log_go(srv: Server):
+    """Leaves seven from a log go by a random tick; the ones beside a log stay, and so do the ones a hand placed."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    first = mc.BLOCK["kOakLeaves"] - 27
+    seen: dict = {}
+
+    def put(pos: tuple, line: str) -> None:
+        seen.update(run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"])
+
+    put((6, -60, 8), "oak_log")
+    put((7, -60, 8), "oak_leaves")
+    put((6, -60, 12), "oak_leaves")                          # nothing near it
+    put((8, -60, 12), "oak_leaves[persistent=true]")
+
+    def gone(ch: dict) -> bool:
+        seen.update(ch)
+        return seen.get((6, -60, 12)) == AIR
+    until(a, gone, ticks=2000)
+    assert seen.get((7, -60, 8)) == first + 3, seen.get((7, -60, 8))
+    assert seen.get((8, -60, 12)) == mc.BLOCK["kOakLeaves"] - 2, seen.get((8, -60, 12))
+
+
+@test()
+def bone_meal_grows_a_tree(srv: Server):
+    """Bone meal on a sapling: a stage older nearly every other time, which nobody is told, and at its second
+    stage the tree - a trunk where the sapling stood, leaves on it. A dark oak alone takes none; four in a
+    square grow into one tree. (No random ticks: what grows, grows by the bone meal.)"""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def meal(pos: tuple) -> tuple:
+        meal.seq += 1
+        events = len(a.level_events)
+        click(a, pos, 1, seq=meal.seq)
+        return collect(a), any(e[0] == 1505 and e[1] == pos and e[2] == 15 for e in a.level_events[events:])
+    meal.seq = 0
+
+    def grow(pos: tuple) -> dict:
+        seen: dict = {}
+        for clicks in range(60):
+            changed, heard = meal(pos)
+            seen.update(changed)
+            if pos in seen and seen[pos] not in (B["kOakSapling"], B["kOakSapling"] + 1, B["kDarkOakSapling"], B["kDarkOakSapling"] + 1):
+                return seen
+            assert heard, "a sapling takes bone meal whether it helps or not"
+        raise AssertionError("sixty bone meals and no tree")
+
+    give(a, 36, I["kBoneMeal"], 64)
+    oak = (8, -60, 8)
+    assert put(oak, "oak_sapling").get(oak) == B["kOakSapling"]
+    tree = grow(oak)
+    assert tree[oak] == B["kOakLog"], tree[oak]
+    leaves = range(B["kOakLeaves"] - 27, B["kOakLeaves"] + 1)
+    crown = [state for state in tree.values() if state in leaves]
+    assert len(crown) > 20 and all((state - leaves[0]) % 4 == 3 for state in crown), len(crown)   # grown, dry
+    assert all((state - leaves[0]) // 4 < 6 for state in crown), "every leaf of a new tree is near its log"
+    assert tree.get((8, -59, 8)) == B["kOakLog"]
+    assert tree.get((8, -61, 8)) == B["kDirt"], "the grass under a trunk is dirt"
+    # A sapling the ground goes from under is gone.
+    lone = (4, -60, 12)
+    put(lone, "birch_sapling")
+    assert put((4, -61, 12), "stone").get(lone) == AIR
+    # One dark oak: no target. Four: one tree, a trunk of four.
+    give(a, 36, I["kBoneMeal"], 64)
+    dark = [(12, -60, 11), (13, -60, 11), (12, -60, 12), (13, -60, 12)]
+    put(dark[3], "dark_oak_sapling")
+    for _ in range(8):
+        changed, heard = meal(dark[3])
+        assert not heard and changed.get(dark[3], B["kDarkOakSapling"]) == B["kDarkOakSapling"]
+    for pos in dark[:3]:
+        put(pos, "dark_oak_sapling")
+    tree = grow(dark[3])
+    assert [tree.get(pos) for pos in dark] == [B["kDarkOakLog"]] * 4, [tree.get(pos) for pos in dark]
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def a_sapling_grows_by_itself(srv: Server):
+    """A sapling in the light grows into its tree by random ticks alone; the leaves of the tree stay."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    pos = (8, -60, 8)
+    seen = dict(run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} birch_sapling")["blocks"])
+
+    def grown(ch: dict) -> bool:
+        seen.update(ch)
+        return seen.get(pos) == B["kBirchLog"]
+    until(a, grown, ticks=2000)
+    leaves = range(B["kBirchLeaves"] - 27, B["kBirchLeaves"] + 1)
+    seen.update(collect(a, ticks=200))
+    assert sum(1 for state in seen.values() if state in leaves) > 20, "the leaves of a tree do not go"
+
+
+@test()
+def a_propagule_hangs_and_stands(srv: Server):
+    """Bone meal on mangrove leaves over air: a propagule hangs under them, and is an age older with each
+    bone meal until it is grown; the leaves gone, it goes. One a hand plants stands, grown, on mud - and
+    grows into a mangrove."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    first = B["kMangrovePropagule"] - 5        # age 0..4 (x 8), hanging true / false (x 4), stage 0 / 1 (x 2), waterlogged
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def meal(pos: tuple, face: int = 1) -> tuple:
+        meal.seq += 1
+        events = len(a.level_events)
+        click(a, pos, face, seq=meal.seq)
+        return collect(a), any(e[0] == 1505 and e[1] == pos and e[2] == 15 for e in a.level_events[events:])
+    meal.seq = 0
+
+    give(a, 36, I["kBoneMeal"], 64)
+    leaves, under = (8, -57, 8), (8, -58, 8)
+    put(leaves, "mangrove_leaves[persistent=true]")
+    changed, heard = meal(leaves)
+    assert heard and changed.get(under) == first + 1, changed
+    for age in range(1, 5):
+        changed, heard = meal(under, face=2)
+        assert heard and changed.get(under) == first + age * 8 + 1, (age, changed)
+    changed, heard = meal(under, face=2)
+    assert not heard and changed.get(under, first + 33) == first + 33, "a grown propagule that hangs takes no more"
+    assert not meal(leaves)[1], "nor do leaves with one under them"
+    assert put(leaves, "air").get(under) == AIR
+    # Planted: the last age, standing. On stone: not at all.
+    give(a, 37, I["kMangrovePropagule"], 8)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    put((12, -61, 8), "stone")
+    click(a, (12, -61, 8), 1, seq=100)
+    assert collect(a).get((12, -60, 8)) == AIR
+    put((14, -61, 8), "mud")
+    click(a, (14, -61, 8), 1, seq=101)
+    planted = (14, -60, 8)
+    assert collect(a).get(planted) == first + 4 * 8 + 4 + 1
+    a.send("set_carried_item", struct.pack(">h", 0))
+    seen: dict = {}
+    for _ in range(60):
+        changed, heard = meal(planted)
+        seen.update(changed)
+        if seen.get(planted) not in (None, first + 37, first + 39):
+            break
+        assert heard
+    roots = (B["kMangroveRoots"] - 1, B["kMangroveRoots"], B["kMangroveLog"], B["kMuddyMangroveRoots"], AIR)
+    assert seen.get(planted) in roots, seen.get(planted)
+    assert B["kMangroveLog"] in seen.values()
+
+
+@test()
 def a_pumpkin_is_carved(srv: Server):
     """Shears on a pumpkin: a carved one, its eyes on the face that was clicked - or, of its top, towards
     its carver - and the seeds fall out of that face; on two blocks of snow it is a golem at once."""

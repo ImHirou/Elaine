@@ -68,7 +68,11 @@ struct FeatureWork {
     };
     std::vector<Limb> fancy;
     std::vector<u64> shape;  // the blocks of the tree, a bit a block of its box (BitSetDiscreteVoxelShape)
-    base::ByteBuf tag;       // a block entity's tag while it is written (a nest's bees)
+    i32 tree_box[6] = {};    // ...and the box, of the last tree that was placed: x0, y0, z0, x1, y1, z1
+    // The tree is placed in a copy of the live world (server/trees.cpp): what its blocks and the ones beside them
+    // become of each other (StructureTemplate.updateShapeAtEdge) is for the game to say, by its own hooks.
+    bool edge_is_callers = false;
+    base::ByteBuf tag;  // a block entity's tag while it is written (a nest's bees)
 
     // Caves (cave.cpp).
     JavaHashSet patch, patch_water;  // VegetationPatchFeature: the ground it laid, and where that holds water
@@ -150,8 +154,10 @@ class Decorator {
     // features of each step. None: a decoration without structures.
     void set_starts(const References* starts) { starts_ = starts; }
 
-  private:
+    // Feature.place: a feature (a row of kFeatures) at an origin, with nothing placed before it.
     bool place_feature(u32 feature, FeatureRandom& random, Pos at);
+
+  private:
     bool place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin);
     bool place_disk(const ft::Disk& disk, FeatureRandom& random, Pos origin);
     bool place_underwater_magma(const ft::Magma& magma, FeatureRandom& random, Pos origin);

@@ -1282,7 +1282,10 @@ struct TreeBuilder {
         work.shape.assign((cells + 63) / 64, 0);
         Shape shape{work.shape, box};
         update_leaves(shape, box);
-        update_shape_at_edge(region, shape, 2);  // (TreeFeature passes 3: less the bit that tells neighbours)
+        const i32 corners[6] = {box.x0, box.y0, box.z0, box.x1, box.y1, box.z1};
+        std::copy(corners, corners + 6, work.tree_box);
+        // (TreeFeature passes 3: less the bit that tells neighbours)
+        if (!work.edge_is_callers) update_shape_at_edge(region, shape, 2);
         return true;
     }
 };

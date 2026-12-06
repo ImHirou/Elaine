@@ -1064,6 +1064,45 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         return self.features.run([row])
 
 
+def tree_growers(t, version: str) -> dict:
+    """TreeGrower, of every block that has one (a field of the block: SaplingBlock.treeGrower): its three
+    weighted lists as rows of features, and getMinimumHeight - the base height of the trunk of its shortest tree.
+    The features are made here if no biome has them: a sapling's tree is not always a forest's."""
+    import gamedata
+    entries, rows, by_name, of_block = [], [], {}, []
+    for b in gamedata.load(version, "blocks")["blocks"]:
+        grower = b.get("fields", {}).get("treeGrower")
+        if grower is None:
+            continue
+        if grower.get("class") != "TreeGrower" or not {"name", "trees", "megaTrees", "flowerTrees"} <= set(grower):
+            die(f"gen_features: {b['name']}: its treeGrower is written as {canon(grower)[:200]}")
+        if grower["name"] not in by_name:
+            lists = []
+            for field in ("trees", "megaTrees", "flowerTrees"):
+                items = grower[field]["items"]
+                first = len(entries)
+                for item in items:
+                    row = t.feature_ref(item["value"])
+                    if not t.feature_ported[row]:
+                        die(f"gen_features: the tree grower {grower['name']} grows {item['value']}, which is not ported")
+                    entries.append((row, item["weight"]))
+                if sum(i["weight"] for i in items) != grower[field]["totalWeight"]:
+                    die(f"gen_features: the tree grower {grower['name']}: {field} do not weigh what the list says")
+                lists += [first, len(items), grower[field]["totalWeight"]]
+            height = -1
+            shortest = grower.get("shortestTreeType")
+            if shortest is not None:   # (feature instanceof TreeFeature: trunkPlacer().getBaseHeight())
+                value = t.load("feature", shortest)
+                if value["type"] == "minecraft:tree":
+                    height = value.get("config", value)["trunk_placer"]["base_height"]
+            by_name[grower["name"]] = len(rows)
+            rows.append(tuple(lists) + (height,))
+        of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], by_name[grower["name"]], b["name"]))
+    if not rows:
+        die("gen_features: no block has a treeGrower: gamedata/blocks.json is older than the extractor - run: mcgen.py gamedata")
+    return {"entries": entries, "rows": rows, "names": sorted(by_name, key=by_name.get), "blocks": sorted(of_block)}
+
+
 def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) -> dict:
     """`pieces`: what the structures that are made by code need of these tables (gen_structures.needs) - the
     templates they place, by name, and the processors their classes build, each list under a name."""
@@ -1077,6 +1116,7 @@ def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) 
     piece_lists = {name: t.processor_list({"processors": spec}) for name, spec in pieces["processors"].items()}
     import gen_jigsaw
     jigsaw = gen_jigsaw.JigsawTables(t, version, vanilla, pieces["jigsaw"])
+    growers = tree_growers(t, version)
     t.make_shapes()
     order = t.order
     if len(order["steps"]) != len(STEPS):
@@ -1526,6 +1566,35 @@ inline constexpr Placed kPlaced[{len(t.placed)}] = {{
     for at, (feature, first, count, ported, where) in enumerate(t.placed):
         out.append(f"    {{{feature}, {first}, {count}, {str(ported).lower()}, {str(where).lower()}}},"
                    f"{'  // ' + strip(t.placed_names[at]) if t.placed_names[at] else ''}\n")
+    out.append("};\n")
+    out.append("""
+// TreeGrower (tools/mcgen/gen_features.py: tree_growers): what a sapling grows into in the live world - a
+// tree of `trees`, or of `flowers` where a flower is near and there are any; four of a kind in a square a
+// tree of `mega`. Each a weighted list of kFeatures rows (kGrowerTrees: first, count, the weights' sum).
+// min_height: TreeGrower.getMinimumHeight, -1 for none. kGrowerBlocks: the first state of each block that
+// has a grower, and which.
+struct Grower {
+    u16 trees, tree_count;
+    i32 tree_total;
+    u16 mega, mega_count;
+    i32 mega_total;
+    u16 flowers, flower_count;
+    i32 flower_total;
+    i32 min_height;
+};
+struct GrowerBlock {
+    u16 first_state, grower;
+};
+""")
+    out.append(f"inline constexpr Entry kGrowerTrees[{len(growers['entries'])}] = {{"
+               + ", ".join(f"{{{row}, {weight}}}" for row, weight in growers["entries"]) + "};\n")
+    out.append(f"inline constexpr Grower kGrowers[{len(growers['rows'])}] = {{\n")
+    for name, row in zip(growers["names"], growers["rows"]):
+        out.append("    {" + ", ".join(map(str, row)) + f"}},  // {name}\n")
+    out.append("};\n")
+    out.append(f"inline constexpr GrowerBlock kGrowerBlocks[{len(growers['blocks'])}] = {{\n")
+    for state, grower, name in growers["blocks"]:
+        out.append(f"    {{{state}, {grower}}},  // {strip(name)}\n")
     out.append("};\n")
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")
     out += [f'    "{strip(name)}",\n' for name in t.placed_names]
