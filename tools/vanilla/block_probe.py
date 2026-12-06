@@ -1070,10 +1070,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("B sets a stone into the vine's place", lambda: (b.select(2), against(at(1, 1, 3), NORTH)), ticks=4)
         step("B plants bamboo on the grass: the shoot; and bamboo on that: a stalk on a stalk", ticks=2,
              action=lambda: (b.select(3), b.use(at(-2, 0, 2)), b.use(at(-2, 1, 2))))
-        step("B puts bone meal on it: a stalk or two more", ticks=2, about=[at(-2, 1, 2), at(-2, 2, 2)],
-             action=lambda: (b.select(6), b.use(at(-2, 1, 2))))
-        step("the ground goes from under it: it breaks from the bottom up", ticks=12, about=[at(-2, 1, 2), at(-2, 2, 2), at(-2, 3, 2)],
-             action=lambda: setblock(at(-2, 0, 2), "minecraft:air"), until=lambda blocks: blocks.get(at(-2, 3, 2)) == 0)
+        # (One stalk more or two, and with the second the lower ones are thick: chance. That it took the meal is not.)
+        step("B puts bone meal on it: a stalk or two more", ticks=2, about=[], action=lambda: (b.select(6), b.use(at(-2, 1, 2))))
+        step("the console stands three stalks there instead", ticks=2, about=[],
+             action=lambda: (fill(at(-2, 1, 2), at(-2, 5, 2), "minecraft:air"), fill(at(-2, 1, 2), at(-2, 3, 2), "minecraft:bamboo")))
+        step("...and takes the ground: they break from the bottom up", lambda: setblock(at(-2, 0, 2), "minecraft:air"), ticks=12)
         step("B sets a mushroom on grass in the light: nothing; on podzol: it stands", ticks=2,
              action=lambda: (setblock(at(-3, 0, 3), "minecraft:podzol"), lock.sync(), b.select(4), b.use(at(-3, 0, 2)),
                              b.use(at(-3, 0, 3))))
@@ -1109,7 +1110,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (setblock(at(3, 1, 3), "minecraft:jungle_log"), setblock(at(3, 1, 2), "minecraft:cocoa[facing=south]")),
              until=lambda blocks: blocks.get(at(3, 1, 2)) == mc.BLOCK["kCocoa"] + 8 + 1, about=[at(3, 1, 2)])
         step("...a bamboo shoot: a stalk, and stalks on it", ticks=900, action=lambda: setblock(at(-2, 1, 2), "minecraft:bamboo_sapling"),
-             until=lambda blocks: blocks.get(at(-2, 3, 2), 0) != 0, about=[at(-2, 1, 2)])
+             until=lambda blocks: blocks.get(at(-2, 3, 2), 0) != 0, about=[at(-2, 6, 3)])     # (how thick by then is chance)
         step("...twisting vines: the body where they stood", ticks=900, action=lambda: setblock(at(-3, 1, 4), "minecraft:twisting_vines"),
              until=lambda blocks: blocks.get(at(-3, 3, 4), 0) != 0, about=[at(-3, 1, 4), at(-3, 2, 4)])
         step("...a chorus flower on end stone: its plant where it stood, with an arm down and one up", ticks=900,
