@@ -12903,8 +12903,10 @@ def bone_meal_on_moss(srv: Server):
                for pos, state in got.items()), got
     for block in ("moss_block", "pale_moss_block"):
         put((8, -61, 6), block)
-        got = hit((8, -61, 6))
-        assert len(got) > 2, (block, got)
+        events = len(a.level_events)
+        hit((8, -61, 6))
+        assert a.level_events[events:] == [(1505, (8, -61, 6), 15, False)], (block, a.level_events[events:])   # (what grows is drawn)
+        run_command(a, "fill 5 -60 3 11 -59 9 air")
 
 
 def main() -> int:
