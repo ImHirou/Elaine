@@ -138,6 +138,9 @@ upgrade old worlds before importing them. Rules:
   in the probe: its height, the chest it has set) is told apart, not held equal; entities by what they are and where.
   It says `difficulty easy` on the console first: `server.properties` there is peaceful, and a peaceful world makes no
   monster (`-k village`: only the places of structures named so; all of them take ten minutes).
+  `structure_probe.py locate <elaine>` is the same pair of worlds asked where things are: an operator on each server is taken
+  to three places far apart and types `/locate structure` for every structure and every tag of structures (`-k village`: the
+  ones named so; `--places=x:y:z,...`), and what the two are told - the component as it is sent - must be the same.
   `block_probe.py` starts them too (`vanilla <out>`, `ours <elaine> <out>`, then `diff`; `compare.py block_probe` runs
   both at once): vanilla in a world of the probe's own (`--world block-probe`), which it removes and makes anew every
   time. It steps the game a tick at a time and stamps every packet with the tick that brought it. `physics_probe.py` starts the vanilla server itself: `record` steps it tick by tick and writes down

@@ -21,7 +21,7 @@ is compared with a real vanilla server before it is called done.
 | Protocol 26.3          | Blocks (873/1286)   | Mob AI               |
 | Encryption             | Structures (48/48)  | Mob spawning         |
 | Chunks & light         | Terrain generation  | Redstone             |
-| World saving           | Commands (31)       | Nether               |
+| World saving           | Commands (32)       | Nether               |
 | Anvil worldtype import | Block entities      | The End              |
 | Physics                | Recipes (1235/1266) | Weather              |
 | Entity tracking        | Enchantments        | Experience           |

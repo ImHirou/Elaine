@@ -372,6 +372,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
         return false;
     const i32 center_y = bottom_y + local.y;
     if (!valid_biome(ctx, biomes, center_x, center_y, center_z)) return false;
+    if (ctx.point_only) return true;
 
     // The pieces: the start, and - if anything may be set against it - whatever its jigsaws lead to,
     // no further from its middle than the structure allows.

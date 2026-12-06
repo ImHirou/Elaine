@@ -59,7 +59,8 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               the next double; a logarithm and a power of our own), survive.hpp (BlockState.canSurvive of what features place: sets of states the jar made, and
               the few rules that ask about more than one block),
               structure.* (where structures start: the structure sets and their placements, the strongholds' rings, what a
-              chunk tries and in which order, the biomes a start asks about), starts.* (what starts in a square of chunks, as
+              chunk tries and in which order, the biomes a start asks about), locate.hpp (a search for the nearest start:
+              the record OverworldGenerator::locate takes a step at a time), starts.* (what starts in a square of chunks, as
               bytes that are made once and read by many; the starts a chunk refers to), beard.* (the ground giving way to a
               structure: Beardifier, at a block and over a volume), box.hpp (BoundingBox), pieces.* (the structures made by
               code: how each starts - Structure.generate - and each piece's postProcess; a start as the tag a chunk
@@ -117,7 +118,8 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               (the world's directory, its lock, world.json), import.* (a vanilla world's chunks into ours),
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
-              the suggestions a client asks for),
+              the suggestions a client asks for), locate.cpp (`/locate structure`: a search handed to a worker in steps,
+              the answer when it is back),
               command.* (the command tree: syntax lines, Brigadier's parse, the `commands` packet), command_args.cpp
               (coordinates, selectors, block states, items, tags and NBT paths), commands.cpp (who may run what,
               what a selector names, the commands themselves), saved_tags.cpp (a block entity and an entity as
@@ -155,7 +157,8 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               vanilla server say in which order it decorated its chunks and holds a replay of that order to what it saved
               (feature_dump.cpp: src/worldgen decorating in an order it is given), and structure_probe.py, which is
               feature_probe.py for a world with structures: what starts where, what refers to it, what a structure makes
-              (structure_dump.cpp: what src/worldgen says of structures, asked without a server);
+              (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
+              both servers where the nearest of every structure is;
               docs/architecture.md  the design in depth;
               docs/blocks-roadmap.md  every block, done or to do (generated)
 .claude/skills/  task playbooks (below)

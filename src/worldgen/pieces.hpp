@@ -30,6 +30,10 @@ struct StartContext {
     Sampler& column;        // for the columns of terrain a start asks for: begun anew for each
     i32 cx, cz;
     StartsBuilder& out;
+    // Only whether the structure has a place to start at here (StructureCheck.canCreateStructure:
+    // findValidGenerationPoint, and no pieces) - for a search that asks many chunks. A structure
+    // whose pieces are costly answers before it makes them; the others start as ever, into `out`.
+    bool point_only = false;
 };
 
 // Structure.generate: the start of the structure in the chunk, added to ctx.out. False: there is

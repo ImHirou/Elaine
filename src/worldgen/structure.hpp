@@ -36,6 +36,12 @@ struct ChunkAt {
 u32 structure_count();
 std::string_view structure_name(u32 structure);  // "buried_treasure"
 u32 find_structure(std::string_view name);       // ~0u: there is none of that name
+// The tags of the structures (data/minecraft/tags/worldgen/structure), by their place among them in
+// the order of their names: "village".
+u32 structure_tag_count();
+std::string_view structure_tag_name(u32 tag);
+// The structures of the tag of that name, in the tag's order. False: there is no such tag.
+bool structure_tag(std::string_view name, std::vector<u16>& out);
 // The ones src/worldgen makes. A world has these, or fewer: the ones it was made with.
 u64 ported_structures();
 

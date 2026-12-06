@@ -522,6 +522,60 @@ def a_world_without_structures_has_none(srv):
         assert json.load(f)["generator"]["structures"] == []
 
 
+@test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
+def the_nearest_structure_is_located(srv):
+    """`/locate structure` (LocateCommand): where the nearest start of a structure - or of one of a tag's - is, in
+    the words vanilla says it in: the name, the place in green brackets with a /tp behind them, how far over the
+    ground. The search is a worker's (ChunkGenerator.findNearestMapStructure, a step at a time), so the answer
+    comes when it is back and is waited for, not counted in ticks. This seed's nearest buried treasure is the one
+    a_structure_is_in_the_world digs up: vanilla's."""
+    srv.console("tick freeze")
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    j = join(c, "Alice")
+    c.send("player_loaded")
+    collect(c, ticks=4)
+    make_op(srv, c, "Alice")
+    x, _, z = (math.floor(v) for v in j["teleport"]["pos"])
+
+    def located(what: str) -> list:
+        mark = len(c.chat)
+        c.send("chat_command", mc.mc_str("locate structure " + what))
+        for _ in range(4000):
+            collect(c, ticks=1)
+            if len(c.chat) > mark:
+                break
+        said = c.said(mark)
+        c.mark_chat_read()
+        return said
+
+    def at(name: str, fx: int, fz: int) -> dict:
+        place = {"translate": "chat.square_brackets", "with": [tr("chat.coordinates", fx, "~", fz)], "color": "green",
+                 "click_event": {"action": "suggest_command", "command": f"/tp @s {fx} ~ {fz}"},
+                 "hover_event": {"action": "show_text", "value": {"translate": "chat.coordinates.tooltip"}}}
+        return tr("commands.locate.structure.success", name, place, math.floor(math.sqrt((fx - x) ** 2 + (fz - z) ** 2)))
+
+    assert located("buried_treasure") == [at("minecraft:buried_treasure", -295, 57)]
+    assert located("#on_treasure_maps") == [at("#minecraft:on_treasure_maps (minecraft:buried_treasure)", -295, 57)]
+    # A structure of another dimension has no place in this one, and one this world was made without has none.
+    assert located("fortress") == [failure(tr("commands.locate.structure.not_found", "minecraft:fortress"))]
+    # Two searches at once are answered in the order they were asked.
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str("locate structure #minecraft:village"))
+    c.send("chat_command", mc.mc_str("locate structure buried_treasure"))
+    for _ in range(4000):
+        collect(c, ticks=1)
+        if len(c.chat) >= mark + 2:
+            break
+    said = c.said(mark)
+    assert len(said) == 2 and said[0]["with"][0].startswith("#minecraft:village (minecraft:village_") and \
+        said[1] == at("minecraft:buried_treasure", -295, 57), said
+    # The console asks from where the world begins.
+    since = len(srv.read_log())
+    srv.console("locate structure buried_treasure")
+    srv.wait_log("The nearest minecraft:buried_treasure is at [-295, ~, 57] (", since=since)
+
+
 @test(heavy=True)
 def a_world_is_the_same_whoever_makes_it():
     """A chunk of terrain is made in stages on the workers - its features reach into the chunks around
@@ -5792,7 +5846,7 @@ def command_tree_and_operators(srv: Server):
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "fill", "gamemode", "gamerule", "give", "help", "kick",
-                            "kill", "list", "me", "msg",
+                            "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
                             "tm", "tp", "w"], sorted(tree)
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
@@ -5801,6 +5855,34 @@ def command_tree_and_operators(srv: Server):
         "text": "20261123", "color": "green", "insertion": "20261123",
         "click_event": {"action": "copy_to_clipboard", "value": "20261123"},
         "hover_event": {"action": "show_text", "value": {"translate": "chat.copy.click"}}}))]
+    # /locate (LocateCommand): a structure is named by a key of a registry the client has not got - or by "#" and a
+    # tag of it - so its node says nothing of suggestions and the client asks; a biome and a point of interest are
+    # named as vanilla names them. This world is flat and has no structures: a search is over at once.
+    locate = tree["locate"]["children"]
+    assert list(locate) == ["structure", "biome", "poi"] and tree["locate"]["restricted"] and not tree["locate"]["executable"]
+    structure = locate["structure"]["children"]["structure"]
+    assert (structure["parser"], structure["properties"], structure.get("suggestions"), structure["executable"]) == \
+        ("kResourceOrTagKey", {"registry": "minecraft:worldgen/structure"}, None, True)
+    assert [(n["parser"], n["properties"]) for n in (locate["biome"]["children"]["biome"], locate["poi"]["children"]["poi"])] == [
+        ("kResourceOrTag", {"registry": "minecraft:worldgen/biome"}), ("kResourceOrTag", {"registry": "minecraft:point_of_interest_type"})]
+    assert run_command(a, "locate structure village_plains")["said"] == [failure(tr("commands.locate.structure.not_found", "minecraft:village_plains"))]
+    assert run_command(a, "locate structure #village")["said"] == [failure(tr("commands.locate.structure.not_found", "#minecraft:village"))]
+    assert run_command(a, "locate structure castle")["said"] == [failure(tr("commands.locate.structure.invalid", "minecraft:castle"))]
+    assert run_command(a, "locate structure #castles")["said"] == [failure(tr("commands.locate.structure.invalid", "#minecraft:castles"))]
+    line = "locate structure #a:b:c"       # no identifier: the error stands behind the '#'
+    assert run_command(a, line)["said"] == [failure(tr("argument.id.invalid")), here(line, 18)]
+    assert run_command(a, "locate biome #minecraft:is_ocean")["said"] == [failure("This server cannot search for a biome yet")]
+    assert run_command(a, "locate poi minecraft:home")["said"] == [failure("This server has no points of interest to search for yet")]
+    a.send("command_suggestion", mc.varint(7) + mc.mc_str("/locate structure #minecraft:o"))
+    r = a.expect("command_suggestions")
+    assert (r.varint(), r.varint(), r.varint()) == (7, 18, 12)       # the id, and what is replaced: from 18, 12 long
+    offered = []
+    for _ in range(r.varint()):
+        offered.append(r.str())
+        assert not r.bool()             # no tooltip
+    r.done()
+    assert offered[:2] == ["#minecraft:ocean_ruin", "#minecraft:on_abandoned_camp_bamboo_jungle"] and "#minecraft:on_treasure_maps" in offered \
+        and len(offered) == 24, offered
     assert tree["setblock"]["restricted"] and not tree["setblock"]["executable"] and not tree["list"]["restricted"]
     pos = tree["setblock"]["children"]["pos"]
     assert pos["parser"] == "kBlockPos" and not pos["executable"]

@@ -114,10 +114,11 @@ class Game {
     static constexpr u32 kUpdateSkipContainer = 256;  // SKIP_BLOCK_ENTITY_SIDEEFFECTS: what a container held is not spilled
     static constexpr u32 kUpdateSkipOnPlace = 512;    // the new block is not told it was placed
     static constexpr u32 kUpdateAll = kUpdateNeighbors | kUpdateClients;
-    static constexpr i32 kUpdateLimit = 512;                  // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
-    static constexpr u32 kLevelEventDestroyBlock = 2001;      // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
+    static constexpr i32 kUpdateLimit = 512;              // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
+    static constexpr u32 kLevelEventDestroyBlock = 2001;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
     // Relative: which parts of a teleport its client takes as offsets from where it is.
-    static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64, kRelDeltaZ = 128;
+    static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
+                         kRelDeltaZ = 128;
     static constexpr u32 kRelAll = 255;
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
     static constexpr u32 kLevelEventWaterEvaporating = 2009;  // LevelEvent.PARTICLES_WATER_EVAPORATING: a cloud where water went
@@ -800,6 +801,22 @@ class Game {
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
     void command_success(const cmd::Source& source, const text::Text& message, bool broadcast);
     void command_failure(const cmd::Source& source, const text::Text& message);
+    // ---- /locate (server/locate.cpp): a search for a structure is a worker's, and answered when it is back.
+    struct Locating;
+    struct LocatingList {
+        LocatingList();
+        ~LocatingList();
+        std::vector<std::unique_ptr<Locating>> waiting;  // in the order they were asked; the first is the one that is out
+        bool out = false;                                // a worker has it
+        bool stopped = false;                            // the server is closing
+    };
+    i32 locate_structure(cmd::Invocation& in, std::string_view id, bool tag);
+    void send_locating();
+    void answer_locating(const Locating& l);
+    void stop_locating();
+    static void locate_work(base::Task& t);
+    static void locate_done(base::Task& t);
+    LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text item_display_name(const ItemStack& stack);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);

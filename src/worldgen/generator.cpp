@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "worldgen/generator.hpp"
 
+#include <bit>
+#include <limits>
 #include <memory>
 
 #include "world/chunk_io.hpp"
@@ -12,6 +14,8 @@
 #include "worldgen/material.hpp"
 #include "worldgen/pieces.hpp"
 #include "worldgen/starts.hpp"
+
+#include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
 
 namespace worldgen {
 
@@ -74,23 +78,153 @@ bool OverworldGenerator::spawn_origin(i32& x, i32& z) {
     return true;
 }
 
+namespace {
+
+// ChunkGenerator.createStructures: what starts in the chunk, added to `made`.
+void chunk_starts(Work& w, const Overworld& world, const StructurePlacements& placements, i32 cx, i32 cz, StartsBuilder& made) {
+    // One climate sampler for everything the chunk tries.
+    w.starts.reset();
+    StartClimate climate{w.starts};
+    StartContext chunk{world, placements, climate, w.column, cx, cz, made};
+    create_structures(
+        placements, world.seed(), cx, cz, w.rings,
+        [](void* ctx, u32 structure) { return make_start(*static_cast<StartContext*>(ctx), structure); }, &chunk);
+}
+
+}  // namespace
+
 world::GenStarts* OverworldGenerator::make_starts(i32 sx, i32 sz) {
     Work& w = work_for(world_);
     StartsBuilder made;
     for (i32 x = 0; x < 1 << world::kStartsShift; ++x)
-        for (i32 z = 0; z < 1 << world::kStartsShift; ++z) {
-            // ChunkGenerator.createStructures: one climate sampler for everything the chunk tries.
-            w.starts.reset();
-            StartClimate climate{w.starts};
-            StartContext chunk{
-                world_, placements_, climate, w.column, (sx << world::kStartsShift) + x, (sz << world::kStartsShift) + z, made};
-            create_structures(
-                placements_, world_.seed(), chunk.cx, chunk.cz, w.rings,
-                [](void* ctx, u32 structure) { return make_start(*static_cast<StartContext*>(ctx), structure); }, &chunk);
-        }
+        for (i32 z = 0; z < 1 << world::kStartsShift; ++z)
+            chunk_starts(w, world_, placements_, (sx << world::kStartsShift) + x, (sz << world::kStartsShift) + z, made);
     auto* square = new world::GenStarts{sx, sz, {}};
     if (!made.empty()) square->bytes = made.finish();
     return square;
+}
+
+void OverworldGenerator::locate(Search& search) {
+    namespace st = proto::gen::worldgen::structure;
+    Work& w = work_for(world_);
+    StartsBuilder made;
+    struct Found {
+        bool any = false;
+        i32 at[3] = {0, 0, 0};
+        u16 structure = 0;
+    };
+    // ChunkGenerator.getStructureGeneratingAt: the start of one of `structures` in a chunk the set's
+    // placement picked (at most one structure of a set starts in a chunk), named by the block the
+    // placement gives for the chunk (StructurePlacement.getLocatePos).
+    const auto start_at = [&](u32 set, u64 structures, ChunkAt chunk) {
+        Found found;
+        if (!placements_.is_structure_chunk(set, chunk.x, chunk.z, w.rings)) return found;
+        // StructureCheck.canCreateStructure: whether one of them has a place to start at there at all -
+        // which most chunks answer with a look at the climate, where the chunk's starts are a village built.
+        bool could = false;
+        for (u64 left = structures; left != 0 && !could; left &= left - 1) {
+            made.clear();
+            w.starts.reset();
+            StartClimate climate{w.starts};
+            StartContext asked{world_, placements_, climate, w.column, chunk.x, chunk.z, made, true};
+            could = make_start(asked, static_cast<u32>(std::countr_zero(left)));
+        }
+        if (!could) return found;
+        made.clear();
+        chunk_starts(w, world_, placements_, chunk.x, chunk.z, made);
+        for (const Start& s : made.starts()) {
+            if (!(structures >> s.structure & 1)) continue;
+            const i32* offset = st::kSets[set].locate;
+            found.any = true;
+            found.at[0] = chunk.x * 16 + offset[0], found.at[1] = offset[1], found.at[2] = chunk.z * 16 + offset[2];
+            found.structure = s.structure;
+            break;
+        }
+        return found;
+    };
+    // BlockPos.distSqr from where the search began.
+    const auto distance_to = [&](i32 x, i32 y, i32 z) {
+        const double dx = static_cast<double>(x) - search.x, dy = static_cast<double>(y) - search.y,
+                     dz = static_cast<double>(z) - search.z;
+        return dx * dx + dy * dy + dz * dz;
+    };
+    // "if (newDistanceSqr < distanceSqr) nearest = ..."
+    const auto take_if_nearer = [&](const Found& found) {
+        const double distance = distance_to(found.at[0], found.at[1], found.at[2]);
+        if (distance >= search.distance) return;
+        search.distance = distance;
+        search.found = true;
+        search.at[0] = found.at[0], search.at[1] = found.at[1], search.at[2] = found.at[2];
+        search.structure = found.structure;
+    };
+
+    if (search.radius < 0) {
+        // The placements of the wanted structures (ChunkGeneratorStructureState.getPlacementsForStructure:
+        // of a structure with no biome of this world, none), each with the structures asked of it.
+        u32 rings = ~0u;
+        u64 ring_structures = 0;
+        for (const u16 structure : search.wanted) {
+            const u64* biomes = placements_.biomes(structure);
+            if (!((biomes[0] & st::kPossibleBiomes[0]) | (biomes[1] & st::kPossibleBiomes[1]))) continue;
+            for (u32 set = 0; set < st::kSetCount; ++set) {
+                const st::Set& s = st::kSets[set];
+                bool has = false;
+                for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
+                    has |= st::kEntries[e].structure == structure;
+                if (!has || !placements_.possible(set)) continue;
+                if (s.rings) {
+                    rings = set;
+                    ring_structures |= u64{1} << structure;
+                    continue;
+                }
+                auto scan = search.spread.begin();
+                while (scan != search.spread.end() && scan->set != set) ++scan;
+                if (scan == search.spread.end()) scan = search.spread.insert(scan, {static_cast<u16>(set), 0});
+                scan->structures |= u64{1} << structure;
+            }
+        }
+        if (rings != ~0u) {
+            // getNearestGeneratedStructure over the rings: of the 128 places in their order, each that
+            // is nearer - by the middle of its chunk, at y 32 - than the last that had a start is
+            // asked for its start, and the last that had one is the answer.
+            Found nearest;
+            double closest = 0;
+            for (u32 i = 0; i < placements_.ring_count(); ++i) {
+                const ChunkAt chunk = placements_.ring(i, w.rings);
+                const double distance = distance_to(chunk.x * 16 + 8, 32, chunk.z * 16 + 8);
+                if (nearest.any && distance >= closest) continue;
+                const Found found = start_at(rings, ring_structures, chunk);
+                if (!found.any) continue;
+                nearest = found;
+                closest = distance;
+            }
+            if (nearest.any) take_if_nearer(nearest);
+        }
+        search.radius = 0;
+        search.done = search.spread.empty();
+        return;
+    }
+
+    // The spread sets, one square ring of each: of a set the first start of the ring in the order
+    // it is walked, of the sets' the nearest. A ring in which any set had one is the last.
+    const i32 radius = search.radius, origin_x = search.x >> 4, origin_z = search.z >> 4;
+    bool any = false;
+    for (const Search::Scan& scan : search.spread) {
+        const i32 spacing = st::kSets[scan.set].spacing;
+        Found found;
+        for (i32 x = -radius; x <= radius && !found.any; ++x) {
+            const bool x_edge = x == -radius || x == radius;
+            for (i32 z = -radius; z <= radius && !found.any; ++z) {
+                if (!x_edge && z != -radius && z != radius) continue;
+                found = start_at(scan.set, scan.structures,
+                                 placements_.potential_chunk(scan.set, origin_x + spacing * x, origin_z + spacing * z));
+            }
+        }
+        if (!found.any) continue;
+        any = true;
+        take_if_nearer(found);
+    }
+    search.done = any || ++search.radius > Search::kMaxRadius;
 }
 
 void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {

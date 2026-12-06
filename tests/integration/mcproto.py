@@ -1652,7 +1652,7 @@ def parse_commands(r: Reader) -> dict:
             elif parser == "kEntity":   # bit 0: one at most, bit 1: players only
                 mask = r.u8()
                 props = {"amount": "single" if mask & 1 else "multiple", "type": "players" if mask & 2 else "entities"}
-            elif parser == "kResource":
+            elif parser in ("kResource", "kResourceOrTag", "kResourceOrTagKey"):   # each names its registry
                 props["registry"] = r.str()
             elif parser == "kTime":     # TimeArgument.Info: the least number of ticks
                 props["min"] = r.i32()

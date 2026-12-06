@@ -101,6 +101,14 @@ enum class Type : u8 {
     kAttributeModifier,  // attribute_modifier: an identifier; the server suggests the modifiers the line's attribute has
     kDamageType,         // damage_type: a kind of damage (minecraft:damage_type), its id in `integer`
     kMobEffect,          // mob_effect: an effect (minecraft:mob_effect), its id in `integer`
+    // structure: a structure or "#" and a tag of them (ResourceOrTagKeyArgument over minecraft:worldgen/structure):
+    // the identifier in `text`, `flag` for a tag. Whether there is one of that name is the command's to say;
+    // the server suggests them (a client has no list of structures).
+    kStructure,
+    // biome_or_tag, poi_or_tag: the same of a biome and of a point of interest (ResourceOrTagArgument, which
+    // vanilla looks up as it reads). Read as written, looked up nowhere: for the commands that are named and refused.
+    kBiomeOrTag,
+    kPoiOrTag,
 };
 
 // "~1": relative to where the source is; "^1": along where it looks (all three or none).

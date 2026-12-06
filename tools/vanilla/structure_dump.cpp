@@ -12,6 +12,10 @@
 //                                       that chunk, told the same of each attempt
 //                                       (ChunkGenerator.createStructures). An attempt the server
 //                                       did not make is printed with a "?" and taken for one that failed.
+//   structure_dump locate <seed> <x> <y> <z> <name|#tag>...
+//                                       the nearest of each from that block, a line each: "name x y z
+//                                       structure", or "name -" (ChunkGenerator.findNearestMapStructure;
+//                                       the world has the ported structures)
 //
 // Every structure counts as one the world has - the server's world is one without a data pack -
 // or, with `ported`, the ones src/worldgen makes: a world whose data pack gave the others no biome.
@@ -21,6 +25,7 @@
 #include <string>
 
 #include "worldgen/density.hpp"
+#include "worldgen/generator.hpp"
 #include "worldgen/structure.hpp"
 
 #include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
@@ -70,6 +75,30 @@ int main(int argc, char** argv) {
     }
     if (argc >= 3 && std::strcmp(argv[1], "attempts") == 0)
         return attempts(std::strtoll(argv[2], nullptr, 10), argc > 3 && std::strcmp(argv[3], "ported") == 0);
+    if (argc >= 7 && std::strcmp(argv[1], "locate") == 0) {
+        OverworldGenerator generator(std::strtoll(argv[2], nullptr, 10), ported_structures());
+        for (int i = 6; i < argc; ++i) {
+            Search search;
+            search.x = std::atoi(argv[3]), search.y = std::atoi(argv[4]), search.z = std::atoi(argv[5]);
+            const std::string_view name = argv[i];
+            if (name.starts_with('#')) {
+                if (!structure_tag(name.substr(1), search.wanted)) return 2;
+            } else if (const u32 structure = find_structure(name); structure != ~0u) {
+                search.wanted.push_back(static_cast<u16>(structure));
+            } else {
+                return 2;
+            }
+            u32 steps = 0;
+            for (; !search.done; ++steps) generator.locate(search);
+            const std::string_view found = structure_name(search.structure);
+            if (search.found)
+                std::printf("%s %d %d %d %.*s (%u steps)\n", argv[i], search.at[0], search.at[1], search.at[2],
+                            static_cast<int>(found.size()), found.data(), steps);
+            else
+                std::printf("%s - (%u steps)\n", argv[i], steps);
+        }
+        return 0;
+    }
     std::fprintf(stderr, "usage: %s attempts <seed> [ported]   (chunks on stdin: \"x z flags\")\n       %s ported\n", argv[0],
                  argv[0]);
     return 2;

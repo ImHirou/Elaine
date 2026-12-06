@@ -99,7 +99,8 @@ cmd::Source Game::source_of(u32 pi) const {
 cmd::Source Game::console_source() const {
     cmd::Source s;
     s.level = cmd::kOwners;
-    s.x = 8.0, s.y = generator_.spawn_height(), s.z = 8.0;  // Vec3.atLowerCornerOf(the spawn block)
+    s.x = std::floor(spawn_[0]), s.y = std::floor(spawn_[1]),
+    s.z = std::floor(spawn_[2]);  // Vec3.atLowerCornerOf(the spawn block)
     s.name = "Server";
     return s;
 }
@@ -1266,6 +1267,17 @@ struct Game::Commands {
         return 1;
     }
 
+    // ---- /locate structure <structure> (server/locate.cpp: the answer comes when a worker has searched)
+    static i32 locate_structure(Invocation& in) {
+        const cmd::Value& asked = *in.value("structure");
+        return in.game.locate_structure(in, asked.text, asked.flag);
+    }
+    // ---- /locate biome <biome>, /locate poi <poi>
+    static i32 locate_other(Invocation& in) {
+        return in.fail(Text::literal(in.has("biome") ? "This server cannot search for a biome yet"
+                                                     : "This server has no points of interest to search for yet"));
+    }
+
     // ---- /list [uuids]
     // SeedCommand: the world's seed, in brackets, green, and copied when it is clicked
     // (ComponentUtils.copyOnClickText). What it returns is the seed as an int.
@@ -2079,6 +2091,10 @@ void Game::init_commands() {
         cmd::kGamemasters, &C::effect_give);
     r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
           cmd::kGamemasters, &C::effect_give);
+    // LocateCommand. A biome and a point of interest are named as vanilla names them, and refused.
+    r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
+    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_other);
+    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_other);
     r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,
           &C::fill);

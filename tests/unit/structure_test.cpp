@@ -842,3 +842,108 @@ TEST(Structure, TablesAreWhole) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------- /locate
+
+namespace {
+
+Search located(OverworldGenerator& generator, std::string_view name, i32 x, i32 y, i32 z) {
+    Search search;
+    search.x = x, search.y = y, search.z = z;
+    if (name.starts_with('#')) {
+        EXPECT_TRUE(structure_tag(name.substr(1), search.wanted)) << name;
+    } else {
+        EXPECT_NE(find_structure(name), ~0u) << name;
+        search.wanted.push_back(static_cast<u16>(find_structure(name)));
+    }
+    while (!search.done) generator.locate(search);
+    return search;
+}
+
+}  // namespace
+
+// ChunkGenerator.findNearestMapStructure. The answers are a vanilla 26.3 server's for this seed, in a
+// world with the structures entered below (`tools/vanilla/structure_probe.py locate`, which asks for
+// every structure and every tag from these two places among others): a structure by its name, a tag
+// by the first of its structures that a ring has, a set whose every chunk may start one (a treasure,
+// fifty rings out), and what has no place in the overworld.
+TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
+    u64 structures = 0;
+    for (const std::string_view name : {"buried_treasure",      "mineshaft",
+                                        "mineshaft_mesa",       "shipwreck",
+                                        "shipwreck_beached",    "ocean_ruin_cold",
+                                        "ocean_ruin_warm",      "ruined_portal",
+                                        "ruined_portal_desert", "ruined_portal_jungle",
+                                        "ruined_portal_swamp",  "ruined_portal_mountain",
+                                        "ruined_portal_ocean",  "ruined_portal_nether",
+                                        "pillager_outpost",     "village_plains",
+                                        "village_desert",       "village_savanna",
+                                        "village_snowy",        "village_taiga"}) {
+        ASSERT_NE(find_structure(name), ~0u) << name;
+        structures |= u64{1} << find_structure(name);
+    }
+    ASSERT_EQ(structures & ~ported_structures(), 0u);
+    OverworldGenerator generator(20261123, structures);
+    struct Case {
+        std::string_view asked;
+        i32 x, y, z;
+        std::string_view found;  // "": none
+        i32 at_x, at_z;
+    };
+    static constexpr Case kCases[] = {
+        {"village_plains", 0, 64, 0, "village_plains", 944, 96},
+        {"#village", 0, 64, 0, "village_snowy", 368, 592},
+        {"buried_treasure", 0, 64, 0, "buried_treasure", -295, 57},
+        {"#ruined_portal", 0, 64, 0, "ruined_portal_ocean", 96, 304},
+        {"ruined_portal_nether", 0, 64, 0, "", 0, 0},
+        {"fortress", 0, 64, 0, "", 0, 0},
+        {"#mineshaft", 0, 64, 0, "mineshaft", -48, 0},
+        {"#dolphin_located", 0, 64, 0, "shipwreck", 48, 112},
+        {"village_snowy", -7100, -30, 5200, "village_snowy", -7952, 1344},
+        {"#village", -7100, -30, 5200, "village_desert", -7280, 5008},
+        {"pillager_outpost", -7100, -30, 5200, "pillager_outpost", -5792, 3680},
+        {"#on_treasure_maps", -7100, -30, 5200, "buried_treasure", -6359, 5977},
+    };
+    for (const Case& c : kCases) {
+        const Search search = located(generator, c.asked, c.x, c.y, c.z);
+        SCOPED_TRACE(std::string(c.asked) + " from " + std::to_string(c.x) + ", " + std::to_string(c.z));
+        ASSERT_EQ(search.found, !c.found.empty());
+        if (!search.found) continue;
+        EXPECT_EQ(structure_name(search.structure), c.found);
+        EXPECT_EQ(search.at[0], c.at_x);
+        EXPECT_EQ(search.at[1], 0);
+        EXPECT_EQ(search.at[2], c.at_z);
+    }
+    // A world without structures has none to find, and a search of it is one step.
+    OverworldGenerator bare(20261123, 0);
+    EXPECT_FALSE(located(bare, "#village", 0, 64, 0).found);
+}
+
+// A search asks a chunk whether the structure could start there before it makes the chunk's starts,
+// and walks the rings of a set's squares: held to the starts themselves, as the squares of chunks
+// that a world is made from have them (make_starts). Every chunk is a square of the treasures' set:
+// no start of a ring before the one that was found, and of that ring the first, x by x and z by z.
+TEST(WorldgenLocate, NoRingBeforeTheOneFoundHasAStart) {
+    const u32 treasure = find_structure("buried_treasure");
+    OverworldGenerator generator(20261123, ported_structures());
+    const Search search = located(generator, "buried_treasure", 40, 70, -25);
+    ASSERT_TRUE(search.found);
+    const i32 origin_x = 40 >> 4, origin_z = -25 >> 4;
+    const i32 found_x = (search.at[0] - 9) >> 4, found_z = (search.at[2] - 9) >> 4;  // (the set's locate_offset: 9, 0, 9)
+    const i32 radius = std::max(std::abs(found_x - origin_x), std::abs(found_z - origin_z));
+    ASSERT_GT(radius, 4);
+    bool first = true;
+    const i32 shift = world::kStartsShift;
+    for (i32 sx = (origin_x - radius) >> shift; sx <= (origin_x + radius) >> shift; ++sx)
+        for (i32 sz = (origin_z - radius) >> shift; sz <= (origin_z + radius) >> shift; ++sz) {
+            const std::unique_ptr<world::GenStarts> square(generator.make_starts(sx, sz));
+            for (const Start& s : Starts(*square)) {
+                if (s.structure != treasure) continue;
+                const i32 ring = std::max(std::abs(s.cx - origin_x), std::abs(s.cz - origin_z));
+                EXPECT_GE(ring, radius) << s.cx << ", " << s.cz;
+                // (Of the ring itself, none that the walk comes to earlier.)
+                if (ring == radius && (s.cx < found_x || (s.cx == found_x && s.cz < found_z))) first = false;
+            }
+        }
+    EXPECT_TRUE(first);
+}

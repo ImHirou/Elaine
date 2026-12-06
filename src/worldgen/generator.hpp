@@ -7,6 +7,7 @@
 
 #include "world/block.hpp"
 #include "world/generator.hpp"
+#include "worldgen/locate.hpp"
 #include "worldgen/structure.hpp"
 #include "worldgen/terrain.hpp"
 
@@ -28,6 +29,9 @@ class OverworldGenerator final : public world::ChunkGenerator {
     void make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) override;
     // ChunkGenerator.applyBiomeDecoration for the four chunks in the middle of the area.
     void decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) override;
+    // ChunkGenerator.findNearestMapStructure, a step of it (worldgen/locate.hpp): until `search.done`.
+    // A function of the seed and the search, like everything here: any worker may take any step.
+    void locate(Search& search);
     // A chunk of terrain alone, in one go: make_base, handed on as it is (tests and tools; a world's
     // chunks come by the stages above).
     bool generate_whole(world::LoadedChunk& out) override;

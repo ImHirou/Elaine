@@ -211,6 +211,7 @@ set(MC_GAME_SOURCES
   src/server/spawn_eggs.cpp
   src/server/transformers.cpp
   src/server/time.cpp
+  src/server/locate.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}

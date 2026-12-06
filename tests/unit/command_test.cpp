@@ -665,6 +665,62 @@ TEST(CommandTree, CommandsPacketLayout) {
     EXPECT_EQ(few.varint(), 6u);
 }
 
+// A key of a registry, or a tag of it: ResourceOrTagKeyArgument (and ResourceOrTagArgument, which a
+// client reads the same). The node names its registry; nothing says who suggests - a client asks
+// for what it has no registry of.
+TEST(CommandTree, AStructureIsNamedByKeyOrByTag) {
+    Registry r;
+    r.add("locate structure <structure:structure>", cmd::kGamemasters, &nothing);
+    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &nothing);
+    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &nothing);
+
+    base::ByteBuf out;
+    r.encode_tree(cmd::kOwners, out);
+    proto::Reader rd(out.data, out.len);
+    EXPECT_EQ(rd.varint(), static_cast<u32>(proto::ids::play::cb::kCommands));
+    ASSERT_EQ(rd.varint(), 8u);
+    const auto node = [&](u8 flags, std::vector<u32> children, std::string_view name) {
+        EXPECT_EQ(rd.u8v(), flags);
+        ASSERT_EQ(rd.varint(), children.size());
+        for (const u32 c : children) EXPECT_EQ(rd.varint(), c);
+        if (!name.empty()) EXPECT_EQ(rd.str(99), name);
+    };
+    constexpr u8 kLiteral = 1, kArgument = 2, kRuns = 4, kRestricted = 32;
+    node(0, {1}, "");
+    node(kLiteral | kRestricted, {2, 3, 4}, "locate");
+    node(kLiteral, {5}, "structure");  // (what a command asks for, its first word says)
+    node(kLiteral, {6}, "biome");
+    node(kLiteral, {7}, "poi");
+    node(kArgument | kRuns, {}, "structure");
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTagKey);
+    EXPECT_EQ(rd.str(99), "minecraft:worldgen/structure");
+    node(kArgument | kRuns, {}, "biome");
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
+    EXPECT_EQ(rd.str(99), "minecraft:worldgen/biome");
+    node(kArgument | kRuns, {}, "poi");
+    EXPECT_EQ(rd.varint(), argument::kResourceOrTag);
+    EXPECT_EQ(rd.str(99), "minecraft:point_of_interest_type");
+    EXPECT_EQ(rd.varint(), 0u);  // the root's index
+    EXPECT_TRUE(rd.done());
+
+    // The name in full, and whether it is a tag's; whether there is one of that name is the command's to say.
+    cmd::Parsed p;
+    r.parse("locate structure village_plains", cmd::kOwners, p);
+    ASSERT_TRUE(p.run);
+    EXPECT_EQ(p.steps[2].value.text, "minecraft:village_plains");
+    EXPECT_FALSE(p.steps[2].value.flag);
+    r.parse("locate structure #other:things/of_mine", cmd::kOwners, p);
+    ASSERT_TRUE(p.run);
+    EXPECT_EQ(p.steps[2].value.text, "other:things/of_mine");
+    EXPECT_TRUE(p.steps[2].value.flag);
+    EXPECT_EQ(read(r, "locate structure #"), "ok");  // (Identifier.read of nothing: "minecraft:")
+    EXPECT_EQ(read(r, "locate structure a:b:c"), "Invalid ID @17");
+    EXPECT_EQ(read(r, "locate structure #a:b:c"), "Invalid ID @18");  // behind the '#'
+    EXPECT_EQ(read(r, "locate structure Village"), "Expected whitespace to end one argument, but found trailing data @17");
+    EXPECT_EQ(read(r, "locate structure"), "Unknown or incomplete command. See below for error @16");
+    EXPECT_EQ(read(r, "locate biome #minecraft:is_ocean"), "ok");
+}
+
 TEST(CommandPackets, Layouts) {
     base::ByteBuf buf;
     const proto::cb::SoundByName sound{"minecraft:block.note_block.harp", 4, 1.5, -2.25, 3.0, 0.5f, 2.0f, 0x1122334455667788ull};

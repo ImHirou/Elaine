@@ -340,6 +340,25 @@ class StructureTables:
         names = [s["name"] for s in self.made["sets"]]
         for s in self.made["sets"]:
             self.sets.append(self.set(s, names))
+        self.tags = self.structure_tags()
+
+    def structure_tags(self) -> list[tuple[str, list[int]]]:
+        """The tags of the structures (TagLoader.tryBuildTag): a tag's structures in the order its file names them, a
+        tag it names standing where it is named, each structure once - the order a search for the tag goes by."""
+        raw = self.vanilla.tags("worldgen/structure")
+
+        def resolve(name: str, seen: tuple = ()) -> list[int]:
+            if name in seen or "minecraft:" + name not in raw:
+                die(f"gen_structures: the structure tag {name} is none, or is made of itself")
+            out: list[int] = []
+            for v in raw["minecraft:" + name]:
+                if isinstance(v, dict):
+                    die(f"gen_structures: the structure tag {name} has an entry that need not be there: src/worldgen has no word for that")
+                if not v.startswith("#") and strip(v) not in self.index:
+                    die(f"gen_structures: the structure tag {name} names {v}, which is no structure")
+                out += resolve(strip(v[1:]), seen + (name,)) if v.startswith("#") else [self.index[strip(v)]]
+            return list(dict.fromkeys(out))
+        return [(strip(name), resolve(strip(name))) for name in sorted(raw)]
 
     def param(self, name: str, kind: str) -> int:
         """What the structure's file says beyond what every structure's does (Structure::param): a number, or a row."""
@@ -698,6 +717,22 @@ inline constexpr Set kSets[kSetCount] = {{
     for structure, weight in t.entries:
         out.append(f"    {{{structure}, {weight}}},  // {t.structures[structure][0]}\n")
     out.append("};\n")
+    members = [i for _, of in t.tags for i in of]
+    out.append(f"""
+// The tags of the structures (data/minecraft/tags/worldgen/structure): what "#village" stands for
+// where a structure is asked for by name. A tag's structures are in the order a search takes them.
+struct Tag {{
+    std::string_view name;
+    u16 first, count;  // kTagStructures
+}};
+inline constexpr u32 kTagCount = {len(t.tags)};
+inline constexpr Tag kTags[kTagCount] = {{
+""")
+    first = 0
+    for name, of in t.tags:
+        out.append(f"    {{{cstr(name)}, {first}, {len(of)}}},\n")
+        first += len(of)
+    out.append(f"}};\ninline constexpr u8 kTagStructures[{len(members)}] = {{{', '.join(map(str, members))}}};\n")
     # Piece types, loot tables, states.
     types = t.made["piece_types"]
     if any(not p.get("constant") for p in types) or len(types) > 255:

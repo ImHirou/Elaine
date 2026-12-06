@@ -64,6 +64,12 @@ class StartsBuilder {
     // A start: its record, and `bytes` of what it holds, which `Start::data` will name.
     void add(i32 cx, i32 cz, u32 structure, u32 pieces, const Box& box, const void* held, usize bytes);
     bool empty() const { return starts_.empty(); }
+    // What was added since the builder was last empty, and nothing of it kept (a search looks at one chunk's starts).
+    const std::vector<Start>& starts() const { return starts_; }
+    void clear() {
+        starts_.clear();
+        held_.clear();
+    }
     // The square's bytes. The builder is empty again.
     std::vector<u8> finish();
 

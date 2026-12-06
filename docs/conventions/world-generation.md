@@ -125,6 +125,18 @@ one its references are made by: widened by twelve where the terrain gives way to
 the generator is the game's there; what the server has otherwise is something its flight recording does not tell (the eight chunks of
 the run that entered the villages were of this kind). A place can be held to the jar by itself too: `WORLDGEN_WIDE_AT=<seed>:<structure>:<x>:<z>`
 adds a wide site of one's own choosing to the golden script (with `WORLDGEN_SITES=0`, nothing else).
+**Where the nearest structure is** (`/locate structure`, `locate.hpp`, `OverworldGenerator::locate`) is
+`ChunkGenerator.findNearestMapStructure` as it is written: the sets of the wanted structures in the order the structures name them, the
+rings of the strongholds first (each place nearer than the last that had a start), then the spread sets square ring by square ring -
+of a set the first start in the order a ring is walked, of the sets' the nearest, and the ring in which any set had one is the last. A
+chunk is asked as vanilla's `StructureCheck` asks it - the set's frequency and exclusion zone, then whether one of the wanted structures
+has a place to start at there (`StartContext::point_only`: `findValidGenerationPoint`, no pieces; a structure whose pieces cost, a jigsaw's,
+answers before it makes them, and a new one of that kind should) - and then the chunk's starts are made as a world's are, all its sets
+through the one sampler, and looked at: the search finds what the chunk will have, by the code that will make it. A search is a record
+taken a step at a time, any step by any worker, and never reads the world; `server/locate.cpp` hands it out and answers. What vanilla
+answers out of a chunk it has saved - an imported world's starts - is not asked: such a world has no structures of this generator.
+Compared with a vanilla server by `structure_probe.py locate <exe>` (`-k village`): an operator on each server, taken to a few places
+far apart, asks for every structure and every tag, and what it is told is compared as the tag it is sent as.
 **A server's order** is not all one order: a chunk a server read
 back from its file walks its references to one structure's starts in the order of a set made of the saved list
 (`References::collect(..., read_back)`), which no chunk of ours ever is - `structure_probe.py` finds out which chunks a recording

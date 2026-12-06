@@ -189,6 +189,26 @@ void Game::answer_suggestions() {
 // leaves the entity with that attribute. An entity that is none, or has no such attribute,
 // throws there, and nothing is suggested.
 void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<std::string>& out) {
+    if (asked.type == cmd::Type::kStructure) {
+        // SharedSuggestionProvider.suggestRegistryElements, of everything (ElementSuggestionType.ALL):
+        // the tags behind a '#' - all of them for nothing typed, else what is typed behind its own
+        // '#' - then the structures.
+        std::string id;
+        const auto named = [&](std::string_view prefix, std::string_view name) -> const std::string& {
+            id.assign(prefix);
+            id += "minecraft:";
+            id += name;
+            return id;
+        };
+        if (asked.typed.empty() || asked.typed[0] == '#')
+            for (u32 tag = 0; tag < worldgen::structure_tag_count(); ++tag)
+                if (cmd::suggests_resource(asked.typed.substr(asked.typed.empty() ? 0 : 1),
+                                           named("", worldgen::structure_tag_name(tag))))
+                    out.push_back(named("#", worldgen::structure_tag_name(tag)));
+        for (u32 structure = 0; structure < worldgen::structure_count(); ++structure)
+            if (cmd::suggests_resource(asked.typed, named("", worldgen::structure_name(structure)))) out.push_back(id);
+        return;
+    }
     if (asked.type == cmd::Type::kAttributeModifier) {
         const AskContext& who = *static_cast<const AskContext*>(ctx);
         Game& g = *who.game;

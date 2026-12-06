@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// `/locate structure`: LocateCommand of the 26.3 jar, and what it asks -
+// ChunkGenerator.findNearestMapStructure, which is worldgen's (worldgen/locate.hpp).
+//
+// Vanilla searches on the server's thread and answers when it has searched; a rare structure is
+// seconds of a server that stands still. Here a search is a record that goes to a worker, a few
+// milliseconds of it at a time, and the source is answered in the tick the last of it comes back:
+// the same words, some ticks later. One search is out at a time and the others wait their turn, as
+// they would in vanilla - so the answers come in the order of the questions, and whoever asks a
+// hundred times has one worker busy, not all of them.
+#include <cmath>
+
+#include "base/clock.hpp"
+#include "base/log.hpp"
+#include "server/game.hpp"
+#include "text/text.hpp"
+
+namespace server {
+
+using text::Color;
+using text::Text;
+
+struct Game::Locating {
+    Game* game;
+    cmd::Source source;  // as it was when it asked
+    std::string name;    // ResourceOrTagKeyArgument.Result.asPrintable: "minecraft:igloo", "#minecraft:village"
+    bool tag;
+    worldgen::Search search;
+    u64 began_ns;
+};
+
+Game::LocatingList::LocatingList() = default;
+Game::LocatingList::~LocatingList() = default;
+
+namespace {
+
+Text tr(std::string_view key) { return Text::translatable(key); }
+
+// Identifier.toString of a name of the default namespace.
+std::string minecraft(std::string_view path) {
+    std::string id = "minecraft:";
+    id += path;
+    return id;
+}
+
+}  // namespace
+
+// LocateCommand.locateStructure. `id` is the identifier in full, as the argument read it.
+i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
+    std::string printable = tag ? "#" : "";
+    printable += id;
+    auto asked = std::make_unique<Locating>();
+    // getHolders: the structure of that name, or the structures of the tag - if the registry has one.
+    bool known = false;
+    if (id.starts_with("minecraft:")) {
+        const std::string_view path = id.substr(10);
+        if (tag) {
+            known = worldgen::structure_tag(path, asked->search.wanted);
+        } else if (const u32 structure = worldgen::find_structure(path); structure != ~0u) {
+            asked->search.wanted.push_back(static_cast<u16>(structure));
+            known = true;
+        }
+    }
+    if (!known) return in.fail(tr("commands.locate.structure.invalid").arg(printable));
+    // A world whose generator starts no structures has none to find ("if (!generateStructures) return null",
+    // and a generator without placements): the search is over before it is begun.
+    if (!noise_generator_ || !noise_generator_->has_starts() || locating_.stopped)
+        return in.fail(tr("commands.locate.structure.not_found").arg(printable));
+    asked->game = this;
+    asked->source = in.source;
+    asked->name = std::move(printable);
+    asked->tag = tag;
+    // "BlockPos.containing(source.getPosition())"
+    asked->search.x = static_cast<i32>(std::floor(in.source.x));
+    asked->search.y = static_cast<i32>(std::floor(in.source.y));
+    asked->search.z = static_cast<i32>(std::floor(in.source.z));
+    asked->began_ns = base::now_ns();
+    locating_.waiting.push_back(std::move(asked));
+    if (locating_.waiting.size() == 1) send_locating();
+    return 1;
+}
+
+// The search that is first in line goes to a worker.
+void Game::send_locating() {
+    locating_.out = true;
+    workers_.submit({&locate_work, &locate_done, this, locating_.waiting.front().get(), 0, 0, 0, 0}, 2);
+    workers_.kick();
+}
+
+void Game::locate_work(base::Task& t) {
+    Locating& l = *static_cast<Locating*>(t.data);
+    // A few milliseconds of it: a ring near the source is one chunk of a set, a ring far out
+    // hundreds. (The clock decides how the steps fall to tasks, not what they find.)
+    const u64 until = base::now_ns() + 5'000'000;
+    do {
+        l.game->noise_generator_->locate(l.search);
+    } while (!l.search.done && base::now_ns() < until);
+}
+
+void Game::locate_done(base::Task& t) {
+    Game& g = *static_cast<Game*>(t.ctx);
+    Locating& l = *static_cast<Locating*>(t.data);
+    g.locating_.out = false;
+    if (g.locating_.stopped) return;  // the server is closing: nobody is told
+    if (!l.search.done) {
+        g.send_locating();
+        return;
+    }
+    g.answer_locating(l);
+    g.locating_.waiting.erase(g.locating_.waiting.begin());
+    if (!g.locating_.waiting.empty()) g.send_locating();
+}
+
+// LocateCommand.showLocateResult, or ERROR_STRUCTURE_NOT_FOUND.
+void Game::answer_locating(const Locating& l) {
+    const worldgen::Search& s = l.search;
+    if (!s.found) {
+        command_failure(l.source, tr("commands.locate.structure.not_found").arg(l.name));
+        return;
+    }
+    // What was found: the structure asked for, or the tag with the one of it that was found.
+    const std::string found = minecraft(worldgen::structure_name(s.structure));
+    const std::string name = l.tag ? l.name + " (" + found + ")" : l.name;
+    // "Mth.floor(dist(x1, z1, x2, z2))": over the ground, the squares summed as ints (which wrap)
+    // and the root taken of a float.
+    const u32 dx = static_cast<u32>(s.at[0]) - static_cast<u32>(s.x), dz = static_cast<u32>(s.at[2]) - static_cast<u32>(s.z);
+    const float squared = static_cast<float>(static_cast<i32>(dx * dx + dz * dz));
+    const i32 distance = static_cast<i32>(std::floor(static_cast<float>(std::sqrt(static_cast<double>(squared)))));
+    // The place in brackets, green; a click on it writes a /tp there. The height is not known: "~".
+    const std::string x = std::to_string(s.at[0]), z = std::to_string(s.at[2]);
+    Text coordinates = tr("chat.square_brackets").arg(tr("chat.coordinates").arg(s.at[0]).arg("~").arg(s.at[2]));
+    coordinates.color(Color::kGreen).suggest_command("/tp @s " + x + " ~ " + z).hover_text(tr("chat.coordinates.tooltip"));
+    command_success(l.source, tr("commands.locate.structure.success").arg(name).arg(std::move(coordinates)).arg(distance), false);
+    LOG_INFO("Locating element %s took %llu ms", name.c_str(),
+             static_cast<unsigned long long>((base::now_ns() - l.began_ns) / 1'000'000));
+}
+
+// The server is closing: what is asked is not answered, and what is out is waited for.
+void Game::stop_locating() {
+    locating_.stopped = true;
+    while (locating_.out) workers_.drain();
+    locating_.waiting.clear();
+}
+
+}  // namespace server

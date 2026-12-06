@@ -305,6 +305,7 @@ void Game::run(const std::atomic<bool>& stop) {
     joining_.clear();  // (their files, when they come, find nobody waiting)
     for (auto& r : reactors_) r->wake();
     world_.store().stop_generation();  // what is not made yet is not waited for
+    stop_locating();
     save_world();
 }
 

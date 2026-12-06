@@ -10,6 +10,7 @@
     structure_probe.py ported [-k WORD]... [--keep=DIR] <exe>             # vanilla with the ported structures only, src/worldgen, their diff
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
     structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
+    structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
 
 feature_probe.py with the world's structures in it (WorldOptions.generateStructures): the same
 world written by hand, the same flight recording, the same replay of the server's order - see
@@ -61,6 +62,14 @@ two the same: src/worldgen does there what the game's code does in that order, a
 has otherwise is the server's. The two apart: src/worldgen is wrong, and the chunk that differs first
 is where.
 
+`locate` asks both servers where the nearest of every structure and of every tag of structures is,
+from a few places far apart: a player who is an operator is taken there and types `/locate
+structure`, and what it is told - the component, as the tag it is sent as - is compared. The servers
+are this script's two: vanilla in the world of `ported` (the structures src/worldgen does not make
+have no biome to start in), ours in a new world of the same seed. A search of vanilla's loads the
+chunks it asks about as far as their starts and keeps them; ours makes a chunk's starts and forgets
+them: the answers are to be the same.
+
 The server's world is peaceful where server.properties says so, and makes no monster then
 (EntityType.canSpawn): the probe says `difficulty easy` on the console before anything is
 generated beyond the spawn, which is what a server is by default. The world and the recording are
@@ -92,7 +101,7 @@ import mcproto as mc  # noqa: E402
 import feature_probe as fp  # noqa: E402
 from entity_probe import Bot  # noqa: E402
 from terrain_probe import SEED, States, region_chunks, write_world  # noqa: E402
-from world_probe import PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  # noqa: E402
+from world_probe import OUR_PORT, PORT, SERVER_DIR, Vanilla, fresh_name, raw_pump  # noqa: E402
 
 WORLD = "structure-probe"
 WORK = ROOT / ".cache" / "mc" / mc.META["version"] / "worldgen"
@@ -668,6 +677,106 @@ def window(exe: str, vanilla_path: str, cx: int, cz: int, radius: int) -> int:
     return 1 if apart else 0
 
 
+LOCATE_PLACES = [(0, 64, 0), (2600, 120, -3300), (-7100, -30, 5200)]
+
+
+def locate_names(ported: list[str], words: list[str]) -> list[str]:
+    """What is asked for: every structure the world has, two it has not, and every tag of structures the jar has."""
+    import zipfile
+    jar = zipfile.ZipFile(ROOT / ".cache" / "mc" / mc.META["version"] / "server-inner.jar")
+    prefix = "data/minecraft/tags/worldgen/structure/"
+    tags = sorted("#minecraft:" + n[len(prefix):-5] for n in jar.namelist() if n.startswith(prefix) and n.endswith(".json"))
+    names = ["minecraft:" + name for name in ported] + ["minecraft:fortress", "minecraft:end_city"] + tags
+    return [name for name in names if not words or any(word in name for word in words)]
+
+
+def locate_answers(bot: Bot, console, places: list[tuple[int, int, int]], names: list[str], patience: float) -> dict[str, str]:
+    """`console(line)` types on the server's console. The answers by "x y z name"."""
+    def told(seconds: float):
+        """What the commands of this script are answered with: a system message about a search."""
+        for kind, data in raw_pump(bot, seconds):
+            if kind != "system_chat":
+                continue
+            value = mc.Reader(data).nbt()
+            text = mc.snbt(value)
+            if "commands.locate." in text or "command." in text or "argument." in text:
+                return text
+        return None
+
+    console(f"op {bot.name}")
+    answers = {}
+    for x, y, z in places:
+        console(f"tp {bot.name} {x} {y} {z}")
+        end = time.time() + 60
+        while time.time() < end and not any(kind == "player_position" for kind, _ in raw_pump(bot, 0.2)):
+            pass
+        for name in names:
+            bot.c.send("chat_command", mc.mc_str(f"locate structure {name}"))
+            end, answer = time.time() + patience, None
+            while answer is None:
+                if time.time() > end:
+                    raise SystemExit(f"no answer to /locate structure {name} at {x} {y} {z} within {patience:.0f} s")
+                answer = told(0.5)
+            answers[f"{x} {y} {z} {name}"] = answer
+    return answers
+
+
+def locate(exe: str, seed: int, words: list[str], places: list[tuple[int, int, int]]) -> int:
+    ported = ported_structures(exe)
+    names = locate_names(ported, words)
+    world = SERVER_DIR / WORLD
+    if world.exists():
+        shutil.rmtree(world)
+    t0 = time.time()
+    try:
+        write_world(world, seed, pack=isolation_pack(ported), pack_name="only-some-structures", structures=True)
+        v = Vanilla(WORLD, Path(tempfile.gettempdir()) / "structure_probe_vanilla.log")
+        try:
+            v.until(r"Done \(")
+            bot = Bot(PORT, fresh_name("Lo"))
+            bot.join()
+            theirs = locate_answers(bot, v.cmd, places, names, 600)
+            bot.c.close()
+        finally:
+            v.stop()
+    finally:
+        shutil.rmtree(world, ignore_errors=True)
+    t1 = time.time()
+    tmp = Path(tempfile.mkdtemp(prefix="structure-probe-"))
+    log = open(tmp / "server.log", "w")
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=2",
+                             "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}"],
+                            stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
+    try:
+        end = time.time() + 120
+        while "the world begins at" not in (tmp / "server.log").read_text():
+            if proc.poll() is not None or time.time() > end:
+                raise SystemExit("our server did not start:\n" + (tmp / "server.log").read_text())
+            time.sleep(0.05)
+
+        def console(line: str) -> None:
+            proc.stdin.write((line + "\n").encode())
+            proc.stdin.flush()
+        bot = Bot(OUR_PORT, fresh_name("Lo"))
+        bot.join()
+        ours = locate_answers(bot, console, places, names, 600)
+        bot.c.close()
+    finally:
+        plat.ask_stop(proc)
+        proc.wait(timeout=60)
+        log.close()
+        if proc.returncode != 0:
+            print((tmp / "server.log").read_text()[-3000:])
+        shutil.rmtree(tmp, ignore_errors=True)
+    differ = [key for key in theirs if theirs[key] != ours[key]]
+    for key in differ[:20]:
+        print(f"/locate structure {key.split(' ', 3)[3]} at {' '.join(key.split(' ')[:3])}:\n  vanilla: {theirs[key]}\n  ours:    {ours[key]}")
+    found = sum("commands.locate.structure.success" in answer for answer in theirs.values())
+    print(f"{len(theirs)} searches from {len(places)} places ({found} found something on vanilla; vanilla {t1 - t0:.0f} s, ours {time.time() - t1:.0f} s): "
+          + (f"{len(differ)} answers DIFFER" if differ else "every answer the same"))
+    return 1 if differ or proc.returncode != 0 else 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     words = [argv[i + 1] for i, a in enumerate(argv) if a == "-k" and i + 1 < len(argv)]
@@ -709,6 +818,9 @@ def main() -> int:
         finally:
             if not keep:
                 shutil.rmtree(work, ignore_errors=True)
+    elif len(args) >= 2 and args[0] == "locate":
+        places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") else LOCATE_PLACES
+        return locate(args[1], seed, words, places)
     elif len(args) >= 3 and args[0] == "jar":
         record_jar(args[1], args[2])
     elif len(args) >= 3 and args[0] == "diff":

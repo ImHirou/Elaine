@@ -128,7 +128,7 @@ class Prober(Actor):
                     b"\x7f" + mc.varint(1) + b"\x00\x01" + mc.varint(0))
 
 
-SECTIONS = ("basics", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
+SECTIONS = ("basics", "locate", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
             "tick", "gamemode", "attribute", "damage", "death", "sleep", "difficulty", "food", "effect", "permissions")
 
 
@@ -337,6 +337,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("help tp")
     run("help teleport @s")
     run("help nonsense")
+
+    # ---- /locate: how a structure is named, and what is said of one that is not found. The world of this probe
+    # has no structures (flat, generate-structures=false): every search is over at once. Where structures are,
+    # and which is the nearest, is structure_probe.py's (`locate`).
+    section("locate")
+    run("locate structure village_plains")
+    run("locate structure minecraft:buried_treasure")
+    run("locate structure #village")
+    run("locate structure #minecraft:on_treasure_maps")
+    run("locate structure fortress")                  # of another dimension
+    run("locate structure nonsense")                  # no such structure
+    run("locate structure #nonsense")                 # no such tag
+    run("locate structure elsewhere:village_plains")
+    run("locate structure #")
+    run("locate structure Village")                   # no identifier
+    run("locate structure #Village")
+    run("locate structure a:b:c")
+    run("locate structure #a:b:c")
+    run("locate structure village_plains here")
+    run("locate structure")
+    run("locate")
+    run("locate structure village_plains", b)         # not an operator's
+    for line in ("/locate ", "/locate structure ", "/locate structure #", "/locate structure vil", "/locate structure #vil",
+                 "/locate structure #minecraft:on_", "/locate structure minecraft:ruin", "/locate structure RUIN", "/locate structure o"):
+        step(f"suggestions: {line!r}", lambda line=line: a.suggest(line))
 
     # ---- blocks
     section("blocks")

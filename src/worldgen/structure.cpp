@@ -39,6 +39,16 @@ u32 find_structure(std::string_view name) {
         if (st::kStructures[i].name == name) return i;
     return ~0u;
 }
+u32 structure_tag_count() { return st::kTagCount; }
+std::string_view structure_tag_name(u32 tag) { return st::kTags[tag].name; }
+bool structure_tag(std::string_view name, std::vector<u16>& out) {
+    for (const st::Tag& tag : st::kTags) {
+        if (tag.name != name) continue;
+        out.assign(st::kTagStructures + tag.first, st::kTagStructures + tag.first + tag.count);
+        return true;
+    }
+    return false;
+}
 u64 ported_structures() {
     u64 ported = 0;
     for (u32 i = 0; i < st::kStructureCount; ++i)
