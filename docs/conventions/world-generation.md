@@ -115,6 +115,11 @@ mob with it, a variant, a colour, a horse's dice, a zombie's chain) - as in a wo
 kind that is not written is counted. What a family brings that is new - a mob, a processor, a rule test, a feature a pool places, a
 block that takes water its own way - stops the generator or is counted (`WORLDGEN_UNPORTED`) until it is written. The terrain gives way to
 a structure that asks for it in `make_base` (`collect_beard`: pieces and junctions in the order the chunk refers to the starts).
+**A structure built by code** keeps vanilla's statics as its start's state (a stronghold's weights: `Building`), its rooms as
+pieces behind the pieces where vanilla does not save them (the monument: `Piece::own[kChildren]`), and its plan as a list where
+vanilla has one (the mansion: `generate_mansion` gives templates, `template_pieces.cpp` makes the pieces). A start's box is the
+one its references are made by: widened by twelve where the terrain gives way to the structure (`Structure.adjustBoundingBox`).
+`x++` in vanilla's source reads as `x += 1` before the use in `mcgen.py pseudo`: the value used is the one before.
 **A chunk the probe says differs** is asked about once more before anything is mended: `structure_probe.py window <exe>
 <vanilla.json> <x,z>` replays the server's steps around it by `src/worldgen` and by the jar's own classes - the two the same, and
 the generator is the game's there; what the server has otherwise is something its flight recording does not tell (the eight chunks of

@@ -3979,6 +3979,55 @@ attempt ended, `create_structures` must try the same structures in the same orde
 them, and none in the others - 1631 attempts at all 48 structures of the overworld in 31485
 chunks of a world without a data pack, none different.
 
+### Structures: the other forty-four
+
+All forty-eight structures of the overworld are made. What each kind added to the four above:
+
+**Pieces that draw their children** (`mineshaft.cpp`, `stronghold.cpp`). A mineshaft's room draws corridors, crossings and
+stairs from its walls, each of which draws what follows it; a stronghold goes on from every door of every piece, with the piece
+drawn by weight among the kinds that may still come - the weights and counts vanilla keeps in static fields are the start's own
+here (`Building`), since two starts are made on two workers - and is thrown away and made again from the next seed until it has a
+portal room. What a piece keeps besides its box is `Piece::own`; what does not fit - a room's entrances - lies behind the pieces in
+the start's bytes. A piece that learns something in one chunk and needs it in the next (a corridor's one spawner) leaves a
+`world::GenNote`; where the thing lies in one chunk (a stronghold's chests, its spawner) there is nothing to remember.
+
+**Templates** (`template.*`, `template_pieces.cpp`). The jar's 1511 structure templates are in the tables as the game holds them:
+blocks by palette, what each block entity saves once it has read its tag (asked of the game's own classes by the extractor),
+markers, jigsaws as the game parses them, entities as tags. `TemplatePlacer::place` is `StructureTemplate.placeInWorld`: the
+palette drawn, the processors (a row a processor: ignore, rot, rule with its tests and loot, age, capped, gravity, jigsaw
+replacement), the barrier a tagged block takes the place of, the seed drawn for every container, water kept in what is put into
+it, shapes updated or known. The igloo, the wrecks, the ocean ruins, the ruined portals and the woodland mansion are pieces of
+this kind, each with what its class does around the template.
+
+**Jigsaw** (`jigsaw.cpp`, `tools/mcgen/gen_jigsaw.py`). Twenty-seven structures are assembled of the elements of template pools:
+`JigsawPlacement` statement for statement - the lists shuffled with the start's source in vanilla's order, room as a box less the
+boxes taken out of it, the expansion hack, pieces that lie on the ground, junctions, placement priorities, the pools a start's
+seed gives other names. A start saves each piece with its element's tag as the game wrote it. The mobs that stand in a village's
+templates are kept as tags, and what `Mob.finalizeSpawn` of each kind draws from the region's source is drawn, so that whatever
+asks that source next goes on as it does in vanilla.
+
+**The ocean monument** (`monument.cpp`) is one piece in a chunk's file; its rooms are made of the piece's source every time it
+is read (`OceanMonumentStructure.regeneratePiecesAfterLoad`). Here they are made once, with the start, and kept behind the piece
+as pieces of their own: a grid of rooms, walls closed at random while every room still reaches the entrance, and the rooms that
+are left dealt to the kinds that fit.
+
+**The woodland mansion** (`mansion.cpp`, `template_pieces.cpp`) is planned whole before a piece exists: a grid of cells in which
+corridors are dug and what they touch becomes rooms, twice for two floors and once more, smaller, for a third; then a placer
+walks the grids and names a template for every wall, roof, carpet and room. The plan is a list of templates; the pieces are
+ordinary template pieces, with the mansion's markers (a chest that looks the way the marker says, an evoker, a vindicator,
+allays) and the cobblestone `afterPlace` sets under it.
+
+**The bodies of the monument and of the mansion's plan** were not typed in: `mcgen.py pseudo` of the classes was turned into
+C++ statements by a script (loops and conditions put back from javac's patterns), then mended and named by hand. They read as
+vanilla's do, call for call, on purpose - a difference from the jar is a difference from a line that can be found.
+
+**Held to a server.** `compare.py structure_probe` holds all of it to a vanilla server: every start as the tag a chunk saves,
+every list of references, the entities by kind and place, and the blocks of every chunk the server saved before it was a chunk
+of the world. Where a chunk differs, `structure_probe.py window` asks whether the generator is wrong or the replay (it replays
+the server's steps around the chunk with the jar's own classes too): in the run that entered the villages eight chunks of 5545
+differed, and around all of them the jar's classes gave what `src/worldgen` gave - what the server did there its flight
+recording does not tell, and it is not known.
+
 ### What is there, and what is not
 
 There: biomes, and all of the `terrain` status - the shape of the ground with its aquifers
@@ -4009,10 +4058,9 @@ game has no class for - the potent sulfur of a spring - is kept with no tag: its
 type, listed for clients and written with the chunk (a kept record of no bytes), and `/data get`
 says that what it holds is not known here (`potent_sulfur_of_a_spring_is_kept`).
 
-Not there yet: the structures but buried treasure, the swamp hut, the jungle temple and the desert
-pyramid - where the others would start is known (above). Beyond those:
-only the overworld, only the preset `normal`; an imported vanilla world does not go on with this
-generator yet.
+Not there yet: what is in a structure's chest (it names its loot table and keeps its seed; nothing rolls it), the mobs of a
+structure as mobs (they are tags a chunk keeps), `/locate`. Beyond those: only the overworld, only the preset `normal`; an
+imported vanilla world does not go on with this generator yet.
 
 ## NBT and text components (src/nbt/, src/text/)
 

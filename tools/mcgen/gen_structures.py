@@ -45,7 +45,7 @@ PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid",
                                "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
                                "ruined_portal_ocean", "ruined_portal_nether",
                                "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
-                               "village_plains", "village_desert", "village_savanna", "village_snowy", "village_taiga",
+                               "village_plains", "village_desert", "village_savanna", "village_snowy", "village_taiga", "stronghold", "monument", "mansion",
                                *(f"abandoned_camp_{biome}" for biome in (
                                    "bamboo_jungle", "birch_forest", "cherry_grove", "dappled_forest", "flower_forest", "forest", "meadow",
                                    "old_growth_birch_forest", "old_growth_pine_taiga", "old_growth_spruce_taiga", "pale_garden", "savanna",
@@ -53,7 +53,8 @@ PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid",
 
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
 PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT",
-              "IGLOO_CHEST", "UNDERWATER_RUIN_BIG", "UNDERWATER_RUIN_SMALL"]
+              "IGLOO_CHEST", "UNDERWATER_RUIN_BIG", "UNDERWATER_RUIN_SMALL", "STRONGHOLD_CORRIDOR", "STRONGHOLD_LIBRARY", "STRONGHOLD_CROSSING",
+              "WOODLAND_MANSION"]
 
 PORTAL_PLACEMENTS = ["on_land_surface", "partly_buried", "on_ocean_floor", "in_mountain", "underground", "in_nether"]   # RuinedPortalPiece.VerticalPlacement
 
@@ -107,6 +108,9 @@ def piece_processors(loot: dict) -> dict[str, list]:
     }
 
 
+MANSION_TEMPLATES = "minecraft:woodland_mansion/"
+
+
 def needs(version: str) -> dict:
     """What gen_features.py is to put into its tables for the structures: templates, and lists of processors."""
     made = worldgen.load(version, "structures")
@@ -118,6 +122,7 @@ def needs(version: str) -> dict:
         if value is None:
             die(f"gen_structures: {cls} has no {field} any more: read the class")
         templates += [value] if isinstance(value, str) else value
+    templates.append(MANSION_TEMPLATES + "*")   # (WoodlandMansionPieces names its templates piece by piece: all there are)
     jigsaw = [s["name"] for s in made["structures"] if s["type"] == "jigsaw" and s["name"] in PORTED_STRUCTURES]
     return {"templates": templates, "processors": piece_processors(made["loot_tables"]), "jigsaw": jigsaw}
 
@@ -213,6 +218,56 @@ PIECE_STATES = {
     "kVine": "vine",
     "kVineNorthTrue": "vine[north=true]",
     "kVineWestTrue": "vine[west=true]",
+    # Strongholds.
+    "kStoneBricks": "stone_bricks",
+    "kCrackedStoneBricks": "cracked_stone_bricks",
+    "kMossyStoneBricks": "mossy_stone_bricks",
+    "kInfestedStoneBricks": "infested_stone_bricks",
+    "kStoneBrickSlab": "stone_brick_slab",
+    "kSmoothStoneSlab": "smooth_stone_slab",
+    "kSmoothStoneSlabDouble": "smooth_stone_slab[type=double]",
+    "kStoneBrickStairsFacingNorth": "stone_brick_stairs[facing=north]",
+    "kWallTorchFacingEast": "wall_torch[facing=east]",
+    "kWallTorchFacingWest": "wall_torch[facing=west]",
+    "kTorch": "torch",
+    "kBookshelf": "bookshelf",
+    "kOakFenceNorthSouth": "oak_fence[north=true,south=true]",
+    "kOakFenceWestEast": "oak_fence[west=true,east=true]",
+    "kOakFenceNorthEast": "oak_fence[north=true,east=true]",
+    "kOakFenceSouthEast": "oak_fence[south=true,east=true]",
+    "kOakFenceNorthWest": "oak_fence[north=true,west=true]",
+    "kOakFenceSouthWest": "oak_fence[south=true,west=true]",
+    "kOakFenceAll": "oak_fence[north=true,south=true,west=true,east=true]",
+    "kLadderFacingSouth": "ladder[facing=south]",
+    "kLadderFacingWest": "ladder[facing=west]",
+    "kIronBarsWest": "iron_bars[west=true]",
+    "kIronBarsEast": "iron_bars[east=true]",
+    "kIronBarsWestEast": "iron_bars[west=true,east=true]",
+    "kIronBarsNorthSouth": "iron_bars[north=true,south=true]",
+    "kIronBarsNorthSouthEast": "iron_bars[north=true,south=true,east=true]",
+    "kOakDoor": "oak_door",
+    "kOakDoorUpper": "oak_door[half=upper]",
+    "kIronDoor": "iron_door",
+    "kIronDoorUpper": "iron_door[half=upper]",
+    "kIronDoorFacingWest": "iron_door[facing=west]",
+    "kIronDoorFacingWestUpper": "iron_door[facing=west,half=upper]",
+    "kStoneButtonFacingNorth": "stone_button[facing=north]",
+    "kStoneButtonFacingSouth": "stone_button[facing=south]",
+    "kEndPortal": "end_portal",
+    # The ocean monument.
+    "kPrismarine": "prismarine",
+    "kPrismarineBricks": "prismarine_bricks",
+    "kDarkPrismarine": "dark_prismarine",
+    "kSeaLantern": "sea_lantern",
+    "kGoldBlock": "gold_block",
+    "kWetSponge": "wet_sponge",
+    # The woodland mansion: a chest a marker asks for, by Direction's number (down and up have none).
+    "kChestFacingNorth": "chest[facing=north]",
+    "kChestFacingSouth": "chest[facing=south]",
+    "kChestFacingWest": "chest[facing=west]",
+    "kChestFacingEast": "chest[facing=east]",
+    **{f"kEndPortalFrame{side.capitalize()}{'Eye' if eye else ''}": f"end_portal_frame[facing={side},eye={str(eye).lower()}]"
+       for side in ("north", "south", "east", "west") for eye in (False, True)},
 }
 # Sets of block states a piece asks about (a tag or a list in vanilla's code): a name, the blocks.
 PIECE_SETS = {
@@ -229,11 +284,14 @@ PIECE_SETS = {
     # OceanRuinPiece.getHeight: #ice. RuinedPortalPiece.canBlockBeReplacedByNetherrackOrMagma: #features_cannot_replace.
     "kSetIce": "#ice",
     "kSetFeaturesCannotReplace": "#features_cannot_replace",
+    # OceanMonumentPiece.FILL_KEEP: what the water a monument is filled with leaves as it is.
+    "kSetMonumentKeeps": ["ice", "packed_ice", "blue_ice", "water"],
 }
 # Biome tags a piece asks about: a name, the tag.
 PIECE_BIOMES = {
     "kMineshaftBlocking": "mineshaft_blocking",   # MineShaftPiece.isInInvalidLocation
     "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
+    "kMonumentSurrounding": "required_ocean_monument_surrounding",   # OceanMonumentStructure.findGenerationPoint
 }
 
 
@@ -694,6 +752,17 @@ inline constexpr Set kSets[kSetCount] = {{
         else:
             out.append(f"inline constexpr u16 {name}[{len(value)}] = {{{', '.join(str(tid(v)) for v in value)}}};\n")
     out.append("}  // namespace templates\n")
+    mansion = sorted((name[len(MANSION_TEMPLATES):], at) for name, at in template_ids.items() if name.startswith(MANSION_TEMPLATES))
+    if len(mansion) < 60:
+        die("gen_structures: the templates of the woodland mansion are not in the tables")
+    out.append(f"""
+// The templates of the woodland mansion, by the name WoodlandMansionPieces puts together for one.
+struct MansionTemplate {{
+    std::string_view name;
+    u16 id;
+}};
+inline constexpr MansionTemplate kMansionTemplates[{len(mansion)}] = {{
+""" + "".join(f"    {{{cstr(name)}, {at}}},\n" for name, at in mansion) + "};\n")
     igloo = held["IglooPieces"]
     parts = [igloo["STRUCTURE_LOCATION_IGLOO"], igloo["STRUCTURE_LOCATION_LADDER"], igloo["STRUCTURE_LOCATION_LABORATORY"]]
     triple = lambda v: "{" + ", ".join(map(str, v)) + "}"

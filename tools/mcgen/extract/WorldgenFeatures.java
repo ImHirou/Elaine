@@ -1408,6 +1408,11 @@ final class WorldgenFeatures {
         facts.put("kSet of campfires", state -> state.is(net.minecraft.tags.BlockTags.CAMPFIRES));
         facts.put("kSet of candles", state -> state.is(net.minecraft.tags.BlockTags.CANDLES));
         facts.put("kSet of walls", state -> state.is(net.minecraft.tags.BlockTags.WALLS));
+        facts.put("kSet of trapdoors", state -> state.getBlock() instanceof net.minecraft.world.level.block.TrapDoorBlock);
+        facts.put("kSetRedstoneConductor", state -> (wireFacts(state) & 2) != 0);
+        facts.put("kSetWireConnects none", state -> (wireFacts(state) & 1) != 0);
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.Plane.HORIZONTAL)
+            facts.put("kSetWireConnects " + direction.getName(), state -> (wireFacts(state) >> direction.ordinal() & 1) != 0);
         facts.put("kSet crops stand on", state -> state.is(net.minecraft.tags.BlockTags.SUPPORTS_CROPS));
         // Structure templates: what LavaSubmergedBlockProcessor leaves standing in lava.
         facts.put("kSet whose shape is a whole block", state -> net.minecraft.world.level.block.Block.isShapeFullBlock(state.getShape(
@@ -1958,6 +1963,10 @@ final class WorldgenFeatures {
         JsonArray attaches = new JsonArray();
         for (int id = 0; id < net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size(); ++id) attaches.add(vineAttaches(net.minecraft.world.level.block.Block.stateById(id)));
         root.add("vine_attaches", attaches);
+        // RedstoneWireBlock: what a wire asks of a state beside it (wireFacts).
+        JsonArray wire = new JsonArray();
+        for (int id = 0; id < net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.size(); ++id) wire.add(wireFacts(net.minecraft.world.level.block.Block.stateById(id)));
+        root.add("wire_facts", wire);
         // The blocks of every block tag in the order the game holds them: what a provider draws one of
         // (RandomBlockProvider: HolderSet.getRandomElement) is the n-th of them.
         JsonObject tags = new JsonObject();
@@ -2226,6 +2235,20 @@ final class WorldgenFeatures {
         var level = everywhere(new BlockState[] {neighbour});
         for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values())
             if (net.minecraft.world.level.block.VineBlock.isAcceptableNeighbour(level, BlockPos.ZERO, direction)) bits |= 1 << direction.ordinal();
+        return bits;
+    }
+
+    /**
+     * What a redstone wire asks of a state: bit 0, whether a wire connects to it from no direction (above or below a
+     * neighbour: BlockState.shouldRedstoneWireConnectTo(.., null)); bit 1, whether it conducts (isRedstoneConductor); bits
+     * 2 to 5, whether a wire connects to it going in that direction (Direction's number).
+     */
+    static int wireFacts(BlockState state) {
+        var nothing = net.minecraft.world.level.EmptyBlockGetter.INSTANCE;
+        int bits = state.shouldRedstoneWireConnectTo(nothing, BlockPos.ZERO, null) ? 1 : 0;
+        if (state.isRedstoneConductor(nothing, BlockPos.ZERO)) bits |= 2;
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.Plane.HORIZONTAL)
+            if (state.shouldRedstoneWireConnectTo(nothing, BlockPos.ZERO, direction)) bits |= 1 << direction.ordinal();
         return bits;
     }
 

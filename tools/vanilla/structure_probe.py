@@ -462,6 +462,8 @@ PLACED = {
     "minecraft:orp": {"BB", "TPY"},
     "minecraft:shipwreck": {"BB", "TPY", "height_adjusted"},
     "minecraft:rupo": {"BB"},
+    "minecraft:shcc": {"Chest"},     # (a stronghold's corridor has set its chest, its portal room its spawner)
+    "minecraft:shpr": {"Mob"},
 }
 
 

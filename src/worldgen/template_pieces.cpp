@@ -307,6 +307,71 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
     });
 }
 
+// ---------------------------------------------------------------------------- the woodland mansion
+
+// WoodlandMansionPiece.makeSettings
+TemplateSettings mansion_settings(u32 rotation, u32 mirror) {
+    TemplateSettings s;
+    s.rotation = rotation;
+    s.mirror = mirror;
+    s.ignore_entities = true;
+    s.add(piece::kIgnoreStructureBlock);
+    return s;
+}
+
+// WoodlandMansionPiece.handleDataMarker: a chest that looks the way the marker says - as the piece
+// is turned - with the mansion's loot; or the mobs that live in the room, as the tags they are to
+// be made of, each with what its finalizeSpawn draws from the region's source (Mob's own; a
+// vindicator's axe, and the chance that it is enchanted - none, in a world that is young).
+void mansion_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
+    Region& region = p.region;
+    if (word.starts_with("Chest")) {
+        static constexpr i32 kClockwiseOf[6] = {kDown, kUp, kEast, kWest, kNorth, kSouth};
+        static constexpr u16 kChests[6] = {
+            ps::kChest, ps::kChest, ps::kChestFacingNorth, ps::kChestFacingSouth, ps::kChestFacingWest, ps::kChestFacingEast};
+        u16 state = ps::kChest;
+        const i32 named = word == "ChestWest"    ? kWest
+                          : word == "ChestEast"  ? kEast
+                          : word == "ChestSouth" ? kSouth
+                          : word == "ChestNorth" ? kNorth
+                                                 : -1;
+        if (named >= 0) {
+            i32 facing = named;
+            for (u32 quarter = 0; quarter < rotation; ++quarter) facing = kClockwiseOf[facing];  // Rotation.rotate
+            state = kChests[facing];
+        }
+        // StructurePiece.createChest, with the state it is given.
+        if (!p.chunk.contains(at.x, at.y, at.z) || is_block(region.block(at.x, at.y, at.z), ps::kChest)) return;
+        region.set_block(at.x, at.y, at.z, state, 2);
+        if (region.block_entity(at.x, at.y, at.z)) set_chest_loot(region, at, st::loot::kWoodlandMansion, p.random.next_long());
+        return;
+    }
+    XoroshiroRandom& source = region.random();
+    const auto mob = [&](std::string_view id) {
+        add_mob(region, id, at);
+        finalize_mob(source);
+    };
+    if (word == "Mage") {
+        mob("minecraft:evoker");
+    } else if (word == "Warrior") {
+        mob("minecraft:vindicator");
+        source.next_float();
+    } else if (word == "Group of Allays") {
+        const i32 allays = source.next_int(3) + 1;
+        for (i32 i = 0; i < allays; ++i) mob("minecraft:allay");
+    } else {
+        return;
+    }
+    region.set_block(at.x, at.y, at.z, ps::kAir, 2);
+}
+
+void place_mansion(Placing& p, const Piece& piece) {
+    const u32 rotation = static_cast<u32>(piece.own[kRotation]);
+    TemplateSettings s = mansion_settings(rotation, static_cast<u32>(piece.own[kMirror]));
+    place_template(p, static_cast<u32>(piece.own[kTemplate]), at_of(piece), s,
+                   [&](Pos marker, std::string_view word) { mansion_marker(p, rotation, marker, word); });
+}
+
 // ---------------------------------------------------------------------------- ruined portals
 
 using Placement = st::PortalPlacement;
@@ -646,6 +711,65 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     return true;
 }
 
+// WoodlandMansionStructure.findGenerationPoint: seven blocks into the chunk, turned some way, on the
+// lowest ground at the corners of five blocks from there - no lower than 60 - and the whole of
+// it planned at once (mansion.cpp).
+bool start_mansion(StartContext& ctx, u32 structure, StartRandom& random) {
+    const i32 x = ctx.cx * 16 + 7, z = ctx.cz * 16 + 7;
+    const u64* biomes = ctx.placements.biomes(structure);
+    if (!ctx.climate.could_exist_in_column(biomes, x, z, settings::kMinY - 1, settings::kMinY + settings::kHeight - 1))
+        return false;
+    const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
+    // Structure.getLowestYIn5by5Box
+    const i32 dx = rotation == kClockwise90 || rotation == kClockwise180 ? -5 : 5;
+    const i32 dz = rotation == kClockwise180 || rotation == kCounterclockwise90 ? -5 : 5;
+    const i32 y = std::min(
+        std::min(first_occupied(ctx, x, z, wg::kWorldSurfaceWg), first_occupied(ctx, x, z + dz, wg::kWorldSurfaceWg)),
+        std::min(first_occupied(ctx, x + dx, z, wg::kWorldSurfaceWg), first_occupied(ctx, x + dx, z + dz, wg::kWorldSurfaceWg)));
+    if (y < 60) return false;
+    if (!valid_biome(ctx, biomes, x, y, z)) return false;
+    std::vector<MansionPart> parts;
+    generate_mansion(random, {x, y, z}, rotation, parts);
+    PieceList list;
+    for (const MansionPart& part : parts) {
+        Piece piece =
+            template_piece(PieceType::kWoodlandMansionPiece, part.tmpl, part.at, mansion_settings(part.rotation, part.mirror));
+        piece.own[kMirror] = part.mirror;
+        list.pieces.push_back(piece);
+    }
+    add_start(ctx, structure, list);
+    return true;
+}
+
+// WoodlandMansionStructure.afterPlace: under every block of the mansion's lowest floor that lies
+// in the chunk, cobblestone down through air and liquid to the ground.
+void after_mansion(Region& region, const References::Of& of) {
+    const Piece* pieces = pieces_of(*of.start, of.base);
+    Box around = pieces[0].box;  // PiecesContainer.calculateBoundingBox
+    for (u32 i = 1; i < of.start->pieces; ++i) around.take_in(pieces[i].box);
+    const i32 x0 = region.center_x() * 16, z0 = region.center_z() * 16, floor = around.y0;
+    for (i32 x = x0; x < x0 + 16; ++x)
+        for (i32 z = z0; z < z0 + 16; ++z) {
+            if (world::is_air(region.block(x, floor, z)) || !around.contains(x, floor, z)) continue;
+            bool inside = false;  // PiecesContainer.isInsidePiece
+            for (u32 i = 0; i < of.start->pieces && !inside; ++i) inside = pieces[i].box.contains(x, floor, z);
+            if (!inside) continue;
+            for (i32 y = floor - 1; y > Region::kMinY; --y) {
+                const u16 state = region.block(x, y, z);
+                if (!world::is_air(state) && !in_state_set(ft::kSetLiquid, state)) break;
+                region.set_block(x, y, z, ps::kCobblestone, 2);
+            }
+        }
+}
+
+// The template of a mansion's piece, by the name WoodlandMansionPieces gives it.
+u16 mansion_template(std::string_view name) {
+    for (const st::MansionTemplate& t : st::kMansionTemplates)
+        if (t.name == name) return t.id;
+    DCHECK(false);  // (the names are the game's, and its templates are all in the tables)
+    return st::kMansionTemplates[0].id;
+}
+
 // ---------------------------------------------------------------------------- placing, and what a start saves
 
 void place_template_piece(Placing& p, const Piece& piece, const References::Of& of, u32 index) {
@@ -654,6 +778,7 @@ void place_template_piece(Placing& p, const Piece& piece, const References::Of& 
         case PieceType::kIgloo: place_igloo(p, piece); break;
         case PieceType::kShipwreckPiece: place_shipwreck(p, piece, structure.param != 0, note_key(*of.start, index)); break;
         case PieceType::kOceanRuin: place_ocean_ruin(p, piece, st::kOceanRuins[structure.param].cold); break;
+        case PieceType::kWoodlandMansionPiece: place_mansion(p, piece); break;
         default: place_portal(p, piece); break;
     }
 }
@@ -669,6 +794,8 @@ void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece
     w.put_int("TPZ", piece.own[kAtZ]);
     std::string name = "minecraft:";
     name += template_name(static_cast<u32>(piece.own[kTemplate]));
+    // (A mansion's piece keeps the name its plan gave it - "entrance" - not the template's.)
+    if (static_cast<PieceType>(piece.type) == PieceType::kWoodlandMansionPiece) name = name.substr(name.rfind('/') + 1);
     w.put_string("Template", name);
     const std::string_view rotation = kRotations[piece.own[kRotation]];
     switch (static_cast<PieceType>(piece.type)) {
@@ -683,6 +810,10 @@ void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece
             w.put_float("Integrity", std::bit_cast<float>(piece.own[kIntegrity]));
             w.put_string("BiomeType", st::kOceanRuins[structure.param].cold ? "COLD" : "WARM");
             w.put_byte("IsLarge", piece.own[kLarge] ? 1 : 0);
+            break;
+        case PieceType::kWoodlandMansionPiece:
+            w.put_string("Rot", rotation);
+            w.put_string("Mi", kMirrors[piece.own[kMirror]]);
             break;
         default: {
             const st::PortalSetup& setup = st::kPortalSetups[piece.own[kSetup]];

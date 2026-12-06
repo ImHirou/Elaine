@@ -267,6 +267,9 @@ add_library(core STATIC
   src/worldgen/beard.cpp
   src/worldgen/pieces.cpp
   src/worldgen/mineshaft.cpp
+  src/worldgen/stronghold.cpp
+  src/worldgen/monument.cpp
+  src/worldgen/mansion.cpp
   src/worldgen/template_pieces.cpp
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp

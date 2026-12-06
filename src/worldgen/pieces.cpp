@@ -45,6 +45,9 @@ bool make_start(StartContext& ctx, u32 structure) {
     switch (s.type) {
         case st::Type::kJigsaw: return start_jigsaw(ctx, structure, random);
         case st::Type::kMineshaft: return start_mineshaft(ctx, structure, random);
+        case st::Type::kStronghold: return start_stronghold(ctx, structure, random);
+        case st::Type::kOceanMonument: return start_monument(ctx, structure, random);
+        case st::Type::kWoodlandMansion: return start_mansion(ctx, structure, random);
         case st::Type::kIgloo: return start_igloo(ctx, structure, random);
         case st::Type::kShipwreck: return start_shipwreck(ctx, structure, random);
         case st::Type::kOceanRuin: return start_ocean_ruin(ctx, structure, random);
@@ -782,11 +785,28 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
             case PieceType::kIgloo:
             case PieceType::kShipwreckPiece:
             case PieceType::kOceanRuin:
-            case PieceType::kRuinedPortal: place_template_piece(p, piece, of, i); break;
+            case PieceType::kRuinedPortal:
+            case PieceType::kWoodlandMansionPiece: place_template_piece(p, piece, of, i); break;
+            case PieceType::kOceanMonumentBuilding: place_monument(p, piece, of); break;
             case PieceType::kJigsaw: place_jigsaw(p, piece, of); break;
+            case PieceType::kStrongholdChestCorridor:
+            case PieceType::kStrongholdFillerCorridor:
+            case PieceType::kStrongholdFiveCrossing:
+            case PieceType::kStrongholdLeftTurn:
+            case PieceType::kStrongholdLibrary:
+            case PieceType::kStrongholdPortalRoom:
+            case PieceType::kStrongholdPrisonHall:
+            case PieceType::kStrongholdRightTurn:
+            case PieceType::kStrongholdRoomCrossing:
+            case PieceType::kStrongholdStairsDown:
+            case PieceType::kStrongholdStart:
+            case PieceType::kStrongholdStraight:
+            case PieceType::kStrongholdStraightStairsDown: place_stronghold(p, piece); break;
             default: DCHECK(false); break;
         }
     }
+    // Structure.afterPlace
+    if (st::kStructures[of.start->structure].type == st::Type::kWoodlandMansion) after_mansion(region, of);
 }
 
 }  // namespace
@@ -857,8 +877,22 @@ void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
             case PieceType::kIgloo:
             case PieceType::kShipwreckPiece:
             case PieceType::kOceanRuin:
-            case PieceType::kRuinedPortal: write_template_piece(w, start, p); break;
+            case PieceType::kRuinedPortal:
+            case PieceType::kWoodlandMansionPiece: write_template_piece(w, start, p); break;
             case PieceType::kJigsaw: write_jigsaw(w, start, p, base); break;
+            case PieceType::kStrongholdChestCorridor:
+            case PieceType::kStrongholdFillerCorridor:
+            case PieceType::kStrongholdFiveCrossing:
+            case PieceType::kStrongholdLeftTurn:
+            case PieceType::kStrongholdLibrary:
+            case PieceType::kStrongholdPortalRoom:
+            case PieceType::kStrongholdPrisonHall:
+            case PieceType::kStrongholdRightTurn:
+            case PieceType::kStrongholdRoomCrossing:
+            case PieceType::kStrongholdStairsDown:
+            case PieceType::kStrongholdStart:
+            case PieceType::kStrongholdStraight:
+            case PieceType::kStrongholdStraightStairsDown: write_stronghold(w, p); break;
             default: break;
         }
         w.end_compound();

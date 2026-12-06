@@ -104,6 +104,14 @@ class StateSets:
             die("gen_features: worldgen/features.json does not say what vines hold on to - run: mcgen.py worldgen")
         for d, name in enumerate(DIRECTIONS):
             self.facts[f"vine_attaches_{name}"] = column(v >> d & 1 for v in attaches)
+        wire = worldgen.load(version, "features").get("wire_facts")
+        if not wire or len(wire) != self.count:
+            die("gen_features: worldgen/features.json does not say what a redstone wire asks of a state - run: mcgen.py worldgen")
+        self.facts["wire_connects_none"] = column(v & 1 for v in wire)
+        self.facts["redstone_conductor"] = column(v >> 1 & 1 for v in wire)
+        for d, name in enumerate(DIRECTIONS):
+            if d >= 2:
+                self.facts[f"wire_connects_{name}"] = column(v >> d & 1 for v in wire)
         self.facts["sturdy_center_down"] = column(v >> 0 & 1 for v in sturdy["columns"]["sturdy_center"])
         full = worldgen.load(version, "features").get("collision_full")
         if not full or len(full) != self.count:
@@ -1061,7 +1069,11 @@ def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) 
     templates they place, by name, and the processors their classes build, each list under a name."""
     t = FeatureTables(version, vanilla, blocks, settings)
     for name in pieces["templates"]:
-        t.template(name)
+        if name.endswith("/*"):   # (all the templates of a directory)
+            for one in sorted(n for n in t.blob.all if n.startswith(name[:-1])):
+                t.template(one)
+        else:
+            t.template(name)
     piece_lists = {name: t.processor_list({"processors": spec}) for name, spec in pieces["processors"].items()}
     import gen_jigsaw
     jigsaw = gen_jigsaw.JigsawTables(t, version, vanilla, pieces["jigsaw"])
@@ -1469,6 +1481,7 @@ struct Placed {
         ("kSetCampfires", "of campfires", tag("campfires")),                                                         # CampfireBlock.placeLiquid
         ("kSetCandles", "of candles", tag("candles")),                                                               # CandleBlock.placeLiquid
         ("kSetWalls", "of walls", tag("walls")),                                                                     # FenceGateBlock.isWall
+        ("kSetTrapdoors", "of trapdoors", tag("trapdoors")),                                                         # RedstoneWireBlock.getConnectingSide
         ("kSetShapeFull", "whose shape is a whole block", sets.facts["shape_full"]),                                # Block.isShapeFullBlock(state.getShape())
         ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
          sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
@@ -1487,6 +1500,11 @@ struct Placed {
     out.append("// Block.isFaceFull(getCollisionShape(), direction): the collision shape has a whole face on that side.\n")
     out.append("inline constexpr u32 kSetCollisionFaceFull[6] = {" + ", ".join(str(sets.keep(sets.facts[f'collision_face_full_{d}'], f'kSetCollisionFaceFull {d}')) for d in DIRECTIONS) + "};\n")
     out.append("inline constexpr u32 kSetFaceOccludes[6] = {" + ", ".join(str(sets.keep(sets.facts[f'face_occludes_{d}'], f'kSetFaceOccludes {d}')) for d in DIRECTIONS) + "};\n")
+    out.append("// RedstoneWireBlock: a state a wire connects to going in that direction - [0] and [1]: from no direction (the block above or\n"
+               "// below the one beside it) - and a state that conducts (isRedstoneConductor).\n")
+    out.append("inline constexpr u32 kSetWireConnects[6] = {" + ", ".join(
+        str(sets.keep(sets.facts[f'wire_connects_{d if i >= 2 else "none"}'], f'kSetWireConnects {d if i >= 2 else "none"}')) for i, d in enumerate(DIRECTIONS)) + "};\n")
+    out.append(f"inline constexpr u32 kSetRedstoneConductor = {sets.keep(sets.facts['redstone_conductor'], 'kSetRedstoneConductor')};\n")
     out.append("// VineBlock.isAcceptableNeighbour: what a vine holds on to, lying in that direction from it.\n")
     out.append("inline constexpr u32 kSetVineAttaches[6] = {" + ", ".join(str(sets.keep(sets.facts[f'vine_attaches_{d}'], f'kSetVineAttaches {d}')) for d in DIRECTIONS) + "};\n")
     # SnowyBlock.SNOWY: a state without snow on it, and the same with.

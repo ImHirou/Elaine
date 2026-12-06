@@ -304,6 +304,38 @@ inline world::GenNote note_key(const Start& start, u32 piece) {
     return key;
 }
 
+// ---------------------------------------------------------------------------- stronghold.cpp
+
+// StrongholdStructure.findGenerationPoint, and the start it comes to.
+bool start_stronghold(StartContext& ctx, u32 structure, StartRandom& random);
+// postProcess of a stronghold's piece, and its addAdditionalSaveData.
+void place_stronghold(Placing& p, const Piece& piece);
+void write_stronghold(nbt::Writer& w, const Piece& piece);
+
+// ---------------------------------------------------------------------------- monument.cpp
+
+// OceanMonumentStructure.findGenerationPoint, and the start it comes to.
+bool start_monument(StartContext& ctx, u32 structure, StartRandom& random);
+// postProcess of the monument's one piece - and of the rooms it holds.
+void place_monument(Placing& p, const Piece& piece, const References::Of& of);
+
+// ---------------------------------------------------------------------------- mansion.cpp
+
+// A piece of a woodland mansion as its plan names it: a template (tpl::kTemplates), turned and
+// mirrored, at a place.
+struct MansionPart {
+    u16 tmpl;
+    u8 rotation, mirror;
+    Region::Pos at;
+};
+// WoodlandMansionPieces.generateMansion: the mansion's pieces, in vanilla's order.
+void generate_mansion(StartRandom& random, Region::Pos origin, u32 rotation, std::vector<MansionPart>& out);
+// (template_pieces.cpp) The template a name stands for; the mansion's start; and what is done once
+// its pieces are placed in a chunk (WoodlandMansionStructure.afterPlace).
+u16 mansion_template(std::string_view name);
+bool start_mansion(StartContext& ctx, u32 structure, StartRandom& random);
+void after_mansion(Region& region, const References::Of& of);
+
 // ---------------------------------------------------------------------------- mineshaft.cpp
 
 // MineshaftStructure.findGenerationPoint, and the start it comes to.

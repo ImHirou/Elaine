@@ -387,6 +387,74 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             // PathBlock: a path with something solid on it turns to dirt, a tick later.
             if (direction == world::kUp && !survives_here()) block_tick();
             return state;
+        case ShapeOp::kAttachedStem: {
+            // AttachedStemBlock: with its fruit gone it is the stem again, full grown; otherwise a plant.
+            const bool melon = block == world::block_of(blk::kAttachedMelonStem);
+            if (world::block_of(neighbour) != world::block_of(melon ? blk::kMelon : blk::kPumpkin) &&
+                direction == prop::direction_of(prop::get(state, Prop::kHorizontalFacing)))
+                return prop::with(melon ? blk::kMelonStem : blk::kPumpkinStem, Prop::kAge7, 7);
+            return survives_here() ? state : static_cast<u16>(world::kAir);
+        }
+        case ShapeOp::kFaceAttached: {
+            // FaceAttachedHorizontalDirectionalBlock (a lever, a button): gone with what it is fixed to.
+            const u32 face = prop::get(state, Prop::kFace);  // floor, wall, ceiling
+            const u32 fixed_to = face == 0   ? u32{world::kDown}
+                                 : face == 2 ? u32{world::kUp}
+                                             : world::opposite(prop::direction_of(prop::get(state, Prop::kHorizontalFacing)));
+            if (direction == fixed_to && !survives_here()) return world::kAir;
+            return state;
+        }
+        case ShapeOp::kRedstoneWire: {
+            // RedstoneWireBlock: gone with what it lies on; a side is "up" where the wire climbs the
+            // block beside it, "side" where something there takes a wire, and a wire that leads
+            // nowhere or one way only is drawn through.
+            enum : u32 { kClimbs, kBeside, kNoSide };  // RedstoneSide: up, side, none
+            static constexpr Prop kSide[6] = {Prop::kWireNorth, Prop::kWireNorth, Prop::kWireNorth,
+                                              Prop::kWireSouth, Prop::kWireWest,  Prop::kWireEast};
+            static constexpr u32 kHorizontal[4] = {world::kNorth, world::kEast, world::kSouth, world::kWest};
+            const auto lies_on = [](u16 s) {  // canSurviveOn
+                return state_in(ft::kSetSturdy[world::kUp], s) || world::block_of(s) == world::block_of(blk::kHopper);
+            };
+            if (direction == world::kDown) return lies_on(neighbour) ? state : static_cast<u16>(world::kAir);
+            const bool can_climb = !state_in(ft::kSetRedstoneConductor, level.block(x, y + 1, z));
+            const auto side_to = [&](u32 d) -> u32 {  // getConnectingSide
+                const i32 rx = x + world::kStepX[d], rz = z + world::kStepZ[d];
+                const u16 beside = level.block(rx, y, rz);
+                if (can_climb && (state_in(ft::kSetTrapdoors, beside) || lies_on(beside)) &&
+                    state_in(ft::kSetWireConnects[0], level.block(rx, y + 1, rz)))
+                    return state_in(ft::kSetSturdy[world::opposite(d)], beside) ? kClimbs : kBeside;
+                if (state_in(ft::kSetWireConnects[d], beside) || (!state_in(ft::kSetRedstoneConductor, beside) &&
+                                                                  state_in(ft::kSetWireConnects[0], level.block(rx, y - 1, rz))))
+                    return kBeside;
+                return kNoSide;
+            };
+            const auto leads = [&](u16 s, u32 d) { return prop::get(s, kSide[d]) != kNoSide; };
+            const auto leads_nowhere = [&](u16 s) {  // isDot
+                return !leads(s, world::kNorth) && !leads(s, world::kSouth) && !leads(s, world::kEast) && !leads(s, world::kWest);
+            };
+            const auto connection_state = [&](u16 from) -> u16 {  // getConnectionState
+                const bool was_dot = leads_nowhere(from);
+                u16 made = from;
+                for (const u32 d : kHorizontal) made = prop::with(made, kSide[d], side_to(d));  // getMissingConnections, of none
+                if (was_dot && leads_nowhere(made)) return made;
+                const bool north = leads(made, world::kNorth), south = leads(made, world::kSouth),
+                           east = leads(made, world::kEast), west = leads(made, world::kWest);
+                const bool north_south_empty = !north && !south, east_west_empty = !east && !west;
+                if (!west && north_south_empty) made = prop::with(made, Prop::kWireWest, kBeside);
+                if (!east && north_south_empty) made = prop::with(made, Prop::kWireEast, kBeside);
+                if (!north && east_west_empty) made = prop::with(made, Prop::kWireNorth, kBeside);
+                if (!south && east_west_empty) made = prop::with(made, Prop::kWireSouth, kBeside);
+                return made;
+            };
+            if (direction == world::kUp) return connection_state(state);
+            const u32 side = side_to(direction);
+            const bool cross = leads(state, world::kNorth) && leads(state, world::kSouth) && leads(state, world::kEast) &&
+                               leads(state, world::kWest);
+            if ((side != kNoSide) == leads(state, direction) && !cross) return prop::with(state, kSide[direction], side);
+            u16 crossed = state;  // (crossState, with the wire's power)
+            for (const u32 d : kHorizontal) crossed = prop::with(crossed, kSide[d], kBeside);
+            return connection_state(prop::with(crossed, kSide[direction], side));
+        }
         case ShapeOp::kFenceGate: {
             // FenceGateBlock: between walls - a wall on either of the sides it hangs from - it sits lower.
             if (direction == world::kDown || direction == world::kUp) return state;

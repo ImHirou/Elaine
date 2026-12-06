@@ -1063,7 +1063,12 @@ final class WorldgenStructures {
             for (String name : ported)
                 if (registry.getValue(net.minecraft.resources.Identifier.withDefaultNamespace(name)).biomes().stream().anyMatch(possible::contains)) wanted.add(name);
             Map<String, Integer> have = new TreeMap<>();
-            for (int ring = 0; ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring)
+            // WORLDGEN_SITES_AT=<seed>:<structure>:<chunk x>:<chunk z>,...: sites of one's own choosing (with WORLDGEN_SITES=0,
+            // no others, and nothing is looked for).
+            for (String spec : System.getenv().getOrDefault("WORLDGEN_SITES_AT", "").split(","))
+                if (!spec.isEmpty() && Long.parseLong(spec.split(":")[0]) == seed)
+                    found.add(new Object[] {seed, spec.split(":")[1], Integer.parseInt(spec.split(":")[2]), Integer.parseInt(spec.split(":")[3])});
+            for (int ring = 0; per > 0 && ring <= radius && have.values().stream().filter(n -> n >= per).count() < wanted.size(); ++ring)
                 for (int x = -ring; x <= ring; ++x)
                     for (int z = -ring; z <= ring; ++z) {
                         if (Math.max(Math.abs(x), Math.abs(z)) != ring) continue;
@@ -1077,7 +1082,7 @@ final class WorldgenStructures {
                         }
                     }
             for (String name : wanted)
-                if (have.getOrDefault(name, 0) < per)
+                if (per > 0 && have.getOrDefault(name, 0) < per)
                     WorldgenRef.problem("within " + radius + " chunks of the origin of the world " + seed + " there are " + have.getOrDefault(name, 0) + " starts of " + name);
         }
         o.i32(found.size());
@@ -1169,7 +1174,7 @@ final class WorldgenStructures {
     /** The structures whose pieces reach further than the four chunks a site decorates. */
     static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm", "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
         "abandoned_camp_forest", "abandoned_camp_taiga", "village_plains", "village_desert", "village_savanna",
-        "village_snowy", "village_taiga");
+        "village_snowy", "village_taiga", "stronghold", "monument", "mansion");
 
     /**
      * Of every structure of WIDE that is ported, the first site of each world once more, and wide: a square of
