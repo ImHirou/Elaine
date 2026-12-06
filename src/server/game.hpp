@@ -34,6 +34,7 @@
 #include "server/files.hpp"
 #include "server/food.hpp"
 #include "server/inventory.hpp"
+#include "server/maps.hpp"
 #include "server/player_data.hpp"
 #include "server/prelogin.hpp"
 #include "server/settings.hpp"
@@ -1071,10 +1072,46 @@ class Game {
     // filling - once, before whatever looks into it or spills it - and what a spectator is told
     // instead of being shown it.
     bool has_loot_table(u32 chest) const;
-    void unpack_loot(u32 chest);
+    // False: its table makes a map, and where the map leads is still being found - the chest is
+    // filled when that is known (`spilling`: and what it holds then falls out where it stood).
+    bool unpack_loot(u32 chest, bool spilling = false);
     Used cannot_watch(u32 pi);
     WorldInfo::Sequence& random_sequence(std::string_view name);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
+    // ---- maps (server/maps.cpp)
+    // A container's filling that waits for where its maps lead: ExplorationMapFunction's searches,
+    // one after the other on a worker, and then LootTable.fill with what they found.
+    struct MapWork;
+    struct MapWorkList {
+        MapWorkList();
+        ~MapWorkList();
+        std::vector<std::unique_ptr<MapWork>> list;
+    };
+    MapWork* find_map_work(proto::BlockPos pos);
+    MapWork* begin_map_work(proto::BlockPos pos, std::string_view table, i64 seed, std::vector<u32>&& rows);
+    static bool same_loot(const MapWork& work, std::string_view table, i64 seed);
+    static bool map_work_done(const MapWork& work);
+    static void spill_map_work(MapWork& work);
+    void erase_map_work(MapWork* work);
+    void locate_for_map(MapWork& work);
+    void queue_map_search(MapWork& work, worldgen::Search&& search);  // (server/locate.cpp: it joins the commands' queue)
+    bool forget_map_searches(MapWork& work);
+    void map_located(MapWork& work, worldgen::Search& search);
+    void wait_for_loot(proto::BlockPos pos, u32 pi, u32 hand, u32 face);
+    // LootTable.fill of the table by its name into a container's slots at `pos`, by the seed or the
+    // world's sequence. `work`: where the table's maps lead. `dry`: nothing is filled or drawn for
+    // good - the maps the table would make are listed (rows of gen::loot::kMaps, in its order).
+    void fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry);
+    ItemStack loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work);
+    i32 map_id_of(const ItemStack& stack) const;
+    u32 new_map(i32 x, i32 z, u32 scale);
+    void load_maps();
+    void save_maps();
+    void carry_map(u32 pi, const ItemStack& stack, MapData& map);
+    void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
+    void tick_maps(u32 pi);
+    void leave_maps(u32 pi);
+    bool hides_from_maps(u32 pi) const;
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
     float random_float() { return static_cast<float>(random() >> 40) * (1.0f / 16777216.0f); }           // RandomSource.nextFloat
@@ -1273,6 +1310,8 @@ class Game {
     // open on them can name them by index. Furnaces are walked every tick: the ones that
     // neither burn nor could start to are skipped by one test (Furnace::idle).
     std::vector<Chest> chests_;
+    std::vector<std::unique_ptr<MapData>> maps_;  // by MapId; null: the world has no map of that number
+    MapWorkList map_work_;
     std::vector<Furnace> furnaces_;
     std::vector<u32> chest_free_, furnace_free_;
     std::vector<Sign> signs_;

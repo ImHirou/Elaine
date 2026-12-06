@@ -1,0 +1,654 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Maps. From the 26.3 jar: MapItemSavedData, MapItem (inventoryTick, update,
+// renderBiomePreviewMap, applyNewSavedData), MapIndex, ServerPlayer.doTick's
+// synchronizeSpecialItemUpdates, ExplorationMapFunction and what it asks of
+// ChunkGenerator.findNearestMapStructure (worldgen/locate.hpp).
+//
+// A map out of a loot table is made where vanilla makes it - while the container is filled - but
+// where it leads is found before that, on a worker: vanilla searches on the server's thread, and
+// the server stands still for as long as a rare structure takes to find. So a container whose
+// table is about to make a map is filled, and opens, a few ticks after the click that asked
+// (Game::MapWork): which maps the table will make is known from its draws alone, each is searched
+// for in turn, and then the table is run with the answers at hand.
+#include "server/maps.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+
+#include "base/log.hpp"
+#include "item/codec.hpp"
+#include "nbt/nbt.hpp"
+#include "phys/mth.hpp"
+#include "server/game.hpp"
+#include "server/loot.hpp"
+#include "worldgen/random.hpp"
+#include "worldgen/structure.hpp"
+
+#include PROTO_GEN_LOOT_HPP
+
+namespace server {
+
+using namespace proto;
+
+// ---------------------------------------------------------------------------- a map by itself
+
+u32 map_decoration_type(std::string_view name) {
+    const auto* const first = std::begin(gen::static_registry::kMapDecorationTypeNames);
+    const auto* const last = std::end(gen::static_registry::kMapDecorationTypeNames);
+    const auto* const at = std::find(first, last, name);
+    return at == last ? 0xFFu : static_cast<u32>(at - first);
+}
+
+namespace {
+
+// MapDecorationTypes.PLAYER, PLAYER_OFF_MAP, PLAYER_OFF_LIMITS
+u32 player_mark() {
+    static const u32 id = map_decoration_type("minecraft:player");
+    return id;
+}
+u32 off_map_mark() {
+    static const u32 id = map_decoration_type("minecraft:player_off_map");
+    return id;
+}
+u32 off_limits_mark() {
+    static const u32 id = map_decoration_type("minecraft:player_off_limits");
+    return id;
+}
+
+// MapItemSavedData.clampMapCoordinate
+i8 clamp_coordinate(float from_center) {
+    if (from_center <= -63.0f) return -128;
+    if (from_center >= 63.0f) return 127;
+    return static_cast<i8>(static_cast<i32>(static_cast<double>(from_center * 2.0f) + 0.5));
+}
+// isInsideMap
+bool inside(float xd, float yd) { return xd >= -63.0f && yd >= -63.0f && xd <= 63.0f && yd <= 63.0f; }
+// calculateRotation, in a world that is not the nether
+i8 rotation(double yrot) {
+    const double adjusted = yrot < 0.0 ? yrot - 8.0 : yrot + 8.0;
+    return static_cast<i8>(static_cast<u8>(static_cast<i32>(adjusted * 16.0 / 360.0)));  // "(byte)(int)"
+}
+
+}  // namespace
+
+MapData::Holder* MapData::find_holder(const Uuid& who) {
+    for (Holder& h : carried_by)
+        if (h.who == who) return &h;
+    return nullptr;
+}
+
+MapData::Holder& MapData::holder(const Uuid& who) {
+    if (Holder* h = find_holder(who)) return *h;
+    carried_by.push_back({});
+    carried_by.back().who = who;
+    return carried_by.back();
+}
+
+bool MapData::update_color(i32 x, i32 y, u8 color) {
+    u8& at = colors[x + y * kSide];
+    if (at == color) return false;
+    at = color;
+    unsaved = true;
+    for (Holder& h : carried_by) {  // setColorsDirty: HoldingPlayer.markColorsDirty
+        if (h.dirty_data) {
+            h.min_x = std::min(h.min_x, x), h.min_y = std::min(h.min_y, y);
+            h.max_x = std::max(h.max_x, x), h.max_y = std::max(h.max_y, y);
+        } else {
+            h.dirty_data = true;
+            h.min_x = h.max_x = x, h.min_y = h.max_y = y;
+        }
+    }
+    return true;
+}
+
+bool MapData::has(std::string_view key) const {
+    return std::any_of(decorations.begin(), decorations.end(), [&](const Decoration& d) { return d.key == key; });
+}
+
+void MapData::remove_decoration(std::string_view key) {
+    std::erase_if(decorations, [&](const Decoration& d) { return d.key == key; });
+    for (Holder& h : carried_by) h.dirty_decorations = true;  // setDecorationsDirty, whether there was one or not
+}
+
+void MapData::add_decoration(u32 type, std::string_view key, double x, double z, double yrot) {
+    const i32 scaling = 1 << scale;
+    const float xd = static_cast<float>(x - static_cast<double>(center_x)) / static_cast<float>(scaling);
+    const float yd = static_cast<float>(z - static_cast<double>(center_z)) / static_cast<float>(scaling);
+    // calculateDecorationLocationAndType: a player is on the map, at its edge (near), or - on a map
+    // that tracks without limit - beyond it; anything else is on it, or at its edge on such a map.
+    u32 shown = type;
+    if (type == player_mark()) {
+        if (!inside(xd, yd)) {
+            if (std::fabs(xd) < 320.0f && std::fabs(yd) < 320.0f)
+                shown = off_map_mark();
+            else if (unlimited)
+                shown = off_limits_mark();
+            else
+                return remove_decoration(key);
+        }
+    } else if (!inside(xd, yd) && !unlimited) {
+        return remove_decoration(key);
+    }
+    Decoration made{std::string(key), static_cast<u8>(shown), clamp_coordinate(xd), clamp_coordinate(yd), rotation(yrot)};
+    for (Decoration& d : decorations) {
+        if (d.key != key) continue;
+        if (d.same(made)) return;
+        d = std::move(made);
+        for (Holder& h : carried_by) h.dirty_decorations = true;
+        return;
+    }
+    decorations.push_back(std::move(made));
+    for (Holder& h : carried_by) h.dirty_decorations = true;
+}
+
+void map_preview(const u8* watery, MapData& map) {
+    namespace mc = map_color;
+    const auto water = [&](i32 x, i32 z) { return watery[z * 128 + x] != 0; };
+    for (i32 mx = 1; mx < 127; ++mx) {
+        for (i32 mz = 1; mz < 127; ++mz) {
+            i32 count = 0;
+            for (i32 dx = -1; dx < 2; ++dx)
+                for (i32 dz = -1; dz < 2; ++dz)
+                    if ((dx != 0 || dz != 0) && water(mx + dx, mz + dz)) ++count;
+            u32 brightness = mc::kLowest, color = mc::kNone;
+            if (water(mx, mz)) {
+                color = mc::kOrange;
+                if (count > 7 && mz % 2 == 0) {
+                    switch ((mx + static_cast<i32>(phys::mth_sin(static_cast<double>(static_cast<float>(mz) + 0.0f)) * 7.0f)) /
+                            8 % 5) {
+                        case 0:
+                        case 4: brightness = mc::kLow; break;
+                        case 1:
+                        case 3: brightness = mc::kNormal; break;
+                        case 2: brightness = mc::kHigh; break;
+                        default: break;
+                    }
+                } else if (count > 7) {
+                    color = mc::kNone;
+                } else if (count > 5) {
+                    brightness = mc::kNormal;
+                } else if (count > 3) {
+                    brightness = mc::kLow;
+                } else if (count > 1) {
+                    brightness = mc::kLow;
+                }
+            } else if (count > 0) {
+                color = mc::kBrown;
+                brightness = count > 3 ? mc::kNormal : mc::kLowest;
+            }
+            if (color != mc::kNone) map.colors[mx + mz * 128] = mc::packed(color, brightness);  // setColor
+        }
+    }
+    map.unsaved = true;
+}
+
+void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& world, double px, double pz) {
+    namespace mc = map_color;
+    const i32 scale = 1 << map.scale;
+    const i32 center_x = map.center_x, center_z = map.center_z;
+    const i32 img_x = static_cast<i32>(std::floor(px - static_cast<double>(center_x))) / scale + 64;
+    const i32 img_y = static_cast<i32>(std::floor(pz - static_cast<double>(center_z))) / scale + 64;
+    const i32 radius = 128 / scale;  // (halved under a ceiling: there is none over this world)
+    const i32 min_y = world.min_y();
+    const u32 sections = world.sections();
+    static const world::BlockState kBedrock = world::block_info(gen::block::kBedrock).default_state;
+    ++holder.step;
+    bool consecutive = false;
+    for (i32 x = img_x - radius + 1; x < img_x + radius; ++x) {
+        if ((x & 15) != (holder.step & 15) && !consecutive) continue;
+        consecutive = false;
+        double previous_height = 0.0;
+        for (i32 y = img_y - radius - 1; y < img_y + radius; ++y) {
+            if (x < 0 || y < -1 || x >= 128 || y >= 128) continue;
+            const i32 distance = (x - img_x) * (x - img_x) + (y - img_y) * (y - img_y);
+            const bool dither = distance > (radius - 2) * (radius - 2);
+            const i32 area_x = (center_x / scale + x - 64) * scale, area_z = (center_z / scale + y - 64) * scale;
+            const world::Chunk* chunk = world.find(area_x >> 4, area_z >> 4);
+            if (!chunk) continue;  // "chunk.isEmpty()" - and vanilla loads one that is not there
+            const auto block = [&](i32 bx, i32 by, i32 bz) {
+                const u32 si = static_cast<u32>((by - min_y) >> 4);
+                if (si >= sections) return world::kAir;
+                return chunk->sections[si].get(
+                    world::Section::index(static_cast<u32>(bx & 15), static_cast<u32>(by & 15), static_cast<u32>(bz & 15)));
+            };
+            // LinkedHashMultiset: how often each colour was met, in the order they were first met
+            u8 met[64];
+            u16 times[64] = {};
+            u32 kinds = 0;
+            i32 water_depth = 0;
+            double height = 0.0;
+            for (i32 dx = 0; dx < scale; ++dx) {
+                for (i32 dz = 0; dz < scale; ++dz) {
+                    const i32 bx = area_x + dx, bz = area_z + dz;
+                    // "chunk.getHeight(WORLD_SURFACE, x, z) + 1": the first block that is free
+                    i32 column = static_cast<i32>(chunk->world_surface.get(static_cast<u32>((bx & 15) + (bz & 15) * 16))) + min_y;
+                    world::BlockState state = kBedrock;
+                    if (column > min_y) {
+                        do {
+                            --column;
+                            state = block(bx, column, bz);
+                        } while (world::map_color(state) == mc::kNone && column > min_y);
+                        if (column > min_y && world::fluid_of(state) != 0) {
+                            i32 solid = column - 1;
+                            world::BlockState below;
+                            do {
+                                below = block(bx, solid--, bz);
+                                ++water_depth;
+                            } while (solid > min_y && world::fluid_of(below) != 0);
+                            // getCorrectStateForFluidBlock: what holds water under no lid is drawn as water
+                            if (!world::face_sturdy(state, world::kUp)) state = world::fluid_block(world::fluid_of(state));
+                        }
+                    }
+                    height += static_cast<double>(column) / static_cast<double>(scale * scale);
+                    const u8 color = static_cast<u8>(world::map_color(state));
+                    u32 k = 0;
+                    while (k < kinds && met[k] != color) ++k;
+                    if (k == kinds) met[kinds++] = color;
+                    ++times[k];
+                }
+            }
+            water_depth /= scale * scale;
+            // Multisets.copyHighestCountFirst: the colour met most, of two the one met first
+            u32 best = 0;
+            for (u32 k = 1; k < kinds; ++k)
+                if (times[k] > times[best]) best = k;
+            const u32 color = kinds ? met[best] : mc::kNone;
+            u32 brightness;
+            if (color == mc::kWater) {
+                const double diff = static_cast<double>(water_depth) * 0.1 + static_cast<double>((x + y) & 1) * 0.2;
+                brightness = diff < 0.5 ? mc::kHigh : diff > 0.9 ? mc::kLow : mc::kNormal;
+            } else {
+                const double diff = (height - previous_height) * 4.0 / static_cast<double>(scale + 4) +
+                                    (static_cast<double>((x + y) & 1) - 0.5) * 0.4;
+                brightness = diff > 0.6 ? mc::kHigh : diff < -0.6 ? mc::kLow : mc::kNormal;
+            }
+            previous_height = height;
+            if (y < 0 || distance >= radius * radius || (dither && ((x + y) & 1) == 0)) continue;
+            consecutive |= map.update_color(x, y, mc::packed(color, brightness));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------- the game's maps
+
+namespace {
+
+constexpr u8 kMapFileVersion = 1;
+constexpr usize kMapFileSize = 1 + 4 + 4 + 1 + 1 + MapData::kSide * MapData::kSide;
+constexpr u8 kMapTracks = 1, kMapUnlimited = 2, kMapLocked = 4;
+
+}  // namespace
+
+// MapItem.getSavedData(stack, level): the number of the map the stack names (its MAP_ID) - if the
+// world has a map of that number; else -1.
+i32 Game::map_id_of(const ItemStack& stack) const {
+    if (LIKELY(!stack.has_patch())) return -1;
+    const item::Patches::Found id = item::patches().find(stack.patch(), item::component::kMapId);
+    if (id.state != item::Patches::State::kSet) return -1;
+    u32 map = 0;
+    get_varint_slow(id.value.data(), id.value.data() + id.value.size(), map);
+    return map < maps_.size() && maps_[map] ? static_cast<i32>(map) : -1;
+}
+
+// MapItem.applyNewSavedData: a map of the square of the world that holds (x, z) at that scale -
+// MapItemSavedData.createFresh - under the next number (MapIndex.getNextMapId: from 0).
+u32 Game::new_map(i32 x, i32 z, u32 scale) {
+    const u32 id = static_cast<u32>(++info_.last_map);
+    if (maps_.size() <= id) maps_.resize(id + 1);
+    maps_[id] = std::make_unique<MapData>();
+    MapData& map = *maps_[id];
+    map.center_x = worldgen::map_center(x, static_cast<i32>(scale));
+    map.center_z = worldgen::map_center(z, static_cast<i32>(scale));
+    map.scale = static_cast<u8>(scale);
+    return id;
+}
+
+// What the world's directory has of maps (<dir>/maps/<id>.bin: a version, where the map lies and
+// what it is, its colours). Read when the server starts; a file that is not a map's is passed over.
+void Game::load_maps() {
+    if (info_.dir.empty()) return;
+    std::error_code ec;
+    const std::filesystem::path dir = std::filesystem::path(info_.dir) / "maps";
+    std::filesystem::create_directories(dir, ec);
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (!name.ends_with(".bin") || name.size() > 14) continue;
+        u32 id = 0;
+        bool digits = name.size() > 4;
+        for (usize i = 0; i + 4 < name.size(); ++i) {
+            digits &= name[i] >= '0' && name[i] <= '9';
+            id = id * 10 + static_cast<u32>(name[i] - '0');
+        }
+        if (!digits || static_cast<i64>(id) > info_.last_map) continue;  // (a number the world has not given out)
+        std::FILE* f = std::fopen(entry.path().string().c_str(), "rb");
+        if (!f) continue;
+        std::vector<u8> bytes(kMapFileSize + 1);
+        const usize n = std::fread(bytes.data(), 1, bytes.size(), f);
+        std::fclose(f);
+        if (n != kMapFileSize || bytes[0] != kMapFileVersion || bytes[9] > 4) {
+            LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
+            continue;
+        }
+        if (maps_.size() <= id) maps_.resize(id + 1);
+        maps_[id] = std::make_unique<MapData>();
+        MapData& map = *maps_[id];
+        map.center_x = static_cast<i32>(load_be32(&bytes[1]));
+        map.center_z = static_cast<i32>(load_be32(&bytes[5]));
+        map.scale = bytes[9];
+        map.tracking = bytes[10] & kMapTracks, map.unlimited = bytes[10] & kMapUnlimited, map.locked = bytes[10] & kMapLocked;
+        std::copy_n(&bytes[11], sizeof map.colors, map.colors);
+        map.unsaved = false;
+    }
+}
+
+// The maps that changed since they were written, to their files (through a worker: server/files.hpp).
+void Game::save_maps() {
+    if (info_.dir.empty()) return;
+    for (u32 id = 0; id < maps_.size(); ++id) {
+        MapData* map = maps_[id].get();
+        if (!map || !map->unsaved) continue;
+        std::vector<u8> bytes(kMapFileSize);
+        bytes[0] = kMapFileVersion;
+        put_be32(&bytes[1], static_cast<u32>(map->center_x));
+        put_be32(&bytes[5], static_cast<u32>(map->center_z));
+        bytes[9] = map->scale;
+        bytes[10] = static_cast<u8>((map->tracking ? kMapTracks : 0) | (map->unlimited ? kMapUnlimited : 0) |
+                                    (map->locked ? kMapLocked : 0));
+        std::copy_n(map->colors, sizeof map->colors, &bytes[11]);
+        files_.write(info_.dir + "/maps/" + std::to_string(id) + ".bin", bytes);
+        map->unsaved = false;
+    }
+}
+
+// MapItemSavedData.tickCarriedBy, of a map `pi` has among its stacks: who carries it is on it.
+void Game::carry_map(u32 pi, const ItemStack& stack, MapData& map) {
+    const Player& ticking = players_[pi];
+    map.holder(ticking.uuid).name = ticking.name;
+    // "mapMatcher": a stack of this item with this map's number
+    const i32 number = map_id_of(stack);
+    const auto carries = [&](const Player& p) {
+        for (const ItemStack& s : p.menu.inv.items)
+            if (s.item() == stack.item() && map_id_of(s) == number) return true;
+        return false;
+    };
+    const auto index_of = [&](const Uuid& who) {
+        for (u32 i = 0; i < players_.size(); ++i)
+            if (players_[i].uuid == who) return i;
+        return kNone;
+    };
+    for (usize i = 0; i < map.carried_by.size(); ++i) {
+        const Uuid who = map.carried_by[i].who;
+        const u32 other = who == ticking.uuid ? pi : index_of(who);
+        if (other == kNone || !carries(players_[other])) {
+            // (the list is one shorter and the count goes on: who stood behind is looked at next time, as in vanilla)
+            const std::string name = map.carried_by[i].name;
+            map.carried_by.erase(map.carried_by.begin() + static_cast<std::ptrdiff_t>(i));
+            map.remove_decoration(name);
+        } else if (map.tracking) {
+            map.add_decoration(player_mark(), players_[other].name, ents_.x[other], ents_.z[other],
+                               static_cast<double>(ents_.yaw[other]));
+        }
+        // hasMapInvisibilityItemEquipped: somebody else who wears what hides one from maps is not on it
+        if (other != kNone && other != pi && hides_from_maps(other)) map.remove_decoration(players_[other].name);
+    }
+    // ...and what the stack brought along: its MAP_DECORATIONS that the map does not have yet
+    if (stack.patch() == map.statics) return;
+    map.statics = stack.patch();
+    const item::Patches::Found statics = item::effective(stack, item::component::kMapDecorations);
+    nbt::Doc doc;
+    if (statics.state != item::Patches::State::kSet ||
+        doc.parse(statics.value, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone || doc.root().type != nbt::kCompound)
+        return;
+    for (const nbt::Tag entry : doc.root().entries()) {
+        const std::string key = nbt::to_utf8(entry.name());
+        if (map.has(key) || entry.type != nbt::kCompound) continue;
+        const nbt::Tag type = entry.get("type"), x = entry.get("x"), z = entry.get("z"), rot = entry.get("rotation");
+        const u32 id = type.type == nbt::kString ? map_decoration_type(nbt::to_utf8(type.str())) : 0xFFu;
+        if (id == 0xFFu) continue;
+        map.add_decoration(id, key, x.numeric() ? x.as_double() : 0.0, z.numeric() ? z.as_double() : 0.0,
+                           rot.numeric() ? static_cast<double>(static_cast<float>(rot.as_double())) : 0.0);
+    }
+}
+
+// HoldingPlayer.nextUpdatePacket: the colours that changed since the last one, and - every fifth
+// time they are due - the marks.
+void Game::send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder) {
+    cb::MapItemData packet{id, map.scale, map.locked, false, {}, 0, 0, 0, 0, {}};
+    u8 patch[MapData::kSide * MapData::kSide];
+    if (holder.dirty_data) {
+        holder.dirty_data = false;
+        const i32 width = holder.max_x + 1 - holder.min_x, height = holder.max_y + 1 - holder.min_y;
+        for (i32 y = 0; y < height; ++y)
+            std::copy_n(&map.colors[holder.min_x + (holder.min_y + y) * MapData::kSide], width, &patch[y * width]);
+        // (a byte each: all of the map is a width and a height of 128)
+        packet.width = static_cast<u8>(width), packet.height = static_cast<u8>(height);
+        packet.start_x = static_cast<u8>(holder.min_x), packet.start_y = static_cast<u8>(holder.min_y);
+        packet.colors = {patch, static_cast<usize>(width * height)};
+    }
+    cb::MapItemData::Decoration marks[256];
+    if (holder.dirty_decorations && ++holder.tick % 5 == 0) {
+        holder.dirty_decorations = false;
+        u32 n = 0;
+        for (const MapData::Decoration& d : map.decorations)
+            if (n < std::size(marks)) marks[n++] = {d.type, d.x, d.y, d.rot};
+        packet.has_decorations = true;
+        packet.decorations = {marks, n};
+    }
+    if (packet.has_decorations || packet.width != 0) send(pi, packet);
+}
+
+// Inventory.tick for the maps among a player's stacks (MapItem.inventoryTick: it is carried, and
+// one in a hand is drawn on), then ServerPlayer.doTick's synchronizeSpecialItemUpdates: what each
+// map has to say to who carries it.
+void Game::tick_maps(u32 pi) {
+    Player& p = players_[pi];
+    const Inventory& inv = p.menu.inv;
+    bool any = false;
+    for (u32 i = 0; i < inv::kSize; ++i) {
+        const ItemStack& stack = inv.items[i];
+        if (LIKELY(!stack.has_patch()) || stack.info().kind != gen::item_kind::kMap) continue;
+        const i32 id = map_id_of(stack);
+        if (id < 0) continue;
+        any = true;
+        MapData& map = *maps_[static_cast<u32>(id)];
+        carry_map(pi, stack, map);
+        if (!map.locked && (i == inv.selected || i == inv::kOffhand))
+            map_draw(map, map.holder(p.uuid), world_, ents_.x[pi], ents_.z[pi]);
+    }
+    if (!any) return;
+    for (u32 i = 0; i < inv::kSize; ++i) {
+        const i32 id = map_id_of(inv.items[i]);
+        if (id < 0) continue;
+        MapData& map = *maps_[static_cast<u32>(id)];
+        if (MapData::Holder* holder = map.find_holder(p.uuid)) send_map(pi, static_cast<u32>(id), map, *holder);
+    }
+}
+
+// ---------------------------------------------------------------------------- a map out of a loot table
+
+struct Game::MapWork {
+    proto::BlockPos pos;  // the container
+    std::string table;    // ...and what it named when the work began
+    i64 seed = 0;
+    std::vector<u32> rows;  // the maps the table makes (gen::loot::kMaps), in the order it makes them
+    struct Answer {
+        bool found = false;
+        i32 at[3] = {0, 0, 0};
+        std::vector<u8> watery;
+    };
+    std::vector<Answer> answers;  // where each leads; all of them: `done`
+    bool done = false;
+    bool spill = false;  // the container is gone: what the table makes falls out where it stood
+    bool dead = false;   // given up, with a search still out: it goes when that comes back
+    // Who clicked, and how: the screen it asked for opens when the container is filled.
+    bool has_opener = false;
+    Uuid opener;
+    u32 hand = 0, face = 0;
+};
+
+Game::MapWorkList::MapWorkList() = default;
+Game::MapWorkList::~MapWorkList() = default;
+
+Game::MapWork* Game::find_map_work(proto::BlockPos pos) {
+    for (const auto& w : map_work_.list)
+        if (!w->dead && w->pos.x == pos.x && w->pos.y == pos.y && w->pos.z == pos.z) return w.get();
+    return nullptr;
+}
+
+Game::MapWork* Game::begin_map_work(proto::BlockPos pos, std::string_view table, i64 seed, std::vector<u32>&& rows) {
+    map_work_.list.push_back(std::make_unique<MapWork>());
+    MapWork& work = *map_work_.list.back();
+    work.pos = pos;
+    work.table = table;
+    work.seed = seed;
+    work.rows = std::move(rows);
+    locate_for_map(work);
+    return &work;
+}
+bool Game::same_loot(const MapWork& work, std::string_view table, i64 seed) { return work.table == table && work.seed == seed; }
+bool Game::map_work_done(const MapWork& work) { return work.done; }
+void Game::spill_map_work(MapWork& work) { work.spill = true; }
+
+void Game::erase_map_work(MapWork* work) {
+    if (!work->done && forget_map_searches(*work)) {
+        work->dead = true;
+        return;
+    }
+    std::erase_if(map_work_.list, [&](const auto& w) { return w.get() == work; });
+}
+
+void Game::wait_for_loot(proto::BlockPos pos, u32 pi, u32 hand, u32 face) {
+    MapWork* work = find_map_work(pos);
+    if (!work) return;
+    work->has_opener = true;
+    work->opener = players_[pi].uuid;
+    work->hand = hand, work->face = face;
+}
+
+// The search for the next of the work's maps: ExplorationMapFunction.run up to
+// "level.findNearestMapStructure(destination, lootBlockPos, searchRadius, skipKnownStructures)".
+void Game::locate_for_map(MapWork& work) {
+    const gen::loot::Map& map = gen::loot::kMaps[work.rows[work.answers.size()]];
+    worldgen::Search search;
+    const std::string_view tag = map.destination.starts_with("minecraft:") ? map.destination.substr(10) : map.destination;
+    if (!worldgen::structure_tag(tag, search.wanted)) search.wanted.clear();
+    search.x = work.pos.x, search.y = work.pos.y, search.z = work.pos.z;  // "BlockPos.containing(lootPos)"
+    search.max_radius = map.radius;
+    search.zoom = map.zoom;
+    search.skip_known = map.skip;
+    if (map.skip)
+        for (const WorldInfo::MapStart& s : info_.map_starts)
+            if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
+                search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
+    queue_map_search(work, std::move(search));
+}
+
+// A map's search is back. The start it found - and the one the container stands in - are a map's
+// from now on (StructureManager.addReference); then the next map's search, or the filling.
+void Game::map_located(MapWork& work, worldgen::Search& search) {
+    if (work.dead) {
+        std::erase_if(map_work_.list, [&](const auto& w) { return w.get() == &work; });
+        return;
+    }
+    const auto claim = [&](const worldgen::Search::Claim& c) {
+        const std::string name(worldgen::structure_name(c.structure));
+        for (const WorldInfo::MapStart& s : info_.map_starts)
+            if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
+        info_.map_starts.push_back({name, c.cx, c.cz});
+    };
+    if (search.skip_known) {
+        if (search.inside) claim(search.here);
+        if (search.found) claim(search.start);
+    }
+    MapWork::Answer answer;
+    answer.found = search.found;
+    std::copy_n(search.at, 3, answer.at);
+    answer.watery = std::move(search.watery);
+    work.answers.push_back(std::move(answer));
+    if (work.answers.size() < work.rows.size()) return locate_for_map(work);
+    work.done = true;
+    if (work.spill) {
+        ItemStack items[Chest::kSlots];
+        fill_loot(work.table, work.seed, work.pos, items, &work, nullptr);
+        drop_contents(work.pos, items, Chest::kSlots);
+        return erase_map_work(&work);
+    }
+    // The container, if it is still there and still names the table: it is filled, and whoever
+    // clicked is shown it - if it is still beside it.
+    const proto::BlockPos pos = work.pos;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity) || !chest_kind(world::block_info_of(state).kind) || !has_loot_table(ref->data))
+        return erase_map_work(&work);
+    const bool has_opener = work.has_opener;
+    const Uuid opener = work.opener;
+    const u32 hand = work.hand, face = work.face;
+    unpack_loot(ref->data);  // (which takes the work with it)
+    if (!has_opener) return;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (!(players_[pi].uuid == opener)) continue;
+        const double dx = ents_.x[pi] - (pos.x + 0.5), dy = ents_.y[pi] - (pos.y + 0.5), dz = ents_.z[pi] - (pos.z + 0.5);
+        if (!players_[pi].dead && dx * dx + dy * dy + dz * dz < 64.0)
+            use_block(pi, pos, state, players_[pi].menu.inv.selected_item(), hand, face);
+        return;
+    }
+}
+
+// ExplorationMapFunction.run, from where the place is known: MapItem.applyNewSavedData (a new
+// map of the place: it tracks who carries it, without limit), renderBiomePreviewMap, and
+// MapItemSavedData.addTargetDecoration - the stack names its map and carries the mark of the place.
+ItemStack Game::loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work) {
+    const MapWork::Answer& found = work.answers[answer];
+    if (!found.found) return stack;  // "if (nearestMapStructure == null) return itemStack"
+    const gen::loot::Map& map = gen::loot::kMaps[row];
+    const u32 id = new_map(found.at[0], found.at[2], map.zoom);
+    if (found.watery.size() == MapData::kSide * MapData::kSide) map_preview(found.watery.data(), *maps_[id]);
+    item::PatchBuilder patch(stack.patch());
+    u8 number[16];  // (put_varint stores eight bytes, whatever the number's length)
+    patch.set(item::component::kMapId, {number, static_cast<usize>(put_varint(number, id) - number)});
+    // MapDecorations: by the name "+", a mark of the table's kind at the place, turned half round
+    base::ByteBuf tag, value;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    w.begin_compound("+");
+    w.put_string("type", gen::static_registry::kMapDecorationTypeNames[map.decoration]);
+    w.put_double("x", static_cast<double>(found.at[0]));
+    w.put_double("z", static_cast<double>(found.at[2]));
+    w.put_float("rotation", 180.0f);
+    w.end_compound();
+    w.end_compound();
+    nbt::Doc doc;
+    if (doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone &&
+        item::tag_component(item::component::kMapDecorations, doc.root(), value) == item::Verdict::kOk)
+        patch.set(item::component::kMapDecorations, {value.data, value.len});
+    item::PatchId made = 0;
+    if (patch.build(made) != item::Verdict::kOk) return stack;
+    return ItemStack(stack.item(), stack.count(), item::sanitized(stack.item(), made));
+}
+
+// The player is another from now on - it left, or it died and is made anew (vanilla's ServerPlayer
+// is a new object either way, and its client a level that knows no map): whatever map it carried
+// has no holder of that name, and the next tick it carries one it is told all of it. (Vanilla takes
+// the old holder away when somebody next carries the map; nobody sees the difference.)
+void Game::leave_maps(u32 pi) {
+    const Uuid who = players_[pi].uuid;
+    for (const auto& map : maps_) {
+        if (!map || !map->find_holder(who)) continue;
+        std::erase_if(map->carried_by, [&](const MapData::Holder& h) { return h.who == who; });
+        map->remove_decoration(players_[pi].name);
+    }
+}
+
+// ItemTags.MAP_INVISIBILITY_EQUIPMENT on any slot that is no hand.
+bool Game::hides_from_maps(u32 pi) const {
+    const gen::loot::ItemSet& hiding = gen::loot::kItemSets[gen::loot::kHidesFromMaps];
+    const u16* const first = gen::loot::kSetItems + hiding.first;
+    for (const u32 slot : {inv::kFeet, inv::kLegs, inv::kChest, inv::kHead, inv::kBody, inv::kSaddle}) {
+        const ItemStack& worn = players_[pi].menu.inv.items[slot];
+        if (!worn.empty() && std::binary_search(first, first + hiding.n, static_cast<u16>(worn.item()))) return true;
+    }
+    return false;
+}
+
+}  // namespace server

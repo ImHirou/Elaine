@@ -65,6 +65,15 @@ struct WorldInfo {
         u64 lo = 0, hi = 0;
     };
     std::vector<Sequence> sequences;
+    // MapIndex.lastMapId: the number of the map that was made last; -1 before there was one.
+    i32 last_map = -1;
+    // The structures a map was made to (StructureStart.references, which is one at most): each by
+    // its name and the chunk it starts in. The next map of the kind leads elsewhere.
+    struct MapStart {
+        std::string structure;
+        i32 cx = 0, cz = 0;
+    };
+    std::vector<MapStart> map_starts;
     base::File lock_fd = base::kNoFile;
 
     WorldInfo() = default;

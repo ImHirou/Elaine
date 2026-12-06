@@ -966,6 +966,46 @@ struct Cooldown {
     u8* encode(u8* p) const { return put_varint(put_str(p, group), ticks); }
 };
 
+// map_item_data (ClientboundMapItemDataPacket): what a map shows, to who carries it - its marks
+// (MapDecoration: the kind as its id in map_decoration_type, where on the map in half pixels from
+// the middle, which of sixteen ways it points, and a name, which nothing here gives one), and a
+// rectangle of its colours (MapItemSavedData.MapPatch: a width of 0 is "none"; else the height,
+// the corner, and the colours row by row behind their count). Either may be left out.
+struct MapItemData {
+    static constexpr u32 kId = ids::play::cb::kMapItemData;
+    struct Decoration {
+        u8 type;
+        i8 x, y, rot;
+    };
+    u32 map;  // MapId
+    u8 scale;
+    bool locked;
+    bool has_decorations;
+    std::span<const Decoration> decorations;
+    u8 width, height, start_x, start_y;  // the patch; width 0: no patch
+    std::span<const u8> colors;          // width * height of them
+    usize bound() const { return 5 + 1 + 1 + 1 + 5 + decorations.size() * (5 + 3 + 1) + 4 + 5 + colors.size(); }
+    u8* encode(u8* p) const {
+        p = put_varint(p, map);
+        *p++ = scale;
+        p = put_bool(p, locked);
+        p = put_bool(p, has_decorations);
+        if (has_decorations) {
+            p = put_varint(p, static_cast<u32>(decorations.size()));
+            for (const Decoration& d : decorations) {
+                p = put_varint(p, d.type);
+                *p++ = static_cast<u8>(d.x), *p++ = static_cast<u8>(d.y), *p++ = static_cast<u8>(d.rot);
+                p = put_bool(p, false);  // Optional<Component>
+            }
+        }
+        *p++ = width;
+        if (width == 0) return p;
+        *p++ = height, *p++ = start_x, *p++ = start_y;
+        p = put_varint(p, static_cast<u32>(colors.size()));
+        return put_bytes(p, colors.data(), colors.size());
+    }
+};
+
 // set_health (ClientboundSetHealthPacket): a player's own health and hunger. 26.x: the food is a VarInt.
 struct SetHealth {
     static constexpr u32 kId = ids::play::cb::kSetHealth;

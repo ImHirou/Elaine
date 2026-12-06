@@ -27,11 +27,35 @@ struct Search {
     std::vector<u16> wanted;
     i32 x = 0, y = 0, z = 0;
 
+    // ---- what a map's search asks besides (ExplorationMapFunction; `/locate` asks none of it)
+    // "maxSearchRadius", in squares of a set.
+    i32 max_radius = kMaxRadius;
+    // A start that is a map's is nobody else's (StructureStart.canBeReferenced: one reference). With
+    // `skip_known` - "createReference" - the starts in `known` are passed over (StructureCheck: a
+    // start that is referenced is not there), and the start the search begins inside of, if it is
+    // one of the wanted, is found first and is `here` (ExplorationMapFunction.claimStructureAt): it
+    // is not the answer either. `known` is the world's list as it was when the search began.
+    struct Claim {
+        u16 structure;
+        i32 cx, cz;
+        bool operator==(const Claim&) const = default;
+    };
+    bool skip_known = false;
+    std::vector<Claim> known;
+    // With `zoom` set (0..4): what the map of the place shows before anybody was there - for each of
+    // its 128 x 128 points whether the biome is one maps draw as water (MapItem.renderBiomePreviewMap) -
+    // made once the place is found: `watery`, a byte a point, row by row.
+    i32 zoom = -1;
+
     // The answer, once `done`: the block vanilla names for the start's chunk
     // (StructurePlacement.getLocatePos) and which structure it is.
     bool done = false, found = false;
     i32 at[3] = {0, 0, 0};
     u16 structure = 0;
+    Claim start{};        // the start that was found
+    bool inside = false;  // ...and with `skip_known`, whether the search began inside one, and which
+    Claim here{};
+    std::vector<u8> watery;
 
     // ---- the search's own
     static constexpr i32 kMaxRadius = 100;  // LocateCommand.MAX_STRUCTURE_SEARCH_RADIUS, in squares of a set
@@ -40,8 +64,17 @@ struct Search {
         u64 structures;  // the wanted ones the set has
     };
     std::vector<Scan> spread;  // the sets that are spread, in the order the wanted structures named them
-    i32 radius = -1;           // the ring that is next; -1: not begun
+    i32 radius = -1;           // the ring that is next; -1: not begun (-2: only the map's points are left)
     double distance = std::numeric_limits<double>::max();  // of the nearest so far, squared
 };
+
+// MapItemSavedData.createFresh: where the middle of a map of `scale` (0..4) lies that shows the
+// block (x, z) - maps of a scale cover the world side by side, never overlapping.
+inline i32 map_center(i32 at, i32 scale) {
+    const i32 size = 128 * (1 << scale);
+    // "Mth.floor((origin + 64.0) / (double)size)", of a whole number
+    const i32 shifted = at + 64, area = shifted >= 0 ? shifted / size : -((-shifted + size - 1) / size);
+    return area * size + size / 2 - 64;
+}
 
 }  // namespace worldgen

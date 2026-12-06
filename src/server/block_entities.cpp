@@ -184,15 +184,38 @@ Game::Used Game::cannot_watch(u32 pi) {
 // MinecraftServer.getRandomSequence) - and names none from then on. A table the jar does not have
 // among those of containers fills nothing (vanilla: a table that does not exist is LootTable.EMPTY;
 // one of another kind it would run, which nothing here does).
-void Game::unpack_loot(u32 chest) {
+//
+// A table that makes a map has to know where the map leads, and that is a search (server/maps.cpp):
+// which maps the table makes is found by running it dry, the searches go to a worker, and the chest
+// is filled when they are back - this answers false until then.
+bool Game::unpack_loot(u32 chest, bool spilling) {
     Chest& c = chests_[chest];
-    if (c.keep == kNone) return;
+    if (c.keep == kNone) return true;
     nbt::Doc doc;
     const nbt::Tag named = kept_entry(c.keep, "LootTable", doc);
-    if (!named) return;
+    if (!named) return true;
     const std::string name = nbt::to_utf8(named.str());
     const nbt::Tag seeded = doc.root().get("LootTableSeed");
     const i64 seed = seeded.numeric() ? seeded.as_long() : 0;
+    const proto::BlockPos pos{c.x, c.y, c.z};
+    MapWork* work = find_map_work(pos);
+    if (work && !same_loot(*work, name, seed)) {  // (another chest stands there now)
+        erase_map_work(work);
+        work = nullptr;
+    }
+    const i32 table = loot::chest_table(name);
+    // "if (!generateStructures) return null": in a world without structures a map leads nowhere, and is not asked about
+    if (!work && table >= 0 && loot::makes_maps(static_cast<u32>(table)) && noise_generator_ && noise_generator_->has_starts() &&
+        !locating_.stopped) {
+        std::vector<u32> rows;
+        ItemStack scratch[Chest::kSlots];
+        fill_loot(name, seed, pos, scratch, nullptr, &rows);
+        if (!rows.empty()) work = begin_map_work(pos, name, seed, std::move(rows));
+    }
+    if (work && !map_work_done(*work)) {
+        if (spilling) spill_map_work(*work);
+        return false;
+    }
     // ---- setLootTable(null): the rest of what is kept beside it stays
     base::ByteBuf rest;
     nbt::Writer w(rest);
@@ -207,38 +230,70 @@ void Game::unpack_loot(u32 chest) {
     drop_kept(c.keep);
     if (entries) c.keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(c.x, c.z);
+    fill_loot(name, seed, pos, c.items, work, nullptr);
+    if (work) erase_map_work(work);
+    return true;
+}
+
+// LootTable.fill, with ORIGIN the middle of the block.
+void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work,
+                     std::vector<u32>* dry) {
     const i32 table = loot::chest_table(name);
     if (table < 0) return;
-    // ---- LootTable.fill, with ORIGIN the middle of the block
     static const ItemStack kNoTool;
-    worldgen::LegacyRandom seeded_source(seed);
-    WorldInfo::Sequence* const kept_sequence = seed == 0 ? &random_sequence(name) : nullptr;
-    worldgen::XoroshiroRandom sequence_source(kept_sequence ? kept_sequence->lo : 0, kept_sequence ? kept_sequence->hi : 0);
-    struct Source {
-        worldgen::LegacyRandom* legacy;
-        worldgen::XoroshiroRandom* sequence;
-    } source{&seeded_source, kept_sequence ? &sequence_source : nullptr};
+    // The source: of the seed, or the world's sequence of the table - as far as it has come, and (but
+    // for a dry run) further from now on.
+    WorldInfo::Sequence* kept_sequence = nullptr;
+    worldgen::Seed128 begun{0, 0};
+    if (seed == 0 && !dry) {
+        kept_sequence = &random_sequence(name);
+        begun = {kept_sequence->lo, kept_sequence->hi};
+    } else if (seed == 0) {
+        begun = worldgen::sequence_seed(info_.seed, name);
+        for (const WorldInfo::Sequence& s : info_.sequences)
+            if (s.name == name) begun = {s.lo, s.hi};
+    }
+    struct Run {
+        worldgen::LegacyRandom legacy;
+        worldgen::XoroshiroRandom sequence;
+        bool by_sequence;
+        Game* game;
+        MapWork* work;
+        std::vector<u32>* dry;
+        u32 maps = 0;  // how many the table has asked for
+    } run{worldgen::LegacyRandom(seed), worldgen::XoroshiroRandom(begun.lo, begun.hi), seed == 0, this, work, dry};
     loot::Context ctx{world::kAir,
                       &kNoTool,
                       false,
-                      &source,
+                      &run,
                       [](void*, i32) { return world::kAir; },
                       [](void* user) {
-                          const Source& s = *static_cast<Source*>(user);
-                          return s.sequence ? s.sequence->next_float() : s.legacy->next_float();
+                          Run& r = *static_cast<Run*>(user);
+                          return r.by_sequence ? r.sequence.next_float() : r.legacy.next_float();
                       },
                       [](void* user, u32 bound) {
-                          const Source& s = *static_cast<Source*>(user);
+                          Run& r = *static_cast<Run*>(user);
                           const i32 b = static_cast<i32>(bound);
-                          return static_cast<u32>(s.sequence ? s.sequence->next_int(b) : s.legacy->next_int(b));
+                          return static_cast<u32>(r.by_sequence ? r.sequence.next_int(b) : r.legacy.next_int(b));
                       }};
     ctx.next_bool = [](void* user) {
-        const Source& s = *static_cast<Source*>(user);
-        return s.sequence ? s.sequence->next_boolean() : s.legacy->next_boolean();
+        Run& r = *static_cast<Run*>(user);
+        return r.by_sequence ? r.sequence.next_boolean() : r.legacy.next_boolean();
     };
-    ctx.biome = biome_at(c.x, c.y, c.z);
-    loot::fill(ctx, static_cast<u32>(table), c.items, Chest::kSlots);
-    if (kept_sequence) kept_sequence->lo = sequence_source.lo, kept_sequence->hi = sequence_source.hi;
+    ctx.biome = biome_at(pos.x, pos.y, pos.z);
+    // ExplorationMapFunction: the place its map leads to was found before the table is run (and a dry
+    // run only says that it will be asked for).
+    ctx.make_map = [](void* user, u32 map, const ItemStack& stack) {
+        Run& r = *static_cast<Run*>(user);
+        const u32 asked = r.maps++;
+        if (r.dry) {
+            r.dry->push_back(map);
+            return stack;
+        }
+        return r.work ? r.game->loot_map(stack, map, asked, *r.work) : stack;
+    };
+    loot::fill(ctx, static_cast<u32>(table), slots, Chest::kSlots);
+    if (kept_sequence) kept_sequence->lo = run.sequence.lo, kept_sequence->hi = run.sequence.hi;
 }
 
 // MinecraftServer.getRandomSequence: the world's sequence of that name, begun from the world's
@@ -460,8 +515,13 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                              name ? text::Text::encoded(title) : text::Text::translatable("container.barrel"));
                 return Used::kSuccess;
             }
+            // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
+            // still being looked for opens when it is found.
+            if (!unpack_loot(barrel)) {
+                wait_for_loot(pos, pi, hand, face);
+                return Used::kSuccess;
+            }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
-            unpack_loot(barrel);                  // RandomizableContainerBlockEntity.createMenu: unpackLootTable
             if (!watching) chest_opened(barrel);  // Container.startOpen comes before the screen opens
             p.open_counted = !watching;
             open_menu(pi, Menu::Kind::kChest, gen::menu::kGeneric9x3, title, 3);
@@ -517,9 +577,16 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
                 return Used::kSuccess;
             }
             // new ChestMenu: Container.startOpen comes before the screen opens.
+            // "first.unpackLootTable(inventory.player); second.unpackLootTable(inventory.player)" - and a
+            // chest whose map is still being looked for opens when it is found.
+            {
+                const bool first_filled = unpack_loot(first);
+                const bool second_filled = second == kNone || unpack_loot(second);
+                if (!first_filled) wait_for_loot({chests_[first].x, chests_[first].y, chests_[first].z}, pi, hand, face);
+                if (!second_filled) wait_for_loot({chests_[second].x, chests_[second].y, chests_[second].z}, pi, hand, face);
+                if (!first_filled || !second_filled) return Used::kSuccess;
+            }
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
-            unpack_loot(first);  // "first.unpackLootTable(inventory.player); second.unpackLootTable(inventory.player)"
-            if (second != kNone) unpack_loot(second);
             if (!watching) {
                 chest_opened(first);
                 if (second != kNone) chest_opened(second);

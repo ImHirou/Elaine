@@ -103,6 +103,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     sky_darken_ = sky_darken(clocks_[reg::world_clock::kOverworld].total_ticks);
     world_.set_time(time_);
     world_.keep_adopted(true);
+    load_maps();
     if (!info_.has_spawn) find_spawn();
     // Where players appear: on top of what stands at the world's spawn (the chunk is read for
     // it, once, here), or where the world says when nothing stands there.
@@ -659,6 +660,7 @@ void Game::respawn(u32 pi) {
     Player& p = players_[pi];
     Mover& mv = movers_[slot];
     // ---- a new ServerPlayer, restoreFrom(old, false)
+    if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (a map it kept is one it begins to carry)
     p.flying = (abilities_of(p.mode, false).flags & Abilities::kFlying) != 0;
     send(pi, cb::PlayerAbilities{p.abilities().flags});  // onUpdateAbilities
     // AttributeMap.assignBaseValues: the instances it had, each with its base and nothing on it.
@@ -790,6 +792,7 @@ void Game::remove_player(u32 pi) {
     // (ServerPlayer.disconnect, before it: who slept is beside its bed again, and the bed is free.)
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, false);
     save_player(pi);
+    if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
     apply_effects(pi);

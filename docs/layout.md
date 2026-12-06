@@ -119,7 +119,8 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
               the suggestions a client asks for), locate.cpp (`/locate structure`: a search handed to a worker in steps,
-              the answer when it is back),
+              the answer when it is back - and a map's search, which waits in the same queue), maps.* (a map: what it shows,
+              who carries it, what they are told; and the map a loot table makes - the container that waits for the search),
               command.* (the command tree: syntax lines, Brigadier's parse, the `commands` packet), command_args.cpp
               (coordinates, selectors, block states, items, tags and NBT paths), commands.cpp (who may run what,
               what a selector names, the commands themselves), saved_tags.cpp (a block entity and an entity as
@@ -158,7 +159,9 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               (feature_dump.cpp: src/worldgen decorating in an order it is given), and structure_probe.py, which is
               feature_probe.py for a world with structures: what starts where, what refers to it, what a structure makes
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
-              both servers where the nearest of every structure is;
+              both servers where the nearest of every structure is; loot_probe.py, which has a bot open a chest of every
+              loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
+              that make maps: where a map leads and what it shows;
               docs/architecture.md  the design in depth;
               docs/blocks-roadmap.md  every block, done or to do (generated)
 .claude/skills/  task playbooks (below)

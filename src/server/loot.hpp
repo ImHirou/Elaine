@@ -81,6 +81,7 @@ u32 interact_table(u32 index);   // a block transform's own (gen::BlockTransform
 // jar has none by that name.
 i32 chest_table(std::string_view name);
 std::string_view chest_table_name(u32 index);  // ...and the tables there are, from 0: "" past the last
+bool makes_maps(u32 index);                    // one of its functions makes a map to a structure (ctx.make_map)
 // LootTable.fill: what the table makes, shuffled and split, into the slots of `slots` that are
 // empty - in the order the context's source says. (A stack too many is left out, as vanilla
 // leaves it.) The table's functions that make a map or ask for the biome want ctx.biome and

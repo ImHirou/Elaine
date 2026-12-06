@@ -22,7 +22,18 @@ it - and what it names until then is two entries of the tag it keeps (`LootTable
 forget; what reads a container's slots and is new (a hopper, a comparator) calls it first, as vanilla's `getItem` does. Held to a vanilla
 server by `tools/vanilla/compare.py loot_probe` (half a minute: every table by a seed in a chest a bot opens, a double chest, a barrel, a
 chest broken unopened; `-k tables|seeds|double|barrel|break`), and what the jar says a container holds is written into a scenario by hand
-(`WORLDGEN_LOOT_AT="<table> <seed>"` has the golden script say it: `a_chest_is_filled_from_its_loot_table`, `a_structure_is_in_the_world`). A block entity's part of a drop is asked before the
+(`WORLDGEN_LOOT_AT="<table> <seed>"` has the golden script say it: `a_chest_is_filled_from_its_loot_table`, `a_structure_is_in_the_world`).
+**A map out of a table** (`exploration_map`: `server/maps.*`) is made where vanilla makes it, in the filling - but where it leads is a
+search (`worldgen::Search`, the one `/locate` runs, with what a map asks besides: a radius, the starts earlier maps were made to, the
+start the container stands in), and a search is a worker's: `unpack_loot` runs the table dry to learn which maps it makes, answers false,
+and the container is filled - and opens for who clicked, or spills where it stood - when the answers are back (`Game::MapWork`). Nothing
+that fills a container may look for a structure on the tick thread. A map is `MapItemSavedData` (`MapData`: its colours, its marks, who
+carries it and what each has still to be told), kept in a file of its own (`<world>/maps/<id>.bin`), its number and the starts maps led
+to in `world.json`; `tick_maps` is `Inventory.tick` and `synchronizeSpecialItemUpdates` for the maps a player carries - a world without
+maps does not ask. What a map shows is two functions with no game in them (`map_preview`, `map_draw`), and a block's colour is the
+jar's (`world::map_color`). Held to a vanilla server in a world of the same seed by `tools/vanilla/map_probe.py <exe>` (`-k treasure`,
+`-k camp`): what the chest holds, the map's number, mark and first picture point for point, and - of what holding it draws - the points
+both servers drew. A block entity's part of a drop is asked before the
 block goes. A class with a hook that a player's breaking runs (`attack`, `playerWillDestroy`, `playerDestroy`,
 `spawnAfterBreak`) is entered in `MINING_HOOKS` with what the server does for it. Whatever wears a stack goes through
 `Game::hurt_and_break`; whatever changes what an entity holds or wears goes past `Game::equipment_changed` (it is where

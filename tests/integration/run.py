@@ -11105,6 +11105,99 @@ def a_chest_is_filled_from_its_loot_table():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test(heavy=True)
+def a_treasure_map_leads_to_the_treasure():
+    """A chest whose loot table makes a map (ExplorationMapFunction) opens when the place is found, and holds
+    the map: a stack that names it and carries its mark. Whoever carries the map is told what it shows - the
+    waters of a place nobody was at (MapItem.renderBiomePreviewMap), the mark, itself - and who holds it
+    draws the world on it. The map is kept with the world. (Where it leads and what it shows first are a
+    vanilla server's for this seed: tools/vanilla/map_probe.py.)"""
+    world = tempfile.mkdtemp(prefix="world-map-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=20261123)
+        srv.console("tick freeze")          # (water that an aquifer left standing would run, and say so)
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        j = join(c, "Alice", view=4)
+        c.send("player_loaded")
+        collect(c, ticks=4)
+        x, y, z = (int(math.floor(v)) for v in j["teleport"]["pos"])
+        chest = (x, y + 2, z + 1)
+        srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:5L}' % chest)
+        collect(c)
+        click(c, chest, 2, seq=1)
+        for _ in range(400):                # (the search is a worker's: the screen comes when it is back)
+            collect(c, ticks=1)
+            if c.window:
+                break
+        assert c.window and c.window["type"] == "kGeneric9x3", c.window
+        maps = [(slot, s) for slot, s in enumerate(c.window["slots"][:27]) if s and s[0] == I["kBuriedTreasureMap"]]
+        assert len(maps) == 1, c.window["slots"][:27]
+        slot, (_, count, components) = maps[0]
+        # The buried treasure nearest to the chest - the one a_structure_is_in_the_world digs out - under a red cross.
+        assert count == 1 and components == {"kMapId": 0, "kMapDecorations": {"+": {"type": "minecraft:red_x", "x": -295.0, "z": 57.0,
+                                                                                 "rotation": 180.0}}}, components
+        assert sum(1 for s in c.window["slots"][:27] if s) == 10, c.window["slots"][:27]
+        menu_click(c, slot, 0, QUICK_MOVE)      # into the last place of the hotbar: carried, not held
+        collect(c, ticks=2)
+        close_window(c)
+        collect(c, ticks=12)
+        m = c.maps[0]
+        # A map of two blocks a point, whose middle is (-192, 64): the cross (red_x is the 27th kind) a little north-west
+        # of... the treasure, and Alice at its edge of nothing - she stands on it.
+        assert (m["scale"], m["locked"]) == (1, False), m
+        assert (26, -102, -6, 8, None) in m["marks"] and len(m["marks"]) == 2 and m["marks"][0][0] == 0, m["marks"]
+        # What a vanilla server's map of the place shows before anybody held it: 6578 points, orange water and brown shores.
+        shown: dict = {}
+        for color in m["colors"]:
+            shown[color] = shown.get(color, 0) + 1
+        assert shown == {0: 9806, 60: 2722, 61: 2491, 62: 1088, 63: 1, 107: 206, 105: 70}, shown
+        before = bytes(m["colors"])
+        # Held, it is drawn on: the ground around her, which is neither orange nor brown.
+        c.send("set_carried_item", struct.pack(">h", 8))
+        collect(c, ticks=40)
+        drawn = sum(1 for a, b in zip(before, m["colors"]) if a != b)
+        assert drawn > 500 and any(color >> 2 not in (0, 15, 26) for color in m["colors"]), drawn
+        c.send("set_carried_item", struct.pack(">h", 0))
+        collect(c, ticks=3)
+        held = bytes(m["colors"])
+        # A second chest of the kind: the same treasure (these maps pass over none), on a map of its own.
+        other = (x, y + 2, z - 1)
+        srv.console('setblock %d %d %d chest{LootTable:"minecraft:chests/shipwreck_map",LootTableSeed:6L}' % other)
+        collect(c)
+        click(c, other, 3, seq=2)
+        for _ in range(400):
+            collect(c, ticks=1)
+            if c.window:
+                break
+        again = [s for s in c.window["slots"][:27] if s and s[0] == I["kBuriedTreasureMap"]]
+        assert len(again) == 1 and again[0][2]["kMapId"] == 1 and again[0][2]["kMapDecorations"] == components["kMapDecorations"], again
+        close_window(c)
+
+        # The server stops and starts: the world knows how many maps it has, and the map shows what it showed.
+        assert srv.stop() == 0, srv.read_log()
+        with open(os.path.join(world, "world.json")) as f:
+            assert json.load(f)["last_map"] == 1
+        assert sorted(os.listdir(os.path.join(world, "maps"))) == ["0.bin", "1.bin"]
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world, level_type="minecraft:normal")
+        srv.console("tick freeze")
+        srv.wait_log("The game is frozen")
+        c = srv.client()
+        join(c, "Alice", view=4)
+        c.send("player_loaded")
+        collect(c, ticks=12)
+        assert c.slots[44] and c.slots[44][0] == I["kBuriedTreasureMap"], c.slots[36:45]
+        assert bytes(c.maps[0]["colors"]) == held and (26, -102, -6, 8, None) in c.maps[0]["marks"], c.maps[0]["marks"]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()   # (whatever went wrong: no server is left behind)
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test()
 def the_world_is_kept():
     """What was built is there when the server starts again: every chunk a client is sent is the

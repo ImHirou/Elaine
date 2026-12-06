@@ -16,24 +16,27 @@ is compared with a real vanilla server before it is called done.
 
 ## Roadmap
 
-| ✅ Done                 | 🚧 In progress      | ⬜ Planned            |
-| ---------------------- | ------------------- | -------------------- |
-| Protocol 26.3          | Blocks (873/1286)   | Mob AI               |
-| Encryption             | Structures (48/48)  | Mob spawning         |
-| Chunks & light         | Terrain generation  | Redstone             |
-| World saving           | Commands (32)       | Nether               |
-| Anvil worldtype import | Block entities      | The End              |
-| Physics                | Recipes (1235/1266) | Weather              |
-| Entity tracking        | Enchantments        | Experience           |
-| Inventory              |                     | Projectiles          |
-| Fluids                 |                     | Vehicles             |
-| Game modes             |                     | Brewing & enchanting |
-| Combat                 |                     | Advancements         |
-| Mob effects            |                     | Secure chat          |
-| Attributes             |                     | Lua plugins          |
-| Day & night            |                     | Proxy support        |
-| Chat                   |                     | Whitelist & bans     |
-| Windows support        |                     | RCON                 |
+| ✅ Done                      | 🚧 In progress      | ⬜ Planned            |
+| --------------------------- | ------------------- | -------------------- |
+| Protocol 26.3               | Blocks (873/1286)   | Mob AI               |
+| Encryption                  | Commands (32)       | Mob spawning         |
+| Chunks & light              | Block entities      | Redstone             |
+| World saving                | Recipes (1235/1266) | Nether               |
+| Anvil worldtype import      | Enchantments        | The End              |
+| Physics                     |                     | Weather              |
+| Entity tracking             |                     | Experience           |
+| Inventory                   |                     | Projectiles          |
+| Fluids                      |                     | Vehicles             |
+| Game modes                  |                     | Brewing & enchanting |
+| Combat                      |                     | Advancements         |
+| Mob effects                 |                     | Secure chat          |
+| Attributes                  |                     | Lua plugins          |
+| Day & night                 |                     | Proxy support        |
+| Chat                        |                     | Whitelist & bans     |
+| Windows support             |                     | RCON                 |
+| Terrain generation          |                     |                      |
+| Structures (48/48)          |                     |                      |
+| Loot tables & treasure maps |                     |                      |
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md).
 

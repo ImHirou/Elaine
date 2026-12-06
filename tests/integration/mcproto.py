@@ -491,6 +491,7 @@ class Client:
         self.tick_frozen = None
         self.tick_steps = None
         self.time_log: list[tuple] = []        # (game time, {clock: (ticks, partial tick, rate)}) in arrival order
+        self.maps: dict[int, dict] = {}        # by MapId: what map_item_data has said of each
         self.chat: list[tuple] = []
         self.chat_index = 0
         # Its health as the server has said it (set_health), None until it has; the hits it was told
@@ -566,12 +567,39 @@ class Client:
                 self.apply_chat_packet(name, r)
             elif name == "set_time":
                 self.apply_time_packet(r)
+            elif name == "map_item_data":
+                self.apply_map_packet(r)
             elif name in TICK_PACKETS:
                 self.apply_tick_packet(name, r)
             elif name in HEALTH_PACKETS:
                 self.apply_health_packet(name, r)
             elif name not in self.ignore:
                 return name, r
+
+    def apply_map_packet(self, r: Reader) -> None:
+        """handleMapItemData (ClientboundMapItemDataPacket): MapId, the scale, locked, the marks if any - each
+        its kind (map_decoration_type), where, which way, a name if it has one - and a rectangle of colours, if
+        its width is not 0 (MapItemSavedData.MapPatch: width, height, the corner, the colours behind their count,
+        row by row). A map is 128 x 128 colours, none to begin with."""
+        number, scale, locked = r.varint(), r.i8(), r.bool()
+        m = self.maps.setdefault(number, {"scale": scale, "locked": locked, "marks": None, "colors": bytearray(128 * 128), "packets": 0})
+        m["scale"], m["locked"] = scale, locked
+        m["packets"] += 1
+        if r.bool():
+            marks = []
+            for _ in range(r.varint()):
+                kind, x, y, rot = r.varint(), r.i8(), r.i8(), r.i8()
+                marks.append((kind, x, y, rot, r.nbt() if r.bool() else None))
+            m["marks"] = marks
+        width = r.u8()
+        if width:
+            height, start_x, start_y = r.u8(), r.u8(), r.u8()
+            colors = r.take(r.varint())
+            assert len(colors) == width * height and start_x + width <= 128 and start_y + height <= 128, (width, height, start_x, start_y)
+            for row in range(height):
+                at = start_x + (start_y + row) * 128
+                m["colors"][at:at + width] = colors[row * width:(row + 1) * width]
+        r.done()
 
     def apply_health_packet(self, name: str, r: Reader) -> None:
         """handleSetHealth, handleDamageEvent, handleHurtAnimation, handlePlayerCombatKill and

@@ -216,6 +216,64 @@ TEST(Packets, MobEffectLayoutsAreTheJars) {
     }
 }
 
+TEST(Packets, MapItemDataLayoutIsTheJars) {
+    // ClientboundMapItemDataPacket: MapId (VarInt), byte scale, boolean locked, Optional<List<MapDecoration>>
+    // - each the kind's id (VarInt), three bytes, an Optional<Component> - and Optional<MapPatch>: a width
+    // of 0 for none, else the height, the corner and a byte array.
+    u8 buf[512];
+    const auto encoded = [&](const cb::MapItemData& pkt) {
+        const u8* end = pkt.encode(buf);
+        EXPECT_LE(static_cast<usize>(end - buf), pkt.bound());
+        return Reader(buf, static_cast<usize>(end - buf));
+    };
+    const cb::MapItemData::Decoration marks[2] = {{0, -79, 12, 15}, {26, -128, 127, 8}};
+    const u8 colors[6] = {60, 61, 62, 104, 105, 106};
+    {  // both
+        Reader r = encoded({300, 2, false, true, marks, 3, 2, 125, 126, colors});
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.u8v(), 2u);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_TRUE(r.boolean());
+        EXPECT_EQ(r.varint(), 2u);
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_EQ(static_cast<i8>(r.u8v()), -79);
+        EXPECT_EQ(r.u8v(), 12u);
+        EXPECT_EQ(r.u8v(), 15u);
+        EXPECT_FALSE(r.boolean());  // no name
+        EXPECT_EQ(r.varint(), 26u);
+        EXPECT_EQ(static_cast<i8>(r.u8v()), -128);
+        EXPECT_EQ(r.u8v(), 127u);
+        EXPECT_EQ(r.u8v(), 8u);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.u8v(), 3u);    // width
+        EXPECT_EQ(r.u8v(), 2u);    // height
+        EXPECT_EQ(r.u8v(), 125u);  // startX
+        EXPECT_EQ(r.u8v(), 126u);  // startY
+        EXPECT_EQ(r.varint(), 6u);
+        for (const u8 c : colors) EXPECT_EQ(r.u8v(), c);
+        EXPECT_TRUE(r.done());
+    }
+    {  // neither: "no marks" is a false, "no colours" a width of 0
+        Reader r = encoded({7, 0, true, false, {}, 0, 0, 0, 0, {}});
+        EXPECT_EQ(r.varint(), 7u);
+        EXPECT_EQ(r.u8v(), 0u);
+        EXPECT_TRUE(r.boolean());
+        EXPECT_FALSE(r.boolean());
+        EXPECT_EQ(r.u8v(), 0u);
+        EXPECT_TRUE(r.done());
+    }
+    {  // marks that are none at all are still marks: a count of 0
+        Reader r = encoded({7, 4, false, true, {}, 0, 0, 0, 0, {}});
+        EXPECT_EQ(r.varint(), 7u);
+        EXPECT_EQ(r.u8v(), 4u);
+        EXPECT_FALSE(r.boolean());
+        EXPECT_TRUE(r.boolean());
+        EXPECT_EQ(r.varint(), 0u);
+        EXPECT_EQ(r.u8v(), 0u);
+        EXPECT_TRUE(r.done());
+    }
+}
+
 TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
     u8 buf[256];
     const auto encoded = [&](const auto& pkt) {

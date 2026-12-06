@@ -112,6 +112,11 @@ void OverworldGenerator::locate(Search& search) {
         bool any = false;
         i32 at[3] = {0, 0, 0};
         u16 structure = 0;
+        Search::Claim start{};
+    };
+    // StructureStart.canBeReferenced, the other way round: a map was made to this start already.
+    const auto known = [&](const Search::Claim& claim) {
+        return std::find(search.known.begin(), search.known.end(), claim) != search.known.end();
     };
     // ChunkGenerator.getStructureGeneratingAt: the start of one of `structures` in a chunk the set's
     // placement picked (at most one structure of a set starts in a chunk), named by the block the
@@ -134,10 +139,13 @@ void OverworldGenerator::locate(Search& search) {
         chunk_starts(w, world_, placements_, chunk.x, chunk.z, made);
         for (const Start& s : made.starts()) {
             if (!(structures >> s.structure & 1)) continue;
+            // "if (createReference && !tryAddReference(structureManager, start)) continue"
+            if (search.skip_known && known({s.structure, chunk.x, chunk.z})) continue;
             const i32* offset = st::kSets[set].locate;
             found.any = true;
             found.at[0] = chunk.x * 16 + offset[0], found.at[1] = offset[1], found.at[2] = chunk.z * 16 + offset[2];
             found.structure = s.structure;
+            found.start = {s.structure, chunk.x, chunk.z};
             break;
         }
         return found;
@@ -156,9 +164,69 @@ void OverworldGenerator::locate(Search& search) {
         search.found = true;
         search.at[0] = found.at[0], search.at[1] = found.at[1], search.at[2] = found.at[2];
         search.structure = found.structure;
+        search.start = found.start;
     };
+    // The search is over: of a map's, what the map shows of the place is still to make.
+    const auto finish = [&] {
+        if (search.found && search.zoom >= 0 && search.watery.empty()) {
+            search.radius = -2;
+            return;
+        }
+        search.done = true;
+    };
+    if (search.radius == -2) {
+        // MapItem.renderBiomePreviewMap's first loop: the biome at the sea's level of each point of the
+        // map (LevelReader.getBiome: BiomeManager's cell, and - of a chunk that is not there, which is
+        // every chunk of a place nobody has been to - the generator's biome for it).
+        const i32 scale = 1 << search.zoom;
+        const i32 start_x = map_center(search.at[0], search.zoom) / scale - 64,
+                  start_z = map_center(search.at[2], search.zoom) / scale - 64;
+        const i64 zoom_seed = obfuscate_seed(world_.seed());
+        w.starts.reset();
+        StartClimate climate{w.starts};
+        search.watery.resize(128 * 128);
+        for (i32 row = 0; row < 128; ++row)
+            for (i32 column = 0; column < 128; ++column) {
+                const QuartCell cell =
+                    zoom_cell(zoom_seed, (start_x + column) * scale, settings::kSeaLevel, (start_z + row) * scale);
+                const u16 biome = climate.biome(cell.x, cell.y, cell.z);
+                search.watery[static_cast<usize>(row * 128 + column)] = (st::kWaterOnMapOutlines[biome >> 6] >> (biome & 63)) & 1;
+            }
+        search.done = true;
+        return;
+    }
 
     if (search.radius < 0) {
+        // ExplorationMapFunction.claimStructureAt: StructureManager.getStructureAt of the block the search
+        // begins at - a start of the wanted whose box holds it, among those the block's chunk refers to
+        // (starts no further than eight chunks). It is a map's from now on, though no map leads to it.
+        if (search.skip_known) {
+            u64 wanted = 0;
+            for (const u16 structure : search.wanted) wanted |= u64{1} << structure;
+            const i32 cx = search.x >> 4, cz = search.z >> 4;
+            for (i32 z = cz - 8; z <= cz + 8 && !search.inside; ++z)
+                for (i32 x = cx - 8; x <= cx + 8 && !search.inside; ++x) {
+                    bool starts = false;
+                    for (u32 set = 0; set < st::kSetCount && !starts; ++set) {
+                        const st::Set& s = st::kSets[set];
+                        bool has = false;
+                        for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e)
+                            has |= (wanted >> st::kEntries[e].structure & 1) != 0;
+                        starts = has && placements_.possible(set) && placements_.is_structure_chunk(set, x, z, w.rings);
+                    }
+                    if (!starts) continue;
+                    made.clear();
+                    chunk_starts(w, world_, placements_, x, z, made);
+                    for (const Start& s : made.starts()) {
+                        if (!(wanted >> s.structure & 1) || !s.box.contains(search.x, search.y, search.z)) continue;
+                        search.inside = true;
+                        search.here = {s.structure, x, z};
+                        if (!known(search.here))
+                            search.known.push_back(search.here);  // "if (start.canBeReferenced()) addReference"
+                        break;
+                    }
+                }
+        }
         // The placements of the wanted structures (ChunkGeneratorStructureState.getPlacementsForStructure:
         // of a structure with no biome of this world, none), each with the structures asked of it.
         u32 rings = ~0u;
@@ -201,7 +269,7 @@ void OverworldGenerator::locate(Search& search) {
             if (nearest.any) take_if_nearer(nearest);
         }
         search.radius = 0;
-        search.done = search.spread.empty();
+        if (search.spread.empty()) finish();
         return;
     }
 
@@ -224,7 +292,7 @@ void OverworldGenerator::locate(Search& search) {
         any = true;
         take_if_nearer(found);
     }
-    search.done = any || ++search.radius > Search::kMaxRadius;
+    if (any || ++search.radius > search.max_radius) finish();
 }
 
 void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {

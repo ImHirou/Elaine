@@ -476,7 +476,7 @@ def ported_block(game_block: dict):
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
-ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal"]
+ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -494,6 +494,10 @@ PORTED_ITEMS = {
     # useOn: growCrop - what the block it is used on makes of it (BONEMEAL below; server/crops.cpp). Its other
     # half, growWaterPlant - seagrass and corals on the ground under water - is not done.
     "BoneMealItem": ("kBoneMeal", {"useOn"}),
+    # inventoryTick: whoever carries a map is on it, is told what it shows, and - with it in a hand - draws
+    # what is around (server/maps.cpp). useOn - a banner's mark - and onCraftedPostProcess - a map made
+    # larger or locked at a table - are not done: nothing here crafts with a map or marks one.
+    "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
 }
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they

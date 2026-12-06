@@ -1060,9 +1060,38 @@ over the chunks that are loaded) is what a table's `location_check` is asked abo
 is not shown such a chest (`RandomizableContainerBlockEntity.canOpen`) and is told so over the
 hotbar. Known differences: a table that is not one of the jar's tables of containers - a data
 pack's, or one of another kind that a command named - fills nothing, where vanilla would run the
-second; nothing else reads a chest's slots yet (no hopper, no comparator), so nothing else fills
-one; and a table's map to a structure is not made (`exploration_map`: the stack is thrown away,
-which is what vanilla does where no structure is found).
+second; and nothing else reads a chest's slots yet (no hopper, no comparator), so nothing else
+fills one.
+
+**A map out of a loot table** (`server/maps.*`). Five tables make maps (`exploration_map`): a
+shipwreck's and an ocean ruin's lead to a buried treasure, an abandoned camp's to other camps, a
+mansion, an ancient city. Vanilla looks for the structure while it fills the chest, on the
+server's thread - `ChunkGenerator.findNearestMapStructure`, which for a rare structure is seconds
+of a server that stands still. Here the search is the record `/locate` uses (`worldgen::Search`),
+taken by a worker a few milliseconds at a time, so the filling has to wait for it: `unpack_loot`
+runs the table *dry* first (the draws that decide which maps a table makes do not depend on where
+the maps lead), queues one search a map behind the commands' searches, and answers "not yet";
+`Game::MapWork` remembers the chest, who clicked and how. When the last answer is back the table
+is run for good, with the answers at hand, and the screen opens for who asked - some ticks after
+the click; a chest that was broken meanwhile spills what the table made where it stood. A map
+that passes over known structures (`skip_existing_chunks`, the default) asks the search to leave
+out every start a map was made to before and the start the chest itself stands in
+(`claimStructureAt`): vanilla counts that in the start (`StructureStart.references`, saved with the
+chunk), here it is a list of the world's (`world.json`, `map_starts`) - a start has no file of its
+own here. The worker also asks the generator for the biome of each of the map's 128 x 128 points
+(`renderBiomePreviewMap`: orange water, brown shores), which on the tick thread would be tens of
+milliseconds. The map itself is `MapItemSavedData`: `MapData`, by its number in `Game::maps_`
+(`MapIndex`: the count is the world's), a file a map. Who carries one is a `Holder` of it (by
+uuid): `tick_maps` puts the player's mark on (and takes away who left or wears a carved pumpkin),
+adds the stack's own marks once a patch, draws the world on a map that is in a hand
+(`map_draw`, `MapItem.update`: a sixteenth of the columns a tick), and sends each holder what
+changed for it - the dirty rectangle of colours, and the marks every fifth tick they are due.
+Known differences: a point whose chunk is not loaded is not drawn (vanilla's `level.getChunk`
+loads it - a map does not make this server generate terrain); ice that forms and snow that falls
+are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;
+a chest whose chunk is unloaded while its search is out is filled at the next click by a new
+search, which passes over what the first one found; and nothing makes any other map (an empty
+map used, a cartography table), hangs one in a frame or marks one with a banner.
 
 `Game::set_block` is the one door every block change of the game goes through, and the port of
 what `LevelChunk.setBlockState` and `Level.setBlock` do around a change: the old block's block

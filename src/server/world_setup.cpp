@@ -143,6 +143,19 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                 out.time.clocks[i] = read;
         }
     }
+    if (ok) {  // the maps: how many there are, and where they led
+        if (yyjson_val* last = yyjson_obj_get(root, "last_map"); yyjson_is_int(last))
+            out.last_map = static_cast<i32>(std::max<i64>(-1, yyjson_get_sint(last)));
+        usize at, count;
+        yyjson_val* start;
+        yyjson_arr_foreach(yyjson_obj_get(root, "map_starts"), at, count, start) {
+            yyjson_val* name = yyjson_arr_get(start, 0);
+            if (yyjson_arr_size(start) != 3 || !yyjson_is_str(name)) continue;
+            out.map_starts.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
+                                      static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 1))),
+                                      static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 2)))});
+        }
+    }
     if (ok) {  // a sequence is two numbers, or it is not kept: it begins anew when it is asked for
         yyjson_val* sequences = yyjson_obj_get(root, "random_sequences");
         usize at, count;
@@ -222,6 +235,16 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.lo));
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.hi));
             yyjson_mut_obj_add(sequences, yyjson_mut_strncpy(doc, s.name.data(), s.name.size()), words);
+        }
+    }
+    if (info.last_map >= 0) yyjson_mut_obj_add_int(doc, root, "last_map", info.last_map);
+    if (!info.map_starts.empty()) {
+        yyjson_mut_val* starts = yyjson_mut_obj_add_arr(doc, root, "map_starts");
+        for (const WorldInfo::MapStart& s : info.map_starts) {
+            yyjson_mut_val* start = yyjson_mut_arr_add_arr(doc, starts);
+            yyjson_mut_arr_add_strcpy(doc, start, s.structure.c_str());
+            yyjson_mut_arr_add_int(doc, start, s.cx);
+            yyjson_mut_arr_add_int(doc, start, s.cz);
         }
     }
     char* text = yyjson_mut_write(doc, YYJSON_WRITE_PRETTY, nullptr);

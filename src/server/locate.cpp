@@ -27,6 +27,7 @@ struct Game::Locating {
     bool tag;
     worldgen::Search search;
     u64 began_ns;
+    MapWork* map = nullptr;  // not a command's: a container's map, and nobody is told in words
 };
 
 Game::LocatingList::LocatingList() = default;
@@ -76,7 +77,7 @@ i32 Game::locate_structure(cmd::Invocation& in, std::string_view id, bool tag) {
     asked->search.z = static_cast<i32>(std::floor(in.source.z));
     asked->began_ns = base::now_ns();
     locating_.waiting.push_back(std::move(asked));
-    if (locating_.waiting.size() == 1) send_locating();
+    if (!locating_.out) send_locating();
     return 1;
 }
 
@@ -106,9 +107,38 @@ void Game::locate_done(base::Task& t) {
         g.send_locating();
         return;
     }
-    g.answer_locating(l);
-    g.locating_.waiting.erase(g.locating_.waiting.begin());
-    if (!g.locating_.waiting.empty()) g.send_locating();
+    if (l.map) {  // (what it found may ask for the next search: it is no longer the first in line then)
+        MapWork* const work = l.map;
+        worldgen::Search search = std::move(l.search);
+        g.locating_.waiting.erase(g.locating_.waiting.begin());
+        g.map_located(*work, search);
+    } else {
+        g.answer_locating(l);
+        g.locating_.waiting.erase(g.locating_.waiting.begin());
+    }
+    if (!g.locating_.waiting.empty() && !g.locating_.out) g.send_locating();
+}
+
+// ExplorationMapFunction's search, by the queue the commands' searches wait in: `search` is what the
+// map asks, and Game::map_located is told what came of it.
+void Game::queue_map_search(MapWork& work, worldgen::Search&& search) {
+    auto asked = std::make_unique<Locating>();
+    asked->game = this;
+    asked->search = std::move(search);
+    asked->began_ns = base::now_ns();
+    asked->map = &work;
+    locating_.waiting.push_back(std::move(asked));
+    if (!locating_.out) send_locating();
+}
+
+// A filling that is given up while its search waits: the search goes with it (unless a worker has it -
+// then it is the first in line, and comes back to nobody).
+// True: a worker has one of them still.
+bool Game::forget_map_searches(MapWork& work) {
+    for (usize i = locating_.waiting.size(); i-- > (locating_.out ? 1u : 0u);)
+        if (locating_.waiting[i]->map == &work)
+            locating_.waiting.erase(locating_.waiting.begin() + static_cast<std::ptrdiff_t>(i));
+    return locating_.out && !locating_.waiting.empty() && locating_.waiting.front()->map == &work;
 }
 
 // LocateCommand.showLocateResult, or ERROR_STRUCTURE_NOT_FOUND.

@@ -66,6 +66,7 @@ void Game::save_time() {
     for (u32 i = 0; i < kClocks; ++i) now.clocks[i] = clocks_[i];
     const std::string json = world_json(info_, now);
     files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
+    save_maps();  // (with what the world knows of them: their count, where they led)
 }
 
 // ---------------------------------------------------------------------------- the tick rate

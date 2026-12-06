@@ -212,6 +212,7 @@ set(MC_GAME_SOURCES
   src/server/transformers.cpp
   src/server/time.cpp
   src/server/locate.cpp
+  src/server/maps.cpp
 )
 add_library(core STATIC
   ${MC_GAME_SOURCES}
@@ -394,6 +395,7 @@ if(MC_TESTS)
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/chest_loot_test.cpp
+      tests/unit/map_test.cpp
       tests/unit/inventory_test.cpp
       tests/unit/container_test.cpp
       tests/unit/command_test.cpp

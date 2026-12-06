@@ -652,6 +652,7 @@ i32 chest_table(std::string_view name) {
                                             [](const rows::Chest& c, std::string_view n) { return c.name < n; });
     return at != std::end(rows::kChests) && at->name == name ? static_cast<i32>(at - rows::kChests) : -1;
 }
+bool makes_maps(u32 index) { return index < std::size(rows::kChests) && rows::kChests[index].maps; }
 std::string_view chest_table_name(u32 index) {
     return index < std::size(rows::kChests) ? rows::kChests[index].name : std::string_view();
 }

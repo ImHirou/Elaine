@@ -292,6 +292,7 @@ PIECE_BIOMES = {
     "kMineshaftBlocking": "mineshaft_blocking",   # MineShaftPiece.isInInvalidLocation
     "kMoreFrequentDrowned": "more_frequent_drowned_spawns",   # Drowned.finalizeSpawn: where a drowned with a trident has no mount
     "kMonumentSurrounding": "required_ocean_monument_surrounding",   # OceanMonumentStructure.findGenerationPoint
+    "kWaterOnMapOutlines": "water_on_map_outlines",   # MapItem.renderBiomePreviewMap: what a map nobody has been on draws as water
 }
 
 

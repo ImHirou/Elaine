@@ -1322,6 +1322,7 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         "state_outline.bin": bytes(outline_col),
         "state_random.bin": bytes(random_ticks),
         "state_sturdy_full.bin": bytes(cols["sturdy_full"]),
+        "state_map_color.bin": bytes(cols["map_color"]),
         "state_sturdy_center.bin": bytes(cols["sturdy_center"][i] | (0x40 if st["solid"][i] else 0) |
                                          (0x80 if full_below[coll[i]] else 0) for i in range(n)),
         "state_connect.bin": bytes(connect),
@@ -1436,6 +1437,11 @@ inline constexpr unsigned char kSturdyFull[] = {
 };
 inline constexpr unsigned char kSturdyCenter[] = {
 #embed "state_sturdy_center.bin"
+};
+// BlockState.getMapColor: the MapColor a map draws the state with, by its id (0: none - a map looks
+// through it at what is below).
+inline constexpr unsigned char kMapColor[] = {
+#embed "state_map_color.bin"
 };
 inline constexpr unsigned char kConnect[] = {
 #embed "state_connect.bin"

@@ -1040,6 +1040,34 @@ class LootCompiler:
             self.table_ids[name] = self.pools_of(t)
         return self.table_ids[name]
 
+    def makes_maps(self, table: int, seen: tuple = ()) -> bool:
+        """Whether a function of the table - or of a table it names - is an exploration_map."""
+        if table in seen:
+            return False
+        maps = {i for i, f in enumerate(self.funcs) if f[0] == "kExplorationMap"}
+
+        def any_in(first: int, n: int) -> bool:
+            for ref in self.refs[first:first + n]:
+                f = self.funcs[ref]
+                if ref in maps or (f[0] == "kFiltered" and any_in(f[6], f[4] + f[5])):
+                    return True
+            return False
+
+        def entry_has(e: int) -> bool:
+            kind, n, _, a, refs, _ = self.entries[e]
+            if kind == "kAlternatives":
+                return any(entry_has(c) for c in self.refs[refs:refs + n])
+            if kind == "kTable":
+                return any_in(refs, n) or self.makes_maps(a, seen + (table,))
+            return kind == "kItem" and any_in(refs, n)
+        pools, funcs, npools, nfuncs = self.tables[table]
+        if any_in(funcs, nfuncs):
+            return True
+        for cond, entries, ne, lo, hi, first, n in self.pools[pools:pools + npools]:
+            if any_in(first, n) or any(entry_has(e) for e in self.refs[entries:entries + ne]):
+                return True
+        return False
+
     def emit_enchantments(self, item_ids: dict) -> str:
         """What EnchantmentHelper.selectEnchantment asks of an enchantment, and of an item (its ENCHANTABLE value)."""
         def items(spec) -> int:
@@ -1087,6 +1115,9 @@ class LootCompiler:
     def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, entity_most: int, cfloat32, interact: dict,
              chests: list, item_ids: dict) -> str:
         enchantments = self.emit_enchantments(item_ids)     # (first: it makes item sets, which are written out below)
+        if "minecraft:map_invisibility_equipment" not in self.item_tags:
+            die("the item tag #map_invisibility_equipment is gone: read MapItemSavedData.hasMapInvisibilityItemEquipped again")
+        hides = self.set_of(self.item_tags["minecraft:map_invisibility_equipment"])
         o = [hdr, """
 // The loot tables of blocks and of entities (data/minecraft/loot_table/blocks, entities), as rows for
 // server/loot.cpp: a table is pools, a pool so many rolls over its entries behind a condition, an entry an
@@ -1202,6 +1233,7 @@ struct Enchantment {
 struct Chest {
     std::string_view name;
     unsigned short table;
+    bool maps;  // one of its functions - or of a table it names - is a kExplorationMap
 };
 """)
         o.append(f"inline constexpr Cond kConds[{max(len(self.conds), 1)}] = {{\n")
@@ -1234,8 +1266,10 @@ struct Chest {
         o.extend(f'    {{"{dest}", {dec}, {zoom}, {radius}, {"true" if skip else "false"}}},\n' for dest, dec, zoom, radius, skip in self.maps)
         o.append("};\n")
         o.append(enchantments)
+        o.append(f"// ItemTags.MAP_INVISIBILITY_EQUIPMENT (kItemSets): who wears one of these is on nobody's map.\n"
+                 f"inline constexpr unsigned short kHidesFromMaps = {hides};\n")
         o.append(f"// The tables of containers, sorted by name.\ninline constexpr Chest kChests[{len(chests)}] = {{\n")
-        o.extend(f'    {{"{name}", {at}}},\n' for name, at in chests)
+        o.extend(f'    {{"{name}", {at}, {"true" if self.makes_maps(at) else "false"}}},\n' for name, at in chests)
         o.append("};\n")
         o.append(f"// The table of a block, by block id.\ninline constexpr unsigned short kTableOf[{len(tables)}] = {{\n")
         for k in range(0, len(tables), 24):

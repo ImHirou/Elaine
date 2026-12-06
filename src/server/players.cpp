@@ -296,6 +296,8 @@ void Game::tick_players() {
             dirty_[pi] &= static_cast<u8>(~kEquipDirty);
             show_equipment(pi);
         }
+        // Inventory.tick, of what ticks there: a map (and nothing, in a world that has none).
+        if (UNLIKELY(!maps_.empty())) tick_maps(pi);
     }
     std::copy_n(ents_.yaw, n, ents_.head_yaw);  // Player.aiStep: yHeadRot = getYRot()
     // ...then it touches what is around it (items), and Player.tick ends with the pose.

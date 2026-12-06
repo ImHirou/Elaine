@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Maps: what a map shows, and who is told. From the 26.3 jar:
+//   MapItemSavedData (createFresh, tickCarriedBy, addDecoration and what it asks,
+//   HoldingPlayer.nextUpdatePacket), MapItem.update and renderBiomePreviewMap, MapColor.
+//
+// A map is a square of 128 x 128 colours over a square of the world - a block a point at scale 0,
+// two at 1, sixteen at 4 - and marks on it: whoever carries it, and what the stack that names it
+// brought along (the cross of a treasure map). What is here is what a map out of a loot table
+// needs: nothing marks a map with a banner, hangs one in a frame, locks or enlarges one.
+//
+// The pure half is here, so that it can be asked without a game; who carries what, the files and
+// the packets are the game's (server/maps.cpp).
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "base/types.hpp"
+#include "item/components.hpp"
+#include "world/dimension.hpp"
+
+namespace server {
+
+struct MapData {
+    static constexpr i32 kSide = 128;
+
+    // MapDecoration, by the name the map keeps it under: a player's, or the stack's own ("+").
+    struct Decoration {
+        std::string key;
+        u8 type;  // map_decoration_type
+        i8 x, y;  // from the middle, in half points
+        i8 rot;   // sixteenths of a turn
+        bool same(const Decoration& o) const { return type == o.type && x == o.x && y == o.y && rot == o.rot; }
+    };
+    // MapItemSavedData.HoldingPlayer: what one who carries it has still to be told, and where its
+    // drawing stands.
+    struct Holder {
+        Uuid who;
+        std::string name;        // ...by which it is on the map (Player.getPlainTextName)
+        bool dirty_data = true;  // (who begins to carry it is told all of it)
+        i32 min_x = 0, min_y = 0, max_x = kSide - 1, max_y = kSide - 1;
+        bool dirty_decorations = true;
+        i32 tick = 0;
+        i32 step = 0;
+    };
+
+    i32 center_x = 0, center_z = 0;
+    u8 scale = 0;  // 0..4: a point is 1 << scale blocks
+    bool tracking = true, unlimited = true, locked = false;
+    bool unsaved = true;                  // its colours are not what its file holds
+    item::PatchId statics = 0;            // the stack's patch whose MAP_DECORATIONS were put on last (0: none yet)
+    std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
+    std::vector<Holder> carried_by;
+    u8 colors[kSide * kSide] = {};
+
+    Holder* find_holder(const Uuid& who);
+    Holder& holder(const Uuid& who);  // getHoldingPlayer: the one there is, or a new one
+    // updateColor / setColor: the point is that colour, and whoever carries the map is to be told.
+    bool update_color(i32 x, i32 y, u8 color);
+    bool has(std::string_view key) const;
+    // addDecoration: a mark of that kind for what stands at (x, z) in the world, turned `yrot`
+    // degrees - where the map has room for it, and no mark where it has none.
+    void add_decoration(u32 type, std::string_view key, double x, double z, double yrot);
+    void remove_decoration(std::string_view key);
+};
+
+// MapColor.getPackedId: a colour and one of its four shades, as a map holds a point.
+namespace map_color {
+inline constexpr u32 kNone = 0, kWater = 12, kOrange = 15, kBrown = 26;  // MapColor.NONE, WATER, COLOR_ORANGE, COLOR_BROWN, by id
+inline constexpr u32 kLow = 0, kNormal = 1, kHigh = 2, kLowest = 3;      // MapColor.Brightness, by id
+constexpr u8 packed(u32 color, u32 brightness) { return static_cast<u8>(color << 2 | (brightness & 3)); }
+}  // namespace map_color
+
+// The id of a map_decoration_type by its name ("minecraft:player"); 0xFF: there is none.
+u32 map_decoration_type(std::string_view name);
+
+// MapItem.renderBiomePreviewMap, once the biomes are known: `watery` says of each of the map's
+// 128 x 128 points whether its biome is one maps draw as water - the shores come out brown, the
+// water orange and striped. (Only the points that get a colour are set.)
+void map_preview(const u8* watery, MapData& map);
+
+// MapItem.update: what the world looks like from above around (x, z), drawn onto the map - a
+// sixteenth of its columns a call, more where the last column changed. A point whose chunk is not
+// loaded stays as it is (vanilla loads the chunk).
+void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& world, double x, double z);
+
+}  // namespace server
