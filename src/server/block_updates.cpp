@@ -384,6 +384,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kNetherWart: return can_survive(state, pos) ? state : world::kAir;
         case block_kind::kPropagule:
         case block_kind::kLeaves: return tree_update(state, info, pos, dir, neighbour);  // server/trees.cpp
+        case block_kind::kHangingRoots: return dir == world::kUp && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kAttachedStem:  // AttachedStemBlock: its fruit gone, it is a grown stem again
             if (dir == world::kNorth + (state - info.first_state) && world::block_of(neighbour) != world::block_of(info.alt[0]))
                 return info.alt[1];
@@ -482,6 +483,8 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kSapling:
         case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
+        case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
+            return world::face_sturdy(state_for_client({pos.x, pos.y + 1, pos.z}), world::kDown);
         case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
             return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
         case block_kind::kCrop: return crop_survives(info, pos);
@@ -624,8 +627,9 @@ void Game::random_tick(BlockState state, BlockPos pos) {
             break;
         case block_kind::kSapling:
         case block_kind::kPropagule:
-        case block_kind::kLeaves: tick_tree(state, pos); break;  // server/trees.cpp
-        default: tick_grower(state, pos); break;                 // server/growers.cpp
+        case block_kind::kLeaves: tick_tree(state, pos); break;          // server/trees.cpp
+        case block_kind::kFlowerPot: tick_pot(state, info, pos); break;  // server/pots.cpp
+        default: tick_grower(state, pos); break;                         // server/growers.cpp
     }
 }
 

@@ -517,6 +517,7 @@ TREE_FLAGS = [
     ("kHasDistance", "leaves", "...and it has leaves' `distance` itself: one more than it is further (props::leaves)"),
     ("kFlower", "#flowers", "near a sapling, the tree may come with a nest of bees (TreeGrower.hasFlowers)"),
     ("kHoldsPropagule", "#supports_hanging_mangrove_propagule", "a propagule hangs under it (MangrovePropaguleBlock.canSurvive)"),
+    ("kLetsSkyDown", "sky_down", "BlockState.propagatesSkylightDown(): netherrack under it takes bone meal (NetherrackBlock)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -1082,6 +1083,8 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         if rule == "full_water":   # "fluidState.is(FluidTags.WATER) && fluidState.isFull()": getAmount() == 8
             return [fluid_ids[fluid_states[cols["fluid_state"][i]]["fluid"]] in water and fluid_states[cols["fluid_state"][i]]["amount"] == 8
                     for i in range(n)]
+        if rule == "sky_down":
+            return [bool(st["propagates_skylight_down"][i]) for i in range(n)]
         if rule == "leaves":   # "state.hasProperty(BlockStateProperties.DISTANCE)": the property leaves have, and nothing else
             has = {k for k, x in enumerate(ext_blocks)
                    if any(q["name"] == "distance" and q["values"] == [str(d) for d in range(1, 8)] for q in game["blocks"][x["name"]]["properties"])}
@@ -1842,6 +1845,8 @@ namespace proto::gen {
     drop_hooks = ("dropFromExplosion", "onExplosionHit", "getExplosionResistance", "getDrops", "getSpeedFactor",
                   "getBounceRestitution")
     default_states = {b["name"]: b["default_state"] for b in ext_blocks}
+    meals: list = []    # (first state, meal::k*, a state, block)
+    pots: list = []     # (item, the potted block's state, block)
 
     def default_of(block_name: str) -> int:
         if block_name not in default_states:
@@ -1990,6 +1995,20 @@ namespace proto::gen {
             alt = [default_of(gb["fields"]["baseBlock"]), 0, 0]
         elif own_kind in gen_game.PLANT_KINDS:
             alt = (support_of[name] + [0, 0])[:3]
+        elif own_kind == "kFlowerPot":
+            # FlowerPotBlock.potted: alt = [the item of what is in it (0: the empty pot), of an eyeblossom's pot the
+            # pot of the other one (FlowerPotBlock.opposite), 1 where the one in it is open].
+            potted = gb["fields"]["potted"]
+            if potted != "minecraft:air":
+                content = next(x for x in ext_blocks if x["name"] == potted)
+                if content["item"] == "minecraft:air":
+                    die(f"{name}: what is in the pot has no item")
+                other = {"minecraft:open_eyeblossom": "minecraft:potted_closed_eyeblossom",
+                         "minecraft:closed_eyeblossom": "minecraft:potted_open_eyeblossom"}.get(potted)
+                alt = [item_ids[content["item"]], default_of(other) if other else 0, 1 if potted == "minecraft:open_eyeblossom" else 0]
+                pots.append((item_ids[content["item"]], b["default_state"], name))
+            if any(st["randomly_ticking"][s["id"]] for s in blocks[name]["states"]) != ("eyeblossom" in potted):
+                die(f"{name}: FlowerPotBlock.isRandomlyTicking is not 'an eyeblossom is in it'")
         elif own_kind == "kLeaves":
             # MangroveLeavesBlock takes bone meal: alt = [1, MangrovePropaguleBlock.createNewHangingPropagule() - the
             # propagule that hangs, of no age, dry: its first state but for `waterlogged` (props::propagule)].
@@ -2030,6 +2049,18 @@ namespace proto::gen {
                         into, ext_items.get(into["item"]), ported_of[nxt]):
                     die(f"{name}: weathers into {nxt}, which has other properties or cannot be in the world")
                 next_stage = first[nxt]
+        # ...and what its class does with bone meal, where the kind does not say (gen_game.MEALS). `to`: the state
+        # the class names - what it grows into, puts beside or under itself, or must stand on.
+        if (kind or ported) and "BonemealableBlock" in gb["interfaces"]:
+            how = next((gen_game.MEALS[c] for c in gb["class"] if c in gen_game.MEALS), None)
+            if how:
+                to = {"kTallGrass": lambda: default_of("minecraft:large_fern" if name == "minecraft:fern" else "minecraft:tall_grass"),
+                      "kShortDryGrass": lambda: default_of("minecraft:tall_dry_grass"),
+                      "kTallDryGrass": lambda: default_of("minecraft:short_dry_grass"),
+                      "kRootedDirt": lambda: default_of("minecraft:hanging_roots"),
+                      "kFungus": lambda: default_of(gb["fields"]["requiredBlock"]),
+                      "kBush": lambda: b["default_state"]}.get(how, lambda: 0)()
+                meals.append((first[name], how, to, name))
         # BoneMealItem.growCrop asks the block: one that can be in the world is either ported for it, or named.
         if (kind or ported) and "BonemealableBlock" in gb["interfaces"] and not any(
                 c in gen_game.BONEMEAL or c in gen_game.UNPORTED_BONEMEAL for c in gb["class"]):
@@ -2057,10 +2088,29 @@ namespace proto::gen {
                  f"block_kind::{own_kind}, "
                  f"{be_ids[be] if be is not None else 'kNoBlockEntity'}, {weather}, {wet_stride.get(name, 0)}}},  "
                  f"// {name.split(':', 1)[1]}\n")
+    kinds_of_meal = list(dict.fromkeys(gen_game.MEALS.values()))
+    meal_table = ["// BoneMealItem.growCrop of the blocks whose kind does not say what bone meal does to them (gen_game.MEALS):\n"
+                  "// the first state of the block, what its class does (server/bone_meal.cpp), and the state the class names.\n"
+                  "namespace meal {\nenum : unsigned char { kNone, " + ", ".join(kinds_of_meal) + " };\n"
+                  "struct Row {\n    unsigned short first_state;\n    unsigned char how;\n    unsigned short to;\n};\n"
+                  f"inline constexpr Row kRows[{len(meals)}] = {{\n"]
+    for state, how, to, name in sorted(meals):
+        meal_table.append(f"    {{{state}, {how}, {to}}},  // {name.split(':', 1)[1]}\n")
+    meal_table.append("};\n}  // namespace meal\n\n// FlowerPotBlock.POTTED_BY_CONTENT: the item of a plant, and the pot with it in.\n"
+                      "namespace pot {\nstruct Row {\n    unsigned short item, state;\n};\n"
+                      f"inline constexpr Row kRows[{len(pots)}] = {{\n")
+    for item, state, name in sorted(pots):
+        meal_table.append(f"    {{{item}, {state}}},  // {name.split(':', 1)[1]}\n")
+    meal_table.append("};\n}  // namespace pot\n\n")
     if no_bone_meal:
         die(f"BonemealableBlock classes of blocks that can be in the world, in neither gen_game.BONEMEAL nor "
             f"UNPORTED_BONEMEAL: {sorted(no_bone_meal)}")
     t.append("};\n\n")
+    # (Small, and read by the game's own files: with the layouts, not with the cold tables.)
+    closing = "\n}  // namespace proto::gen\n"
+    if not files["block_info.hpp"].endswith(closing):
+        die("gen.py: block_info.hpp does not end as the bone meal's table expects")
+    files["block_info.hpp"] = files["block_info.hpp"][:-len(closing)] + "\n" + "".join(meal_table) + closing.lstrip("\n")
 
     itf = {name: value for name, value, _ in ITEM_FLAGS}
     damage_tags = vanilla.tags("damage_type")

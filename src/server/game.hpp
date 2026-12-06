@@ -972,10 +972,25 @@ class Game {
     world::BlockState chorus_plant_at(proto::BlockPos pos) const;
     void tick_chorus_flower(world::BlockState state, proto::BlockPos pos);
     // ---- trees in the live world (server/trees.cpp)
+    bool live_begin(proto::BlockPos around);
+    bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
+    world::BlockState live_block(proto::BlockPos pos);
+    void live_set(proto::BlockPos pos, world::BlockState state, u32 flags);
+    u32 live_biome(proto::BlockPos pos);
+    u32 live_int(u32 bound);
+    float live_float();
+    void live_end();
     bool grow_feature(u32 feature, proto::BlockPos origin);
+    bool meal_azalea(world::BlockState state, proto::BlockPos pos);
+    i32 feature_of(const world::BlockInfo& info, i32* radius) const;
+    void meal_grass(world::BlockState state, proto::BlockPos pos);
+    void meal_nylium(proto::BlockPos above);
+    // ---- bone meal on what has no kind of its own for it, and flower pots (server/bone_meal.cpp, server/pots.cpp)
+    bool meal_other(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void tick_pot(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool flowers_near(proto::BlockPos pos) const;
     bool sapling_square(world::BlockState state, proto::BlockPos pos, proto::BlockPos& corner) const;
-    bool grow_tree(world::BlockState state, proto::BlockPos pos);
+    bool grow_tree(u32 grower, world::BlockState state, proto::BlockPos pos);
     void advance_tree(world::BlockState state, proto::BlockPos pos);
     bool propagule_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState propagule_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1071,6 +1086,7 @@ class Game {
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand, u32 face);
     Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
+    Used use_pot(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);  // (server/pots.cpp)
     Used use_grower(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
                     u32 hand);  // (server/growers.cpp)
     // ---- buckets (server/buckets.cpp)

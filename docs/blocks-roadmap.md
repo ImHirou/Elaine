@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 916 blocks today. This file is that list, block class by block class,
+of what is **done**: 957 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -174,7 +174,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
 - [x] **SnowyBlock** (1) - `getStateForPlacement`, `updateShape`  
   podzol
 
-## 3. Support: blocks that need something to stand on or hang from (51 of 81 blocks)
+## 3. Support: blocks that need something to stand on or hang from (52 of 81 blocks)
 
 Needs: `canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); each class is its own rule of placement and its own drops. Survival drops need loot tables with a tool.
 
@@ -222,7 +222,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   firefly_bush
 - [ ] **FrogspawnBlock** (1) - `canSurvive`, `entityInside`, `onPlace`, `tick`, `updateShape`  
   frogspawn
-- [ ] **HangingRootsBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **HangingRootsBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   hanging_roots
 - [ ] **LadderBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   ladder
@@ -438,11 +438,11 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
 - [x] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
-## 7. Blocks that answer a click without a menu (51 of 136 blocks)
+## 7. Blocks that answer a click without a menu (91 of 136 blocks)
 
 Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand changes, the block changes state, a sound plays.
 
-- [ ] **FlowerPotBlock** (40) - `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`, `useItemOn`, `useWithoutItem`  
+- [x] **FlowerPotBlock** (40) - `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`, `useItemOn`, `useWithoutItem`  
   flower_pot, potted_torchflower, potted_oak_sapling, potted_spruce_sapling, potted_birch_sapling, potted_jungle_sapling, potted_acacia_sapling, potted_cherry_sapling, potted_dark_oak_sapling, potted_pale_oak_sapling, potted_poplar_sapling, potted_mangrove_propagule, potted_fern, potted_dandelion, potted_golden_dandelion, potted_poppy, potted_blue_orchid, potted_allium, potted_azure_bluet, potted_red_tulip, potted_orange_tulip, potted_white_tulip, potted_pink_tulip, potted_oxeye_daisy, potted_cornflower, potted_lily_of_the_valley, potted_wither_rose, potted_red_mushroom, potted_brown_mushroom, potted_dead_bush, potted_cactus, potted_bamboo, potted_crimson_fungus, potted_warped_fungus, potted_crimson_roots, potted_warped_roots, potted_azalea_bush, potted_flowering_azalea_bush, potted_open_eyeblossom, potted_closed_eyeblossom
 - [x] **DoorBlock** (18) - `canSurvive`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   oak_door, iron_door, spruce_door, birch_door, jungle_door, acacia_door, cherry_door, dark_oak_door, pale_oak_door, mangrove_door, poplar_door, bamboo_door, crimson_door, warped_door, waxed_copper_door, waxed_exposed_copper_door, waxed_weathered_copper_door, waxed_oxidized_copper_door

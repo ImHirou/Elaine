@@ -24,12 +24,13 @@
 // of a log beside it (neighborChanged) could change before the tree reads it. Nothing ported does.
 //
 // What is NOT here:
-//   * the azalea's tree and the huge mushroom out of bone meal - the same road (grow_feature), not taken yet;
 //   * game events, and the sound of leaves (animateTick is the client's).
 #include "server/game.hpp"
 #include "worldgen/feature.hpp"
 #include "worldgen/generator.hpp"
 #include "worldgen/shape.hpp"
+
+#include <optional>
 
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -51,7 +52,16 @@ struct LiveFeatures {
     // RandomState's seeds, of a world whose chunks the overworld's generator does not make (a flat one):
     // a Region is one of a world. Nothing a tree does asks it.
     std::unique_ptr<worldgen::Overworld> overworld;
-    std::vector<i32> trace;  // x, y, z, state of every block the feature set, in that order
+    std::vector<i32> trace;  // x, y, z, state of every block the features set, in that order...
+    std::vector<u32> flags;  // ...and how each was set (Region::set_trace_flags)
+    u64 folded = 0;
+    struct Edge {  // a tree that was placed: its box and which blocks of it are the tree (TreeFeature.updateLeaves)
+        i32 box[6];
+        std::vector<u64> shape;
+    };
+    std::vector<Edge> edges;
+    worldgen::FeatureRandom source{worldgen::XoroshiroRandom{u64{0}, u64{0}}};
+    std::optional<worldgen::Region> at;  // between live_begin and live_end
 };
 void LiveFeaturesFree::operator()(LiveFeatures* p) const { delete p; }
 
@@ -92,16 +102,18 @@ u32 distance_at(BlockState s) {
 
 // ---------------------------------------------------------------------------- a feature in the live world
 
-// Feature.place(level, generator, random, origin) of a row of the features' table. False: it placed nothing -
-// or the chunks around are not all there, which vanilla would wait for.
-bool Game::grow_feature(u32 feature, BlockPos origin) {
+// The chunks around `around` are lent to a Region, for features to be placed in and for whoever places them to
+// read what they made (live_block): nothing of it is in the world until live_end. False - and nothing begun -
+// where the chunks around are not all there, which vanilla would wait for.
+bool Game::live_begin(BlockPos around) {
     if (world_.min_y() != worldgen::Region::kMinY || world_.sections() != worldgen::Terrain::kSections) return false;
-    const i32 cx = origin.x >> 4, cz = origin.z >> 4;
+    const i32 cx = around.x >> 4, cz = around.z >> 4;
     const world::Chunk* live[9];
     for (i32 i = 0; i < 9; ++i)
         if (!(live[i] = world_.find(cx - 1 + i % 3, cz - 1 + i / 3))) return false;
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
+    DCHECK(!lf.at);
     if (!noise_generator_ && !lf.overworld) lf.overworld = std::make_unique<worldgen::Overworld>(info_.seed);
     world::GenChunk* chunks[9];
     for (u32 i = 0; i < 9; ++i) {
@@ -109,7 +121,13 @@ bool Game::grow_feature(u32 feature, BlockPos origin) {
         const world::Chunk& c = *live[i];
         g.x = c.x, g.z = c.z;
         g.sections_count = static_cast<u8>(worldgen::Terrain::kSections);
-        for (u32 si = 0; si < worldgen::Terrain::kSections; ++si) g.sections[si] = c.sections[si];
+        for (u32 si = 0; si < worldgen::Terrain::kSections; ++si) {
+            g.sections[si] = c.sections[si];
+            // The biome of every cell, as the chunk has it (a flower of bone meal is its biome's).
+            const world::BiomeSection* cells = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
+            for (u32 cell = 0; cell < 64; ++cell)
+                g.cells[si * 64 + cell] = cells ? cells->palette[cells->index[cell]] : c.biome[si];
+        }
         // The heightmaps a live chunk keeps (the floor of the sea is not one of them: nothing here asks).
         for (u32 column = 0; column < 256; ++column) {
             g.height[world::heightmap::kWorldSurface][column] = static_cast<i16>(c.world_surface.get(column));
@@ -120,38 +138,74 @@ bool Game::grow_feature(u32 feature, BlockPos origin) {
         chunks[i] = &g;
     }
     lf.trace.clear();
-    // TreeFeature.BLOCK_UPDATE_FLAGS (19): told to the neighbours and the clients, the shapes around left as they are.
-    static constexpr u32 kTreeFlags = kUpdateNeighbors | kUpdateClients | kUpdateKnownShape;
-    bool placed;
-    {
-        worldgen::Region region(lf.region, noise_generator_ ? noise_generator_->world() : *lf.overworld, chunks, cx - 1, cz - 1,
-                                3, 3);
-        region.begin(cx, cz);
-        u64 folded = 0;
-        region.set_log(&folded);
-        region.set_trace(&lf.trace);
-        lf.work.edge_is_callers = true;
-        worldgen::Decorator decorator(region, lf.work);
-        // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
-        worldgen::FeatureRandom source{worldgen::XoroshiroRandom{random(), random()}};
-        placed = decorator.place_feature(feature, source, {origin.x, origin.y, origin.z});
-        // The sections are the world's again before the world changes.
-        region.discard();
-        for (world::GenChunk& g : lf.chunks)
-            for (u32 si = 0; si < worldgen::Terrain::kSections; ++si) g.sections[si] = world::Section{};
-        for (usize at = 0; at + 4 <= lf.trace.size(); at += 4) {
-            const BlockPos pos{lf.trace[at], lf.trace[at + 1], lf.trace[at + 2]};
-            const BlockState state = static_cast<BlockState>(lf.trace[at + 3]);
-            if (!set_block(pos, state, kTreeFlags)) continue;
-            // A block entity the feature filled in (a nest's bees): nothing here knows what it holds - it is
-            // kept as the tag a chunk in the making would save, like the nest of a tree that came with the world.
-            const u32 type = world::block_info_of(state).block_entity;
-            const std::span<const u8> tag = region.block_entity_tag(pos.x, pos.y, pos.z);
-            if (!tag.empty() && (world::flags_of(state) & st::kBlockEntity) && type < gen::block_entity_type::kCount &&
-                world_.block(pos.x, pos.y, pos.z) == state && !world_.block_entity(pos.x, pos.y, pos.z))
-                world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
-        }
+    lf.flags.clear();
+    lf.edges.clear();
+    lf.folded = 0;
+    lf.at.emplace(lf.region, noise_generator_ ? noise_generator_->world() : *lf.overworld, chunks, cx - 1, cz - 1, 3, 3);
+    lf.at->begin(cx, cz);
+    lf.at->set_log(&lf.folded);
+    lf.at->set_trace(&lf.trace);
+    lf.at->set_trace_flags(&lf.flags);
+    lf.work.edge_is_callers = true;
+    // (The level's own source in vanilla: which tree it is, is nobody's to foretell.)
+    lf.source.inner = worldgen::XoroshiroRandom{random(), random()};
+    return true;
+}
+
+// Feature.place(level, generator, random, origin) of a row of the features' table - or PlacedFeature.place of a
+// row of the placed features' - in what live_begin began.
+bool Game::live_place(u32 feature, BlockPos origin, bool is_placed) {
+    LiveFeatures& lf = *live_features_;
+    worldgen::Decorator decorator(*lf.at, lf.work);
+    const worldgen::Pos at{origin.x, origin.y, origin.z};
+    if (is_placed) return decorator.place(feature, lf.source, at, nullptr);
+    const bool placed = decorator.place_feature(feature, lf.source, at);
+    if (placed && ft::kFeatures[feature].type == ft::FeatureType::kTree) {
+        LiveFeatures::Edge& edge = lf.edges.emplace_back();
+        std::copy(lf.work.tree_box, lf.work.tree_box + 6, edge.box);
+        edge.shape = lf.work.shape;
     }
+    return placed;
+}
+
+// What a block is there, with what was placed since live_begin.
+BlockState Game::live_block(BlockPos pos) { return live_features_->at->block(pos.x, pos.y, pos.z); }
+void Game::live_set(BlockPos pos, BlockState state, u32 flags) {
+    live_features_->at->set_block(pos.x, pos.y, pos.z, state, flags);
+}
+u32 Game::live_biome(BlockPos pos) { return live_features_->at->biome(pos.x, pos.y, pos.z); }
+u32 Game::live_int(u32 bound) { return static_cast<u32>(live_features_->source.next_int(static_cast<i32>(bound))); }
+float Game::live_float() { return live_features_->source.next_float(); }
+
+// Every block that was set since live_begin is set in the world, in that order and with the flags it was set
+// with there (a tree's 19: the neighbours hear of it, their shapes are left alone); one that was broken
+// (Level.destroyBlock) breaks, seen and heard, and drops what it drops.
+void Game::live_end() {
+    LiveFeatures& lf = *live_features_;
+    worldgen::Region& region = *lf.at;
+    // The sections are the world's again before the world changes.
+    region.discard();
+    for (world::GenChunk& g : lf.chunks)
+        for (u32 si = 0; si < worldgen::Terrain::kSections; ++si) g.sections[si] = world::Section{};
+    static constexpr u32 kKnown = kUpdateNeighbors | kUpdateClients | kUpdateUnseen | kUpdateKnownShape | kUpdateSuppressDrops |
+                                  kUpdateMoveByPiston | kUpdateSkipContainer | kUpdateSkipOnPlace;
+    for (usize i = 0; i * 4 + 4 <= lf.trace.size(); ++i) {
+        const BlockPos pos{lf.trace[i * 4], lf.trace[i * 4 + 1], lf.trace[i * 4 + 2]};
+        const BlockState state = static_cast<BlockState>(lf.trace[i * 4 + 3]);
+        if (lf.flags[i] & worldgen::Region::kDestroyed) {
+            break_block(pos, true);
+            continue;
+        }
+        if (!set_block(pos, state, lf.flags[i] & kKnown)) continue;
+        // A block entity the feature filled in (a nest's bees): nothing here knows what it holds - it is
+        // kept as the tag a chunk in the making would save, like the nest of a tree that came with the world.
+        const u32 type = world::block_info_of(state).block_entity;
+        const std::span<const u8> tag = region.block_entity_tag(pos.x, pos.y, pos.z);
+        if (!tag.empty() && (world::flags_of(state) & st::kBlockEntity) && type < gen::block_entity_type::kCount &&
+            world_.block(pos.x, pos.y, pos.z) == state && !world_.block_entity(pos.x, pos.y, pos.z))
+            world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
+    }
+    lf.at.reset();
     for (world::GenChunk& g : lf.chunks) {
         g.marks.clear(), g.block_ticks.clear(), g.fluid_ticks.clear(), g.block_entities.clear();
         g.tags.clear(), g.notes.clear(), g.entities.clear();
@@ -160,10 +214,10 @@ bool Game::grow_feature(u32 feature, BlockPos origin) {
     // TreeFeature.place: StructureTemplate.updateShapeAtEdge(level, 3, shape, ...) - every face between a block
     // of the tree and one that is not: the one inside is asked its shape, then the one outside, and what
     // either becomes is set without telling its neighbours ("updateFlags & -2").
-    if (placed && ft::kFeatures[feature].type == ft::FeatureType::kTree) {
-        const i32* b = lf.work.tree_box;
+    for (LiveFeatures::Edge& edge : lf.edges) {
+        const i32* b = edge.box;
         const worldgen::ShapeBox box{b[0], b[1], b[2], b[3], b[4], b[5]};
-        worldgen::for_all_faces(worldgen::ShapeBits{lf.work.shape, box}, [&](i32 x, i32 y, i32 z, u32 dir) {
+        worldgen::for_all_faces(worldgen::ShapeBits{edge.shape, box}, [&](i32 x, i32 y, i32 z, u32 dir) {
             const BlockPos pos{x, y, z}, beside_pos = step(pos, dir);
             const BlockState state = world_.block(x, y, z), beside = world_.block(beside_pos.x, beside_pos.y, beside_pos.z);
             const BlockState made = update_shape(state, pos, dir, beside_pos, beside);
@@ -172,6 +226,13 @@ bool Game::grow_feature(u32 feature, BlockPos origin) {
             if (made_beside != beside) set_block(beside_pos, made_beside, kUpdateClients);
         });
     }
+}
+
+// One feature, at once: Feature.place in the live world. False: it placed nothing.
+bool Game::grow_feature(u32 feature, BlockPos origin) {
+    if (!live_begin(origin)) return false;
+    const bool placed = live_place(feature, origin, false);
+    live_end();
     return placed;
 }
 
@@ -205,9 +266,8 @@ bool Game::sapling_square(BlockState state, BlockPos pos, BlockPos& corner) cons
 
 // TreeGrower.growTree: the big tree where four stand in a square and the grower has one, else one of its
 // trees - with bees, perhaps, where flowers are near. The saplings make room first, and are back if no tree came.
-bool Game::grow_tree(BlockState state, BlockPos pos) {
-    const ft::Grower* g = grower_of(world::block_info_of(state));
-    if (!g) return false;
+bool Game::grow_tree(u32 grower, BlockState state, BlockPos pos) {
+    const ft::Grower* g = &ft::kGrowers[grower];
     // WeightedList.getRandom
     const auto pick = [&](u32 first, u32 count, i32 total) -> i32 {
         if (count == 0 || total <= 0) return -1;
@@ -253,9 +313,82 @@ void Game::advance_tree(BlockState state, BlockPos pos) {
     const u32 stride = stage_stride(info);
     if ((state - info.first_state) / stride % 2 == 0)
         set_block(pos, static_cast<BlockState>(state + stride), kUpdateAged);
-    else
-        grow_tree(state, pos);
+    else if (const ft::Grower* g = grower_of(info))
+        grow_tree(static_cast<u32>(g - ft::kGrowers), state, pos);
 }
+
+// AzaleaBlock, of BonemealableBlock: with room for its tree and no fluid over it, it takes the bone meal, and
+// nearly every other time is the tree (TreeGrower.AZALEA).
+bool Game::meal_azalea(BlockState state, BlockPos pos) {
+    const i32 top = pos.y + std::max(ft::kGrowers[ft::kAzaleaGrower].min_height, 0) + 2;
+    if (top < world_.min_y() || top > world_.max_y() || world::fluid_of(state_for_client({pos.x, pos.y + 1, pos.z})))
+        return false;
+    if (static_cast<double>(random_float()) < 0.45) grow_tree(ft::kAzaleaGrower, state, pos);
+    return true;
+}
+
+// The feature a block names (MushroomBlock.feature, NetherFungusBlock.feature, BonemealableFeaturePlacerBlock.feature):
+// its row of the features' table, or -1; `radius`: of a mushroom, its feature's foliage radius.
+i32 Game::feature_of(const BlockInfo& info, i32* radius) const {
+    for (const ft::BlockFeature& b : ft::kBlockFeatures)
+        if (b.first_state == info.first_state) {
+            if (radius) *radius = b.radius;
+            return b.feature;
+        }
+    return -1;
+}
+
+// GrassBlock.performBonemeal: a hundred and twenty-eight tries, each a walk of up to seven steps over the grass
+// from the block above - and where it ends in air, short grass (the placed feature grass_bonemeal) or, one time
+// in eight, one of the biome's flowers; short grass it comes upon is tall grass one time in ten.
+void Game::meal_grass(BlockState state, BlockPos pos) {
+    if (!live_begin(pos)) return;
+    const u32 grass_block = world::block_of(state);
+    const BlockInfo& short_grass = world::block_info_of(static_cast<BlockState>(gen::block::kShortGrass));
+    const BlockInfo& tall_grass = world::block_info_of(static_cast<BlockState>(gen::block::kTallGrass));
+    const BlockPos above{pos.x, pos.y + 1, pos.z};
+    for (u32 attempt = 0; attempt < 128; ++attempt) {
+        BlockPos test = above;
+        bool stopped = false;
+        for (u32 i = 0; i < attempt / 16 && !stopped; ++i) {
+            const i32 dx = static_cast<i32>(live_int(3)) - 1;  // nextIntBetweenInclusive(-1, 1)
+            const i32 up = static_cast<i32>(live_int(3)) - 1;
+            const i32 dy = up * static_cast<i32>(live_int(3)) / 2;
+            const i32 dz = static_cast<i32>(live_int(3)) - 1;
+            test = {test.x + dx, test.y + dy, test.z + dz};
+            // stopBonemealSpread: off the grass, or into a block that fills its place
+            stopped = world::block_of(live_block({test.x, test.y - 1, test.z})) != grass_block ||
+                      worldgen::in_state_set(ft::kSetCollisionFull, live_block(test));
+        }
+        if (stopped) continue;
+        // placeBonemealEffect
+        const BlockState there = live_block(test);
+        const bool in_height = test.y >= world_.min_y() && test.y <= world_.max_y();
+        if (world::block_of(there) == world::block_of(static_cast<BlockState>(short_grass.first_state)) && live_float() < 0.1f) {
+            // TallGrassBlock, of BonemealableBlock: where tall grass could stand and the block above is empty.
+            const BlockPos over{test.x, test.y + 1, test.z};
+            if ((st::kSupport[live_block({test.x, test.y - 1, test.z})] & tall_grass.alt[0]) && world::is_air(live_block(over)) &&
+                over.y <= world_.max_y()) {
+                live_set(test, static_cast<BlockState>(tall_grass.default_state), kUpdateClients);
+                live_set(over, static_cast<BlockState>(tall_grass.default_state - props::double_plant::kHalfStride),
+                         kUpdateClients);
+            }
+        }
+        if (!world::is_air(there) || !in_height) continue;
+        if (live_float() < 0.125f) {
+            const u32 biome = live_biome(test);
+            if (biome >= std::size(ft::kBiomeMeal) || ft::kBiomeMeal[biome].count == 0) continue;
+            const ft::MealList& list = ft::kBiomeMeal[biome];
+            live_place(ft::kMealFeatures[list.first + live_int(list.count)], test, false);  // Util.getRandom
+        } else {
+            live_place(ft::kGrassBonemeal, test, true);
+        }
+    }
+    live_end();
+}
+
+// NyliumBlock.performBonemeal: the nether's vegetation, on it.
+void Game::meal_nylium(BlockPos above) { grow_feature(ft::kNyliumBonemeal, above); }
 
 // MangrovePropaguleBlock.canSurvive: one that hangs, under what holds it (mangrove leaves); one that
 // stands, on what its class says (VegetationBlock.mayPlaceOn: its bit of state::kSupport).

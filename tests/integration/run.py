@@ -3915,7 +3915,7 @@ def bone_meal_grows_crops(srv: Server):
             age = state - first
         if crop != "pumpkin_stem":
             assert not meal(pos)[1], f"grown {crop} takes no more"
-    assert not meal((8, -61, 10))[1]                      # grass: not ported for it - nothing, and nothing used
+    assert not meal((8, -59, 10))[1]                      # air: nothing, and nothing used
 
 
 @test()
@@ -4119,6 +4119,116 @@ def a_propagule_hangs_and_stands(srv: Server):
     roots = (B["kMangroveRoots"] - 1, B["kMangroveRoots"], B["kMangroveLog"], B["kMuddyMangroveRoots"], AIR)
     assert seen.get(planted) in roots, seen.get(planted)
     assert B["kMangroveLog"] in seen.values()
+
+
+@test()
+def bone_meal_on_what_else_takes_it(srv: Server):
+    """Bone meal on the blocks with a way of their own: roots under rooted dirt, short grass into tall, petals up
+    to four, netherrack into the nylium beside it, moss spreading, grass and flowers on grass - and the big ones:
+    a mushroom, a fungus on its nylium, an azalea. (No random ticks.)"""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def meal(pos: tuple, face: int = 1) -> tuple:
+        meal.seq += 1
+        events = len(a.level_events)
+        click(a, pos, face, seq=meal.seq, cursor=(0.5, 1.0, 0.5) if face == 1 else (0.5, 0.5, 0.0))
+        return collect(a), any(e[0] == 1505 and e[1] == pos and e[2] == 15 for e in a.level_events[events:])
+    meal.seq = 0
+
+    def until_grown(pos: tuple, sprout: int) -> dict:
+        seen: dict = {}
+        for _ in range(60):
+            changed, heard = meal(pos, face=2)
+            seen.update(changed)
+            if seen.get(pos, sprout) != sprout:
+                return seen
+            assert heard
+        raise AssertionError("sixty bone meals and nothing grew")
+
+    give(a, 36, I["kBoneMeal"], 64)
+    put((8, -58, 6), "rooted_dirt")
+    changed, heard = meal((8, -58, 6), face=2)
+    assert heard and changed.get((8, -59, 6)) == B["kHangingRoots"]
+    assert not meal((8, -58, 6), face=2)[1], "roots hang there already"
+    assert put((8, -58, 6), "air").get((8, -59, 6)) == AIR
+    put((10, -60, 6), "short_grass")
+    changed, heard = meal((10, -60, 6))
+    assert heard and (changed.get((10, -60, 6)), changed.get((10, -59, 6))) == (B["kTallGrass"], B["kTallGrass"] - 1), changed
+    put((6, -60, 6), "pink_petals")
+    for amount in (1, 2, 3):
+        assert meal((6, -60, 6))[0].get((6, -60, 6)) == B["kPinkPetals"] + amount
+    changed, heard = meal((6, -60, 6))
+    assert heard and changed.get((6, -60, 6), B["kPinkPetals"] + 3) == B["kPinkPetals"] + 3, "full: one is dropped"
+    put((5, -61, 10), "crimson_nylium")
+    put((6, -61, 10), "netherrack")
+    assert meal((6, -61, 10))[0].get((6, -61, 10)) == B["kCrimsonNylium"]
+    # The big ones: something else stands where the sprout stood. (The azalea first: its tree wants room.)
+    give(a, 36, I["kBoneMeal"], 64)
+    put((8, -60, 12), "azalea")
+    grown = until_grown((8, -60, 12), B["kAzalea"])
+    assert grown.get((8, -61, 12)) == B["kRootedDirt"] and grown.get((8, -60, 12)) == B["kOakLog"], grown.get((8, -60, 12))
+    give(a, 36, I["kBoneMeal"], 64)
+    put((5, -60, 10), "crimson_fungus")
+    assert B["kCrimsonStem"] in until_grown((5, -60, 10), B["kCrimsonFungus"]).values()
+    put((11, -61, 10), "podzol")
+    put((11, -60, 10), "red_mushroom")
+    grown = until_grown((11, -60, 10), B["kRedMushroom"])
+    assert grown[(11, -60, 10)] not in (AIR, B["kRedMushroom"]) and len(grown) > 12, grown     # a stem, and a cap over it
+    # Moss in stone, and grass: what is around changes.
+    run_command(a, "fill 4 -61 2 8 -61 4 stone")
+    put((6, -61, 3), "moss_block")
+    changed, heard = meal((6, -61, 3))
+    assert heard and changed.get((5, -61, 3)) == B["kMossBlock"] and changed.get((7, -61, 3)) == B["kMossBlock"], changed
+    changed, heard = meal((12, -61, 4))
+    assert heard and sum(1 for s in changed.values() if s == B["kShortGrass"]) > 5, changed
+    assert not meal((12, -61, 4))[1], "grass stands on it now"
+
+
+@test()
+def a_flower_pot_takes_a_plant(srv: Server):
+    """A plant's item goes into an empty pot and nothing into a full one; an empty hand takes it out again; a pick
+    of a potted plant is the plant. Roots hang under a block and go with it."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    for slot, (item, count) in enumerate((("kFlowerPot", 1), ("kPoppy", 2), ("kStone", 1), ("kHangingRoots", 1))):
+        give(a, 36 + slot, I[item], count)
+    settle(a)
+    change_mode(a, "gamemode survival")
+    pot = (9, -60, 8)
+    click(a, (9, -61, 8), 1, seq=1)
+    assert collect(a).get(pot) == B["kFlowerPot"]
+    hold(a, 1)
+    click(a, pot, 1, seq=2)
+    assert collect(a).get(pot) == B["kPottedPoppy"]
+    assert server_menu(a)[37] == plain("kPoppy", 1), "one poppy went into the pot"
+    click(a, pot, 1, seq=3)
+    collect(a)
+    assert server_menu(a)[37] == plain("kPoppy", 1), "a full pot takes no more"
+    hold(a, 2)
+    click(a, pot, 1, seq=4)
+    assert collect(a).get((9, -59, 8), AIR) == AIR, "a stone is no plant, and is not set on the pot either"
+    hold(a, 0)                                           # (empty: the pot was placed)
+    click(a, pot, 1, seq=5)
+    assert collect(a).get(pot) == B["kFlowerPot"]
+    assert server_menu(a)[37] == plain("kPoppy", 2), "the poppy is back with the other"
+    # Roots under a stone.
+    run_command(a, "setblock 7 -58 8 stone")
+    hold(a, 3)
+    click(a, (7, -58, 8), 0, seq=6, cursor=(0.5, 0.0, 0.5))
+    assert collect(a).get((7, -59, 8)) == B["kHangingRoots"]
+    assert run_command(a, "setblock 7 -58 8 air")["blocks"].get((7, -59, 8)) == AIR
 
 
 @test()
@@ -12282,3 +12392,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

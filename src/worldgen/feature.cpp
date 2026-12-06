@@ -347,6 +347,7 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kBamboo: return place_bamboo(ft::kBamboos[f.a], random, at);
         case ft::FeatureType::kVines: return place_vines(f.a, at);
         case ft::FeatureType::kBlockPile: return place_block_pile(ft::kProviders[f.a], random, at);
+        case ft::FeatureType::kHugeFungus: return place_huge_fungus(ft::kFungi[f.a], random, at);
         case ft::FeatureType::kCoralTree: return place_coral_tree(f.a, random, at);
         case ft::FeatureType::kCoralClaw: return place_coral_claw(f.a, random, at);
         case ft::FeatureType::kHugeBrownMushroom: return place_huge_mushroom(ft::kMushrooms[f.a], false, random, at);
@@ -909,6 +910,102 @@ bool Decorator::place_coral_claw(u32 block, FeatureRandom& random, Pos origin) {
             if (!place(block, random, at, nullptr)) break;
             if (random.next_float() < 0.25f) ++at.y;
         }
+    }
+    return true;
+}
+
+// HugeFungusFeature: a stem on its nylium - three wide one time in sixteen where it is not planted - and a hat
+// of wart blocks with shroomlights in it, under which the crimson one hangs weeping vines. One that is planted
+// (bone meal on a fungus) grows through the plants in its way, and breaks what stands on something.
+bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& random, Pos origin) {
+    Region& region = region_;
+    if (world::block_of(region.block(origin.x, origin.y - 1, origin.z)) != world::block_of(fungus.base)) return false;
+    i32 total = 4 + random.next_int(10);  // Mth.nextInt(random, 4, 13)
+    if (random.next_int(12) == 0) total *= 2;
+    if (!fungus.planted && origin.y + total + 1 >= Region::kHeight) return false;  // chunkGenerator.getGenDepth()
+    bool huge = false;
+    if (!fungus.planted) huge = random.next_float() < 0.06f;
+    region.set_block(origin.x, origin.y, origin.z, world::kAir, 260);
+    const auto replaceable = [&](Pos p, bool plants) {
+        if (in_state_set(ft::kSetReplaceable, region.block(p.x, p.y, p.z))) return true;
+        return plants && test(region, ft::kPredicates[fungus.replaceable], p);
+    };
+    // placeStem
+    const i32 stem_radius = huge ? 1 : 0;
+    for (i32 dx = -stem_radius; dx <= stem_radius; ++dx)
+        for (i32 dz = -stem_radius; dz <= stem_radius; ++dz) {
+            const bool corner = huge && std::abs(dx) == stem_radius && std::abs(dz) == stem_radius;
+            for (i32 dy = 0; dy < total; ++dy) {
+                const Pos p{origin.x + dx, origin.y + dy, origin.z + dz};
+                if (!replaceable(p, true)) continue;
+                if (fungus.planted) {
+                    if (!world::is_air(region.block(p.x, p.y - 1, p.z))) region.destroy_block(p.x, p.y, p.z);
+                    region.set_block(p.x, p.y, p.z, fungus.stem, 3);
+                } else if (corner) {
+                    if (random.next_float() < 0.1f) region.set_block(p.x, p.y, p.z, fungus.stem, 3);
+                } else {
+                    region.set_block(p.x, p.y, p.z, fungus.stem, 3);
+                }
+            }
+        }
+    // tryPlaceWeepingVines -> WeepingVinesFeature.placeWeepingVinesColumn: down from under a block of the hat.
+    const auto vines = [&](Pos hat) {
+        Pos p{hat.x, hat.y - 1, hat.z};
+        if (!world::is_air(region.block(p.x, p.y, p.z))) return;
+        i32 goal = 1 + random.next_int(5);  // Mth.nextInt(random, 1, 5)
+        if (random.next_int(7) == 0) goal *= 2;
+        for (i32 height = 0; height <= goal; ++height, --p.y) {
+            if (!world::is_air(region.block(p.x, p.y, p.z))) continue;
+            if (height == goal || !world::is_air(region.block(p.x, p.y - 1, p.z))) {
+                const i32 age = 23 + random.next_int(3);  // Mth.nextInt(random, 23, 25)
+                region.set_block(p.x, p.y, p.z, static_cast<u16>(ft::kWeepingVines + age), 2);
+                break;
+            }
+            region.set_block(p.x, p.y, p.z, ft::kWeepingVinesPlant, 2);
+        }
+    };
+    const auto hat_block = [&](Pos p, float decor, float hat, float vine) {  // placeHatBlock
+        if (random.next_float() < decor) {
+            region.set_block(p.x, p.y, p.z, fungus.decor, 3);
+        } else if (random.next_float() < hat) {
+            region.set_block(p.x, p.y, p.z, fungus.hat, 3);
+            if (random.next_float() < vine) vines(p);
+        }
+    };
+    // placeHat
+    const i32 hat_height = std::min(random.next_int(1 + total / 3) + 5, total);
+    const i32 hat_start = total - hat_height;
+    for (i32 dy = hat_start; dy <= total; ++dy) {
+        const i32 thin = random.next_int(3);
+        i32 radius = dy < total - thin ? 2 : 1;
+        if (hat_height > 8 && dy < hat_start + 4) radius = 3;
+        if (huge) ++radius;
+        for (i32 dx = -radius; dx <= radius; ++dx)
+            for (i32 dz = -radius; dz <= radius; ++dz) {
+                const bool edge_x = dx == -radius || dx == radius, edge_z = dz == -radius || dz == radius;
+                const bool inside = !edge_x && !edge_z && dy != total;
+                const bool corner = edge_x && edge_z;
+                const bool bottom = dy < hat_start + 3;
+                const Pos p{origin.x + dx, origin.y + dy, origin.z + dz};
+                if (!replaceable(p, false)) continue;
+                if (fungus.planted && !world::is_air(region.block(p.x, p.y - 1, p.z))) region.destroy_block(p.x, p.y, p.z);
+                if (bottom) {
+                    if (inside) continue;
+                    // placeHatDropBlock
+                    if (world::block_of(region.block(p.x, p.y - 1, p.z)) == world::block_of(fungus.hat)) {
+                        region.set_block(p.x, p.y, p.z, fungus.hat, 3);
+                    } else if (static_cast<double>(random.next_float()) < 0.15) {
+                        region.set_block(p.x, p.y, p.z, fungus.hat, 3);
+                        if (fungus.vines && random.next_int(11) == 0) vines(p);
+                    }
+                } else if (inside) {
+                    hat_block(p, 0.1f, 0.2f, fungus.vines ? 0.1f : 0.0f);
+                } else if (corner) {
+                    hat_block(p, 0.01f, 0.7f, fungus.vines ? 0.083f : 0.0f);
+                } else {
+                    hat_block(p, 5.0E-4f, 0.98f, fungus.vines ? 0.07f : 0.0f);
+                }
+            }
     }
     return true;
 }

@@ -133,7 +133,10 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
     states[i] = state;
     dirty_[slot] |= 1u << (up >> 4);
     non_air_[section] = static_cast<u16>(non_air_[section] + !world::is_air(state) - !world::is_air(old));
-    if (UNLIKELY(log_ != nullptr)) log_write(x, y, z, state);
+    if (UNLIKELY(log_ != nullptr)) {
+        writing_ = (writing_ & kDestroyed) | flags;
+        log_write(x, y, z, state);
+    }
     world::GenChunk& chunk = *chunks_[slot];
     for (const u32 type : kKept) update_height(chunk, slot, type, x, y, z, state);
     // WorldGenRegion.setBlock: a block that has a block entity gets a placeholder for it, whatever
@@ -164,7 +167,10 @@ bool Region::put_raw(i32 x, i32 y, i32 z, u16 state) {
     states[i] = state;
     dirty_[slot] |= 1u << (up >> 4);
     non_air_[section] = static_cast<u16>(non_air_[section] + !world::is_air(state) - !world::is_air(old));
-    if (UNLIKELY(log_ != nullptr)) log_write(x, y, z, state);
+    if (UNLIKELY(log_ != nullptr)) {
+        writing_ = 2;  // (a section's own block: nobody is told but who watches)
+        log_write(x, y, z, state);
+    }
     return true;
 }
 
@@ -174,6 +180,15 @@ void Region::log_write(i32 x, i32 y, i32 z, u16 state) {
         for (u32 i = 0; i < 4; ++i) h = (h ^ ((v >> (8 * i)) & 0xFF)) * 0x100000001b3ull;
     *log_ = h;
     if (trace_) trace_->insert(trace_->end(), {x, y, z, static_cast<i32>(state)});
+    if (trace_flags_) trace_flags_->push_back(writing_);
+}
+
+void Region::destroy_block(i32 x, i32 y, i32 z) {
+    const u16 old = block(x, y, z);
+    if (world::is_air(old)) return;  // (Level.destroyBlock: "if (state.isAir()) return false")
+    writing_ = kDestroyed;
+    set_block(x, y, z, static_cast<u16>(world::state::fluid_legacy_of(old)), 3);
+    writing_ = 3;
 }
 
 u16 Region::biome(i32 x, i32 y, i32 z) const {

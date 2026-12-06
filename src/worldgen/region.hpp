@@ -182,6 +182,13 @@ class Region {
     void set_log(u64* log) { log_ = log; }
     // ...and written down one by one - x, y, z, state - for whoever looks for where two decorations part.
     void set_trace(std::vector<i32>* trace) { trace_ = trace; }
+    // ...with, of each, the flags it was set with - and kDestroyed where it was not set but broken
+    // (destroy_block). For whoever sets them again in a level (server/trees.cpp).
+    static constexpr u32 kDestroyed = 1u << 31;
+    void set_trace_flags(std::vector<u32>* flags) { trace_flags_ = flags; }
+    // Level.destroyBlock(pos, true): the block gives way to the fluid it held. A chunk in the making has
+    // nobody to see it break and nothing to drop into: that is the caller's, by the trace.
+    void destroy_block(i32 x, i32 y, i32 z);
 
     // WorldGenRegion.getRandom: one source for the whole decoration of a chunk, made from where the
     // chunk is ("worldgen_region_random").
@@ -232,6 +239,8 @@ class Region {
     std::vector<Pos>* asked_ = nullptr;
     u64* log_ = nullptr;
     std::vector<i32>* trace_ = nullptr;
+    std::vector<u32>* trace_flags_ = nullptr;
+    u32 writing_ = 3;  // the flags of the set_block that is being logged
     XoroshiroRandom random_{0, 0};
     Counts counts_;
 };

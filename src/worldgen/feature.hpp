@@ -174,6 +174,7 @@ class Decorator {
     bool place_bamboo(const ft::Bamboo& bamboo, FeatureRandom& random, Pos origin);
     bool place_vines(u32 states, Pos origin);
     bool place_block_pile(const ft::Provider& provider, FeatureRandom& random, Pos origin);
+    bool place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& random, Pos origin);
     bool place_coral_tree(u32 block, FeatureRandom& random, Pos origin);
     bool place_coral_claw(u32 block, FeatureRandom& random, Pos origin);
     bool place_huge_mushroom(const ft::Mushroom& mushroom, bool red, FeatureRandom& random, Pos origin);

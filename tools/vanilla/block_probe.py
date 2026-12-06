@@ -116,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1197,6 +1197,114 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              until=lambda blocks: blocks.get(at(-3, 3, 3)) == mc.BLOCK["kMangrovePropagule"] - 5 + 33, about=[at(-3, 3, 3)])
         speed(0)
         clear()
+        speed(rest_speed)
+
+    # ---- bone meal on the blocks that have their own way with it (server/bone_meal.cpp). What is a feature - grass and
+    # flowers on grass, the nether's plants on nylium, a patch of moss - is drawn: of those the places that are no
+    # chance are compared, and the rest by counting what the two recordings hold (see docs/status.md).
+    section("meal")
+    if console and wanted():
+        at = place(44)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+
+        def clear() -> None:
+            step("the console clears the place", ticks=6, loose=True,
+                 action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-10, 1, -5), at(10, 30, 10), "minecraft:air"),
+                                 fill(at(-10, 0, -5), at(10, 0, 10), "minecraft:grass_block"),
+                                 fill(at(-10, -2, -5), at(10, -1, 10), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+
+        meals = lambda pos, n=1, face=1: [b.use(pos, face=face, cursor=(0.5, 1.0, 0.5) if face == 1 else side[face]) for _ in range(n)]
+        speed(0)
+        hotbar("kBoneMeal", "kStone")
+        step("rooted dirt in the air, and bone meal on it twice: roots hang under it, once", ticks=4,
+             action=lambda: (setblock(at(1, 3, 2), "minecraft:rooted_dirt"), lock.sync(), b.select(0), meals(at(1, 3, 2), 2, NORTH)))
+        step("the rooted dirt goes: the roots go", lambda: setblock(at(1, 3, 2), "minecraft:air"), ticks=4)
+        step("short grass and a fern, and bone meal on each: the plants of two blocks", ticks=4,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:short_grass"), setblock(at(3, 1, 3), "minecraft:fern"), lock.sync(),
+                             meals(at(2, 1, 3)), meals(at(3, 1, 3))))
+        step("short grass under a stone: no room, no bone meal taken", ticks=4,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:short_grass"), setblock(at(0, 2, 3), "minecraft:stone"), lock.sync(),
+                             meals(at(0, 1, 3), 2, NORTH)))
+        step("petals, and bone meal four times: four of them, and one dropped", ticks=4, chance=True,
+             action=lambda: (setblock(at(-2, 1, 3), "minecraft:pink_petals"), lock.sync(), meals(at(-2, 1, 3), 4)))
+        step("a sunflower, and bone meal on its lower half: one dropped", ticks=4, chance=True,
+             action=lambda: (setblock(at(-3, 1, 3), "minecraft:sunflower[half=lower]"), setblock(at(-3, 2, 3), "minecraft:sunflower[half=upper]"),
+                             lock.sync(), meals(at(-3, 1, 3), 1, NORTH)))
+        clear()
+        # What spreads to a side: three sides are shut, so that the fourth is no draw.
+        def walled(x: int, what: str, ground: str) -> None:
+            fill(at(x - 1, 0, 2), at(x + 1, 0, 4), ground)
+            for dx, dz in ((-1, 0), (1, 0), (0, -1)):
+                setblock(at(x + dx, 1, 3 + dz), "minecraft:stone")
+            setblock(at(x, 1, 3), what)
+        step("a bush between three stones, and bone meal twice: another on the open side, once", ticks=4,
+             action=lambda: (walled(2, "minecraft:bush", "minecraft:grass_block"), lock.sync(), meals(at(2, 1, 3), 2)))
+        step("short dry grass on sand: tall; and bone meal on that twice: short beside it, once", ticks=4,
+             action=lambda: (walled(-2, "minecraft:short_dry_grass", "minecraft:sand"), lock.sync(), meals(at(-2, 1, 3), 3)))
+        clear()
+        step("an azalea, and forty bone meals: a trunk, and rooted dirt under it", ticks=4, chance=True,
+             action=lambda: (setblock(at(1, 1, 4), "minecraft:azalea"), lock.sync(), meals(at(1, 1, 4), 40, NORTH)),
+             about=[at(1, 2, 4), at(1, 0, 4)])
+        step("an azalea under a stone: it takes the bone meal, and has no room", ticks=4, about=[at(-2, 1, 4)],
+             action=lambda: (setblock(at(-2, 1, 4), "minecraft:azalea"), setblock(at(-2, 3, 4), "minecraft:stone"), lock.sync(),
+                             meals(at(-2, 1, 4), 10, NORTH)))
+        clear()
+        step("netherrack beside crimson nylium, and bone meal: nylium; netherrack by itself: nothing", ticks=4,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:crimson_nylium"), setblock(at(3, 0, 3), "minecraft:netherrack"),
+                             setblock(at(-2, 0, 3), "minecraft:netherrack"), lock.sync(), meals(at(3, 0, 3)), meals(at(-2, 0, 3))))
+        step("a warped fungus on crimson nylium: no bone meal taken", ticks=4,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:warped_fungus"), lock.sync(), meals(at(2, 1, 3), 3)))
+        step("a crimson fungus on it, and forty bone meals: its stem over where it stood", ticks=4, chance=True,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:crimson_fungus"), lock.sync(), meals(at(2, 1, 3), 40)),
+             about=[at(2, 2, 3), at(2, 3, 3)])
+        step("a red mushroom on podzol, and forty bone meals: a stem", ticks=4, chance=True,
+             action=lambda: (setblock(at(-3, 0, 4), "minecraft:podzol"), setblock(at(-3, 1, 4), "minecraft:red_mushroom"), lock.sync(),
+                             meals(at(-3, 1, 4), 40)), about=[at(-3, 2, 4), at(-3, 3, 4)])
+        clear()
+        step("moss in a floor of stone, and bone meal: moss around it", ticks=4, chance=True,
+             action=lambda: (fill(at(-3, 0, 1), at(3, 0, 6), "minecraft:stone"), setblock(at(0, 0, 3), "minecraft:moss_block"), lock.sync(),
+                             meals(at(0, 0, 3))), about=[at(-1, 0, 3), at(1, 0, 3), at(0, 0, 2), at(0, 0, 4), at(1, 0, 4), at(-1, 0, 2)])
+        clear()
+        for n in range(8):      # (a second bone meal finds grass over the block: each is on fresh ground)
+            step(f"bone meal on grass: grass and flowers (counted, not compared) {n + 1}", ticks=4, chance=True, about=[],
+                 action=lambda: meals(at(0, 0, 4)))
+            clear()
+        for n in range(4):
+            step(f"bone meal on crimson nylium: the nether's plants (counted, not compared) {n + 1}", ticks=4, chance=True, about=[],
+                 action=lambda: (fill(at(-4, 0, 1), at(4, 0, 7), "minecraft:crimson_nylium"), lock.sync(), meals(at(0, 0, 4))))
+            clear()
+        speed(rest_speed)
+
+    # ---- flower pots (server/pots.cpp), and the roots a hand hangs.
+    section("pots")
+    if console and wanted():
+        at = place(45)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kFlowerPot", "kPoppy", "kOakSapling", "kStone", "kHangingRoots", "kCactus")
+        b.give(36 + 8, None)                                    # (an empty hand)
+        step("B sets a pot, and puts a poppy into it", lambda: (b.select(0), b.use(at(2, 0, 3)), b.select(1), b.use(at(2, 1, 3))), ticks=4)
+        step("a sapling into the full pot: nothing", lambda: (b.select(2), b.use(at(2, 1, 3))), ticks=4)
+        step("an empty hand on it: the pot is empty", lambda: (b.select(8), b.use(at(2, 1, 3))), ticks=4)
+        step("...and again: nothing; a stone on it: nothing, and no stone set", ticks=4,
+             action=lambda: (b.use(at(2, 1, 3)), b.select(3), b.use(at(2, 1, 3))))
+        step("the sapling into it, then a cactus into another", ticks=4,
+             action=lambda: (b.select(2), b.use(at(2, 1, 3)), b.select(0), b.use(at(0, 0, 3)), b.select(5), b.use(at(0, 1, 3))))
+        step("the ground goes from under a pot: it stays", lambda: setblock(at(2, 0, 3), "minecraft:air"), ticks=4)
+        step("the console sets a stone in the air, and B hangs roots under it", ticks=4,
+             action=lambda: (setblock(at(-2, 3, 3), "minecraft:stone"), lock.sync(), b.select(4),
+                             b.use(at(-2, 3, 3), face=0, cursor=(0.5, 0.0, 0.5))))
+        step("the stone goes: the roots go", lambda: setblock(at(-2, 3, 3), "minecraft:air"), ticks=4)
+        speed(RANDOM_TICK_SPEED)
+        step("an eyeblossom in a pot, shut, and it is night: it opens", ticks=600,
+             action=lambda: (console("time set 14000"), setblock(at(3, 1, 4), "minecraft:potted_closed_eyeblossom")),
+             until=lambda blocks: blocks.get(at(3, 1, 4)) == mc.BLOCK["kPottedOpenEyeblossom"], about=[at(3, 1, 4)])
+        step("...and by day it shuts", ticks=600, action=lambda: console("time set 1000"),
+             until=lambda blocks: blocks.get(at(3, 1, 4)) == mc.BLOCK["kPottedClosedEyeblossom"], about=[at(3, 1, 4)])
+        speed(0)
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
     section("tnt")

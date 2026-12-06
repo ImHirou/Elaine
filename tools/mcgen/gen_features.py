@@ -51,7 +51,7 @@ PORTED_FEATURES = {
     "vegetation_patch": "kVegetationPatch", "waterlogged_vegetation_patch": "kVegetationPatch", "root_system": "kRootSystem",
     "speleothem": "kSpeleothem", "speleothem_cluster": "kSpeleothemCluster", "large_dripstone": "kLargeDripstone", "geode": "kGeode",
     "multiface_growth": "kMultifaceGrowth", "sculk_patch": "kSculkPatch", "monster_room": "kMonsterRoom",
-    "template": "kTemplate", "fossil": "kFossil", "block_pile": "kBlockPile",
+    "template": "kTemplate", "fossil": "kFossil", "block_pile": "kBlockPile", "huge_fungus": "kHugeFungus",
 }
 # ...and the types of the overworld that wait for theirs: none now. A type in neither list stops the run.
 UNPORTED_FEATURES: set[str] = set()
@@ -240,6 +240,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         self.survive_ported: list[bool] = []
         self.simple_blocks = Pool()
         self.columns, self.column_layers, self.bamboos, self.mushrooms, self.mushroom_caps = Pool(), Pool(), Pool(), Pool(), Pool()
+        self.fungi: list = []
         import gamedata
         self.classes = {b["name"]: b["class"] for b in gamedata.load(version, "blocks")["blocks"]}   # a block's class and what it extends
         self.by_state = {}                          # state id -> (block name, properties)
@@ -1053,6 +1054,17 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         elif kind == "monster_room":
             self.need(kind, value, set())
             row = ("kMonsterRoom", 0, 0, 0)
+        elif kind == "huge_fungus":
+            # HugeFungusFeature: the nether's, and what bone meal makes of a fungus on its nylium (server/trees.cpp).
+            self.need(kind, value, {"valid_base_block", "stem_state", "hat_state", "decor_state", "replaceable_blocks"}, {"planted"})
+            replaceable, has = self.predicate(value["replaceable_blocks"])
+            parts = parts and has
+            hat = self.blocks.state(value["hat_state"])
+            self.fungi.append((self.blocks.state(value["valid_base_block"]), self.blocks.state(value["stem_state"]), hat,
+                               self.blocks.state(value["decor_state"]), replaceable, str(bool(value.get("planted", False))).lower(),
+                               # "hatState.is(Blocks.NETHER_WART_BLOCK)": the crimson one hangs weeping vines
+                               str(self.by_state[hat][0] == "minecraft:nether_wart_block").lower()))
+            row = (PORTED_FEATURES[kind], len(self.fungi) - 1, 0, 0)
         elif kind == "template":
             row = self.template_feature(value)
         elif kind == "fossil":
@@ -1098,9 +1110,97 @@ def tree_growers(t, version: str) -> dict:
             by_name[grower["name"]] = len(rows)
             rows.append(tuple(lists) + (height,))
         of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], by_name[grower["name"]], b["name"]))
+    # TreeGrower.AZALEA is no block's field: AzaleaBlock names it itself (performBonemeal).
+    azalea = t.feature_ref("minecraft:azalea_tree")
+    if not t.feature_ported[azalea]:
+        die("gen_features: the azalea's tree is not ported")
+    by_name["azalea"] = len(rows)
+    entries.append((azalea, 1))
+    rows.append((len(entries) - 1, 1, 1, len(entries), 0, 0, len(entries), 0, 0, t.load("feature", "minecraft:azalea_tree")["trunk_placer"]["base_height"]))
     if not rows:
         die("gen_features: no block has a treeGrower: gamedata/blocks.json is older than the extractor - run: mcgen.py gamedata")
-    return {"entries": entries, "rows": rows, "names": sorted(by_name, key=by_name.get), "blocks": sorted(of_block)}
+    return {"entries": entries, "rows": rows, "names": sorted(by_name, key=by_name.get), "blocks": sorted(of_block),
+            "azalea": by_name["azalea"]}
+
+
+def meal_features(t, version: str, vanilla) -> dict:
+    """What bone meal places that is a feature: the feature a block names (a field: MushroomBlock, NetherFungusBlock,
+    BonemealableFeaturePlacerBlock), GrassBlock's (the placed feature grass_bonemeal, and of every biome the features
+    of its decoration that are in #can_spawn_from_bone_meal - BiomeGenerationSettings.getBoneMealFeatures), NyliumBlock's."""
+    import gamedata
+    of_block = []
+    for b in gamedata.load(version, "blocks")["blocks"]:
+        name = b.get("fields", {}).get("feature")
+        if not isinstance(name, str):
+            continue
+        row = t.feature_ref(name)
+        if not t.feature_ported[row]:
+            die(f"gen_features: {b['name']} grows into {name}, which is not ported")
+        value = t.load("feature", name)
+        # MushroomBlock.isValidBonemealTarget: 4 + AbstractHugeMushroomFeature.foliageRadius() blocks of room
+        radius = value.get("foliage_radius", 2) if value["type"] in ("minecraft:huge_brown_mushroom", "minecraft:huge_red_mushroom") else 0
+        of_block.append((t.blocks.blocks[b["name"]]["states"][0]["id"], row, radius, b["name"]))
+    tagged = vanilla.tags("worldgen/feature").get("minecraft:can_spawn_from_bone_meal")
+    if not tagged:
+        die("gen_features: no feature is in #can_spawn_from_bone_meal")
+    tagged = {n if n.startswith("minecraft:") else "minecraft:" + n for n in tagged}
+
+    # PlacedFeature.getFeatures -> Feature.getFeatures: the feature itself, and the features of what it is made of.
+    def of_placed(value, out: list, seen: tuple = ()) -> None:
+        if isinstance(value, str):
+            if value in seen:
+                return
+            seen += (value,)
+            value = t.load("placed_feature", value)
+        of_feature(value["feature"], out, seen)
+
+    def of_feature(value, out: list, seen: tuple) -> None:
+        if isinstance(value, str):
+            if value in tagged:
+                out.append(value)
+            if value in seen:
+                return
+            seen += (value,)
+            value = t.load("feature", value)
+        walk(value, out, seen)
+
+    def walk(value, out: list, seen: tuple) -> None:
+        if isinstance(value, list):
+            for v in value:
+                walk(v, out, seen)
+        elif isinstance(value, dict):
+            if "feature" in value and "placement" in value:
+                of_placed(value, out, seen)
+                return
+            for key, v in value.items():
+                if key in ("feature", "features", "default", "feature_true", "feature_false", "data") and isinstance(v, (str, list)):
+                    for one in (v if isinstance(v, list) else [v]):
+                        if isinstance(one, str) and f"data/minecraft/worldgen/placed_feature/{strip(one)}.json" in vanilla.names:
+                            of_placed(one, out, seen)
+                        else:
+                            walk(one, out, seen)
+                else:
+                    walk(v, out, seen)
+
+    flat, biomes = [], []
+    for biome in t.biome_ids:
+        found: list = []
+        for step in json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{strip(biome)}.json"))["features"]:
+            for placed in ([step] if isinstance(step, str) else step):
+                of_placed(placed, found)
+        rows = []
+        for name in found:
+            row = t.feature_ref(name)
+            if not t.feature_ported[row]:
+                die(f"gen_features: bone meal grows {name} in {biome}, which is not ported")
+            rows.append(row)
+        biomes.append((len(flat), len(rows)))
+        flat += rows
+    grass = t.placed_ref("minecraft:grass_bonemeal")
+    nylium = t.feature_ref("minecraft:nylium_bonemeal")
+    if not t.placed[grass][3] or not t.feature_ported[nylium]:
+        die("gen_features: grass_bonemeal or nylium_bonemeal is not ported")
+    return {"blocks": sorted(of_block), "flat": flat, "biomes": biomes, "grass": grass, "nylium": nylium}
 
 
 def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) -> dict:
@@ -1118,6 +1218,9 @@ def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) 
     jigsaw = gen_jigsaw.JigsawTables(t, version, vanilla, pieces["jigsaw"])
     growers = tree_growers(t, version)
     t.make_shapes()
+    # (After everything the golden records were made of: what bone meal adds - the nether's plants, with rules of
+    # their own to stay by - comes last in every table, and no row that a record names moves.)
+    meal = meal_features(t, version, vanilla)
     order = t.order
     if len(order["steps"]) != len(STEPS):
         die(f"gen_features: {len(order['steps'])} decoration steps: GenerationStep.Decoration had {len(STEPS)}")
@@ -1213,7 +1316,7 @@ enum class FeatureType : u8 {
     kOre, kDisk, kUnderwaterMagma, kBlockBlob, kSpring, kLake, kBlueIce, kSpike, kIceberg, kFreezeTopLayer, kSimpleBlock,
     kBlockColumn, kBamboo, kVines, kCoralTree, kCoralClaw, kHugeBrownMushroom, kHugeRedMushroom, kTree, kFallenTree,
     kVegetationPatch, kRootSystem, kSpeleothem, kSpeleothemCluster, kLargeDripstone, kGeode, kMultifaceGrowth, kSculkPatch,
-    kMonsterRoom, kTemplate, kFossil, kBlockPile,
+    kMonsterRoom, kTemplate, kFossil, kBlockPile, kHugeFungus,
 };
 struct Feature {
     FeatureType type;
@@ -1359,6 +1462,12 @@ struct Bamboo {
 };
 // The big mushrooms: kMushroomCaps[caps .. caps + cap_count) say what a block of the cap is with its
 // faces set, for every state the cap's provider gives.
+// HugeFungusFeature (kHugeFungus: a row of kFungi). vines: the hat is the block that weeping vines hang from.
+struct Fungus {
+    u16 base, stem, hat, decor;  // block states: what it stands on (its block), and what it is made of
+    u16 replaceable;             // kPredicates: the plants a planted one grows through
+    bool planted, vines;
+};
 struct Mushroom {
     u16 cap, stem;  // providers
     i32 foliage_radius;
@@ -1450,6 +1559,13 @@ struct Placed {
                + ", ".join(f"{{{cfloat(row[0])}, {', '.join(map(str, row[1:]))}}}" for row in t.bamboos.rows) + "};\n")
     out.append(f"inline constexpr Mushroom kMushrooms[{max(1, len(t.mushrooms.rows))}] = {{"
                + ", ".join("{" + ", ".join(map(str, row)) + "}" for row in t.mushrooms.rows) + "};\n")
+    out.append(f"inline constexpr Fungus kFungi[{max(1, len(t.fungi))}] = {{"
+               + ", ".join("{" + ", ".join(map(str, row)) + "}" for row in t.fungi) + "};\n")
+    weeping = t.blocks.state({"id": "minecraft:weeping_vines", "properties": {"age": "0"}})
+    if t.blocks.state({"id": "minecraft:weeping_vines", "properties": {"age": "25"}}) != weeping + 25:
+        die("gen_features: weeping vines' states are not their ages")
+    out.append(f"inline constexpr u16 kWeepingVines = {weeping}, kWeepingVinesPlant = {t.blocks.state('minecraft:weeping_vines_plant')};"
+               "  // (the head of age 0: an age is a state on)\n")
     out.append(f"inline constexpr MushroomCap kMushroomCaps[{max(1, len(t.mushroom_caps.rows))}] = {{"
                + ", ".join(f"{{{row[0]}, {row[1]}, {{{', '.join(map(str, row[2:]))}}}}}" for row in t.mushroom_caps.rows) + "};\n")
     out.append(f"inline constexpr SimpleBlock kSimpleBlocks[{max(1, len(t.simple_blocks.rows))}] = {{"
@@ -1596,6 +1712,28 @@ struct GrowerBlock {
     for state, grower, name in growers["blocks"]:
         out.append(f"    {{{state}, {grower}}},  // {strip(name)}\n")
     out.append("};\n")
+    out.append(f"inline constexpr u32 kAzaleaGrower = {growers['azalea']};  // TreeGrower.AZALEA (AzaleaBlock.performBonemeal)\n")
+    out.append("""
+// What bone meal places that is a feature (tools/mcgen/gen_features.py: meal_features). kBlockFeatures: the
+// feature a block names - the first state of the block, the kFeatures row, and of a mushroom its feature's
+// foliage radius. kGrassBonemeal: the placed feature GrassBlock puts where it finds air; kBiomeMeal[biome]:
+// the features of that biome a flower of bone meal is one of (first, count in kMealFeatures).
+struct BlockFeature {
+    u16 first_state, feature;
+    i32 radius;
+};
+struct MealList {
+    u16 first, count;
+};
+""")
+    out.append(f"inline constexpr BlockFeature kBlockFeatures[{len(meal['blocks'])}] = {{\n")
+    for state, row, radius, name in meal["blocks"]:
+        out.append(f"    {{{state}, {row}, {radius}}},  // {strip(name)}\n")
+    out.append("};\n")
+    out.append(f"inline constexpr u32 kGrassBonemeal = {meal['grass']}, kNyliumBonemeal = {meal['nylium']};  // kPlaced, kFeatures\n")
+    out.append(f"inline constexpr u16 kMealFeatures[{max(1, len(meal['flat']))}] = {{{', '.join(map(str, meal['flat'])) or '0'}}};\n")
+    out.append(f"inline constexpr MealList kBiomeMeal[{len(meal['biomes'])}] = {{"
+               + ", ".join(f"{{{a}, {b}}}" for a, b in meal["biomes"]) + "};\n")
     out.append(f"inline constexpr std::string_view kPlacedNames[{len(t.placed_names)}] = {{\n")
     out += [f'    "{strip(name)}",\n' for name in t.placed_names]
     out.append("};\n")

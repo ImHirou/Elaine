@@ -171,7 +171,7 @@ PORTED_BLOCKS = {
     "WeatheringLanternBlock": ("kLantern", "kPlaceLantern", _LANTERN | _WEATHERS),
     "WeatheringCopperGrateBlock": ("kPlain", "kPlaceWaterlogged", _GRATE | _WEATHERS),
     # ---- plants: VegetationBlock - they stand on what their class says they may (PLANT_SUPPORT),
-    # and break when that goes. Bone meal does nothing to them yet (UNPORTED_BONEMEAL).
+    # and break when that goes. What bone meal does to them: MEALS.
     "FlowerBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape"}),
     "TallGrassBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape"}),
     "BushBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape"}),
@@ -285,7 +285,7 @@ PORTED_BLOCKS = {
         "isCollisionShapeFullBlock", "isPathfindable", "isRandomlyTicking", "propagatesSkylightDown", "randomTick", "tick",
         "updateShape"}),
     # A mushroom: in the dark on what is solid, or on mycelium and its like in any light; it spreads while few
-    # are near. Bone meal would make the huge one: a feature (UNPORTED_BONEMEAL).
+    # are near. Bone meal makes the huge one: its feature (MEALS).
     "MushroomBlock": ("kSmallMushroom", "kPlaceDefault", _PLANT | {"getShape", "randomTick"}),
     # The chorus: the flower grows up and branches, leaving its plant behind, until it is dead; the plant is
     # arms to what it joins. onProjectileHit: there are no projectiles.
@@ -307,6 +307,15 @@ PORTED_BLOCKS = {
     "TintedParticleLeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
     "UntintedParticleLeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
     "MangroveLeavesBlock": ("kLeaves", "kPlaceLeaves", _LEAVES),
+    # Roots that hang under a block whose lower face is whole (what bone meal puts under rooted dirt).
+    "HangingRootsBlock": ("kHangingRoots", "kPlaceWaterlogged", {
+        "canSurvive", "getFluidState", "getShape", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
+    # A flower pot, and the forty it is with a plant in it: a click with the plant's item pots it, an empty-handed
+    # click on a potted one gives it back (server/pots.cpp). Its updateShape asks canSurvive, which is Block's:
+    # yes. An eyeblossom in a pot opens and shuts with the time of day (its random tick).
+    "FlowerPotBlock": ("kFlowerPot", "kPlaceDefault", {
+        "getCloneItemStack", "getShape", "isPathfindable", "isRandomlyTicking", "randomTick", "updateShape", "useItemOn",
+        "useWithoutItem"}),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
@@ -337,7 +346,7 @@ EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
-                   "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock"}
+                   "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -380,11 +389,11 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
-               "kChorusPlant", "kSapling", "kPropagule", "kLeaves"]
+               "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
-            "kChorusFlower", "kSapling", "kPropagule", "kLeaves"}
+            "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
@@ -459,7 +468,7 @@ FAMILY_LAYOUTS = {
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
     "waterlogged": ({"WaterloggedTransparentBlock", "WeatheringCopperGrateBlock", "BarrierBlock", "HeavyCoreBlock",
-                     "MangroveRootsBlock"}, [_WET]),
+                     "MangroveRootsBlock", "HangingRootsBlock"}, [_WET]),
     "mushroom": ({"HugeMushroomBlock"}, [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL),
                                          ("west", _BOOL)]),
     "sign": ({"StandingSignBlock"}, [("rotation", _SIXTEEN), _WET]),
@@ -486,7 +495,8 @@ FAMILY_LAYOUTS = {
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
-SOUNDS = ["entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
+SOUNDS = ["block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
+          "entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
           "block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.generic.explode", "entity.item.pickup",
           # (what is hurt and what dies: the server takes these from gen_damage's tables, the tests name them)
           "entity.player.hurt", "entity.player.hurt_on_fire", "entity.player.hurt_drown", "entity.player.death",
@@ -597,23 +607,28 @@ BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "Torchfl
             "KelpBlock", "KelpPlantBlock", "TwistingVinesBlock", "TwistingVinesPlantBlock", "WeepingVinesBlock",
             "WeepingVinesPlantBlock", "CaveVinesBlock", "CaveVinesPlantBlock", "SweetBerryBushBlock", "CocoaBlock",
             "BambooSaplingBlock", "BambooStalkBlock", "SaplingBlock", "MangrovePropaguleBlock", "MangroveLeavesBlock"}
+# ...and the classes Game::use_bone_meal has no kind of its own for: what the class does with bone meal
+# (proto::gen::meal::k*, server/bone_meal.cpp), by class - the first of a block's classes that is here.
+MEALS = {
+    "GrassBlock": "kGrass",                        # short grass and the biome's flowers around it: placed features
+    "NyliumBlock": "kNylium",                      # the nether's vegetation around it: a feature
+    "BonemealableFeaturePlacerBlock": "kPlacer",   # moss: its feature on it (a field of the block)
+    "AzaleaBlock": "kAzalea",                      # TreeGrower.AZALEA
+    "MushroomBlock": "kMushroom",                  # the huge one: its feature (a field)
+    "NetherFungusBlock": "kFungus",                # the huge one, on its own nylium (fields)
+    "NetherrackBlock": "kNetherrack",              # the nylium beside it
+    "RootedDirtBlock": "kRootedDirt",              # hanging roots under it
+    "TallGrassBlock": "kTallGrass",                # the plant of two blocks it grows into
+    "ShortDryGrassBlock": "kShortDryGrass",        # tall dry grass
+    "TallDryGrassBlock": "kTallDryGrass",          # short dry grass beside it
+    "BushBlock": "kBush",                          # another beside it
+    "FireflyBushBlock": "kBush",
+    "FlowerBedBlock": "kFlowerBed",                # one more in the block, or one dropped
+    "TallFlowerBlock": "kTallFlower",              # one of itself dropped
+}
+BONEMEAL |= set(MEALS)
 UNPORTED_BONEMEAL = {
-    "GrassBlock": "grass and flowers around it: placed features in the live world",
-    "NyliumBlock": "the nether's vegetation around it: features that are not ported",
-    "BonemealableFeaturePlacerBlock": "a patch of moss: a feature in the live world",
-    "AzaleaBlock": "an azalea tree: TreeGrower.AZALEA, by the road of a sapling's (server/trees.cpp: Game::grow_feature)",
-    "NetherFungusBlock": "a huge fungus: a feature that is not ported",
-    "NetherrackBlock": "the nylium beside it spreads onto it",
-    "RootedDirtBlock": "hanging roots under it: a class that is not ported",
-    "TallGrassBlock": "short grass and the fern grow into their plant of two blocks",
-    "ShortDryGrassBlock": "grows into tall dry grass",
-    "TallDryGrassBlock": "short dry grass beside it",
-    "BushBlock": "another bush beside it",
-    "FireflyBushBlock": "another bush beside it",
-    "FlowerBedBlock": "one more in the block, or one beside it",
-    "TallFlowerBlock": "drops one of itself",
     "SmallDripleafBlock": "grows into a big dripleaf: a class that is not ported",
-    "MushroomBlock": "a huge mushroom: a feature, by the road of a sapling's tree (server/trees.cpp: Game::grow_feature)",
 }
 
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it

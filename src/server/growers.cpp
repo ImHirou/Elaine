@@ -22,7 +22,6 @@
 //
 // What is NOT here:
 //   * the game rule spread_vines: vines spread;
-//   * a huge mushroom out of bone meal (MushroomBlock.performBonemeal: a feature in the live world);
 //   * a chorus flower that an arrow breaks (onProjectileHit), and the plant a feature makes (generatePlant);
 //   * game events.
 #include "server/game.hpp"
@@ -743,7 +742,7 @@ bool Game::meal_grower(BlockState state, const BlockInfo& info, BlockPos pos) {
         case block_kind::kSapling:
         case block_kind::kPropagule:
         case block_kind::kLeaves: return meal_tree(state, info, pos);  // server/trees.cpp
-        default: return false;  // (a BonemealableBlock that is not ported for it: gen_game.UNPORTED_BONEMEAL)
+        default: return meal_other(state, info, pos);  // server/bone_meal.cpp - or not ported for it: gen_game.UNPORTED_BONEMEAL
     }
 }
 

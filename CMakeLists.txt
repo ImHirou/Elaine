@@ -191,6 +191,8 @@ set(MC_GAME_SOURCES
   src/server/crops.cpp
   src/server/growers.cpp
   src/server/trees.cpp
+  src/server/bone_meal.cpp
+  src/server/pots.cpp
   src/server/golems.cpp
   src/server/beds.cpp
   src/server/block_updates.cpp

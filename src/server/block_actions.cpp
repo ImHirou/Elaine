@@ -583,6 +583,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     // cave vines and the berry bush name the berries, which are their item.
     if (block.kind == gen::block_kind::kGrowBody) return pick_item(pi, ItemStack(world::block_info_of(block.alt[0]).item, 1));
     if (block.kind == gen::block_kind::kBambooSapling) return pick_item(pi, ItemStack(gen::item::kBamboo, 1));
+    // FlowerPotBlock.getCloneItemStack: what is in the pot; of an empty one, the pot.
+    if (block.kind == gen::block_kind::kFlowerPot) return pick_item(pi, ItemStack(block.alt[0] ? block.alt[0] : block.item, 1));
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&
         block.kind != gen::block_kind::kBerryBush) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),
