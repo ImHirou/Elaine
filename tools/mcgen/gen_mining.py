@@ -1032,7 +1032,7 @@ class LootCompiler:
     def interact_table(self, name: str) -> int:
         """A table the game's code names for what a click on a block gives (Block.dropFromBlockInteractLootTable)."""
         if name not in self.table_ids:
-            self.block, self.where = "", f"loot table {name}"
+            self.block, self.where = gen_game.INTERACT_BLOCKS.get(name, ""), f"loot table {name}"
             t = self.read("loot_table", name)
             self.keys(t, {"type", "pools", "modifier", "random_sequence"}, "a table")
             if t.get("type") != "minecraft:block_interact":

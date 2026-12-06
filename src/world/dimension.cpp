@@ -461,7 +461,7 @@ void Dimension::update_heightmaps(Chunk& c, u32 lx, i32 y, u32 lz, BlockState s)
 // ---------------------------------------------------------------------------- blocks
 
 // LevelChunk.setBlockState + the sendBlockUpdated half of Level.setBlock
-bool Dimension::set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s) {
+bool Dimension::set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell) {
     const u32 si = static_cast<u32>((y - min_y_) >> 4);
     const u32 lx = static_cast<u32>(x & 15), ly = static_cast<u32>(y & 15), lz = static_cast<u32>(z & 15);
     Section& sec = c.sections[si];
@@ -492,8 +492,10 @@ bool Dimension::set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s) {
     c.modified = true;
     c.dirty = true;
     invalidate(c);
-    changes_.push_back({&c, static_cast<u16>(si), static_cast<u16>((lx << 8) | (lz << 4) | ly)});
-    changes_sorted_ = false;
+    if (LIKELY(tell)) {
+        changes_.push_back({&c, static_cast<u16>(si), static_cast<u16>((lx << 8) | (lz << 4) | ly)});
+        changes_sorted_ = false;
+    }
     return true;
 }
 
@@ -547,11 +549,11 @@ void Dimension::recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockSta
     }
 }
 
-bool Dimension::set_block(i32 x, i32 y, i32 z, BlockState s) {
+bool Dimension::set_block(i32 x, i32 y, i32 z, BlockState s, bool tell) {
     if (y < min_y_ || y > max_y_) return false;
     Chunk* c = map_.find(x >> 4, z >> 4);
     if (!c || !c->ticking) return false;
-    return set_block_raw(*c, x, y, z, s);
+    return set_block_raw(*c, x, y, z, s, tell);
 }
 
 // ---------------------------------------------------------------------------- block entities

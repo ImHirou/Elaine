@@ -50,7 +50,8 @@ simulation-distance=2) with `--world block-probe` - a world of this probe's own,
 time, so that nothing an earlier recording built or blew up is in the way and the other probes'
 world stays as it is. It sets the game rule from the console for the steps that are about random
 ticks and puts it back. `ours` starts this server on a port of its own with
-`--random-tick-speed=4096` - it has no command for it - and a world it does not keep.
+`--random-tick-speed=4096` - which the older sections count on all the while; the section growers sets
+the rule on both servers, and leaves each as it found it - and a world it does not keep.
 
 Every packet either bot receives about a block, a level event, a falling block, primed TNT or an
 item on the ground is logged per step, with the tick that brought it: the game stands still but
@@ -115,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -137,12 +138,14 @@ class Watcher(Prober):
         self.stamps += [self.tick] * (len(self.log) - len(self.stamps))
 
 
-def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, console, only: set | None = None) -> None:
+def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, console, only: set | None = None,
+           rest_speed: int = 3) -> None:
     """`random_ticks`: a function that is called with True before the steps about random ticks and
     with False after (the game rule, where there is one). `console`: types a line on the server's
     console - which is also what keeps the server in step (pace.py): the game stands still but
     for the ticks a step lets it take, one at a time, and a packet is stamped with the tick that
-    brought it. `only`: the sections to play; the beginning is always played."""
+    brought it. `only`: the sections to play; the beginning is always played. `rest_speed`: the random
+    tick speed the server is left at by a section that sets the rule itself (ours has it, and runs at its setting)."""
     steps: list[dict] = []
     current = ["setup"]
 
@@ -158,13 +161,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     for bot in (a, b):
         bot.begin(lock)
 
-    def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False):
+    def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False, chance=False):
         """What a frozen game makes of `action` is tick 0; then `ticks` ticks, one by one.
         `until(blocks)`: go on (at most `ticks`) until the block changes B has seen in this
         step satisfy it. `about`: the places a step about random ticks is about - what becomes
         of them is what is compared, not when: its ticks pass twenty at a time. `loose`: a step
         of explosions - they are counted. `follow`: a step about where its items go - every move
-        of them the bots are told is compared, tick by tick."""
+        of them the bots are told is compared, tick by tick. `chance`: what drops in this step is drawn
+        (a loot table with a chance in it) - the items on the ground are not compared."""
         if not wanted():
             return
         mark_a, mark_b = len(a.log), len(b.log)
@@ -190,7 +194,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                 ran += now
             if until and not until(_blocks(b.log[mark_b:])):
                 print(f"!! {name}: it did not happen within {ticks} ticks")
-        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow,
+        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance,
                       "A": [(n, d, t) for (n, d), t in zip(a.log[mark_a:], a.stamps[mark_a:])],
                       "B": [(n, d, t) for (n, d), t in zip(b.log[mark_b:], b.stamps[mark_b:])]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
@@ -974,6 +978,150 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         console("gamerule minecraft:mob_griefing true")
         idle(2)
 
+    # ---- what grows by itself (server/growers.cpp). Both servers have the rule: what is compared tick by tick is
+    # compared in a game without random ticks, and what grows is compared by what comes of it. What is drawn
+    # where a hand is at work - the age of a head that is planted, how many berries, how far bone meal goes -
+    # is left out by naming the places that are no chance (`about`).
+    section("growers")
+    if console and wanted():
+        at = place(42)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        cave, kelp, kelp_plant, water = mc.BLOCK["kCaveVines"], mc.BLOCK["kKelp"], mc.BLOCK["kKelpPlant"], mc.BLOCK["kWater"]
+        DOWN = 0
+
+        def clear() -> None:
+            step("the console clears the place", ticks=6, loose=True,
+                 action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-4, 1, 1), at(5, 7, 4), "minecraft:air"),
+                                 fill(at(-4, 0, 1), at(5, 0, 4), "minecraft:grass_block"),
+                                 fill(at(-4, -2, 1), at(5, -1, 4), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+
+        speed(0)
+        hotbar("kSugarCane", "kCactus", "kStone", "kKelp", "kTwistingVines", "kWeepingVines", "kBoneMeal", "kSweetBerries")
+        b.give(36 + 8, None)                                    # (an empty hand)
+        step("the console sets sand by water, and sand far from it", ticks=4,
+             action=lambda: (setblock(at(0, 0, 2), "minecraft:water"), setblock(at(1, 0, 2), "minecraft:sand"),
+                             setblock(at(4, 0, 2), "minecraft:sand")))
+        step("B plants sugar cane on the dry sand: nothing; on the wet, three high", ticks=4,
+             action=lambda: (b.select(0), b.use(at(4, 0, 2)), b.use(at(1, 0, 2)), b.use(at(1, 1, 2)), b.use(at(1, 2, 2))))
+        step("the console takes the water: nothing", lambda: setblock(at(0, 0, 2), "minecraft:stone"), ticks=4)
+        step("B sets a stone beside the cane: it breaks from the bottom up", lambda: (b.select(2), b.use(at(2, 0, 2))), ticks=12)
+        step("B plants a cactus on the sand, and one on it", lambda: (b.select(1), b.use(at(4, 0, 2)), b.use(at(4, 1, 2))), ticks=4)
+        step("...and a cactus beside a stone: nothing", ticks=4,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:sand"), lock.sync(), b.select(1), b.use(at(2, 0, 3))))
+        step("B sets a stone beside the cactus: it breaks from the bottom up", lambda: (b.select(2), b.use(at(5, 0, 2))), ticks=12)
+        clear()
+        # Kelp, and the vines that grow on as it does. A head that a hand plants is of an age that is drawn: the
+        # block under it, which is the body then, is what is looked at.
+        step("the console digs a pit of water two deep, and B plants kelp beside it: nothing", ticks=4,
+             action=lambda: (setblock(at(-1, 0, 3), "minecraft:water"), setblock(at(-1, -1, 3), "minecraft:water"), lock.sync(),
+                             b.select(3), b.use(at(1, 0, 3))))
+        step("B plants kelp on the pit's floor, and kelp on that: the body under a head", ticks=2,
+             action=lambda: (b.use(at(-1, -2, 3)), b.use(at(-1, -1, 3))), about=[at(-1, -1, 3)])
+        step("the console sets magma under it: the kelp goes, and its places are water", ticks=10,
+             action=lambda: (setblock(at(-1, 0, 3), "minecraft:kelp[age=25]"), setblock(at(-1, -2, 3), "minecraft:magma_block")),
+             until=lambda blocks: blocks.get(at(-1, -1, 3)) == water and blocks.get(at(-1, 0, 3)) == water,
+             about=[at(-1, -1, 3), at(-1, 0, 3)])
+        step("the console sets twisting vines that are done growing, and B plants one on them: the body under a head", ticks=2,
+             action=lambda: (setblock(at(3, 1, 3), "minecraft:twisting_vines[age=25]"), lock.sync(), b.select(4), b.use(at(3, 1, 3))),
+             about=[at(3, 1, 3)])
+        step("the ground goes from under them: they break from the bottom up", ticks=10, chance=True,
+             action=lambda: (setblock(at(3, 2, 3), "minecraft:twisting_vines[age=25]"), setblock(at(3, 0, 3), "minecraft:air")),
+             until=lambda blocks: blocks.get(at(3, 2, 3)) == 0, about=[at(3, 1, 3), at(3, 2, 3)])
+        step("a stone in the air with weeping vines under it, and B hangs one under them: the body over a head", ticks=2,
+             action=lambda: (setblock(at(1, 4, 3), "minecraft:stone"), setblock(at(1, 3, 3), "minecraft:weeping_vines[age=25]"),
+                             lock.sync(), b.select(5), b.use(at(1, 3, 3), face=DOWN, cursor=(0.5, 0.0, 0.5))),
+             about=[at(1, 3, 3)])
+        step("the stone goes: they go, from the top down", ticks=10, chance=True,
+             action=lambda: (setblock(at(1, 2, 3), "minecraft:weeping_vines[age=25]"), setblock(at(1, 4, 3), "minecraft:air")),
+             until=lambda blocks: blocks.get(at(1, 2, 3)) == 0, about=[at(1, 3, 3), at(1, 2, 3)])
+        console("kill @e[type=minecraft:item]")
+        step("the console hangs a cave vine with berries under a stone", ticks=4,
+             action=lambda: (setblock(at(1, 4, 3), "minecraft:stone"), setblock(at(1, 3, 3), "minecraft:cave_vines[age=25,berries=true]")))
+        step("B picks the berries with an empty hand", ticks=4,
+             action=lambda: (b.select(8), b.use(at(1, 3, 3), face=DOWN, cursor=(0.5, 0.0, 0.5))))
+        step("...and again: nothing", lambda: b.use(at(1, 3, 3), face=DOWN, cursor=(0.5, 0.0, 0.5)), ticks=2)
+        step("B puts bone meal on the vine: berries; and once more: nothing", ticks=2,
+             action=lambda: (b.select(6), b.use(at(1, 3, 3), face=DOWN, cursor=(0.5, 0.0, 0.5)),
+                             b.use(at(1, 3, 3), face=DOWN, cursor=(0.5, 0.0, 0.5))))
+        step("B picks them with the bone meal in its hand", lambda: b.use(at(1, 3, 3), face=DOWN, cursor=(0.5, 0.0, 0.5)), ticks=4)
+        # The berry bush: what a hand gets off a grown one is one berry or two more than off the other - a place, not a count.
+        step("B plants a berry bush, and puts bone meal on it twice", ticks=2,
+             action=lambda: (b.select(7), b.use(at(-3, 0, 2)), b.select(6), b.use(at(-3, 1, 2)), b.use(at(-3, 1, 2))))
+        step("B picks its berries with an empty hand: the second stage again", ticks=2, chance=True,
+             action=lambda: (b.select(8), b.use(at(-3, 1, 2))), about=[at(-3, 1, 2)])
+        step("...and again: nothing", lambda: b.use(at(-3, 1, 2)), ticks=2)
+        step("the console sets a grown bush, and B picks it with bone meal in its hand", ticks=2, about=[at(-3, 1, 3)], chance=True,
+             action=lambda: (setblock(at(-3, 1, 3), "minecraft:sweet_berry_bush[age=3]"), lock.sync(), b.select(6), b.use(at(-3, 1, 3))))
+        clear()
+        # Cocoa, the vine, bamboo, mushrooms.
+        hotbar("kCocoaBeans", "kVine", "kStone", "kBamboo", "kBrownMushroom", "kChorusPlant", "kBoneMeal", "kChorusFlower")
+        step("the console sets a jungle log and a stone; B hangs cocoa on the stone: nothing; on the log's north side", ticks=2,
+             action=lambda: (setblock(at(3, 1, 3), "minecraft:jungle_log"), setblock(at(1, 1, 3), "minecraft:stone"), lock.sync(),
+                             b.select(0), against(at(1, 1, 3), NORTH), against(at(3, 1, 3), NORTH)))
+        step("B puts bone meal on the cocoa three times: two stages", ticks=2,
+             action=lambda: (b.select(6), b.use(at(3, 1, 2)), b.use(at(3, 1, 2)), b.use(at(3, 1, 2))))
+        step("the log goes: the cocoa falls", lambda: setblock(at(3, 1, 3), "minecraft:air"), ticks=6)
+        step("B hangs a vine on the stone's north side, and a second face onto it from a stone west of it", ticks=2,
+             action=lambda: (b.select(1), against(at(1, 1, 3), NORTH), setblock(at(0, 1, 2), "minecraft:stone"), lock.sync(),
+                             against(at(0, 1, 2), EAST)))
+        step("...and a vine onto the vine from below: no side is left that would hold a face - nothing", ticks=2,
+             action=lambda: b.use(at(1, 1, 2), face=DOWN, cursor=(0.5, 0.0, 0.5)))
+        step("the stone west of them goes: a face less", lambda: setblock(at(0, 1, 2), "minecraft:air"), ticks=4)
+        step("B sets a stone into the vine's place", lambda: (b.select(2), against(at(1, 1, 3), NORTH)), ticks=4)
+        step("B plants bamboo on the grass: the shoot; and bamboo on that: a stalk on a stalk", ticks=2,
+             action=lambda: (b.select(3), b.use(at(-2, 0, 2)), b.use(at(-2, 1, 2))))
+        step("B puts bone meal on it: a stalk or two more", ticks=2, about=[at(-2, 1, 2), at(-2, 2, 2)],
+             action=lambda: (b.select(6), b.use(at(-2, 1, 2))))
+        step("the ground goes from under it: it breaks from the bottom up", ticks=12, about=[at(-2, 1, 2), at(-2, 2, 2), at(-2, 3, 2)],
+             action=lambda: setblock(at(-2, 0, 2), "minecraft:air"), until=lambda blocks: blocks.get(at(-2, 3, 2)) == 0)
+        step("B sets a mushroom on grass in the light: nothing; on podzol: it stands", ticks=2,
+             action=lambda: (setblock(at(-3, 0, 3), "minecraft:podzol"), lock.sync(), b.select(4), b.use(at(-3, 0, 2)),
+                             b.use(at(-3, 0, 3))))
+        step("the podzol is dirt: the mushroom goes", lambda: setblock(at(-3, 0, 3), "minecraft:dirt"), ticks=4)
+        # The chorus: the plant's arms. (What it drops is chance.)
+        step("the console sets end stone; B plants a chorus plant on it, one on that, and a flower on top", ticks=2,
+             action=lambda: (setblock(at(3, 0, 2), "minecraft:end_stone"), lock.sync(), b.select(5), b.use(at(3, 0, 2)),
+                             b.use(at(3, 1, 2)), b.select(7), b.use(at(3, 2, 2))))
+        step("B sets a plant beside the upper one: the stem breaks above its foot, and what hung on it", chance=True, action=lambda: (b.select(5), against(at(3, 2, 2), WEST)),
+             ticks=2)
+        step("...and one beside the foot: it stays, and the two join", lambda: against(at(3, 1, 2), WEST), ticks=8)
+        step("the console builds a stem of two with a flower, and takes the end stone: it breaks from the bottom up", ticks=8, chance=True,
+             action=lambda: (fill(at(2, 1, 2), at(3, 4, 2), "minecraft:air"), console("kill @e[type=minecraft:item]"),
+                             setblock(at(3, 1, 2), "minecraft:chorus_plant"), setblock(at(3, 2, 2), "minecraft:chorus_plant"),
+                             setblock(at(3, 3, 2), "minecraft:chorus_flower"), lock.sync(), setblock(at(3, 0, 2), "minecraft:air")))
+        clear()
+        # What grows, with a great many random ticks a tick: what comes of it.
+        speed(RANDOM_TICK_SPEED)
+        step("the console sets water by sand, and sugar cane on it: three high, and no higher", ticks=600,
+             action=lambda: (setblock(at(0, 0, 2), "minecraft:water"), setblock(at(1, 0, 2), "minecraft:sand"),
+                             setblock(at(1, 1, 2), "minecraft:sugar_cane")),
+             until=lambda blocks: blocks.get(at(1, 3, 2), 0) != 0, about=[at(1, 4, 2)])
+        step("...a cactus on sand: three high, or less under its flower", ticks=900,
+             action=lambda: (setblock(at(4, 0, 2), "minecraft:sand"), setblock(at(4, 1, 2), "minecraft:cactus")),
+             until=lambda blocks: blocks.get(at(4, 3, 2), 0) != 0 or mc.BLOCK["kCactusFlower"] in blocks.values(), about=[at(4, 5, 2)])
+        step("...kelp in a pit of water two deep: its body, and its head under the air", ticks=600,
+             action=lambda: (setblock(at(-1, 0, 3), "minecraft:water"), setblock(at(-1, -1, 3), "minecraft:water"),
+                             setblock(at(-1, -1, 3), "minecraft:kelp")),
+             until=lambda blocks: blocks.get(at(-1, 0, 3)) in range(kelp, kelp + 26), about=[at(-1, -1, 3), at(-1, 1, 3)])
+        step("...a berry bush: four stages", ticks=900, action=lambda: setblock(at(-3, 1, 2), "minecraft:sweet_berry_bush"),
+             until=lambda blocks: blocks.get(at(-3, 1, 2)) == mc.BLOCK["kSweetBerryBush"] + 3, about=[at(-3, 1, 2)])
+        step("...cocoa on a jungle log: three stages", ticks=900,
+             action=lambda: (setblock(at(3, 1, 3), "minecraft:jungle_log"), setblock(at(3, 1, 2), "minecraft:cocoa[facing=south]")),
+             until=lambda blocks: blocks.get(at(3, 1, 2)) == mc.BLOCK["kCocoa"] + 8 + 1, about=[at(3, 1, 2)])
+        step("...a bamboo shoot: a stalk, and stalks on it", ticks=900, action=lambda: setblock(at(-2, 1, 2), "minecraft:bamboo_sapling"),
+             until=lambda blocks: blocks.get(at(-2, 3, 2), 0) != 0, about=[at(-2, 1, 2)])
+        step("...twisting vines: the body where they stood", ticks=900, action=lambda: setblock(at(-3, 1, 4), "minecraft:twisting_vines"),
+             until=lambda blocks: blocks.get(at(-3, 3, 4), 0) != 0, about=[at(-3, 1, 4), at(-3, 2, 4)])
+        step("...a chorus flower on end stone: its plant where it stood, with an arm down and one up", ticks=900,
+             action=lambda: (setblock(at(1, 0, 4), "minecraft:end_stone"), setblock(at(1, 1, 4), "minecraft:chorus_flower")),
+             until=lambda blocks: blocks.get(at(1, 1, 4)) in range(mc.BLOCK["kChorusPlant"] - 63, mc.BLOCK["kChorusPlant"] + 1),
+             about=[at(1, 1, 4)])
+        speed(0)
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-4, 1, 1), at(5, 30, 5), "minecraft:air"), fill(at(-4, 0, 1), at(5, 0, 5), "minecraft:grass_block"),
+                             fill(at(-4, -2, 1), at(5, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -1160,7 +1308,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 rows.append((name, hexdata))
         if final:
             rows.append(("blocks in the end", str(sorted(final.items()))))
-        if items:
+        if items and not st.get("chance"):
             rows.append(("items on the ground", str(sorted(items))))
         # A falling block is told where it began twice when it is seen from its first tick: once with the
         # entity, once as a value that changed. Either server does; which comes first is not the point.
@@ -1271,7 +1419,7 @@ def record_ours(exe: str, out: str, name_a: str, name_b: str, only: set | None =
             proc.stdin.write(line.encode() + b"\n")
             proc.stdin.flush()
 
-        record(port, out, name_a, name_b, lambda fast: None, console, only)
+        record(port, out, name_a, name_b, lambda fast: None, console, only, rest_speed=RANDOM_TICK_SPEED)
     finally:
         plat.ask_stop(proc)
         code = proc.wait(timeout=30)

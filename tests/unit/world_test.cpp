@@ -837,9 +837,10 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         }
         ASSERT_FALSE(info.flags & block_flag::kGameMaster) << block_name(b);
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
-        // and that of what lies four to a block (SegmentableBlock: Game::place_block).
-        ASSERT_EQ((info.flags & block_flag::kCustomReplace) != 0,
-                  info.kind == proto::gen::block_kind::kSlab || info.kind == proto::gen::block_kind::kSegmented)
+        // that of what lies four to a block (SegmentableBlock: Game::place_block), and the vine's (there too).
+        ASSERT_EQ((info.flags & block_flag::kCustomReplace) != 0, info.kind == proto::gen::block_kind::kSlab ||
+                                                                      info.kind == proto::gen::block_kind::kSegmented ||
+                                                                      info.kind == proto::gen::block_kind::kVine)
             << block_name(b);
         // A plant names the one rule of what it stands on.
         if (info.kind == proto::gen::block_kind::kPlant || info.kind == proto::gen::block_kind::kSegmented) {

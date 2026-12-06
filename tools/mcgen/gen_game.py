@@ -75,6 +75,10 @@ _BED = {"getSeed", "getShape", "isPathfindable", "mirror", "rotate", "updateShap
 # CropBlock: a plant on farmland that grows by its random tick (server/crops.cpp). entityInside is a
 # ravager's (gen_physics.PORTED_ENTITY_HOOKS), getCloneItemStack the seed - which is the block's item.
 _CROP = _PLANT | {"entityInside", "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick", "createBlockStateDefinition"}
+_GROW_HEAD = {"canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isRandomlyTicking", "randomTick",
+              "tick", "updateShape"}
+_GROW_BODY = {"canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getCloneItemStack", "getShape", "getStateForPlacement",
+              "tick", "updateShape"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -239,6 +243,56 @@ PORTED_BLOCKS = {
     # copper golem it makes of a block of copper is not made: see the file.
     "CarvedPumpkinBlock": ("kCarvedPumpkin", "kPlaceHorizontal", {
         "mirror", "onPlace", "rotate", "createBlockStateDefinition", "getStateForPlacement"}),
+    # ---- what grows by itself (server/growers.cpp). Sugar cane and the cactus: a column of up to three, the top one
+    # older by a random tick until it puts the next on itself; gone, a tick on, where it cannot stand.
+    # CactusBlock.entityInside pricks (gen_physics.HURTS_INSIDE); isPathfindable is a mob's question.
+    "SugarCaneBlock": ("kSugarCane", "kPlaceDefault", {
+        "canSurvive", "getShape", "randomTick", "tick", "updateShape", "createBlockStateDefinition"}),
+    "CactusBlock": ("kCactus", "kPlaceDefault", {
+        "canSurvive", "entityInside", "getCollisionShape", "getShape", "isPathfindable", "randomTick", "tick", "updateShape",
+        "createBlockStateDefinition"}),
+    # A GrowingPlantHeadBlock and its GrowingPlantBodyBlock: the head grows a block on by a random tick and is
+    # the body then; the body whose head goes is a head again; either goes, a tick on, with what it grows from
+    # (GROWING below). Kelp is water wherever it is. Cave vines bear berries, which a hand picks.
+    "KelpBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD | {"getFluidState"}),
+    "KelpPlantBlock": ("kGrowBody", None, _GROW_BODY | {"getFluidState"}),
+    "TwistingVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD),
+    "TwistingVinesPlantBlock": ("kGrowBody", None, _GROW_BODY),
+    "WeepingVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD),
+    "WeepingVinesPlantBlock": ("kGrowBody", None, _GROW_BODY),
+    "CaveVinesBlock": ("kGrowHead", "kPlaceGrowing", _GROW_HEAD | {"getCloneItemStack", "useWithoutItem"}),
+    "CaveVinesPlantBlock": ("kGrowBody", None, _GROW_BODY | {"createBlockStateDefinition", "useWithoutItem"}),
+    # A bush on what plants stand on: four ages, berries at the last two - picked by a hand - and it pricks who
+    # moves in it (gen_physics.HURTS_INSIDE).
+    "SweetBerryBushBlock": ("kBerryBush", "kPlaceDefault", _PLANT | {
+        "createBlockStateDefinition", "entityInside", "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick",
+        "useItemOn", "useWithoutItem"}),
+    # On the side of a jungle log, three ages.
+    "CocoaBlock": ("kCocoa", "kPlaceCocoa", {
+        "canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable", "isRandomlyTicking",
+        "mirror", "randomTick", "rotate", "updateShape"}),
+    # A face on every side that holds one, and under a vine that has that face; it spreads sideways, up and down.
+    "VineBlock": ("kVine", "kPlaceVine", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getShape",
+        "getStateForPlacement", "mirror", "propagatesSkylightDown", "randomTick", "rotate", "updateShape"}),
+    # Bamboo: the shoot (no item: the bamboo's places it) is a stalk once one stands on it; the stalk grows to
+    # sixteen at most, its leaves by how high it is. Its shapes are moved by where it stands (world::shape_offset).
+    "BambooSaplingBlock": ("kBambooSapling", None, {"canSurvive", "getCloneItemStack", "getShape", "randomTick", "updateShape"}),
+    "BambooStalkBlock": ("kBamboo", "kPlaceBamboo", {
+        "canSurvive", "createBlockStateDefinition", "getCollisionShape", "getShape", "getStateForPlacement",
+        "isCollisionShapeFullBlock", "isPathfindable", "isRandomlyTicking", "propagatesSkylightDown", "randomTick", "tick",
+        "updateShape"}),
+    # A mushroom: in the dark on what is solid, or on mycelium and its like in any light; it spreads while few
+    # are near. Bone meal would make the huge one: a feature (UNPORTED_BONEMEAL).
+    "MushroomBlock": ("kSmallMushroom", "kPlaceDefault", _PLANT | {"getShape", "randomTick"}),
+    # The chorus: the flower grows up and branches, leaving its plant behind, until it is dead; the plant is
+    # arms to what it joins. onProjectileHit: there are no projectiles.
+    "ChorusFlowerBlock": ("kChorusFlower", "kPlaceDefault", {
+        "canSurvive", "createBlockStateDefinition", "getBlockSupportShape", "isRandomlyTicking", "onProjectileHit", "randomTick",
+        "tick", "updateShape"}),
+    "ChorusPlantBlock": ("kChorusPlant", "kPlaceChorusPlant", {
+        "canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable",
+        "propagatesSkylightDown", "tick", "updateShape"}),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
@@ -256,6 +310,10 @@ PORTED_BLOCKS = {
 # has two ages and never says it is grown). BlockInfo::alt of a kCrop: [1] the age and 0x100 for
 # the draw, [2] the grown state or 0.
 # ...and getBonemealAgeIncrease: 0x200 a third of CropBlock's two to five (BeetrootBlock), 0x400 one (TorchflowerCropBlock).
+# GrowingPlantHeadBlock, by class: its body's class, and whose rules canGrowInto and canAttachTo are - "water": it
+# grows into a block of water and stands on anything but #cannot_support_kelp (KelpBlock); "air": into air, on anything.
+GROWING = {"KelpBlock": ("KelpPlantBlock", "water"), "TwistingVinesBlock": ("TwistingVinesPlantBlock", "air"),
+           "WeepingVinesBlock": ("WeepingVinesPlantBlock", "air"), "CaveVinesBlock": ("CaveVinesPlantBlock", "air")}
 CROPS = {"CropBlock": (7, False, None, 0), "CarrotBlock": (7, False, None, 0), "PotatoBlock": (7, False, None, 0),
          "BeetrootBlock": (3, True, None, 0x200), "TorchflowerCropBlock": (2, True, "minecraft:torchflower", 0x400)}
 BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
@@ -264,7 +322,8 @@ BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock"
 EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
-ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock"}
+ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
+                   "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -294,18 +353,23 @@ PLANT_SUPPORT = {
     "TallSeagrassBlock": "seagrass",
     # SmallDripleafBlock.mayPlaceOn: #supports_small_dripleaf - or, standing in a source of water, #supports_vegetation.
     "SmallDripleafBlock": ("#supports_small_dripleaf", "#supports_vegetation"),
+    "SweetBerryBushBlock": "#supports_vegetation",
 }
-PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf")
+PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush")
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
                "kSign", "kWallSign", "kHangingSign", "kWallHangingSign", "kLiquid", "kSponge", "kWetSponge", "kCake",
                "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
-               "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin"]
+               "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
+               "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
+               "kChorusPlant"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
-RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"}
-RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"}
+_GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
+            "kChorusFlower"}
+RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
+RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -390,6 +454,11 @@ FAMILY_LAYOUTS = {
     "door": ({"DoorBlock", "WeatheringCopperDoorBlock"},
              [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), ("hinge", ["left", "right"]), ("open", _BOOL),
               ("powered", _BOOL)]),
+    "cocoa": ({"CocoaBlock"}, [("age", ["0", "1", "2"]), ("facing", ["north", "south", "west", "east"])]),
+    "vine": ({"VineBlock"}, [("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL), ("west", _BOOL)]),
+    "bamboo": ({"BambooStalkBlock"}, [("age", ["0", "1"]), ("leaves", ["none", "small", "large"]), ("stage", ["0", "1"])]),
+    "chorus_plant": ({"ChorusPlantBlock"}, [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL),
+                                            ("west", _BOOL)]),
     "double_plant": ({"DoublePlantBlock", "TallFlowerBlock", "TallSeagrassBlock"}, [("half", ["upper", "lower"])]),
     "small_dripleaf": ({"SmallDripleafBlock"}, [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), _WET]),
     "bed": ({"BedBlock", "StrawBedBlock"}, [("facing", _HORIZONTAL), ("occupied", _BOOL), ("part", ["head", "foot"])]),
@@ -404,6 +473,7 @@ SOUNDS = ["entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the 
           "entity.pig.hurt", "entity.pig.death", "entity.zombie.hurt", "entity.zombie.death",
           "entity.armor_stand.break", "block.barrel.open", "block.barrel.close", "block.copper_chest.open",
           "block.sponge.absorb", "block.wet_sponge.dries", "block.glass.place", "block.pumpkin.carve",
+          "block.sweet_berry_bush.pick_berries", "block.cave_vines.pick_berries",
           "block.copper_chest.close", "block.copper_chest_weathered.open", "block.copper_chest_weathered.close",
           "block.copper_chest_oxidized.open", "block.copper_chest_oxidized.close", "block.chest.locked",
           "item.dye.use", "item.ink_sac.use", "item.glow_ink_sac.use", "item.honeycomb.wax_on",
@@ -502,7 +572,10 @@ PORTED_ITEMS = {
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.
-BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "TorchflowerCropBlock", "StemBlock"}
+BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "TorchflowerCropBlock", "StemBlock",
+            "KelpBlock", "KelpPlantBlock", "TwistingVinesBlock", "TwistingVinesPlantBlock", "WeepingVinesBlock",
+            "WeepingVinesPlantBlock", "CaveVinesBlock", "CaveVinesPlantBlock", "SweetBerryBushBlock", "CocoaBlock",
+            "BambooSaplingBlock", "BambooStalkBlock"}
 UNPORTED_BONEMEAL = {
     "GrassBlock": "grass and flowers around it: placed features in the live world",
     "NyliumBlock": "the nether's vegetation around it: features that are not ported",
@@ -519,6 +592,7 @@ UNPORTED_BONEMEAL = {
     "FlowerBedBlock": "one more in the block, or one beside it",
     "TallFlowerBlock": "drops one of itself",
     "SmallDripleafBlock": "grows into a big dripleaf: a class that is not ported",
+    "MushroomBlock": "a huge mushroom: a feature in the live world",
 }
 
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
@@ -532,7 +606,10 @@ UNPORTED_TRANSFORMERS = {
 # BuiltInLootTables that a click on a block runs (Block.dropFromBlockInteractLootTable), by the name the
 # server has for each (gen::loot::k*; a transform names its own by its place here, from 1): shears on a
 # pumpkin, a hoe on rooted dirt.
-INTERACT_TABLES = {"kCarvePumpkin": "minecraft:carve/pumpkin", "kTillRootedDirt": "minecraft:till/rooted_dirt"}
+INTERACT_TABLES = {"kCarvePumpkin": "minecraft:carve/pumpkin", "kTillRootedDirt": "minecraft:till/rooted_dirt",
+                   "kHarvestCaveVine": "minecraft:harvest/cave_vine", "kHarvestSweetBerryBush": "minecraft:harvest/sweet_berry_bush"}
+# ...and of those the ones that ask about the block that was clicked (match_block): the block it is, always.
+INTERACT_BLOCKS = {"minecraft:harvest/sweet_berry_bush": "minecraft:sweet_berry_bush"}
 
 
 def block_transforms(vanilla, game: dict, block_ids: dict, first: dict, in_world, sound, item_names: list,

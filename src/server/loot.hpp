@@ -74,8 +74,9 @@ u32 block_loot(const Context& ctx, Drop out[kMaxDrops]);
 u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]);
 // ...and a table by itself (a row of gen::loot::kTables): what a click on a block gives.
 u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]);
-extern const u32 kCarvePumpkin;  // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
-u32 interact_table(u32 index);   // a block transform's own (gen::BlockTransform::loot), as what table_loot takes
+extern const u32 kCarvePumpkin;                             // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
+extern const u32 kHarvestCaveVine, kHarvestSweetBerryBush;  // ...HARVEST_*: the berries a hand picks
+u32 interact_table(u32 index);  // a block transform's own (gen::BlockTransform::loot), as what table_loot takes
 
 // A table that fills a container ("minecraft:chests/simple_dungeon"), as what fill() takes; -1: the
 // jar has none by that name.

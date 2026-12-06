@@ -194,7 +194,9 @@ class Dimension {
     // heightmaps, light and the random-tick counts in step, and record the change for this tick's
     // broadcast. False when nothing changed (same state, outside the world, chunk not ticking).
     // What the change means to the blocks around it is the game's (Game::set_block).
-    bool set_block(i32 x, i32 y, i32 z, BlockState s);
+    // `tell`: false for a change vanilla keeps from its clients (a setBlock without UPDATE_CLIENTS: the age
+    // of sugar cane) - they see it when the chunk is sent again.
+    bool set_block(i32 x, i32 y, i32 z, BlockState s, bool tell = true);
     // ChunkHolder.blockChanged: the block is told to its viewers with this tick's changes,
     // though it is the block it was (what its block entity holds is not).
     void block_changed(i32 x, i32 y, i32 z);
@@ -283,7 +285,7 @@ class Dimension {
     void update_heightmaps(Chunk& c, u32 lx, i32 y, u32 lz, BlockState s);
     void encode(Chunk& c);
     void write_body(Chunk& c, base::ByteBuf& to);
-    bool set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s);
+    bool set_block_raw(Chunk& c, i32 x, i32 y, i32 z, BlockState s, bool tell = true);
     static void free_block_entities(Chunk& c);
     void recount_random(Chunk& c, u32 si, u32 lx, i32 y, u32 lz, BlockState old, BlockState s);
     u32 active_mask(const Chunk& c) const;

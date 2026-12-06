@@ -21,6 +21,8 @@
 #include "server/viewers.hpp"
 #include "world/chunk_codec.hpp"
 
+#include PROTO_GEN_PHYSICS_HPP
+
 namespace server {
 
 using namespace proto;
@@ -77,9 +79,18 @@ BlockState Game::state_for_client(BlockPos pos) const {
 // entity that blocks building (Entity.blocksBuilding)? Players do, and primed TNT.
 bool Game::obstructed(BlockState s, BlockPos pos) const {
     bool dynamic = false;
-    const std::span<const world::Box> boxes = world::collision_boxes(s, dynamic);
+    std::span<const world::Box> boxes = world::collision_boxes(s, dynamic);
+    double origin[3] = {static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)};
+    // Bamboo: one box, where BlockState.getOffset puts it in its block.
+    static constexpr world::Box kMoved{{gen::physics::kMovedBox[0], gen::physics::kMovedBox[2], gen::physics::kMovedBox[4]},
+                                       {gen::physics::kMovedBox[1], gen::physics::kMovedBox[3], gen::physics::kMovedBox[5]}};
+    if (dynamic && world::block_info_of(s).kind == gen::block_kind::kBamboo) {
+        double off[3];
+        world::outline_offset(s, pos.x, pos.z, off);
+        for (int a = 0; a < 3; ++a) origin[a] += off[a];
+        boxes = {&kMoved, 1};
+    }
     if (boxes.empty()) return false;
-    const double origin[3] = {static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)};
     const auto overlaps = [&](const double lo[3], const double hi[3]) {
         for (const world::Box& b : boxes) {
             bool overlap = true;
@@ -375,6 +386,8 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
             if (!players_[pi].shift && b.item == held.item() && !full) return true;
             return world::is_replaceable(s) && b.item != held.item();
         }
+        // VineBlock.canBeReplaced: by anything - its own item too - while it has a face to spare.
+        if (b.kind == gen::block_kind::kVine) return std::popcount(static_cast<u32>(b.state_count - 1 - (s - b.first_state))) < 5;
         return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace) && b.item != held.item();
     };
     // BlockPlaceContext: into the clicked block if that can be replaced, otherwise against its
@@ -396,7 +409,9 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
         if (!replaceable(state_for_client({at.x + world::kStepX[facing], at.y, at.z + world::kStepZ[facing]}), false))
             return false;
     }
-    const BlockState state = state_for_placement(pi, u, block, kind, at, replacing);
+    // (A growing plant's head is of an age that is drawn: not a question to ask twice.)
+    const BlockState state = kind == block_flag::kPlaceGrowing ? growing_for_placement(block, at)
+                                                               : state_for_placement(pi, u, block, kind, at, replacing);
     if (state == world::Section::kNoState) return false;  // getPlacementState: null
     // BlockItem.canPlace: the block can be there (canSurvive), and nobody stands there.
     if (!can_survive(state, at) || obstructed(state, at)) return false;
@@ -529,6 +544,19 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceBed: return bed_for_placement(pi, block);
         case block_flag::kPlaceFarmland:  // FarmlandBlock.getStateForPlacement: dirt where farmland cannot stay
             return farmland_survives(at) ? block.default_state : block.alt[0];
+        case block_flag::kPlaceCocoa: {  // CocoaBlock: on the first side its player looks at that holds it
+            u32 dirs[6];
+            placement_directions(pi, u.direction, replacing_clicked, dirs);
+            for (const u32 dir : dirs) {
+                if (dir < world::kNorth) continue;
+                const BlockState s = static_cast<BlockState>(block.first_state + (dir - world::kNorth));
+                if (can_survive(s, at)) return s;
+            }
+            return world::Section::kNoState;
+        }
+        case block_flag::kPlaceVine: return vine_for_placement(pi, u, block, at, replacing_clicked);
+        case block_flag::kPlaceBamboo: return bamboo_for_placement(at);
+        case block_flag::kPlaceChorusPlant: return chorus_plant_at(at);
         case block_flag::kPlaceDefault: return block.default_state;                       // Block.getStateForPlacement
         default: return shaped_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/block_shapes.cpp
     }
@@ -549,7 +577,12 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     // otherwise (crops, potted plants, banners...) cannot be in the world yet.
     // TallSeagrassBlock.getCloneItemStack: "new ItemStack(Blocks.SEAGRASS)" - it has no item of its own.
     if (block.kind == gen::block_kind::kTallSeagrass) return pick_item(pi, ItemStack(gen::item::kSeagrass, 1));
-    if (block.flags & block_flag::kCustomClone) {
+    // What grows (server/growers.cpp): a body gives its head's item (GrowingPlantBodyBlock), the shoot the bamboo;
+    // cave vines and the berry bush name the berries, which are their item.
+    if (block.kind == gen::block_kind::kGrowBody) return pick_item(pi, ItemStack(world::block_info_of(block.alt[0]).item, 1));
+    if (block.kind == gen::block_kind::kBambooSapling) return pick_item(pi, ItemStack(gen::item::kBamboo, 1));
+    if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&
+        block.kind != gen::block_kind::kBerryBush) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),
                   world::block_name(block_id).data());
         return;

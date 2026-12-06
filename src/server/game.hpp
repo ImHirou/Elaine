@@ -107,14 +107,19 @@ class Game {
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
 
     // How a block is set: the flags of Level.setBlock that mean something here (Block.UPDATE_*).
-    static constexpr u32 kUpdateNeighbors = 1;       // the six neighbours hear neighborChanged
-    static constexpr u32 kUpdateClients = 2;         // (always: every change is broadcast)
+    static constexpr u32 kUpdateNeighbors = 1;  // the six neighbours hear neighborChanged
+    static constexpr u32 kUpdateClients = 2;    // (every change is broadcast - but one that is kUpdateUnseen)
+    // UPDATE_INVISIBLE without UPDATE_CLIENTS (vanilla's 260: the age of sugar cane and of a cactus): no client is
+    // told. Named, and not read off a missing kUpdateClients: a change made here without either is still shown.
+    static constexpr u32 kUpdateUnseen = 4;
     static constexpr u32 kUpdateKnownShape = 16;     // the neighbours' shapes are left alone
     static constexpr u32 kUpdateSuppressDrops = 32;  // a neighbour that breaks of it drops nothing
     static constexpr u32 kUpdateMoveByPiston = 64;
     static constexpr u32 kUpdateSkipContainer = 256;  // SKIP_BLOCK_ENTITY_SIDEEFFECTS: what a container held is not spilled
     static constexpr u32 kUpdateSkipOnPlace = 512;    // the new block is not told it was placed
     static constexpr u32 kUpdateAll = kUpdateNeighbors | kUpdateClients;
+    // Level.setBlock(pos, state, 260): the age alone changed - no neighbour hears of it, no client is told.
+    static constexpr u32 kUpdateAged = kUpdateUnseen | kUpdateSkipContainer;
     static constexpr i32 kUpdateLimit = 512;              // Block.UPDATE_LIMIT: how deep one change's shape updates may nest
     static constexpr u32 kLevelEventDestroyBlock = 2001;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
     // Relative: which parts of a teleport its client takes as offsets from where it is.
@@ -935,6 +940,31 @@ class Game {
     bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
     void tick_crop(world::BlockState state, proto::BlockPos pos);
     void tick_stem(world::BlockState state, proto::BlockPos pos);
+    // ---- what grows by itself (server/growers.cpp)
+    bool grower_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState grower_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                    world::BlockState neighbour);
+    void tick_grower(world::BlockState state, proto::BlockPos pos);
+    bool meal_grower(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool sugar_cane_survives(proto::BlockPos pos) const;
+    bool cactus_survives(proto::BlockPos pos) const;
+    void tick_column(world::BlockState state, proto::BlockPos pos);
+    world::BlockState growing_for_placement(const world::BlockInfo& block, proto::BlockPos at);
+    bool meal_growing(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool vine_attaches(proto::BlockPos neighbour, u32 dir) const;
+    bool vine_holds(proto::BlockPos pos, u32 dir) const;
+    u32 vine_updated(u32 faces, proto::BlockPos pos) const;
+    world::BlockState vine_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, proto::BlockPos at,
+                                         bool replacing_clicked) const;
+    void tick_vine(world::BlockState state, proto::BlockPos pos);
+    bool few_near(u32 block, proto::BlockPos pos) const;
+    u32 bamboo_run(proto::BlockPos pos, i32 dy) const;
+    void grow_bamboo(world::BlockState state, proto::BlockPos pos, u32 height);
+    world::BlockState bamboo_for_placement(proto::BlockPos at) const;
+    bool meal_bamboo(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void tick_mushroom(world::BlockState state, proto::BlockPos pos);
+    world::BlockState chorus_plant_at(proto::BlockPos pos) const;
+    void tick_chorus_flower(world::BlockState state, proto::BlockPos pos);
     // ---- golems out of blocks (server/golems.cpp)
     void try_spawn_golem(proto::BlockPos pos);
     void recheck_chest(proto::BlockPos pos);
@@ -1020,6 +1050,8 @@ class Game {
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand, u32 face);
     Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
+    Used use_grower(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
+                    u32 hand);  // (server/growers.cpp)
     // ---- buckets (server/buckets.cpp)
     Used use_bucket(u32 pi, const ItemStack& held, u32 hand);
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
@@ -1202,6 +1234,7 @@ class Game {
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
+    i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.

@@ -468,6 +468,12 @@ BLOCK_FLAGS = [
     ("kPlaceBed", 29, "AbstractBedBlock: the foot, the way the player looks, where the block beyond it gives way "
                       "(props::bed); the head follows (setPlacedBy)"),
     ("kPlaceFarmland", 30, "FarmlandBlock: its base block (alt[0]: dirt) where farmland cannot stay"),
+    ("kPlaceGrowing", 31, "GrowingPlantBlock: the body where more of the plant is ahead of it, else the head, of an age that "
+                          "is drawn (kelp: in water that fills its place)"),
+    ("kPlaceCocoa", 32, "CocoaBlock: on the first side the player looks at that holds it (props::cocoa)"),
+    ("kPlaceVine", 33, "VineBlock: one more face onto the vine that is there, or the first the player looks at that holds one"),
+    ("kPlaceBamboo", 34, "BambooStalkBlock: the shoot on the ground, a stalk on a shoot or a stalk, as thick as the one beside it"),
+    ("kPlaceChorusPlant", 35, "ChorusPlantBlock: an arm to every side that takes one (props::chorus_plant)"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
@@ -485,6 +491,22 @@ GROW_FLAGS = [
     ("kSupportsNetherWart", "#supports_nether_wart: nether wart stands on it (NetherWartBlock.mayPlaceOn)"),
     ("kSupportsStemFruit", "#supports_stem_fruit: a stem puts its fruit on it (StemBlock.randomTick)"),
     ("kCopperTag", "#copper: under a carved pumpkin it is a copper golem (CarvedPumpkinBlock)"),
+    ("kSupportsChorus", "#supports_chorus_flower: a chorus flower and its plant stand on it (and #supports_chorus_plant: the same blocks)"),
+    ("kMushroomGround", "#overrides_mushroom_light_requirement: a mushroom stands on it in any light (MushroomBlock.canSurvive)"),
+]
+
+# proto::gen::state::kHolds: what a state is to what grows on it, beside it or into it (server/growers.cpp) - a tag
+# of blocks ("#name"), or a rule gen.py has a word for.
+HOLD_FLAGS = [
+    ("kSupportsSugarCane", "#supports_sugar_cane", "sugar cane stands on it (SugarCaneBlock.canSurvive)"),
+    ("kWetsSugarCane", "wets_sugar_cane", "...where one of the four blocks beside that one is this: its fluid, or the block, "
+                                          "is in #supports_sugar_cane_adjacently"),
+    ("kSupportsCactus", "#supports_cactus", "a cactus stands on it (CactusBlock.canSurvive)"),
+    ("kLiquid", "liquid", "BlockState.liquid(): no cactus stands under it"),
+    ("kCannotSupportKelp", "#cannot_support_kelp", "kelp does not stand on it (KelpBlock.canAttachTo)"),
+    ("kFullWater", "full_water", "its fluid is water that fills the block - a source, or falling: kelp is planted there"),
+    ("kSupportsBamboo", "#supports_bamboo", "bamboo and its shoot stand on it"),
+    ("kSupportsCocoa", "#supports_cocoa", "cocoa hangs on it (CocoaBlock.canSurvive)"),
 ]
 
 # proto::gen::state::kHooks: which of the hooks a block change runs the state's block has - of a
@@ -862,6 +884,21 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         return bool(low) and all(any(b[0] <= (x + 0.5) / 64 <= b[3] and b[2] <= (z + 0.5) / 64 <= b[5] for b in low)
                                  for x in range(64) for z in range(64))
     full_below = {0xFFFF: False, **{i: covers_bottom(boxes) for i, boxes in enumerate(shapes)}}
+    # ...and of any face (Block.isFaceFull(collision shape, direction)), a bit a direction - with the same of the
+    # support shape (sturdy_full) what MultifaceBlock.canAttachTo asks: what a vine hangs on.
+    def covers_faces(boxes) -> int:
+        out = 0
+        for d in range(6):      # DOWN, UP, NORTH, SOUTH, WEST, EAST
+            axis, far = (1, 2, 0)[d // 2], d % 2
+            u, w = [a for a in range(3) if a != axis]
+            at = [b for b in boxes if (b[axis + 3] >= 1.0 if far else b[axis] <= 0.0)]
+            if at and all(any(b[u] <= (p + 0.5) / 64 <= b[u + 3] and b[w] <= (q + 0.5) / 64 <= b[w + 3] for b in at)
+                          for p in range(64) for q in range(64)):
+                out |= 1 << d
+        return out
+    faces_full = {0xFFFF: 0, **{i: covers_faces(boxes) for i, boxes in enumerate(shapes)}}
+    if any(bool(faces_full[c] & 1) != full_below[c] for c in faces_full):
+        die("covers_faces and covers_bottom disagree about a bottom")
 
     # ExplosionDamageCalculator.getBlockExplosionResistance takes the more of the block's and its
     # fluid's; the server reads the fluid's off the fluid's block (world::blast_positions).
@@ -1022,6 +1059,27 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         die("state::kSupport is one byte a state: more than eight different rules of what a plant stands on")
     grow_sets = [block_id_set(tagged(why.split(":", 1)[0][1:])) for _, why in GROW_FLAGS]   # (each is a tag, named first)
     grow = bytes(sum(1 << k for k, members in enumerate(grow_sets) if st["block"][i] in members) for i in range(n))
+    def holding(rule: str) -> list:
+        if rule.startswith("#"):
+            members = block_id_set(tagged(rule[1:]))
+            return [st["block"][i] in members for i in range(n)]
+        if rule == "wets_sugar_cane":
+            members = block_id_set(tagged("supports_sugar_cane_adjacently"))
+            wet = set(fluid_tags["minecraft:supports_sugar_cane_adjacently"])
+            return [st["block"][i] in members or fluid_ids[fluid_states[cols["fluid_state"][i]]["fluid"]] in wet for i in range(n)]
+        if rule == "liquid":
+            return [bool(cols["liquid"][i]) for i in range(n)]
+        if rule == "full_water":   # "fluidState.is(FluidTags.WATER) && fluidState.isFull()": getAmount() == 8
+            return [fluid_ids[fluid_states[cols["fluid_state"][i]]["fluid"]] in water and fluid_states[cols["fluid_state"][i]]["amount"] == 8
+                    for i in range(n)]
+        die(f"HOLD_FLAGS: {rule} is not a rule gen.py knows")
+
+    if len(HOLD_FLAGS) > 8:
+        die("state::kHolds is one byte a state")
+    holds = bytearray(n)
+    for k, (_, rule, _) in enumerate(HOLD_FLAGS):
+        for i, yes in enumerate(holding(rule)):
+            holds[i] |= (1 << k) if yes else 0
     support = bytearray(n)
     for accepts, mask in support_bits.items():
         for i in range(n):
@@ -1330,6 +1388,9 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         "state_wall_moved.bin": b"".join(row for _, row in sorted(wall_moved)) or b"\0",
         "state_support.bin": bytes(support),
         "state_grow.bin": grow,
+        "state_holds.bin": bytes(holds),
+        "state_face_full.bin": bytes(cols["sturdy_full"][i] | faces_full[coll[i]] | (0x40 if st["solid_render"][i] else 0)
+                                     for i in range(n)),
         "state_stand.bin": bytes(stand),
     }
 
@@ -1408,6 +1469,9 @@ namespace proto::gen::state {
     o.append("\n// kGrow[state]\n")
     for i, (name, why) in enumerate(GROW_FLAGS):
         o.append(f"inline constexpr unsigned char {name} = 0x{1 << i:02X};  // {why}\n")
+    o.append("\n// kHolds[state]\n")
+    for i, (name, _, why) in enumerate(HOLD_FLAGS):
+        o.append(f"inline constexpr unsigned char {name} = 0x{1 << i:02X};  // {why}\n")
     o.append("\n// kConnect[state]\n")
     for name, why in CONNECT_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{cbit[name]:02X};  // {why}\n")
@@ -1464,6 +1528,15 @@ inline constexpr unsigned char kGrow[] = {
 #embed "state_grow.bin"
 };
 static_assert(sizeof kGrow == sizeof kSupport);
+inline constexpr unsigned char kHolds[] = {
+#embed "state_holds.bin"
+};
+// MultifaceBlock.canAttachTo: Block.isFaceFull of the state's support shape or of its collision shape, bit =
+// direction (the face) - what a vine hangs on. And 0x40: BlockState.isSolidRender() (what a mushroom stands on).
+inline constexpr unsigned char kSolidRender = 0x40;
+inline constexpr unsigned char kFaceFull[] = {
+#embed "state_face_full.bin"
+};
 // What a state is to somebody who looks for a place to stand up (DismountHelper.findSafeDismountLocation,
 // for a player): out of a bed, and where it comes back to one.
 inline constexpr unsigned char kStandDangerous = 1;  // EntityType.isBlockDangerous: it burns or pricks
@@ -1853,6 +1926,36 @@ namespace proto::gen {
             if ages != [[str(a) for a in range(8)]]:
                 die(f"{name}: a stem whose states are not its ages 0..7")
             alt = [default_of(fields["fruit"]), first[other] + (7 if own_kind == "kAttachedStem" else 0), 0]
+        elif own_kind in ("kGrowHead", "kGrowBody"):
+            # A GrowingPlantHeadBlock and its body: which way it grows, how likely at a random tick, into what and
+            # on what (gen_game.GROWING) - and each names the other. alt = [the other's default state, 1 down | 2
+            # kelp's rules | 4 with berries | the chance in hundredths << 8, of a head: what an age adds to a state].
+            head_cls = gb["class"][0] if own_kind == "kGrowHead" else next(h for h, (bd, _) in gen_game.GROWING.items() if bd == gb["class"][0])
+            body_cls, rule = gen_game.GROWING[head_cls]
+            head = next(x for x in game["blocks"].values() if x["class"][0] == head_cls)
+            body = next(x for x in game["blocks"].values() if x["class"][0] == body_cls)
+            hf = head["fields"]
+            berries = [("berries", ["true", "false"])]
+            ages = [(q["name"], q["values"]) for q in head["properties"]]
+            has_berries = ages[1:] == berries
+            if ages[0] != ("age", [str(a) for a in range(26)]) or (ages[1:] and not has_berries) or \
+                    [(q["name"], q["values"]) for q in body["properties"]] != (berries if has_berries else []):
+                die(f"{name}: a growing plant whose head is not its ages 0..25, or whose berries are not where the port has them")
+            chance = round(hf["growPerTickProbability"] * 100)
+            if hf["growthDirection"] not in ("UP", "DOWN") or body["fields"]["growthDirection"] != hf["growthDirection"] or \
+                    chance / 100.0 != hf["growPerTickProbability"] or hf["scheduleFluidTicks"] != (rule == "water") or \
+                    body["fields"]["scheduleFluidTicks"] != hf["scheduleFluidTicks"] or body["settings"]["replaceable"]:
+                die(f"{name}: a growing plant that grows sideways, by a chance that is no hundredth, or asks for the water's tick "
+                    "without being kelp - or whose body gives way")
+            bits = (1 if hf["growthDirection"] == "DOWN" else 0) | (2 if rule == "water" else 0) | (4 if has_berries else 0) | chance << 8
+            if own_kind == "kGrowHead":
+                alt = [body["default_state"], bits, head["properties"][0]["stride"]]
+            else:
+                alt = [head["default_state"], bits, 0]
+        elif own_kind in ("kChorusFlower", "kChorusPlant"):
+            if tagged("supports_chorus_flower") != tagged("supports_chorus_plant") or \
+                    (own_kind == "kChorusFlower" and gb["fields"]["plant"] != "minecraft:chorus_plant"):
+                die(f"{name}: the chorus flower and its plant stand on different blocks, or the flower names another plant")
         elif own_kind == "kFarmland":
             if [(p["name"], p["values"]) for p in gb["properties"]] != [("moisture", [str(m) for m in range(8)])]:
                 die(f"{name}: farmland whose states are not its moisture 0..7")

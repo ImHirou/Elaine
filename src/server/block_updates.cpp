@@ -96,7 +96,7 @@ BlockState lamp_state(bool lit) { return static_cast<BlockState>(props::redstone
 // kUpdateAll; a command leaves parts of it out.
 bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
-    if (!world_.set_block(pos.x, pos.y, pos.z, state)) return false;
+    if (!world_.set_block(pos.x, pos.y, pos.z, state, (flags & (kUpdateClients | kUpdateUnseen)) != kUpdateUnseen)) return false;
     DCHECK(!expect_no_change_);  // a section that was counted as having nothing to do did something
     wake_near(pos);              // what lay at rest on it, or beside it
     const u32 old_block = world::block_of(old), new_block = world::block_of(state);
@@ -376,6 +376,8 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             return dir == world::opposite(cluster_facing(state, info)) && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kPlant:
         case block_kind::kSegmented:  // VegetationBlock: whatever changes beside it, it looks at what it stands on
+        case block_kind::kBerryBush:
+        case block_kind::kSmallMushroom:
         case block_kind::kCrop:
         case block_kind::kStem:
         case block_kind::kNetherWart: return can_survive(state, pos) ? state : world::kAir;
@@ -386,6 +388,16 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kFarmland:  // FarmlandBlock: under what is solid it is dirt again, a tick on
             if (dir == world::kUp && !farmland_survives(pos)) schedule_tick(pos, state, 1);
             return state;
+        case block_kind::kSugarCane:
+        case block_kind::kCactus:
+        case block_kind::kGrowHead:
+        case block_kind::kGrowBody:
+        case block_kind::kCocoa:
+        case block_kind::kVine:
+        case block_kind::kBambooSapling:
+        case block_kind::kBamboo:
+        case block_kind::kChorusFlower:
+        case block_kind::kChorusPlant: return grower_update(state, info, pos, dir, neighbour);  // server/growers.cpp
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
         case block_kind::kSmallDripleaf: return double_plant_update(state, info, pos, dir, neighbour);
@@ -463,6 +475,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         // VegetationBlock.mayPlaceOn of the block below, and LeafLitterBlock.canSurvive: what the
         // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
         case block_kind::kPlant:
+        case block_kind::kBerryBush:
         case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
         case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
             return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
@@ -482,7 +495,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
             const BlockState above = state_for_client({pos.x, pos.y + 1, pos.z});
             return !(st::kConnect[above] & st::kUnstableBottomCenter) && world::face_sturdy_center(above, world::kDown);
         }
-        default: return true;
+        default: return grower_survives(state, info, pos);  // server/growers.cpp
     }
 }
 
@@ -533,6 +546,15 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kFarmland:  // FarmlandBlock.tick
             if (!farmland_survives(pos)) turn_to_base_block(state, pos);
             break;
+        case block_kind::kSugarCane:
+        case block_kind::kCactus:
+        case block_kind::kGrowHead:
+        case block_kind::kGrowBody:
+        case block_kind::kBamboo:
+        case block_kind::kChorusFlower:
+        case block_kind::kChorusPlant:  // what grows by itself (server/growers.cpp): where it cannot stand, it breaks
+            if (!can_survive(state, pos)) break_block(pos, true);
+            break;
         default: break;
     }
 }
@@ -544,7 +566,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
 // is picked ticks if it is such a block. world::Dimension knows which sections have anything to
 // do (random_chunks(), Chunk::active_sections); the rest are passed by.
 void Game::run_random_ticks() {
-    const u32 speed = s_.random_tick_speed;
+    const u32 speed = static_cast<u32>(random_tick_speed_);
     if (!speed || world_.random_chunks().empty()) return;
     // A copy: a tick changes blocks, a changed block changes which chunks are in the list.
     random_scratch_.assign(world_.random_chunks().begin(), world_.random_chunks().end());
@@ -594,7 +616,7 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kNetherWart:  // NetherWartBlock: one tick in ten it is a stage older (no light asked)
             if (random_int(10) == 0) set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
             break;
-        default: break;
+        default: tick_grower(state, pos); break;  // server/growers.cpp
     }
 }
 

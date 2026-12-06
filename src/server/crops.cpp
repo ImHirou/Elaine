@@ -203,7 +203,9 @@ Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
             if (to == 7) tick_stem(now, pos);
             break;
         }
-        default: return Used::kPass;  // (a BonemealableBlock that is not ported for it: gen_game.UNPORTED_BONEMEAL)
+        default:  // what grows by itself (server/growers.cpp) - or a BonemealableBlock that is not ported for it
+            if (!meal_grower(state, info, pos)) return Used::kPass;
+            break;
     }
     level_event(1505, pos, 15);  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH
     return Used::kSuccessServer;

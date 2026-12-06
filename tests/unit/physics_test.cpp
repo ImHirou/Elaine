@@ -803,6 +803,7 @@ struct Arena {
                                            "minecraft:daylight_detector",
                                            "minecraft:cake",
                                            "minecraft:slime_block",
+                                           "minecraft:bamboo",
                                            "minecraft:ice"};
         if (with_large) {
             for (const char* b : {"minecraft:oak_fence", "minecraft:cobblestone_wall",
@@ -1161,6 +1162,33 @@ TEST(Collide, AFenceIsMetFromTheCellAbove) {
     feet.min[1] -= 1.0e-6;
     ASSERT_TRUE(supporting_block(dim, feet, 8.5, -58.5, 8.5, pos));
     EXPECT_EQ(pos[1], -60);
+}
+
+TEST(Collide, BambooStandsWhereItsPlacePutsIt) {
+    // BambooStalkBlock.getCollisionShape: "SHAPE_COLLISION.move(state.getOffset(pos))" - a column three
+    // sixteenths wide, moved by up to a quarter of a block by where the block is. What falls onto the
+    // column where it stands comes down on its top; what falls where it would stand unmoved falls past.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    const world::BlockState bamboo = state_of("minecraft:bamboo");
+    i32 x = 0;
+    double off[3] = {0, 0, 0};
+    for (x = 1; x < 15; ++x) {  // a place that moves it far enough from the middle of its cell
+        ASSERT_TRUE(world::outline_offset(bamboo, x, 8, off));
+        if (std::abs(off[0]) > 0.15) break;
+    }
+    ASSERT_LT(x, 15);
+    ASSERT_TRUE(dim.set_block(x, -60, 8, bamboo));
+    CollideScratch scratch;
+    const double fall[3] = {0.0, -0.5, 0.0};
+    double out[3];
+    collide(dim, entity_box(x + 0.5 + off[0], -58.75, 8.5 + off[2], 0.0625f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -0.25);
+    collide(dim, entity_box(x + 0.5, -58.75, 8.5 + off[2], 0.0625f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -0.5);
+    EXPECT_FALSE(no_collision(dim, entity_box(x + 0.5 + off[0], -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
+    EXPECT_TRUE(no_collision(dim, entity_box(x + 0.5, -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
 }
 
 TEST(Collide, AnEggsMobComesToRestOnWhatIsUnderIt) {

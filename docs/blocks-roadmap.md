@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 873 blocks today. This file is that list, block class by block class,
+of what is **done**: 892 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -174,7 +174,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
 - [x] **SnowyBlock** (1) - `getStateForPlacement`, `updateShape`  
   podzol
 
-## 3. Support: blocks that need something to stand on or hang from (49 of 81 blocks)
+## 3. Support: blocks that need something to stand on or hang from (51 of 81 blocks)
 
 Needs: `canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); each class is its own rule of placement and its own drops. Survival drops need loot tables with a tool.
 
@@ -200,7 +200,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   open_eyeblossom, closed_eyeblossom
 - [x] **FlowerBedBlock** (2) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `updateShape`  
   pink_petals, wildflowers
-- [ ] **MushroomBlock** (2) - `canSurvive`, `randomTick`, `updateShape`  
+- [x] **MushroomBlock** (2) - `canSurvive`, `randomTick`, `updateShape`  
   brown_mushroom, red_mushroom
 - [x] **NetherRootsBlock** (2) - `canSurvive`, `updateShape`  
   warped_roots, crimson_roots
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (5 of 53 blocks)
+## 5. Fluids (7 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -296,9 +296,9 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   conduit
 - [ ] **FrostedIceBlock** (1) - `getCloneItemStack`, `neighborChanged`, `onPlace`, `playerDestroy`, `randomTick`, `tick`  
   frosted_ice
-- [ ] **KelpBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **KelpBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   kelp
-- [ ] **KelpPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getFluidState`, `getStateForPlacement`, `tick`, `updateShape`  
+- [x] **KelpPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getFluidState`, `getStateForPlacement`, `tick`, `updateShape`  
   kelp_plant
 - [ ] **LavaCauldronBlock** (1) - `entityInside`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   lava_cauldron
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (68 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (83 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -363,27 +363,27 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   redstone_ore, deepslate_redstone_ore
 - [x] **StemBlock** (2) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
   pumpkin_stem, melon_stem
-- [ ] **BambooSaplingBlock** (1) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
+- [x] **BambooSaplingBlock** (1) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
   bamboo_sapling
-- [ ] **BambooStalkBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **BambooStalkBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   bamboo
 - [x] **BeetrootBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   beetroots
 - [x] **BuddingAmethystBlock** (1) - `onProjectileHit`, `randomTick`  
   budding_amethyst
-- [ ] **CactusBlock** (1) - `canSurvive`, `entityInside`, `randomTick`, `tick`, `updateShape`  
+- [x] **CactusBlock** (1) - `canSurvive`, `entityInside`, `randomTick`, `tick`, `updateShape`  
   cactus
 - [x] **CarrotBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   carrots
-- [ ] **CaveVinesBlock** (1) - `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`, `useWithoutItem`  
+- [x] **CaveVinesBlock** (1) - `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`, `useWithoutItem`  
   cave_vines
-- [ ] **CaveVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`, `useWithoutItem`  
+- [x] **CaveVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`, `useWithoutItem`  
   cave_vines_plant
-- [ ] **ChorusFlowerBlock** (1) - `canSurvive`, `isRandomlyTicking`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
+- [x] **ChorusFlowerBlock** (1) - `canSurvive`, `isRandomlyTicking`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
   chorus_flower
-- [ ] **ChorusPlantBlock** (1) - `canSurvive`, `getStateForPlacement`, `tick`, `updateShape`  
+- [x] **ChorusPlantBlock** (1) - `canSurvive`, `getStateForPlacement`, `tick`, `updateShape`  
   chorus_plant
-- [ ] **CocoaBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
+- [x] **CocoaBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   cocoa
 - [x] **CropBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   wheat
@@ -417,25 +417,25 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   sniffer_egg
 - [ ] **SoulFireBlock** (1) - `canSurvive`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `spawnDestroyByEntityParticles`, `updateShape`  
   soul_fire
-- [ ] **SugarCaneBlock** (1) - `canSurvive`, `randomTick`, `tick`, `updateShape`  
+- [x] **SugarCaneBlock** (1) - `canSurvive`, `randomTick`, `tick`, `updateShape`  
   sugar_cane
 - [ ] **SulfurSpikeBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
   sulfur_spike
-- [ ] **SweetBerryBushBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`, `useItemOn`, `useWithoutItem`  
+- [x] **SweetBerryBushBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`, `useItemOn`, `useWithoutItem`  
   sweet_berry_bush
 - [x] **TorchflowerCropBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   torchflower_crop
 - [ ] **TurtleEggBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `fallOn`, `getStateForPlacement`, `onPlace`, `playerDestroy`, `randomTick`, `stepOn`  
   turtle_egg
-- [ ] **TwistingVinesBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **TwistingVinesBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   twisting_vines
-- [ ] **TwistingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
+- [x] **TwistingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   twisting_vines_plant
-- [ ] **VineBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `randomTick`, `updateShape`  
+- [x] **VineBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `randomTick`, `updateShape`  
   vine
-- [ ] **WeepingVinesBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
+- [x] **WeepingVinesBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   weeping_vines
-- [ ] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
+- [x] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
 ## 7. Blocks that answer a click without a menu (51 of 136 blocks)

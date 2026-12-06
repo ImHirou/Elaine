@@ -3513,6 +3513,227 @@ def crops_grow_on_farmland(srv: Server):
 
 
 @test(random_tick_speed=4096, simulation_distance=2)
+def sugar_cane_and_cactus_grow(srv: Server):
+    """Sugar cane stands on sand beside water and grows three high, a cactus on sand with nothing solid
+    beside it - three high, or less under its flower; each goes, from the bottom up, a tick after what
+    it needs. Nobody is told how old one is: what a client hears of is the block that appears."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    cane, cactus, flower = B["kSugarCane"], B["kCactus"], B["kCactusFlower"]
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    # Sand without water: no cane (the click is answered with what is there). Water beside the sand: it stands.
+    put((8, -61, 6), "sand")
+    give(a, 36, I["kSugarCane"], 8)
+    give(a, 37, I["kCactus"], 8)
+    click(a, (8, -61, 6), 1, seq=1)
+    assert collect(a).get((8, -60, 6)) == AIR
+    put((7, -61, 6), "water")
+    click(a, (8, -61, 6), 1, seq=2)
+    seen = until(a, lambda ch: ch.get((8, -58, 6), AIR) != AIR, ticks=400)
+    # (Each as it was when the tick that set it ended: older already, if a random tick of its own came in that one.)
+    assert seen[(8, -60, 6)] in range(cane, cane + 16) and seen[(8, -59, 6)] in range(cane, cane + 16), seen
+    assert collect(a, ticks=40) == {}, "three high, sugar cane grows no more - and its age is nobody's business"
+    # The water goes: nothing, until a block beside the cane changes - then it breaks from the bottom up, a tick apart.
+    assert put((7, -61, 6), "stone") == {(7, -61, 6): B["kStone"]}
+    seen = put((9, -60, 6), "stone")
+    if seen.get((8, -58, 6)) != AIR:
+        seen.update(until(a, lambda ch: ch.get((8, -58, 6)) == AIR, ticks=10))
+    assert seen[(8, -60, 6)] == AIR and seen[(8, -59, 6)] == AIR, seen
+    run_command(a, "kill @e[type=item]")
+
+    # A cactus: not beside stone; on sand in the open it grows - to three, or to the flower it puts on itself.
+    put((8, -61, 10), "sand")
+    put((9, -60, 10), "stone")
+    a.send("set_carried_item", struct.pack(">h", 1))
+    click(a, (8, -61, 10), 1, seq=3)
+    assert collect(a).get((8, -60, 10)) == AIR
+    put((9, -60, 10), "air")
+    click(a, (8, -61, 10), 1, seq=4)
+    column = [(8, -60 + i, 10) for i in range(4)]
+    seen = until(a, lambda ch: ch.get(column[2], AIR) != AIR or flower in ch.values(), ticks=600)
+    top = next((pos for pos in column if seen.get(pos) == flower), None)
+    assert all(seen.get(pos) in (range(cactus, cactus + 16) if top is None or pos[1] < top[1] else (flower, None))
+               for pos in column[:3]), seen
+    # Stone beside its foot: the cactus goes from the bottom up, and the flower with it.
+    seen = put((9, -60, 10), "stone")
+    last = top or column[2]
+    if seen.get(last) != AIR:
+        seen.update(until(a, lambda ch: ch.get(last) == AIR, ticks=10))
+    assert all(seen.get(pos, AIR) == AIR for pos in column), seen
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def random_tick_speed_is_a_rule(srv: Server):
+    """`/gamerule minecraft:random_tick_speed`: asked, set, and not set twice; at nothing no block ticks at random."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    rule = "random_tick_speed"
+    assert said_one(a, f"gamerule minecraft:{rule}") == tr("commands.gamerule.query", rule, "4096")
+    assert said_one(a, f"gamerule minecraft:{rule} 0") == tr("commands.gamerule.set", rule, "0")
+    assert said_one(a, f"gamerule minecraft:{rule} 0") == failure(tr("commands.gamerule.not_set", rule, "0"))
+    bush = mc.BLOCK["kSweetBerryBush"]
+    assert run_command(a, "setblock 8 -60 6 sweet_berry_bush", ticks=40)["blocks"] == {(8, -60, 6): bush}
+    seen = run_command(a, f"gamerule minecraft:{rule} 4096")["blocks"]
+    if seen.get((8, -60, 6)) != bush + 3:
+        until(a, lambda ch: ch.get((8, -60, 6)) == bush + 3, ticks=600)
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def plants_grow_on(srv: Server):
+    """What grows a block on: kelp up through water, twisting vines up and weeping vines down - the head moves on
+    and leaves its body behind, and a body whose head goes is a head; kelp that loses its foot is water again.
+    Bamboo comes up out of its shoot. A chorus flower leaves its plant behind."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    seen: dict = {}
+
+    def put(pos: tuple, line: str) -> dict:
+        got = run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+        seen.update(got)
+        return got
+
+    def wait(done, ticks: int = 600) -> None:
+        if not done(seen):
+            def both(ch: dict) -> bool:
+                seen.update(ch)
+                return done(seen)
+            until(a, both, ticks=ticks)
+
+    # Kelp in three blocks of water over the bedrock: two of its body, and its head in the last water.
+    kelp, kelp_plant, water = B["kKelp"], B["kKelpPlant"], B["kWater"]
+    for y in (-63, -62, -61):
+        put((4, y, 4), "water")
+    put((4, -63, 4), "kelp")
+    wait(lambda ch: ch.get((4, -61, 4)) in range(kelp, kelp + 26) and ch.get((4, -62, 4)) == kelp_plant)
+    assert seen[(4, -63, 4)] == kelp_plant, seen
+    # Magma in the place of its foot, which holds no kelp: the rest breaks from the bottom up, and is water.
+    put((4, -63, 4), "magma_block")
+    wait(lambda ch: ch.get((4, -61, 4)) == water and ch.get((4, -62, 4)) == water, ticks=20)
+    run_command(a, "kill @e[type=item]")
+    # Twisting vines up from the ground, weeping vines down from a stone.
+    twisting, weeping = B["kTwistingVines"], B["kWeepingVines"]
+    put((6, -60, 4), "twisting_vines")
+    wait(lambda ch: ch.get((6, -58, 4), AIR) != AIR)
+    assert seen[(6, -60, 4)] == B["kTwistingVinesPlant"] and seen[(6, -59, 4)] == B["kTwistingVinesPlant"], seen
+    put((8, -54, 4), "stone")
+    put((8, -55, 4), "weeping_vines")
+    wait(lambda ch: ch.get((8, -57, 4), AIR) != AIR)
+    assert seen[(8, -55, 4)] == B["kWeepingVinesPlant"], seen
+    # A body cut off below is a head again. (In a game that stands: it would grow on at once.)
+    run_command(a, "tick freeze")
+    put((8, -56, 4), "air")
+    assert seen[(8, -55, 4)] in range(weeping, weeping + 26), seen
+    seen.update(run_command(a, "tick unfreeze")["blocks"])
+    # Bamboo: its item sets the shoot, which is a stalk once one stands on it.
+    give(a, 36, I["kBamboo"], 8)
+    click(a, (10, -61, 6), 1, seq=1)
+    seen.update(collect(a))
+    assert seen.get((10, -60, 6)) in (B["kBambooSapling"], *range(B["kBamboo"], B["kBamboo"] + 12)), seen
+    wait(lambda ch: ch.get((10, -57, 6), AIR) != AIR)
+    assert seen[(10, -60, 6)] in range(B["kBamboo"], B["kBamboo"] + 12), seen
+    # A chorus flower on end stone: its plant where it stood, and a flower further up.
+    flower, plant = B["kChorusFlower"], B["kChorusPlant"]
+    put((6, -61, 10), "end_stone")
+    put((6, -60, 10), "chorus_flower")
+    wait(lambda ch: ch.get((6, -60, 10)) in range(plant - 63, plant + 1) and
+         any(state in range(flower, flower + 6) for pos, state in ch.items() if pos != (6, -60, 10)))
+    # The end stone goes: the plant breaks, a tick on.
+    put((6, -61, 10), "glass")
+    wait(lambda ch: ch.get((6, -60, 10)) == AIR, ticks=10)
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def bushes_cocoa_and_vines(srv: Server):
+    """A berry bush grows four stages and gives its berries to a hand; cocoa hangs on a jungle log, grows three
+    stages and goes with the log; a vine hangs on a face that holds it and goes with it; a mushroom wants the
+    dark, or podzol; glow berries are picked off cave vines."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B = mc.BLOCK
+    seen: dict = {}
+
+    def put(pos: tuple, line: str) -> dict:
+        got = run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+        seen.update(got)
+        return got
+
+    def wait(done, ticks: int = 600) -> None:
+        if not done(seen):
+            def both(ch: dict) -> bool:
+                seen.update(ch)
+                return done(seen)
+            until(a, both, ticks=ticks)
+
+    bush = B["kSweetBerryBush"]
+    put((8, -60, 6), "sweet_berry_bush")
+    wait(lambda ch: ch.get((8, -60, 6)) == bush + 3)
+    run_command(a, "tick freeze")                    # (so that what a hand leaves does not grow back before it is looked at)
+    click(a, (8, -60, 6), 1, seq=1)                  # an empty hand
+    assert collect(a).get((8, -60, 6)) == bush + 1
+    click(a, (8, -60, 6), 1, seq=2)
+    assert collect(a).get((8, -60, 6)) == bush + 1, "at its second stage a bush has nothing to give"
+    # Cocoa on the west side of a jungle log, turned to it; on stone: nothing.
+    cocoa = B["kCocoa"]
+    put((8, -60, 8), "jungle_log")
+    put((8, -60, 10), "stone")
+    give(a, 36, I["kCocoaBeans"], 8)
+    click(a, (8, -60, 10), 4, seq=3, cursor=(0.0, 0.5, 0.5))
+    assert collect(a).get((7, -60, 10)) == AIR
+    click(a, (8, -60, 8), 4, seq=4, cursor=(0.0, 0.5, 0.5))
+    assert collect(a).get((7, -60, 8)) == cocoa + 3          # (facing: north, south, west, east)
+    # A vine on the east side of the stone; a second face onto it from a stone north of it.
+    vine = B["kVine"]                                 # (no face at all: east, north, south, up, west - each true, false)
+    give(a, 37, I["kVine"], 8)
+    a.send("set_carried_item", struct.pack(">h", 1))
+    click(a, (8, -60, 10), 5, seq=5, cursor=(1.0, 0.5, 0.5))
+    assert collect(a).get((9, -60, 10)) == vine - 1          # west
+    # A mushroom in daylight on grass: nothing. On podzol: it stands.
+    give(a, 38, I["kBrownMushroom"], 8)
+    a.send("set_carried_item", struct.pack(">h", 2))
+    click(a, (6, -61, 8), 1, seq=6)
+    assert collect(a).get((6, -60, 8)) == AIR
+    put((6, -61, 6), "podzol")
+    click(a, (6, -61, 6), 1, seq=7)
+    assert collect(a).get((6, -60, 6)) == B["kBrownMushroom"]
+    # Glow berries on a cave vine under a stone: picked by a hand, and put back by bone meal.
+    vines = B["kCaveVines"]                          # (age 0, no berries; with berries: one less)
+    put((10, -57, 8), "stone")
+    put((10, -58, 8), "cave_vines[berries=true]")
+    give(a, 39, I["kBoneMeal"], 8)
+    a.send("set_carried_item", struct.pack(">h", 4))         # an empty hand
+    click(a, (10, -58, 8), 0, seq=8, cursor=(0.5, 0.0, 0.5))
+    assert collect(a).get((10, -58, 8)) == vines
+    a.send("set_carried_item", struct.pack(">h", 3))
+    click(a, (10, -58, 8), 0, seq=9, cursor=(0.5, 0.0, 0.5))
+    assert collect(a).get((10, -58, 8)) == vines - 1
+    # ...and bone meal on the bush: a stage.
+    click(a, (8, -60, 6), 1, seq=10)
+    assert collect(a).get((8, -60, 6)) == bush + 2
+    seen.update(run_command(a, "tick unfreeze")["blocks"])
+    # Cocoa grows three stages; the log gone, it goes. The stone gone, the vine goes.
+    wait(lambda ch: ch.get((7, -60, 8)) == cocoa + 3 + 8)
+    assert put((8, -60, 8), "air").get((7, -60, 8)) == AIR
+    assert put((8, -60, 10), "air").get((9, -60, 10)) == AIR
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
 def a_stem_bears_its_fruit(srv: Server):
     """A pumpkin's stem grows on farmland, puts a pumpkin beside it and is the attached stem that
     points to it; the pumpkin gone, it is a grown stem again."""

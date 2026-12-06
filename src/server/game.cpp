@@ -93,6 +93,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     natural_regeneration_ = s.natural_health_regeneration;
     pvp_ = s.pvp;
     sleeping_percentage_ = s.players_sleeping_percentage;
+    random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes

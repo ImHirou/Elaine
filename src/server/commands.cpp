@@ -1972,6 +1972,24 @@ struct Game::Commands {
         return g.sleeping_percentage_;
     }
 
+    // ---- /gamerule minecraft:random_tick_speed [<value>]: how many cells of a section tick at random, a tick.
+    // A rule here because what is compared with vanilla tick by tick must stand still on both (tools/vanilla).
+    static i32 gamerule_random_ticks(Invocation& in) {
+        Game& g = in.game;
+        static constexpr std::string_view kRule = "random_tick_speed";
+        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
+        if (in.value("value")) {
+            const i32 now = in.integer("value");
+            if (g.random_tick_speed_ == now)
+                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
+            g.random_tick_speed_ = now;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
+            return now;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.random_tick_speed_)));
+        return g.random_tick_speed_;
+    }
+
     // ---- /op <targets>, /deop <targets>
     struct Profile {
         Uuid uuid;
@@ -2107,6 +2125,7 @@ void Game::init_commands() {
     // (In the order the client is sent vanilla's rules in: the tree is compared.)
     r.add("gamerule minecraft:players_sleeping_percentage [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_sleeping);
     r.add("gamerule minecraft:natural_health_regeneration [<value:bool>]", cmd::kGamemasters, &C::gamerule_regeneration);
+    r.add("gamerule minecraft:random_tick_speed [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_random_ticks);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);

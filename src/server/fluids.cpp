@@ -272,7 +272,7 @@ bool Game::remove_water_around(BlockPos start) {
                     set_block(pos, world::kAir);
                 } else if (block == world::block_of(blk::kKelp) || block == world::block_of(blk::kKelpPlant) ||
                            block == world::block_of(blk::kSeagrass) || block == world::block_of(blk::kTallSeagrass)) {
-                    drop_resources(state, pos);  // (nothing: what they drop is not known - they are not placeable)
+                    drop_resources(state, pos);
                     set_block(pos, world::kAir);
                 } else {
                     continue;

@@ -14,5 +14,11 @@ and shapes, made into tables by gen.py) - never a list of blocks in code. What o
 for the tick of the water in it is entered in `NO_SHAPE_HOOK` (its dry states have no shape hook; the tick of a wet block's
 water is asked for in `Game::update_shape`, for every class at once). A plant (`VegetationBlock`) is entered in
 `PLANT_SUPPORT` with the rule of what it stands on - a tag, mostly - which gen.py makes a bit a state
-(`state::kSupport`); the block names its bit, the code names no rule. New behaviour gets its steps in
-`tools/vanilla/block_probe.py` and is compared with the vanilla server before it is called done.
+(`state::kSupport`); the block names its bit, the code names no rule. What grows by itself is `server/growers.cpp`: its hooks are cases
+there (`grower_survives`, `grower_update`, `tick_grower`, `meal_grower`), what it asks of the blocks around it is a bit a
+state (`state::kHolds`, `kGrow`, `kFaceFull`: `HOLD_FLAGS` / `GROW_FLAGS` in gen.py), and a head and its body are entered
+in `GROWING`. A change vanilla keeps from its clients (a `setBlock` without `UPDATE_CLIENTS`: an age) is set with
+`kUpdateUnseen`. New behaviour gets its steps in
+`tools/vanilla/block_probe.py` and is compared with the vanilla server before it is called done - tick by tick in a game
+without random ticks (`gamerule minecraft:random_tick_speed 0`, which both servers have), and by what comes of it
+(`about`) where it is chance (`chance=True`: what drops is drawn).

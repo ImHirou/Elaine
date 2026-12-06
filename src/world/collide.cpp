@@ -320,7 +320,21 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     if (!entity.made) make_box_shape(box, entity);
                     if (entity.empty) continue;
                     const u32 shape = state::collision_of(s);
-                    if (!kLiteral && kind == physics::kShapeBox && entity.plain) {
+                    if (UNLIKELY(shape == state::kDynamicCollision)) {
+                        // A box that stands in its block where BlockState.getOffset puts it (bamboo:
+                        // "SHAPE_COLLISION.move(state.getOffset(pos))"), moved to the block after that - an
+                        // OffsetDoubleList of an OffsetDoubleList: (coordinate + offset) + block.
+                        double off[3];
+                        outline_offset(s, x, z, off);
+                        const double* b = physics::kMovedBox;  // x0 x1 y0 y1 z0 z1
+                        const double m[6] = {b[0] + off[0], b[1] + off[0], b[2] + off[1],
+                                             b[3] + off[1], b[4] + off[2], b[5] + off[2]};
+                        static constexpr unsigned long long kOneCell = 1;
+                        const Voxels moved{{m, m + 2, m + 4}, {bx, by, bz}, {1, 1, 1}, &kOneCell};
+                        if (!join_is_not_empty(moved, entity.v)) continue;
+                        c.box = {{m[0] + bx, m[2] + by, m[4] + bz}, {m[1] + bx, m[3] + by, m[5] + bz}};
+                        c.shape = 0;
+                    } else if (!kLiteral && kind == physics::kShapeBox && entity.plain) {
                         const double* b = physics::kShapeCoords + physics::kShapes[shape].coords;  // x0 x1 y0 y1 z0 z1
                         c.box = {{b[0] + bx, b[2] + by, b[4] + bz}, {b[1] + bx, b[3] + by, b[5] + bz}};
                         if (!(cells_meet(c.box.min[0], c.box.max[0], box.min[0], box.max[0]) &&
