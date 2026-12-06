@@ -102,7 +102,7 @@ PORTED_BLOCKS = {
         "rotate", "tick", "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
     "CraftingTableBlock": ("kCraftingTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
     # Eaten a slice at a click (server/block_entities.cpp: CakeBlock.eat), on what is solid. A candle on a whole
-    # one would make a candle cake - CandleCakeBlock, which is not ported: that click does nothing.
+    # one makes the cake of that candle (CandleCakeBlock: server/candles.cpp).
     "CakeBlock": ("kCake", "kPlaceDefault", {
         "canSurvive", "getAnalogOutputSignal", "getShape", "hasAnalogOutputSignal", "isPathfindable", "updateShape",
         "useItemOn", "useWithoutItem", "createBlockStateDefinition"}),
@@ -363,12 +363,103 @@ PORTED_BLOCKS = {
     "SeaPickleBlock": ("kSeaPickle", "kPlaceSeaPickle", {
         "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getFluidState", "getShape", "isPathfindable",
         "propagatesSkylightDown", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
+    # ---- what lies on a block, hangs from one or clings to one (server/attached.cpp). A carpet lies on anything
+    # but air.
+    "WoolCarpetBlock": ("kCarpet", "kPlaceDefault", {"canSurvive", "getShape", "updateShape"}),
+    "CarpetBlock": ("kCarpet", "kPlaceDefault", {"canSurvive", "getShape", "updateShape"}),
+    # The pale moss carpet: its base lies on anything but air, and it climbs the whole faces beside it - low, and
+    # tall where a second one of it, without a base, hangs above (setPlacedBy puts that there, by chance).
+    "MossyCarpetBlock": ("kMossyCarpet", "kPlaceMossyCarpet", {
+        "canSurvive", "createBlockStateDefinition", "getCollisionShape", "getShape", "getStateForPlacement", "mirror",
+        "propagatesSkylightDown", "rotate", "setPlacedBy", "updateShape"}),
+    # On the whole face behind it, the first its placer looks at that holds it.
+    "LadderBlock": ("kLadder", "kPlaceLadder", {
+        "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape", "getStateForPlacement", "mirror", "rotate",
+        "updateShape"}),
+    # On water (or ice, or more of what #supports_lily_pad has) with nothing wet above: its item places it on the
+    # water its holder looks at (PlaceOnWaterBlockItem). entityInside: a boat breaks it - there are no boats.
+    "LilyPadBlock": ("kLilyPad", "kPlaceDefault", _PLANT | {"entityInside", "getShape"}, "PlaceOnWaterBlockItem"),
+    # Layers of snow: one more onto the ones that are there; on a whole face, or on eight of itself; gone where a
+    # light is near (randomTick). getCollisionShape is a state's: a layer lower than it looks.
+    "SnowLayerBlock": ("kSnowLayer", "kPlaceSnowLayer", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getBlockSupportShape",
+        "getCollisionShape", "getShadeBrightness", "getShape", "getStateForPlacement", "getVisualShape", "isPathfindable",
+        "randomTick", "updateShape", "useShapeForLightOcclusion"}),
+    # A MultifaceBlock: a face on every side that holds one, one more onto the block of it that is there. The
+    # lichen spreads by bone meal (MultifaceSpreader); the sculk vein's spreading is the catalyst's, which is not
+    # ported: a vein is placed and stays.
+    "MultifaceBlock": ("kMultiface", "kPlaceMultiface", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
+        "getStateForPlacement", "mirror", "rotate", "updateShape"}),
+    "GlowLichenBlock": ("kMultiface", "kPlaceMultiface", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
+        "getStateForPlacement", "mirror", "propagatesSkylightDown", "rotate", "updateShape"}),
+    "SculkVeinBlock": ("kMultiface", "kPlaceMultiface", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
+        "getStateForPlacement", "mirror", "rotate", "updateShape"}),
+    # Moss that hangs under what holds a face, or under more of itself: the lowest is the tip; gone, a tick on,
+    # with what it hung from.
+    "HangingMossBlock": ("kHangingMoss", "kPlaceDefault", {
+        "animateTick", "canSurvive", "createBlockStateDefinition", "getShape", "propagatesSkylightDown", "tick", "updateShape"}),
+    # The dirt path: dirt again, a tick on, under what is solid (as farmland is: its base block).
+    "PathBlock": ("kPath", "kPlaceFarmland", {
+        "canSurvive", "getShape", "getStateForPlacement", "isPathfindable", "tick", "updateShape", "useShapeForLightOcclusion"}),
+    # Under a block whose middle holds something, and not in water.
+    "SporeBlossomBlock": ("kSporeBlossom", "kPlaceDefault", {"animateTick", "canSurvive", "getShape", "updateShape"}),
+    # Scaffolding: how far it is from what holds it up (`distance`), found a tick after anything changed; at
+    # seven it falls, or breaks. Its item puts the next piece at the end of the row it is used on
+    # (ScaffoldingBlockItem). Its collision shape is as who asks has it (world::Who).
+    "ScaffoldingBlock": ("kScaffolding", "kPlaceScaffolding", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getCollisionShape",
+        "getFluidState", "getInteractionShape", "getShape", "getStateForPlacement", "onPlace", "tick", "updateShape"},
+        "ScaffoldingBlockItem"),
+    # ---- what answers a click, a hit or a step with a change of itself (server/clicked.cpp).
+    # The dragon's egg: a FallingBlock (five ticks after it is placed) that is somewhere else when it is touched.
+    "DragonEggBlock": ("kDragonEgg", "kPlaceDefault", {
+        "animateTick", "attack", "getShape", "isPathfindable", "onPlace", "tick", "updateShape", "useWithoutItem"}),
+    # The composter: what is compostable fills it by its chance, a second later it is ready, and a click takes
+    # the bone meal. (Its container - a hopper's - waits for hoppers.)
+    "ComposterBlock": ("kComposter", "kPlaceDefault", {
+        "createBlockStateDefinition", "getAnalogOutputSignal", "getCollisionShape", "getInteractionShape", "getShape",
+        "hasAnalogOutputSignal", "isPathfindable", "onPlace", "tick", "useItemOn", "useWithoutItem"}),
+    # The frame of the end's portal: turned to who places it, without an eye. (The eye is its item's to put in:
+    # EnderEyeItem, which is not ported.)
+    "EndPortalFrameBlock": ("kEndPortalFrame", "kPlaceEndPortalFrame", {
+        "createBlockStateDefinition", "getAnalogOutputSignal", "getShape", "getStateForPlacement", "hasAnalogOutputSignal",
+        "isPathfindable", "mirror", "rotate", "useShapeForLightOcclusion"}),
+    # The respawn anchor: glowstone charges it; a click on a charged one sets its player's spawn where the
+    # dimension has anchors work - and blows it up where not (the overworld).
+    "RespawnAnchorBlock": ("kRespawnAnchor", "kPlaceDefault", {
+        "animateTick", "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "isPathfindable",
+        "useItemOn", "useWithoutItem"}),
+    # Redstone ore: lit by a click, a hit or a step, dark again by a random tick. spawnAfterBreak: experience
+    # (gen_mining.MINING_HOOKS).
+    "RedStoneOreBlock": ("kRedstoneOre", "kPlaceDefault", {
+        "animateTick", "attack", "createBlockStateDefinition", "isRandomlyTicking", "randomTick", "spawnAfterBreak", "stepOn",
+        "useItemOn"}),
+    # The light block: its level is its item's (the stack's block_state), an operator's click makes it one more;
+    # wet in water.
+    "LightBlock": ("kLight", "kPlaceWet", {
+        "createBlockStateDefinition", "getCloneItemStack", "getFluidState", "getRenderShape", "getShadeBrightness", "getShape",
+        "propagatesSkylightDown", "updateShape", "useWithoutItem"}),
+    # ---- candles (server/candles.cpp): up to four in a block, each placed onto the ones that are there; lit by
+    # flint and steel or a fire charge, put out by an empty hand, by water and by a burst of wind. On a whole
+    # cake one is a cake with a candle (no item of its own: ITEMLESS_PORTED), which is eaten as a cake is.
+    "CandleBlock": ("kCandle", "kPlaceCandle", {
+        "animateTick", "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition",
+        "getFluidState", "getShape", "getStateForPlacement", "onExplosionHit", "onProjectileHit", "updateShape", "useItemOn"}),
+    "CandleCakeBlock": ("kCandleCake", None, {
+        "animateTick", "canSurvive", "createBlockStateDefinition", "getAnalogOutputSignal", "getCloneItemStack", "getShape",
+        "hasAnalogOutputSignal", "isPathfindable", "onExplosionHit", "onProjectileHit", "updateShape", "useItemOn",
+        "useWithoutItem"}),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
     # (StrawBedBlock.spawnDestroyParticles).
     "BedBlock": ("kBed", "kPlaceBed", _BED),
     "StrawBedBlock": ("kBed", "kPlaceBed", _BED | {"spawnDestroyParticles"}),
+    # The wither rose: a flower on what #supports_wither_rose has, and what lives withers in it (entityInside).
+    "WitherRoseBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -389,12 +480,12 @@ CROPS = {"CropBlock": (7, False, None, 0), "CarrotBlock": (7, False, None, 0), "
 BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
-EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock"}
+EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "AbstractCandleBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
                    "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock", "BubbleColumnBlock",
-                   "FrostedIceBlock"}
+                   "FrostedIceBlock", "CandleCakeBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -429,6 +520,7 @@ PLANT_SUPPORT = {
     # MangrovePropaguleBlock.mayPlaceOn - of one that stands; one that hangs asks the block above (state::kTree).
     "MangrovePropaguleBlock": "#supports_mangrove_propagule",
     "SeagrassBlock": "seagrass",   # (SeagrassBlock.mayPlaceOn: TallSeagrassBlock's)
+    "WitherRoseBlock": "#supports_wither_rose",
 }
 PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush", "kSapling", "kPropagule", "kSeagrass")
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
@@ -439,13 +531,17 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
                "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot", "kCoralBlock", "kCoral",
-               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce", "kPowderSnow", "kConduit"]
+               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce", "kPowderSnow", "kConduit",
+               "kCarpet", "kMossyCarpet", "kLadder", "kLilyPad", "kSnowLayer", "kMultiface", "kHangingMoss", "kPath",
+               "kSporeBlossom", "kScaffolding", "kDragonEgg", "kComposter", "kEndPortalFrame", "kRespawnAnchor",
+               "kRedstoneOre", "kLight", "kCandle", "kCandleCake"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
-RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
-RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem"} | _GROWERS
+RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
+                     "kRedstoneOre"} | _GROWERS
+RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -457,7 +553,7 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
 # (ticks.scheduleTick(pos, Fluids.WATER, ...), then super): their dry states carry no kHookShape,
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
-                 "TrapDoorBlock", "ConduitBlock"}
+                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -467,7 +563,8 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
 #   LiquidBlock   is no SimpleWaterloggedBlock: the fluid's own block, taken whole if it is a source
 #   BubbleColumnBlock   the same: a source of water, taken whole
 #   PowderSnowBlock     taken whole, into a bucket of its own, and seen to break
-LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock", "PowderSnowBlock"}
+#   CandleBlock         a lit one is put out by the water it takes (placeLiquid)
+LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock", "PowderSnowBlock", "CandleBlock"}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -526,6 +623,18 @@ FAMILY_LAYOUTS = {
                      "CoralFanBlock", "ConduitBlock"}, [_WET]),
     "coral_wall_fan": ({"BaseCoralWallFanBlock", "CoralWallFanBlock"}, [("facing", _HORIZONTAL), _WET]),
     "sea_pickle": ({"SeaPickleBlock"}, [("pickles", _FOUR), _WET]),
+    "multiface": ({"MultifaceBlock", "GlowLichenBlock", "SculkVeinBlock"},
+                  [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL), _WET, ("west", _BOOL)]),
+    "mossy_carpet": ({"MossyCarpetBlock"}, [("bottom", _BOOL), ("east", _SIDE), ("north", _SIDE), ("south", _SIDE), ("west", _SIDE)]),
+    "hanging_moss": ({"HangingMossBlock"}, [("tip", _BOOL)]),
+    "scaffolding": ({"ScaffoldingBlock"}, [("bottom", _BOOL), ("distance", [str(i) for i in range(8)]), _WET]),
+    "composter": ({"ComposterBlock"}, [("level", [str(i) for i in range(9)])]),
+    "end_portal_frame": ({"EndPortalFrameBlock"}, [("eye", _BOOL), ("facing", _HORIZONTAL)]),
+    "respawn_anchor": ({"RespawnAnchorBlock"}, [("charges", [str(i) for i in range(5)])]),
+    "redstone_ore": ({"RedStoneOreBlock"}, [("lit", _BOOL)]),
+    "light": ({"LightBlock"}, [("level", _SIXTEEN), _WET]),
+    "candle": ({"CandleBlock"}, [("candles", _FOUR), ("lit", _BOOL), _WET]),
+    "candle_cake": ({"CandleCakeBlock"}, [("lit", _BOOL)]),
     "mushroom": ({"HugeMushroomBlock"}, [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL),
                                          ("west", _BOOL)]),
     "sign": ({"StandingSignBlock"}, [("rotation", _SIXTEEN), _WET]),
@@ -552,7 +661,9 @@ FAMILY_LAYOUTS = {
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
-SOUNDS = ["block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
+SOUNDS = ["block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
+          "block.cake.add_candle", "item.flintandsteel.use", "item.firecharge.use",
+          "block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
           "entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
           "block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.generic.explode", "entity.item.pickup",
           # (what is hurt and what dies: the server takes these from gen_damage's tables, the tests name them)
@@ -637,7 +748,8 @@ def ported_block(game_block: dict):
 # Item classes whose use the server implements, as PORTED_BLOCKS is for blocks: the class -> its
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
-ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket"]
+ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
+              "kScaffolding", "kFlintAndSteel", "kFireCharge"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -663,6 +775,17 @@ PORTED_ITEMS = {
     # what is around (server/maps.cpp). useOn - a banner's mark - and onCraftedPostProcess - a map made
     # larger or locked at a table - are not done: nothing here crafts with a map or marks one.
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
+    # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad;
+    # frogspawn's block is not ported). useOn: nothing ("PASS"): it is not placed against a block.
+    "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",
+                                                "useOn"}),
+    # updatePlacementContext: used on scaffolding, the piece goes to the end of the row, the way its holder looks
+    # (or up); mustSurvive is false - one that nothing holds is placed, and falls (server/attached.cpp).
+    "ScaffoldingBlockItem": ("kScaffolding", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "useOn"}),
+    # useOn: a candle, or a cake's, is lit (server/candles.cpp). The fire they put where nothing is lit - and the
+    # campfire - wait for fire: FireBlock goes out in the rain, and there is no weather.
+    "FlintAndSteelItem": ("kFlintAndSteel", {"useOn"}),
+    "FireChargeItem": ("kFireCharge", {"useOn"}),
 }
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
@@ -691,6 +814,9 @@ MEALS = {
     "TallFlowerBlock": "kTallFlower",              # one of itself dropped
     "SeagrassBlock": "kSeagrass",                  # the tall one, under water
     "SeaPickleBlock": "kSeaPickle",                # four of it, and more around on coral blocks
+    "HangingMossBlock": "kHangingMoss",            # one more of it under its tip
+    "MossyCarpetBlock": "kMossyCarpet",            # the carpet that hangs above its base, with every side it can have
+    "GlowLichenBlock": "kLichen",                  # one more face of it, in the block or around the corner (MultifaceSpreader)
 }
 BONEMEAL |= set(MEALS)
 UNPORTED_BONEMEAL = {
@@ -700,11 +826,9 @@ UNPORTED_BONEMEAL = {
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
 # is this component naming data/minecraft/block_transformer/axe.json): the transformers whose
 # every transform the server has a word for (block_transforms below, server/transformers.cpp).
-PORTED_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe"}
+PORTED_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe", "minecraft:shovel"}
 # ...and the ones it leaves alone, with what they would take.
-UNPORTED_TRANSFORMERS = {
-    "minecraft:shovel": "the dirt path",
-}
+UNPORTED_TRANSFORMERS: dict = {}
 # BuiltInLootTables that a click on a block runs (Block.dropFromBlockInteractLootTable), by the name the
 # server has for each (gen::loot::k*; a transform names its own by its place here, from 1): shears on a
 # pumpkin, a hoe on rooted dirt.

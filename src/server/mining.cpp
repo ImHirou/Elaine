@@ -126,8 +126,9 @@ void Game::handle_block_break_action(u32 pi, const sb::PlayerAction& a) {
         const BlockState state = state_for_client(pos);
         if (!world::is_air(state)) {
             // EnchantmentHelper.onHitBlock: of the enchantments' hit_block effects there is
-            // channeling's, which wants a thunderstorm. BlockState.attack: the note block's, the
-            // dragon egg's and the redstone ore's - none of them a class that is ported.
+            // channeling's, which wants a thunderstorm. BlockState.attack: the dragon egg's and the
+            // redstone ore's (server/clicked.cpp) - the note block's is no class that is ported.
+            attack_block(state, pos);
             progress = destroy_progress(pi, state);
         }
         if (!world::is_air(state) && progress >= 1.0f) return destroy_and_ack(pi, pos);  // "insta mine"

@@ -82,10 +82,10 @@ BlockXyz on_pos(const World& w, const Motion& m, const Body& b, float offset) {
 
 // CollisionContext.of(entity), of what a block here asks of it: who it is to powder snow (world::Who).
 ALWAYS_INLINE world::Who who_of(const Kind& k, const Motion& m, const Body& b) {
-    if (UNLIKELY(b.fall_distance > 2.5)) return {world::Who::kSnowFalling, 0.0};
-    if (UNLIKELY(k.falling_block)) return {world::Who::kSnowFull, 0.0};
-    if (UNLIKELY(k.snow_walker || b.leather_boots)) return {world::Who::kSnowAbove, m.pos[1]};  // (nothing here sneaks)
-    return {};
+    if (UNLIKELY(b.fall_distance > 2.5)) return {world::Who::kSnowFalling, m.pos[1], true};
+    if (UNLIKELY(k.falling_block)) return {world::Who::kSnowFull, m.pos[1], true};
+    if (UNLIKELY(k.snow_walker || b.leather_boots)) return {world::Who::kSnowAbove, m.pos[1], true};  // (nothing here sneaks)
+    return {world::Who::kSnowNone, m.pos[1], true};
 }
 
 // Entity.checkSupportingBlock: the block it stands on - what a sliver under its feet touches,
@@ -662,6 +662,8 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                     b.fall_distance = 0;
                 }
             }
+        } else if (inside == gp::kInsideWitherRose) {  // WitherRoseBlock.entityInside: what lives withers
+            if (k.living) b.hurts |= kInWitherRose;
         } else if (inside == gp::kInsideBerryBush || inside == gp::kInsideBerries) {
             // SweetBerryBushBlock.entityInside: what lives - but a fox, and a bee - is held by it,
             // and pricked by one that has grown if it moved sideways since its tick began (the
@@ -716,9 +718,13 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
     const i32 fire_before = b.fire_ticks;
     if (b.on_ground) {  // Block.stepOn
         const BlockState s = block_at(w, on_pos(w, m, b, 0.2f));
-        const u8 flags = material(s).flags;
+        const u16 flags = material(s).flags;
         if (UNLIKELY(flags & gp::kHotFloor) && k.living && !k.carefully) b.hurts |= kHurtHotFloor;  // MagmaBlock.stepOn
-        if (flags & gp::kStepSlime) {                                                               // SlimeBlock.stepOn
+        if (UNLIKELY(flags & gp::kStepTold) && !k.carefully) {                                      // RedStoneOreBlock.stepOn
+            const BlockXyz under = on_pos(w, m, b, 0.2f);
+            b.stepped = true, b.stepped_at[0] = under.x, b.stepped_at[1] = under.y, b.stepped_at[2] = under.z;
+        }
+        if (flags & gp::kStepSlime) {  // SlimeBlock.stepOn
             const double abs_y = std::fabs(m.vel[1]);
             if (abs_y < 0.1 && !k.carefully) {
                 const double scale = 0.4 + abs_y * 0.2;

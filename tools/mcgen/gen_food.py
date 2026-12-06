@@ -21,6 +21,7 @@ effect of a type that is new needs a column and a case there, and the generator 
 """
 from __future__ import annotations
 
+import json
 import struct
 
 from mcgen import die
@@ -290,6 +291,33 @@ inline constexpr DeathProtection kDeathProtection[{len(protections)}] = {{
 """)
     for item, first, count, name in protections:
         o.append(f"    {{{item}, {first}, {count}}},  // {name.split(':', 1)[1]}\n")
+    o.append("};\n")
+    # Compostable: `layers` names a context_int_provider - one layer into an empty composter, else one by a
+    # chance in a hundred (a weighted list of 1 and 0), or always one. A byte an item: the chance, 0 for what is
+    # not compostable.
+    compost = [0] * len(item_ids)
+    for name in item_ids:
+        c = components_of(name).get("minecraft:compostable")
+        if c is None:
+            continue
+        if set(c) != {"layers"} or not isinstance(c["layers"], str):
+            die(f"{name}: a compostable that is not the name of its layers")
+        how = json.loads(vanilla.zip.read("data/minecraft/context_int_provider/" + c["layers"].split(":", 1)[1] + ".json"))
+        if how == 1:
+            compost[item_ids[name]] = 100
+            continue
+        empty = {"condition": {"type": "minecraft:match_block", "blocks": "minecraft:composter", "state": {"level": "0"}}, "value": 1}
+        default = how.get("default", {})
+        weights = {e["data"]: e["weight"] for e in default.get("distribution", [])}
+        if how.get("type") != "minecraft:number_dispatcher" or how.get("cases") != [empty] or default.get("type") != "minecraft:weighted_list" \
+                or set(weights) != {0, 1} or sum(weights.values()) != 100 or [e["data"] for e in default["distribution"]] != [1, 0]:
+            die(f"{name}: its compostable layers ({c['layers']}) are not 'one into an empty composter, else one by a chance in a hundred'")
+        compost[item_ids[name]] = weights[1]
+    o.append("\n// Compostable.layers of an item's own components: the chance in a hundred that it adds a layer to a composter\n"
+             "// that is not empty (an empty one always takes it; 100: always one) - 0 for what is not compostable.\n"
+             f"inline constexpr unsigned char kCompostChance[{len(compost)}] = {{\n")
+    for i in range(0, len(compost), 32):
+        o.append("    " + ", ".join(map(str, compost[i:i + 32])) + ",\n")
     o.append("};\n")
     o.append("\n}  // namespace proto::gen::food\n")
     return "".join(o)

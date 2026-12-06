@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 998 blocks today. This file is that list, block class by block class,
+of what is **done**: 1068 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -119,7 +119,7 @@ Needs: Menus over containers, recipes, a furnace's tick, primed TNT and explosio
 - [x] **TntBlock** (1) - `dropFromExplosion`, `neighborChanged`, `onPlace`, `onProjectileHit`, `playerWillDestroy`, `useItemOn`, `wasExploded`  
   tnt
 
-## 2. Shapes: a state from how the block is placed and what stands beside it (299 of 307 blocks)
+## 2. Shapes: a state from how the block is placed and what stands beside it (306 of 307 blocks)
 
 Needs: BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and `updateShape` for every neighbour change are there (`server/block_shapes.cpp`: slabs, stairs, fences, panes, walls, lanterns, chains). What is left has a rule of its own: a path that turns to dirt, a pumpkin that makes a golem, what grows on the faces of other blocks.
 
@@ -151,34 +151,34 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
   barrier
 - [x] **EndRodBlock** (1) - `getStateForPlacement`  
   end_rod
-- [ ] **GlowLichenBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **GlowLichenBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   glow_lichen
-- [ ] **HangingMossBlock** (1) - `canSurvive`, `tick`, `updateShape`  
+- [x] **HangingMossBlock** (1) - `canSurvive`, `tick`, `updateShape`  
   pale_hanging_moss
 - [x] **HeavyCoreBlock** (1) - `getFluidState`, `getStateForPlacement`, `updateShape`  
   heavy_core
-- [ ] **LightBlock** (1) - `getCloneItemStack`, `getFluidState`, `updateShape`, `useWithoutItem`  
+- [x] **LightBlock** (1) - `getCloneItemStack`, `getFluidState`, `updateShape`, `useWithoutItem`  
   light
 - [x] **MangroveRootsBlock** (1) - `getFluidState`, `getStateForPlacement`, `updateShape`  
   mangrove_roots
-- [ ] **MossyCarpetBlock** (1) - `canSurvive`, `getStateForPlacement`, `setPlacedBy`, `updateShape`  
+- [x] **MossyCarpetBlock** (1) - `canSurvive`, `getStateForPlacement`, `setPlacedBy`, `updateShape`  
   pale_moss_carpet
-- [ ] **MultifaceBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **MultifaceBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   resin_clump
-- [ ] **PathBlock** (1) - `canSurvive`, `getStateForPlacement`, `tick`, `updateShape`  
+- [x] **PathBlock** (1) - `canSurvive`, `getStateForPlacement`, `tick`, `updateShape`  
   dirt_path
 - [ ] **PointedDripstoneBlock** (1) - `canSurvive`, `fallOn`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
   pointed_dripstone
-- [ ] **SculkVeinBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **SculkVeinBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   sculk_vein
 - [x] **SnowyBlock** (1) - `getStateForPlacement`, `updateShape`  
   podzol
 
-## 3. Support: blocks that need something to stand on or hang from (52 of 81 blocks)
+## 3. Support: blocks that need something to stand on or hang from (74 of 81 blocks)
 
 Needs: `canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); each class is its own rule of placement and its own drops. Survival drops need loot tables with a tool.
 
-- [ ] **WoolCarpetBlock** (16) - `canSurvive`, `updateShape`  
+- [x] **WoolCarpetBlock** (16) - `canSurvive`, `updateShape`  
   white_carpet, orange_carpet, magenta_carpet, light_blue_carpet, yellow_carpet, lime_carpet, pink_carpet, gray_carpet, light_gray_carpet, cyan_carpet, purple_carpet, blue_carpet, brown_carpet, green_carpet, red_carpet, black_carpet
 - [x] **FlowerBlock** (14) - `canSurvive`, `updateShape`  
   dandelion, golden_dandelion, torchflower, poppy, blue_orchid, allium, azure_bluet, red_tulip, orange_tulip, white_tulip, pink_tulip, oxeye_daisy, cornflower, lily_of_the_valley
@@ -212,7 +212,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   big_dripleaf_stem
 - [x] **CactusFlowerBlock** (1) - `canSurvive`, `updateShape`  
   cactus_flower
-- [ ] **CarpetBlock** (1) - `canSurvive`, `updateShape`  
+- [x] **CarpetBlock** (1) - `canSurvive`, `updateShape`  
   moss_carpet
 - [ ] **DecoratedPotBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getDrops`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onProjectileHit`, `playerWillDestroy`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
   decorated_pot
@@ -224,11 +224,11 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   frogspawn
 - [x] **HangingRootsBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   hanging_roots
-- [ ] **LadderBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **LadderBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   ladder
 - [x] **LeafLitterBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `updateShape`  
   leaf_litter
-- [ ] **LilyPadBlock** (1) - `canSurvive`, `entityInside`, `updateShape`  
+- [x] **LilyPadBlock** (1) - `canSurvive`, `entityInside`, `updateShape`  
   lily_pad
 - [x] **NetherSproutsBlock** (1) - `canSurvive`, `updateShape`  
   nether_sprouts
@@ -238,16 +238,16 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   short_dry_grass
 - [x] **SmallDripleafBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `playerDestroy`, `playerWillDestroy`, `setPlacedBy`, `updateShape`  
   small_dripleaf
-- [ ] **SnowLayerBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `randomTick`, `updateShape`  
+- [x] **SnowLayerBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getStateForPlacement`, `randomTick`, `updateShape`  
   snow
-- [ ] **SporeBlossomBlock** (1) - `canSurvive`, `updateShape`  
+- [x] **SporeBlossomBlock** (1) - `canSurvive`, `updateShape`  
   spore_blossom
 - [x] **TallDryGrassBlock** (1) - `canSurvive`, `updateShape`  
   tall_dry_grass
-- [ ] **WitherRoseBlock** (1) - `canSurvive`, `entityInside`, `updateShape`  
+- [x] **WitherRoseBlock** (1) - `canSurvive`, `entityInside`, `updateShape`  
   wither_rose
 
-## 4. Scheduled ticks and falling blocks (19 of 26 blocks)
+## 4. Scheduled ticks and falling blocks (21 of 26 blocks)
 
 Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: sand, gravel, concrete powder. What is left hurts what it lands on (anvils: damage), teleports (the dragon egg) or has a block entity.
 
@@ -261,9 +261,9 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
   sand, red_sand
 - [x] **ColoredFallingBlock** (1) - `onPlace`, `tick`, `updateShape`  
   gravel
-- [ ] **DragonEggBlock** (1) - `attack`, `onPlace`, `tick`, `updateShape`, `useWithoutItem`  
+- [x] **DragonEggBlock** (1) - `attack`, `onPlace`, `tick`, `updateShape`, `useWithoutItem`  
   dragon_egg
-- [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
+- [x] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
 ## 5. Fluids (49 of 53 blocks)
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (106 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (108 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -359,7 +359,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   warped_fungus, crimson_fungus
 - [x] **NyliumBlock** (2) - `randomTick`  
   warped_nylium, crimson_nylium
-- [ ] **RedStoneOreBlock** (2) - `attack`, `isRandomlyTicking`, `randomTick`, `spawnAfterBreak`, `stepOn`, `useItemOn`  
+- [x] **RedStoneOreBlock** (2) - `attack`, `isRandomlyTicking`, `randomTick`, `spawnAfterBreak`, `stepOn`, `useItemOn`  
   redstone_ore, deepslate_redstone_ore
 - [x] **StemBlock** (2) - `canSurvive`, `getCloneItemStack`, `randomTick`, `updateShape`  
   pumpkin_stem, melon_stem
@@ -438,7 +438,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
 - [x] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
-## 7. Blocks that answer a click without a menu (91 of 136 blocks)
+## 7. Blocks that answer a click without a menu (128 of 136 blocks)
 
 Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand changes, the block changes state, a sound plays.
 
@@ -448,9 +448,9 @@ Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand 
   oak_door, iron_door, spruce_door, birch_door, jungle_door, acacia_door, cherry_door, dark_oak_door, pale_oak_door, mangrove_door, poplar_door, bamboo_door, crimson_door, warped_door, waxed_copper_door, waxed_exposed_copper_door, waxed_weathered_copper_door, waxed_oxidized_copper_door
 - [x] **TrapDoorBlock** (18) - `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
   oak_trapdoor, spruce_trapdoor, birch_trapdoor, jungle_trapdoor, acacia_trapdoor, cherry_trapdoor, dark_oak_trapdoor, pale_oak_trapdoor, mangrove_trapdoor, poplar_trapdoor, bamboo_trapdoor, iron_trapdoor, crimson_trapdoor, warped_trapdoor, waxed_copper_trapdoor, waxed_exposed_copper_trapdoor, waxed_weathered_copper_trapdoor, waxed_oxidized_copper_trapdoor
-- [ ] **CandleBlock** (17) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onExplosionHit`, `onProjectileHit`, `updateShape`, `useItemOn`  
+- [x] **CandleBlock** (17) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onExplosionHit`, `onProjectileHit`, `updateShape`, `useItemOn`  
   candle, white_candle, orange_candle, magenta_candle, light_blue_candle, yellow_candle, lime_candle, pink_candle, gray_candle, light_gray_candle, cyan_candle, purple_candle, blue_candle, brown_candle, green_candle, red_candle, black_candle
-- [ ] **CandleCakeBlock** (17) - `canSurvive`, `getAnalogOutputSignal`, `getCloneItemStack`, `hasAnalogOutputSignal`, `onExplosionHit`, `onProjectileHit`, `updateShape`, `useItemOn`, `useWithoutItem`  
+- [x] **CandleCakeBlock** (17) - `canSurvive`, `getAnalogOutputSignal`, `getCloneItemStack`, `hasAnalogOutputSignal`, `onExplosionHit`, `onProjectileHit`, `updateShape`, `useItemOn`, `useWithoutItem`  
   candle_cake, white_candle_cake, orange_candle_cake, magenta_candle_cake, light_blue_candle_cake, yellow_candle_cake, lime_candle_cake, pink_candle_cake, gray_candle_cake, light_gray_candle_cake, cyan_candle_cake, purple_candle_cake, blue_candle_cake, brown_candle_cake, green_candle_cake, red_candle_cake, black_candle_cake
 - [x] **FenceGateBlock** (13) - `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
   oak_fence_gate, spruce_fence_gate, birch_fence_gate, jungle_fence_gate, acacia_fence_gate, cherry_fence_gate, dark_oak_fence_gate, pale_oak_fence_gate, mangrove_fence_gate, poplar_fence_gate, bamboo_fence_gate, crimson_fence_gate, warped_fence_gate
@@ -460,11 +460,11 @@ Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand 
   waxed_lightning_rod, waxed_exposed_lightning_rod, waxed_weathered_lightning_rod, waxed_oxidized_lightning_rod
 - [x] **CakeBlock** (1) - `canSurvive`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `updateShape`, `useItemOn`, `useWithoutItem`  
   cake
-- [ ] **ComposterBlock** (1) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `onPlace`, `tick`, `useItemOn`, `useWithoutItem`  
+- [x] **ComposterBlock** (1) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `onPlace`, `tick`, `useItemOn`, `useWithoutItem`  
   composter
-- [ ] **EndPortalFrameBlock** (1) - `getAnalogOutputSignal`, `getStateForPlacement`, `hasAnalogOutputSignal`  
+- [x] **EndPortalFrameBlock** (1) - `getAnalogOutputSignal`, `getStateForPlacement`, `hasAnalogOutputSignal`  
   end_portal_frame
-- [ ] **RespawnAnchorBlock** (1) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `useItemOn`, `useWithoutItem`  
+- [x] **RespawnAnchorBlock** (1) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `useItemOn`, `useWithoutItem`  
   respawn_anchor
 - [x] **StrawBedBlock** (1) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   straw_bed

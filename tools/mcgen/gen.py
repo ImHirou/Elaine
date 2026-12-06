@@ -484,6 +484,16 @@ BLOCK_FLAGS = [
     ("kPlaceSeaPickle", 42, "SeaPickleBlock: one more onto the pickles that are there, else one, wet in a source of water "
                             "(props::sea_pickle)"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
+    ("kPlaceLadder", 43, "LadderBlock: on the first wall its placer looks at that holds it, wet in water (props::ladder)"),
+    ("kPlaceSnowLayer", 44, "SnowLayerBlock: one more layer onto the ones that are there, else one (props::snow)"),
+    ("kPlaceMultiface", 45, "MultifaceBlock: one more face onto the block of it that is there, the first its placer looks at "
+                            "that holds one (props::multiface)"),
+    ("kPlaceMossyCarpet", 46, "MossyCarpetBlock: the base, and a low side against every whole face (props::mossy_carpet)"),
+    ("kPlaceScaffolding", 47, "ScaffoldingBlock: as far from what holds it as it is, wet in water (props::scaffolding)"),
+    ("kPlaceEndPortalFrame", 48, "EndPortalFrameBlock: turned to who places it, no eye (props::end_portal_frame)"),
+    ("kPlaceWet", 49, "the default state, and wet in a source of water (BlockInfo::wet_stride)"),
+    ("kPlaceCandle", 50, "CandleBlock: one more onto the candles that are there, else one, wet in a source of water "
+                         "(props::candle)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
     ("kCustomReplace", 0x200, "overrides canBeReplaced(state, context): kReplaceable alone does not decide"),
@@ -894,6 +904,26 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         die("gamedata/states.json: the sturdy columns are not in Direction order")
 
     shapes = data["collision_shapes"]
+    # Scaffolding's collision shape is as who asks has it, so blockdata.json has none for it; the one it has
+    # for nobody in particular - and for who is above it: the common case - is what the tables get (gamedata asked
+    # each state with an empty context), as one more shape with the grid Shapes.or leaves of its boxes: every
+    # coordinate of theirs a line. What it is to anybody else is world::block_collisions' to say (kAskedShape).
+    asked = [i for i in range(n) if game["blocks"][ext_blocks[st["block"][i]]["name"]]["hooks"].get("getCollisionShape")
+             in gen_physics.ASKED_COLLISION_SHAPE and cols["collision_shape"][i] >= 0 and game["states"]["shapes"][cols["collision_shape"][i]]]
+    if asked:
+        if any(st["collision_shape"][i] >= 0 for i in asked) or len({cols["collision_shape"][i] for i in asked}) != 1:
+            die("gen_physics.ASKED_COLLISION_SHAPE: blockdata.json has a shape for one of them, or gamedata more than one")
+        boxes = game["states"]["shapes"][cols["collision_shape"][asked[0]]]
+        lines = [sorted({b[a] for b in boxes} | {b[a + 3] for b in boxes}) for a in range(3)]
+        size = [len(c) - 1 for c in lines]
+        full = {(x, y, z) for b in boxes for x in range(lines[0].index(b[0]), lines[0].index(b[3]))
+                for y in range(lines[1].index(b[1]), lines[1].index(b[4])) for z in range(lines[2].index(b[2]), lines[2].index(b[5]))}
+        cells = "".join("1" if (x, y, z) in full else "0" for x in range(size[0]) for y in range(size[1]) for z in range(size[2]))
+        if len(data.get("collision_grids", [])) == len(shapes):   # (once: `data` is kept between the emitters)
+            shapes.append(boxes)
+            data["collision_grids"].append({"x": lines[0], "y": lines[1], "z": lines[2], "cells": cells})
+        for i in asked:
+            st["collision_shape"][i] = len(shapes) - 1
     coll = [0xFFFF if c < 0 else c for c in st["collision_shape"]]
     # Block.isFaceFull(collision shape, DOWN): do the boxes that reach the bottom cover it? (A
     # shape is on a grid of sixteenths, a few on thirty-seconds: sampled at sixty-fourths.)
@@ -1073,8 +1103,8 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
             die(f"{b['name']}: in gen_game.PLANT_SUPPORT, and not a ported plant")
         rules = (rule,) if isinstance(rule, str) else rule
         support_of[b["name"]] = [support_bits.setdefault(supporting(r), 1 << len(support_bits)) for r in rules]
-    if len(support_bits) > 8:
-        die("state::kSupport is one byte a state: more than eight different rules of what a plant stands on")
+    if len(support_bits) > 16:
+        die("state::kSupport is two bytes a state: more than sixteen different rules of what a plant stands on")
     grow_sets = [block_id_set(tagged(why.split(":", 1)[0][1:])) for _, why in GROW_FLAGS]   # (each is a tag, named first)
     grow = bytes(sum(1 << k for k, members in enumerate(grow_sets) if st["block"][i] in members) for i in range(n))
     def holding(rule: str) -> list:
@@ -1111,10 +1141,12 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
     for k, (_, rule, _) in enumerate(TREE_FLAGS):
         for i, yes in enumerate(holding(rule)):
             tree[i] |= (1 << k) if yes else 0
-    support = bytearray(n)
+    support = bytearray(2 * n)
     for accepts, mask in support_bits.items():
         for i in range(n):
-            support[i] |= mask if accepts[i] else 0
+            if accepts[i]:
+                support[2 * i] |= mask & 0xFF
+                support[2 * i + 1] |= mask >> 8
 
     # ---- where one stands up (DismountHelper.findSafeDismountLocation, of a player: a bed, on rising and
     # on coming back). Three questions about one state each:
@@ -1556,13 +1588,19 @@ inline constexpr unsigned char kWallAboveMoved[] = {
 };
 // What a plant may stand on (VegetationBlock.mayPlaceOn): a bit a rule - a tag of blocks, mostly -
 // and BlockInfo::alt[0] of a plant is the bit of its own. Nothing here names a rule: the plant does.
-inline constexpr unsigned char kSupport[] = {
+// (Two bytes a state, the low one first: sixteen rules.)
+inline constexpr unsigned char kSupportBytes[] = {
 #embed "state_support.bin"
 };
+struct SupportTable {
+    constexpr unsigned operator[](unsigned long state) const {
+        return kSupportBytes[2 * state] | static_cast<unsigned>(kSupportBytes[2 * state + 1]) << 8;
+    }
+};
+inline constexpr SupportTable kSupport;
 inline constexpr unsigned char kGrow[] = {
 #embed "state_grow.bin"
 };
-static_assert(sizeof kGrow == sizeof kSupport);
 inline constexpr unsigned char kHolds[] = {
 #embed "state_holds.bin"
 };
@@ -1612,7 +1650,7 @@ inline constexpr unsigned char kFlowFaces[] = {
 };
 static_assert(sizeof kFlags == kCount && sizeof kLight == kCount && sizeof kOcclusion == kCount);
 static_assert(sizeof kHooks == kCount && sizeof kRandom == kCount && sizeof kSturdyFull == kCount && sizeof kSturdyCenter == kCount);
-static_assert(sizeof kConnect == kCount && sizeof kWallAbove == kCount && sizeof kSupport == kCount && sizeof kStand == kCount);
+static_assert(sizeof kConnect == kCount && sizeof kWallAbove == kCount && sizeof kSupportBytes == 2 * kCount && sizeof kStand == kCount);
 static_assert(sizeof kBlockBytes == 2 * kCount && sizeof kCollisionBytes == 2 * kCount);
 static_assert(sizeof kFluid == kCount && sizeof kFluidFacts == kCount && sizeof kFlowFaces == kCount);
 // What a look is stopped by: the state's outline shape (kOutlineBoxes: BlockState.getShape for
@@ -2014,6 +2052,25 @@ namespace proto::gen {
             if [(p["name"], p["values"]) for p in gb["properties"]] != [("moisture", [str(m) for m in range(8)])]:
                 die(f"{name}: farmland whose states are not its moisture 0..7")
             alt = [default_of(gb["fields"]["baseBlock"]), 0, 0]
+        elif own_kind == "kPath":
+            # PathBlock.getStateForPlacement names dirt, turnToBaseBlock its base block: one block.
+            if gb["fields"]["baseBlock"] != "minecraft:dirt":
+                die(f"{name}: a path whose base block is not dirt")
+            alt = [default_of("minecraft:dirt"), 0, 0]
+        elif own_kind == "kRespawnAnchor":
+            # RespawnAnchorBlock.canSetSpawn: where anchors work a click sets a spawn point; in the overworld it
+            # blows up, and that is all server/clicked.cpp has.
+            if overworld_attributes.get("minecraft:gameplay/respawn_anchor_works") is not False:
+                die(f"{name}: anchors work in the overworld - server/clicked.cpp has no such anchor")
+        elif own_kind == "kCandle":
+            # CandleCakeBlock.byCandle: alt = [the cake with this candle on it, as it is made - not lit].
+            cakes = [x["name"] for x in game["blocks"].values() if x["class"][0] == "CandleCakeBlock" and x["fields"]["candleBlock"] == name]
+            if len(cakes) != 1 or b["id"] not in tagged("candles"):
+                die(f"{name}: a candle with {len(cakes)} cakes, or one that is not in #candles")
+            alt = [default_of(cakes[0]), 0, 0]
+        elif own_kind == "kCandleCake":
+            if b["id"] not in tagged("candle_cakes"):
+                die(f"{name}: a candle cake that is not in #candle_cakes")
         elif own_kind in gen_game.PLANT_KINDS:
             alt = (support_of[name] + [0, 0])[:3]
         elif own_kind == "kFlowerPot":
@@ -2157,6 +2214,19 @@ namespace proto::gen {
                           ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
                           "};  // " + ", ".join(m.split(":", 1)[1] for m in members) + "\n")
     meal_table.append("}  // namespace bubbles\n\n")
+    # LilyPadBlock.mayPlaceOn, SnowLayerBlock.canSurvive: the blocks of the tags they ask about, as block ids.
+    if fluid_tags.get("minecraft:supports_lily_pad") != [fluid_ids["minecraft:water"]]:
+        die("fluid tag #supports_lily_pad is not minecraft:water alone: read LilyPadBlock.mayPlaceOn again")
+    meal_table.append("// What a lily pad lies on beside a source of water (#supports_lily_pad), what no layer of snow lies on\n"
+                      "// (#cannot_support_snow_layer) and what one lies on whatever its shape (#support_override_snow_layer): block ids.\n"
+                      "namespace attached {\n")
+    for cname, tag in (("kLilyPadBlocks", "supports_lily_pad"), ("kNoSnowLayer", "cannot_support_snow_layer"),
+                       ("kSnowLayerOverride", "support_override_snow_layer")):
+        members = sorted(by_id[i]["name"] for i in tagged(tag))
+        meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
+                          ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
+                          "};  // " + ", ".join(m.split(":", 1)[1] for m in members) + "\n")
+    meal_table.append("}  // namespace attached\n\n")
     # ConduitBlockEntity.updateShape: the blocks its frame is counted in (#conduit_effect_block), as block ids.
     frame = sorted(by_id[i]["name"] for i in tagged("conduit_effect_block"))
     meal_table.append("// What a conduit's frame is made of (block ids): #conduit_effect_block.\nnamespace conduit {\n"

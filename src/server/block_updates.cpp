@@ -433,7 +433,22 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kBubbleColumn:  // BubbleColumnBlock: it looks again whether it is still one
             bubbles_shape_changed(state, pos, dir, neighbour);
             return state;
-        default: return shaped_update(state, info, pos, dir, neighbour);  // server/block_shapes.cpp
+        case block_kind::kDragonEgg:  // (a FallingBlock that waits five ticks)
+            schedule_tick(pos, state, 5);
+            return state;
+        case block_kind::kCandleCake:  // CandleCakeBlock: gone with what it stands on
+            return dir == world::kDown && !can_survive(state, pos) ? world::kAir : state;
+        case block_kind::kCarpet:
+        case block_kind::kMossyCarpet:
+        case block_kind::kLadder:
+        case block_kind::kLilyPad:
+        case block_kind::kSnowLayer:
+        case block_kind::kMultiface:
+        case block_kind::kHangingMoss:
+        case block_kind::kPath:
+        case block_kind::kSporeBlossom:
+        case block_kind::kScaffolding: return attached_update(state, info, pos, dir, neighbour);  // server/attached.cpp
+        default: return shaped_update(state, info, pos, dir, neighbour);                          // server/block_shapes.cpp
     }
 }
 
@@ -472,6 +487,9 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kFrostedIce:  // FrostedIceBlock: "scheduleTick(pos, this, Mth.nextInt(random, 60, 120))"
             schedule_tick(pos, state, 60 + static_cast<i32>(random_int(61)));
             break;
+        case block_kind::kScaffolding: schedule_tick(pos, state, 1); break;  // ScaffoldingBlock: it looks what holds it
+        case block_kind::kDragonEgg:
+        case block_kind::kComposter: clicked_placed(state, world::block_info_of(state), pos); break;  // server/clicked.cpp
         default: break;
     }
 }
@@ -507,6 +525,19 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kCoral:
         case block_kind::kCoralWallFan: return coral_survives(state, info, pos);
         case block_kind::kSeaPickle: return sea_pickle_survives(pos);
+        case block_kind::kCandle:  // CandleBlock.canSurvive: Block.canSupportCenter(level, below, UP)
+            return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
+        case block_kind::kCandleCake: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
+        case block_kind::kCarpet:
+        case block_kind::kMossyCarpet:
+        case block_kind::kLadder:
+        case block_kind::kLilyPad:
+        case block_kind::kSnowLayer:
+        case block_kind::kMultiface:
+        case block_kind::kHangingMoss:
+        case block_kind::kPath:
+        case block_kind::kSporeBlossom:
+        case block_kind::kScaffolding: return attached_survives(state, info, pos);  // server/attached.cpp
         case block_kind::kBubbleColumn: return bubbles_survive(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
@@ -597,6 +628,14 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             break;
         case block_kind::kBubbleColumn: update_bubble_column(pos, state, state_for_client({pos.x, pos.y - 1, pos.z})); break;
         case block_kind::kFrostedIce: tick_frosted_ice(state, pos); break;  // server/ice.cpp
+        case block_kind::kDragonEgg:                                        // DragonEggBlock: a FallingBlock
+            if ((st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && pos.y >= world_.min_y())
+                fall(pos, state);
+            break;
+        case block_kind::kComposter: tick_clicked(state, world::block_info_of(state), pos); break;  // server/clicked.cpp
+        case block_kind::kHangingMoss:
+        case block_kind::kPath:
+        case block_kind::kScaffolding: tick_attached(state, world::block_info_of(state), pos); break;  // server/attached.cpp
         case block_kind::kCoralBlock:
         case block_kind::kCoral:
         case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;  // dead, out of water
@@ -663,9 +702,13 @@ void Game::random_tick(BlockState state, BlockPos pos) {
             break;
         case block_kind::kSapling:
         case block_kind::kPropagule:
-        case block_kind::kLeaves: tick_tree(state, pos); break;          // server/trees.cpp
-        case block_kind::kFlowerPot: tick_pot(state, info, pos); break;  // server/pots.cpp
-        default: tick_grower(state, pos); break;                         // server/growers.cpp
+        case block_kind::kLeaves: tick_tree(state, pos); break;           // server/trees.cpp
+        case block_kind::kFlowerPot: tick_pot(state, info, pos); break;   // server/pots.cpp
+        case block_kind::kSnowLayer: tick_snow_layer(state, pos); break;  // server/attached.cpp
+        case block_kind::kRedstoneOre:                                    // RedStoneOreBlock.randomTick: a lit one is dark again
+            set_block(pos, static_cast<BlockState>(state + props::redstone_ore::kLitStride));
+            break;
+        default: tick_grower(state, pos); break;  // server/growers.cpp
     }
 }
 

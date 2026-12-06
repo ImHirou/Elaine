@@ -151,22 +151,30 @@ float Game::seen_percent(double cx, double cy, double cz, const Aabb& box) const
 // -> ServerExplosion.explode: which blocks go, what it does to the entities around, the blocks
 // and what they drop, and the packet that makes a client see and feel it.
 // `source`: the slot of the entity that blows up (Explosion.getDirectSourceEntity), if one does.
+// What TNT's explosion is: the kind every other is told apart from.
+Game::Blast Game::tnt_blast() {
+    return {1.0f,
+            true,
+            true,
+            false,
+            true,
+            gen::particle::kExplosion,
+            gen::particle::kExplosionEmitter,
+            gen::sound::kEntityGenericExplode,
+            kNone,
+            false};
+}
+
 void Game::explode(double x, double y, double z, float radius, u32 source, const Blast* how) {
     const u64 began = base::now_ns();
-    static constexpr Blast kTnt{1.0f,
-                                true,
-                                true,
-                                false,
-                                true,
-                                gen::particle::kExplosion,
-                                gen::particle::kExplosionEmitter,
-                                gen::sound::kEntityGenericExplode};
-    const Blast& kind = how ? *how : kTnt;
+    const Blast tnt = tnt_blast();
+    const Blast& kind = how ? *how : tnt;
     // ---- calculateExplodedPositions (world::blast_positions): the rays, each with a strength
     // drawn here; then Util.shuffle. (A HashSet's order, shuffled, is a random order: so is this.)
     float strengths[world::kBlastRays];
     for (float& strength : strengths) strength = random_float();
     world::blast_positions(world_, x, y, z, radius, strengths, blast_scratch_, blown_, !kind.breaks);
+    if (kind.spares_blocks) blown_.clear();  // (every ray ends where it begins)
     for (usize i = blown_.size(); i > 1; --i) std::swap(blown_[i - 1], blown_[random_int(static_cast<u32>(i))]);
 
     const u64 rays_done = base::now_ns();
@@ -183,7 +191,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
     };
     // Explosion.getDefaultDamageSource: DamageSources.explosion(source, its owner) - and nothing
     // here has an owner (who lit a TNT is not kept), so it is never a player_explosion.
-    entity::DamageSource blast = entity::damage_of(gen::damage::kExplosion);
+    entity::DamageSource blast = entity::damage_of(kind.damage_type == kNone ? gen::damage::kExplosion : kind.damage_type);
     blast.direct = source == kNone ? entity::kNoEntity : source;
     // What lives is hurt when everything has been thrown: a hit may drop things, and what an
     // explosion finds is what was there when it began (the list of Level.getEntities).

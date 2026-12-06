@@ -116,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1456,6 +1456,125 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              setblock((heart[0], heart[1] + 1, heart[2]), "minecraft:stone")))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-4, 1, 2), at(4, 9, 10), "minecraft:air")))
+        speed(rest_speed)
+
+    # ---- what lies on a block, hangs from one or clings to one (server/attached.cpp).
+    section("attached")
+    if console and wanted():
+        at = place(50)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kWhiteCarpet", "kLadder", "kSnow", "kGlowLichen", "kResinClump", "kSculkVein", "kPaleHangingMoss", "kSporeBlossom",
+               "kBoneMeal")
+        step("B lays a carpet, and one against the side of a stone in the air: the first", ticks=4,
+             action=lambda: (setblock(at(3, 2, 2), "minecraft:stone"), lock.sync(), b.select(0), b.use(at(2, 0, 2)),
+                             against(at(3, 2, 2), WEST)))
+        step("the ground goes from under the carpet", lambda: setblock(at(2, 0, 2), "minecraft:air"), ticks=4)
+        step("B hangs a ladder on the north side of a stone, and tries one on the ground", ticks=4,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:stone"), setblock(at(3, 2, 2), "minecraft:air"),
+                             setblock(at(2, 0, 2), "minecraft:grass_block"), lock.sync(), b.select(1),
+                             against(at(0, 1, 3), NORTH), b.use(at(1, 0, 3))))
+        step("the stone goes: the ladder goes", lambda: setblock(at(0, 1, 3), "minecraft:air"), ticks=4)
+        step("B lays nine layers of snow: eight", lambda: (b.select(2), [b.use(at(-2, 0, 2)) for _ in range(9)]), ticks=4)
+        step("...and one beside it; the ground goes from under both", ticks=4,
+             action=lambda: (b.use(at(-2, 0, 3)), lock.sync(), fill(at(-2, 0, 2), at(-2, 0, 3), "minecraft:air")))
+        step("B puts lichen, resin and a vein on the ground, and lichen once more onto the lichen from the side of a stone", ticks=4,
+             action=lambda: (fill(at(-2, 0, 2), at(-2, 0, 3), "minecraft:grass_block"), setblock(at(1, 1, 3), "minecraft:stone"),
+                             lock.sync(), b.select(3), b.use(at(2, 0, 3)), against(at(1, 1, 3), EAST), b.select(4),
+                             b.use(at(-1, 0, 3)), b.select(5), b.use(at(-2, 0, 3))))
+        step("the ground goes from under the lichen: one face left; then the stone: none", ticks=4,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:air"), lock.sync(), setblock(at(1, 1, 3), "minecraft:air")))
+        step("the ground goes from under the resin and the vein", lambda: fill(at(-2, 0, 3), at(-1, 0, 3), "minecraft:air"), ticks=4)
+        step("B hangs moss under a stone, more under that, and gives it bone meal", ticks=4,
+             action=lambda: (setblock(at(2, 4, 3), "minecraft:stone"), fill(at(-2, 0, 3), at(2, 0, 3), "minecraft:grass_block"),
+                             lock.sync(), b.select(6), b.use(at(2, 4, 3), face=0, cursor=(0.5, 0.0, 0.5)),
+                             b.use(at(2, 3, 3), face=0, cursor=(0.5, 0.0, 0.5)), b.select(8), against(at(2, 3, 3), NORTH)))
+        step("the stone goes: the moss goes, a tick on", lambda: setblock(at(2, 4, 3), "minecraft:air"), ticks=6)
+        step("B hangs a spore blossom under a stone; the stone goes", ticks=4,
+             action=lambda: (setblock(at(-2, 3, 3), "minecraft:stone"), lock.sync(), b.select(7),
+                             b.use(at(-2, 3, 3), face=0, cursor=(0.5, 0.0, 0.5)), lock.sync(),
+                             setblock(at(-2, 3, 3), "minecraft:air")))
+        hotbar("kIronShovel", "kPaleMossCarpet", "kScaffolding", "kDirtPath", "kBoneMeal")
+        step("a shovel on the grass: a path; a stone on it: dirt, a tick on", ticks=6,
+             action=lambda: (b.select(0), b.use(at(0, 0, 4)), lock.sync(), setblock(at(0, 1, 4), "minecraft:stone")))
+        step("B lays a path under a stone: dirt; and one in the open", ticks=4,
+             action=lambda: (setblock(at(1, 1, 5), "minecraft:stone"), setblock(at(1, 0, 5), "minecraft:air"),
+                             setblock(at(-1, 0, 5), "minecraft:air"), lock.sync(), b.select(3),
+                             b.use(at(1, -1, 5)), b.use(at(-1, -1, 5))))
+        step("B lays a pale moss carpet in the open: no sides, nothing above", lambda: (b.select(1), b.use(at(3, 0, 2))), ticks=4)
+        step("the console sets one beside a stone, and B gives it bone meal: the carpet above, with its side", ticks=4,
+             action=lambda: (fill(at(-3, 1, 2), at(-3, 2, 2), "minecraft:stone"), setblock(at(-2, 1, 2), "minecraft:pale_moss_carpet"),
+                             lock.sync(), b.select(4), b.use(at(-2, 1, 2))))
+        step("the stones go: the sides go, and the carpet above", lambda: fill(at(-3, 1, 2), at(-3, 2, 2), "minecraft:air"), ticks=4)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        step("B stands scaffolding on the ground, one on it from its side, and two out from its top", ticks=4,
+             action=lambda: (b.select(2), b.use(at(0, 0, 3)), against(at(0, 1, 3), WEST), b.use(at(0, 2, 3)), b.use(at(0, 2, 3))))
+        step("the foot goes: what nothing holds breaks, piece by piece", lambda: setblock(at(0, 1, 3), "minecraft:air"), ticks=24)
+        step("the console sets scaffolding into the air: it falls, and stands", ticks=30,
+             action=lambda: setblock(at(2, 5, 3), "minecraft:scaffolding"))
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- candles, and a candle on a cake (server/candles.cpp).
+    section("candles")
+    if console and wanted():
+        at = place(51)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kCandle", "kFlintAndSteel", "kFireCharge", "kRedCandle", "kCake")
+        b.give(36 + 8, None)                                    # (an empty hand)
+        step("B sets five candles in one place: four", lambda: (b.select(0), [b.use(at(0, 0, 3)) for _ in range(5)]), ticks=4)
+        step("flint and steel lights them", lambda: (b.select(1), b.use(at(0, 1, 3))), ticks=4)
+        step("...and again: nothing", lambda: b.use(at(0, 1, 3)), ticks=4)
+        step("an empty hand puts them out", lambda: (b.select(8), b.use(at(0, 1, 3))), ticks=4)
+        step("a fire charge lights them", lambda: (b.select(2), b.use(at(0, 1, 3))), ticks=4)
+        step("water beside them: it flows in, and they are out", lambda: setblock(at(1, 1, 3), "minecraft:water"), ticks=12)
+        step("flint and steel on wet candles: nothing", lambda: (b.select(1), b.use(at(0, 1, 3))), ticks=4)
+        step("the water goes; the ground goes from under the candles: they stay", ticks=12,
+             action=lambda: (setblock(at(1, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 0, 3), "minecraft:air")))
+        step("B sets a cake and puts a red candle on it", lambda: (b.select(4), b.use(at(2, 0, 3)), b.select(3), b.use(at(2, 1, 3))), ticks=4)
+        step("flint and steel lights it; an empty hand on the candle puts it out", ticks=4,
+             action=lambda: (b.select(1), b.use(at(2, 1, 3)), lock.sync(), b.select(8), b.use(at(2, 1, 3), cursor=(0.5, 0.9, 0.5))))
+        step("a fire charge lights it; an empty hand on the cake eats it, and the candle falls off", ticks=6,
+             action=lambda: (b.select(2), b.use(at(2, 1, 3)), lock.sync(), b.select(8),
+                             b.use(at(2, 1, 3), face=NORTH, cursor=(0.5, 0.25, 0.0))))
+        step("a candle on what is left of the cake: no candle cake", lambda: (b.select(3), b.use(at(2, 1, 3))), ticks=4)
+        step("the console sets a candle cake; the ground goes from under it", ticks=6,
+             action=lambda: (setblock(at(-2, 1, 3), "minecraft:candle_cake"), lock.sync(), setblock(at(-2, 0, 3), "minecraft:air")))
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- what answers a click (server/clicked.cpp). (The dragon's egg goes where chance takes it: not here.)
+    section("clicked")
+    if console and wanted():
+        at = place(52)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kComposter", "kPumpkinPie", "kRedstoneOre", "kRespawnAnchor", "kGlowstone", "kEndPortalFrame", "kLight", "kStick")
+        b.give(36 + 8, None)                                    # (an empty hand)
+        step("B sets a composter and puts seven pies in: full", lambda: (b.select(0), b.use(at(0, 0, 3)), b.select(1),
+                                                                         [b.use(at(0, 1, 3)) for _ in range(7)]), ticks=4)
+        step("an eighth: nothing; a second later it is ready", lambda: b.use(at(0, 1, 3)), ticks=24)
+        step("a click takes the bone meal", lambda: b.use(at(0, 1, 3)), ticks=4, chance=True)
+        step("a stick into it: nothing", lambda: (b.select(7), b.use(at(0, 1, 3))), ticks=4)
+        step("B sets redstone ore, and clicks it with a stick: lit", ticks=4,
+             action=lambda: (b.select(2), b.use(at(2, 0, 3)), lock.sync(), b.select(7), b.use(at(2, 1, 3))))
+        step("...with ore in hand: lit, and the ore placed", ticks=4,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:redstone_ore"), lock.sync(), b.select(2), b.use(at(2, 1, 3))))
+        step("B sets a portal frame and a light", lambda: (b.select(5), b.use(at(-2, 0, 3)), b.select(6), b.use(at(-3, 0, 3))), ticks=4)
+        step("B sets an anchor and charges it four times", ticks=4,
+             action=lambda: (b.select(3), b.use(at(-1, 0, 4)), b.select(4), [b.use(at(-1, 1, 4)) for _ in range(4)]))
+        step("water beside it, and a click with an empty hand: it blows up, and breaks nothing", ticks=8, loose=True,
+             action=lambda: (setblock(at(-2, 1, 4), "minecraft:water"), lock.sync(), b.select(8), b.use(at(-1, 1, 4))))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
     section("tnt")

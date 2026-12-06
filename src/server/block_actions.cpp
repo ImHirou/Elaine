@@ -218,7 +218,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // stands twice in handleUseItemOn - and so sends two packets; the second begins the same
         // swing again in the same tick, which no client can tell from one.
         last_use_face_ = u.direction;
+        using_ = &u;
         Used used = takes_click && !unknown ? use_block(pi, pos, clicked, held, u.hand, u.direction) : Used::kPass;
+        using_ = nullptr;
         // A spectator: the menu of a block that has one opens (CONSUME), and nothing else comes
         // of the click - no arm swings (ServerPlayerGameMode.useItemOn).
         if (p.spectator()) used = Used::kPass;
@@ -237,6 +239,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             } else if (held.info().kind == gen::item_kind::kBoneMeal) {
                 used = use_bone_meal(pi, u);
                 if (used != Used::kPass) consume(pi, u.hand);
+            } else if (held.info().kind == gen::item_kind::kFlintAndSteel || held.info().kind == gen::item_kind::kFireCharge) {
+                used = use_lighter(pi, u, held);  // (what it lit wore it, or used it up)
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);
@@ -317,9 +321,10 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;
-    const Used used = kind == gen::item_kind::kBucket     ? use_bucket(pi, held, u.hand)
-                      : kind == gen::item_kind::kSpawnEgg ? use_spawn_egg(pi, held)
-                                                          : Used::kPass;
+    const Used used = kind == gen::item_kind::kBucket         ? use_bucket(pi, held, u.hand)
+                      : kind == gen::item_kind::kSpawnEgg     ? use_spawn_egg(pi, held)
+                      : kind == gen::item_kind::kPlaceOnWater ? place_on_water(pi, held, u.hand)
+                                                              : Used::kPass;
     if (used == Used::kPass) return;
     if (kind == gen::item_kind::kSpawnEgg) consume(pi, u.hand);
     swing(pi, u.hand, {}, used == Used::kSuccessServer);
@@ -367,8 +372,64 @@ Game::Used Game::use_equippable(u32 pi, const ItemStack& held, u32 hand) {
     return Used::kSuccess;
 }
 
+// BlockBehaviour.canBeReplaced(state, context): replaceable, and not by its own item - or what the block's
+// class says: a slab that has room for its other half, one more of what is several to a block. `clicked`:
+// BlockPlaceContext.replacingClickedOnBlock().
+bool Game::can_be_replaced(u32 pi, BlockState s, const ItemStack& held, const sb::UseItemOn& u, bool clicked) const {
+    const world::BlockInfo& b = world::block_info_of(s);
+    switch (b.kind) {
+        case gen::block_kind::kSlab: return slab_can_be_replaced(s, held, u, clicked);
+        case gen::block_kind::kSegmented: {
+            // SegmentableBlock.canBeReplaced: by one more of itself, while it holds fewer than four
+            // and the player does not sneak - or as any block (leaf litter gives way, petals do not).
+            const bool full = (s - b.first_state) % gen::props::flower_bed::kFacingStride == 3;
+            if (!players_[pi].shift && b.item == held.item() && !full) return true;
+            return world::is_replaceable(s) && b.item != held.item();
+        }
+        // SeaPickleBlock.canBeReplaced: by one more of itself, while it holds fewer than four and the player does
+        // not sneak. CandleBlock's: the same.
+        case gen::block_kind::kSeaPickle: return !players_[pi].shift && b.item == held.item() && sea_pickles(s, b) < 4;
+        case gen::block_kind::kCandle: return !players_[pi].shift && b.item == held.item() && candles(s, b) < 4;
+        // VineBlock.canBeReplaced: by anything - its own item too - while it has a face to spare.
+        case gen::block_kind::kVine: return std::popcount(static_cast<u32>(b.state_count - 1 - (s - b.first_state))) < 5;
+        case gen::block_kind::kSnowLayer:
+        case gen::block_kind::kMultiface:
+        case gen::block_kind::kScaffolding: return attached_replaceable(s, b, held.item(), u.direction, clicked);
+        default: return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace) && b.item != held.item();
+    }
+}
+
+// ...and to a block that is set into it by nobody's hand (a block that lands: "canBeReplaced(new
+// DirectionalPlaceContext(..., ItemStack.EMPTY, ...))").
+bool Game::gives_way(BlockState s) const {
+    const world::BlockInfo& b = world::block_info_of(s);
+    switch (b.kind) {
+        case gen::block_kind::kSegmented: return world::is_replaceable(s);
+        case gen::block_kind::kSnowLayer:
+        case gen::block_kind::kMultiface:
+        case gen::block_kind::kScaffolding: return attached_replaceable(s, b, 0, world::kUp, false);
+        default: return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace);
+    }
+}
+
+// PlaceOnWaterBlockItem.use: its block goes on the water its holder looks at - a source - as if the block over
+// that water had been clicked.
+Game::Used Game::place_on_water(u32 pi, const ItemStack& held, u32 hand) {
+    const world::ClipHit hit = pov_hit(pi, world::ClipFluid::kSourceOnly);
+    if (!hit.hit) return Used::kPass;
+    sb::UseItemOn u{};
+    u.hand = hand;
+    u.pos = {hit.x, hit.y + 1, hit.z};
+    u.direction = hit.face;
+    u.cursor_x = static_cast<float>(hit.at[0] - hit.x), u.cursor_y = static_cast<float>(hit.at[1] - (hit.y + 1));
+    u.cursor_z = static_cast<float>(hit.at[2] - hit.z);
+    if (!place_block(pi, u, held, true)) return Used::kPass;
+    consume(pi, hand);
+    return Used::kSuccess;
+}
+
 // BlockItem.place
-bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
+bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bool from_use) {
     const world::ItemInfo& item = held.info();
     if (item.block == gen::kNoBlock) return false;  // not a block item; other items' useOn() is not implemented
     const world::BlockInfo& block = world::block_info(item.block);
@@ -377,32 +438,19 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     // can_apply_item_to_block.)
     // (SolidBucketItem: a BlockItem with a sound of its own - the bucket of powder snow.)
     const bool solid_bucket = item.kind == gen::item_kind::kSolidBucket;
+    // (PlaceOnWaterBlockItem.useOn is "PASS": its block is placed by its use alone. ScaffoldingBlockItem: a BlockItem
+    // that says where the piece goes.)
+    const bool on_water = item.kind == gen::item_kind::kPlaceOnWater, scaffolding = item.kind == gen::item_kind::kScaffolding;
+    if (on_water != from_use) return false;
     if (kind == block_flag::kPlaceNone ||
-        !((item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) || solid_bucket) ||
+        !((item.flags & (item_flag::kPlainBlockItem | item_flag::kStandingAndWall | item_flag::kDoubleHigh)) || solid_bucket ||
+          on_water || scaffolding) ||
         !can_apply_item_to_block(item.block, held)) {
         LOG_DEBUG("%s: placing %.*s is not implemented yet", players_[pi].name.c_str(),
                   static_cast<int>(world::block_name(item.block).size()), world::block_name(item.block).data());
         return false;
     }
-    // BlockBehaviour.canBeReplaced(state, context): replaceable, and not by its own item - or a
-    // slab that has room for its other half (SlabBlock's).
-    const auto replaceable = [&](BlockState s, bool clicked) {
-        const world::BlockInfo& b = world::block_info_of(s);
-        if (b.kind == gen::block_kind::kSlab) return slab_can_be_replaced(s, held, u, clicked);
-        if (b.kind == gen::block_kind::kSegmented) {
-            // SegmentableBlock.canBeReplaced: by one more of itself, while it holds fewer than four
-            // and the player does not sneak - or as any block (leaf litter gives way, petals do not).
-            const bool full = (s - b.first_state) % gen::props::flower_bed::kFacingStride == 3;
-            if (!players_[pi].shift && b.item == held.item() && !full) return true;
-            return world::is_replaceable(s) && b.item != held.item();
-        }
-        // SeaPickleBlock.canBeReplaced: by one more of itself, while it holds fewer than four and the player does
-        // not sneak.
-        if (b.kind == gen::block_kind::kSeaPickle) return !players_[pi].shift && b.item == held.item() && sea_pickles(s, b) < 4;
-        // VineBlock.canBeReplaced: by anything - its own item too - while it has a face to spare.
-        if (b.kind == gen::block_kind::kVine) return std::popcount(static_cast<u32>(b.state_count - 1 - (s - b.first_state))) < 5;
-        return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace) && b.item != held.item();
-    };
+    const auto replaceable = [&](BlockState s, bool clicked) { return can_be_replaced(pi, s, held, u, clicked); };
     // BlockPlaceContext: into the clicked block if that can be replaced, otherwise against its
     // face (canPlace: into what is there, if that can be replaced).
     BlockPos at = u.pos;
@@ -411,6 +459,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
         at = {at.x + world::kStepX[u.direction], at.y + world::kStepY[u.direction], at.z + world::kStepZ[u.direction]};
         if (!replaceable(state_for_client(at), false)) return false;
     }
+    if (scaffolding && !scaffolding_place_at(pi, u, held, at)) return false;  // ScaffoldingBlockItem.updatePlacementContext
     // DoorBlock / DoublePlantBlock.getStateForPlacement: a block of two halves needs the block above
     // to give way as well, under the build height's last block.
     if (two_halves(block.kind) && !(at.y < world_.max_y() && replaceable(state_for_client({at.x, at.y + 1, at.z}), replacing)))
@@ -428,8 +477,10 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     if (state == world::Section::kNoState) return false;  // getPlacementState: null
     // CoralBlock.getStateForPlacement asks for the tick it dies at, before it is anywhere.
     if (kind == block_flag::kPlaceCoralBlock) coral_die_tick(state, at);
-    // BlockItem.canPlace: the block can be there (canSurvive), and nobody stands there.
-    if (!can_survive(state, at) || obstructed(state, at)) return false;
+    // BlockItem.canPlace: the block can be there (canSurvive), and nobody stands there. (ScaffoldingBlockItem.
+    // mustSurvive is false - a piece nothing holds is placed, and falls - and to a block that is being placed
+    // scaffolding has no collision shape: "context.isPlacement()".)
+    if (scaffolding ? false : (!can_survive(state, at) || obstructed(state, at))) return false;
     if (item.flags & item_flag::kDoubleHigh) clear_for_upper_half(at);  // DoubleHighBlockItem.placeBlock
     if (!set_block(at, state)) return false;                            // above or below the build height
     // What the stack carries for the block and its block entity: its components, a tag.
@@ -443,6 +494,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
         if (two_halves(placed.kind) && placed.kind != gen::block_kind::kDoor)
             double_plant_placed(at, world_.block(at.x, at.y, at.z));
         if (placed.kind == gen::block_kind::kBed) bed_placed(at, world_.block(at.x, at.y, at.z));
+        if (placed.kind == gen::block_kind::kMossyCarpet) mossy_placed(at, world_.block(at.x, at.y, at.z));
     }
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player
@@ -559,8 +611,21 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceDoublePlant:
         case block_flag::kPlaceDripleaf: return double_plant_for_placement(pi, block, kind, at);
         case block_flag::kPlaceBed: return bed_for_placement(pi, block);
-        case block_flag::kPlaceFarmland:  // FarmlandBlock.getStateForPlacement: dirt where farmland cannot stay
-            return farmland_survives(at) ? block.default_state : block.alt[0];
+        case block_flag::kPlaceFarmland:  // FarmlandBlock / PathBlock.getStateForPlacement: dirt where it cannot stay
+            return can_survive(block.default_state, at) ? block.default_state : block.alt[0];
+        case block_flag::kPlaceLadder:
+        case block_flag::kPlaceSnowLayer:
+        case block_flag::kPlaceMultiface:
+        case block_flag::kPlaceMossyCarpet:
+        case block_flag::kPlaceScaffolding: return attached_for_placement(pi, u, block, kind, at, replacing_clicked);
+        case block_flag::kPlaceEndPortalFrame:  // EndPortalFrameBlock: turned to who places it, without an eye
+            return static_cast<BlockState>(block.first_state + gen::props::end_portal_frame::kEyeStride +
+                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                               gen::props::end_portal_frame::kFacingStride);
+        case block_flag::kPlaceWet:  // the default state, wet in a source of water
+            return static_cast<BlockState>(block.default_state -
+                                           (world::holds_water_source(state_for_client(at)) ? block.wet_stride : 0));
+        case block_flag::kPlaceCandle: return candle_for_placement(block, at);
         case block_flag::kPlaceCocoa: {  // CocoaBlock: on the first side its player looks at that holds it
             u32 dirs[6];
             placement_directions(pi, u.direction, replacing_clicked, dirs);
@@ -609,6 +674,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kBambooSapling) return pick_item(pi, ItemStack(gen::item::kBamboo, 1));
     // FlowerPotBlock.getCloneItemStack: what is in the pot; of an empty one, the pot.
     if (block.kind == gen::block_kind::kFlowerPot) return pick_item(pi, ItemStack(block.alt[0] ? block.alt[0] : block.item, 1));
+    // CandleCakeBlock.getCloneItemStack: "new ItemStack(Blocks.CAKE)".
+    if (block.kind == gen::block_kind::kCandleCake) return pick_item(pi, ItemStack(gen::item::kCake, 1));
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&
         block.kind != gen::block_kind::kBerryBush) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),

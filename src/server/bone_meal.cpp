@@ -59,6 +59,9 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
             if (const i32 feature = feature_of(info, nullptr); feature >= 0) grow_feature(static_cast<u32>(feature), above);
             return true;
         case meal::kAzalea: return meal_azalea(state, pos);
+        case meal::kHangingMoss: return meal_hanging_moss(state, info, pos);  // server/attached.cpp
+        case meal::kMossyCarpet: return meal_mossy_carpet(state, info, pos);
+        case meal::kLichen: return meal_lichen(state, info, pos);
         case meal::kMushroom: {
             // MushroomBlock: with room for the cap, four times in ten the huge one - the mushroom gone first,
             // and back if none came (growMushroom).

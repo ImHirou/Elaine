@@ -18,7 +18,7 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                      | 🚧 In progress      | ⬜ Planned            |
 | --------------------------- | ------------------- | -------------------- |
-| Protocol 26.3               | Blocks (998/1286)   | Mob AI               |
+| Protocol 26.3               | Blocks (1068/1286)  | Mob AI               |
 | Encryption                  | Commands (32)       | Mob spawning         |
 | Chunks & light              | Block entities      | Redstone             |
 | World saving                | Recipes (1235/1266) | Nether               |

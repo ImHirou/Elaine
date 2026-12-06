@@ -189,6 +189,9 @@ set(MC_GAME_SOURCES
   src/server/openables.cpp
   src/server/double_plants.cpp
   src/server/crops.cpp
+  src/server/attached.cpp
+  src/server/candles.cpp
+  src/server/clicked.cpp
   src/server/growers.cpp
   src/server/conduits.cpp
   src/server/ice.cpp

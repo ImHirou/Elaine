@@ -10693,7 +10693,7 @@ def a_player_eats(srv: Server):
 def a_cake_is_eaten(srv: Server):
     """CakeBlock: stands on what is solid and goes with it; a click with the main hand is a slice
     for who may eat - not one who is full - which makes the cake a bite smaller, and the seventh
-    is its last. A candle does nothing to it (a candle cake is no block here)."""
+    is its last. A candle on a whole one makes the cake of that candle."""
     a, b, ida, idb = hurt_start(srv)
     a.ignore = {"block_changed_ack", "light_update", "player_abilities", "game_event", "player_info_update"}
     b.ignore = a.ignore | {"block_update", "section_blocks_update"}      # (Alice is the one who counts the blocks)
@@ -10728,8 +10728,7 @@ def a_cake_is_eaten(srv: Server):
     settle(b)
     seq[0] += 1
     click(b, (x, y, z + 1), 1, seq[0])
-    settle(b)
-    assert collect(a, ticks=4) == {}
+    assert until(a, lambda changes: (x, y, z + 1) in changes, ticks=6, others=(b,)) == {(x, y, z + 1): mc.BLOCK["kCandleCake"]}
     give(b, 36, 0, 0)
     settle(b)
     assert bite() == {(x, y, z): 0}, "the seventh slice is the last"
@@ -12649,6 +12648,236 @@ def run_apart(pool: list[tuple[str, str]], heavy: list[tuple[str, str]], alone: 
     finally:
         shutil.rmtree(claims, ignore_errors=True)
     return failed, took
+
+
+def block_start(srv: Server) -> tuple:
+    """Alice, an operator in creative mode at the spawn of the flat world, and the two things she does: set a
+    block by command, and click one."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def hit(pos: tuple, face: int = 1, hand: int = 0, cursor: tuple = (0.5, 1.0, 0.5)) -> dict:
+        hit.seq += 1
+        click(a, pos, face, hit.seq, hand, cursor)
+        return collect(a)
+    hit.seq = 0
+
+    def hold(slot: int, item: str = "", count: int = 64) -> None:
+        if item:
+            give(a, 36 + slot, I[item], count)
+        a.send("set_carried_item", struct.pack(">h", slot))
+    return a, put, hit, hold
+
+
+@test()
+def what_lies_on_a_block_and_hangs_from_one(srv: Server):
+    """Carpets, the ladder, layers of snow, glow lichen, hanging moss, the spore blossom, the dirt path, the pale
+    moss carpet, the lily pad: each is placed where its class says it may be, as the state its class says, and
+    goes - or changes - with what held it (server/attached.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    # A carpet lies on anything but air, and goes with it.
+    hold(0, "kWhiteCarpet")
+    assert hit((10, -61, 8)).get((10, -60, 8)) == B["kWhiteCarpet"]
+    put((12, -59, 8), "stone")
+    assert hit((12, -59, 8), face=4).get((11, -59, 8), AIR) == AIR, "a carpet over air"
+    assert put((10, -61, 8), "air").get((10, -60, 8)) == AIR
+    put((10, -61, 8), "grass_block")
+    # A ladder hangs on the whole face behind it (`facing` north, south, west, east; `waterlogged`).
+    hold(1, "kLadder")
+    put((12, -60, 8), "stone")
+    ladder = B["kLadder"] - 1
+    assert hit((12, -60, 8), face=4).get((11, -60, 8)) == ladder + 2 * 2 + 1
+    assert hit((11, -61, 8)).get((11, -60, 8), ladder + 5) == ladder + 5, "a ladder on the ground stays what hangs there"
+    assert put((12, -60, 8), "air").get((11, -60, 8)) == AIR
+    put((12, -59, 8), "air")
+    # Snow: a layer onto the layers that are there; gone with the ground.
+    hold(2, "kSnow")
+    for layers in range(3):
+        assert hit((8, -61, 11)).get((8, -60, 11)) == B["kSnow"] + layers, layers
+    assert put((8, -61, 11), "air").get((8, -60, 11)) == AIR
+    put((8, -61, 11), "grass_block")
+    # Glow lichen (down 64, east 32, north 16, south 8, up 4, waterlogged 2, west 1 - `true` the lower state): a
+    # face where it is put, one more onto it, and each gone with what held it.
+    hold(3, "kGlowLichen")
+    lichen = B["kGlowLichen"]            # no face, dry
+    assert hit((6, -61, 11)).get((6, -60, 11)) == lichen - 64
+    put((5, -60, 11), "stone")
+    assert hit((5, -60, 11), face=5).get((6, -60, 11)) == lichen - 64 - 1
+    assert put((6, -61, 11), "air").get((6, -60, 11)) == lichen - 1
+    assert put((5, -60, 11), "air").get((6, -60, 11)) == AIR
+    put((6, -61, 11), "grass_block")
+    # Hanging moss: under a block, and under itself - the lowest is the tip (`tip`: true, false).
+    hold(4, "kPaleHangingMoss")
+    moss = B["kPaleHangingMoss"]
+    put((4, -57, 11), "stone")
+    assert hit((4, -57, 11), face=0).get((4, -58, 11)) == moss
+    got = hit((4, -58, 11), face=0)
+    assert got.get((4, -59, 11)) == moss and got.get((4, -58, 11)) == moss + 1, got
+    got = put((4, -57, 11), "air")
+    until(a, lambda c: (got | c).get((4, -59, 11)) == AIR and (got | c).get((4, -58, 11)) == AIR, ticks=20)
+    # The spore blossom hangs under a block.
+    hold(5, "kSporeBlossom")
+    put((4, -58, 8), "stone")
+    assert hit((4, -58, 8), face=0).get((4, -59, 8)) == B["kSporeBlossom"]
+    assert put((4, -58, 8), "air").get((4, -59, 8)) == AIR
+    # A shovel makes a path of grass; under what is solid it is dirt again, a tick later.
+    hold(6, "kIronShovel", 1)
+    assert hit((6, -61, 6)).get((6, -61, 6)) == B["kDirtPath"]
+    got = put((6, -60, 6), "stone")
+    until(a, lambda c: (got | c).get((6, -61, 6)) == B["kDirt"], ticks=10)
+    # The pale moss carpet climbs the whole face beside it (`bottom` 81, east 27: none, low, tall).
+    hold(7, "kPaleMossCarpet")
+    put((11, -60, 11), "stone")
+    assert hit((10, -61, 11)).get((10, -60, 11)) == B["kPaleMossCarpet"] + 27
+    # A lily pad goes on the water its holder looks at.
+    hold(8, "kLilyPad")
+    put((8, -61, 5), "water")
+    use(a, 900, 180.0, 30.0)
+    assert collect(a).get((8, -60, 5)) == B["kLilyPad"]
+    assert put((8, -61, 5), "stone").get((8, -60, 5)) == AIR
+
+
+@test()
+def scaffolding_stands_while_something_holds_it(srv: Server):
+    """ScaffoldingBlock: a piece knows how far it is from what holds it up (`distance`) and whether it hangs
+    with nothing under it (`bottom`); used on scaffolding, its item puts the next piece at the end of the row;
+    what nothing holds any more breaks, and a piece set into the air falls."""
+    a, put, hit, hold = block_start(srv)
+    first = mc.BLOCK["kScaffolding"] - 31      # bottom true / false (x 16), distance 0..7 (x 2), waterlogged
+    hold(0, "kScaffolding")
+    assert hit((8, -61, 11)).get((8, -60, 11)) == first + 16 + 1
+    # Against its side: one more on top of the tower. Onto its top: out to the side, the way its player looks (south).
+    assert hit((8, -60, 11), face=4).get((8, -59, 11)) == first + 16 + 1
+    assert hit((8, -59, 11), face=1).get((8, -59, 12)) == first + 2 + 1, "one away, hanging"
+    assert hit((8, -59, 11), face=1).get((8, -59, 13)) == first + 4 + 1
+    # The foot gone: nothing holds the rest, and it breaks.
+    put((8, -60, 11), "air")
+    until(a, lambda c: all(c.get((8, -59, z)) == AIR for z in (11, 12, 13)), ticks=40)
+    # Set into the air it falls, and stands where it lands.
+    put((6, -56, 11), "scaffolding")
+    until(a, lambda c: c.get((6, -60, 11)) == first + 16 + 1, ticks=60)
+    # What comes down on it lies on it (to who is above it, it has its whole shape); what is beside it is not held.
+    run_command(a, "kill @e[type=item]")
+    run_command(a, 'summon item 6.5 -58.5 11.5 {Item:{id:"minecraft:stone"}}')
+    collect(a, ticks=20)
+    got = said_one(a, "data get entity @e[type=item,limit=1] Pos[1]")
+    assert abs(float(got["with"][-1]["extra"][0]["text"][:-1]) - -59.0) < 1e-9, got
+
+
+@test()
+def candles_are_lit_and_put_out(srv: Server):
+    """CandleBlock: up to four in a block; flint and steel lights them, an empty hand puts them out. On a whole
+    cake a candle is a candle cake, which is lit and put out the same and eaten as a cake is - the candle
+    falls off."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    candle = B["kCandle"] - 3          # candles 1..4 (x 4), lit true / false (x 2), waterlogged
+    hold(0, "kCandle")
+    at = (8, -60, 11)
+    for more in range(4):
+        assert hit((8, -61, 11)).get(at) == candle + 4 * more + 3, more
+    assert hit((8, -61, 11)).get(at, candle + 15) == candle + 15, "a fifth candle"
+    hold(1, "kFlintAndSteel", 1)
+    assert hit(at).get(at) == candle + 12 + 1
+    hold(2)
+    a.sounds.clear()
+    assert hit(at).get(at) == candle + 15
+    assert [s[0] for s in a.sounds] == [S["kBlockCandleExtinguish"]], a.sounds
+    # On a cake.
+    cake = (10, -60, 11)
+    put(cake, "cake")
+    hold(0)
+    a.sounds.clear()
+    assert hit(cake).get(cake) == B["kCandleCake"]
+    assert [s[0] for s in a.sounds] == [S["kBlockCakeAddCandle"]], a.sounds
+    hold(1)
+    assert hit(cake).get(cake) == B["kCandleCake"] - 1
+    hold(2)
+    assert hit(cake, cursor=(0.5, 0.9, 0.5)).get(cake) == B["kCandleCake"], "an empty hand on the candle puts it out"
+    assert hit(cake, cursor=(0.5, 0.3, 0.5)).get(cake) == B["kCake"] + 1, "and on the cake eats it"
+    until(a, lambda c: bool(items_of(a, "kCandle")), ticks=10)
+    # A candle cake goes with what it stands on.
+    put((12, -60, 11), "candle_cake")
+    assert put((12, -61, 11), "air").get((12, -60, 11)) == AIR
+
+
+@test()
+def blocks_that_answer_a_click(srv: Server):
+    """The composter fills, is ready a second later and gives bone meal; redstone ore lights up; a respawn
+    anchor takes glowstone and, in the overworld, blows up; the dragon's egg is somewhere else; the light block
+    is a level more at an operator's click; the portal frame turns to who places it (server/clicked.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    # Seven pies fill it (a pie always adds a layer: LevelEvent 1500 says so), and then it is ready.
+    at = (8, -60, 11)
+    put(at, "composter")
+    hold(0, "kPumpkinPie")
+    for level in range(1, 8):
+        assert hit(at).get(at) == B["kComposter"] + level, level
+    assert [e for e in a.level_events if e[0] == 1500] == [(1500, at, 1, False)] * 7, a.level_events
+    assert hit(at).get(at, B["kComposter"] + 7) in (B["kComposter"] + 7, B["kComposter"] + 8), "a full one takes no more"
+    until(a, lambda c: c.get(at) == B["kComposter"] + 8, ticks=40)
+    a.sounds.clear()
+    assert hit(at).get(at) == B["kComposter"]
+    assert S["kBlockComposterEmpty"] in [s[0] for s in a.sounds], a.sounds
+    until(a, lambda c: bool(items_of(a, "kBoneMeal")), ticks=10)
+    # Redstone ore (`lit`: true, false).
+    hold(1)
+    ore = (10, -60, 11)
+    put(ore, "redstone_ore")
+    assert hit(ore).get(ore) == B["kRedstoneOre"] - 1
+    # The light block: placed at its item's level, and one more at each click of who may.
+    hold(2, "kLight")
+    light = B["kLight"] - 31           # level 0..15 (x 2), waterlogged
+    assert hit((6, -61, 11)).get((6, -60, 11)) == light + 31
+    hold(1)
+    assert hit((6, -60, 11)).get((6, -60, 11)) == light + 1
+    # The frame of the end's portal: turned to its placer (who looks south: it faces north), no eye.
+    hold(3, "kEndPortalFrame")
+    assert hit((6, -61, 6)).get((6, -60, 6)) == B["kEndPortalFrame"]
+    # The dragon's egg: gone from where it was clicked, and somewhere near.
+    egg = (10, -60, 6)
+    put(egg, "dragon_egg")
+    hold(1)
+    events = len(a.level_events)
+    got = hit(egg)
+    assert got.get(egg) == AIR and list(got.values()).count(B["kDragonEgg"]) == 1, got
+    assert [e[:2] for e in a.level_events[events:]] == [(2015, egg)], a.level_events[events:]
+    # The respawn anchor: charged with glowstone - and in the overworld a click on a charged one is the end of it.
+    anchor = (4, -60, 8)
+    put(anchor, "respawn_anchor")
+    hold(4, "kGlowstone")
+    a.sounds.clear()
+    assert hit(anchor).get(anchor) == B["kRespawnAnchor"] + 1
+    assert [s[0] for s in a.sounds] == [S["kBlockRespawnAnchorCharge"]], a.sounds
+    hold(1)
+    boom = len(a.explosions)
+    assert hit(anchor).get(anchor) == AIR
+    assert len(a.explosions) == boom + 1
+
+
+@test()
+def a_wither_rose_withers(srv: Server):
+    """WitherRoseBlock: a flower that stands on what #supports_wither_rose has - netherrack too - and gives
+    what lives in it the wither effect."""
+    a, put, hit, hold = block_start(srv)
+    hold(0, "kWitherRose")
+    put((8, -61, 11), "netherrack")
+    assert hit((8, -61, 11)).get((8, -60, 11)) == mc.BLOCK["kWitherRose"]
+    put((10, -61, 11), "stone")
+    assert hit((10, -61, 11)).get((10, -60, 11), AIR) == AIR
+    run_command(a, "difficulty normal")
+    run_command(a, "summon pig 8.5 -60 11.5 {NoAI:1b}")
+    collect(a, ticks=4)
+    got = said_one(a, 'data get entity @e[type=pig,limit=1] active_effects')
+    assert got.get("translate") == "commands.data.entity.query" and "minecraft:wither" in json.dumps(got), got
 
 
 def main() -> int:

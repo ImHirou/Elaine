@@ -124,6 +124,7 @@ inline constexpr u8 kHurtBelowWorld = 2;  // Entity.checkBelowWorld: more than 6
 inline constexpr u8 kHurtHotFloor = 4;    // MagmaBlock.stepOn: it stands on one, and not carefully
 inline constexpr u8 kHurtCactus = 8;      // CactusBlock.entityInside
 inline constexpr u8 kHurtBerries = 16;    // SweetBerryBushBlock.entityInside: it moved in a bush that has grown
+inline constexpr u8 kInWitherRose = 64;   // (no hurt by itself) WitherRoseBlock.entityInside: its keeper gives it the effect
 inline constexpr u8 kEyesInWater = 32;  // (no hurt by itself) LivingEntity.baseTick found its eyes in water: it holds its breath
 
 // One leg of what an entity moved in a tick (Entity.Movement), kept for the blocks it passed through.
@@ -181,6 +182,8 @@ struct Body {
     bool ignited = false;  // Entity.igniteForTicks ran: clearFreeze()
     bool melted = false;   // PowderSnowBlock.entityInside: it was on fire in one - the block at melt_at is to go
     i32 melt_at[3] = {0, 0, 0};
+    bool stepped = false;  // Block.stepOn of a block that is told (redstone ore): it stands on the one at stepped_at
+    i32 stepped_at[3] = {0, 0, 0};
     // Entity.checkFallDamage: it came down this tick - Block.fallOn is to be run for the state
     // it came down on, with how far it had fallen.
     bool landed = false;

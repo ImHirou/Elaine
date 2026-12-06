@@ -221,14 +221,14 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
     EXPECT_EQ(facts("minecraft:oak_fence"), holds | st::kTakesWater);
     EXPECT_EQ(facts("minecraft:oak_sign"), holds | st::kTakesWater);
     EXPECT_EQ(facts("minecraft:barrier"), holds | st::kCreativeOnly);
-    EXPECT_EQ(facts("minecraft:ladder"), holds);
+    EXPECT_EQ(facts("minecraft:big_dripleaf"), holds);
     EXPECT_EQ(facts("minecraft:oak_trapdoor"), holds | st::kTakesWater);
     EXPECT_TRUE(can_hold_specific(state_of("minecraft:oak_slab"), fluid::kWater));
     EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), fluid::kFlowingWater));  // water that flows goes into no slab
     EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab"), fluid::kLava));
     EXPECT_FALSE(can_hold_specific(state_of("minecraft:oak_slab[type=double]"), fluid::kWater));
     EXPECT_FALSE(can_hold_specific(state_of("minecraft:barrier"), fluid::kWater));
-    EXPECT_FALSE(can_hold_specific(state_of("minecraft:ladder"), fluid::kWater));
+    EXPECT_FALSE(can_hold_specific(state_of("minecraft:big_dripleaf"), fluid::kWater));
     EXPECT_TRUE(can_hold_specific(state_of("minecraft:torch"), fluid::kFlowingLava));  // (what holds none takes any)
     // BlockInfo::wet_stride: a wet state plus it is the same block dry.
     for (const char* name :
@@ -239,7 +239,7 @@ TEST(Fluids, AStateHoldsWhatTheJarSays) {
         EXPECT_NE(stride, 0u) << name;
         EXPECT_EQ(wet_one + stride, dry_one) << name;
     }
-    EXPECT_EQ(block_info_of(state_of("minecraft:ladder")).wet_stride, 0);  // (not ported: left as it is)
+    EXPECT_EQ(block_info_of(state_of("minecraft:big_dripleaf")).wet_stride, 0);  // (not ported: left as it is)
     EXPECT_EQ(block_info_of(blk::kStone).wet_stride, 0);
     EXPECT_EQ(block_info_of(blk::kWater).wet_stride, 0);
     EXPECT_EQ(facts("minecraft:stone"), 0);

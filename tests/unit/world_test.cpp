@@ -842,7 +842,11 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
             ASSERT_EQ(item_info(info.item).block, b) << block_name(b);
             ASSERT_TRUE((item_info(info.item).flags & (item_flag::kPlainBlockItem | item_flag::kDoubleHigh)) ||
                         (item_info(info.item).kind == proto::gen::item_kind::kSolidBucket &&
-                         info.kind == proto::gen::block_kind::kPowderSnow))
+                         info.kind == proto::gen::block_kind::kPowderSnow) ||
+                        (item_info(info.item).kind == proto::gen::item_kind::kPlaceOnWater &&
+                         info.kind == proto::gen::block_kind::kLilyPad) ||
+                        (item_info(info.item).kind == proto::gen::item_kind::kScaffolding &&
+                         info.kind == proto::gen::block_kind::kScaffolding))
                 << block_name(b);
             if (item_info(info.item).flags & item_flag::kDoubleHigh)
                 ASSERT_TRUE(kind == block_flag::kPlaceDoor || kind == block_flag::kPlaceDoublePlant ||
@@ -851,11 +855,14 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         }
         ASSERT_FALSE(info.flags & block_flag::kGameMaster) << block_name(b);
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
-        // that of what lies four to a block (SegmentableBlock: Game::place_block), the vine's and the sea pickle's
-        // (there too).
+        // that of what lies four to a block (SegmentableBlock: Game::can_be_replaced), the vine's, the sea pickle's
+        // and the candle's (there too), and those of layers of snow, the blocks of faces and scaffolding
+        // (Game::attached_replaceable).
         ASSERT_EQ((info.flags & block_flag::kCustomReplace) != 0,
                   info.kind == proto::gen::block_kind::kSlab || info.kind == proto::gen::block_kind::kSegmented ||
-                      info.kind == proto::gen::block_kind::kVine || info.kind == proto::gen::block_kind::kSeaPickle)
+                      info.kind == proto::gen::block_kind::kVine || info.kind == proto::gen::block_kind::kSeaPickle ||
+                      info.kind == proto::gen::block_kind::kCandle || info.kind == proto::gen::block_kind::kSnowLayer ||
+                      info.kind == proto::gen::block_kind::kMultiface || info.kind == proto::gen::block_kind::kScaffolding)
             << block_name(b);
         // A plant names the one rule of what it stands on.
         if (info.kind == proto::gen::block_kind::kPlant || info.kind == proto::gen::block_kind::kSegmented) {

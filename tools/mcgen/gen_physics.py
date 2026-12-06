@@ -48,6 +48,9 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
     ("entityInside", "BubbleColumnBlock"): "kInsideBubblesUp",   # carried up, or down (Entity.onInsideBubbleColumn)
+    ("entityInside", "WitherRoseBlock"): "kInsideWitherRose",    # what lives withers in it (Body::hurts: kInWitherRose)
+    ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
+    ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
 }
 # What hurts: read off these classes for every block, placeable or not - the world's generator
@@ -59,21 +62,27 @@ FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kF
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
            "TurtleEggBlock": "kFallPlain"}      # (trampled first - not here - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
-STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor"}
-STEP_ON_NOTHING = {"RedStoneOreBlock", "SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)
+STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold"}
+STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
-                "BubbleColumnBlock": "kInsideBubblesUp"}   # (one that drags down: a state's, below)
+                "BubbleColumnBlock": "kInsideBubblesUp",
+                "WitherRoseBlock": "kInsideWitherRose"}   # (one that drags down: a state's, below)
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "WallHangingSignBlock",    # (the plank it hangs from, by its axis)
                             "FenceGateBlock",          # (none while it is open, by its axis shut)
-                            "CactusBlock"}
+                            "CactusBlock",
+                            "SnowLayerBlock",          # (a layer lower than its outline, by its layers)
+                            "MossyCarpetBlock",        # (the base's, or none without one)
+                            "ComposterBlock"}          # (the empty one's, however full)
 # ...and the ones whose getCollisionShape is one shape moved by where the block stands ("SHAPE.move(state.getOffset(pos))";
 # they are `dynamicShape`): the collision query moves it (world::block_collisions, by physics::kMovedShape).
 MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}
 # ...and the one whose shape is as who asks has it (world::Who, in every collision query): nothing in the table.
-ASKED_COLLISION_SHAPE = {"PowderSnowBlock"}
+# Scaffolding: its whole shape to nobody in particular and to who is above it (what the table has), the floor of
+# a piece that hangs to who is in it, else nothing (MATERIAL_FLAGS: kAskedShape; world::block_collisions).
+ASKED_COLLISION_SHAPE = {"PowderSnowBlock", "ScaffoldingBlock"}
 
 MATERIAL_FLAGS = [
     ("kFence", 0x1, "#fences: an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),
@@ -85,10 +94,12 @@ MATERIAL_FLAGS = [
     ("kOwnSpeedFactor", 0x40, "the block of water, a bubble column: what is in it is slowed by it alone, whatever is under it "
                               "(Entity.getBlockSpeedFactor)"),
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
+    ("kAskedShape", 0x200, "ScaffoldingBlock.getCollisionShape: the shape the table has is what it is to who is above it"),
+    ("kStepTold", 0x100, "RedStoneOreBlock.stepOn: the block is told what walks on it, not carefully (Body::stepped)"),
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
 INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",
-          "kInsideBubblesUp", "kInsideBubblesDown"]
+          "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock"]
@@ -299,6 +310,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         f |= flag["kClimbable"] if bid in climbable else 0
         f |= flag["kFallResetting"] if bid in fall_reset else 0
         f |= flag["kOwnSpeedFactor"] if name in OWN_SPEED_FACTOR else 0
+        f |= flag["kAskedShape"] if gb["hooks"].get("getCollisionShape") == "ScaffoldingBlock" else 0
         # Entity.checkInsideBlocks takes an entity for inside a block when it meets the shape the
         # block has for that - the whole cell, but for a few classes. The port asks none: it
         # tells every block the entity's box passes, and the fluid in it. That is the same thing
@@ -380,6 +392,10 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         bid = st["block"][i]
         name = block_names[bid]
         is_large = sid >= 0 and any(c < 0.0 or c > 1.0 for b in shapes[sid] for c in b)
+        # (A block with a dynamic shape has no cache, and "cache == null || cache.largeCollisionShape": it counts
+        # as one that reaches out, whatever its shape - the cells on the faces of a query are read for it.)
+        if game["blocks"][name]["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE:
+            is_large = bool(large_col[i])
         if sid >= 0 and bool(large_col[i]) != is_large:
             die(f"state {i} ({name}): hasLargeCollisionShape disagrees between gamedata and the boxes")
         # Entity.moveTowardsClosestSpace asks isCollisionShapeFullBlock: that is kShapeCube.
@@ -435,7 +451,7 @@ struct Material {
     float speed_factor;     // Block.getSpeedFactor()
     float jump_factor;      // Block.getJumpFactor()
     float bounce;           // Block.getBounceRestitution()
-    unsigned char flags;
+    unsigned short flags;
     unsigned char inside;   // kInside*: BlockBehaviour.entityInside
     unsigned char fall;     // kFall*: Block.fallOn, of what lands on it
     float fall_reduction;   // Block.getFallDistanceReduction(): how much of a fall onto it does not count (a bed)
@@ -446,7 +462,7 @@ struct Material {
     for i, name in enumerate(FALLS):
         o.append(f"inline constexpr unsigned char {name} = {i};\n")
     for name, value, why in MATERIAL_FLAGS:
-        o.append(f"inline constexpr unsigned char {name} = 0x{value:X};  // {why}\n")
+        o.append(f"inline constexpr unsigned short {name} = 0x{value:X};  // {why}\n")
     for i, name in enumerate(INSIDE):
         o.append(f"inline constexpr unsigned char {name} = {i};\n")
     o.append(f"inline constexpr Material kMaterials[{len(materials)}] = {{\n")

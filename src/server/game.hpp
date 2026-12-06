@@ -996,6 +996,39 @@ class Game {
     bool meal_seagrass(proto::BlockPos pos, world::BlockState tall);
     bool meal_sea_pickle(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool grow_water_plant(proto::BlockPos pos, u32 face);
+    // ---- what lies on a block, hangs from one or clings to one (server/attached.cpp)
+    bool attached_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState attached_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                      world::BlockState neighbour);
+    void tick_attached(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void tick_snow_layer(world::BlockState state, proto::BlockPos pos);
+    bool attached_replaceable(world::BlockState s, const world::BlockInfo& b, u32 item, u32 face, bool clicked) const;
+    world::BlockState attached_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
+                                             proto::BlockPos at, bool replacing_clicked) const;
+    bool multiface_valid(const world::BlockInfo& block, world::BlockState old, proto::BlockPos at, u32 dir) const;
+    world::BlockState multiface_with(const world::BlockInfo& block, world::BlockState old, u32 dir) const;
+    world::BlockState mossy_updated(world::BlockState state, proto::BlockPos pos, bool create_sides) const;
+    world::BlockState mossy_topper(world::BlockState carpet, proto::BlockPos pos, bool by_chance);
+    void mossy_placed(proto::BlockPos pos, world::BlockState state);
+    u32 scaffolding_distance(proto::BlockPos pos) const;
+    bool scaffolding_bottom(proto::BlockPos pos, u32 distance) const;
+    bool scaffolding_place_at(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, proto::BlockPos& at) const;
+    bool meal_hanging_moss(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool meal_mossy_carpet(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool meal_lichen(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    // ---- what answers a click, a hit or a step (server/clicked.cpp)
+    void teleport_dragon_egg(world::BlockState state, proto::BlockPos pos);
+    void attack_block(world::BlockState state, proto::BlockPos pos);
+    void light_redstone_ore(world::BlockState state, proto::BlockPos pos);
+    world::BlockState compost(world::BlockState state, proto::BlockPos pos, u32 chance);
+    void tick_clicked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void clicked_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    // ---- candles (server/candles.cpp)
+    static u32 candles(world::BlockState state, const world::BlockInfo& info);
+    world::BlockState candle_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
+    void extinguish_candle(world::BlockState state, proto::BlockPos pos);
+    void candle_takes_water(world::BlockState state, proto::BlockPos pos);
+    void candle_blown(world::BlockState state, proto::BlockPos pos);
     // ---- trees in the live world (server/trees.cpp)
     bool live_begin(proto::BlockPos around);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
@@ -1116,6 +1149,16 @@ class Game {
                     u32 hand);  // (server/growers.cpp)
     // ---- buckets (server/buckets.cpp)
     Used use_bucket(u32 pi, const ItemStack& held, u32 hand);
+    Used use_clicked(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
+                     u32 hand);  // (server/clicked.cpp)
+    Used use_candle(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held,
+                    u32 hand);  // (server/candles.cpp)
+    Used use_lighter(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    bool candle_on_cake(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
+    bool eat_cake(u32 pi, proto::BlockPos pos, world::BlockState cake);
+    Used place_on_water(u32 pi, const ItemStack& held, u32 hand);
+    bool can_be_replaced(u32 pi, world::BlockState s, const ItemStack& held, const proto::sb::UseItemOn& u, bool clicked) const;
+    bool gives_way(world::BlockState s) const;
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
     void filled_result(u32 pi, u32 hand, ItemStack made);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
@@ -1233,7 +1276,10 @@ class Game {
         bool flying_unmoved = false;  // SimpleExplosionDamageCalculator: who flies is not thrown
         bool block_particles = true;  // Level.DEFAULT_EXPLOSION_BLOCK_PARTICLES in the packet
         u32 small_particle, large_particle, sound;
+        u32 damage_type = kNone;     // the damage type it hurts with, where that is not `explosion`
+        bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
     };
+    static Blast tnt_blast();
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);
     float seen_percent(double cx, double cy, double cz, const world::Aabb& box) const;
 
@@ -1267,7 +1313,7 @@ class Game {
     void wear(u32 row, u32 slot, i32 amount);
     void show_worn();
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
-    bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held);
+    bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, bool from_use = false);
     world::BlockState state_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                           proto::BlockPos at, bool replacing_clicked) const;
     void nearest_looking_directions(u32 pi, u32 out[6]) const;
@@ -1421,8 +1467,9 @@ class Game {
     std::vector<u32> sign_free_;
     std::vector<Conduit> conduits_;  // walked every tick (tick_conduits): each looks around every fortieth
     std::vector<u32> conduit_free_;
-    std::vector<u32> editing_signs_;  // the signs somebody may write on just now (tick_signs)
-    u32 last_use_face_ = 0;           // the face of the block that is being clicked (BlockHitResult.getDirection)
+    std::vector<u32> editing_signs_;               // the signs somebody may write on just now (tick_signs)
+    const proto::sb::UseItemOn* using_ = nullptr;  // ...and the click itself, while its block is asked (Game::use_block)
+    u32 last_use_face_ = 0;                        // the face of the block that is being clicked (BlockHitResult.getDirection)
     std::vector<BlockEventData> block_events_;
     // CollectingNeighborUpdater: the updates that wait (a stack), those the one that runs has
     // made, how many there have been since the first of this chain, and how many there may be.

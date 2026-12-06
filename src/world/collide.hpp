@@ -25,8 +25,8 @@
 // the long way, cell by cell. The unit tests hold the two against each other.
 //
 // Not here: entity colliders (boats, shulkers, happy ghasts), the world border, and two of the
-// shapes that depend on who asks (scaffolding, a moving piston) - those count as empty, and
-// neither can be placed. Powder snow's is here: `Who`.
+// shapes that depends on who asks (a moving piston) - that counts as empty, and cannot be
+// placed. Powder snow's and scaffolding's are here: `Who`.
 #pragma once
 
 #include <span>
@@ -96,6 +96,10 @@ struct Who {
     enum : u8 { kSnowNone, kSnowFalling, kSnowFull, kSnowAbove };
     u8 snow = kSnowNone;
     double bottom = 0;
+    // ...and scaffolding, which is its whole shape to nobody in particular and to who is above it, the floor of
+    // a piece that hangs to who is in it, and else nothing (ScaffoldingBlock.getCollisionShape): `somebody` is
+    // an entity, whose `bottom` then is its y whatever it is to snow.
+    bool somebody = false;
 };
 
 // `near`, in the three queries below: what the caller knows the sections around the box to hold

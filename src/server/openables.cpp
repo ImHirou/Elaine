@@ -277,6 +277,8 @@ void Game::explosion_hit(BlockState state, BlockPos pos) {
             open_sound(info, pos, !open, kNone);
             break;
         }
+        case block_kind::kCandle:
+        case block_kind::kCandleCake: candle_blown(state, pos); break;  // AbstractCandleBlock.onExplosionHit
         default: break;
     }
 }

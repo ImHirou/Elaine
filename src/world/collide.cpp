@@ -304,32 +304,48 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                 if (LIKELY(s == kAir)) continue;
                 const u32 p = physics::kState[s];
                 u32 kind = p & physics::kShapeMask;
-                bool snow_box = false;
+                // A shape of one cell that the block has for who asks alone: x0 x1 y0 y1 z0 z1.
+                // FALLING_COLLISION_SHAPE: Shapes.box(0, 0, 0, 1, 0.9f, 1) - off the grid of eighths.
+                static constexpr double kSnowFalling[6] = {0.0, 1.0, 0.0, 0.8999999761581421, 0.0, 1.0};
+                // ScaffoldingBlock.SHAPE_UNSTABLE_BOTTOM: Block.column(16, 0, 2).
+                static constexpr double kScaffoldFloor[6] = {0.0, 1.0, 0.0, 0.125, 0.0, 1.0};
+                const double* own_box = nullptr;
                 if (kind == physics::kShapeNone) {
                     // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
                     if (LIKELY(who.snow == Who::kSnowNone) ||
                         physics::kMaterials[p >> physics::kMaterialShift].inside != physics::kInsidePowderSnow)
                         continue;
-                    if (who.snow == Who::kSnowFalling) snow_box = true;
+                    if (who.snow == Who::kSnowFalling) own_box = kSnowFalling;
                     // (isAbove: "entityBottom > pos.getY() + shape.max(Y) - 1.0E-5F")
                     else if (who.snow == Who::kSnowAbove && !(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6))
                         continue;
-                    kind = snow_box ? physics::kShapeBox : physics::kShapeCube;
+                    kind = own_box ? physics::kShapeBox : physics::kShapeCube;
+                } else if (UNLIKELY(kind == physics::kShapeGrid) && who.somebody &&
+                           UNLIKELY(physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kAskedShape)) {
+                    // ScaffoldingBlock.getCollisionShape: its whole shape (the table's) to who is above it; to who is
+                    // not, the floor of a piece that hangs with nothing under it - if they are above that - and
+                    // nothing else. (Nothing here descends: only a player sneaks.)
+                    if (!(who.bottom > static_cast<double>(y) + 1.0 - 9.999999747378752e-6)) {
+                        const u32 at = s - block_info_of(s).first_state;
+                        const bool bottom = at / proto::gen::props::scaffolding::kBottomStride % 2 == 0;
+                        const u32 distance = at / proto::gen::props::scaffolding::kDistanceStride % 8;
+                        if (!(distance != 0 && bottom && who.bottom > static_cast<double>(y) - 9.999999747378752e-6)) continue;
+                        own_box = kScaffoldFloor;
+                        kind = physics::kShapeBox;
+                    }
                 }
                 if (type == 1 && !(p & physics::kLarge)) continue;
                 if (type == 2) continue;
                 Collider c;
                 c.x = x, c.y = y, c.z = z;
                 const double bx = static_cast<double>(x), by = static_cast<double>(y), bz = static_cast<double>(z);
-                if (UNLIKELY(snow_box)) {
-                    // FALLING_COLLISION_SHAPE: Shapes.box(0, 0, 0, 1, 0.9f, 1) - one cell, off the grid of eighths.
-                    static constexpr double kFalling[6] = {0.0, 1.0, 0.0, 0.8999999761581421, 0.0, 1.0};
+                if (UNLIKELY(own_box != nullptr)) {
                     static constexpr unsigned long long kOneCell = 1;
                     if (!entity.made) make_box_shape(box, entity);
                     if (entity.empty) continue;
-                    const Voxels falling{{kFalling, kFalling + 2, kFalling + 4}, {bx, by, bz}, {1, 1, 1}, &kOneCell};
-                    if (!join_is_not_empty(falling, entity.v)) continue;
-                    c.box = {{bx, by, bz}, {1.0 + bx, 0.8999999761581421 + by, 1.0 + bz}};
+                    const Voxels own{{own_box, own_box + 2, own_box + 4}, {bx, by, bz}, {1, 1, 1}, &kOneCell};
+                    if (!join_is_not_empty(own, entity.v)) continue;
+                    c.box = {{bx, by, bz}, {1.0 + bx, own_box[3] + by, 1.0 + bz}};
                     c.shape = 0;
                 } else if (kind == physics::kShapeCube) {
                     // if (blockShape == Shapes.block() && !box.intersects(x, y, z, x + 1, y + 1, z + 1)) continue;

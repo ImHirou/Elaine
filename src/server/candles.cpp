@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Candles: up to four in a block, each placed onto the ones that are there; lit by flint and steel or a fire
+// charge, put out by an empty hand, by the water they take and by a burst of wind. And a candle on a cake.
+//
+// From the 26.3 jar, each function names the method it follows:
+//   AbstractCandleBlock (extinguish, setLit, onExplosionHit), CandleBlock (useItemOn, canBeReplaced,
+//   getStateForPlacement, placeLiquid, canLight), CandleCakeBlock (useItemOn, useWithoutItem, candleHit, canLight)
+//   CakeBlock (useItemOn: the candle; eat), FlintAndSteelItem.useOn, FireChargeItem.useOn
+//
+// What is NOT here:
+//   * fire. Flint and steel and a fire charge light a candle, and where vanilla would set fire to the block
+//     that was clicked they do nothing: FireBlock goes out in the rain, and there is no weather to put it out;
+//   * a campfire (CampfireBlock.canLight): its class is not ported;
+//   * a projectile that burns (onProjectileHit): there are no projectiles;
+//   * the smoke of a candle that is put out: Level.addParticle, which a server does not send.
+#include "server/game.hpp"
+#include "world/shapes.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using world::BlockInfo;
+using world::BlockState;
+namespace block_kind = proto::gen::block_kind;
+namespace props = proto::gen::props;
+using world::shapes::flag;
+using world::shapes::with_flag;
+
+namespace {
+
+// CandleBlock: candles (1..4), lit, waterlogged. CandleCakeBlock: lit.
+bool candle_lit(BlockState s, const BlockInfo& info) {
+    return flag(s, info, info.kind == block_kind::kCandle ? props::candle::kLitStride : props::candle_cake::kLitStride);
+}
+BlockState with_lit(BlockState s, const BlockInfo& info, bool lit) {
+    return with_flag(s, info, info.kind == block_kind::kCandle ? props::candle::kLitStride : props::candle_cake::kLitStride, lit);
+}
+
+}  // namespace
+
+// `candles`: 1..4
+u32 Game::candles(BlockState state, const BlockInfo& info) {
+    return (state - info.first_state) / props::candle::kCandlesStride + 1;
+}
+
+// CandleBlock.getStateForPlacement: one more onto the candles that are there; else one, wet in a source of water.
+BlockState Game::candle_for_placement(const BlockInfo& block, BlockPos at) const {
+    const BlockState there = state_for_client(at);
+    if (world::block_of(there) == world::block_of(block.default_state))
+        return static_cast<BlockState>(there + (candles(there, block) < 4 ? props::candle::kCandlesStride : 0));
+    return static_cast<BlockState>(block.default_state - (world::holds_water_source(there) ? 1 : 0));
+}
+
+// AbstractCandleBlock.extinguish: dark, and heard by everybody. ("setBlock(pos, state.setValue(LIT, false), 11)")
+void Game::extinguish_candle(BlockState state, BlockPos pos) {
+    set_block(pos, with_lit(state, world::block_info_of(state), false));
+    play_sound(gen::sound::kBlockCandleExtinguish, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+}
+
+// CandleBlock.placeLiquid: water comes into it - it is wet, and out.
+void Game::candle_takes_water(BlockState state, BlockPos pos) {
+    const BlockInfo& info = world::block_info_of(state);
+    const BlockState wet = static_cast<BlockState>(state - info.wet_stride);
+    if (candle_lit(state, info))
+        extinguish_candle(wet, pos);
+    else
+        set_block(pos, wet);
+}
+
+// AbstractCandleBlock.onExplosionHit, of an explosion that triggers blocks (a burst of wind): out.
+void Game::candle_blown(BlockState state, BlockPos pos) {
+    if (candle_lit(state, world::block_info_of(state))) extinguish_candle(state, pos);
+}
+
+// CandleBlock.useItemOn, CandleCakeBlock.useItemOn / useWithoutItem.
+Game::Used Game::use_candle(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
+    const Player& p = players_[pi];
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind == block_kind::kCandle) {
+        // An empty hand puts it out - of who may build ("player.getAbilities().mayBuild").
+        if (!held.empty() || !p.may_build() || !candle_lit(state, info)) return Used::kPass;
+        extinguish_candle(state, pos);
+        return Used::kSuccess;
+    }
+    // The cake's: what lights it is the item's to do; an empty hand on the candle - the upper half - puts it out;
+    // anything else eats the cake under it, and the candle falls off.
+    if (held.item() == gen::item::kFlintAndSteel || held.item() == gen::item::kFireCharge) return Used::kPass;
+    if (using_ && static_cast<double>(using_->cursor_y) > 0.5 && held.empty() && candle_lit(state, info)) {
+        extinguish_candle(state, pos);
+        return Used::kSuccess;
+    }
+    if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
+    // "CakeBlock.eat(level, pos, Blocks.CAKE.defaultBlockState(), player)", then "dropResources(state, level, pos)".
+    if (!eat_cake(pi, pos, static_cast<BlockState>(gen::block::kCake))) return Used::kPass;
+    drop_resources(state, pos);
+    return Used::kSuccess;
+}
+
+// CakeBlock.useItemOn: a candle on a whole cake makes the cake of that candle.
+bool Game::candle_on_cake(u32 pi, BlockPos pos, const ItemStack& held, u32 hand) {
+    if (held.empty() || held.info().block == gen::kNoBlock) return false;
+    const BlockInfo& candle = world::block_info(held.info().block);
+    if (candle.kind != block_kind::kCandle) return false;  // (#candles, the items, and CandleBlock: gen.py holds them equal)
+    consume(pi, hand);
+    play_sound(gen::sound::kBlockCakeAddCandle, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    set_block(pos, static_cast<BlockState>(candle.alt[0]));
+    return true;
+}
+
+// FlintAndSteelItem.useOn / FireChargeItem.useOn, as far as they light a candle (CandleBlock.canLight: not lit,
+// not wet; CandleCakeBlock.canLight: not lit).
+Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
+    const BlockState state = state_for_client(u.pos);
+    const BlockInfo& info = world::block_info_of(state);
+    const bool candle = info.kind == block_kind::kCandle && !world::fluid_of(state);
+    if (!(candle || info.kind == block_kind::kCandleCake) || candle_lit(state, info)) return Used::kPass;
+    const double x = u.pos.x + 0.5, y = u.pos.y + 0.5, z = u.pos.z + 0.5;
+    if (held.info().kind == gen::item_kind::kFlintAndSteel) {
+        // "level.playSound(player, pos, FLINTANDSTEEL_USE, BLOCKS, 1.0F, random.nextFloat() * 0.4F + 0.8F)": its own
+        // client made the sound.
+        play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, random_float() * 0.4f + 0.8f, pi);
+        set_block(u.pos, with_lit(state, info, true));
+        hurt_and_break(pi, u.hand, 1);
+    } else {
+        // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - a creative player's too.
+        play_sound(gen::sound::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f,
+                   (random_float() - random_float()) * 0.2f + 1.0f);
+        set_block(u.pos, with_lit(state, info, true));
+        ItemStack& in_hand = u.hand == 0 ? players_[pi].menu.inv.selected_item() : players_[pi].menu.inv.items[inv::kOffhand];
+        in_hand.shrink(1);
+        touch_inventory(pi);
+    }
+    return Used::kSuccess;
+}
+
+}  // namespace server

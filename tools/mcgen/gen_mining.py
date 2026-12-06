@@ -49,6 +49,11 @@ MINING_HOOKS = {
     ("spawnAfterBreak", "InfestedBlock"): "kInfested",
     # DropExperienceBlock.spawnAfterBreak: experience orbs. There are none here: a gap with a name.
     ("spawnAfterBreak", "DropExperienceBlock"): "kExperience",
+    ("spawnAfterBreak", "RedStoneOreBlock"): "kExperience",
+    # RedStoneOreBlock.attack: it lights up; DragonEggBlock.attack: it is somewhere else - by the block's kind,
+    # where a player begins to break it (Game::attack_block).
+    ("attack", "RedStoneOreBlock"): "kNone",
+    ("attack", "DragonEggBlock"): "kNone",
 }
 # Item classes that answer for themselves what the TOOL component answers for the rest.
 #   DebugStickItem.canDestroyBlock: false, whoever holds it.

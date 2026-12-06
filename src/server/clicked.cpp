@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Blocks that answer a click, a hit or a step with a change of themselves: the dragon's egg, the composter, the
+// respawn anchor, redstone ore, the light block.
+//
+// From the 26.3 jar, each function names the method it follows:
+//   DragonEggBlock (teleport; a FallingBlock five ticks after it is placed), BlockUtil.packDifferenceInPosition
+//   ComposterBlock (useItemOn, useWithoutItem, addLayer, extractProduce, tick), Compostable
+//   RespawnAnchorBlock (useItemOn, useWithoutItem, charge, explode and its ExplosionDamageCalculator)
+//   RedStoneOreBlock (interact, attack, stepOn, useItemOn, randomTick), LightBlock.useWithoutItem
+//
+// What is NOT here:
+//   * the composter as a container (WorldlyContainerHolder): it waits for hoppers - as its signal for a
+//     comparator does, and the anchor's, and the portal frame's;
+//   * an anchor that works (EnvironmentAttributes.RESPAWN_ANCHOR_WORKS): the overworld is the one dimension,
+//     and there an anchor blows up (mcgen stops if that changes). The fire of its explosion is not made;
+//   * experience of a redstone ore that is mined; statistics.
+#include "server/game.hpp"
+#include "world/shapes.hpp"
+
+#include PROTO_GEN_FOOD_HPP
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using world::BlockInfo;
+using world::BlockState;
+namespace block_kind = proto::gen::block_kind;
+namespace props = proto::gen::props;
+using world::shapes::flag;
+using world::shapes::with_flag;
+
+namespace {
+
+constexpr u32 kLevelEventComposterFill = 1500;      // LevelEvent.COMPOSTER_FILL: `data` 1 where a layer came of it
+constexpr u32 kLevelEventDragonEggTeleport = 2015;  // LevelEvent.PARTICLES_DRAGON_EGG_TELEPORT: `data` is where to
+constexpr i32 kDragonEggDelay = 5;                  // DragonEggBlock.getDelayAfterPlace
+constexpr i32 kComposterDelay = 20;                 // ComposterBlock: full, it is ready a second later
+
+}  // namespace
+
+// DragonEggBlock.teleport: a thousand tries at a place within sixteen blocks (eight up or down) that is air over
+// something - and the egg is there, its trail shown to who is near.
+void Game::teleport_dragon_egg(BlockState state, BlockPos pos) {
+    for (u32 i = 0; i < 1000; ++i) {
+        const i32 dx = static_cast<i32>(random_int(16)) - static_cast<i32>(random_int(16));
+        const i32 dy = static_cast<i32>(random_int(8)) - static_cast<i32>(random_int(8));
+        const i32 dz = static_cast<i32>(random_int(16)) - static_cast<i32>(random_int(16));
+        const BlockPos to{pos.x + dx, pos.y + dy, pos.z + dz};
+        if (to.y < world_.min_y() || to.y > world_.max_y()) continue;  // isInsideBuildHeight (there is no world border)
+        if (!world::is_air(state_for_client(to)) || world::is_air(state_for_client({to.x, to.y - 1, to.z}))) continue;
+        // BlockUtil.packDifferenceInPosition(pos, to, 16, 8, 16)
+        level_event(kLevelEventDragonEggTeleport, pos, ((dx + 16) & 255) << 16 | ((dy + 8) & 255) << 8 | ((dz + 16) & 255));
+        set_block(to, state, kUpdateClients);
+        remove_block(pos);
+        return;
+    }
+}
+
+// BlockBehaviour.attack: a player begins to break the block (ServerPlayerGameMode.handleBlockBreakAction).
+void Game::attack_block(BlockState state, BlockPos pos) {
+    switch (world::block_info_of(state).kind) {
+        case block_kind::kDragonEgg: teleport_dragon_egg(state, pos); break;
+        case block_kind::kRedstoneOre: light_redstone_ore(state, pos); break;
+        default: break;
+    }
+}
+
+// RedStoneOreBlock.interact: it is lit. (Its dust is the client's.)
+void Game::light_redstone_ore(BlockState state, BlockPos pos) {
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind == block_kind::kRedstoneOre && !flag(state, info, props::redstone_ore::kLitStride))
+        set_block(pos, with_flag(state, info, props::redstone_ore::kLitStride, true));
+}
+
+// ComposterBlock.addLayer: one layer more, by the chance of what was put in - always into an empty one.
+// Full, it is ready a second later. Returns the state it is in then.
+BlockState Game::compost(BlockState state, BlockPos pos, u32 chance) {
+    const BlockInfo& info = world::block_info_of(state);
+    const u32 level = state - info.first_state;
+    if (!(level == 0 || chance >= 100 || random_int(100) < chance)) return state;
+    const BlockState filled = static_cast<BlockState>(state + 1);  // (Mth.clamp(level + 1, 0, 7): it is below seven here)
+    set_block(pos, filled);
+    if (level + 1 == 7) schedule_tick(pos, state, kComposterDelay);
+    return filled;
+}
+
+// useItemOn and useWithoutItem of the blocks of this file.
+Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemStack& held, u32 hand) {
+    Player& p = players_[pi];
+    const BlockInfo& info = world::block_info_of(state);
+    const bool main_hand = hand == cb::SwingAnimation::kMainHand;
+    switch (info.kind) {
+        case block_kind::kDragonEgg:  // DragonEggBlock.useWithoutItem
+            if (!main_hand) return Used::kPass;
+            teleport_dragon_egg(state, pos);
+            return Used::kSuccess;
+        case block_kind::kComposter: {
+            const u32 level = state - info.first_state;
+            const u32 chance = held.empty() ? 0u : gen::food::kCompostChance[held.item()];
+            if (level < 8 && chance) {
+                // (A full one that is not ready takes nothing, and the click is its all the same.)
+                if (level < 7) {
+                    const BlockState now = compost(state, pos, chance);
+                    level_event(kLevelEventComposterFill, pos, now != state ? 1 : 0);
+                    consume(pi, hand);
+                }
+                return Used::kSuccess;
+            }
+            if (!main_hand || level != 8) return Used::kPass;
+            // extractProduce: bone meal out of its top, and it is empty.
+            const double x = pos.x + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
+            const double z = pos.z + 0.5 + static_cast<double>((random_float() - 0.5f) * 0.7f);
+            spawn_item(ItemStack(gen::item::kBoneMeal, 1), x, pos.y + 1.01, z, 10);
+            set_block(pos, static_cast<BlockState>(info.first_state));
+            play_sound(gen::sound::kBlockComposterEmpty, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+                       1.0f);
+            return Used::kSuccess;
+        }
+        case block_kind::kRespawnAnchor: {
+            const u32 charges = state - info.first_state;
+            const auto fuel = [](const ItemStack& s) { return !s.empty() && s.item() == gen::item::kGlowstone; };
+            if (fuel(held) && charges < 4) {  // RespawnAnchorBlock.charge
+                set_block(pos, static_cast<BlockState>(state + 1));
+                play_sound(gen::sound::kBlockRespawnAnchorCharge, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
+                           1.0f, 1.0f);
+                consume(pi, hand);
+                return Used::kSuccess;
+            }
+            // "PASS": the main hand leaves the click to an off hand that would charge it.
+            if (!main_hand || (fuel(p.menu.inv.items[inv::kOffhand]) && charges < 4) || charges == 0) return Used::kPass;
+            // useWithoutItem, where anchors do not work: explode - the block gone first; beside water that
+            // would flow, or under water, it breaks no block (its calculator gives the place water's resistance).
+            remove_block(pos);
+            bool in_water = world::holds_water(state_for_client({pos.x, pos.y + 1, pos.z}));
+            for (u32 dir = world::kNorth; dir <= world::kEast && !in_water; ++dir) {
+                const BlockPos at{pos.x + world::kStepX[dir], pos.y, pos.z + world::kStepZ[dir]};
+                const world::FluidState fluid = world::fluid_of(state_for_client(at));
+                // isWaterThatWouldFlow: a source; or two levels and more of it, with no water under it.
+                if (!(world::fluid::kFlags[fluid] & world::fluid::kInWater)) continue;
+                in_water = world::fluid_source(fluid) ||
+                           (world::fluid_amount(fluid) >= 2 && !world::holds_water(state_for_client({at.x, at.y - 1, at.z})));
+            }
+            Blast blast = tnt_blast();
+            blast.damage_type = gen::damage::kBadRespawnPoint;
+            blast.spares_blocks = in_water;
+            explode(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 5.0f, kNone, &blast);
+            return Used::kSuccessServer;
+        }
+        case block_kind::kRedstoneOre: {
+            // RedStoneOreBlock.useItemOn: it lights up - and the click goes on to a block that would be placed.
+            light_redstone_ore(state, pos);
+            if (using_ && !held.empty() && held.info().block != gen::kNoBlock) {
+                const BlockPos next{pos.x + world::kStepX[using_->direction], pos.y + world::kStepY[using_->direction],
+                                    pos.z + world::kStepZ[using_->direction]};
+                // "new BlockPlaceContext(player, hand, itemStack, hitResult).canPlace()"
+                if (can_be_replaced(pi, state_for_client(pos), held, *using_, true) ||
+                    can_be_replaced(pi, state_for_client(next), held, *using_, false))
+                    return Used::kPass;
+            }
+            return Used::kSuccess;
+        }
+        case block_kind::kLight:  // LightBlock.useWithoutItem: one level more, at the hands of who may (canUseGameMasterBlocks)
+            if (!main_hand) return Used::kPass;
+            if (!(p.instabuild() && p.level >= cmd::kGamemasters)) return Used::kConsume;
+            set_block(pos,
+                      static_cast<BlockState>(info.first_state + (state - info.first_state + props::light::kLevelStride) %
+                                                                     (16 * props::light::kLevelStride)),
+                      kUpdateClients);
+            return Used::kSuccessServer;
+        default: return Used::kPass;
+    }
+}
+
+// BlockBehaviour.tick of them.
+void Game::tick_clicked(BlockState state, const BlockInfo& info, BlockPos pos) {
+    switch (info.kind) {
+        case block_kind::kComposter:  // ComposterBlock.tick: full, it is ready
+            if (state - info.first_state != 7) break;
+            set_block(pos, static_cast<BlockState>(state + 1));
+            play_sound(gen::sound::kBlockComposterReady, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+                       1.0f);
+            break;
+        default: break;
+    }
+}
+
+// BlockBehaviour.onPlace of them.
+void Game::clicked_placed(BlockState state, const BlockInfo& info, BlockPos pos) {
+    switch (info.kind) {
+        case block_kind::kDragonEgg: schedule_tick(pos, state, kDragonEggDelay); break;  // FallingBlock.onPlace
+        case block_kind::kComposter:  // one that is set full (a command's) is ready a second later
+            if (state - info.first_state == 7) schedule_tick(pos, state, kComposterDelay);
+            break;
+        default: break;
+    }
+}
+
+}  // namespace server

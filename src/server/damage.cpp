@@ -793,6 +793,9 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
     if (UNLIKELY(body.melted))  // PowderSnowBlock: what burns in it melts it ("level.destroyBlock(pos, false)")
         break_block({body.melt_at[0], body.melt_at[1], body.melt_at[2]}, false);
+    const bool stepped = body.stepped;
+    const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
+    body.stepped = false;
     body.hurts = 0, body.landed = false;  // (and `body` is not touched again: a hit may make entities, and move the Movers)
     body.freezes = 0, body.ignited = body.melted = false;
     const entity::Handle self = ents_.handle(row);
@@ -819,9 +822,18 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
+    // Block.stepOn of a block that is told who walks on it: redstone ore lights up (server/clicked.cpp).
+    if (UNLIKELY(stepped)) light_redstone_ore(state_for_client(stepped_at), stepped_at);
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
     if ((hurts & phys::kHurtCactus) && !strike(dmg::kCactus, 1.0f)) return false;
     if ((hurts & phys::kHurtBerries) && !strike(dmg::kSweetBerryBush, 1.0f)) return false;
+    // WitherRoseBlock.entityInside: where the game is not peaceful, what the wither can hurt withers - two
+    // seconds of it ("new MobEffectInstance(MobEffects.WITHER, 40)").
+    if (UNLIKELY(hurts & phys::kInWitherRose) && difficulty_ != Difficulty::kPeaceful &&
+        !invulnerable_to_base(row, entity::damage_of(dmg::kWither))) {
+        add_effect(row, entity::Effect{40, static_cast<u8>(fx::kWither), 0});
+        if ((row = ents_.resolve(self)) == kNone) return false;
+    }
     for (u32 i = 0; i < burnt.lava; ++i) {  // Entity.lavaHurt, once a cell: a hit that lands is heard
         if (!hurt(row, entity::damage_of(dmg::kLava), 4.0f)) continue;
         if ((row = ents_.resolve(self)) == kNone) return false;
@@ -1199,7 +1211,7 @@ void Game::tick_player_body(u32 pi) {
     body.splashed = 0, body.splash_volume = 0;  // (a player's splash is its client's to make)
     const Burnt burnt = took_fire(pi, body, m.pos, true);
     // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
-    if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && movers_[slot].vitals.at_rest() &&
+    if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
                ents_.frozen(pi) == 0 && !ents_.effects.any(slot)))
         return;
