@@ -152,9 +152,45 @@ struct Placer {
     std::vector<TemplateJigsaw> source_jigsaws, target_jigsaws;
     std::vector<u16> targets;
 
-    static const jg::Pool* pool_of(u16 word) {
-        // (PoolAliasLookup: none of the structures that are made has aliases - gen_jigsaw.py stops at one that has.)
-        const u16 row = word == kNoName ? u16{0xFFFF} : jg::kPoolOfName[word];
+    // PoolAliasLookup: the names that stand for another pool in this start - a word, the pool's row.
+    std::vector<std::pair<u16, u16>> aliases;
+
+    // PoolAliasLookup.create: the structure's bindings, resolved by a source made of the seed and the
+    // place the structure starts at.
+    void resolve_aliases(Pos start) {
+        if (structure.alias_count == 0) return;
+        LegacyRandom source = LegacyRandom(ctx.world.seed()).fork_positional().at(start.x, start.y, start.z);
+        // WeightedList.getRandomOrThrow: the entry a number under the total falls into.
+        const auto drawn = [&](const jg::Alias& a) -> const jg::AliasEntry& {
+            i32 selection = source.next_int(a.total);
+            for (u32 i = a.first; i < u32{a.first} + a.count; ++i) {
+                selection -= jg::kAliasEntries[i].weight;
+                if (selection < 0) return jg::kAliasEntries[i];
+            }
+            return jg::kAliasEntries[a.first + a.count - 1u];
+        };
+        const auto resolve = [&](const jg::Alias& a) {
+            if (a.kind == jg::AliasKind::kDirect)
+                aliases.emplace_back(a.alias, a.first);
+            else
+                aliases.emplace_back(a.alias, drawn(a).a);
+        };
+        for (u32 i = structure.aliases; i < u32{structure.aliases} + structure.alias_count; ++i) {
+            const jg::Alias& a = jg::kAliases[i];
+            if (a.kind != jg::AliasKind::kRandomGroup) {
+                resolve(a);
+                continue;
+            }
+            const jg::AliasEntry& group = drawn(a);
+            for (u32 k = group.a; k < u32{group.a} + group.n; ++k) resolve(jg::kAliasGroups[k]);
+        }
+    }
+
+    const jg::Pool* pool_of(u16 word) const {
+        if (word == kNoName) return nullptr;
+        for (const auto& [alias, row] : aliases)
+            if (alias == word) return &jg::kPools[row];
+        const u16 row = jg::kPoolOfName[word];
         return row == 0xFFFF ? nullptr : &jg::kPools[row];
     }
     static bool usable(const jg::Pool* pool) { return pool && (pool->count != 0 || pool == &jg::kPools[jg::kEmptyPool]); }
@@ -300,7 +336,8 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const u32 element =
         jg::kPoolElements[pool.first + static_cast<u32>(random.next_int(static_cast<i32>(pool.count)))];  // getRandomTemplate
     if (jg::kElements[element].type == ElementType::kEmpty) return false;
-    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}};
+    Placer placer{ctx, random, j, {}, {}, {}, {}, {}, {}, {}};
+    placer.resolve_aliases(start);
     // (getRandomNamedJigsaw: the start is set so that its jigsaw of that name comes to lie at the place asked for.)
     Pos anchored = start;
     if (j.start_jigsaw != 0xFFFF) {

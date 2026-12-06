@@ -17,6 +17,7 @@
 #include "worldgen/props.hpp"
 #include "worldgen/shape.hpp"
 
+#include PROTO_GEN_WORLDGEN_STRUCTURES_HPP
 #include PROTO_GEN_WORLDGEN_TEMPLATES_HPP
 #include PROTO_GEN_WORLDGEN_TURNS_HPP
 
@@ -24,6 +25,7 @@ namespace worldgen {
 
 namespace tpl = proto::gen::worldgen::tpl;
 namespace turns = proto::gen::worldgen::structure;
+namespace st = proto::gen::worldgen::structure;
 
 namespace {
 
@@ -230,6 +232,8 @@ struct Placer {
                 region.note_unported_shapes(1);
             }
             state = prop::with_flag(state, ft::Prop::kLit, false);
+        } else if (in_state_set(ft::kSetCandles, state)) {
+            state = prop::with_flag(state, ft::Prop::kLit, false);  // CandleBlock.placeLiquid: it goes out too
         }
         region.set_block(p.x, p.y, p.z, prop::with_flag(state, ft::Prop::kWaterlogged, true), 3);
         region.schedule_tick(p.x, p.y, p.z, world::fluid::kWater, true);
@@ -263,6 +267,80 @@ struct Placer {
             w.end_compound();
         }
         region.set_block_entity_tag(b.pos.x, b.pos.y, b.pos.z, {tag.data, tag.len});
+    }
+
+    // Mob.finalizeSpawn of a template's entity that is a mob (StructurePlaceSettings.finalizeEntities):
+    // what its kind draws from the region's source - which whatever asks that source next goes on
+    // from. A kind that is no mob draws nothing; one that is not written here is counted.
+    void finalize(std::string_view id, u32 word, bool has_bonus) {
+        XoroshiroRandom& source = region.random();
+        // Mob.finalizeSpawn: how far it follows (RandomSource.triangle: two doubles) - unless the template
+        // saved it with that already - and whether it is left-handed.
+        const auto mob = [&]() {
+            if (!has_bonus) {
+                source.next_double();
+                source.next_double();
+            }
+            source.next_float();
+        };
+        if (id == "minecraft:cushion" || id == "minecraft:armor_stand") return;  // (decoration: no mobs)
+        // Their classes add nothing to Mob's that draws. (AgeableMob draws for a baby from the second of
+        // a group on: each mob of a template is the first of a group of its own. Which villager a
+        // biome makes of one is not drawn.)
+        if (id == "minecraft:iron_golem" || id == "minecraft:allay" || id == "minecraft:villager" || id == "minecraft:camel")
+            return mob();
+        if (id == "minecraft:cat") {
+            // Cat.finalizeSpawn: the mob's own first, then which cat it is and how it sounds.
+            mob();
+            source.next_int(st::kVillageCatVariants);
+            source.next_int(st::kCatSoundVariants);
+            return;
+        }
+        if (id == "minecraft:cow" || id == "minecraft:pig") {
+            // Cow.finalizeSpawn, Pig.finalizeSpawn: the one variant of the biome, drawn among one; a sound.
+            source.next_int(1);
+            source.next_int(id == "minecraft:cow" ? st::kCowSoundVariants : st::kPigSoundVariants);
+            return mob();
+        }
+        if (id == "minecraft:sheep") {
+            // SheepColorSpawnRules: a colour by weight - 5, 5, 5, 3 and, with 82 of the hundred, the
+            // common one, which is pink once in five hundred. (Which colours they are is the biome's.)
+            if (source.next_int(100) >= 18) source.next_int(500);
+            return mob();
+        }
+        if (id == "minecraft:horse") {
+            // Horse.finalizeSpawn: one of seven coats and of five markings; AbstractHorse.randomizeAttributes:
+            // its health (15 + two dice), its speed and its jump (three doubles each).
+            source.next_int(7);
+            source.next_int(5);
+            source.next_int(8);
+            source.next_int(9);
+            for (int i = 0; i < 6; ++i) source.next_double();
+            return mob();
+        }
+        if (id == "minecraft:zombie_villager") {
+            // Zombie.finalizeSpawn, as in a world that is young and not hard (add_drowned says why): the
+            // mob's own; whether it picks things up; whether it is a baby - which may come riding a
+            // chicken; whether it breaks doors; no armour (Mob.populateDefaultEquipmentSlots), a
+            // weapon once in a hundred, and then the chance that the weapon is enchanted.
+            mob();
+            source.next_float();
+            if (source.next_float() < 0.05f) {
+                if (!(static_cast<double>(source.next_float()) < 0.05) && static_cast<double>(source.next_float()) < 0.05) {
+                    trace_unported("a chicken jockey (a word of the template tables)", word);
+                    region.note_unported_shapes(1);  // (the chicken is not made: one zombie villager in four hundred)
+                }
+            }
+            source.next_float();
+            source.next_float();
+            if (source.next_float() < 0.01f) {
+                source.next_int(6);
+                source.next_float();
+            }
+            return;
+        }
+        trace_unported("finalizeSpawn of the entity (a word of the template tables)", word);
+        region.note_unported_shapes(1);
     }
 
     // StructureTemplate.placeEntities: each entity of the template whose block lies in the box, as
@@ -313,12 +391,7 @@ struct Placer {
             }
             w.end_compound();
             region.add_entity(static_cast<i32>(std::floor(x)), static_cast<i32>(std::floor(z)), {tag.data, tag.len});
-            if (s.finalize_entities) {
-                // (A mob of a jigsaw's template is made as one that spawns, and draws from the region's
-                // source as its kind does: none is followed yet.)
-                trace_unported("finalizeSpawn of the entity (a word of the template tables)", e.id);
-                region.note_unported_shapes(1);
-            }
+            if (s.finalize_entities) finalize(tpl::kNames[e.id], e.id, e.spawn_bonus);  // (Mob.finalizeSpawn, after it is added)
         }
     }
 

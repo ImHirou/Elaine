@@ -50,6 +50,8 @@ PROPS = [
     ("kPart", "part", ["head", "foot"]),
     ("kOccupied", "occupied", ["true", "false"]),
     ("kLit", "lit", ["true", "false"]),
+    ("kSignalFire", "signal_fire", ["true", "false"]),
+    ("kInWall", "in_wall", ["true", "false"]),
 ]
 
 TRUNKS = {
@@ -126,6 +128,12 @@ SHAPES = {
     "CoralWallFanBlock": "kCoralWallFan",
     "BaseCoralPlantTypeBlock": "kDeadCoral",
     "BaseCoralWallFanBlock": "kDeadCoralWallFan",
+    # What a camp and a village are built of, where a tree comes to stand against them.
+    "PathBlock": "kPath",
+    "FarmlandBlock": "kPath",        # (the same words: a tick, with something solid on it)
+    "CampfireBlock": "kCampfire",
+    "WallBannerBlock": "kWallTorch",  # (the same words: gone with what it hangs on)
+    "FenceGateBlock": "kFenceGate",
 }
 # ...and of a class that is many blocks' with a rule that goes by the block (GrowingPlantBodyBlock: which way it
 # grows, what its head is), the blocks whose rule is written: the block, its rule.
@@ -135,7 +143,7 @@ SHAPES_OF_BLOCKS = {
 # Which of them ask BlockState.canSurvive.
 SHAPES_THAT_SURVIVE = {"kSurviveOrAir", "kDoublePlant", "kSeagrass", "kCocoa", "kShelfMushroom", "kMangrovePropagule", "kSurviveOrTick",
                        "kBamboo", "kBambooSapling", "kMossyCarpet", "kWallHung", "kWallTorch", "kTorch", "kDoor", "kKelpPlant",
-                       "kCoralPlant", "kCoralWallFan", "kDeadCoral", "kDeadCoralWallFan"}
+                       "kCoralPlant", "kCoralWallFan", "kDeadCoral", "kDeadCoralWallFan", "kPath"}
 
 
 class TreeTables:

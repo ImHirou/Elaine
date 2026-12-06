@@ -9,6 +9,7 @@
     structure_probe.py diff <vanilla.json> <out.bin>
     structure_probe.py ported [-k WORD]... [--keep=DIR] <exe>             # vanilla with the ported structures only, src/worldgen, their diff
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
+    structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
 
 feature_probe.py with the world's structures in it (WorldOptions.generateStructures): the same
 world written by hand, the same flight recording, the same replay of the server's order - see
@@ -49,6 +50,16 @@ decorates the ring around them: those are the chunks that are saved exactly as g
 `run` stops three chunks east of a start (what is large reaches the ring from there); `ported` five
 east and five south, so that the chunk a small structure starts in, the one east of it and the one
 south lie in the ring.
+
+`window` is for a chunk `ported` says differs. A replay knows a server's order by its flight
+recording, and what a server did that the recording does not tell - which of two orders a set had that
+was read back from a file, what else there may be - it cannot follow. So the question a difference
+asks is whether src/worldgen is wrong or the replay: `window` replays the server's steps of the chunks
+within `--radius` of the chunk twice - src/worldgen, and the jar's own classes on the extractor's
+stand - and compares the two with each other, chunk by chunk, and each with the server's chunk. The
+two the same: src/worldgen does there what the game's code does in that order, and what the server
+has otherwise is the server's. The two apart: src/worldgen is wrong, and the chunk that differs first
+is where.
 
 The server's world is peaceful where server.properties says so, and makes no monster then
 (EntityType.canSpawn): the probe says `difficulty easy` on the console before anything is
@@ -613,6 +624,48 @@ def attempts(exe: str, vanilla_path: str) -> int:
     return 0
 
 
+def window(exe: str, vanilla_path: str, cx: int, cz: int, radius: int) -> int:
+    """The server's steps of the chunks within `radius` of one, replayed by src/worldgen and by the jar's classes."""
+    theirs = json.loads(Path(vanilla_path).read_text())
+    inside = lambda x, z, margin=0: abs(x - cx) <= radius - margin and abs(z - cz) <= radius - margin
+    steps, with_terrain = [], set()
+    for what, x, z in fp.steps(theirs["events"]):
+        # (A chunk is decorated here if the nine it writes to have their terrain here: not the window's rim.)
+        if not inside(x, z) or (what == "F" and not all((x + dx, z + dz) in with_terrain for dx in (-1, 0, 1) for dz in (-1, 0, 1))):
+            continue
+        if what == "T":
+            with_terrain.add((x, z))
+        steps.append((what, x, z))
+    asked = "".join(f"{what} {x} {z}\n" for what, x, z in steps)
+    decorated = [f"{x},{z}" for what, x, z in steps if what == "F"]
+    with tempfile.TemporaryDirectory(prefix="structure-window-") as work:
+        made = subprocess.run([str(fp.dump_tool(exe)), str(theirs["seed"]), f"{work}/ours.bin", "--structures"], input=asked, text=True, capture_output=True)
+        if made.returncode != 0:
+            raise SystemExit(f"feature_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
+        (WORK / "replay.txt").write_text(f"seed {theirs['seed']}\nstructures\n" + asked)
+        ran = subprocess.run([sys.executable, str(ROOT / "tools" / "mcgen" / "mcgen.py"), "worldgen", "replay"], cwd=ROOT, capture_output=True, text=True)
+        if ran.returncode != 0:
+            raise SystemExit(f"mcgen.py worldgen replay failed:\n{ran.stdout[-3000:]}{ran.stderr[-3000:]}")
+        _, ours = fp.read_ours(f"{work}/ours.bin")
+        _, jar = fp.read_replay(str(WORK / "replay.bin"))
+    cells = lambda chunk: struct.unpack(f"<{fp.SECTIONS * 4096}H", chunk["blocks"])
+    count = lambda a, b: sum(1 for p, q in zip(a, b) if p != q)
+    apart = [(key, n) for key in decorated if key in ours and key in jar and (n := count(cells(jar[key]), cells(ours[key])))]
+    print(f"{len(decorated)} chunks within {radius} of {cx}, {cz} decorated in the server's order, by the jar's classes and by src/worldgen: "
+          f"{len(apart)} differ between the two")
+    for key, n in apart[:8]:
+        print(f"DIFFERENT chunk {key}: {n} blocks are not what the jar's classes make in this order (the first to differ is where to look)")
+    # What the server has: only of a chunk whose neighbours are all in the window is this the server's whole chunk.
+    for key in (f"{cx + dx},{cz + dz}" for dz in (-1, 0, 1) for dx in (-1, 0, 1)):
+        if key in theirs["chunks"] and key in ours and key in jar and theirs["chunks"][key]["status"] != "empty":
+            served = struct.unpack(f"<{fp.SECTIONS * 4096}H", zlib.decompress(base64.b64decode(theirs["chunks"][key]["blocks"])))
+            print(f"  chunk {key} ({theirs['chunks'][key]['status']}): the server's differs from the jar's classes' in {count(served, cells(jar[key]))} blocks, "
+                  f"from src/worldgen's in {count(served, cells(ours[key]))}")
+    if not apart:
+        print("src/worldgen does what the game's code does in this order: what the server has otherwise, the replay's order does not tell")
+    return 1 if apart else 0
+
+
 def main() -> int:
     argv = sys.argv[1:]
     words = [argv[i + 1] for i, a in enumerate(argv) if a == "-k" and i + 1 < len(argv)]
@@ -658,6 +711,9 @@ def main() -> int:
         record_jar(args[1], args[2])
     elif len(args) >= 3 and args[0] == "diff":
         return diff(args[1], args[2])
+    elif len(args) >= 3 and args[0] == "window":   # (the chunk may begin with a minus: it is looked for among all the words)
+        cx, cz = (int(v) for v in next(a for a in argv if re.fullmatch(r"-?\d+,-?\d+", a)).split(","))
+        return window(args[1], args[2], cx, cz, int(option("radius") or 8))
     elif len(args) >= 3 and args[0] == "attempts":
         return attempts(args[1], args[2])
     elif args == ["run"]:

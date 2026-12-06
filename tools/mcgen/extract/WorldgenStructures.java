@@ -548,14 +548,15 @@ final class WorldgenStructures {
      *   3  any other: a block entity's tag that no block entity reads (a structure block of another mode,
      *      a block without a block entity)
      * An entity is where it stands (Vec3) and the block it is at, how it is turned, whether its tag
-     * names the block it hangs at (block_pos), and its tag but for Pos, UUID, Rotation and block_pos.
+     * names the block it hangs at (block_pos), whether it was saved with the bonus a mob is given as it spawns
+     * (the attribute modifier random_spawn_bonus of follow_range), and its tag but for Pos, UUID, Rotation and block_pos.
      */
     @SuppressWarnings("unchecked")
     static int templates(RegistryAccess registries) throws Exception {
         var manager = manager(registries);
         java.util.TreeSet<String> ids = templateIds();
         WorldgenGolden.Out o = new WorldgenGolden.Out();
-        o.magic("WGTMPL02");
+        o.magic("WGTMPL03");
         o.i32(ids.size());
         var blocks = registries.lookupOrThrow(Registries.BLOCK);
         int tagCount = 0, blockCount = 0, entityCount = 0;
@@ -612,6 +613,14 @@ final class WorldgenStructures {
                 o.f32(rotation.getFloatOr(0, 0.0f));
                 o.f32(rotation.getFloatOr(1, 0.0f));
                 o.u8(nbt.contains("block_pos") ? 1 : 0);
+                // (Mob.finalizeSpawn gives a mob that has none a bonus to how far it follows - and draws for it. A mob
+                // that was saved with one keeps it.)
+                boolean bonus = false;
+                for (net.minecraft.nbt.Tag attribute : nbt.getListOrEmpty("attributes"))
+                    if (attribute instanceof net.minecraft.nbt.CompoundTag a && a.getStringOr("id", "").equals("minecraft:follow_range"))
+                        for (net.minecraft.nbt.Tag modifier : a.getListOrEmpty("modifiers"))
+                            bonus |= modifier instanceof net.minecraft.nbt.CompoundTag m && m.getStringOr("id", "").equals("minecraft:random_spawn_bonus");
+                o.u8(bonus ? 1 : 0);
                 for (String key : new String[] {"Pos", "UUID", "Rotation", "block_pos"}) nbt.remove(key);
                 o.str(nbt.getStringOr("id", ""));
                 blob(o, entries(nbt));
@@ -1158,7 +1167,9 @@ final class WorldgenStructures {
     }
 
     /** The structures whose pieces reach further than the four chunks a site decorates. */
-    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm", "trail_ruins");
+    static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm", "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
+        "abandoned_camp_forest", "abandoned_camp_taiga", "village_plains", "village_desert", "village_savanna",
+        "village_snowy", "village_taiga");
 
     /**
      * Of every structure of WIDE that is ported, the first site of each world once more, and wide: a square of
@@ -1173,6 +1184,13 @@ final class WorldgenStructures {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (Object[] site : found)
             if (WIDE.contains((String) site[1]) && seen.add(site[0] + " " + site[1])) sites.add(site);
+        // WORLDGEN_WIDE_AT=<seed>:<structure>:<chunk x>:<chunk z>,...: wide sites of one's own choosing, for looking into
+        // a place where a server's world and src/worldgen part ways.
+        for (String spec : System.getenv().getOrDefault("WORLDGEN_WIDE_AT", "").split(","))
+            if (!spec.isEmpty()) {
+                String[] part = spec.split(":");
+                sites.add(new Object[] {Long.parseLong(part[0]), part[1], Integer.parseInt(part[2]), Integer.parseInt(part[3])});
+            }
         o.i32(sites.size());
         int decorated = 0, entities = 0;
         for (Object[] site : sites) {

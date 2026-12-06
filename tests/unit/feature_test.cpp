@@ -541,7 +541,8 @@ TEST(WorldgenFeature, BlocksStayWhereVanillasWould) {
             const bool want = answers[trial >> 3] >> (trial & 7) & 1;
             ASSERT_EQ(survives(cells, ft::kSurvive[rule], 0, 0, 0), want)
                 << world::block_name(world::block_of(static_cast<world::BlockState>(state))) << " (state " << state << "), world "
-                << trial;
+                << trial << ", on state " << cells.block(0, -1, 0) << " ("
+                << world::block_name(world::block_of(static_cast<world::BlockState>(cells.block(0, -1, 0)))) << ")";
             (want ? stayed : went) += 1;
         }
     }

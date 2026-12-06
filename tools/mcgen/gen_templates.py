@@ -24,7 +24,7 @@ class TemplateBlob:
         if not path.exists():
             die("gen_templates: worldgen/templates.bin is missing - run: mcgen.py worldgen")
         data = path.read_bytes()
-        if data[:8] != b"WGTMPL02":
+        if data[:8] != b"WGTMPL03":
             die("gen_templates: worldgen/templates.bin is not this generator's - run: mcgen.py worldgen")
         at = 8
 
@@ -70,7 +70,8 @@ class TemplateBlob:
                 bx, by, bz = i32(), i32(), i32()
                 yaw, pitch = struct.unpack_from("<2f", data, at)
                 at += 8
-                entities.append({"pos": (x, y, z), "block": (bx, by, bz), "yaw": yaw, "pitch": pitch, "block_pos": u8(), "id": text(), "bytes": raw(i32())})
+                entities.append({"pos": (x, y, z), "block": (bx, by, bz), "yaw": yaw, "pitch": pitch, "block_pos": u8(), "bonus": u8(), "id": text(),
+                                 "bytes": raw(i32())})
             self.all[name] = {"size": size, "tags": tags, "palettes": palettes, "entities": entities}
         if at != len(data):
             die("gen_templates: worldgen/templates.bin does not end where its templates do")
@@ -135,7 +136,7 @@ class TemplateBlob:
                     blocks += struct.pack("<3BxHH", x, y, z, state, tag)
             first_entity = len(entities)
             for e in made["entities"]:
-                entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], word(e["id"]), len(held), len(e["bytes"])))
+                entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], e["bonus"], word(e["id"]), len(held), len(e["bytes"])))
                 held += e["bytes"]
             rows.append((name, *made["size"], len(made["palettes"]), first_palette, first_entity, len(made["entities"]), first_tag))
         if len(tags) > 65535 or len(names) > 65535 or len(jigsaws) > 65535:
@@ -196,13 +197,14 @@ struct Jigsaw {{
     i32 placement_priority, selection_priority;
 }};
 // An entity of a template: where it stands and the block it is at, in the template; how it is
-// turned; `block_pos`: its tag names the block it hangs at; `id` (kNames) what it is; and its tag
+// turned; `block_pos`: its tag names the block it hangs at; `spawn_bonus`: it was saved with the bonus
+// a mob is given as it spawns, and is not given another; `id` (kNames) what it is; and its tag
 // but for Pos, UUID, Rotation and block_pos - the entries of the compound, kBytes[bytes .. bytes + len).
 struct Entity {{
     double x, y, z;
     i32 block_x, block_y, block_z;
     float yaw, pitch;
-    bool block_pos;
+    bool block_pos, spawn_bonus;
     u16 id;
     u32 bytes, len;
 }};
@@ -218,8 +220,8 @@ inline constexpr Template kTemplates[{max(1, len(rows))}] = {{
                 for kind, draws, keeps, name, at, n, jigsaw in tags]
         out.append(f"}};\ninline constexpr Jigsaw kJigsaws[{max(1, len(jigsaws))}] = {{" + ", ".join("{" + ", ".join(map(str, j)) + "}" for j in jigsaws) + "};\n")
         out.append(f"inline constexpr Entity kEntities[{max(1, len(entities))}] = {{\n")
-        out += [f"    {{{x.hex()}, {y.hex()}, {z.hex()}, {bx}, {by}, {bz}, {cfloat(yaw)}, {cfloat(pitch)}, {str(bool(hangs)).lower()}, {eid}, {at}, {n}}},\n"
-                for x, y, z, bx, by, bz, yaw, pitch, hangs, eid, at, n in entities]
+        out += [f"    {{{x.hex()}, {y.hex()}, {z.hex()}, {bx}, {by}, {bz}, {cfloat(yaw)}, {cfloat(pitch)}, {str(bool(hangs)).lower()}, {str(bool(bonus)).lower()}, "
+                f"{eid}, {at}, {n}}},\n" for x, y, z, bx, by, bz, yaw, pitch, hangs, bonus, eid, at, n in entities]
         out.append(f"}};\ninline constexpr std::string_view kNames[{max(1, len(names))}] = {{\n")
         out += [f"    {cstr(n)},\n" for n in names]
         out.append("""};
@@ -383,19 +385,21 @@ def falling_blocks(t) -> int:
 
 
 def check_block_entities(t) -> None:
-    """A block entity a processor's rule leaves is one src/worldgen/template.cpp can write the tag of: a brushable block's."""
+    """A block entity a processor's rule fills is one src/worldgen/template.cpp can write the tag of: a brushable block's.
+    (A rule that makes a block with a block entity and fills nothing leaves the tag the template's block had - a village's
+    campfire that is put out: template.cpp keeps it where the block is the same, and counts what it has no word for.)"""
     import gamedata
     game = {b["name"]: b for b in gamedata.load(t.version, "blocks")["blocks"]}
     name_of = {s["id"]: name for name, block in t.blocks.blocks.items() for s in block["states"]}
     entity = lambda state: game[name_of[state]].get("block_entity_type")
     for _, _, output, loot in t.processor_rules.rows:
-        if entity(output) not in (None, "minecraft:brushable_block") or (loot and entity(output) is None):
+        if loot and entity(output) != "minecraft:brushable_block":
             die(f"gen_features: a processor's rule makes {name_of[output]}, with a block entity src/worldgen/template.cpp cannot write")
 
 
 # Blocks that take a fluid in a way of their own (LiquidBlockContainer without SimpleWaterloggedBlock) and may stand
 # in a template all the same, because their placeLiquid does nothing: each was read.
-OWN_LIQUID_WAYS: set[str] = set()
+OWN_LIQUID_WAYS: set[str] = {"minecraft:seagrass", "minecraft:tall_seagrass", "minecraft:kelp", "minecraft:kelp_plant"}
 
 
 def check_liquids(t) -> None:
@@ -417,7 +421,7 @@ def check_liquids(t) -> None:
         classes |= set(game[name]["class"]) - {"Block", "BlockBehaviour"}
     if classes:
         says = {c.rsplit(".", 1)[1] for c in classes_declaring(t.version, {"net.minecraft.world.level.block." + c for c in classes}, "placeLiquid")}
-        if not says <= {"SlabBlock", "CampfireBlock"}:   # (a double slab takes none; a campfire that takes water goes out)
+        if not says <= {"SlabBlock", "CampfireBlock", "CandleBlock"}:   # (a double slab takes none; a campfire or a candle that takes water goes out)
             die(f"gen_features: placeLiquid is declared by {sorted(says)}, of blocks that stand in structure templates: read the class")
 
 

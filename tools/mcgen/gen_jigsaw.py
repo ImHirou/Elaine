@@ -80,6 +80,9 @@ class JigsawTables:
         self.pools: list = []           # (name, fallback, [element per unit of weight])
         self.pool_of: dict[str, int] = {}
         self.structures: list = []      # (name, row)
+        self.alias_rows: list = []      # (kind, alias, first, count, total): PoolAliasBinding
+        self.alias_groups: list = []    # the bindings of a random group's groups, one group after the other
+        self.alias_entries: list = []   # (a, n, weight): of a random alias a target pool; of a random group its bindings in alias_groups
         open_pools: list[str] = []
 
         def want(pool: str) -> None:
@@ -91,7 +94,7 @@ class JigsawTables:
             value = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/structure/{name}.json"))
             own = {k: v for k, v in value.items() if k not in ("type", "biomes", "spawn_overrides", "step", "terrain_adaptation")}
             known = {"start_pool", "size", "start_height", "use_expansion_hack", "max_distance_from_center", "project_start_to_heightmap",
-                     "start_jigsaw_name", "dimension_padding", "liquid_settings"}
+                     "start_jigsaw_name", "dimension_padding", "liquid_settings", "pool_aliases"}
             if not set(own) <= known:
                 die(f"gen_jigsaw: {name} has the fields {sorted(set(own) - known)}: src/worldgen/jigsaw.cpp has no word for them")
             height = own["start_height"]
@@ -114,8 +117,14 @@ class JigsawTables:
             if liquid not in ("apply_waterlogging", "ignore_waterlogging"):
                 die(f"gen_jigsaw: {name} has the liquid settings {liquid}")
             want(own["start_pool"])
+            first_alias = len(self.alias_rows)
+            top_level = [self.alias(binding, name, want) for binding in own.get("pool_aliases", [])]
+            self.alias_rows += top_level
+            for row in top_level:
+                if row[1] == own["start_pool"]:
+                    die(f"gen_jigsaw: {name} has an alias for its own start pool: src/worldgen/jigsaw.cpp looks none up for that")
             self.structures.append((name, own["start_pool"], own.get("start_jigsaw_name"), int(own["size"]), low, high, bool(own["use_expansion_hack"]),
-                                    heightmap, horizontal, vertical, bottom, top, liquid == "apply_waterlogging"))
+                                    heightmap, horizontal, vertical, bottom, top, liquid == "apply_waterlogging", first_alias, len(top_level)))
         # The pools that can be come to, in the order they are found: a pool, what its templates' jigsaws name, its fallback.
         while open_pools:
             name = open_pools.pop(0)
@@ -135,6 +144,32 @@ class JigsawTables:
             self.pools.append((name, value["fallback"], by_weight))
             want(value["fallback"])
 
+    def alias(self, value: dict, where: str, want) -> tuple:
+        """A PoolAliasBinding: (kind, the pool's name it stands for, first, count, total weight). The pools it can name are wanted."""
+        kind = strip(value.get("type", ""))
+        full = lambda pool: pool if ":" in pool else "minecraft:" + pool
+        if kind == "direct" and set(value) == {"type", "alias", "target"}:
+            want(value["target"])
+            return ("kDirect", full(value["alias"]), full(value["target"]), 0, 0)
+        if kind == "random" and set(value) == {"type", "alias", "targets"}:
+            first = len(self.alias_entries)
+            for entry in value["targets"]:
+                want(entry["data"])
+                self.alias_entries.append((full(entry["data"]), 0, int(entry["weight"])))
+            return ("kRandom", full(value["alias"]), first, len(value["targets"]), sum(int(e["weight"]) for e in value["targets"]))
+        if kind == "random_group" and set(value) == {"type", "groups"}:
+            groups = []
+            for group in value["groups"]:
+                rows = [self.alias(binding, where, want) for binding in group["data"]]
+                if any(row[0] == "kRandomGroup" for row in rows):
+                    die(f"gen_jigsaw: {where} has a group of aliases within a group")
+                groups.append((len(self.alias_groups), len(rows), int(group["weight"])))
+                self.alias_groups += rows
+            first = len(self.alias_entries)
+            self.alias_entries += groups
+            return ("kRandomGroup", "", first, len(groups), sum(weight for _, _, weight in groups))
+        die(f"gen_jigsaw: {where} has an alias of pools written as {value}")
+
     def element(self, value: dict, tag: bytes | None, where: str, want) -> int:
         kind = strip(value.get("element_type", ""))
         if kind not in ELEMENT_TYPES:
@@ -151,10 +186,10 @@ class JigsawTables:
             location = value["location"] if ":" in value["location"] else "minecraft:" + value["location"]
             made = t.blob.all.get(location)
             if made is None:
-                # (The game has pools that name a template there is none of: such an element is an empty template - no
-                # blocks, no jigsaws, no size - which is what StructureTemplateManager.getOrCreate hands out.)
-                die(f"gen_jigsaw: {where} names the template {location}, which the game has none of: read what the game does with it")
-            if len(made["palettes"]) != 1:
+                # The game has a pool that names a template there is none of. StructureTemplateManager.getOrCreate hands
+                # out an empty template for it - no blocks, no jigsaws, a size of nothing - and so does the blob.
+                made = t.blob.all[location] = {"size": (0, 0, 0), "tags": [], "palettes": [], "entities": []}
+            if len(made["palettes"]) > 1:
                 die(f"gen_jigsaw: {location} is a piece of a jigsaw and has {len(made['palettes'])} palettes: its jigsaws would be drawn with one")
             a = t.template(location)
             processors = t.processor_list(value["processors"])
@@ -188,7 +223,7 @@ class JigsawTables:
             return 0
         if kind in ("kSingle", "kLegacySingle"):
             name = next(n for n, i in self.t.blob.ids.items() if i == a)
-            return self.t.blob.all[name]["size"][1]
+            return abs(self.t.blob.all[name]["size"][1] - 1) + 1   # (a template of no size has a box from -1 to 0)
         if kind == "kFeature":
             return 1
         return max(self.size_y(child) for child in self.children[first:first + count])
@@ -249,6 +284,22 @@ struct Structure {{
     i32 max_horizontal, max_vertical;  // JigsawStructure.MaxDistance
     i32 pad_bottom, pad_top;           // DimensionPadding
     bool waterlog;                     // LiquidSettings.APPLY_WATERLOGGING
+    u16 aliases, alias_count;          // kAliases: its PoolAliasBindings, in their order
+}};
+// A PoolAliasBinding: a name a jigsaw may say for a pool - a word of tpl::kNames, 0xFFFE if no jigsaw
+// says it - and the pool it stands for in one structure. kDirect: kPools[first]. kRandom: one of
+// kAliasEntries[first .. first + count), drawn by weight, whose `a` is the pool. kRandomGroup: one
+// such entry drawn, which is a group of bindings - kAliasGroups[a .. a + n) - all of which hold.
+enum class AliasKind : u8 {{ kDirect, kRandom, kRandomGroup }};
+struct Alias {{
+    AliasKind kind;
+    u16 alias;
+    u16 first, count;
+    i32 total;
+}};
+struct AliasEntry {{
+    u16 a, n;
+    i32 weight;
 }};
 
 inline constexpr Element kElements[{max(1, len(self.elements))}] = {{
@@ -296,14 +347,29 @@ inline constexpr u16 kStructureVoid = {t.blocks.state("minecraft:structure_void"
 // The jigsaw structures, by Structure::param of proto::gen::worldgen::structure.
 inline constexpr Structure kStructures[{max(1, len(self.structures))}] = {{
 """)
-        for name, pool, start_jigsaw, depth, low, high, hack, heightmap, horizontal, vertical, bottom, top_pad, waterlog in self.structures:
+        for name, pool, start_jigsaw, depth, low, high, hack, heightmap, horizontal, vertical, bottom, top_pad, waterlog, first_alias, alias_count in self.structures:
             pool = pool if ":" in pool else "minecraft:" + pool
             if pool not in self.pool_of:
                 die(f"gen_jigsaw: {name} starts with the pool {pool}, which there is none of")
             word = 0xFFFF if start_jigsaw is None else names.get(start_jigsaw, 0xFFFE)
             out.append(f"    {{{self.pool_of[pool]}, {word}, {depth}, {low}, {high}, {str(hack).lower()}, {'::proto::gen::worldgen::' + HEIGHTMAPS[heightmap] if heightmap else 0}, "
-                       f"{horizontal}, {vertical}, {bottom}, {top_pad}, {str(waterlog).lower()}}},  // {name}\n")
-        out.append("""};
+                       f"{horizontal}, {vertical}, {bottom}, {top_pad}, {str(waterlog).lower()}, {first_alias}, {alias_count}}},  // {name}\n")
+        out.append("};\n")
+
+        def pool_row(pool: str) -> int:
+            if pool not in self.pool_of:
+                die(f"gen_jigsaw: an alias names the pool {pool}, which there is none of")
+            return self.pool_of[pool]
+
+        def alias_row(row) -> str:
+            kind, alias, first, count, total = row
+            return f"{{AliasKind::{kind}, {names.get(alias, 0xFFFE)}, {pool_row(first) if kind == 'kDirect' else first}, {count}, {total}}}"
+
+        out.append(f"inline constexpr Alias kAliases[{max(1, len(self.alias_rows))}] = {{{', '.join(alias_row(r) for r in self.alias_rows)}}};\n")
+        out.append(f"inline constexpr Alias kAliasGroups[{max(1, len(self.alias_groups))}] = {{{', '.join(alias_row(r) for r in self.alias_groups)}}};\n")
+        out.append(f"inline constexpr AliasEntry kAliasEntries[{max(1, len(self.alias_entries))}] = {{"
+                   + ", ".join(f"{{{pool_row(a) if isinstance(a, str) else a}, {n}, {weight}}}" for a, n, weight in self.alias_entries) + "};\n")
+        out.append("""
 inline constexpr unsigned char kTagBytes[] = {
 #embed "worldgen_jigsaw.bin"
 };

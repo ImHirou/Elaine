@@ -108,9 +108,18 @@ fallbacks - their elements, the templates and the processors of those come into 
 the game's own (`pools.bin`). The assembly is `JigsawPlacement`'s, statement for statement: every list it shuffles is shuffled with the
 start's source in vanilla's order (templates of a pool, the four rotations, an element's jigsaws), room is a box less the boxes taken
 out of it (`Room`: what vanilla's `VoxelShape` is for boxes of whole blocks), and a piece that lies on the ground asks the column of
-terrain. What a family brings that is new - a mob of a template (`finalizeSpawn`'s draws from the region's source), a processor, a
-block entity, aliases of pools - stops the generator or is counted (`WORLDGEN_UNPORTED`) until it is written. The terrain gives way to
+terrain. The pools a structure gives other names (`pool_aliases`: trial chambers) are resolved once a start, by a source of the seed
+and the start's place (`Placer::resolve_aliases`). **A mob of a template** is kept as its tag, and what `Mob.finalizeSpawn` of its
+kind draws from the region's source is drawn (`finalize` in `template.cpp`, a kind a branch: Mob's own unless the template saved the
+mob with it, a variant, a colour, a horse's dice, a zombie's chain) - as in a world that is young, not hard and under a full moon; a
+kind that is not written is counted. What a family brings that is new - a mob, a processor, a rule test, a feature a pool places, a
+block that takes water its own way - stops the generator or is counted (`WORLDGEN_UNPORTED`) until it is written. The terrain gives way to
 a structure that asks for it in `make_base` (`collect_beard`: pieces and junctions in the order the chunk refers to the starts).
+**A chunk the probe says differs** is asked about once more before anything is mended: `structure_probe.py window <exe>
+<vanilla.json> <x,z>` replays the server's steps around it by `src/worldgen` and by the jar's own classes - the two the same, and
+the generator is the game's there; what the server has otherwise is something its flight recording does not tell (the eight chunks of
+the run that entered the villages were of this kind). A place can be held to the jar by itself too: `WORLDGEN_WIDE_AT=<seed>:<structure>:<x>:<z>`
+adds a wide site of one's own choosing to the golden script (with `WORLDGEN_SITES=0`, nothing else).
 **A server's order** is not all one order: a chunk a server read
 back from its file walks its references to one structure's starts in the order of a set made of the saved list
 (`References::collect(..., read_back)`), which no chunk of ours ever is - `structure_probe.py` finds out which chunks a recording

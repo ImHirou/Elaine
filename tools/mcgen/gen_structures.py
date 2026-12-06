@@ -44,7 +44,12 @@ PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid",
                                "igloo", "shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm",
                                "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
                                "ruined_portal_ocean", "ruined_portal_nether",
-                               "trail_ruins"}
+                               "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
+                               "village_plains", "village_desert", "village_savanna", "village_snowy", "village_taiga",
+                               *(f"abandoned_camp_{biome}" for biome in (
+                                   "bamboo_jungle", "birch_forest", "cherry_grove", "dappled_forest", "flower_forest", "forest", "meadow",
+                                   "old_growth_birch_forest", "old_growth_pine_taiga", "old_growth_spruce_taiga", "pale_garden", "savanna",
+                                   "snowy_taiga", "sparse_jungle", "swamp", "taiga", "windswept_forest", "wooded_badlands"))}
 
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
 PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT",
@@ -447,6 +452,53 @@ def cat_draws(vanilla) -> tuple[int, int]:
     return len(of_top), len(vanilla.entries("cat_sound_variant"))
 
 
+def village_draws(vanilla) -> tuple[int, int, int]:
+    """What the animals of a village's templates are drawn from as they are made (Mob.finalizeSpawn of each): how many
+    variants a cat can be where no structure decides it, under a full moon - a world is made as a young one, and the first
+    of its nights has one; how many sound variants a cow and a pig have. A cow and a pig are of one variant a biome
+    (of each priority the conditions are biomes that no two share, and one variant is for the rest), which is checked."""
+    cats = 0
+    for name in vanilla.entries("cat_variant"):
+        selectors = json.loads(vanilla.zip.read(f"data/minecraft/cat_variant/{strip(name)}.json"))["spawn_conditions"]
+        lowest = [s for s in selectors if s["priority"] == 0]
+        if any(s["priority"] not in (0, 1) for s in selectors) or len(lowest) != 1:
+            die(f"gen_structures: the cat variant {name} has priorities src/worldgen does not count by")
+        if any(s["priority"] == 1 and strip(s["condition"]["type"]) != "structure" for s in selectors):
+            die(f"gen_structures: the cat variant {name} comes first by something that is no structure")
+        condition = lowest[0].get("condition")
+        if condition is not None and (strip(condition["type"]) != "moon_brightness" or set(condition["range"]) != {"min"} or condition["range"]["min"] > 1.0):
+            die(f"gen_structures: the cat variant {name} is conditioned on {condition}: src/worldgen knows a moon that is bright enough")
+        cats += 1
+    def biomes(tag: str, depth: int = 0) -> set[str]:
+        path = f"data/minecraft/tags/worldgen/biome/{strip(tag)}.json"
+        if depth > 8 or path not in vanilla.names:
+            die(f"gen_structures: the biome tag {tag} is none, or is made of itself")
+        found: set[str] = set()
+        for v in json.loads(vanilla.zip.read(path))["values"]:
+            if isinstance(v, dict):
+                die(f"gen_structures: the biome tag {tag} has an entry that need not be there")
+            found |= biomes(v[1:], depth + 1) if v.startswith("#") else {strip(v)}
+        return found
+
+    for kind in ("cow_variant", "pig_variant"):
+        tags: list[set[str]] = []
+        rest = 0
+        for name in vanilla.entries(kind):
+            selectors = json.loads(vanilla.zip.read(f"data/minecraft/{kind}/{strip(name)}.json"))["spawn_conditions"]
+            if len(selectors) != 1:
+                die(f"gen_structures: the {kind} {name} has {len(selectors)} conditions: src/worldgen draws among one variant a biome")
+            condition = selectors[0].get("condition")
+            if condition is None and selectors[0]["priority"] == 0:
+                rest += 1
+            elif condition is not None and selectors[0]["priority"] == 1 and strip(condition["type"]) == "biome" and str(condition["biomes"]).startswith("#"):
+                tags.append(biomes(condition["biomes"][1:]))
+            else:
+                die(f"gen_structures: the {kind} {name} is conditioned as {selectors[0]}: src/worldgen draws among one variant a biome")
+        if rest != 1 or any(a & b for i, a in enumerate(tags) for b in tags[i + 1:]):
+            die(f"gen_structures: a biome can have more than one {kind}: src/worldgen draws among one")
+    return cats, len(vanilla.entries("cow_sound_variant")), len(vanilla.entries("pig_sound_variant"))
+
+
 def nautilus_draws(vanilla) -> None:
     """A zombie nautilus a drowned of an ocean ruin rides is one of one variant, whatever the biome
     (data/minecraft/zombie_nautilus_variant/: of each priority there is one) - which src/worldgen draws among."""
@@ -692,6 +744,13 @@ inline constexpr PortalSetup kPortalSetups[{max(1, len(t.portal_setups))}] = {{
 // stands in the hut can be (data/minecraft/cat_variant/: the ones of the highest priority there),
 // and so many sound variants.
 inline constexpr i32 kHutCatVariants = {variants}, kCatSoundVariants = {sounds};
+""")
+    cats, cow_sounds, pig_sounds = village_draws(vanilla)
+    out.append(f"""
+// The same of the animals that stand in a village's templates: the variants of a cat that no
+// structure decides, under a full moon (a world is made as a young one: its first night has one);
+// the sound variants of a cow and of a pig. (A cow and a pig are of one variant a biome.)
+inline constexpr i32 kVillageCatVariants = {cats}, kCowSoundVariants = {cow_sounds}, kPigSoundVariants = {pig_sounds};
 """)
     out.append("""
 }  // namespace proto::gen::worldgen::structure

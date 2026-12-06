@@ -383,6 +383,27 @@ u16 update_shape(Level& level, u16 state, i32 x, i32 y, i32 z, u32 direction, u1
             die_if_dry();
             return state;
         }
+        case ShapeOp::kPath:
+            // PathBlock: a path with something solid on it turns to dirt, a tick later.
+            if (direction == world::kUp && !survives_here()) block_tick();
+            return state;
+        case ShapeOp::kFenceGate: {
+            // FenceGateBlock: between walls - a wall on either of the sides it hangs from - it sits lower.
+            if (direction == world::kDown || direction == world::kUp) return state;
+            const u32 facing = prop::direction_of(prop::get(state, Prop::kHorizontalFacing));
+            const bool faces_along_z = facing == world::kNorth || facing == world::kSouth;
+            const bool beside = direction == world::kWest || direction == world::kEast;
+            if (faces_along_z != beside) return state;
+            const u32 other = world::opposite(direction);
+            const bool in_wall = state_in(ft::kSetWalls, neighbour) ||
+                                 state_in(ft::kSetWalls, level.block(x + world::kStepX[other], y, z + world::kStepZ[other]));
+            return prop::with_flag(state, Prop::kInWall, in_wall);
+        }
+        case ShapeOp::kCampfire:
+            // CampfireBlock: its smoke rises higher over a bale of hay.
+            if (prop::flag(state, Prop::kWaterlogged)) water_tick();
+            if (direction != world::kDown) return state;
+            return prop::with_flag(state, Prop::kSignalFire, world::block_of(neighbour) == world::block_of(blk::kHayBlock));
         case ShapeOp::kDeadCoral:
             // BaseCoralPlantTypeBlock: dead coral stays while it has something to stand on.
             if (prop::flag(state, Prop::kWaterlogged)) water_tick();

@@ -59,6 +59,9 @@ bool survives(Level& level, const proto::gen::worldgen::feature::Survive& rule, 
             if (state_in(rule.a, below)) return true;
             return level.raw_brightness(x, y, z) < 13 && state_in(rule.b, below);
         }
+        case ft::SurviveOp::kCrop:
+            // CropBlock: in the light, on farmland.
+            return level.raw_brightness(x, y, z) >= 8 && state_in(rule.a, level.block(x, y - 1, z));
         case ft::SurviveOp::kUnported: break;
     }
     DCHECK(false);  // (what asks a rule that is not ported is not placed)

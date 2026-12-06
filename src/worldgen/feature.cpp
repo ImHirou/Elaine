@@ -346,6 +346,7 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kBlockColumn: return place_block_column(ft::kColumns[f.a], random, at);
         case ft::FeatureType::kBamboo: return place_bamboo(ft::kBamboos[f.a], random, at);
         case ft::FeatureType::kVines: return place_vines(f.a, at);
+        case ft::FeatureType::kBlockPile: return place_block_pile(ft::kProviders[f.a], random, at);
         case ft::FeatureType::kCoralTree: return place_coral_tree(f.a, random, at);
         case ft::FeatureType::kCoralClaw: return place_coral_claw(f.a, random, at);
         case ft::FeatureType::kHugeBrownMushroom: return place_huge_mushroom(ft::kMushrooms[f.a], false, random, at);
@@ -773,6 +774,38 @@ bool Decorator::place_bamboo(const ft::Bamboo& bamboo, FeatureRandom& random, Po
         region.set_block(origin.x, y - 1, origin.z, bamboo.top_large, 2);
         region.set_block(origin.x, y - 2, origin.z, bamboo.top_small, 2);
     }
+    return true;
+}
+
+// BlockPileFeature (a village's hay, melons, snow): a heap two blocks high around a place, thinner
+// further out - each block where there is air over something firm, or, by the toss of a coin, over a path.
+bool Decorator::place_block_pile(const ft::Provider& provider, FeatureRandom& random, Pos o) {
+    Region& region = region_;
+    if (o.y < Region::kMinY + 5) return false;
+    const i32 xr = 2 + random.next_int(2);
+    const i32 zr = 2 + random.next_int(2);
+    const auto try_place = [&](i32 x, i32 y, i32 z) {
+        if (!world::is_air(region.block(x, y, z))) return;
+        const u16 below = region.block(x, y - 1, z);
+        const bool may = world::block_of(below) == world::block_of(blk::kDirtPath)
+                             ? random.next_boolean()
+                             : in_state_set(ft::kSetSturdy[world::kUp], below);
+        if (!may) return;
+        const i32 made = optional_state(provider, random, {x, y, z});
+        DCHECK(made >= 0);  // (the providers of the piles always say something)
+        if (made >= 0) region.set_block(x, y, z, static_cast<u16>(made), 260);
+    };
+    // (BlockPos.betweenClosed: x goes fastest, then y, then z.)
+    for (i32 z = o.z - zr; z <= o.z + zr; ++z)
+        for (i32 y = o.y; y <= o.y + 1; ++y)
+            for (i32 x = o.x - xr; x <= o.x + xr; ++x) {
+                const i32 xd = o.x - x, zd = o.z - z;
+                const float far = random.next_float() * 10.0f;
+                if (!(static_cast<float>(xd * xd + zd * zd) > far - random.next_float() * 6.0f))
+                    try_place(x, y, z);
+                else if (static_cast<double>(random.next_float()) < 0.031)
+                    try_place(x, y, z);
+            }
     return true;
 }
 

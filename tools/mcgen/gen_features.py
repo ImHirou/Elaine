@@ -51,7 +51,7 @@ PORTED_FEATURES = {
     "vegetation_patch": "kVegetationPatch", "waterlogged_vegetation_patch": "kVegetationPatch", "root_system": "kRootSystem",
     "speleothem": "kSpeleothem", "speleothem_cluster": "kSpeleothemCluster", "large_dripstone": "kLargeDripstone", "geode": "kGeode",
     "multiface_growth": "kMultifaceGrowth", "sculk_patch": "kSculkPatch", "monster_room": "kMonsterRoom",
-    "template": "kTemplate", "fossil": "kFossil",
+    "template": "kTemplate", "fossil": "kFossil", "block_pile": "kBlockPile",
 }
 # ...and the types of the overworld that wait for theirs: none now. A type in neither list stops the run.
 UNPORTED_FEATURES: set[str] = set()
@@ -469,6 +469,9 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             beside = named(sets.fluids_in("#minecraft:supports_sugar_cane_adjacently") | sets.block_tag("minecraft:supports_sugar_cane_adjacently"),
                            "sugar cane has beside its ground")
             return ("kSugarCane", named(own, "of sugar cane"), named(sets.block_tag("minecraft:supports_sugar_cane"), "sugar cane stands on"), beside), True
+        if "CropBlock" in self.classes[name] and of["class"] in ("CropBlock", "PotatoBlock", "CarrotBlock", "BeetrootBlock"):
+            # CropBlock.canSurvive, which none of these has another of: on farmland, in the light.
+            return ("kCrop", named(sets.block_tag("minecraft:supports_crops"), "crops stand on"), 0, 0), True
         if cls == "MushroomBlock":
             return ("kMushroom", named(sets.block_tag("minecraft:overrides_mushroom_light_requirement"), "a mushroom needs no dark on"),
                     named(sets.facts["solid_render"], "of whole blocks that let no light through"), 0), True
@@ -676,6 +679,16 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         if kind == "block_match":
             need("block")
             return ("in", self.sets.of_blocks({value["block"]}), value)
+        if kind == "blockstate_match":
+            need("block_state")
+            return ("in", 1 << self.blocks.state(value["block_state"]), value)
+        if kind == "random_blockstate_match" and drawn:
+            # RandomBlockStateMatchTest: the same of one state.
+            need("block_state", "probability")
+            same = {"predicate_type": "minecraft:blockstate_match", "block_state": value["block_state"]}
+            self.extra_tests.append(same)
+            return ("row", ("kRandomStateIn", self.sets.keep(1 << self.blocks.state(value["block_state"]), same),
+                            struct.unpack("<i", struct.pack("<f", float(value["probability"])))[0]))
         if kind == "random_block_match" and drawn:
             # RandomBlockMatchTest: of the block, and a draw under the probability - made only where it is the block.
             need("block", "probability")
@@ -962,6 +975,11 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             under = self.sets.keep(self.sets.block_tag("minecraft:beneath_bamboo_podzol_replaceable"), "kSet podzol takes the place of under bamboo")
             row = ("kBamboo", self.bamboos.run([(float(value["probability"]), rule, stalk(), stalk(leaves="large", stage="1"), stalk(leaves="large"),
                                                  stalk(leaves="small"), self.blocks.state("minecraft:podzol"), under)]), 0, 0)
+        elif kind == "block_pile":
+            self.need(kind, value, {"state_provider"})
+            provider, has = self.provider(value["state_provider"])
+            parts = parts and has
+            row = ("kBlockPile", provider, 0, 0)
         elif kind == "vines":
             self.need(kind, value, set())
             # Direction.values() without DOWN: the vine that hangs on that side of its block.
@@ -1137,13 +1155,13 @@ struct Modifier {
 // one of kProviderStates[a .. a + 5), a vine on the side up, north, south, west, east. kCoralTree,
 // kCoralClaw: of the placed feature a, block by block. kHugeBrownMushroom, kHugeRedMushroom:
 // kMushrooms[a]. kTree: kTrees[a]. kFallenTree: kFallenTrees[a]. kTemplate: kTemplateFeatures[a]. kFossil:
-// kFossils[a]. kUnported: a type that waits for its code.
+// kFossils[a]. kBlockPile: of what the provider a gives. kUnported: a type that waits for its code.
 enum class FeatureType : u8 {
     kUnported, kNoOp, kRandomSelector, kSimpleRandomSelector, kWeightedRandomSelector, kRandomBooleanSelector, kSequence, kOverlay,
     kOre, kDisk, kUnderwaterMagma, kBlockBlob, kSpring, kLake, kBlueIce, kSpike, kIceberg, kFreezeTopLayer, kSimpleBlock,
     kBlockColumn, kBamboo, kVines, kCoralTree, kCoralClaw, kHugeBrownMushroom, kHugeRedMushroom, kTree, kFallenTree,
     kVegetationPatch, kRootSystem, kSpeleothem, kSpeleothemCluster, kLargeDripstone, kGeode, kMultifaceGrowth, kSculkPatch,
-    kMonsterRoom, kTemplate, kFossil,
+    kMonsterRoom, kTemplate, kFossil, kBlockPile,
 };
 struct Feature {
     FeatureType type;
@@ -1230,7 +1248,7 @@ struct NoiseProvider {
 // four sides. kSmallDripleaf: the block below is of set a, or the place holds a block of set b and
 // the block below is of set c. kMushroom: the block below is of set a, or it is dark enough and
 // that block is of set b. kUnported: a class that waits for its code.
-enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kUnported };
+enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kCrop, kUnported };
 struct Survive {
     SurviveOp op;
     u32 a, b, c;
@@ -1449,6 +1467,8 @@ struct Placed {
         ("kSetContinuousGeyser", "under which potent sulfur erupts without end", tag("causes_continuous_geyser_eruptions")),
         ("kSetPeriodicGeyser", "under which potent sulfur erupts now and then", tag("causes_periodic_geyser_eruptions")),
         ("kSetCampfires", "of campfires", tag("campfires")),                                                         # CampfireBlock.placeLiquid
+        ("kSetCandles", "of candles", tag("candles")),                                                               # CandleBlock.placeLiquid
+        ("kSetWalls", "of walls", tag("walls")),                                                                     # FenceGateBlock.isWall
         ("kSetShapeFull", "whose shape is a whole block", sets.facts["shape_full"]),                                # Block.isShapeFullBlock(state.getShape())
         ("kSetHangsChain", "a mineshaft hangs a chain from",                                                         # MineShaftCorridor.canHangChainBelow
          sets.facts["sturdy_center_down"] & ~tag("unstable_bottom_center") & ~falling_blocks(t)),
