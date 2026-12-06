@@ -6200,6 +6200,106 @@ def powder_snow(srv: Server):
     assert blocks.get((3, -58, 5)) == mc.BLOCK["kSand"] and (3, -59, 5) not in blocks, blocks
 
 
+@test()
+def conduit():
+    """A conduit in water, inside a ring of prismarine, wakes at its next look - every fortieth tick of the game -
+    and gives those in the water conduit power; inside all three rings it hunts what is hostile and in the water:
+    four points of magic a look, and whom it hunts is what it tells its viewers and what it keeps
+    (ConduitBlockEntity.serverTick). Without water all about it, it sleeps again."""
+    world = tempfile.mkdtemp(prefix="world-conduit-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        ja = join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        S, at, middle = mc.SOUND, (16, -54, 16), (16.5, -53.5, 16.5)
+
+        def said(line: str) -> dict:
+            got = run_command(a, line)["said"]
+            assert len(got) == 1, (line, got)
+            return got[0]
+
+        def heard(since: int) -> list:
+            return [snd[0] for snd in a.sounds[since:] if snd[1] == 4 and snd[2] == middle and snd[3:] == (1.0, 1.0)]
+
+        def ring(axis: int) -> None:      # the sixteen blocks two away from it, around one axis
+            for u in range(-2, 3):
+                for v in range(-2, 3):
+                    if max(abs(u), abs(v)) == 2:
+                        pos = [at[0], at[1], at[2]]
+                        pos[(axis + 1) % 3] += u
+                        pos[(axis + 2) % 3] += v
+                        run_command(a, "setblock %d %d %d prismarine" % tuple(pos))
+
+        # A tank of glass full of water, the conduit in the middle of it: nothing, until it has a ring.
+        for line in ("fill 12 -59 12 20 -49 20 glass", "fill 13 -58 13 19 -50 19 water"):
+            run_command(a, line)
+        assert run_command(a, "setblock 16 -54 16 conduit")["blocks"] == {at: mc.BLOCK["kConduit"]}
+        mark = len(a.sounds)
+        step_game(a, 40)
+        assert heard(mark) == []
+        ring(0)
+        mark = len(a.sounds)
+        step_game(a, 40)
+        assert S["kBlockConduitActivate"] in heard(mark) and S["kBlockConduitAmbientShort"] in heard(mark), a.sounds[mark:]
+        # Alice in the water: conduit power, thirteen seconds of it, ambient. A zombie in the water: left alone,
+        # with one ring.
+        assert len(run_command(a, "tp 16.5 -57.5 18.5", ticks=6)["teleports"]) == 1
+        run_command(a, "summon zombie 16.5 -58 14.5")
+        step_game(a, 40)
+        amplifier, duration, flags = a.effects[ja["login"]["entity_id"]][mc.EFFECT["kConduitPower"]]
+        assert amplifier == 0 and 200 < duration <= 260 and flags == 1 | 2 | 4, (amplifier, duration, flags)
+        health = lambda: tag_numbers(shown(said("data get entity @e[type=zombie,limit=1] Health")["with"][-1]))[0]
+        assert health() == 20.0
+        assert "Target" not in shown(said("data get block 16 -54 16")["with"][-1])
+        # All three rings - forty-two blocks: it hunts.
+        ring(1)
+        ring(2)
+        mark = len(a.sounds)
+        step_game(a, 40)
+        assert health() == 16.0
+        assert any(snd[0] == S["kBlockConduitAttackTarget"] and snd[1] == 4 for snd in a.sounds[mark:]), a.sounds[mark:]
+        hunted = shown(said("data get block 16 -54 16")["with"][-1])
+        assert re.search(r"Target: \[I; -?\d+, -?\d+, -?\d+, -?\d+\]", hunted) and 'id: "minecraft:conduit"' in hunted, hunted
+        step_game(a, 40)
+        assert health() == 12.0
+
+        # It is kept with whom it hunts, and hunts on.
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol", view=3)
+        c.send("player_loaded")
+        settle(c, ticks=4)
+        mark = len(srv.read_log())
+        srv.console("data get block 16 -54 16")
+        kept = srv.wait_log("16, -54, 16 has the following block data", since=mark)[mark:]
+        assert re.search(r"Target: \[I; -?\d+", kept), kept
+        make_op(srv, c, "Carol")
+        a = c
+        until(c, lambda _: health() < 12.0, ticks=200)
+        # A stone in the water about it: at its next look it is asleep, and hunts nobody.
+        run_command(c, "tick freeze")
+        run_command(c, "setblock 16 -53 16 stone")
+        mark = len(c.sounds)
+        step_game(c, 40)
+        assert S["kBlockConduitDeactivate"] in heard(mark), c.sounds[mark:]
+        left = health()
+        step_game(c, 80)
+        assert health() == left
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 LAVA_FIZZ = 1501    # LevelEvent.LAVA_FIZZ
 
 

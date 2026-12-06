@@ -695,7 +695,8 @@ bool Game::can_apply_item_to_block(u32 block, const ItemStack& stack) {
     if (!stack.patch()) return true;
     const u32 kind = world::block_info(block).kind;
     const item::Patches::Found data = item::effective(stack, item::component::kBlockEntityData);
-    if (data.state != item::Patches::State::kSet || (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind)))
+    if (data.state != item::Patches::State::kSet ||
+        (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit))
         return true;
     proto::Reader r(data.value);
     if (r.varint() != world::block_info(block).block_entity) return true;  // of another type: not looked at
@@ -733,7 +734,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     const bool chest = chest_kind(kind);
-    if (!chest && kind != block_kind::kFurnace && !sign_kind(kind)) return;
+    if (!chest && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit) return;
     bool changed = false;
     std::string why;
     // ---- updateCustomBlockEntityTag: TypedEntityData.loadInto - what it saves, with the item's tag put over it
@@ -788,6 +789,9 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         sign_changed(ref->data);
         return;
     }
+    // (A conduit takes nothing of the stack itself - no applyImplicitComponents - and the components a stack of it
+    // carries besides, which a vanilla one keeps as they are, are not kept here.)
+    if (kind == block_kind::kConduit) return;
     // ---- updateBlockEntityComponents: BlockEntity.applyComponents. What the block entity takes
     // for itself (applyImplicitComponents): its name, its lock, what it holds...
     ItemStack* const items = chest ? chests_[ref->data].items : furnaces_[ref->data].items;

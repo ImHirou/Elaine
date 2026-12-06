@@ -477,7 +477,7 @@ BLOCK_FLAGS = [
     ("kPlaceLeaves", 36, "LeavesBlock: persistent, wet in water, as far from a log as what is around it says (props::leaves)"),
     ("kPlacePropagule", 37, "MangrovePropaguleBlock: standing, of the last age, wet in water (props::propagule)"),
     ("kPlaceCoralBlock", 38, "CoralBlock: the default state - and a tick to die at, where no water touches it"),
-    ("kPlaceCoral", 39, "BaseCoralPlantTypeBlock: wet in water that fills its place (props::waterlogged)"),
+    ("kPlaceCoral", 39, "BaseCoralPlantTypeBlock, ConduitBlock: wet in water that fills its place (props::waterlogged)"),
     ("kPlaceCoralFan", 40, "a coral fan's StandingAndWallBlockItem: standing, or on the first wall the player looks at that "
                            "holds it, wet in water that fills its place; alt = the standing block's first state, the wall block's"),
     ("kPlaceSeagrass", 41, "SeagrassBlock: only in water that fills its place"),
@@ -2157,6 +2157,12 @@ namespace proto::gen {
                           ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
                           "};  // " + ", ".join(m.split(":", 1)[1] for m in members) + "\n")
     meal_table.append("}  // namespace bubbles\n\n")
+    # ConduitBlockEntity.updateShape: the blocks its frame is counted in (#conduit_effect_block), as block ids.
+    frame = sorted(by_id[i]["name"] for i in tagged("conduit_effect_block"))
+    meal_table.append("// What a conduit's frame is made of (block ids): #conduit_effect_block.\nnamespace conduit {\n"
+                      f"inline constexpr unsigned short kFrame[{len(frame)}] = {{" +
+                      ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in frame) +
+                      "};  // " + ", ".join(m.split(":", 1)[1] for m in frame) + "\n}  // namespace conduit\n\n")
     if sum(1 for x in ext_blocks if (ported_of[x["name"]] or (None,))[0] == "kCoralBlock") != len(tagged("coral_blocks")):
         die("#coral_blocks holds a block that is no CoralBlock: a sea pickle reads the tag off the kind")
     if no_bone_meal:
@@ -2738,6 +2744,7 @@ struct Info {
     bool ageable;                     // extends AgeableMob and can be a baby (AgeableMob.canBeABaby): it saves an age
     bool op_only_data;                // EntityType.onlyOpCanSetNbt: a spawn egg's tag is put on it for an operator only
     bool prevents_rest;               // a Monster whose isPreventingPlayerRest is true: nobody sleeps with it near
+    bool enemy;                       // implements Enemy: what a conduit hunts
 };
 
 inline constexpr Info kInfo[kCount] = {
@@ -2745,9 +2752,10 @@ inline constexpr Info kInfo[kCount] = {
     for i in range(len(rows)):
         name, width, height, eye, tracking, interval, deltas, living, _ = rows[i]
         mob, ageable, prevents_rest = saved[i]
+        enemy = "Enemy" in game.get("minecraft:" + name, {}).get("interfaces", ())
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
                    f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
-                   f"{str(prevents_rest).lower()}}},  // {name}\n")
+                   f"{str(prevents_rest).lower()}, {str(enemy).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

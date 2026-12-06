@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 997 blocks today. This file is that list, block class by block class,
+of what is **done**: 998 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (48 of 53 blocks)
+## 5. Fluids (49 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -292,7 +292,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   bubble_column
 - [ ] **CauldronBlock** (1) - `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   cauldron
-- [ ] **ConduitBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `updateShape`  
+- [x] **ConduitBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `updateShape`  
   conduit
 - [x] **FrostedIceBlock** (1) - `getCloneItemStack`, `neighborChanged`, `onPlace`, `playerDestroy`, `randomTick`, `tick`  
   frosted_ice

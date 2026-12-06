@@ -218,6 +218,13 @@ PORTED_BLOCKS = {
     "PowderSnowBlock": ("kPowderSnow", "kPlaceDefault", {
         "entityInside", "getCollisionShape", "getEntityInsideCollisionShape", "getVisualShape", "isPathfindable", "skipRendering",
         "fallOn"}, "SolidBucketItem"),
+    # The conduit: wet where it is placed in water that fills its place; its updateShape asks for the tick of
+    # that water and no more (NO_SHAPE_HOOK). What it does is its block entity's (ConduitBlockEntity:
+    # server/conduits.cpp). getMenuProvider and triggerEvent are BaseEntityBlock's, which ask the block entity:
+    # it has no menu and takes no block event.
+    "ConduitBlock": ("kConduit", "kPlaceCoral", {
+        "getFluidState", "getMenuProvider", "getShape", "isPathfindable", "triggerEvent", "updateShape",
+        "createBlockStateDefinition", "getStateForPlacement"}),
     # ---- the sponge: it takes up the water around it when it is placed and when a block beside it
     # changes (SpongeBlock.tryAbsorbWater: server/fluids.cpp). A wet one dries where water does not stay.
     "SpongeBlock": ("kSponge", "kPlaceDefault", {"neighborChanged", "onPlace"}),
@@ -432,7 +439,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
                "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot", "kCoralBlock", "kCoral",
-               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce", "kPowderSnow"]
+               "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce", "kPowderSnow", "kConduit"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -450,7 +457,7 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
 # (ticks.scheduleTick(pos, Fluids.WATER, ...), then super): their dry states carry no kHookShape,
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
-                 "TrapDoorBlock"}
+                 "TrapDoorBlock", "ConduitBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -516,7 +523,7 @@ FAMILY_LAYOUTS = {
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
     "waterlogged": ({"WaterloggedTransparentBlock", "WeatheringCopperGrateBlock", "BarrierBlock", "HeavyCoreBlock",
                      "MangroveRootsBlock", "HangingRootsBlock", "BaseCoralPlantBlock", "CoralPlantBlock", "BaseCoralFanBlock",
-                     "CoralFanBlock"}, [_WET]),
+                     "CoralFanBlock", "ConduitBlock"}, [_WET]),
     "coral_wall_fan": ({"BaseCoralWallFanBlock", "CoralWallFanBlock"}, [("facing", _HORIZONTAL), _WET]),
     "sea_pickle": ({"SeaPickleBlock"}, [("pickles", _FOUR), _WET]),
     "mushroom": ({"HugeMushroomBlock"}, [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL),
@@ -562,6 +569,8 @@ SOUNDS = ["block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an 
           "entity.generic.splash", "entity.hostile.splash", "entity.axolotl.splash", "entity.generic.extinguish_fire",
           "entity.generic.burn", "item.bucket.fill", "item.bucket.empty", "item.bucket.fill_lava", "item.bucket.empty_lava",
           "item.bucket.fill_powder_snow", "item.bucket.empty_powder_snow",
+          "block.conduit.activate", "block.conduit.deactivate", "block.conduit.ambient", "block.conduit.ambient.short",
+          "block.conduit.attack.target",
           "block.fire.extinguish",
           # (eating: the sound of a consumable is its row's, gen_food; these are the game's own and the tests')
           "entity.generic.eat", "entity.player.burp", "item.chorus_fruit.teleport", "item.honey_bottle.drink",

@@ -127,7 +127,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
             if (spill) drop_contents(pos, furnaces_[gone].items, Furnace::kSlots);
-        } else if (sign_kind(gone_kind)) {  // nothing to spill, nobody to tell: it is gone at once
+        } else if (sign_kind(gone_kind) || gone_kind == block_kind::kConduit) {  // nothing to spill, nobody to tell: gone at once
             free_block_entity(gone_kind, gone);
             gone_kind = block_kind::kPlain;
         }
@@ -136,11 +136,13 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     // have one, and it tells comparators.)
     if (!(flags & kUpdateSkipOnPlace)) on_place(state, pos, old);
     // EntityBlock.newBlockEntity - if the block is still the one that was set, and has none yet.
-    if (old_block != new_block && (chest_kind(now.kind) || now.kind == block_kind::kFurnace || sign_kind(now.kind)) &&
+    if (old_block != new_block &&
+        (chest_kind(now.kind) || now.kind == block_kind::kFurnace || sign_kind(now.kind) || now.kind == block_kind::kConduit) &&
         world::block_of(world_.block(pos.x, pos.y, pos.z)) == new_block && !(kept && world_.block_entity(pos.x, pos.y, pos.z))) {
-        const u32 data = chest_kind(now.kind)  ? new_chest(pos)
-                         : sign_kind(now.kind) ? new_sign(pos)
-                                               : new_furnace(pos, cooker_of(now.block_entity));
+        const u32 data = chest_kind(now.kind)               ? new_chest(pos)
+                         : sign_kind(now.kind)              ? new_sign(pos)
+                         : now.kind == block_kind::kConduit ? new_conduit(pos)
+                                                            : new_furnace(pos, cooker_of(now.block_entity));
         world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
     }

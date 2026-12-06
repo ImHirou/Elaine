@@ -1161,6 +1161,13 @@ class Game {
     void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1);
     void run_block_events();
     void tick_furnaces();
+    // ---- conduits (server/conduits.cpp)
+    u32 new_conduit(proto::BlockPos pos);
+    void tick_conduits();
+    u32 conduit_frame(const Conduit& c) const;
+    void conduit_effects(const Conduit& c, u32 frame);
+    void conduit_hunt(Conduit& c, bool may_hunt);
+    void show_conduit(u32 data);
     void drop_contents(proto::BlockPos pos, ItemStack* items, u32 n);
     // A chest that names a loot table (RandomizableContainer): is it still to be filled, the
     // filling - once, before whatever looks into it or spills it - and what a spectator is told
@@ -1412,6 +1419,8 @@ class Game {
     std::vector<u32> chest_free_, furnace_free_;
     std::vector<Sign> signs_;
     std::vector<u32> sign_free_;
+    std::vector<Conduit> conduits_;  // walked every tick (tick_conduits): each looks around every fortieth
+    std::vector<u32> conduit_free_;
     std::vector<u32> editing_signs_;  // the signs somebody may write on just now (tick_signs)
     u32 last_use_face_ = 0;           // the face of the block that is being clicked (BlockHitResult.getDirection)
     std::vector<BlockEventData> block_events_;

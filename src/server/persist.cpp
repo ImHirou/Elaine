@@ -122,6 +122,10 @@ void Game::free_block_entity(u32 kind, u32 data) {
         free_kept(signs_[data].keep);
         signs_[data] = {};  // (tick_signs finds it dead, if somebody was writing on it)
         sign_free_.push_back(data);
+    } else if (kind == block_kind::kConduit) {
+        free_kept(conduits_[data].keep);
+        conduits_[data] = {};
+        conduit_free_.push_back(data);
     }
 }
 
@@ -165,12 +169,20 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
         const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
         const bool opaque = (be.data & kOpaqueBlockEntity) != 0;
         put_block_entity(out, be.xz, be.y, be.type,
-                         opaque             ? kKept
-                         : chest_kind(kind) ? kChest
-                         : sign_kind(kind)  ? kSign
-                                            : kFurnace);
+                         opaque                         ? kKept
+                         : chest_kind(kind)             ? kChest
+                         : sign_kind(kind)              ? kSign
+                         : kind == block_kind::kConduit ? kConduit
+                                                        : kFurnace);
         if (opaque) {
             kept(be.data & ~kOpaqueBlockEntity);
+        } else if (kind == block_kind::kConduit) {  // whom it hunts (ConduitBlockEntity.saveAdditional: Target)
+            const Conduit& conduit = conduits_[be.data];
+            u8* p = out.reserve(17);
+            p = put_u8(p, conduit.hunting ? 1 : 0);
+            if (conduit.hunting) p = put_uuid(p, conduit.target);
+            out.commit(p);
+            kept(conduit.keep);
         } else if (sign_kind(kind)) {
             const Sign& sign = signs_[be.data];
             *out.reserve(1) = static_cast<u8>((sign.waxed ? kSignWaxed : 0) | (sign.allow_op ? kSignAllowsOp : 0));
@@ -225,6 +237,8 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_furnace(pos, cooker_of(type)));
         } else if (tag.empty() && sign_kind(info.kind)) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_sign(pos));
+        } else if (tag.empty() && info.kind == block_kind::kConduit) {
+            world_.add_block_entity(pos.x, pos.y, pos.z, type, new_conduit(pos));
         } else {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         }
@@ -312,6 +326,16 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             signs_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             show_sign(data);  // its text, for the chunk's packet
+        } else if (record == kConduit) {
+            const bool hunting = r.u8v() != 0;
+            const Uuid target = hunting ? r.uuid() : Uuid{};
+            const std::span<const u8> tag = r.bytes(r.varint());
+            if (!r.ok || !fits || kind != block_kind::kConduit) continue;
+            const u32 data = new_conduit(pos);
+            conduits_[data].hunting = hunting, conduits_[data].target = target;
+            conduits_[data].keep = keep(tag);
+            world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+            if (hunting) show_conduit(data);  // whom it hunts, for the chunk's packet
         } else {
             r.ok = false;
         }

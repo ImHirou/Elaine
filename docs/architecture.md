@@ -2825,7 +2825,7 @@ none - which is all it does on a vanilla server in a world without one), hero of
 (no loot table here has bonus rolls: the generator stops at one), oozing (two slimes of a size; a
 slime has no size here, so none is made), and night vision, nausea, darkness, which only a client
 makes something of. Splash and lingering potions and tipped arrows want things that fly; the
-beacon and the conduit are block entities that are not ported; what a mob gives its victim wants
+beacon is a block entity that is not ported (the conduit is: `server/conduits.cpp`); what a mob gives its victim wants
 a brain.
 
 A player's body is not moved by the server (see "A player's body"): its levitation, its jump and

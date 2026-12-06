@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What block entities hold: a chest's 27 stacks (a barrel's too), a furnace's three and its
 // timers - of the furnace, the smoker and the blast furnace, which are one block entity that
-// cooks by three sets of recipes.
+// cooks by three sets of recipes - a sign's texts, a conduit's prey.
 //
 // Plain data and functions over it - no world, no packets - so that a furnace runs in a unit
 // test and in a benchmark. Where it is in the world, who has it open and what its ticking does
@@ -85,6 +85,17 @@ struct Sign {
     Uuid editor{};   // playerWhoMayEdit, while `editing`
     bool editing = false, waxed = false;
     bool allow_op = false;  // allow_op_features: the click commands of its lines are run
+    bool alive = false;
+};
+
+// A conduit (ConduitBlockEntity): what it found around it when it last looked, and whom it hunts.
+struct Conduit {
+    i32 x = 0, y = 0, z = 0;
+    Uuid target{};  // destroyTarget, while `hunting`
+    bool hunting = false;
+    bool active = false;   // isActive: water all around it and a frame of sixteen blocks or more, as of its last look
+    i64 next_ambient = 0;  // nextAmbientSoundActivation
+    u32 keep = ~0u;        // its components, as a tag: as Chest::keep
     bool alive = false;
 };
 

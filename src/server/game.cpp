@@ -244,6 +244,7 @@ void Game::run(const std::atomic<bool>& stop) {
         sync_menus();
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
+            if (UNLIKELY(!conduits_.empty())) tick_conduits();
             if (UNLIKELY(!editing_signs_.empty())) tick_signs();
         }
         tick_players();

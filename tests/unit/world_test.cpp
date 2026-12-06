@@ -825,11 +825,25 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
             ASSERT_TRUE(block_of(info.alt[0]) == b || block_of(info.alt[1]) == b) << block_name(b);
             // facing: four walls - of a sign with and without water in it
             ASSERT_EQ(block_info_of(info.alt[1]).state_count, kind == block_flag::kPlaceTorch ? 4u : 8u) << block_name(b);
+        } else if (kind == block_flag::kPlaceCoralFan) {
+            // A coral fan and its wall fan share an item too; both have water in them first, and what each dies
+            // into - the dead have none - has the states it has.
+            const ItemInfo& item = item_info(info.item);
+            ASSERT_TRUE(item.flags & item_flag::kStandingAndWall) << block_name(b);
+            ASSERT_EQ(info.alt[0], block_info(item.block).first_state) << block_name(b);
+            ASSERT_TRUE(block_of(info.alt[0]) == b || block_of(info.alt[1]) == b) << block_name(b);
+            ASSERT_EQ(block_info_of(info.alt[0]).state_count, 2u) << block_name(b);
+            ASSERT_EQ(block_info_of(info.alt[1]).state_count, 8u) << block_name(b);
+            if (info.alt[2]) ASSERT_EQ(block_info_of(info.alt[2]).state_count, info.state_count) << block_name(b);
         } else {
             // Placeable: its item is a plain block item that places exactly this block - or, of a block of
-            // two halves, one that clears the block above first (DoubleHighBlockItem).
+            // two halves, one that clears the block above first (DoubleHighBlockItem); powder snow's is its bucket
+            // (SolidBucketItem).
             ASSERT_EQ(item_info(info.item).block, b) << block_name(b);
-            ASSERT_TRUE(item_info(info.item).flags & (item_flag::kPlainBlockItem | item_flag::kDoubleHigh)) << block_name(b);
+            ASSERT_TRUE((item_info(info.item).flags & (item_flag::kPlainBlockItem | item_flag::kDoubleHigh)) ||
+                        (item_info(info.item).kind == proto::gen::item_kind::kSolidBucket &&
+                         info.kind == proto::gen::block_kind::kPowderSnow))
+                << block_name(b);
             if (item_info(info.item).flags & item_flag::kDoubleHigh)
                 ASSERT_TRUE(kind == block_flag::kPlaceDoor || kind == block_flag::kPlaceDoublePlant ||
                             kind == block_flag::kPlaceDripleaf)
@@ -837,10 +851,11 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         }
         ASSERT_FALSE(info.flags & block_flag::kGameMaster) << block_name(b);
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
-        // that of what lies four to a block (SegmentableBlock: Game::place_block), and the vine's (there too).
-        ASSERT_EQ((info.flags & block_flag::kCustomReplace) != 0, info.kind == proto::gen::block_kind::kSlab ||
-                                                                      info.kind == proto::gen::block_kind::kSegmented ||
-                                                                      info.kind == proto::gen::block_kind::kVine)
+        // that of what lies four to a block (SegmentableBlock: Game::place_block), the vine's and the sea pickle's
+        // (there too).
+        ASSERT_EQ((info.flags & block_flag::kCustomReplace) != 0,
+                  info.kind == proto::gen::block_kind::kSlab || info.kind == proto::gen::block_kind::kSegmented ||
+                      info.kind == proto::gen::block_kind::kVine || info.kind == proto::gen::block_kind::kSeaPickle)
             << block_name(b);
         // A plant names the one rule of what it stands on.
         if (info.kind == proto::gen::block_kind::kPlant || info.kind == proto::gen::block_kind::kSegmented) {

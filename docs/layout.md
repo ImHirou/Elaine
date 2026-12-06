@@ -92,7 +92,7 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               inventory.* (Inventory + Menu: slots and clicks of every menu, no game state), inventory_actions.cpp
               (its packets, drops, equipment), item_entities.cpp (items on the ground), block_entity.* (what a chest,
               a barrel and the three furnaces hold; the furnace's tick), block_entities.cpp (clicking a block, opening
-              and closing menus, a chest's lid, copper chests that pair), signs.cpp (signs: where they stand and hang, who
+              and closing menus, a chest's lid, copper chests that pair), conduits.cpp (the conduit: its frame, whom it gives power and whom it hunts), signs.cpp (signs: where they stand and hang, who
               writes on them, what is shown of them), transformers.cpp (a block made another by the item used on it: wax, the axe), spawn_eggs.cpp (an egg on a block: what it makes, where, with
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,

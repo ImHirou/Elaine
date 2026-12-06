@@ -282,6 +282,17 @@ bool read_sign_tag(nbt::Tag tag, SignTag& out, std::string& why) {
     return true;
 }
 
+// EntityReference.read(input, "Target"): UUIDUtil.CODEC - four ints, the most significant first; anything else is
+// no target.
+bool read_target(nbt::Tag tag, Uuid& out) {
+    const nbt::Tag target = tag.get("Target");
+    if (target.type != nbt::kIntArray || target.size() != 4) return false;
+    u32 parts[4], i = 0;
+    for (const nbt::Tag v : target.elements()) parts[i++] = static_cast<u32>(v.as_int());
+    out = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+    return true;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- block entities
@@ -297,6 +308,11 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         SignTag read;
         base::ByteBuf rest;
         if (!read_sign_tag(tag, read, why)) return false;
+        if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
+        return why.empty();
+    }
+    if (kind == gen::block_kind::kConduit) {  // (ConduitBlockEntity.loadAdditional takes a Target or none)
+        base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
     }
@@ -337,6 +353,28 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         if (changed) sign_changed(ref->data);
         return Loaded::kOk;
     }
+    if (kind == gen::block_kind::kConduit) {  // ConduitBlockEntity.loadAdditional: whom it hunts
+        base::ByteBuf rest, before, after;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        Conduit& c = conduits_[ref->data];
+        c.hunting = read_target(tag, c.target);
+        if (with_components) {
+            drop_kept(c.keep);
+            c.keep = keep_tag({rest.data, rest.len});
+        }
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) {
+            show_conduit(ref->data);
+            world_.block_changed(pos.x, pos.y, pos.z);
+            world_.mark_dirty(pos.x, pos.z);
+        }
+        return Loaded::kOk;
+    }
     const bool chest = chest_kind(kind);
     if (!chest && kind != gen::block_kind::kFurnace) return Loaded::kNone;
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
@@ -367,9 +405,22 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
 bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 type, std::span<const u8> tag) {
     const world::BlockInfo& info = world::block_info_of(state);
     const bool chest = chest_kind(info.kind);
-    if ((!chest && info.kind != gen::block_kind::kFurnace && !sign_kind(info.kind)) || type != info.block_entity) return false;
+    const bool conduit = info.kind == gen::block_kind::kConduit;
+    if ((!chest && info.kind != gen::block_kind::kFurnace && !sign_kind(info.kind) && !conduit) || type != info.block_entity)
+        return false;
     nbt::Doc doc;
     if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    if (conduit) {  // a conduit of a vanilla world hunts whom it hunted
+        base::ByteBuf rest;
+        if (!read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_conduit(pos);
+        conduits_[data].hunting = read_target(doc.root(), conduits_[data].target);
+        conduits_[data].keep = keep_tag({rest.data, rest.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        if (conduits_[data].hunting) show_conduit(data);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (sign_kind(info.kind)) {  // a sign of a vanilla world shows what is written on it
         SignTag read;
         base::ByteBuf rest;
@@ -425,6 +476,23 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         write_sign_tag(sign, w);
         nbt::Doc doc;
         if (const nbt::Tag components = kept_entry(sign.keep, "components", doc)) {
+            w.put_raw("components", components.type, components.bytes());
+        } else {
+            w.begin_compound("components");
+            w.end_compound();
+        }
+        w.put_string("id", world::block_entity_type_name(ref->type));
+        w.put_int("x", x);
+        w.put_int("y", y);
+        w.put_int("z", z);
+        w.end_compound();
+        return Saved::kOk;
+    }
+    if (kind == gen::block_kind::kConduit) {  // ConduitBlockEntity.saveAdditional, BlockEntity.components, saveMetadata
+        const Conduit& c = conduits_[ref->data];
+        if (c.hunting) put_uuid(w, "Target", c.target);
+        nbt::Doc doc;
+        if (const nbt::Tag components = kept_entry(c.keep, "components", doc)) {
             w.put_raw("components", components.type, components.bytes());
         } else {
             w.begin_compound("components");

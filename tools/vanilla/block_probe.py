@@ -116,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1420,6 +1420,44 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (fill(at(-6, 0, 1), at(6, 0, 9), "minecraft:grass_block"), fill(at(-6, -1, 1), at(6, -1, 9), "minecraft:dirt")))
         speed(rest_speed)
 
+    # ---- a conduit (server/conduits.cpp): it looks around every fortieth tick of the game - which tick that is
+    # is the server's - so a step runs eighty and what is compared is what was heard of it in them: that it woke,
+    # that it hit its prey twice, that it went to sleep. (Its hum is left out: _normalise.)
+    section("conduit")
+    if console and wanted():
+        at = place(49)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        heart = at(0, 5, 6)
+
+        def rings() -> None:
+            for axis in range(3):
+                for u in range(-2, 3):
+                    for v in range(-2, 3):
+                        if max(abs(u), abs(v)) == 2:
+                            pos = list(heart)
+                            pos[(axis + 1) % 3] += u
+                            pos[(axis + 2) % 3] += v
+                            setblock(tuple(pos), "minecraft:prismarine")
+
+        step("a tank of glass full of water, a conduit in it: nothing", ticks=80, about=[],
+             action=lambda: (fill(at(-4, 1, 2), at(4, 9, 10), "minecraft:glass"), fill(at(-3, 2, 3), at(3, 8, 9), "minecraft:water"),
+                             setblock(heart, "minecraft:conduit")))
+        step("three rings of prismarine about it: it wakes", rings, ticks=80, about=[])
+        # (The reference world is peaceful, and nothing hostile lasts a tick in it: not for these eighty. The zombie
+        # stands on the floor of the tank: one without a brain stays where it is put on a vanilla server, and here
+        # it would sink to there.)
+        step("a zombie that does nothing, in the water: hit at every look", ticks=80, about=[],
+             action=lambda: (console("difficulty easy"), lock.sync(),
+                             console(f"summon minecraft:zombie {heart[0] + 1.5} {heart[1] - 3} {heart[2] + 1.5} "
+                                     "{NoAI:1b,PersistenceRequired:1b,Silent:1b}")))
+        step("the zombie is taken away, and a stone set into the water about the conduit: it sleeps", ticks=80, about=[],
+             action=lambda: (console("tp @e[type=minecraft:zombie] 0 -200 0"), console("difficulty peaceful"),
+                             setblock((heart[0], heart[1] + 1, heart[2]), "minecraft:stone")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-4, 1, 2), at(4, 9, 10), "minecraft:air")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -1534,6 +1572,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 # the hiss of its fire: every source but BLOCKS) only where the step follows its
                 # items: what a block drops is thrown as chance has it, so where and when it
                 # meets water is no rule.
+                # ...and not a conduit's hum: every eightieth tick of the game, and now and then by chance.
+                if sound in (mc.SOUND["kBlockConduitAmbient"], mc.SOUND["kBlockConduitAmbientShort"]):
+                    continue
                 if sound in mc.SOUND.values() and (source == 4 or follow):
                     row(name, f"{sound} source {source} at {pos}")
             elif name == "explode":
