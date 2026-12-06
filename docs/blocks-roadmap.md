@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 957 blocks today. This file is that list, block class by block class,
+of what is **done**: 994 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -266,23 +266,23 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [ ] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (8 of 53 blocks)
+## 5. Fluids (45 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
-- [ ] **BaseCoralFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **BaseCoralFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   dead_tube_coral_fan, dead_brain_coral_fan, dead_bubble_coral_fan, dead_fire_coral_fan, dead_horn_coral_fan
-- [ ] **BaseCoralPlantBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **BaseCoralPlantBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   dead_tube_coral, dead_brain_coral, dead_bubble_coral, dead_fire_coral, dead_horn_coral
-- [ ] **BaseCoralWallFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **BaseCoralWallFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   dead_tube_coral_wall_fan, dead_brain_coral_wall_fan, dead_bubble_coral_wall_fan, dead_fire_coral_wall_fan, dead_horn_coral_wall_fan
-- [ ] **CoralBlock** (5) - `getStateForPlacement`, `tick`, `updateShape`  
+- [x] **CoralBlock** (5) - `getStateForPlacement`, `tick`, `updateShape`  
   tube_coral_block, brain_coral_block, bubble_coral_block, fire_coral_block, horn_coral_block
-- [ ] **CoralFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
+- [x] **CoralFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   tube_coral_fan, brain_coral_fan, bubble_coral_fan, fire_coral_fan, horn_coral_fan
-- [ ] **CoralPlantBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
+- [x] **CoralPlantBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   tube_coral, brain_coral, bubble_coral, fire_coral, horn_coral
-- [ ] **CoralWallFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
+- [x] **CoralWallFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   tube_coral_wall_fan, brain_coral_wall_fan, bubble_coral_wall_fan, fire_coral_wall_fan, horn_coral_wall_fan
 - [ ] **LayeredCauldronBlock** (2) - `entityInside`, `getAnalogOutputSignal`, `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   water_cauldron, powder_snow_cauldron
@@ -306,9 +306,9 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   mangrove_propagule
 - [ ] **PowderSnowBlock** (1) - `entityInside`, `fallOn`  
   powder_snow
-- [ ] **SeaPickleBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **SeaPickleBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   sea_pickle
-- [ ] **SeagrassBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
+- [x] **SeagrassBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   seagrass
 - [x] **SpongeBlock** (1) - `neighborChanged`, `onPlace`  
   sponge

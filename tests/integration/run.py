@@ -5938,6 +5938,144 @@ def sponge_absorbs(srv: Server):
     assert step_game(a, 12) == {}                   # nothing is left to flow
 
 
+@test()
+def corals_live_in_water(srv: Server):
+    """A coral lives while water touches it - in its block or beside it - and is its dead block three to five
+    seconds after the last of it went (CoralBlock, BaseCoralPlantTypeBlock.tryScheduleDieTick). The plant and the
+    fan stand on a whole face and are wet where they are put into water; a fan's item hangs it on a wall."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def dies(pos: tuple, dead: int) -> None:      # "60 + random.nextInt(40)" ticks on
+        assert step_game(a, 59) == {}
+        assert step_game(a, 41) == {pos: dead}
+
+    # A block of coral in the dry.
+    assert put((8, -60, 12), "tube_coral_block") == {(8, -60, 12): B["kTubeCoralBlock"]}
+    dies((8, -60, 12), B["kDeadTubeCoralBlock"])
+    # One beside water (a source in the ground, which goes nowhere) lives - until the water is gone.
+    put((12, -61, 12), "water")
+    put((13, -61, 12), "brain_coral_block")
+    assert step_game(a, 120) == {}
+    put((12, -61, 12), "stone")
+    dies((13, -61, 12), B["kDeadBrainCoralBlock"])
+    # By hand, in the dry: the plant stands on the grass, not wet (`waterlogged`: true, false), and dies so.
+    give(a, 36, I["kFireCoral"], 8)
+    give(a, 37, I["kHornCoralFan"], 8)
+    give(a, 38, I["kTubeCoralBlock"], 8)
+    click(a, (8, -61, 14), 1, seq=1)
+    assert shows(collect(a), {(8, -60, 14): B["kFireCoral"] + 1})
+    dies((8, -60, 14), B["kDeadFireCoral"] + 1)
+    # ...and into a source of water: wet, and alive.
+    put((10, -61, 12), "water")
+    click(a, (10, -62, 12), 1, seq=2)
+    assert shows(collect(a), {(10, -61, 12): B["kFireCoral"]})
+    assert step_game(a, 120) == {}
+    # Nothing holds a coral on a coral.
+    click(a, (8, -60, 14), 1, seq=3)
+    assert collect(a).get((8, -59, 14), AIR) == AIR
+    # A fan: on the ground it stands; against the side of a stone it is the wall fan, turned away from the stone
+    # (`facing`: north, south, west, east). Both die where they are, the wall fan turned as it was.
+    put((8, -60, 10), "stone")
+    a.send("set_carried_item", struct.pack(">h", 1))
+    click(a, (6, -61, 12), 1, seq=4)
+    click(a, (8, -60, 10), 5, seq=5, cursor=(1.0, 0.5, 0.5))
+    wall = B["kHornCoralWallFan"] + 3 * 2 + 1
+    assert shows(collect(a), {(6, -60, 12): B["kHornCoralFan"] + 1, (9, -60, 10): wall})
+    got = step_game(a, 59)
+    assert got == {}, got
+    assert step_game(a, 41) == {(6, -60, 12): B["kDeadHornCoralFan"] + 1, (9, -60, 10): B["kDeadHornCoralWallFan"] + 3 * 2 + 1}
+    # The stone goes: the dead wall fan breaks, seen and heard.
+    events = len(a.level_events)
+    assert put((8, -60, 10), "air") == {(8, -60, 10): AIR, (9, -60, 10): AIR}
+    assert a.level_events[events:] == [(DESTROY_BLOCK, (9, -60, 10), B["kDeadHornCoralWallFan"] + 3 * 2 + 1, False)]
+    # A block of coral placed by hand asks for its tick before it is there (CoralBlock.getStateForPlacement).
+    a.send("set_carried_item", struct.pack(">h", 2))
+    click(a, (6, -61, 10), 1, seq=6)
+    assert shows(collect(a), {(6, -60, 10): B["kTubeCoralBlock"]})
+    dies((6, -60, 10), B["kDeadTubeCoralBlock"])
+
+
+@test()
+def seagrass_and_sea_pickles(srv: Server):
+    """Seagrass is planted only in water that fills its place, and bone meal makes it the tall one; sea pickles
+    lie up to four in a block, wet in a source of water - and bone meal on a wet one on coral makes four of it
+    and more around. Bone meal on the ground under water grows seagrass (BoneMealItem.growWaterPlant)."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    give(a, 36, I["kSeagrass"], 8)
+    give(a, 37, I["kSeaPickle"], 8)
+    give(a, 38, I["kBoneMeal"], 64)
+    # Seagrass: not in the dry; into a source in the ground.
+    click(a, (8, -61, 14), 1, seq=1)
+    assert collect(a).get((8, -60, 14), AIR) == AIR
+    put((8, -61, 12), "water")
+    click(a, (8, -62, 12), 1, seq=2)
+    assert shows(collect(a), {(8, -61, 12): B["kSeagrass"]})
+    # Bone meal: nothing without water on it; with it, the tall one (`half`: upper, lower).
+    a.send("set_carried_item", struct.pack(">h", 2))
+    click(a, (8, -61, 12), 1, seq=3)
+    assert collect(a).get((8, -61, 12), B["kSeagrass"]) == B["kSeagrass"] and not a.level_events
+    put((8, -60, 12), "water")
+    click(a, (8, -61, 12), 1, seq=4)
+    assert shows(collect(a), {(8, -61, 12): B["kTallSeagrass"], (8, -60, 12): B["kTallSeagrass"] - 1})
+    assert a.level_events == [(1505, (8, -61, 12), 15, False)], a.level_events
+    # What it stood on goes: both halves, and water is left where they were.
+    got = put((8, -62, 12), "air")
+    assert got[(8, -61, 12)] == B["kWater"] and got[(8, -60, 12)] == B["kWater"], got
+    for line in ("fill 8 -62 12 8 -60 12 stone", "fill 8 -61 12 8 -60 12 air", "setblock 8 -61 12 grass_block"):
+        run_command(a, line)
+
+    # Sea pickles (`pickles` 1..4, `waterlogged`: true, false): one, and three more onto it; a fifth goes nowhere.
+    a.send("set_carried_item", struct.pack(">h", 1))
+    pickle = B["kSeaPickle"]
+    click(a, (10, -61, 12), 1, seq=5)
+    assert shows(collect(a), {(10, -60, 12): pickle + 1})
+    for more in (1, 2, 3):
+        click(a, (10, -60, 12), 1, seq=5 + more)
+        assert shows(collect(a), {(10, -60, 12): pickle + 2 * more + 1})
+    click(a, (10, -60, 12), 1, seq=9)
+    got = collect(a)
+    assert got.get((10, -60, 12), pickle + 7) == pickle + 7 and got.get((10, -59, 12), AIR) == AIR, got
+    # Into a source: wet.
+    put((6, -61, 12), "water")
+    click(a, (6, -62, 12), 1, seq=10)
+    assert shows(collect(a), {(6, -61, 12): pickle})
+    # Bone meal on a wet one on a block of coral, in a pool over coral: four, and more of them around.
+    run_command(a, "fill 6 -62 8 10 -62 10 tube_coral_block")
+    run_command(a, "fill 6 -61 8 10 -61 10 water")
+    put((8, -61, 9), "sea_pickle")
+    a.send("set_carried_item", struct.pack(">h", 2))
+    events = len(a.level_events)
+    click(a, (8, -61, 9), 1, seq=11)
+    got = collect(a)
+    assert got.pop((8, -61, 9)) == pickle + 6 and got.pop((8, -60, 9), AIR) == AIR, got   # (the click's two blocks, told anew)
+    assert a.level_events[events:] == [(1505, (8, -61, 9), 15, False)]
+    assert all(abs(x - 8) + abs(z - 9) <= 2 and y == -61 and state in (pickle, pickle + 2, pickle + 4, pickle + 6)
+               for (x, y, z), state in got.items()), got
+    # A dry one takes none.
+    events = len(a.level_events)
+    click(a, (10, -60, 12), 1, seq=12)
+    assert collect(a).get((10, -60, 12), pickle + 7) == pickle + 7 and len(a.level_events) == events
+
+    # Bone meal on the ground under water: seagrass where it was used, and around (the plains make no coral).
+    run_command(a, "fill 4 -62 2 12 -62 6 stone")
+    run_command(a, "fill 4 -61 2 12 -61 6 water")
+    events = len(a.level_events)
+    click(a, (8, -62, 5), 1, seq=13)
+    got = collect(a)
+    assert got.get((8, -61, 5)) == B["kSeagrass"] and got.pop((8, -62, 5)) == B["kStone"], got
+    assert all(state == B["kSeagrass"] for state in got.values()) and len(got) > 3, got
+    assert a.level_events[events:] == [(1505, (8, -61, 5), 15, False)]
+
+
 LAVA_FIZZ = 1501    # LevelEvent.LAVA_FIZZ
 
 

@@ -386,6 +386,9 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
             if (!players_[pi].shift && b.item == held.item() && !full) return true;
             return world::is_replaceable(s) && b.item != held.item();
         }
+        // SeaPickleBlock.canBeReplaced: by one more of itself, while it holds fewer than four and the player does
+        // not sneak.
+        if (b.kind == gen::block_kind::kSeaPickle) return !players_[pi].shift && b.item == held.item() && sea_pickles(s, b) < 4;
         // VineBlock.canBeReplaced: by anything - its own item too - while it has a face to spare.
         if (b.kind == gen::block_kind::kVine) return std::popcount(static_cast<u32>(b.state_count - 1 - (s - b.first_state))) < 5;
         return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace) && b.item != held.item();
@@ -413,6 +416,8 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     const BlockState state = kind == block_flag::kPlaceGrowing ? growing_for_placement(block, at)
                                                                : state_for_placement(pi, u, block, kind, at, replacing);
     if (state == world::Section::kNoState) return false;  // getPlacementState: null
+    // CoralBlock.getStateForPlacement asks for the tick it dies at, before it is anywhere.
+    if (kind == block_flag::kPlaceCoralBlock) coral_die_tick(state, at);
     // BlockItem.canPlace: the block can be there (canSurvive), and nobody stands there.
     if (!can_survive(state, at) || obstructed(state, at)) return false;
     if (item.flags & item_flag::kDoubleHigh) clear_for_upper_half(at);  // DoubleHighBlockItem.placeBlock
@@ -559,6 +564,13 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceChorusPlant: return chorus_plant_at(at);
         case block_flag::kPlaceLeaves: return leaves_for_placement(block, at);
         case block_flag::kPlacePropagule: return propagule_for_placement(block, at);
+        case block_flag::kPlaceCoral:
+        case block_flag::kPlaceCoralFan: return coral_for_placement(pi, u, block, kind, at, replacing_clicked);
+        case block_flag::kPlaceSeagrass:  // SeagrassBlock: only in water that fills its place
+            return (world::state::kHolds[state_for_client(at)] & world::state::kFullWater) ? block.default_state
+                                                                                           : world::Section::kNoState;
+        case block_flag::kPlaceSeaPickle: return sea_pickle_for_placement(block, at);
+        case block_flag::kPlaceCoralBlock:
         case block_flag::kPlaceDefault: return block.default_state;                       // Block.getStateForPlacement
         default: return shaped_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/block_shapes.cpp
     }

@@ -476,6 +476,13 @@ BLOCK_FLAGS = [
     ("kPlaceChorusPlant", 35, "ChorusPlantBlock: an arm to every side that takes one (props::chorus_plant)"),
     ("kPlaceLeaves", 36, "LeavesBlock: persistent, wet in water, as far from a log as what is around it says (props::leaves)"),
     ("kPlacePropagule", 37, "MangrovePropaguleBlock: standing, of the last age, wet in water (props::propagule)"),
+    ("kPlaceCoralBlock", 38, "CoralBlock: the default state - and a tick to die at, where no water touches it"),
+    ("kPlaceCoral", 39, "BaseCoralPlantTypeBlock: wet in water that fills its place (props::waterlogged)"),
+    ("kPlaceCoralFan", 40, "a coral fan's StandingAndWallBlockItem: standing, or on the first wall the player looks at that "
+                           "holds it, wet in water that fills its place; alt = the standing block's first state, the wall block's"),
+    ("kPlaceSeagrass", 41, "SeagrassBlock: only in water that fills its place"),
+    ("kPlaceSeaPickle", 42, "SeaPickleBlock: one more onto the pickles that are there, else one, wet in a source of water "
+                            "(props::sea_pickle)"),
     ("kSnowTag", 0x40, "member of #minecraft:snow (makes the SnowyBlock below it snowy)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
@@ -1859,9 +1866,9 @@ namespace proto::gen {
         if it["class"][0] == "StandingAndWallBlockItem":
             standing, wall = it["fields"]["block"], it["fields"]["wallBlock"]
             pair_kind = (ported_of.get(standing) or (None,))[0]
-            if pair_kind not in ("kTorch", "kSign"):
+            if pair_kind not in ("kTorch", "kSign", "kCoral"):
                 continue
-            want = "kWallTorch" if pair_kind == "kTorch" else "kWallSign"
+            want = {"kTorch": "kWallTorch", "kSign": "kWallSign", "kCoral": "kCoralWallFan"}[pair_kind]
             if it["fields"]["attachmentDirection"] != "DOWN" or (ported_of.get(wall) or (None,))[0] != want:
                 die(f"{it['name']}: a torch or sign item that hangs, or whose wall block is not the ported wall block")
             torch_pairs[standing] = torch_pairs[wall] = (standing, wall)
@@ -1923,6 +1930,20 @@ namespace proto::gen {
             if pair is None:
                 die(f"{name}: a torch or a sign that no StandingAndWallBlockItem places")
             alt = [default_of(pair[0]), first[pair[1]], 0]
+        elif own_kind in ("kCoralBlock", "kCoral", "kCoralWallFan"):
+            # A coral: alt = [the standing block's first state and the wall block's, of a fan (its item places either),
+            # the first state of what it dies into - 0 for the dead]. A dead one has the properties of the living.
+            dead = gb["fields"].get("deadBlock")
+            if dead is not None and game["blocks"][dead]["properties"] != gb["properties"]:
+                die(f"{name}: dies into {dead}, which has other properties")
+            if (own_kind == "kCoralBlock") != (b["id"] in tagged("coral_blocks")):
+                die(f"{name}: CoralBlock and #coral_blocks are not the same blocks - a sea pickle reads the tag off the kind")
+            if kind == bf["kPlaceCoralFan"]:
+                pair = torch_pairs.get(name)
+                if pair is None or any(first[x] != default_of(x) for x in pair):
+                    die(f"{name}: a coral fan that no StandingAndWallBlockItem places, or whose default state is not its first")
+                alt = [first[pair[0]], first[pair[1]], 0]
+            alt[2] = first[dead] if dead is not None else 0
         elif kind == bf["kPlaceConcretePowder"]:
             alt = [default_of(gb["fields"]["concrete"]), 0, 0]
         elif own_kind == "kChest":
@@ -2058,6 +2079,7 @@ namespace proto::gen {
                       "kShortDryGrass": lambda: default_of("minecraft:tall_dry_grass"),
                       "kTallDryGrass": lambda: default_of("minecraft:short_dry_grass"),
                       "kRootedDirt": lambda: default_of("minecraft:hanging_roots"),
+                      "kSeagrass": lambda: default_of("minecraft:tall_seagrass"),
                       "kFungus": lambda: default_of(gb["fields"]["requiredBlock"]),
                       "kBush": lambda: b["default_state"]}.get(how, lambda: 0)()
                 meals.append((first[name], how, to, name))
@@ -2102,6 +2124,28 @@ namespace proto::gen {
     for item, state, name in sorted(pots):
         meal_table.append(f"    {{{item}, {state}}},  // {name.split(':', 1)[1]}\n")
     meal_table.append("};\n}  // namespace pot\n\n")
+    # BoneMealItem.growWaterPlant: what it draws from - the blocks of two tags, in the tags' order (Registry.
+    # getRandomElementOf), as their default states - and the biomes whose ground it puts corals on.
+    by_id = {x["id"]: x for x in ext_blocks}
+    meal_table.append("// BoneMealItem.growWaterPlant: #wall_corals and #underwater_bonemeals as default states, in the tags' order,\n"
+                      "// and the biomes of #produces_corals_from_bonemeal.\nnamespace water_meal {\n")
+    for cname, tag in (("kWallCorals", "wall_corals"), ("kUnderwater", "underwater_bonemeals")):
+        members = [by_id[i] for i in block_tags[f"minecraft:{tag}"]]
+        if not members or any(m["name"] not in placeable_names for m in members):
+            die(f"#{tag}: empty, or a block of it cannot be in the world - BoneMealItem.growWaterPlant would put it there")
+        if tag == "wall_corals" and any((ported_of[m["name"]] or (None,))[0] != "kCoralWallFan" for m in members):
+            die("#wall_corals: a block that is no coral wall fan - growWaterPlant turns each to a wall")
+        meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
+                          ", ".join(str(m["default_state"]) for m in members) + "};\n")
+    biome_names = vanilla.entries("worldgen/biome")
+    coral_biomes = flatten_tags(vanilla.tags("worldgen/biome"), {with_ns(x): i for i, x in enumerate(biome_names)},
+                                "biome tags").get("minecraft:produces_corals_from_bonemeal")
+    if not coral_biomes:
+        die("biome tag #produces_corals_from_bonemeal is missing or empty: read BoneMealItem.growWaterPlant again")
+    meal_table.append(f"inline constexpr unsigned short kCoralBiomes[{len(coral_biomes)}] = {{" +
+                      ", ".join(str(i) for i in coral_biomes) + "};\n}  // namespace water_meal\n\n")
+    if sum(1 for x in ext_blocks if (ported_of[x["name"]] or (None,))[0] == "kCoralBlock") != len(tagged("coral_blocks")):
+        die("#coral_blocks holds a block that is no CoralBlock: a sea pickle reads the tag off the kind")
     if no_bone_meal:
         die(f"BonemealableBlock classes of blocks that can be in the world, in neither gen_game.BONEMEAL nor "
             f"UNPORTED_BONEMEAL: {sorted(no_bone_meal)}")

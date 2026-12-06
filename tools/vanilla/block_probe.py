@@ -116,7 +116,7 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1305,6 +1305,64 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- of the sea (server/water_plants.cpp): corals that die out of water - when is drawn, so a step waits for
+    # it - seagrass, sea pickles, and bone meal on each and on the ground under water.
+    section("sea")
+    if console and wanted():
+        at = place(46)
+        B = mc.BLOCK
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kFireCoral", "kHornCoralFan", "kTubeCoralBlock", "kSeagrass", "kSeaPickle", "kBoneMeal")
+        became = lambda want: (lambda blocks: all(blocks.get(pos) == state for pos, state in want.items()))
+
+        def dies(name: str, want: dict, action=None) -> None:
+            step(name, action, ticks=120, until=became(want), about=list(want))
+
+        step("the console lays two layers of stone", lambda: fill(at(-6, -1, 1), at(6, 0, 5), "minecraft:stone"), ticks=4)
+        dies("a block of coral in the dry: dead in three to five seconds", {at(0, 1, 2): B["kDeadTubeCoralBlock"]},
+             lambda: setblock(at(0, 1, 2), "minecraft:tube_coral_block"))
+        step("a block of coral beside a source in the ground: it lives", ticks=120, about=[at(3, 0, 2)],
+             action=lambda: (setblock(at(2, 0, 2), "minecraft:water"), setblock(at(3, 0, 2), "minecraft:brain_coral_block")))
+        dies("the water goes: dead", {at(3, 0, 2): B["kDeadBrainCoralBlock"]}, lambda: setblock(at(2, 0, 2), "minecraft:stone"))
+        step("B plants a coral on the stone, and one on a coral: the first, dry", lambda: (b.select(0), b.use(at(0, 0, 4)), b.use(at(0, 1, 4))),
+             ticks=4)
+        dies("...and it dies", {at(0, 1, 4): B["kDeadFireCoral"] + 1})
+        step("B plants a coral into a source in the ground: wet", ticks=4,
+             action=lambda: (setblock(at(-2, 0, 4), "minecraft:water"), lock.sync(), b.use(at(-2, -1, 4))))
+        step("...and it lives", ticks=120, about=[at(-2, 0, 4)])
+        step("B stands a fan on the stone and hangs one on the west side of a stone", ticks=4,
+             action=lambda: (setblock(at(2, 1, 4), "minecraft:stone"), lock.sync(), b.select(1), b.use(at(1, 0, 3)),
+                             against(at(2, 1, 4), WEST)))
+        dies("...and both die, the one on the wall turned as it was",
+             {at(1, 1, 3): B["kDeadHornCoralFan"] + 1, at(1, 1, 4): B["kDeadHornCoralWallFan"] + 2 * 2 + 1})
+        step("the stone goes: the dead wall fan breaks", lambda: setblock(at(2, 1, 4), "minecraft:air"), ticks=4)
+        step("B places a block of coral", lambda: (b.select(2), b.use(at(2, 0, 4))), ticks=4)
+        dies("...and it dies", {at(2, 1, 4): B["kDeadTubeCoralBlock"]})
+        step("B plants seagrass in the dry: nothing; into a source in the ground: seagrass", ticks=4,
+             action=lambda: (setblock(at(4, 0, 4), "minecraft:water"), lock.sync(), b.select(3), b.use(at(4, 0, 3)), b.use(at(4, -1, 4))))
+        step("bone meal on it: nothing", lambda: (b.select(5), b.use(at(4, 0, 4))), ticks=4)
+        step("a source on it, between stones, and bone meal: the tall one", ticks=4,
+             action=lambda: ([setblock(at(4 + dx, 1, 4 + dz), "minecraft:stone") for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1))],
+                             setblock(at(4, 1, 4), "minecraft:water"), lock.sync(), b.use(at(4, 0, 4))))
+        step("the stone under it goes: both halves, and water is left", lambda: setblock(at(4, -1, 4), "minecraft:air"), ticks=12)
+        step("B puts a sea pickle on the stone, three more onto it, and a fifth", ticks=4,
+             action=lambda: (b.select(4), b.use(at(-4, 0, 4)), [b.use(at(-4, 1, 4)) for _ in range(4)]))
+        step("B puts a sea pickle into a source in the ground: wet", ticks=4,
+             action=lambda: (setblock(at(-4, 0, 3), "minecraft:water"), lock.sync(), b.use(at(-4, -1, 3))))
+        step("bone meal on the dry pickles: nothing", lambda: (b.select(5), b.use(at(-4, 1, 4))), ticks=4)
+        step("a wet pickle on a block of coral, stone around it, and bone meal: four", ticks=4,
+             action=lambda: (setblock(at(-4, -1, 2), "minecraft:tube_coral_block"), setblock(at(-4, 0, 2), "minecraft:sea_pickle"),
+                             lock.sync(), b.use(at(-4, 0, 2))))
+        step("the stone goes from under the dry pickles: they break", lambda: setblock(at(-4, 0, 4), "minecraft:air"), ticks=4, chance=True)
+        step("bone meal on the bottom of a pool: seagrass there (and around, by chance)", ticks=4, about=[at(-2, 0, 2)],
+             action=lambda: (fill(at(-2, 0, 2), at(-1, 0, 3), "minecraft:water"), lock.sync(), b.use(at(-2, -1, 2))))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(6, 3, 5), "minecraft:air"),
+                             fill(at(-6, 0, 1), at(6, 0, 5), "minecraft:grass_block"),
+                             fill(at(-6, -1, 1), at(6, -1, 5), "minecraft:dirt"), console("kill @e[type=minecraft:item]")))
         speed(rest_speed)
 
     section("tnt")

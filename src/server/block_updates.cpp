@@ -381,7 +381,15 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kSapling:
         case block_kind::kCrop:
         case block_kind::kStem:
+        case block_kind::kSeaPickle:
         case block_kind::kNetherWart: return can_survive(state, pos) ? state : world::kAir;
+        case block_kind::kSeagrass:  // SeagrassBlock: a plant, and the water it is asks for its tick while it stays
+            if (!can_survive(state, pos)) return world::kAir;
+            schedule_fluid_tick(pos, world::fluid::kWater, fluid_rules(world::fluid::kWaterFamily).tick_delay);
+            return state;
+        case block_kind::kCoralBlock:
+        case block_kind::kCoral:
+        case block_kind::kCoralWallFan: return coral_update(state, info, pos, dir);  // server/water_plants.cpp
         case block_kind::kPropagule:
         case block_kind::kLeaves: return tree_update(state, info, pos, dir, neighbour);  // server/trees.cpp
         case block_kind::kHangingRoots: return dir == world::kUp && !can_survive(state, pos) ? world::kAir : state;
@@ -447,10 +455,12 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kSponge:  // SpongeBlock: it takes up the water around it (not when it was a sponge already)
             if (world::block_of(old) != world::block_of(state)) try_absorb_water(pos);
             break;
-        case block_kind::kWetSponge: wet_sponge_placed(pos); break;
+        case block_kind::kWetSponge: wet_sponge_placed(pos); break;  // WetSpongeBlock: dry at once where water does not stay
         case block_kind::kCarvedPumpkin:  // CarvedPumpkinBlock: on snow or iron in the right shape it is a golem
             if (world::block_of(old) != world::block_of(state)) try_spawn_golem(pos);
-            break;  // WetSpongeBlock: dry at once where water does not stay
+            break;
+        case block_kind::kCoral:
+        case block_kind::kCoralWallFan: coral_die_tick(state, pos); break;  // a living coral: it looks for water
         default: break;
     }
 }
@@ -481,7 +491,11 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kPlant:
         case block_kind::kBerryBush:
         case block_kind::kSapling:
+        case block_kind::kSeagrass:  // (SeagrassBlock.mayPlaceOn)
         case block_kind::kSegmented: return (st::kSupport[state_for_client({pos.x, pos.y - 1, pos.z})] & info.alt[0]) != 0;
+        case block_kind::kCoral:
+        case block_kind::kCoralWallFan: return coral_survives(state, info, pos);
+        case block_kind::kSeaPickle: return sea_pickle_survives(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
             return world::face_sturdy(state_for_client({pos.x, pos.y + 1, pos.z}), world::kDown);
@@ -564,6 +578,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             if (!can_survive(state, pos)) break_block(pos, true);
             break;
         case block_kind::kLeaves: tick_leaves(state, pos); break;  // LeavesBlock: how far the log is now
+        case block_kind::kCoralBlock:
+        case block_kind::kCoral:
+        case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;  // dead, out of water
         default: break;
     }
 }

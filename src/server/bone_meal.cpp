@@ -8,7 +8,8 @@
 // ShortDryGrassBlock, TallDryGrassBlock, BushBlock, FireflyBushBlock, FlowerBedBlock, TallFlowerBlock, and
 // BonemealableBlock.findSpreadableNeighbourPos.
 //
-// What is NOT here: the small dripleaf (the big one is no ported class), and BoneMealItem.growWaterPlant.
+// What is NOT here: the small dripleaf (the big one is no ported class). Seagrass, the sea pickle and
+// BoneMealItem.growWaterPlant are server/water_plants.cpp.
 #include "server/game.hpp"
 
 namespace server {
@@ -126,6 +127,8 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
         case meal::kTallFlower:  // TallFlowerBlock: one of itself
             pop_resource(pos, ItemStack(info.item, 1));
             return true;
+        case meal::kSeagrass: return meal_seagrass(pos, to);  // server/water_plants.cpp
+        case meal::kSeaPickle: return meal_sea_pickle(state, info, pos);
         default: return false;
     }
 }

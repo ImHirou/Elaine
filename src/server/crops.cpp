@@ -204,8 +204,18 @@ Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
             break;
         }
         default:  // what grows by itself (server/growers.cpp) - or a BonemealableBlock that is not ported for it
-            if (!meal_grower(state, info, pos)) return Used::kPass;
-            break;
+            if (meal_grower(state, info, pos)) break;
+            // ...and where the block takes none: growWaterPlant, on the whole face of it that was clicked - into
+            // the water there (server/water_plants.cpp). SUCCESS: its own client swung the arm already.
+            if (world::face_sturdy(state, u.direction)) {
+                const BlockPos beside{pos.x + world::kStepX[u.direction], pos.y + world::kStepY[u.direction],
+                                      pos.z + world::kStepZ[u.direction]};
+                if (grow_water_plant(beside, u.direction)) {
+                    level_event(1505, beside, 15);
+                    return Used::kSuccess;
+                }
+            }
+            return Used::kPass;
     }
     level_event(1505, pos, 15);  // LevelEvent.PARTICLES_AND_SOUND_PLANT_GROWTH
     return Used::kSuccessServer;

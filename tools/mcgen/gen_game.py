@@ -79,6 +79,10 @@ _GROW_HEAD = {"canSurvive", "createBlockStateDefinition", "getShape", "getStateF
               "tick", "updateShape"}
 _GROW_BODY = {"canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getCloneItemStack", "getShape", "getStateForPlacement",
               "tick", "updateShape"}
+# BaseCoralPlantTypeBlock: wet where it is placed in water, on a whole face; the living die out of water.
+_CORAL = {"canSurvive", "getFluidState", "getShape", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}
+_CORAL_WALL = _CORAL | {"mirror", "rotate"}
+_CORAL_ALIVE = {"onPlace", "tick"}
 _LEAVES = {"getBlockSupportShape", "getFluidState", "getLightDampening", "isRandomlyTicking", "randomTick", "skipRendering",
            "tick", "updateShape", "animateTick", "createBlockStateDefinition", "getStateForPlacement"}
 PORTED_BLOCKS = {
@@ -316,6 +320,23 @@ PORTED_BLOCKS = {
     "FlowerPotBlock": ("kFlowerPot", "kPlaceDefault", {
         "getCloneItemStack", "getShape", "isPathfindable", "isRandomlyTicking", "randomTick", "updateShape", "useItemOn",
         "useWithoutItem"}),
+    # ---- of the sea (server/water_plants.cpp). A coral lives while water touches it - in it, or on one of its six
+    # sides - and is its dead block (a field: BlockInfo::alt[2]) a few seconds after the last of it went. The
+    # plant and the fan stand on a whole face, the wall fan hangs on one; a fan's item places either.
+    "CoralBlock": ("kCoralBlock", "kPlaceCoralBlock", {"tick", "updateShape", "getStateForPlacement"}),
+    "BaseCoralPlantBlock": ("kCoral", "kPlaceCoral", _CORAL),
+    "CoralPlantBlock": ("kCoral", "kPlaceCoral", _CORAL | _CORAL_ALIVE),
+    "BaseCoralFanBlock": ("kCoral", "kPlaceCoralFan", _CORAL, "StandingAndWallBlockItem"),
+    "CoralFanBlock": ("kCoral", "kPlaceCoralFan", _CORAL | _CORAL_ALIVE, "StandingAndWallBlockItem"),
+    "BaseCoralWallFanBlock": ("kCoralWallFan", "kPlaceCoralFan", _CORAL_WALL, "StandingAndWallBlockItem"),
+    "CoralWallFanBlock": ("kCoralWallFan", "kPlaceCoralFan", _CORAL_WALL | _CORAL_ALIVE, "StandingAndWallBlockItem"),
+    # Seagrass: water wherever it is, planted only in water that fills its place; bone meal makes it the tall one.
+    "SeagrassBlock": ("kSeagrass", "kPlaceSeagrass", _PLANT | {"getFluidState", "getShape", "getStateForPlacement"}),
+    # Sea pickles: up to four in a block, each placed onto the ones that are there; wet where they stand in a
+    # source of water (and only then alight: a state's light, which the tables have).
+    "SeaPickleBlock": ("kSeaPickle", "kPlaceSeaPickle", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getFluidState", "getShape", "isPathfindable",
+        "propagatesSkylightDown", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
     # ---- beds. What one is for - who may sleep in it and when, whether it is where its sleeper comes
     # back to, whether it is gone when its sleeper rises - is the BedRule its class names
     # (BED_RULES; BlockInfo::alt), and so is how high one lies in it and how it is seen to break
@@ -380,8 +401,9 @@ PLANT_SUPPORT = {
     "SaplingBlock": "#supports_vegetation",
     # MangrovePropaguleBlock.mayPlaceOn - of one that stands; one that hangs asks the block above (state::kTree).
     "MangrovePropaguleBlock": "#supports_mangrove_propagule",
+    "SeagrassBlock": "seagrass",   # (SeagrassBlock.mayPlaceOn: TallSeagrassBlock's)
 }
-PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush", "kSapling", "kPropagule")
+PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush", "kSapling", "kPropagule", "kSeagrass")
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
@@ -389,7 +411,8 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kGate", "kTrapdoor", "kDoor", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBed", "kFarmland", "kCrop",
                "kNetherWart", "kStem", "kAttachedStem", "kCarvedPumpkin", "kPumpkin", "kSugarCane", "kCactus", "kGrowHead",
                "kGrowBody", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom", "kChorusFlower",
-               "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot"]
+               "kChorusPlant", "kSapling", "kPropagule", "kLeaves", "kHangingRoots", "kFlowerPot", "kCoralBlock", "kCoral",
+               "kCoralWallFan", "kSeagrass", "kSeaPickle"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -468,7 +491,10 @@ FAMILY_LAYOUTS = {
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
     "waterlogged": ({"WaterloggedTransparentBlock", "WeatheringCopperGrateBlock", "BarrierBlock", "HeavyCoreBlock",
-                     "MangroveRootsBlock", "HangingRootsBlock"}, [_WET]),
+                     "MangroveRootsBlock", "HangingRootsBlock", "BaseCoralPlantBlock", "CoralPlantBlock", "BaseCoralFanBlock",
+                     "CoralFanBlock"}, [_WET]),
+    "coral_wall_fan": ({"BaseCoralWallFanBlock", "CoralWallFanBlock"}, [("facing", _HORIZONTAL), _WET]),
+    "sea_pickle": ({"SeaPickleBlock"}, [("pickles", _FOUR), _WET]),
     "mushroom": ({"HugeMushroomBlock"}, [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL),
                                          ("west", _BOOL)]),
     "sign": ({"StandingSignBlock"}, [("rotation", _SIXTEEN), _WET]),
@@ -592,8 +618,8 @@ PORTED_ITEMS = {
     # useOn: copper waxed (server/transformers.cpp; the table is HoneycombItem.WAXABLES). What it
     # does to a sign is the sign's (SignApplicator: server/signs.cpp).
     "HoneycombItem": ("kHoneycomb", {"useOn"}),
-    # useOn: growCrop - what the block it is used on makes of it (BONEMEAL below; server/crops.cpp). Its other
-    # half, growWaterPlant - seagrass and corals on the ground under water - is not done.
+    # useOn: growCrop - what the block it is used on makes of it (BONEMEAL below; server/crops.cpp) - and
+    # growWaterPlant: seagrass, and corals where the biome has them, on the ground under water (server/water_plants.cpp).
     "BoneMealItem": ("kBoneMeal", {"useOn"}),
     # inventoryTick: whoever carries a map is on it, is told what it shows, and - with it in a hand - draws
     # what is around (server/maps.cpp). useOn - a banner's mark - and onCraftedPostProcess - a map made
@@ -625,6 +651,8 @@ MEALS = {
     "FireflyBushBlock": "kBush",
     "FlowerBedBlock": "kFlowerBed",                # one more in the block, or one dropped
     "TallFlowerBlock": "kTallFlower",              # one of itself dropped
+    "SeagrassBlock": "kSeagrass",                  # the tall one, under water
+    "SeaPickleBlock": "kSeaPickle",                # four of it, and more around on coral blocks
 }
 BONEMEAL |= set(MEALS)
 UNPORTED_BONEMEAL = {

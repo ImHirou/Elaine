@@ -971,6 +971,20 @@ class Game {
     void tick_mushroom(world::BlockState state, proto::BlockPos pos);
     world::BlockState chorus_plant_at(proto::BlockPos pos) const;
     void tick_chorus_flower(world::BlockState state, proto::BlockPos pos);
+    // ---- of the sea: corals, seagrass, sea pickles (server/water_plants.cpp)
+    bool coral_wet(world::BlockState state, proto::BlockPos pos) const;
+    void coral_die_tick(world::BlockState state, proto::BlockPos pos);
+    bool coral_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState coral_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
+    void tick_coral(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    world::BlockState coral_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
+                                          proto::BlockPos at, bool replacing_clicked) const;
+    world::BlockState sea_pickle_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
+    bool sea_pickle_survives(proto::BlockPos pos) const;
+    static u32 sea_pickles(world::BlockState state, const world::BlockInfo& info);
+    bool meal_seagrass(proto::BlockPos pos, world::BlockState tall);
+    bool meal_sea_pickle(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool grow_water_plant(proto::BlockPos pos, u32 face);
     // ---- trees in the live world (server/trees.cpp)
     bool live_begin(proto::BlockPos around);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
