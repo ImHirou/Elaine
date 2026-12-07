@@ -33,10 +33,7 @@ is compared with a real vanilla server before it is called done.
 | Attributes                  |                     | Proxy support        |
 | Day & night                 |                     | Whitelist & bans     |
 | Chat                        |                     | RCON                 |
-| Windows support             |                     |                      |
 | Terrain generation          |                     |                      |
-| Structures (48/48)          |                     |                      |
-| Loot tables & treasure maps |                     |                      |
 | Experience                  |                     |                      |
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md).
