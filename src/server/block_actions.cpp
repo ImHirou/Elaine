@@ -165,8 +165,9 @@ void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
         case A::kDropItem: return on_drop_key(pi, false);
         case A::kDropAllItems: return on_drop_key(pi, true);
         case A::kSwapItemWithOffhand: return on_swap_hands(pi);
-        // "player.releaseUsingItem()": what is eaten is let go of (ItemStack.releaseUsing does nothing of it).
-        case A::kReleaseUseItem: return stop_using(pi);
+        // "player.releaseUsingItem()": what is eaten is let go of (ItemStack.releaseUsing does nothing of it) -
+        // and a bow shoots.
+        case A::kReleaseUseItem: return release_using(pi);
         // The attack of a spear: "if (!player.cannotAttackWithItem(mainHand, 5)) PIERCING_WEAPON.attack(player, MAINHAND)".
         case A::kStab: return piercing_attack(pi);
         default: break;  // the four that are about breaking a block
@@ -316,6 +317,12 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         start_using(pi, u.hand, 72000);  // Item.getUseDuration
         if (k->sound != item::combat::kNoSound)
             play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
+        return;
+    }
+    // BowItem.use: drawn - "player.startUsingItem(hand); return CONSUME" - by who has an arrow to shoot, or
+    // everything (FAIL otherwise: nothing).
+    if (kind == gen::item_kind::kBow) {
+        if (!p.spectator() && !on_cooldown(p, held) && find_arrows(pi) != kNoArrows) start_using(pi, u.hand, 72000);
         return;
     }
     // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.

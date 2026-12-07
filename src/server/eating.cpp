@@ -128,8 +128,9 @@ void Game::tick_use(u32 pi) {
                     const u32 hand = p.use.hand;
                     kinetic_tick(pi, stack, hand, left);
                     if (players_[pi].use.remaining > 0 && --players_[pi].use.remaining == 0) stop_using(pi);
-                } else if (item::blocks_of(stack)) {
-                    // What is held up is up for as long as the button is down (an hour of ticks at most).
+                } else if (item::blocks_of(stack) || stack.info().kind == gen::item_kind::kBow) {
+                    // What is held up - and a bow that is drawn (BowItem.getUseDuration) - is so for as long as
+                    // the button is down (an hour of ticks at most).
                     if (--p.use.remaining == 0) stop_using(pi);
                 } else {
                     stop_using(pi);  // (its components are others now: nothing to go on with)

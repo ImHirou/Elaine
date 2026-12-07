@@ -127,6 +127,7 @@ struct Cold {
     i32 age = 0, forced_age = 0;
     u64 grows_at = kNotGrowing;  // the pass over the entities in which a baby is grown; kNotGrowing: it does not age
     u8 variant = 0;              // a chicken's variant (Chicken.DATA_VARIANT_ID): its id and one; 0: its kind's own
+    u8 arrows = 0;               // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -302,6 +303,16 @@ class Store {
         if (v == score(ei)) return;
         make_cold(ei).score = v;
         dirty[ei] |= 1u << proto::gen::entity_data::player::kScore;
+    }
+    // LivingEntity.getArrowCount / setArrowCount: the arrows that stick in it, as whoever sees it is shown them.
+    u32 arrow_count(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->arrows : 0;
+    }
+    void set_arrow_count(u32 ei, u32 count) {
+        if (count == arrow_count(ei)) return;
+        make_cold(ei).arrows = static_cast<u8>(count > 255 ? 255 : count);
+        dirty[ei] |= 1u << proto::gen::entity_data::living_entity::kArrowCount;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {

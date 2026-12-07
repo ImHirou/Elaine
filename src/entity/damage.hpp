@@ -53,7 +53,11 @@ struct Vitals {
     bool dead = false;       // LivingEntity.dead: die() ran
     u64 by_player = 0;       // lastHurtByPlayer: an entity handle, 0 for nobody
     i64 last_hit = 0;        // ArmorStand.lastHit: the game time it was last shaken at
-    bool at_rest() const { return (cooldown | hurt_time | death_time | by_player_time) == 0 && !dead && by_player == 0; }
+    // The arrows that stick in it (LivingEntity.DATA_ARROW_COUNT_ID: whoever sees it is told - Cold::arrows - and
+    // this is the same number), and how long until the next of them falls out (removeArrowTime).
+    u8 arrows = 0;
+    i16 arrow_time = 0;
+    bool at_rest() const { return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && by_player == 0; }
 };
 
 // What a hit came to (LivingEntity.hurtServer, from "if (damageCooldownTime > 10 ...").

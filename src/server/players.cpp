@@ -305,6 +305,10 @@ void Game::tick_players() {
     if (UNLIKELY(!item_slot_.empty()))
         for (u32 pi = 0; pi < n; ++pi)
             if (LIKELY(!players_[pi].dead)) pick_up_items(pi);  // Player.aiStep: "if (getHealth() > 0 && !isSpectator())"
+    // ...the arrows that are in the ground there (AbstractArrow.playerTouch),
+    if (UNLIKELY(arrow_grid_.size() != 0))
+        for (u32 pi = 0; pi < n; ++pi)
+            if (LIKELY(!players_[pi].dead)) pick_up_arrows(pi);
     // ...and one of the orbs there, any of them. What that gave it its client hears in this tick
     // (ServerPlayer.doTick tells of its experience after Player.tick, which is where it touches).
     if (UNLIKELY(orb_count_ != 0)) {

@@ -67,6 +67,12 @@ struct Hit {
 // `value` as the enchantments of `weapon` leave it - every one it has, whichever slot they are for.
 float enchanted_damage(const ItemStack& weapon, const Hit& hit, float value);
 float enchanted_knockback(const ItemStack& weapon, const Hit& hit, float value);
+// EnchantmentHelper.onProjectileSpawned, of what a weapon shoots - PROJECTILE_SPAWNED, Ignite: for how many
+// seconds it burns from the moment it is there (flame); 0: it does not.
+float shot_ignite_seconds(const ItemStack& weapon);
+// EnchantmentHelper.processAmmoUse(weapon, ammo, count) - AMMO_USE: how many of `ammo` a shot uses up, of the
+// `count` it would (infinity: none of a plain arrow).
+i32 ammo_use(const ItemStack& weapon, const ItemStack& ammo, i32 count);
 float enchanted_smash(const ItemStack& weapon, const Hit& hit, float value);
 float enchanted_armor_effectiveness(const ItemStack& weapon, const Hit& hit, float value);
 // Enchantment.modifyDamageProtection / isImmuneToDamage, of one stack in EquipmentSlot `slot`

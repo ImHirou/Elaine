@@ -591,6 +591,10 @@ class Game {
         double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
         double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
         ItemStack weapon;                 // AbstractArrow.firedFromWeapon
+        // An arrow in the ground is where a player's reach may find it (arrow_grid_): its place in its cell.
+        bool in_grid = false;
+        u32 cell = 0;
+        i32 gx = 0, gz = 0;
     };
     static u8 shot_kind(u32 type);
     static ItemStack default_shot_item(u8 kind);
@@ -620,6 +624,15 @@ class Game {
     void pearl_hit(u32 slot);
     u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty);
     Used throw_item(u32 pi, const ItemStack& held, u32 hand);
+    static constexpr i32 kNoArrows = -1, kCreativeArrow = -2;  // find_arrows: where there are none in the inventory
+    i32 find_arrows(u32 pi) const;
+    void release_using(u32 pi);
+    void release_bow(u32 pi, u32 hand, i32 held_for);
+    u32 make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical);
+    void arrow_hurt(u32 slot, entity::Handle victim);
+    void sync_arrow_grid(u32 slot);
+    void pick_up_arrows(u32 pi);
+    void tipped_arrow_fades(u32 slot);
     void arrow_hit_entity(u32 slot, entity::Handle target);
     void arrow_hit_block(u32 slot, const world::ClipHit& hit);
     void enter_still_grid(u32 slot, double x, double z, float width);
@@ -1791,7 +1804,9 @@ class Game {
     std::vector<Shot> shots_;
     std::vector<u32> shot_slots_;
     std::vector<u32> shot_scratch_;  // candidates of one of its looks along its way, as rows
-    Effects effects_;                // what the menu operation being handled asks of the world
+    // The arrows that are in the ground, by the 2 x 2 block cells the items are kept by: what a player picks up.
+    ItemGrid arrow_grid_;
+    Effects effects_;  // what the menu operation being handled asks of the world
 
     // Block entities: what a chest (of wood or copper; a barrel too) and a furnace (a smoker, a
     // blast furnace) hold. A world::BlockEntityRef's `data` is the

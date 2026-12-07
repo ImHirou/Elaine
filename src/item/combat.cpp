@@ -124,6 +124,26 @@ float enchanted_damage(const ItemStack& weapon, const Hit& hit, float value) {
 float enchanted_knockback(const ItemStack& weapon, const Hit& hit, float value) {
     return add_values(combat::kKnockback, combat::kKnockbackCount, weapon, hit, value);
 }
+float shot_ignite_seconds(const ItemStack& weapon) {
+    if (LIKELY(!weapon.enchanted())) return 0.0f;
+    float seconds = 0.0f;
+    for (u32 i = 0; i < combat::kShotIgnitesCount; ++i) {
+        const u32 level = weapon.enchantment_level(combat::kShotIgnites[i].enchantment);
+        if (level) seconds = std::max(seconds, level_value(combat::kShotIgnites[i].seconds, static_cast<i32>(level)));
+    }
+    return seconds;
+}
+i32 ammo_use(const ItemStack& weapon, const ItemStack& ammo, i32 count) {
+    if (LIKELY(!weapon.enchanted())) return count;
+    float value = static_cast<float>(count);
+    for (u32 i = 0; i < combat::kAmmoUseCount; ++i) {
+        const combat::AmmoUse& use = combat::kAmmoUse[i];
+        if (ammo.item() != use.item) continue;  // (the requirement: match_tool, of what is shot)
+        const u32 level = weapon.enchantment_level(use.enchantment);
+        if (level) value = level_value(use.value, static_cast<i32>(level));  // SetValue.process
+    }
+    return static_cast<i32>(value);
+}
 float enchanted_smash(const ItemStack& weapon, const Hit& hit, float value) {
     return add_values(combat::kSmash, combat::kSmashCount, weapon, hit, value);
 }

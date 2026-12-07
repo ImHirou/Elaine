@@ -57,6 +57,10 @@ bool patch_sets(const ItemStack& stack, u32 component);
 // custom ones - as they are, before the scale. And getOrDefault(POTION_DURATION_SCALE, 1.0f).
 void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 float potion_duration_scale(const ItemStack& stack);
+// Arrow.updateColor: "potionContents.equals(PotionContents.EMPTY) ? -1 : potionContents.getColor()" - the colour
+// of the potion a stack carries (its own, or its visible effects' mixed by their strength; -13083194 where it
+// has none of either), -1 for a stack that carries none.
+i32 potion_color(const ItemStack& stack);
 // SuspiciousStewEffects.effects, each "new MobEffectInstance(effect, duration)".
 void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 // OminousBottleAmplifier.value.

@@ -663,6 +663,13 @@ bool Game::tick_vitals(u32 row) {
         --now.by_player_time;
     else
         now.by_player = 0;
+    // LivingEntity.tick: the arrows in it fall out one by one, the sooner the more there are -
+    // "if (removeArrowTime <= 0) removeArrowTime = 20 * (30 - arrowCount); if (--removeArrowTime <= 0) setArrowCount(arrowCount -
+    // 1)".
+    if (UNLIKELY(now.arrows > 0)) {
+        if (now.arrow_time <= 0) now.arrow_time = static_cast<i16>(20 * (30 - static_cast<i32>(now.arrows)));
+        if (--now.arrow_time <= 0) ents_.set_arrow_count(row, --now.arrows);
+    }
     return true;
 }
 

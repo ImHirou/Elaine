@@ -114,6 +114,10 @@ u32 Game::add_shot(u32 type, Uuid uuid, double x, double y, double z, const doub
 void Game::remove_shot(u32 slot) {
     Shot& s = shots_[slot];
     DCHECK(s.kind != kNoShot);
+    if (s.in_grid) {
+        const u32 filler = arrow_grid_.remove(s.gx, s.gz, s.cell);
+        if (filler != ~0u) shots_[filler].cell = s.cell;
+    }
     shot_slots_[s.index] = shot_slots_.back();
     shots_[shot_slots_.back()].index = s.index;
     shot_slots_.pop_back();
@@ -183,6 +187,106 @@ Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
     consume(pi, hand);
     if (const u32 ticks = item::use_cooldown(item)) add_cooldown(pi, item, ticks);
     return Used::kSuccess;
+}
+
+// ---------------------------------------------------------------------------- shot
+
+// Player.getProjectile(bow): the arrows a bow would shoot - what a hand holds, the off hand first, else the first
+// stack of them in the inventory (#arrows: an arrow, one with a potion, a spectral one - the items of the kind);
+// their inventory index. kCreativeArrow: none, and whoever has everything shoots all the same; kNoArrows.
+i32 Game::find_arrows(u32 pi) const {
+    const Player& p = players_[pi];
+    const Inventory& inv = p.menu.inv;
+    const auto arrows = [](const ItemStack& stack) { return !stack.empty() && stack.info().kind == gen::item_kind::kArrow; };
+    if (arrows(inv.items[inv::kOffhand])) return static_cast<i32>(inv::kOffhand);
+    if (arrows(inv.selected_item())) return inv.selected;
+    for (u32 i = 0; i < inv::kSize; ++i)
+        if (arrows(inv.items[i])) return static_cast<i32>(i);
+    return p.instabuild() ? kCreativeArrow : kNoArrows;
+}
+
+// LivingEntity.releaseUsingItem: the button is let go of - which is what a bow waits for (Item.releaseUsing).
+void Game::release_using(u32 pi) {
+    Player& p = players_[pi];
+    if (p.use.remaining > 0) {
+        const Inventory& inv = p.menu.inv;
+        const u32 hand = p.use.hand;
+        const ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+        // "if (!useItem.isEmpty() && ItemStack.isSameItem(itemInUsedHand, useItem))"
+        if (!stack.empty() && stack.item() == p.use.item && stack.info().kind == gen::item_kind::kBow)
+            release_bow(pi, hand, 72000 - p.use.remaining);  // "getUseDuration(stack, entity) - remainingTime"
+    }
+    stop_using(pi);
+}
+
+// AbstractArrow's constructor for what a weapon shoots, on the arrow `slot` that was made of the stack it is
+// picked up as: by what, whether anybody may pick it up, whether it is critical - and its colour, if it carries
+// a potion (Arrow.updateColor). Then Projectile.applyOnProjectileSpawned: what the weapon's enchantments do to
+// what it shoots (flame: it burns). Returns its row.
+u32 Game::make_arrow(u32 type, u32 slot, const ItemStack& weapon, u8 pickup, bool critical) {
+    const u32 row = ents_.by_slot(slot);
+    Shot& s = shots_[slot];
+    s.pickup = pickup;
+    s.weapon = weapon;
+    ents_.set_arrow_flag(row, shot::kCritical, critical);
+    if (type == entity_type::kArrow) ents_.set_arrow_color(row, item::potion_color(ents_.item[row]));
+    // (The stack it is made of first, then the weapon where that is another item: EnchantmentHelper.onProjectileSpawned.)
+    float seconds = item::shot_ignite_seconds(ents_.item[row]);
+    if (!weapon.empty() && weapon.item() != ents_.item[row].item())
+        seconds = std::max(seconds, item::shot_ignite_seconds(weapon));
+    if (seconds > 0.0f) {  // Ignite.apply: "entity.igniteForSeconds(duration)"
+        phys::Body& body = movers_[slot].body;
+        body.fire_ticks = std::max(body.fire_ticks, floor_int(static_cast<double>(seconds * 20.0f)));
+    }
+    return row;
+}
+
+// BowItem.releaseUsing: drawn for `held_for` ticks, a bow with arrows to shoot shoots one - as hard as it was
+// drawn ("pow = time / 20; pow = (pow * pow + pow * 2) / 3", one at most; under a tenth: nothing), critical at
+// full draw - is heard, and wears by one. The arrow is one less (ProjectileWeaponItem.useAmmo) unless its
+// shooter has everything or the bow says so (infinity, of a plain arrow): then it is nobody's to pick up.
+void Game::release_bow(u32 pi, u32 hand, i32 held_for) {
+    Player& p = players_[pi];
+    Inventory& inv = p.menu.inv;
+    const i32 at = find_arrows(pi);
+    if (at == kNoArrows) return;
+    float pow = static_cast<float>(held_for) / 20.0f;
+    pow = (pow * pow + pow * 2.0f) / 3.0f;
+    if (pow > 1.0f) pow = 1.0f;
+    if (static_cast<double>(pow) < 0.1) return;
+    const ItemStack weapon = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    // draw -> useAmmo: "ammoToUse == 0": a copy of one, marked INTANGIBLE_PROJECTILE - which the arrow reads as
+    // pickup = CREATIVE_ONLY; else "projectile.split(ammoToUse)", and an empty stack is taken out of the inventory.
+    ItemStack ammo;
+    u8 pickup = kPickupAllowed;
+    if (at == kCreativeArrow) {
+        ammo = ItemStack(gen::item::kArrow, 1);
+        pickup = kPickupCreativeOnly;
+    } else {
+        ItemStack& have = inv.items[at];
+        const i32 use = p.instabuild() ? 0 : item::ammo_use(weapon, have, 1);
+        if (use <= static_cast<i32>(have.count())) {
+            ammo = have.with_count(1);
+            if (use == 0) {
+                pickup = kPickupCreativeOnly;
+            } else {
+                have.shrink(static_cast<u32>(use));
+                if (have.empty()) have = {};
+            }
+        }
+    }
+    if (!ammo.empty()) {
+        // shoot(level, player, hand, bow, [ammo], pow * 3.0f, 1.0f, pow == 1.0f, null): ArrowItem.createArrow - a
+        // spectral arrow of its own item - then shootFromRotation, and the bow wears (hurtAndBreak).
+        const u32 type = ammo.item() == gen::item::kSpectralArrow ? entity_type::kSpectralArrow : entity_type::kArrow;
+        const u32 slot = shoot_from(type, pi, std::move(ammo), 0.0f, pow * 3.0f, 1.0f);
+        make_arrow(type, slot, weapon, pickup, pow == 1.0f);
+        hurt_and_break(pi, hand, 1);
+    }
+    // "level.playSound(null, x, y, z, ARROW_SHOOT, PLAYERS, 1.0f, 1.0f / (random.nextFloat() * 0.4f + 1.2f) + pow * 0.5f)"
+    play_sound(gen::sound::kEntityArrowShoot, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f,
+               1.0f / (random_float() * 0.4f + 1.2f) + pow * 0.5f);
+    touch_inventory(pi);
 }
 
 // ---------------------------------------------------------------------------- who is in the way
@@ -374,6 +478,10 @@ void Game::tick_arrow(u32 slot, u32 row) {
         store_motion(row, m, movers_[slot].body);
         if (tick == phys::ArrowTick::kGone) return remove_shot(slot);  // tickDespawn: its minute in the ground is over
         shot_took_fire(slot, began);  // (and its fire is shown as the tick left it: setSharedFlagOnFire)
+        sync_arrow_grid(slot);
+        // Arrow.tick: half a minute in the ground, and the potion it carried is gone.
+        if (UNLIKELY(s.arrow.in_ground_time >= 600) && s.kind == kShotArrow && ents_.fuse[row] != shot::kNoColor)
+            tipped_arrow_fades(slot);
         return;
     }
     ents_.yaw[row] = rot[0], ents_.pitch[row] = rot[1];
@@ -401,6 +509,77 @@ void Game::tick_arrow(u32 slot, u32 row) {
     store_motion(row, m, movers_[slot].body);
     if (UNLIKELY(fate == phys::Fate::kGone)) return remove_shot(slot);
     shot_took_fire(slot, began);
+    sync_arrow_grid(slot);
+}
+
+// An arrow that is in the ground is in arrow_grid_, by where it is; one that is not, is not.
+void Game::sync_arrow_grid(u32 slot) {
+    Shot& s = shots_[slot];
+    const u32 row = ents_.by_slot(slot);
+    const i32 gx = item_cell_of(ents_.x[row]), gz = item_cell_of(ents_.z[row]);
+    if (s.in_grid && (!s.arrow.in_ground || gx != s.gx || gz != s.gz)) {
+        const u32 filler = arrow_grid_.remove(s.gx, s.gz, s.cell);
+        if (filler != ~0u) shots_[filler].cell = s.cell;
+        s.in_grid = false;
+    }
+    if (!s.in_grid && s.arrow.in_ground && arrow_kind(s.kind)) {
+        s.gx = gx, s.gz = gz;
+        s.cell = arrow_grid_.add(gx, gz, slot);
+        s.in_grid = true;
+    }
+}
+
+// Arrow.tick, of one with a potion that has been in the ground for six hundred ticks: its puff (entity event 0),
+// and it is an arrow like any other - "setPickupItemStack(new ItemStack(Items.ARROW))".
+void Game::tipped_arrow_fades(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    entity_event(row, 0);
+    ents_.item[row] = ItemStack(gen::item::kArrow, 1);
+    ents_.set_arrow_color(row, shot::kNoColor);
+}
+
+// Player.aiStep -> AbstractArrow.playerTouch: an arrow in the ground that has done shaking, and that the box of
+// a player - grown by a block sideways and half a block up and down - touches, is picked up if it may be
+// (tryPickup: one that was shot with arrows to spare by anybody, the others by who has everything) - seen by
+// whoever sees it (LivingEntity.take), and gone.
+void Game::pick_up_arrows(u32 pi) {
+    if (UNLIKELY(players_[pi].spectator())) return;
+    const PoseSize size = pose_size(ents_.pose[pi]);
+    const double half = static_cast<double>(size.width / 2.0f);
+    const world::Aabb area{
+        {ents_.x[pi] - half - 1.0, ents_.y[pi] - 0.5, ents_.z[pi] - half - 1.0},
+        {ents_.x[pi] + half + 1.0, ents_.y[pi] + static_cast<double>(size.height) + 0.5, ents_.z[pi] + half + 1.0}};
+    shot_scratch_.clear();
+    arrow_grid_.for_each(item_cell_of(area.min[0] - 0.25), item_cell_of(area.min[2] - 0.25), item_cell_of(area.max[0] + 0.25),
+                         item_cell_of(area.max[2] + 0.25), [&](u32 slot) {
+                             if (world::intersects(area, box_of(ents_.by_slot(slot)))) shot_scratch_.push_back(slot);
+                         });
+    if (LIKELY(shot_scratch_.empty())) return;
+    Player& p = players_[pi];
+    bool took = false;
+    for (usize i = 0; i < shot_scratch_.size(); ++i) {  // (by index, and by slot: one that is gone moves rows)
+        const u32 slot = shot_scratch_[i];
+        const Shot& s = shots_[slot];
+        if (!s.arrow.in_ground || s.arrow.shake > 0) continue;
+        const u32 row = ents_.by_slot(slot);
+        if (s.pickup == kPickupDisallowed) continue;
+        if (s.pickup == kPickupCreativeOnly) {
+            if (!p.instabuild()) continue;
+        } else {
+            ItemStack stack = ents_.item[row];  // "player.getInventory().add(getPickupItem())": a copy
+            if (!p.menu.inv.add(-1, stack, p.instabuild())) continue;
+        }
+        scratch_.clear();
+        write_packet(scratch_, s_.compression_threshold, cb::TakeItemEntity{ents_.net_id(row), ents_.net_id(pi), 1});
+        tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+        remove_shot(slot);
+        took = true;
+    }
+    // ServerPlayer.take: ...and the menu is synchronised at once.
+    if (took) {
+        p.menu.send_changes(out(pi), p.threshold, containers(p));
+        dirty_[pi] |= kEquipDirty;
+    }
 }
 
 // ---------------------------------------------------------------------------- what it hit
@@ -546,7 +725,12 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     source.type = dmg::kArrow;
     source.direct = slot;
     source.cause = owner == kNone ? slot : ents_.slot[owner];  // "damageSources().arrow(this, owner != null ? owner : this)"
-    const double hard = std::clamp(static_cast<double>(speed) * s.base_damage, 0.0, 2.147483647E9);
+    // "EnchantmentHelper.modifyDamage(level, weapon, entity, damageSource, arrowDamage)": power, of an arrow.
+    double arrow_damage = s.base_damage;
+    const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
+    if (!s.weapon.empty())
+        arrow_damage = static_cast<double>(item::enchanted_damage(s.weapon, who, static_cast<float>(arrow_damage)));
+    const double hard = std::clamp(static_cast<double>(speed) * arrow_damage, 0.0, 2.147483647E9);
     i32 damage = java_int(std::ceil(hard));
     if (ents_.shot_flags[row] & shot::kCritical)  // "random.nextInt(damage / 2 + 2)" more
         damage =
@@ -563,6 +747,7 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
     const u32 sound_source = gp::kEntity[ents_.type[row]].sound_source;
     if (hurt(victim, source, static_cast<float>(damage))) {
         // (The hit may have made entities: rows are asked for again.)
+        arrow_hurt(slot, target);
         if (!silent) play_sound(gen::sound::kEntityArrowHit, sound_source, x, y, z, 1.0f, 1.2f / (random_float() * 0.2f + 0.9f));
         if (is_shot(slot)) remove_shot(slot);
         return;
@@ -583,6 +768,67 @@ void Game::arrow_hit_entity(u32 slot, entity::Handle target) {
         remove_shot(slot);
         if (!stack.empty())
             spawn_item(std::move(stack), x, y + static_cast<double>(0.1f), z, 10);  // spawnAtLocation(stack, 0.1f)
+    }
+}
+
+// AbstractArrow.onHitEntity, what follows a hit that hurt something alive: one more arrow sticks in it, it is
+// thrown the way the arrow flew if the weapon says so (doKnockback: punch - six tenths of a block a level, less
+// what it resists), what the arrow carries is its (doPostHurtEffects: a potion's effects, a spectral arrow's
+// glow), and a player whose arrow hit another player hears it (game event 6).
+void Game::arrow_hurt(u32 slot, entity::Handle target) {
+    const u32 victim = ents_.resolve(target);
+    const u32 row = ents_.by_slot(slot);
+    if (victim == kNone || row == kNone || !is_shot(slot) || !living(victim)) return;
+    const Shot& s = shots_[slot];
+    const u32 owner = shot_owner(slot);
+    {
+        entity::Vitals& v = vitals_of(victim);
+        if (v.arrows < 255) ++v.arrows;  // "mob.setArrowCount(mob.getArrowCount() + 1)"
+        ents_.set_arrow_count(victim, v.arrows);
+        const u32 vs = ents_.slot[victim];
+        // (What nothing ticks has its counters looked at beside the others' ticks: Game::hurt entered it.)
+        wake(vs);
+    }
+    if (!s.weapon.empty()) {
+        const item::Hit who{ents_.type[victim], owner == kNone ? ents_.type[row] : ents_.type[owner], ents_.type[row]};
+        const double knockback = static_cast<double>(item::enchanted_knockback(s.weapon, who, 0.0f));
+        if (knockback > 0.0) {
+            const double resisted =
+                std::max(0.0, 1.0 - ents_.attrs.value(ents_.slot[victim], entity::attr::kKnockbackResistance));
+            // "getDeltaMovement().multiply(1.0, 0.0, 1.0).normalize().scale(knockback * 0.6 * resistance)"
+            double v[3] = {ents_.vx[row] * 1.0, ents_.vy[row] * 0.0, ents_.vz[row] * 1.0};
+            const double length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            const double scale = knockback * 0.6 * resisted;
+            if (!(length < 9.999999747378752E-6)) {
+                v[0] = v[0] / length * scale, v[2] = v[2] / length * scale;
+                if (v[0] * v[0] + v[2] * v[2] > 0.0) push(victim, v[0], 0.1, v[2]);
+            }
+        }
+    }
+    // doPostHurtEffects. Arrow: "potionContents.forEachEffect(effect -> mob.addEffect(effect, effectSource), scale)";
+    // SpectralArrow: "mob.addEffect(new MobEffectInstance(MobEffects.GLOWING, 200, 0), getEffectSource())".
+    const u32 source_slot = owner == kNone ? slot : ents_.slot[owner];
+    if (s.kind == kShotSpectral) {
+        add_effect(victim, {200, static_cast<u8>(gen::effect::kGlowing), 0, entity::Effect::kVisible | entity::Effect::kShowIcon},
+                   source_slot);
+    } else if (ents_.fuse[row] != shot::kNoColor) {
+        std::vector<item::EffectInstance> given;
+        const ItemStack carried = ents_.item[row];  // (a copy: an effect may be the end of somebody, and rows move)
+        item::potion_effects(carried, given);
+        const float scale = item::potion_duration_scale(carried);
+        for (const item::EffectInstance& i : given) {
+            const u32 now = ents_.resolve(target);
+            if (now == kNone) break;
+            add_effect(now, entity::Effect::of(i).scaled(scale), source_slot);
+        }
+    }
+    // "if (mob instanceof Player && owner instanceof ServerPlayer && !isSilent() && mob != owner)"
+    const u32 hit = ents_.resolve(target);
+    const u32 np = static_cast<u32>(players_.size());
+    if (hit != kNone && hit < np && owner != kNone && owner < np && hit != owner) {
+        const u32 arrow = ents_.by_slot(slot);
+        const entity::Cold* cold = arrow == kNone ? nullptr : ents_.cold(arrow);
+        if (!(cold && (cold->bits & entity::cold::kSilent))) send(owner, cb::GameEvent{6, 0.0f});  // PLAY_ARROW_HIT_SOUND
     }
 }
 

@@ -9217,6 +9217,220 @@ def things_are_thrown(srv: Server):
     assert not of_type(a, "kSnowball") and server_menu(b)[HOTBAR] == plain("kSnowball", 14)
 
 
+@test(gamemode="survival")
+def a_bow_shoots(srv: Server):
+    """BowItem: drawn while the button is down, by who has an arrow to shoot; let go, it shoots one - as hard as it
+    was drawn, critical at full draw - is heard and wears. The arrow is its shooter's, hurts what it hits as hard as
+    it is fast, sticks in what it hurt for a while, stays in a block and is picked up there. Power, punch, flame and
+    infinity do what they say; an arrow with a potion gives it, a spectral one a glow."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update", "game_event"}
+    BOOL, BYTE, INT = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kByte"], mc.SERIALIZER["kInt"]
+    USING, ARROWS, FLAGS = mc.DATA["kLivingEntityFlags"], mc.DATA["kArrowCount"], mc.DATA["kSharedFlags"]
+    IN_GROUND, ARROW_FLAGS, COLOR = mc.ARROW_DATA["kInGround"], mc.ARROW_DATA["kIdFlags"], mc.ARROW_DATA["kIdEffectColor"]
+    HOTBAR = 36
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    seq = [700]
+
+    def number(line: str) -> str:
+        return said_one(a, line)["with"][-1]["extra"][0]["text"]
+
+    def step(ticks: int) -> None:
+        step_game(a, ticks)
+        settle(b, ticks=2)
+
+    def draw(pitch: float = 0.0) -> None:
+        seq[0] += 1
+        use(b, seq[0], -90.0, pitch, 0)
+
+    def let_go() -> None:
+        b.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+
+    def shoot(ticks: int, pitch: float = 0.0) -> None:
+        """The bow drawn for so many of Bob's ticks - a player ticks once a loop, in a game that stands too - and let go.
+        (`pitch`: twenty degrees down is at a pig three blocks off.)"""
+        draw(pitch)
+        settle(a, b, ticks=ticks)
+        assert using() & 1, "Alice sees him draw"
+        let_go()
+        settle(a, b, ticks=3)
+        assert using() & 1 == 0
+
+    def using() -> int:
+        return a.entities[idb].data.get(USING, (BYTE, 0))[1]
+
+    def arrows() -> dict:
+        return {**of_type(a, "kArrow"), **of_type(a, "kSpectralArrow")}
+
+    def pig(extra: str = "") -> int:
+        run_command(a, "kill @e[type=pig]")
+        step(22)
+        said_one(a, f'summon pig {bx + 3} {by} {bz} {{NoAI:1b,Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}}]{extra}}}')
+        settle(a, b)
+        (pig,) = of_type(a, "kPig")
+        return pig
+
+    def health() -> float:
+        return float(number("data get entity @e[type=pig,limit=1] Health"))
+
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    b.send("client_tick_end")
+    b.send("client_tick_end")
+    # A wall six blocks east of Bob, for what he shoots to stay in.
+    wall = int(bx) + 6
+    said_one(a, f"fill {wall} {int(by)} {int(bz) - 1} {wall} {int(by) + 3} {int(bz) + 1} stone")
+    said_one(a, "give Bob bow")
+    settle(a, b)
+
+    # ---- no arrow: not drawn at all.
+    draw()
+    settle(a, b, ticks=4)
+    assert using() == 0
+    said_one(a, "give Bob arrow 16")
+    settle(a, b)
+    # ---- drawn and let go at once: less than a tenth of its strength - nothing, and not a sound.
+    heard = len(a.sounds)
+    draw()
+    let_go()
+    settle(a, b, ticks=3)
+    assert using() == 0 and not arrows() and len(a.sounds) == heard and server_menu(b)[HOTBAR + 1] == plain("kArrow", 16)
+    # ---- drawn in full: an arrow at three blocks a tick, critical, Bob's; heard; one arrow less, the bow one use worn.
+    shoot(25)
+    (arrow,) = arrows()
+    e = a.entities[arrow]
+    assert e.object_data == idb and e.data.get(ARROW_FLAGS) == (BYTE, 1), (e.object_data, e.data)
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0] - 0.10000000149011612
+    assert e.spawned[0] == (bx, eyes, bz) and all(abs(got - want) < 3 * 0.0172275 + 1e-3 for got, want in zip(e.spawned[1], (3.0, 0.0, 0.0))), e.spawned
+    (shot,) = [x for x in a.sounds[heard:] if x[0] == mc.SOUND["kEntityArrowShoot"]]
+    assert shot[1] == 7 and shot[3] == 1.0 and 1 / 1.6 + 0.5 - 1e-6 <= shot[4] <= 1 / 1.2 + 0.5 + 1e-6, shot
+    menu = server_menu(b)
+    assert menu[HOTBAR + 1] == plain("kArrow", 15) and menu[HOTBAR] == (I["kBow"], 1, {"kDamage": 1}), menu[HOTBAR:HOTBAR + 2]
+    # It flies into the wall and stays there, critical no more; seven ticks later it has done shaking, and Bob,
+    # who goes there, has it again: whoever sees it is shown him taking it.
+    step(3)
+    e = a.entities[arrow]
+    assert e.data[IN_GROUND] == (BOOL, True) and e.data[ARROW_FLAGS] == (BYTE, 0) and abs(e.pos[0] - (wall - 0.05)) < 0.01, (e.data, e.pos)
+    step(8)
+    mark = len(a.entity_log)
+    b.send("move_player_pos", struct.pack(">dddB", wall - 1.2, by, bz, 1))
+    settle(a, b, ticks=3)
+    assert not arrows() and [what for name, eid, what in a.entity_log[mark:] if name == "take_item_entity"] == [(idb, 1)]
+    assert server_menu(b)[HOTBAR + 1] == plain("kArrow", 16)
+    b.send("move_player_pos", struct.pack(">dddB", bx, by, bz, 1))
+    b.send("client_tick_end")
+    b.send("client_tick_end")
+    settle(a, b, ticks=3)
+
+    # ---- a weak shot: five to seven ticks of draw are "(t * t + 2 t) / 3", t in twentieths, of its strength - a
+    # fifth to a quarter - and no critical one.
+    draw()
+    settle(a, b, ticks=5)
+    let_go()
+    settle(a, b, ticks=3)
+    (arrow,) = arrows()
+    e = a.entities[arrow]
+    assert e.data.get(ARROW_FLAGS) is None and 0.5 < e.spawned[1][0] < 0.9, (e.data, e.spawned)
+    run_command(a, "kill @e[type=arrow]")
+
+    # ---- what it hits: as hard as it is fast - three blocks a tick, twice that in points, and up to half of that
+    # and one more for being critical. An arrow sticks in what it hurt, and falls out after a while.
+    hog = pig()
+    shoot(25, 20.0)
+    (arrow,) = arrows()
+    hits = len(a.damage_events)
+    step(1)
+    settle(a, b, ticks=2)
+    assert not arrows() and a.damage_events[hits:] == [(hog, mc.DAMAGE_TYPE["minecraft:arrow"], idb, arrow, None)], a.damage_events[hits:]
+    # (Three blocks a tick and what is drawn: six points or - a hair faster - seven, and up to four more.)
+    assert 100 - 11 <= health() <= 100 - 6 and a.entities[hog].data[ARROWS] == (INT, 1), (health(), a.entities[hog].data)
+    step(20 * 29 - 2)
+    assert a.entities[hog].data[ARROWS] == (INT, 1)
+    step(3)
+    assert a.entities[hog].data[ARROWS] == (INT, 0)
+
+    # ---- power II: half as much again and one - "ceil(3 * (2 + 1.5))" is eleven, and up to six more.
+    b.send("set_carried_item", struct.pack(">h", 2))
+    said_one(a, 'give Bob bow[enchantments={"minecraft:power":2,"minecraft:punch":2,"minecraft:flame":1}]')
+    settle(a, b)
+    hog = pig()
+    shoot(25, 20.0)
+    (arrow,) = arrows()
+    assert number("data get entity @e[type=arrow,limit=1] Fire") == "2000", "flame: it burns from the moment it is there"
+    was = float(number("data get entity @e[type=pig,limit=1] Pos[0]"))
+    step(1)
+    settle(a, b, ticks=2)
+    assert 100 - 18 <= health() <= 100 - 10, health()
+    # ...flame: what it hits burns; punch II: and is thrown east by more than a hit throws.
+    step(2)
+    assert float(number("data get entity @e[type=pig,limit=1] Fire")) > 60
+    assert float(number("data get entity @e[type=pig,limit=1] Pos[0]")) > was + 0.5
+
+    # ---- infinity: the arrow stays in the quiver, and what was shot is nobody's to pick up.
+    b.send("set_carried_item", struct.pack(">h", 3))
+    said_one(a, 'give Bob bow[enchantments={"minecraft:infinity":1}]')
+    settle(a, b)
+    run_command(a, "kill @e[type=pig]")
+    step(22)
+    count = server_menu(b)[HOTBAR + 1][1]
+    shoot(25)
+    assert server_menu(b)[HOTBAR + 1] == plain("kArrow", count)
+    assert number("data get entity @e[type=arrow,limit=1] pickup") == "2"
+    run_command(a, "kill @e[type=arrow]")
+
+    # ---- an arrow with a potion: its colour, and its effects for an eighth of the time (a tipped arrow's
+    # potion_duration_scale); a spectral arrow: its own kind, and a glow for ten seconds. Each from the off hand,
+    # which is asked first.
+    def into_off_hand(what: str) -> None:
+        """One of it is given - into the first slot that is free, the fifth - and changes hands (the F key)."""
+        said_one(a, f"give Bob {what}")
+        b.send("set_carried_item", struct.pack(">h", 4))
+        b.send("player_action", varint(7) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # SWAP_ITEM_WITH_OFFHAND
+        b.send("set_carried_item", struct.pack(">h", 0))
+        settle(a, b)
+
+    into_off_hand('tipped_arrow[potion_contents={potion:"minecraft:slowness"}]')
+    hog = pig()
+    shoot(25, 20.0)
+    (arrow,) = arrows()
+    assert a.entities[arrow].data[COLOR] == (INT, 0xFF8BAFE0 - (1 << 32)), a.entities[arrow].data
+    step(1)
+    settle(a, b, ticks=2)
+    slowed = said_one(a, "data get entity @e[type=pig,limit=1] active_effects")
+    assert "minecraft:slowness" in json.dumps(slowed), slowed
+    assert 220 <= int(re.search(r"duration[^0-9]+(\d+)", json.dumps(slowed)).group(1)) <= 225, slowed      # 1800 ticks, an eighth
+    into_off_hand("spectral_arrow")
+    hog = pig()
+    shoot(25, 20.0)
+    assert len(of_type(a, "kSpectralArrow")) == 1
+    step(1)
+    settle(a, b, ticks=3)
+    assert a.entities[hog].data[FLAGS][1] & 0x40, "it glows"
+    assert server_menu(b)[45] is None and server_menu(b)[HOTBAR + 1] == plain("kArrow", count)
+
+    # ---- an arrow that hits a player: who shot it hears it (game event 6), and it sticks in the other.
+    run_command(a, "kill @e[type=pig]")
+    step(22)
+    b.ignore = b.ignore - {"game_event"}
+    a.send("move_player_pos", struct.pack(">dddB", bx + 3, by, bz, 1))
+    settle(a, b, ticks=3)
+    shoot(25)
+    hits = len(a.damage_events)
+    step_game(a, 1)
+    told = []
+    b.send("ping_request", struct.pack(">q", 11))
+    while True:
+        name, r = b.recv()
+        if name == "pong_response":
+            break
+        if name == "game_event":
+            told.append((r.u8(), r.f32()))
+    assert told == [(6, 0.0)], told
+    b.ignore = b.ignore | {"game_event"}
+    settle(a, b, ticks=3)
+    assert a.damage_events[hits:][0][:3] == (ida, mc.DAMAGE_TYPE["minecraft:arrow"], idb) and 10.0 <= a.health <= 14.0, (a.damage_events[hits:], a.health)
+    assert a.own_data[ARROWS] == (INT, 1) and b.entities[ida].data[ARROWS] == (INT, 1)
+
+
 @test()
 def a_survivor_mines(srv: Server):
     """ServerPlayerGameMode: a survivor's client says where it began and when it thinks it is done,

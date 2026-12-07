@@ -23,15 +23,15 @@ is compared with a real vanilla server before it is called done.
 | Chunks & light              | Block entities      | Nether               |
 | World saving                | Recipes (1235/1266) | The End              |
 | Anvil worldtype import      | Enchantments        | Weather              |
-| Physics                     |                     | Projectiles          |
-| Entity tracking             |                     | Vehicles             |
-| Inventory                   |                     | Brewing & enchanting |
-| Fluids                      |                     | Advancements         |
-| Game modes                  |                     | Secure chat          |
-| Combat                      |                     | Lua plugins          |
-| Mob effects                 |                     | Proxy support        |
-| Attributes                  |                     | Whitelist & bans     |
-| Day & night                 |                     | RCON                 |
+| Physics                     | Projectiles         | Vehicles             |
+| Entity tracking             |                     | Brewing & enchanting |
+| Inventory                   |                     | Advancements         |
+| Fluids                      |                     | Secure chat          |
+| Game modes                  |                     | Lua plugins          |
+| Combat                      |                     | Proxy support        |
+| Mob effects                 |                     | Whitelist & bans     |
+| Attributes                  |                     | RCON                 |
+| Day & night                 |                     |                      |
 | Chat                        |                     |                      |
 | Terrain generation          |                     |                      |
 | Experience                  |                     |                      |

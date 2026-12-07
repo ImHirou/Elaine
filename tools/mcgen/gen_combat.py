@@ -29,6 +29,13 @@ from gen_mining import EQUIPMENT_SLOTS, LEVEL_VALUES, OPERATIONS, SLOT_GROUPS, l
 LEFT_OUT = {
     ("minecraft:channeling", "minecraft:all_of"): "lightning in a thunderstorm: weather, and the trident that is thrown",
 }
+# What an enchantment does to what a weapon shoots, of the kinds that are not read: a crossbow's, which is not
+# ported. (A bow's two are: PROJECTILE_SPAWNED, AMMO_USE.)
+NOT_SHOT = {
+    "minecraft:projectile_count": "multishot: a crossbow shoots three",
+    "minecraft:projectile_spread": "multishot: ...ten degrees apart",
+    "minecraft:projectile_piercing": "piercing: a crossbow's arrow goes through what it hits",
+}
 # Item's methods that a hit goes through, and the classes whose own are ported (src/server/combat.cpp).
 ITEM_COMBAT_HOOKS = ("hurtEnemy", "postHurtEnemy", "getAttackDamageBonus", "getItemDamageSource")
 HOOKED_ITEMS = ("MaceItem",)
@@ -252,6 +259,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
 
     slots, values = [], {"damage": [], "knockback": [], "smash_damage_per_fallen_block": [], "armor_effectiveness": []}
     protection, immunity, ignites, thorns, explodes, lunges, applies = [], [], [], [], [], [], []
+    shot_ignites, ammo_uses = [], []
     effect_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
     left_out = set()
     for name in enchantments:
@@ -269,6 +277,27 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
                 where = f"{name}, {kind}"
                 fields(effect, {"effect", "requirements"}, where)
                 rows_of.append((eid, *who_is(effect.get("requirements"), where), added(effect["effect"], where), name))
+        # What it does to what a weapon shoots. PROJECTILE_SPAWNED (EnchantmentHelper.onProjectileSpawned): Ignite,
+        # of the projectile, for so long - whatever the hit (flame). AMMO_USE (processAmmoUse): how many of what
+        # is shot are used up - a number set, where what is shot is some item (infinity: none of a plain arrow).
+        for effect in effects.get("minecraft:projectile_spawned", []):
+            where = f"{name}, projectile_spawned"
+            what = effect.get("effect", {})
+            if set(effect) != {"effect"} or set(what) != {"type", "duration"} or what["type"] != "minecraft:ignite":
+                die(f"{where}: an effect the table has no columns for: {effect}")
+            shot_ignites.append((eid, level_value(what["duration"], where), name))
+        for effect in effects.get("minecraft:ammo_use", []):
+            where = f"{name}, ammo_use"
+            what, req = effect.get("effect", {}), effect.get("requirements", {})
+            item = req.get("predicate", {}).get("items")
+            if (set(effect) != {"effect", "requirements"} or set(what) != {"type", "value"} or what["type"] != "minecraft:set" or
+                    set(req) != {"type", "predicate"} or req["type"] != "minecraft:match_tool" or set(req["predicate"]) != {"items"} or
+                    not isinstance(item, str) or item not in item_ids):
+                die(f"{where}: an effect the table has no columns for: {effect}")
+            ammo_uses.append((eid, item_ids[item], level_value(what["value"], where), name))
+        for kind in effects:
+            if kind.startswith("minecraft:projectile_") and kind != "minecraft:projectile_spawned" and kind not in NOT_SHOT:
+                die(f"{name}: {kind} - what an enchantment does to what is shot, and the tables have no word for it")
         for effect in effects.get("minecraft:damage_protection", []):
             where = f"{name}, damage_protection"
             fields(effect, {"effect", "requirements"}, where)
@@ -546,6 +575,14 @@ struct Value {
     for label, rows_ in (("kProtection", protection), ("kImmunity", immunity)):
         o.append(table("Protection", label, [f"    {{{eid}, 0x{needs:X}ull, 0x{bars:X}ull, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
                                              for eid, needs, bars, v, name in rows_]))
+    o.append("\n// PROJECTILE_SPAWNED: Ignite - what the weapon shoots burns for `seconds` from the moment it is there.\n"
+             "struct ShotIgnite {\n    unsigned short enchantment;\n    Level seconds;\n};\n")
+    o.append(table("ShotIgnite", "kShotIgnites", [f"    {{{eid}, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
+                                                  for eid, v, name in shot_ignites]))
+    o.append("// AMMO_USE: SetValue - of what is shot, where that is `item`, so many are used up a shot.\n"
+             "struct AmmoUse {\n    unsigned short enchantment, item;\n    Level value;\n};\n")
+    o.append(table("AmmoUse", "kAmmoUse", [f"    {{{eid}, {item}, {lv(v)}}},  // {name.split(':', 1)[1]}\n"
+                                           for eid, item, v, name in ammo_uses]))
     o.append("\n// POST_ATTACK. EnchantmentTarget: whose stack runs the effect (`enchanted`), and whom it is done to (`affected`).\n")
     o.extend(f"inline constexpr unsigned char kTarget{t.title().replace('_', '')} = {i};\n" for i, t in enumerate(TARGETS))
     o.append("// Ignite: set alight for `seconds`, by a hit that is its dealer's own (DamageSource.isDirect).\n"

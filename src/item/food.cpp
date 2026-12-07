@@ -82,8 +82,54 @@ void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
     }
 }
 
+i32 potion_color(const ItemStack& stack) {
+    const Patches::Found f = effective(stack, component::kPotionContents);
+    if (f.state != Patches::State::kSet || f.value.empty()) return -1;
+    proto::Reader r(f.value.data(), f.value.size());
+    i64 red = 0, green = 0, blue = 0, weight = 0;
+    const auto mix = [&](u32 effect, u32 amplifier, bool visible) {
+        if (!visible || effect >= proto::gen::effect::kCount) return;
+        const u32 colour = proto::gen::effect::kInfo[effect].colour;
+        const i64 strength = static_cast<i64>(amplifier) + 1;
+        red += strength * ((colour >> 16) & 255), green += strength * ((colour >> 8) & 255), blue += strength * (colour & 255);
+        weight += strength;
+    };
+    const bool has_potion = r.u8v() != 0;
+    if (has_potion) {
+        const u32 potion = r.varint();
+        if (potion < proto::gen::effect::kPotionCount) {
+            const proto::gen::effect::Potion& p = proto::gen::effect::kPotions[potion];
+            for (u32 i = 0; i < p.count; ++i) {
+                const EffectInstance& e = proto::gen::effect::kPotionEffects[p.first + i];
+                mix(e.effect, e.amplifier, (e.flags & 2) != 0);
+            }
+        }
+    }
+    const bool has_colour = r.u8v() != 0;
+    const i32 colour = has_colour ? static_cast<i32>(r.be32()) : 0;
+    const u32 custom = r.varint();
+    for (u32 n = custom; n > 0 && r.ok; --n) {
+        const u32 effect = r.varint(), amplifier = r.varint();
+        r.varint();  // (its duration)
+        r.u8v();     // (ambient)
+        const bool visible = r.u8v() != 0;
+        r.u8v(), r.u8v();  // (its icon; what lay under it: not kept)
+        mix(effect, amplifier, visible);
+    }
+    const bool named = r.u8v() != 0;
+    if (!r.ok) return -1;
+    if (!has_potion && !has_colour && custom == 0 && !named) return -1;  // PotionContents.EMPTY
+    if (has_colour) return colour;
+    if (weight == 0) return -13083194;  // PotionContents.getColor: BASE_POTION_COLOR
+    // "ARGB.color(red / totalWeight, green / totalWeight, blue / totalWeight)": opaque
+    return static_cast<i32>(0xFF000000u | static_cast<u32>(red / weight) << 16 | static_cast<u32>(green / weight) << 8 |
+                            static_cast<u32>(blue / weight));
+}
+
 float potion_duration_scale(const ItemStack& stack) {
-    const std::span<const u8> value = set_value(stack, component::kPotionDurationScale);
+    // (The stack's own, or its item's: an arrow with a potion gives an eighth of the time, by its item.)
+    const Patches::Found f = effective(stack, component::kPotionDurationScale);
+    const std::span<const u8> value = f.state == Patches::State::kSet ? f.value : std::span<const u8>{};
     if (value.size() != 4) return 1.0f;
     proto::Reader r(value.data(), value.size());
     return r.f32();

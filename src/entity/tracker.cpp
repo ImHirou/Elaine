@@ -270,6 +270,7 @@ u32 Tracker::non_default(u32 e) const {
         if (c->ticks_frozen) mask |= bit_of(ed::entity::kTicksFrozen);
         if (c->bits & cold::kEffectAmbience) mask |= bit_of(ed::living_entity::kEffectAmbience);
         if (c->bits & cold::kSleeping) mask |= bit_of(ed::living_entity::kSleepingPos);
+        if (c->arrows) mask |= bit_of(ed::living_entity::kArrowCount);
         if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
         if (c->score != 0 && e < s_.players()) mask |= bit_of(ed::player::kScore);
         if (s_.type[e] == entity_type::kArmorStand) {
@@ -343,6 +344,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
         if (mask & bit_of(ed::living_entity::kEffectAmbience))
             p = cb::put_entity_bool(p, ed::living_entity::kEffectAmbience, c && (c->bits & cold::kEffectAmbience));
     }
+    if (UNLIKELY(mask & bit_of(ed::living_entity::kArrowCount)) && entity_type::kInfo[s_.type[e]].living)
+        p = cb::put_entity_varint(p, ed::living_entity::kArrowCount, ed::serializer::kInt, c ? c->arrows : 0u);
     if (UNLIKELY(mask & bit_of(ed::living_entity::kSleepingPos)) && entity_type::kInfo[s_.type[e]].living)
         p = cb::put_entity_optional_block_pos(p, ed::living_entity::kSleepingPos, s_.sleeping(e),
                                               s_.sleeping(e) ? c->sleeping_pos : 0);
