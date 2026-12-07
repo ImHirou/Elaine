@@ -10,9 +10,12 @@
 // Their nine stacks are a Chest's (Game::chests_); a signal that arrives - at the block, or at the one
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
 //
+//   and ProjectileDispenseBehavior, of what flies here: an arrow of any kind, a snowball, an egg of any colour
+//   (gen::dispenser::kShots: the item, and its DispenseConfig)
+//
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
-//   * what flies (arrows, snowballs, eggs, potions, fire charges, wind charges, fireworks, bottles o'
-//     enchanting), boats and minecarts: there are no such entities;
+//   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
+//     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
 //   * a full bucket, bone meal, flint and steel, a spawn egg, an armor stand, armor put on who stands before
 //     it, shears, a carved pumpkin, a head, a shulker box, glowstone, a glass bottle, a brush, honeycomb, a
 //     potion of water: each is a behaviour of its own that is not ported yet. Which items have one is the
@@ -39,11 +42,18 @@ namespace st = world::state;
 namespace {
 
 constexpr i32 kTriggerDuration = 4;  // DispenserBlock.TRIGGER_DURATION
-constexpr u32 kEventDispense = 1000, kEventFail = 1001,
-              kEventSmoke = 2000;  // LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, PARTICLES_SHOOT_SMOKE
+// LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, SOUND_DISPENSER_PROJECTILE_LAUNCH, PARTICLES_SHOOT_SMOKE
+constexpr u32 kEventDispense = 1000, kEventFail = 1001, kEventLaunch = 1002, kEventSmoke = 2000;
 constexpr u32 kSlots = 9;
 
 u32 dispenser_facing(BlockState s, const BlockInfo& info) { return kFacingOfSix[(s - info.first_state) / disp::kFacingStride]; }
+
+// What a dispenser shoots `item` as (ProjectileDispenseBehavior), or null.
+const gen::dispenser::Shot* dispenser_shot(u32 item) {
+    for (const gen::dispenser::Shot& shot : gen::dispenser::kShots)
+        if (shot.item == item) return &shot;
+    return nullptr;
+}
 
 }  // namespace
 
@@ -118,6 +128,27 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         prime_tnt(front, 80, true);  // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
         take_one();
         dispensed(true);
+    } else if (const gen::dispenser::Shot* shot = dispenser_shot(item)) {
+        // ProjectileDispenseBehavior.execute: ProjectileItem.asProjectile - an arrow that anybody may pick up, a
+        // snowball, an egg; nobody's - made seven tenths of a block from the middle along the face and a tenth up
+        // (DispenseConfig.DEFAULT's positionFunction), and shot that way (Projectile.spawnProjectileUsingShoot).
+        // Heard as a launch (playSound: level event 1002).
+        if (ents_.size() >= entity::kMaxEntities) return level_event(kEventFail, pos, 0);
+        const double at[3] = {(pos.x + 0.5) + (0.7 * world::kStepX[facing] + 0.0),
+                              (pos.y + 0.5) + (0.7 * world::kStepY[facing] + 0.1),
+                              (pos.z + 0.5) + (0.7 * world::kStepZ[facing] + 0.0)};
+        const double towards[3] = {static_cast<double>(world::kStepX[facing]), static_cast<double>(world::kStepY[facing]),
+                                   static_cast<double>(world::kStepZ[facing])};
+        ItemStack one = chests_[id].items[slot].with_count(1);
+        const bool arrow = shot->what == gen::dispenser::kShootArrow;
+        const u32 type = !arrow ? (shot->what == gen::dispenser::kShootEgg ? entity_type::kEgg : entity_type::kSnowball)
+                         : item == it::kSpectralArrow ? entity_type::kSpectralArrow
+                                                      : entity_type::kArrow;
+        const u32 made = shoot_towards(type, at, towards, std::move(one), shot->power, shot->uncertainty);
+        if (arrow) make_arrow(type, made, {}, kPickupAllowed, false);
+        take_one();
+        level_event(kEventLaunch, pos, 0);
+        level_event(kEventSmoke, pos, static_cast<i32>(facing));
     } else if (item == it::kBucket) {  // the fluid before it is taken up; the full bucket stays in it, or falls out
         const BlockState target = world_.block(front.x, front.y, front.z);
         const u32 filled = pickup_block(front, target, false);

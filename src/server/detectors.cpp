@@ -18,8 +18,8 @@
 // with a box when its tick comes (Game::count_entities).
 //
 // What is NOT here:
-//   * what flies - an arrow in a target or on a wooden plate - and lightning: the target and the rod
-//     are placed, shown and saved, and nothing sets them off;
+//   * lightning: the rod is placed, shown and saved, and nothing sets it off (a target is set off by what
+//     flies: server/projectiles.cpp, Game::shot_hits_block);
 //   * a note block under a head (NoteBlockInstrument.CUSTOM_HEAD asks the skull's block entity);
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
 //     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
@@ -133,6 +133,9 @@ void Game::entity_inside(u32 row, BlockPos pos) {
             break;
         }
         case block_kind::kHopper: hopper_entity_inside(row, pos); break;
+        case block_kind::kButton:  // ButtonBlock.entityInside: a wooden one that is out looks for an arrow in it
+            if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
+            break;
         default: break;
     }
 }

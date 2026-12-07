@@ -29,7 +29,9 @@
 namespace server {
 
 using namespace proto;
+using world::BlockInfo;
 using world::BlockState;
+namespace block_kind = proto::gen::block_kind;
 namespace entity_type = proto::gen::entity_type;
 namespace gp = proto::gen::physics;
 namespace dmg = proto::gen::damage;
@@ -166,6 +168,20 @@ u32 Game::shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, flo
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const u32 slot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(stack), shooter);
     ents_.flags[ents_.by_slot(slot)] |= flag::kNeedsSync;  // Projectile.shoot: "needsSync = true"
+    return slot;
+}
+
+// Projectile.spawnProjectileUsingShoot(projectile, level, stack, x, y, z, power, uncertainty), of what nobody
+// shot - a dispenser's: one of `type` made at `at` and shot along `towards`, off by what is drawn.
+u32 Game::shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty) {
+    phys::Motion m{{at[0], at[1], at[2]}, {0, 0, 0}};
+    float rot[2] = {0, 0};
+    double drawn[6];
+    for (double& d : drawn) d = random_double();
+    phys::shoot(m, rot, towards[0], towards[1], towards[2], power, uncertainty, drawn);
+    const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
+    const u32 slot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(stack), kNone);
+    ents_.flags[ents_.by_slot(slot)] |= flag::kNeedsSync;
     return slot;
 }
 
@@ -456,6 +472,11 @@ void Game::tick_thrown(u32 slot, u32 row) {
     ents_.yaw[row] = rot[0], ents_.pitch[row] = rot[1];
     if (UNLIKELY(fate == phys::Fate::kGone)) return remove_shot(slot);  // it fell out of the world
     shot_took_fire(slot, began);
+    // (applyEffectsFromBlocks comes before the hit: a plate it flew into has clicked before it breaks.)
+    if (UNLIKELY(movers_[slot].body.told)) {
+        entities_told(slot);
+        if (!is_shot(slot)) return;
+    }
     // "if (result.getType() != MISS && isAlive()) hitTargetOrDeflectSelf(result)"
     if (target != 0)
         shot_hit_entity(slot, target, at);
@@ -494,6 +515,13 @@ void Game::tick_arrow(u32 slot, u32 row) {
     const entity::Handle target = met == kNone ? 0 : ents_.handle(met);
     phys::arrow_move(w, m, movers_[slot].body, f.from, met == kNone ? f.to : at);
     store_motion(row, m, movers_[slot].body);
+    // stepMoveAndHit: "applyEffectsFromBlocks(initialPosition, nextLocation)" comes before the hit - the button an
+    // arrow flew into is in before the arrow is heard.
+    if (UNLIKELY(movers_[slot].body.told)) {
+        entities_told(slot);
+        row = ents_.by_slot(slot);
+        if (row == kNone || !is_shot(slot)) return;
+    }
     if (target != 0)
         shot_hit_entity(slot, target, at);
     else if (f.block.hit)
@@ -676,9 +704,72 @@ void Game::pearl_hit(u32 slot) {
 // Projectile.hitTargetOrDeflectSelf + onHit, of a block: one that is air by now is no hit at all - it flies on
 // from there. Else onHitBlock (the block is told: BlockState.onProjectileHit), and what its class does.
 void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
-    if (world::is_air(world_.block(hit.x, hit.y, hit.z))) return;
-    if (arrow_kind(shots_[slot].kind)) return arrow_hit_block(slot, hit);
+    // (AbstractArrow.onHitBlock: "lastState = level().getBlockState(pos)" - before the block hears of it.)
+    const BlockState state = world_.block(hit.x, hit.y, hit.z);
+    if (world::is_air(state)) return;
+    shot_hits_block(slot, hit, state);
+    if (!is_shot(slot)) return;
+    if (arrow_kind(shots_[slot].kind)) return arrow_hit_block(slot, hit, state);
     thrown_hit(slot);
+}
+
+// BlockState.onProjectileHit, of the classes that have one and are ported: a target gives a signal - the nearer
+// its middle the hit, the stronger; what burns sets off TNT and lights candles; what breaks blocks (the type tag
+// #impact_projectiles: an arrow, a snowball, an egg - no pearl) breaks a chorus flower; amethyst chimes.
+// (Projectile.mayInteract is true here: there is no spawn protection and no border, and mobs may grief.)
+void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state) {
+    const BlockInfo& info = world::block_info_of(state);
+    const BlockPos pos{hit.x, hit.y, hit.z};
+    const Shot& s = shots_[slot];
+    const bool burns = movers_[slot].body.fire_ticks > 0;  // Entity.isOnFire
+    const u32 owner = shot_owner(slot);
+    const bool adventurer = owner != kNone && owner < players_.size() && players_[owner].mode == GameType::kAdventure;
+    switch (info.kind) {
+        case block_kind::kTarget: {
+            // TargetBlock.updateRedstoneOutput -> getRedstoneStrength: by how far from the middle of the face that
+            // was hit, along the two axes of that face - for twenty ticks of an arrow, eight of anything else; one
+            // that is giving a signal already gives it on.
+            const auto off = [&](u32 axis) { return std::fabs((hit.at[axis] - std::floor(hit.at[axis])) - 0.5); };
+            const double far = hit.face < world::kNorth  ? std::max(off(0), off(2))
+                               : hit.face < world::kWest ? std::max(off(0), off(1))
+                                                         : std::max(off(1), off(2));
+            const i32 strength = std::max(1, static_cast<i32>(std::ceil(15.0 * std::clamp((0.5 - far) / 0.5, 0.0, 1.0))));
+            if (has_scheduled_tick(pos, state)) break;
+            set_block(pos, static_cast<BlockState>(info.first_state + static_cast<u32>(strength)));
+            schedule_tick(pos, state, arrow_kind(s.kind) ? 20 : 8);
+            break;
+        }
+        case block_kind::kTnt:
+            // TntBlock.onProjectileHit -> prime(level, pos, owner, the arrow's stack): not by an adventurer's - no
+            // stack has a can_break here - "level.removeBlock(pos, false)".
+            if (!burns || adventurer) break;
+            prime_tnt(pos, 80, true);
+            set_block(pos, world::kAir);
+            break;
+        case block_kind::kCandle:
+        case block_kind::kCandleCake:  // AbstractCandleBlock.onProjectileHit: "setLit(level, state, pos, true)"
+            if (burns) light_candle(state, pos);
+            break;
+        case block_kind::kChorusFlower: {
+            // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - Projectile.canBreakBlockInAdventureMode:
+            // nobody's where the world is not an adventure, a player's who is no adventurer - "destroyBlock(pos, true)".
+            if (s.kind == kShotPearl) break;
+            const bool may = owner == kNone ? s_.gamemode != GameType::kAdventure : owner < players_.size() && !adventurer;
+            if (may) break_block(pos, true);
+            break;
+        }
+        case block_kind::kBuddingAmethyst:
+        case block_kind::kAmethystCluster: amethyst_chimes(pos); break;
+        default:
+            if (state == gen::block::kAmethystBlock) amethyst_chimes(pos);
+            break;
+    }
+}
+
+// AmethystBlock.onProjectileHit: "playSound(null, pos, AMETHYST_BLOCK_CHIME, BLOCKS, 1.0f, 0.5f + random.nextFloat() * 1.2f)"
+void Game::amethyst_chimes(BlockPos pos) {
+    play_sound(gen::sound::kBlockAmethystBlockChime, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f,
+               0.5f + random_float() * 1.2f);
 }
 
 // Snowball.onHit, and what an egg and a pearl share with it: it breaks - seen by whoever sees it, entity event 3
@@ -695,11 +786,11 @@ void Game::thrown_hit(u32 slot) {
 
 // AbstractArrow.onHitBlock: it stays in the block - a twentieth of a block back out of it, still, shaking for
 // seven ticks - and is heard.
-void Game::arrow_hit_block(u32 slot, const world::ClipHit& hit) {
+void Game::arrow_hit_block(u32 slot, const world::ClipHit&, BlockState state) {
     const u32 row = ents_.by_slot(slot);
     Shot& s = shots_[slot];
     phys::Motion m = motion_of(row);
-    phys::arrow_stick(m, s.arrow, world_.block(hit.x, hit.y, hit.z));
+    phys::arrow_stick(m, s.arrow, state);
     ents_.x[row] = m.pos[0], ents_.y[row] = m.pos[1], ents_.z[row] = m.pos[2];
     ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
     // "playSound(getHitGroundSoundEvent(), 1.0f, 1.2f / (random.nextFloat() * 0.2f + 0.9f))"

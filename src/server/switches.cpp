@@ -49,8 +49,40 @@ void Game::pull_lever(BlockState state, BlockPos pos) {
 void Game::press_button(BlockState state, const BlockInfo& info, BlockPos pos, u32 by) {
     set_block(pos, static_cast<BlockState>(state - 1));
     switch_update_neighbours(state, info, pos);
-    schedule_tick(pos, state, info.alt[2]);
+    schedule_tick(pos, state, info.alt[2] & 0xFF);
     play_sound(info.alt[0], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f, by);
+}
+
+// ButtonBlock.checkPressed - when an entity is in one that is out (entityInside), and when the ticks of one that
+// is in are over (tick): a wooden one (BlockSetType.canButtonBeActivatedByArrows) is in for as long as an arrow
+// is in the bounds of its shape - "getEntitiesOfClass(AbstractArrow.class, state.getShape(level, pos).bounds()
+// .move(pos))" - and looks again after its ticks; any other comes out.
+void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPos pos) {
+    bool should = false;
+    if (info.alt[2] & 0x100) {
+        world::Aabb bounds{{1e9, 1e9, 1e9}, {-1e9, -1e9, -1e9}};
+        for (const world::Box& b : world::outline_boxes(state))
+            for (u32 a = 0; a < 3; ++a) {
+                bounds.min[a] = std::min(bounds.min[a], b.min[a]);
+                bounds.max[a] = std::max(bounds.max[a], b.max[a]);
+            }
+        const double at[3] = {static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)};
+        for (u32 a = 0; a < 3; ++a) bounds.min[a] += at[a], bounds.max[a] += at[a];
+        for (const u32 slot : shot_slots_) {
+            const u8 kind = shots_[slot].kind;
+            if ((kind == kShotArrow || kind == kShotSpectral) && world::intersects(box_of(ents_.by_slot(slot)), bounds)) {
+                should = true;
+                break;
+            }
+        }
+    }
+    const bool was = switch_powered(state, info);
+    if (should != was) {
+        set_block(pos, static_cast<BlockState>(should ? state - 1 : state + 1));
+        switch_update_neighbours(state, info, pos);
+        play_sound(info.alt[should ? 0 : 1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+    }
+    if (should) schedule_tick(pos, state, info.alt[2] & 0xFF);
 }
 
 // ---------------------------------------------------------------------------- the hooks that are not a signal's

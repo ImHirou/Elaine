@@ -1997,9 +1997,37 @@ namespace block_flag {
     special = sorted(item_ids[name] for name in registry)
     if len(special) < 40 or "minecraft:tnt" not in registry or "minecraft:bucket" not in registry:
         die("DispenserBlock.DISPENSER_REGISTRY: not what server/dispensers.cpp takes it for")
+    # ProjectileDispenseBehavior, of the items whose projectile the server has (gen_game.DISPENSER_SHOTS): how hard
+    # and how wide (ProjectileItem.DispenseConfig). Where it leaves (positionFunction) and what is heard
+    # (overrideDispenseEvent) are the default's, which server/dispensers.cpp is written to: an item that says
+    # otherwise - or a class that makes a config of its own - stops the generator.
+    shots = []
+    for name in sorted(registry, key=item_ids.get):
+        behaviour = registry[name]
+        kind = gen_game.ported_item(game["items"][name])
+        if behaviour.get("class") != "ProjectileDispenseBehavior":
+            if kind in gen_game.DISPENSER_SHOTS:
+                die(f"{name}: a dispenser does not shoot it any more ({behaviour.get('class')}) - read DispenseItemBehavior.bootStrap")
+            continue
+        if kind not in gen_game.DISPENSER_SHOTS:
+            continue
+        config = behaviour["dispenseConfig"]
+        if set(config) != {"uncertainty", "power"} or behaviour["projectileItem"] != name:
+            die(f"{name}: its DispenseConfig is {config} - server/dispensers.cpp knows the default's position and event only")
+        shots.append((item_ids[name], gen_game.DISPENSER_SHOTS[kind], config["power"], config["uncertainty"], name))
+    if {k for _, k, _, _, _ in shots} != set(gen_game.DISPENSER_SHOTS.values()):
+        die("gen_game.DISPENSER_SHOTS: a kind of item there is shot by no dispenser")
     info.append("// DispenserBlock.DISPENSER_REGISTRY: the items with a dispense behaviour of their own, in id order.\n"
                 f"namespace dispenser {{\ninline constexpr unsigned short kSpecial[{len(special)}] = {{" +
-                ", ".join(map(str, special)) + "};\n}  // namespace dispenser\n\n}  // namespace proto::gen\n")
+                ", ".join(map(str, special)) + "};\n"
+                "// ProjectileDispenseBehavior of what flies here: the item, what it is shot as (server/dispensers.cpp),\n"
+                "// and its DispenseConfig - power and uncertainty; in id order.\n"
+                "enum : unsigned char { kShootArrow, kShootSnowball, kShootEgg };\n"
+                "struct Shot {\n    unsigned short item;\n    unsigned char what;\n    float power, uncertainty;\n};\n"
+                f"inline constexpr Shot kShots[{len(shots)}] = {{\n" +
+                "".join(f"    {{{i}, {what}, {cfloat32(power)}, {cfloat32(unc)}}},  // {name.split(':', 1)[1]}\n"
+                        for i, what, power, unc, name in shots) +
+                "};\n}  // namespace dispenser\n\n}  // namespace proto::gen\n")
     files["block_info.hpp"] = "".join(info)
 
     t = [hdr, """
@@ -2249,9 +2277,12 @@ namespace proto::gen {
                 die(f"{name}: a weighted plate counts every entity (WeightedPressurePlateBlock.getSignalStrength)")
             alt = [sound(kind_of_set["pressurePlateClickOn"]), sound(kind_of_set["pressurePlateClickOff"]), what]
         elif own_kind == "kButton":
-            # ButtonBlock: the clicks of its BlockSetType, and how long it stays in.
+            # ButtonBlock: the clicks of its BlockSetType, and how long it stays in - with 0x100 where an arrow
+            # presses it (BlockSetType.canButtonBeActivatedByArrows: the wooden ones).
+            if not 0 < gb["fields"]["ticksToStayPressed"] < 0x100:
+                die(f"{name}: ticksToStayPressed does not fit beside the bit of the arrows")
             alt = [sound(gb["fields"]["type"]["buttonClickOn"]), sound(gb["fields"]["type"]["buttonClickOff"]),
-                   gb["fields"]["ticksToStayPressed"]]
+                   gb["fields"]["ticksToStayPressed"] | (0x100 if gb["fields"]["type"]["canButtonBeActivatedByArrows"] else 0)]
         # ChangeOverTimeBlock: every block of the family counts when one of them weathers, ported or not.
         weather = 0
         if "WeatheringCopper" in gb["interfaces"]:

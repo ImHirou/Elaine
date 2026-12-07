@@ -14344,6 +14344,143 @@ def hoppers_droppers_and_dispensers(srv: Server):
     assert len(of_type(a, "kTnt")) == 1
 
 
+@test()
+def a_dispenser_shoots_and_blocks_answer(srv: Server):
+    """ProjectileDispenseBehavior: a dispenser shoots the arrows, snowballs and eggs it holds - out of its face, a
+    block and a tenth a tick, nobody's, heard as a launch - and drops a pearl. BlockState.onProjectileHit: a target
+    gives a signal by how near its middle it is hit, what burns sets off TNT and lights a candle, what breaks blocks
+    breaks a chorus flower, amethyst chimes; an arrow holds a wooden button in, and a wooden plate down."""
+    a = wet_start(srv)
+    y = -60
+
+    def number(line: str) -> str:
+        return said_one(a, line)["with"][-1]["extra"][0]["text"]
+
+    def clear() -> None:
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 1)
+        settle(a)
+
+    # ---- the dispenser
+    gun, trigger = (16, y, 12), (16, y, 13)
+
+    def fire(item: str) -> list:
+        """A dispenser with one of it, set off: the level events at it."""
+        setblock(a, trigger, "air")
+        setblock(a, gun, "air")
+        setblock(a, gun, f'dispenser[facing=east]{{Items:[{{Slot:0b,id:"minecraft:{item}",count:1}}]}}')
+        events = len(a.level_events)
+        setblock(a, trigger, "redstone_block")
+        step_game(a, 4)
+        settle(a)
+        assert "Items[0]" not in tag_of(a, gun, "Items") and "minecraft:" not in tag_of(a, gun, "Items"), tag_of(a, gun, "Items")
+        return [(e[0], e[2]) for e in a.level_events[events:] if e[1] == gun]
+
+    assert fire("arrow") == [(1002, 0), (2000, 5)]            # SOUND_DISPENSER_PROJECTILE_LAUNCH, smoke to the east
+    (arrow,) = of_type(a, "kArrow")
+    e = a.entities[arrow]
+    # Made at the middle of the block, seven tenths along the face and a tenth up, shot at 1.1 a tick - give or
+    # take what is drawn, six times a thrower's.
+    assert e.object_data == 0 and 0.95 < e.spawned[1][0] < 1.25 and abs(e.spawned[1][2]) < 0.12, (e.object_data, e.spawned)
+    assert all(abs(got - want) < 1e-9 for got, want in zip(e.spawned[0], (17.2, y + 0.6, 12.5))), e.spawned
+    assert number("data get entity @e[type=arrow,limit=1] pickup") == "1"          # anybody may pick it up
+    clear()
+    assert fire("spectral_arrow") == [(1002, 0), (2000, 5)] and len(of_type(a, "kSpectralArrow")) == 1
+    clear()
+    assert fire("snowball") == [(1002, 0), (2000, 5)] and len(of_type(a, "kSnowball")) == 1
+    clear()
+    assert fire("blue_egg") == [(1002, 0), (2000, 5)] and len(of_type(a, "kEgg")) == 1
+    clear()
+    # A pearl is no ProjectileItem: dropped, like anything.
+    assert fire("ender_pearl") == [(1000, 0), (2000, 5)] and len(items_of(a, "kEnderPearl")) == 1 and not of_type(a, "kEnderPearl")
+    clear()
+
+    def shot(what: str, at: tuple, extra: str = "", down: bool = False) -> None:
+        """One of it, a block before `at` - or over it - and a block a tick towards it."""
+        x, yy, z = (at[0] + 0.5, at[1] + 1.5, at[2] + 0.5) if down else (at[0] - 0.5, at[1] + 0.5, at[2] + 0.5)
+        motion = "[0.0d,-1.0d,0.0d]" if down else "[1.0d,0.0d,0.0d]"
+        said_one(a, f"summon {what} {x} {yy} {z} {{Motion:{motion}{extra}}}")
+
+    # ---- a target: hit in the middle, fifteen - for twenty ticks of an arrow, eight of a snowball.
+    target = (12, y, 16)
+    setblock(a, target, "target")
+    shot("arrow", target)
+    assert shows(step_game(a, 1), {target: mc.BLOCK["kTarget"] + 15})
+    assert target not in step_game(a, 19)
+    assert shows(step_game(a, 1), {target: mc.BLOCK["kTarget"]})
+    clear()
+    shot("snowball", target)
+    assert step_game(a, 1)[target] >= mc.BLOCK["kTarget"] + 14
+    assert target not in step_game(a, 7)
+    assert shows(step_game(a, 1), {target: mc.BLOCK["kTarget"]})
+    # A third of a block and a bit over the middle: "ceil(15 * (0.5 - 0.35) / 0.5)" is five.
+    said_one(a, f"summon arrow {target[0] - 0.5} {y + 0.85} {target[2] + 0.5} {{Motion:[1.0d,0.0d,0.0d]}}")
+    assert shows(step_game(a, 1), {target: mc.BLOCK["kTarget"] + 5})
+    clear()
+
+    # ---- TNT: nothing of an arrow, primed by one that burns.
+    tnt = (12, y, 18)
+    setblock(a, tnt, "tnt")
+    shot("arrow", tnt)
+    assert tnt not in step_game(a, 2) and not of_type(a, "kTnt")
+    clear()
+    shot("arrow", tnt, ",Fire:200s")
+    assert shows(step_game(a, 1), {tnt: 0})
+    settle(a)
+    assert len(of_type(a, "kTnt")) == 1
+    clear()
+
+    # ---- a candle: lit by what burns.
+    candle = (12, y, 20)
+    dark = setblock(a, candle, "candle")[candle]
+    said_one(a, f"summon arrow {candle[0] - 0.5} {y + 0.15} {candle[2] + 0.5} {{Motion:[1.0d,0.0d,0.0d]}}")
+    assert candle not in step_game(a, 2)
+    clear()
+    said_one(a, f"summon arrow {candle[0] - 0.5} {y + 0.15} {candle[2] + 0.5} {{Motion:[1.0d,0.0d,0.0d],Fire:200s}}")
+    assert shows(step_game(a, 1), {candle: dark - 2})        # `lit`, true before false, two states each
+    clear()
+
+    # ---- a chorus flower: a pearl breaks nothing, a snowball breaks it.
+    flower = (12, y + 1, 22)
+    setblock(a, (12, y, 22), "end_stone")
+    setblock(a, flower, "chorus_flower")
+    shot("ender_pearl", flower)
+    assert flower not in step_game(a, 2)
+    shot("snowball", flower)
+    assert shows(step_game(a, 1), {flower: 0})
+    clear()
+
+    # ---- amethyst chimes.
+    crystal = (12, y, 14)                                    # (near enough to be heard)
+    setblock(a, crystal, "amethyst_block")
+    heard = len(a.sounds)
+    shot("arrow", crystal)
+    step_game(a, 1)
+    settle(a)
+    (chime,) = [x for x in a.sounds[heard:] if x[0] == mc.SOUND["kBlockAmethystBlockChime"]]
+    assert chime[3] == 1.0 and 0.5 <= chime[4] <= 1.7, chime
+    clear()
+
+    # ---- a wooden button: in for as long as an arrow is in it, and out when its ticks are over without one. A
+    # stone one hears nothing of it.
+    button, stone = (12, y, 26), (12, y, 28)
+    out = setblock(a, button, "oak_button[face=floor]")[button]
+    setblock(a, stone, "stone_button[face=floor]")
+    shot("arrow", button, down=True)
+    shot("arrow", stone, down=True)
+    got = step_game(a, 2)
+    assert shows(got, {button: out - 1}) and stone not in got, got
+    assert button not in step_game(a, 45)                    # (thirty ticks a look, and the arrow is there at each)
+    clear()
+    assert shows(step_game(a, 31), {button: out})
+
+    # ---- and a wooden plate is down under one.
+    plate = (12, y, 30)
+    up = setblock(a, plate, "oak_pressure_plate")[plate]
+    shot("arrow", plate, down=True)
+    assert shows(step_game(a, 2), {plate: up - 1})
+
+
 def rail(shape: str, block: str = "kRail", powered: bool | None = None) -> int:
     """The state of a dry rail, from its default (north_south, not powered): RailShape's order, two states a shape; of
     one that carries a signal twelve a `powered`."""

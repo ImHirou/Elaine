@@ -624,6 +624,10 @@ class Game {
     void pearl_hit(u32 slot);
     u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty);
     Used throw_item(u32 pi, const ItemStack& held, u32 hand);
+    u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty);
+    void shot_hits_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
+    void amethyst_chimes(proto::BlockPos pos);
+    void button_check_pressed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     static constexpr i32 kNoArrows = -1, kCreativeArrow = -2;  // find_arrows: where there are none in the inventory
     i32 find_arrows(u32 pi) const;
     void release_using(u32 pi);
@@ -634,7 +638,7 @@ class Game {
     void pick_up_arrows(u32 pi);
     void tipped_arrow_fades(u32 slot);
     void arrow_hit_entity(u32 slot, entity::Handle target);
-    void arrow_hit_block(u32 slot, const world::ClipHit& hit);
+    void arrow_hit_block(u32 slot, const world::ClipHit& hit, world::BlockState state);
     void enter_still_grid(u32 slot, double x, double z, float width);
     void leave_still_grid(u32 slot);
     void move_in_still_grid(u32 slot, double x, double z);
@@ -1373,6 +1377,7 @@ class Game {
     static u32 candles(world::BlockState state, const world::BlockInfo& info);
     world::BlockState candle_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
     void extinguish_candle(world::BlockState state, proto::BlockPos pos);
+    void light_candle(world::BlockState state, proto::BlockPos pos);
     void candle_takes_water(world::BlockState state, proto::BlockPos pos);
     void candle_blown(world::BlockState state, proto::BlockPos pos);
     // ---- trees in the live world (server/trees.cpp)

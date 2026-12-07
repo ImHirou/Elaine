@@ -43,6 +43,7 @@ Reading the diff:
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -136,6 +137,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     def at(dx: float, dy: float, dz: float) -> str:
         return f"{home[0] + dx} {home[1] + dy} {home[2] + dz}"
 
+    def block(dx: int, dy: int, dz: int) -> str:
+        """The block that far from the one B stands in (a block's place is whole numbers: /setblock takes no other)."""
+        return f"{math.floor(home[0]) + dx} {math.floor(home[1]) + dy} {math.floor(home[2]) + dz}"
+
     def summon(what: str, dx: float, dy: float, dz: float, nbt: str = "") -> None:
         lock.console(f"summon {what} {at(dx, dy, dz)} {{Tags:[\"shot\"]{',' + nbt if nbt else ''}}}")
 
@@ -150,8 +155,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("an arrow three blocks up, still", lambda: summon("arrow", 0, 3, 2))
     step("...it falls, and stays in the ground", run=24)
     step("...where it is told to be, again and again", run=45)
-    step("the block under it goes: it falls on", lambda: lock.console(f"setblock {at(0, -1, 2)} minecraft:air"), run=20)
-    step("the block is put back; the arrow is taken away", lambda: (lock.console(f"setblock {at(0, -1, 2)} minecraft:grass_block"), clear()))
+    step("the block under it goes: it falls on", lambda: lock.console(f"setblock {block(0, -1, 2)} minecraft:air"), run=20)
+    step("the block is put back; the arrow is taken away", lambda: (lock.console(f"setblock {block(0, -1, 2)} minecraft:grass_block"), clear()))
     step("an arrow lobbed south, critical", lambda: summon("arrow", 0, 1, 2, "Motion:[0.0d,0.5d,0.6d],crit:1b"))
     step("...lands", run=40)
     step("a fast one, flat: as a bow shoots", lambda: (clear(), summon("arrow", 0, 1.5, 2, "Motion:[0.3d,0.0d,2.9d]")), run=30)
@@ -206,6 +211,90 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B is creative again; nothing lies about", lambda: (
         lock.console(f"gamemode creative {name_b}"), lock.console("kill @e[type=chicken]"), lock.console("kill @e[type=endermite]"),
         lock.console("kill @e[type=item]")), ticks=10)
+
+    # ---- shot by B: a bow drawn in full - how far it is drawn short of that is a count of the server's loops.
+    section[0] = "bow"
+    step("B is creative, with a bow, arrows, a bow of flame and punch, a spectral arrow in the other hand", lambda: (
+        lock.console("difficulty normal"), lock.console(f"gamemode creative {name_b}"), b.give(36, "kBow", 1),
+        b.give(37, "kArrow", 3), b.give(38, "kBow", 1, ench(flame=1, punch=1)), b.give(45, None), b.select(0),
+        b.look(EAST, 30.0)), ticks=10)
+    step("...and a survivor", lambda: lock.console(f"gamemode survival {name_b}"), ticks=10)
+    step("the bow drawn in full and let go: a critical arrow, one less, the bow worn", {0: b.use, 26: lambda: b.action(RELEASE_USE)},
+         ticks=30, drawn=True)
+    step("...it is in the ground before B", run=12, drawn=True)
+    step("B walks to it: picked up", lambda: b.move(dx=2.0), drawn=True)
+    # (A command is run ahead of the packets of its loop: a mode and what is given in it are a step each.)
+    step("B walks back, and is creative", lambda: (b.move(dx=-2.0), lock.console(f"gamemode creative {name_b}")), ticks=10)
+    step("a spectral arrow for the other hand", lambda: b.give(45, "kSpectralArrow", 1), ticks=10)
+    step("a survivor again, the bow of flame in its hand; a pig three blocks east of it", lambda: (
+        lock.console(f"gamemode survival {name_b}"), b.select(2), b.look(EAST, 20.0),
+        summon("pig", 3, 0, 0, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]')), ticks=10)
+    step("the bow of flame shot at the pig: hit by a spectral arrow", {0: b.use, 26: lambda: b.action(RELEASE_USE)},
+         ticks=30, run=3, drawn=True)
+    step("nothing is left of it", lambda: (clear(), lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=item]"),
+                                           lock.console(f"gamemode creative {name_b}"), b.give(45, None), b.select(0)), ticks=10)
+
+    # ---- a dispenser two blocks south of B, facing south, with one thing in it, and a block of redstone beside it.
+    section[0] = "dispense"
+
+    def dispense(name: str, item: str) -> None:
+        def load():
+            lock.console(f"setblock {block(1, 0, 2)} minecraft:air")
+            lock.console(f"setblock {block(0, 0, 2)} minecraft:air")
+            lock.console(f"setblock {block(0, 0, 2)} minecraft:dispenser[facing=south]{{Items:[{{Slot:0b,id:\"minecraft:{item.split('[')[0]}\","
+                         f"count:1{',components:{' + item.split('[', 1)[1][:-1] + '}' if '[' in item else ''}}}]}}")
+            lock.console(f"setblock {block(1, 0, 2)} minecraft:redstone_block")
+        step(name, load, run=6, drawn=True)
+        step("...flies, and lands", run=40, drawn=True)
+        step("...and is taken away", lambda: (lock.console("kill @e[type=arrow]"), lock.console("kill @e[type=spectral_arrow]"),
+                                              lock.console("kill @e[type=item]"), lock.console("kill @e[type=chicken]")))
+
+    dispense("a dispenser shoots an arrow", "arrow")
+    dispense("a spectral arrow", "spectral_arrow")
+    dispense("an arrow of slowness", 'tipped_arrow["minecraft:potion_contents":{potion:"minecraft:slowness"}]')
+    dispense("a snowball", "snowball")
+    dispense("an egg", "egg")
+    dispense("a pearl: dropped", "ender_pearl")
+    step("the dispenser is taken away", lambda: (lock.console(f"setblock {block(1, 0, 2)} minecraft:air"),
+                                                 lock.console(f"setblock {block(0, 0, 2)} minecraft:air")))
+
+    # ---- what a block does when it is hit: everything summoned with what it flies by.
+    section[0] = "blocks"
+    # (From a quarter of a block nearer than a whole one: an arrow whose tick ends on the very face of a block has
+    # not hit it - it is in it the tick after, and stays, without a word to the block.)
+    south, down = "Motion:[0.0d,0.0d,1.0d]", "Motion:[0.0d,-1.0d,0.0d]"
+    step("a target five blocks south, an arrow into its middle: fifteen", lambda: (
+        lock.console(f"setblock {block(0, 0, 5)} minecraft:target"), summon("arrow", 0, 0.5, 3.75, south)), run=2)
+    step("...for twenty ticks", run=20)
+    step("a snowball into it", lambda: (clear(), summon("snowball", 0, 0.5, 3.75, south)), run=2)
+    step("...for eight", run=8)
+    step("an arrow off its middle", lambda: summon("arrow", 0.25, 0.75, 3.75, south), run=2)
+    step("...and one more while it gives a signal: as it was", lambda: summon("arrow", 0, 0.5, 3.75, south), run=2)
+    step("...until the first one's ticks are over", run=20)
+    step("TNT: nothing of an arrow", lambda: (clear(), lock.console(f"setblock {block(2, 0, 5)} minecraft:tnt"),
+                                              summon("arrow", 2, 0.5, 3.75, south)), run=3)
+    step("...primed by one that burns", lambda: (clear(), summon("arrow", 2, 0.5, 3.75, south + ",Fire:200s")), run=2, drawn=True)
+    step("the TNT is taken away", lambda: (clear(), lock.console("kill @e[type=tnt]")))
+    step("a candle: nothing of an arrow", lambda: (lock.console(f"setblock {block(-2, 0, 5)} minecraft:candle"),
+                                                   summon("arrow", -2, 0.15, 3.75, south)), run=3)
+    step("...lit by one that burns", lambda: (clear(), summon("arrow", -2, 0.15, 3.75, south + ",Fire:200s")), run=3)
+    step("a chorus flower: a pearl breaks nothing", lambda: (
+        clear(), lock.console(f"setblock {block(4, 0, 5)} minecraft:end_stone"), lock.console(f"setblock {block(4, 1, 5)} minecraft:chorus_flower"),
+        summon("ender_pearl", 4, 1.5, 3.75, south)), run=3)
+    step("...a snowball breaks it", lambda: summon("snowball", 4, 1.5, 3.75, south), run=3)
+    step("amethyst chimes", lambda: (lock.console("kill @e[type=item]"), lock.console(f"setblock {block(-4, 0, 5)} minecraft:amethyst_block"),
+                                     summon("arrow", -4, 0.5, 3.75, south)), run=3)
+    step("a wooden button on the ground, an arrow onto it: in", lambda: (
+        clear(), lock.console(f"setblock {block(6, 0, 3)} minecraft:oak_button[face=floor]"), summon("arrow", 6, 1.5, 3, down)), run=4)
+    step("...and held in for as long as the arrow is there", run=45)
+    step("...the arrow gone: out, when its ticks are over", clear, run=32)
+    step("a stone button: nothing", lambda: (lock.console(f"setblock {block(6, 0, 3)} minecraft:stone_button[face=floor]"),
+                                             summon("arrow", 6, 1.5, 3, down)), run=4)
+    step("a wooden plate: down under an arrow", lambda: (
+        clear(), lock.console(f"setblock {block(6, 0, 3)} minecraft:oak_pressure_plate"), summon("arrow", 6, 1.5, 3, down)), run=4)
+    step("...and up when it is gone", clear, run=22)
+    step("the blocks are taken away", lambda: [lock.console(f"setblock {block(dx, dy, dz)} minecraft:air") for dx, dy, dz in (
+        (0, 0, 5), (2, 0, 5), (-2, 0, 5), (4, 1, 5), (4, 0, 5), (-4, 0, 5), (6, 0, 3))])
 
     section[0] = "setup"
     step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
@@ -276,7 +365,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 r.take(16)
                 kind = r.varint()
                 x, _, z = r.f64(), r.f64(), r.f64()
-                if kind not in KINDS or not near(x, z):
+                if kind not in KINDS or not (near(x, z) or eid in names):     # (a bot joins at the spawn, far from here)
                     continue
                 if eid not in names:
                     counts[kind] = counts.get(kind, 0) + 1
@@ -286,8 +375,11 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if KINDS[kind] in ("player", "item"):
                     continue
                 owner = names.get(e.object_data, e.object_data)
+                # (What a dispenser shoots, and the TNT an arrow primes: made at a place that is not drawn, and off
+                # by what is.)
                 appeared.append(("add_entity", f"{names[eid]} of {owner}" + (
-                    " (drawn)" if drawn and e.object_data else f" at {rel(e.pos)} moving {e.velocity!r} turned {e.yaw:g} {e.pitch:g}")))
+                    " (drawn)" if drawn and e.object_data else f" at {rel(e.pos)}" if drawn and st["part"] in ("dispense", "blocks")
+                    else f" at {rel(e.pos)} moving {e.velocity!r} turned {e.yaw:g} {e.pitch:g}")))
                 touched.add(eid)
             elif name == "remove_entities":
                 for eid in [r.varint() for _ in range(r.varint())]:
@@ -321,10 +413,12 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if not near(x, z) or not event.startswith(("entity.arrow", "entity.snowball", "entity.egg", "entity.ender_pearl",
                                                            "entity.player.teleport", "entity.player.hurt", "entity.pig.hurt",
                                                            "entity.generic", "block.dispenser", "item.", "block.wooden_button",
-                                                           "block.wooden_pressure_plate", "entity.item.pickup")):
+                                                           "block.wooden_pressure_plate", "entity.item.pickup", "entity.tnt",
+                                                           "block.amethyst", "block.candle", "block.chorus", "block.stone_button")):
                     continue
                 volume, pitch = r.f32(), r.f32()
-                fixed = event in ("entity.player.teleport",) or event.startswith(("block.", "entity.item.pickup"))
+                fixed = event in ("entity.player.teleport",) or (
+                    event.startswith(("block.", "entity.item.pickup", "entity.tnt")) and not event.startswith("block.amethyst"))
                 happened.append((name, f"{event} source {source} volume {volume:g}" + (f" pitch {pitch:g}" if fixed else "")))
             elif name == "damage_event":
                 eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
@@ -367,7 +461,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 pos = mc.unpack_block_pos(r.u64())
                 # (Where B throws no block changes: what a vanilla server sends there is the blocks about a player
                 # whose client stands where the server's own body of it does not.)
-                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow"):
+                # (Nor the ground: grass under a block that was put on it is dirt after a random tick, some time.)
+                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow") and pos[1] >= math.floor(hy):
                     happened.append((name, f"{rel(pos)} state {r.varint()}"))
             elif name == "disconnect":
                 happened.append((name, h[:40]))

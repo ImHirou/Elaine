@@ -52,7 +52,7 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
-    ("entityInside", "ButtonBlock"): None,             # an arrow presses it - and nothing flies here: not done
+    ("entityInside", "ButtonBlock"): "kInsideTold",    # an arrow presses a wooden one (ButtonBlock.checkPressed)
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
     ("entityInside", "TripWireBlock"): "kInsideTold",
     ("entityInside", "HopperBlock"): "kInsideTold",    # an item in its bowl is taken in (HopperBlockEntity.entityInside)

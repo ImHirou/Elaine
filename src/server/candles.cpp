@@ -60,6 +60,14 @@ void Game::extinguish_candle(BlockState state, BlockPos pos) {
     play_sound(gen::sound::kBlockCandleExtinguish, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
 }
 
+// AbstractCandleBlock.onProjectileHit, of what burns: one that can be lit (canBeLit: not lit - and a candle not
+// wet) is ("setBlock(pos, state.setValue(LIT, true), 11)").
+void Game::light_candle(BlockState state, BlockPos pos) {
+    const BlockInfo& info = world::block_info_of(state);
+    if (candle_lit(state, info) || (info.kind == block_kind::kCandle && world::fluid_of(state))) return;
+    set_block(pos, with_lit(state, info, true));
+}
+
 // CandleBlock.placeLiquid: water comes into it - it is wet, and out.
 void Game::candle_takes_water(BlockState state, BlockPos pos) {
     const BlockInfo& info = world::block_info_of(state);

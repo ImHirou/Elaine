@@ -318,7 +318,7 @@ PORTED_BLOCKS = {
     # are near. Bone meal makes the huge one: its feature (MEALS).
     "MushroomBlock": ("kSmallMushroom", "kPlaceDefault", _PLANT | {"getShape", "randomTick"}),
     # The chorus: the flower grows up and branches, leaving its plant behind, until it is dead; the plant is
-    # arms to what it joins. onProjectileHit: there are no projectiles.
+    # arms to what it joins. onProjectileHit: what flies and breaks blocks breaks it (Game::shot_hits_block).
     "ChorusFlowerBlock": ("kChorusFlower", "kPlaceDefault", {
         "canSurvive", "createBlockStateDefinition", "getBlockSupportShape", "isRandomlyTicking", "onProjectileHit", "randomTick",
         "tick", "updateShape"}),
@@ -482,7 +482,8 @@ PORTED_BLOCKS = {
         "getSignal", "getStateForPlacement", "isSignalSource", "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate",
         "setPlacedBy", "shouldRedstoneWireConnectTo", "tick", "updateShape", "useWithoutItem"}),
     # FaceAttachedHorizontalDirectionalBlock: on a floor, a wall or a ceiling; a lever stays as it is pulled, a button
-    # comes back after its ticks. entityInside is an arrow's (gen_physics.PORTED_ENTITY_HOOKS): nothing flies here.
+    # comes back after its ticks. entityInside is an arrow's (gen_physics.PORTED_ENTITY_HOOKS): one in a wooden
+    # button holds it in (ButtonBlock.checkPressed: server/switches.cpp).
     "LeverBlock": ("kLever", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
         "getStateForPlacement", "isSignalSource", "mirror", "onExplosionHit", "ownSignal", "rotate", "updateShape",
@@ -521,7 +522,8 @@ PORTED_BLOCKS = {
     "NoteBlock": ("kNoteBlock", "kPlaceRedstone", {
         "attack", "createBlockStateDefinition", "getStateForPlacement", "neighborChanged", "triggerEvent", "updateShape",
         "useItemOn", "useWithoutItem"}),
-    # TargetBlock: powered by what hits it (onProjectileHit: nothing flies here), for the ticks that follow.
+    # TargetBlock: powered by what hits it - the nearer its middle, the more (onProjectileHit: Game::shot_hits_block)
+    # - for the ticks that follow.
     "TargetBlock": ("kTarget", "kPlaceDefault", {
         "createBlockStateDefinition", "isSignalSource", "onPlace", "onProjectileHit", "ownSignal", "tick"}),
     # A chest that gives a signal while it is open (TrappedChestBlockEntity.signalOpenCount): a chest in everything else.
@@ -945,7 +947,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "entity.player.levelup", "entity.experience_orb.pickup",
           # (what flies: thrown, shot, where it hits; who a pearl takes with it)
           "entity.arrow.hit", "entity.arrow.shoot", "entity.snowball.throw", "entity.egg.throw", "entity.ender_pearl.throw",
-          "entity.player.teleport", "entity.breeze.deflect"]
+          "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 
@@ -1050,6 +1052,10 @@ PORTED_ITEMS = {
     "SpectralArrowItem": ("kArrow", set()),
     "TippedArrowItem": ("kArrow", {"getDefaultInstance", "getName"}),
 }
+# ProjectileDispenseBehavior: the kinds of item a dispenser shoots here, and as what (gen::dispenser::kShoot*). The
+# pearl is no ProjectileItem - a dispenser drops it; what else it shoots in vanilla (potions, charges, fireworks,
+# bottles) has no projectile here, and stays in it.
+DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg": "kShootEgg"}
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.

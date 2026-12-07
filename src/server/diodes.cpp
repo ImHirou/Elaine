@@ -462,11 +462,9 @@ void Game::tick_redstone(BlockState state, const BlockInfo& info, BlockPos pos) 
         case block_kind::kRedstoneWallTorch: tick_redstone_torch(state, info, pos); break;
         case block_kind::kRepeater: tick_diode(state, info, pos); break;
         case block_kind::kComparator: comparator_refresh_output(state, info, pos); break;  // ComparatorBlock.tick
-        case block_kind::kButton:  // ButtonBlock.tick -> checkPressed: no arrow holds it (nothing flies) - it comes back
+        case block_kind::kButton:  // ButtonBlock.tick -> checkPressed: it comes back, unless an arrow holds it in
             if ((state - info.first_state) % 2 != 0) break;
-            set_block(pos, static_cast<BlockState>(state + 1));
-            switch_update_neighbours(state, info, pos);
-            play_sound(info.alt[1], cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 1.0f, 1.0f);
+            button_check_pressed(state, info, pos);
             break;
         case block_kind::kObserver:  // ObserverBlock.tick: on for two ticks, then off - and its back hears of both
             if (observer_powered(state)) {
