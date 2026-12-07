@@ -92,6 +92,9 @@ constexpr unsigned char kSnowVectors[] = {
 constexpr unsigned char kOrbVectors[] = {
 #embed "data/physics_orbs.bin"
 };
+constexpr unsigned char kShotVectors[] = {
+#embed "data/physics_shots.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -100,6 +103,10 @@ struct State {
     i16 fire = 0, health = 0;  // (the second form: Fire, and an item's Health)
     float life = 0;            // (the fourth: what lives has of health, of air, and how long it flinches and dies)
     i16 air = 0, hurt_time = 0, death_time = 0;
+    float rot[2] = {0, 0};  // (the seventh: how it is turned - yRot, xRot - and what an arrow keeps)
+    bool in_ground = false;
+    u8 shake = 0;
+    i16 arrow_life = 0;
 };
 struct Entity {
     i32 id;
@@ -113,7 +120,7 @@ struct Event {
     u32 tick;
     BlockAtPos block;
 };
-enum class Kind : u8 { kItem, kTnt, kArmorStand, kPig, kFallingBlock, kLiving, kOrb };
+enum class Kind : u8 { kItem, kTnt, kArmorStand, kPig, kFallingBlock, kLiving, kOrb, kShot };
 struct Scenario {
     std::string name;
     Kind kind;
@@ -177,7 +184,8 @@ struct Ticking {
 std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned char> vectors = kVectors) {
     VectorReader r(vectors.data(), vectors.size());
     std::vector<Scenario> out;
-    const bool sixth = std::memcmp(vectors.data(), "PHYSVEC6", 8) == 0;
+    const bool seventh = std::memcmp(vectors.data(), "PHYSVEC7", 8) == 0;
+    const bool sixth = seventh || std::memcmp(vectors.data(), "PHYSVEC6", 8) == 0;
     const bool fifth = sixth || std::memcmp(vectors.data(), "PHYSVEC5", 8) == 0;
     const bool fourth = fifth || std::memcmp(vectors.data(), "PHYSVEC4", 8) == 0;
     const bool third = fourth || std::memcmp(vectors.data(), "PHYSVEC3", 8) == 0;
@@ -264,6 +272,10 @@ std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned ch
                 if (second) st.fire = r.get<i16>(), st.health = r.get<i16>();
                 if (fourth)
                     st.life = r.get<float>(), st.air = r.get<i16>(), st.hurt_time = r.get<i16>(), st.death_time = r.get<i16>();
+                if (seventh) {
+                    st.rot[0] = r.get<float>(), st.rot[1] = r.get<float>();
+                    st.in_ground = r.get<u8>() != 0, st.shake = r.get<u8>(), st.arrow_life = r.get<i16>();
+                }
                 e.states.push_back(st);
             }
             s.entities.push_back(std::move(e));
@@ -288,6 +300,10 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kTnt: return phys::kTnt;
         case Kind::kFallingBlock: return phys::kFallingBlock;
         case Kind::kOrb: return phys::kOrb;
+        case Kind::kShot:
+            return s.type == entity_type::kArrow || s.type == entity_type::kSpectralArrow ? phys::kArrow
+                   : s.type == entity_type::kEnderPearl                                   ? phys::kPearl
+                                                                                          : phys::kThrown;
         case Kind::kArmorStand:
         case Kind::kPig:
         case Kind::kLiving: break;
@@ -361,6 +377,8 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         i32 frozen = 0;  // Entity.ticksFrozen
         entity::Vitals vitals;
         std::vector<entity::Active> effects;  // LivingEntity.activeEffects
+        float rot[2] = {0, 0};                // what flies: how it is turned, and what an arrow keeps
+        phys::Arrow arrow{};
     };
     std::vector<Live> live;
     usize ticks = 0;
@@ -380,6 +398,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             // Entity.fireImmune: the type's - and an item's stack may be one that does not burn.
             l.b.fire_immune = gp::kEntity[sc.type].fire_immune || sc.fireproof;
             l.effects = sc.effects;
+            l.rot[0] = s0.rot[0], l.rot[1] = s0.rot[1];
             if (sc.lives) {  // Health and Air in the summon, or what its kind is made with
                 l.life = s0.life, l.air = s0.air;
                 l.most = static_cast<float>(entity::attr::kBase[entity::attr::kSupplierOf[sc.type]][entity::attr::kMaxHealth]);
@@ -448,6 +467,19 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                     // "followingPlayer.getY() + (double) followingPlayer.getEyeHeight() / 2.0": a player on its feet
                     const double toward[3] = {ticking.bot[0], ticking.bot[1] + static_cast<double>(1.62f) / 2.0, ticking.bot[2]};
                     fate = phys::orb_tick(world, l.m, l.b, l.following ? toward : nullptr, any_random, nullptr);
+                    l.b.needs_sync = l.b.sync_position = false;
+                    break;
+                }
+                case Kind::kShot: {
+                    // Game::tick_shot with nobody about. What is thrown is gone where it hits (Snowball.onHit; a
+                    // pearl nobody threw) - Projectile.hitTargetOrDeflectSelf: a block that is air by now is no hit.
+                    if (l.kind.gravity == phys::kArrow.gravity) {
+                        fate = phys::arrow_tick(world, l.m, l.b, l.arrow, l.rot, any_random, nullptr);
+                    } else {
+                        phys::Flight f;
+                        fate = phys::throwable_tick(world, l.kind, l.m, l.b, l.rot, f);
+                        if (f.block.hit && !is_air(dim.block(f.block.x, f.block.y, f.block.z))) fate = phys::Fate::kGone;
+                    }
                     l.b.needs_sync = l.b.sync_position = false;
                     break;
                 }
@@ -621,6 +653,26 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                               "%d hurt time %d",
                               t, l.ent->id, static_cast<double>(want.life), want.air, want.hurt_time, static_cast<double>(l.life),
                               l.air, l.vitals.hurt_time);
+                if (diffs[l.scenario].empty()) diffs[l.scenario] = text;
+                l.done = true;
+                continue;
+            }
+            if (l.sc->kind == Kind::kShot &&
+                !(same && std::bit_cast<u32>(l.rot[0]) == std::bit_cast<u32>(want.rot[0]) &&
+                  std::bit_cast<u32>(l.rot[1]) == std::bit_cast<u32>(want.rot[1]) && l.arrow.in_ground == want.in_ground &&
+                  l.arrow.shake == want.shake && l.arrow.life == want.arrow_life)) {
+                std::snprintf(
+                    text, sizeof text,
+                    "tick %u, entity %d:\n"
+                    "      vanilla pos (%.17g, %.17g, %.17g) vel (%.17g, %.17g, %.17g) rot (%.9g, %.9g) fire %d in ground "
+                    "%d shake %d life %d\n"
+                    "      here    pos (%.17g, %.17g, %.17g) vel (%.17g, %.17g, %.17g) rot (%.9g, %.9g) fire %d in ground "
+                    "%d shake %d life %d",
+                    t, l.ent->id, want.pos[0], want.pos[1], want.pos[2], want.vel[0], want.vel[1], want.vel[2],
+                    static_cast<double>(want.rot[0]), static_cast<double>(want.rot[1]), want.fire, want.in_ground, want.shake,
+                    want.arrow_life, l.m.pos[0], l.m.pos[1], l.m.pos[2], l.m.vel[0], l.m.vel[1], l.m.vel[2],
+                    static_cast<double>(l.rot[0]), static_cast<double>(l.rot[1]), l.b.fire_ticks, l.arrow.in_ground,
+                    l.arrow.shake, l.arrow.life);
                 if (diffs[l.scenario].empty()) diffs[l.scenario] = text;
                 l.done = true;
                 continue;
@@ -875,6 +927,87 @@ TEST(Physics, ReplaysTheOrbsAVanillaServerRecorded) {
     EXPECT_GE(gone, 1u) << "no orb burned up: the recording is of something else";
     EXPECT_GE(followed, 4u) << "hardly any orb was drawn to the bot";
     std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// What flies (physics_probe.py: the scenarios named shot_): arrows, snowballs, pearls - through the air, water, lava
+// and columns of bubbles, into blocks of every shape; what is thrown is gone where it hits, an arrow stays in what it
+// hit and falls when that is gone. Position, velocity and fire as everything else, and how each is turned; of an
+// arrow whether it is in the ground, how long it shakes and has been there.
+TEST(Physics, ReplaysTheShotsAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kShotVectors);
+    ASSERT_GE(scenarios.size(), 60u);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0, gone = 0, stuck = 0, fell_out = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        EXPECT_EQ(scenarios[i].kind, Kind::kShot) << scenarios[i].name;
+        for (const Entity& e : scenarios[i].entities) {
+            states += static_cast<u32>(e.states.size());
+            gone += e.states.back().gone;
+            stuck += e.states.back().in_ground;
+            bool was = false;
+            for (const State& s : e.states) {
+                fell_out += was && !s.in_ground && !s.gone;
+                was = s.in_ground;
+            }
+        }
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    EXPECT_GE(gone, 20u) << "hardly anything that was thrown hit anything: the recording is of something else";
+    EXPECT_GE(stuck, 25u) << "hardly any arrow stuck";
+    EXPECT_GE(fell_out, 2u) << "no arrow fell out of a block that went";
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+}
+
+// Projectile.shoot and shootFromRotation, where what is drawn cancels out (each axis is off by the first of its two
+// draws less the second): the direction made a unit, times the power; turned the way it flies; and what its
+// thrower moves by added - its fall only where it does not stand.
+TEST(Physics, AShotGoesTheWayItIsThrown) {
+    const double even[6] = {0.25, 0.25, 0.5, 0.5, 0.75, 0.75};
+    phys::Motion m{};
+    float rot[2] = {0, 0};
+    phys::shoot(m, rot, 3.0, 0.0, 4.0, 1.5f, 6.0f, even);
+    EXPECT_EQ(m.vel[0], 3.0 / 5.0 * 1.5);
+    EXPECT_EQ(m.vel[1], 0.0);
+    EXPECT_EQ(m.vel[2], 4.0 / 5.0 * 1.5);
+    EXPECT_NEAR(rot[0], 36.8699f, 0.01f);  // atan2(x, z): east of south
+    EXPECT_NEAR(rot[1], 0.0f, 0.01f);
+    // ...and off by 0.0172275 times the uncertainty at most, an axis: here x gets all of it, the others none.
+    const double off[6] = {1.0, 0.0, 0.5, 0.5, 0.0, 0.0};
+    phys::shoot(m, rot, 0.0, 0.0, 1.0, 1.0f, 2.0f, off);
+    EXPECT_EQ(m.vel[0], 0.0 + 0.0172275 * 2.0 * 1.0);
+    EXPECT_EQ(m.vel[2], 1.0);
+    // The way its thrower looks: yaw 0 is south (+z), -90 east; a pitch of -30 is upwards. Sines are Mth's table.
+    const double known[3] = {0.1, -0.3, 0.02};
+    phys::shoot_from_rotation(m, rot, 0.0f, 0.0f, 0.0f, 1.5f, 1.0f, even, known, true);
+    EXPECT_EQ(m.vel[0], 0.0 + 0.1);
+    EXPECT_EQ(m.vel[1], 0.0 + 0.0);  // it stands: its fall is not added
+    EXPECT_EQ(m.vel[2], 1.5 + 0.02);
+    phys::shoot_from_rotation(m, rot, -30.0f, -90.0f, 0.0f, 1.0f, 1.0f, even, known, false);
+    EXPECT_NEAR(m.vel[0], 0.8660 + 0.1, 1e-3);
+    EXPECT_NEAR(m.vel[1], 0.5 - 0.3, 1e-3);
+    EXPECT_NEAR(m.vel[2], 0.0 + 0.02, 1e-3);
+    // (How what flies is turned is "atan2(x, z)" and "atan2(y, horizontal)": east is 90 and up is up - both the
+    // other way round from who threw it.)
+    EXPECT_NEAR(rot[0], 90.0f, 0.05f);
+    EXPECT_NEAR(rot[1], 30.0f, 0.05f);
+    // ProjectileDeflection.REVERSE at a power of 0.2: a tenth as fast the other way, turned about by 170 + 20 * drawn.
+    phys::Motion back{{0, 0, 0}, {1.0, -2.0, 0.5}};
+    float turned[2] = {10.0f, 5.0f};
+    phys::deflect_reverse(back, turned, 0.2, 0.5f);
+    EXPECT_EQ(back.vel[0], 1.0 * (-0.2 * 0.5));
+    EXPECT_EQ(back.vel[1], -2.0 * (-0.2 * 0.5));
+    EXPECT_EQ(turned[0], 10.0f + 180.0f);
+    EXPECT_EQ(turned[1], 5.0f);
+    // Projectile.lerpRotation: a fifth of the way, the short way round; Entity.setXRot holds a pitch to a quarter turn.
+    EXPECT_EQ(phys::lerp_rotation(0.0f, 100.0f), 20.0f);
+    EXPECT_EQ(phys::lerp_rotation(170.0f, -170.0f), -190.0f + 0.2f * (-170.0f - -190.0f));
+    EXPECT_EQ(phys::clamp_pitch(100.0f), 90.0f);
+    EXPECT_EQ(phys::clamp_pitch(-450.0f), -90.0f);
+    EXPECT_EQ(phys::clamp_pitch(370.0f), 10.0f);
 }
 
 // ...and the same with what may rest resting: nothing in a column of bubbles is skipped that would have moved.

@@ -571,6 +571,57 @@ class Game {
     void furnace_used_recipe(Furnace& f, u32 recipe);
     void pop_furnace_experience(Furnace& f, double x, double y, double z);
 
+    // ---- what flies (server/projectiles.cpp): an arrow, and what is thrown
+    // Projectile's kinds here, by entity type (shot_kind): the classes whose tick this server runs.
+    enum : u8 { kNoShot, kShotArrow, kShotSpectral, kShotSnowball, kShotEgg, kShotPearl };
+    enum : u8 { kPickupDisallowed, kPickupAllowed, kPickupCreativeOnly };  // AbstractArrow.Pickup, by ordinal
+    // What a Projectile has beyond its row of the entity table - where the stack it is shown as (a snowball) or
+    // picked up as (an arrow) is, and who shot it, as a handle: by entity slot.
+    struct Shot {
+        u8 kind = kNoShot;
+        bool left_owner = false;          // Projectile.leftOwner: clear of who shot it - whom it cannot hit until then
+        bool has_been_shot = false;       // hasBeenShot: it has had a tick
+        bool has_owner = false;           // `owner_uuid` is somebody's
+        u8 pickup = kPickupDisallowed;    // AbstractArrow.pickup
+        u32 ticks = 0;                    // Entity.tickCount
+        u32 index = 0;                    // its place in shot_slots_
+        Uuid owner_uuid{};                // Projectile.owner (EntityReference: found again by this when it comes back)
+        entity::Handle deflected_by = 0;  // lastDeflectedBy
+        phys::Arrow arrow;                // AbstractArrow: in the ground, shaking, for how long
+        double base_damage = 2.0;         // AbstractArrow.baseDamage (ARROW_BASE_DAMAGE)
+        double old_pos[3] = {0, 0, 0};    // Entity.oldPosition: where it was as its tick began (where a pearl takes its owner)
+        ItemStack weapon;                 // AbstractArrow.firedFromWeapon
+    };
+    static u8 shot_kind(u32 type);
+    static ItemStack default_shot_item(u8 kind);
+    static bool arrow_kind(u8 kind) { return kind == kShotArrow || kind == kShotSpectral; }
+    bool is_shot(u32 slot) const { return slot < shots_.size() && shots_[slot].kind != kNoShot; }
+    u32 add_shot(u32 type, Uuid uuid, double x, double y, double z, const double velocity[3], float yaw, float pitch,
+                 ItemStack stack, u32 owner);
+    void remove_shot(u32 slot);
+    u32 shot_owner(u32 slot);
+    void set_shot_owner(u32 slot, u32 owner);
+    void tick_shot(u32 slot, u32 row);
+    void tick_thrown(u32 slot, u32 row);
+    void tick_arrow(u32 slot, u32 row);
+    void shot_took_fire(u32 slot, const double began[3]);
+    bool can_be_hit(u32 row) const;
+    void pickable_in(const world::Aabb& area, std::vector<u32>& rows);
+    bool shot_can_hit(u32 slot, u32 target, u32 owner) const;
+    bool shot_outside_owner(u32 slot, u32 row, u32 owner, const double velocity[3]);
+    u32 shot_meets(u32 slot, u32 row, const double from[3], const double to[3], const double velocity[3], u32 owner,
+                   double at[3]);
+    bool shot_deflected(u32 slot, u32 target);
+    void deflect_shot(u32 slot, double power, u32 new_owner);
+    void shot_hit_block(u32 slot, const world::ClipHit& hit);
+    void shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);
+    void thrown_hit(u32 slot);
+    void arrow_hit_entity(u32 slot, entity::Handle target);
+    void arrow_hit_block(u32 slot, const world::ClipHit& hit);
+    void enter_still_grid(u32 slot, double x, double z, float width);
+    void leave_still_grid(u32 slot);
+    void move_in_still_grid(u32 slot, double x, double z);
+
     // ---- item entities (server/item_entities.cpp)
     void spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
     void spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay,
@@ -592,9 +643,10 @@ class Game {
         u32 order = kNone;  // its place in tick_order_
         u8 kind = 0;        // gen::physics::kMover*: whose tick moves it, 0 = nobody's
         bool in_grid = false;
-        bool asleep = false;  // at rest: see tick_entities()
-        u8 patience = 0;      // an item that was asked whether it rests and did not: how long until it is asked again
-        u32 cell = 0;         // its place in its cell of push_grid_, which is cell (gx, gz)
+        bool in_still_grid = false;  // ...of what nothing moves: in still_grid_ instead
+        bool asleep = false;         // at rest: see tick_entities()
+        u8 patience = 0;             // an item that was asked whether it rests and did not: how long until it is asked again
+        u32 cell = 0;                // its place in its cell of push_grid_, which is cell (gx, gz)
         i32 gx = 0, gz = 0;
         // What lives: are the attributes its tick reads its own (else: its type's, and a Kind
         // that was made once), and has one changed that its tick is to look at
@@ -921,9 +973,19 @@ class Game {
         world::BlockState falling = 0;  // a falling block's state, the ticks it has fallen, whether it drops
         bool has_falling = false, drop_item = true, cancel_drop = false;
         i32 falling_time = 0;
+        // What flies. Projectile's: Owner, LeftOwner, HasBeenShot; what is thrown has its Item in `item`; an
+        // arrow's: item (in `item` too), weapon, inGround, crit, shake, life, pickup, damage, inBlockState.
+        bool shot_has_owner = false, shot_left_owner = false, shot_has_been_shot = false;
+        Uuid shot_owner{};
+        bool arrow_in_ground = false, arrow_crit = false, arrow_has_block = false;
+        i32 arrow_shake = 0, arrow_life = 0, arrow_pickup = 0;
+        double arrow_damage = 2.0;
+        world::BlockState arrow_block = 0;
+        ItemStack arrow_weapon;
     };
     static bool read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& why);
     void apply_entity_tag(u32 slot, EntityTag&& tag);
+    void apply_shot_tag(u32 slot, EntityTag& tag);
     u32 summon(u32 type, double x, double y, double z, nbt::Tag tag, std::string& why, float yaw = 0.0f);
     void write_cold_tag(u32 row, nbt::Writer& w) const;
 
@@ -1705,7 +1767,11 @@ class Game {
     ItemGrid orb_grid_;
     std::vector<u32> orb_scratch_;  // candidates of one spatial query, as entity slots
     u32 orb_count_ = 0;             // how many there are
-    Effects effects_;               // what the menu operation being handled asks of the world
+    // What flies: by entity slot, and the slots there are - what a plate, a button or a player's reach looks through.
+    std::vector<Shot> shots_;
+    std::vector<u32> shot_slots_;
+    std::vector<u32> shot_scratch_;  // candidates of one of its looks along its way, as rows
+    Effects effects_;                // what the menu operation being handled asks of the world
 
     // Block entities: what a chest (of wood or copper; a barrel too) and a furnace (a smoker, a
     // blast furnace) hold. A world::BlockEntityRef's `data` is the
@@ -1807,6 +1873,10 @@ class Game {
     static i32 push_cell_of(double v) { return PushGrid::cell_of(proto::floor_int(v)); }
     PushGrid push_grid_;
     float push_half_width_ = 0.3f;
+    // ...and where what nothing moves is - a chicken, a boat: what was put somewhere and stays (kMoverNone, but
+    // items of nothing) - by the same cells: what flies may hit one. Its place is kept where a mover's is (Mover::cell).
+    PushGrid still_grid_;
+    float still_half_width_ = 0.0f;
     // What lives and nothing ticks (a bat, a fish: no mover), with something a tick of its own
     // would do about its attributes: looked at when the entities tick (refresh_pending_attributes).
     std::vector<entity::Handle> attr_pending_;

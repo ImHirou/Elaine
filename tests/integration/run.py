@@ -8923,6 +8923,132 @@ def gather(c: Client, limit: int = 3000) -> int:
 
 
 @test()
+def what_flies(srv: Server):
+    """A projectile out of a tag: an arrow falls, stays in what it hits - shown as in the ground - and falls out when
+    that is gone; a snowball is shown as the item it is, breaks where it hits (entity event 3) and is gone; a pearl
+    nobody threw just goes. An arrow hits what is in its way as hard as it is fast, and is gone; what it cannot hurt
+    sends it back. What `/data get` shows of each is what it would save."""
+    a = wet_start(srv)      # an operator, creative, in a game that stands still
+    BOOL, BYTE, STACK = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kByte"], mc.SERIALIZER["kItemStack"]
+    IN_GROUND, FLAGS, ITEM = mc.ARROW_DATA["kInGround"], mc.ARROW_DATA["kIdFlags"], mc.THROWN_DATA["kItemStack"]
+    x, y, z = SPAWN
+
+    def said(line: str, ticks: int = 3) -> dict:
+        return said_one(a, line, ticks)
+
+    def number(line: str) -> str:
+        return said(line)["with"][-1]["extra"][0]["text"]
+
+    def seen(kind: str) -> dict:
+        settle(a, ticks=2)
+        return of_type(a, kind)
+
+    def events(eid: int, since: int) -> list:
+        return [what for name, i, what in a.entity_log[since:] if name == "entity_event" and i == eid]
+
+    # ---- an arrow, three blocks up: it falls, and stays in the ground - a twentieth of a block out of it.
+    assert said("summon arrow ~3 ~3 ~ {crit:1b,pickup:1b}")["translate"] == "commands.summon.success"
+    (arrow,) = seen("kArrow")
+    e = a.entities[arrow]
+    assert e.pos == (x + 3, y + 3, z) and e.object_data == 0 and e.data == {FLAGS: (BYTE, 1)}, (e.pos, e.object_data, e.data)
+    one = "@e[type=arrow,limit=1]"
+    shown = [number(f"data get entity {one} {key}") for key in ("inGround", "crit", "pickup", "damage", "life", "HasBeenShot")]
+    assert shown == ["0", "1", "1", "2.0", "0", "0"], shown
+    step_game(a, 1)
+    assert number(f"data get entity {one} Motion[1]") == "-0.05" and number(f"data get entity {one} HasBeenShot") == "1"
+    for _ in range(40):
+        if a.entities[arrow].data.get(IN_GROUND) == (BOOL, True):
+            break
+        step_game(a, 1)
+    e = a.entities[arrow]
+    assert e.data[IN_GROUND] == (BOOL, True) and e.data[FLAGS] == (BYTE, 0), e.data       # (and it is critical no more)
+    assert number(f"data get entity {one} Pos[1]") == str(y + 0.05000000074505806) and number(f"data get entity {one} shake") == "7"
+    assert a.sounds[-1][0] == mc.SOUND["kEntityArrowHit"], a.sounds[-1]
+    assert "minecraft:grass_block" in json.dumps(said(f"data get entity {one} inBlockState"))
+    step_game(a, 3)
+    assert number(f"data get entity {one} shake") == "4" and number(f"data get entity {one} life") == "3"
+    # ...and when the block it is in is gone, it falls on.
+    below = (int(x + 3), int(y) - 1, int(z))
+    said(f"setblock {below[0]} {below[1]} {below[2]} air")
+    step_game(a, 1)
+    assert a.entities[arrow].data[IN_GROUND] == (BOOL, False) and number(f"data get entity {one} life") == "0"
+    step_game(a, 12)
+    assert a.entities[arrow].data[IN_GROUND] == (BOOL, True) and float(number(f"data get entity {one} Pos[1]")) < y - 0.9
+    said(f"setblock {below[0]} {below[1]} {below[2]} grass_block")
+    said("kill @e[type=arrow]")
+    assert not seen("kArrow")
+
+    # ---- a snowball: shown as the item it is; where it hits it breaks, and is gone.
+    said("summon snowball ~3 ~2 ~ {Motion:[0.0d,-0.1d,0.0d]}")
+    (ball,) = seen("kSnowball")
+    e = a.entities[ball]
+    assert e.data[ITEM][0] == STACK and e.data[ITEM][1][:2] == (mc.ITEM["kSnowball"], 1), e.data
+    assert e.spawned[0] == (x + 3, y + 2, z) and abs(e.spawned[1][1] + 0.1) < 1e-4, e.spawned     # (a velocity is packed: LpVec3)
+    mark = len(a.entity_log)
+    for _ in range(30):
+        step_game(a, 1)
+        if ball not in a.entities:
+            break
+    assert ball not in a.entities and events(ball, mark) == [3], events(ball, mark)
+    # ...an egg likewise; a pearl that nobody threw is gone without a word.
+    said("summon egg ~3 ~0.5 ~ {Motion:[0.0d,-0.5d,0.0d]}")
+    said("summon ender_pearl ~4 ~0.5 ~ {Motion:[0.0d,-0.5d,0.0d]}")
+    (egg,), (pearl,) = seen("kEgg"), seen("kEnderPearl")
+    assert a.entities[pearl].data[ITEM][1][:2] == (mc.ITEM["kEnderPearl"], 1)
+    mark = len(a.entity_log)
+    step_game(a, 3)
+    assert egg not in a.entities and pearl not in a.entities and events(egg, mark) == [3] and not events(pearl, mark)
+
+    # ---- an arrow and what stands in its way: a pig two blocks off, hit in the arrow's second tick - as hard as
+    # the arrow is fast then: ceil(|(1.485, -0.05, 0)| * 2) = 3 of its ten.
+    said("summon pig ~5 ~ ~ {NoAI:1b}")
+    (pig,) = seen("kPig")
+    said("summon arrow ~3 ~0.5 ~ {Motion:[1.5d,0.0d,0.0d]}")
+    (arrow,) = seen("kArrow")
+    assert abs(a.entities[arrow].spawned[1][0] - 1.5) < 1e-3, a.entities[arrow].spawned
+    step_game(a, 1)
+    assert arrow in a.entities and not a.damage_events
+    step_game(a, 1)
+    settle(a, ticks=2)
+    assert arrow not in a.entities and a.damage_events[-1] == (pig, mc.DAMAGE_TYPE["minecraft:arrow"], arrow, arrow, None), a.damage_events
+    assert number("data get entity @e[type=pig,limit=1] Health") == "7.0"
+    assert a.sounds[-1][0] in (mc.SOUND["kEntityArrowHit"], mc.SOUND["kEntityPigHurt"]), a.sounds[-3:]
+    # ...thrown the way the arrow flew (Projectile.calculateHorizontalHurtKnockbackDirection): east.
+    step_game(a, 2)
+    assert float(number("data get entity @e[type=pig,limit=1] Pos[0]")) > x + 5.05
+    # A snowball takes nothing of it, and throws it all the same.
+    said("kill @e[type=pig]")
+    step_game(a, 25)
+    said("summon pig ~5 ~ ~ {NoAI:1b}")
+    said("summon snowball ~3 ~0.5 ~ {Motion:[1.5d,0.0d,0.0d]}")
+    (pig,), (ball,) = seen("kPig"), seen("kSnowball")
+    step_game(a, 2)
+    settle(a, ticks=2)
+    assert ball not in a.entities and a.damage_events[-1] == (pig, mc.DAMAGE_TYPE["minecraft:thrown"], None, ball, None), a.damage_events[-1]
+    assert number("data get entity @e[type=pig,limit=1] Health") == "10.0"
+
+    # ---- a chicken - which nothing here moves: it stands where it is put - is found all the same.
+    said("summon chicken ~5 ~ ~6")
+    said("summon arrow ~3 ~0.3 ~6 {Motion:[1.5d,0.0d,0.0d]}")
+    (hen,), (arrow,) = seen("kChicken"), seen("kArrow")
+    step_game(a, 2)
+    settle(a, ticks=2)
+    assert arrow not in a.entities and a.damage_events[-1][:2] == (hen, mc.DAMAGE_TYPE["minecraft:arrow"]), a.damage_events[-1]
+    assert number("data get entity @e[type=chicken,limit=1] Health") == "1.0"
+    said("kill @e[type=chicken]")
+
+    # ---- what an arrow cannot hurt sends it back, a tenth as fast: a primed TNT.
+    said("kill @e[type=pig]")
+    said("summon tnt ~5 ~ ~ {fuse:200s,NoGravity:1b}")
+    said("summon arrow ~3 ~0.5 ~ {Motion:[1.5d,0.0d,0.0d]}")
+    (arrow,) = seen("kArrow")
+    step_game(a, 2)
+    back = float(number(f"data get entity {one} Motion[0]"))
+    assert -0.16 < back < -0.14, back      # 1.485 * -0.1, then a tick of drag
+    said("kill @e[type=!player]")
+
+
+@test()
 def a_survivor_mines(srv: Server):
     """ServerPlayerGameMode: a survivor's client says where it began and when it thinks it is done,
     and the server counts the ticks between. The others are shown the cracks, stage by stage, and
@@ -12220,6 +12346,11 @@ def the_world_is_kept():
         srv.console("effect give @e[tag=dazed] minecraft:glowing 1")
         # ...and experience on the ground, far from anybody: four orbs of seventeen in one, a while old.
         srv.console("summon experience_orb 30.5 -60 30.5 {Value:17,Count:4,Age:100}")
+        # ...and what flies: an arrow in the ground - somebody's, critical, to be picked up, a while there - and a
+        # snowball that hangs where it is.
+        srv.console("summon arrow 32.5 -59.95 32.5 {inGround:1b,pickup:1b,damage:3.5d,crit:1b,life:50s,Owner:[I;1,2,3,4],"
+                    "LeftOwner:1b,Fire:300s}")
+        srv.console("summon snowball 34.5 -58 34.5 {NoGravity:1b,Owner:[I;5,6,7,8]}")
         settle(a, ticks=3)
         srv.console("data get entity @e[type=cow,limit=1] attributes")
         cows = re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1)
@@ -12302,6 +12433,18 @@ def the_world_is_kept():
         srv.console("data get entity @e[type=experience_orb,limit=1]")
         orb = re.search(r"Experience Orb has the following entity data: (.*)", srv.wait_log("Experience Orb has the following entity data")).group(1)
         assert "Value: 17s" in orb and "Count: 4" in orb and "Health: 5s" in orb and 100 < int(re.search(r"Age: (\d+)s", orb).group(1)) < 400, orb
+        # ...and so are the arrow - in the ground still, burning as it did (one in the ground does not burn down) - and
+        # the snowball.
+        srv.console("data get entity @e[type=arrow,limit=1]")
+        arrow = re.search(r"Arrow has the following entity data: (.*)", srv.wait_log("Arrow has the following entity data")).group(1)
+        assert all(part in arrow for part in ("inGround: 1b", "pickup: 1b", "damage: 3.5d", "crit: 1b", "Owner: [I; 1, 2, 3, 4]",
+                                              "LeftOwner: 1b", "HasBeenShot: 1b", "Fire: 300s", 'item: {count: 1, id: "minecraft:arrow"}',
+                                              "Pos: [32.5d, -59.95d, 32.5d]")), arrow
+        assert 50 < int(re.search(r"life: (\d+)s", arrow).group(1)) < 400, arrow
+        srv.console("data get entity @e[type=snowball,limit=1]")
+        ball = re.search(r"Snowball has the following entity data: (.*)", srv.wait_log("Snowball has the following entity data")).group(1)
+        assert all(part in ball for part in ("NoGravity: 1b", "Owner: [I; 5, 6, 7, 8]", 'Item: {count: 1, id: "minecraft:snowball"}',
+                                             "Pos: [34.5d, -58.0d, 34.5d]")), ball
         # Alice is back where she stood, with what she had; Bob too, and he had nothing.
         a = srv.client()
         ja = join(a, "Alice", view=3)

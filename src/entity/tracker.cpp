@@ -52,6 +52,15 @@ ALWAYS_INLINE i32 cell_z(u64 section) {
     return static_cast<i32>(static_cast<i64>(section << 22) >> 42) >> (Grid::kCellShift - 4);
 }
 
+// AbstractArrow (an arrow, a spectral arrow, a trident) and ThrowableItemProjectile, by type: what of
+// Projectile has synchronized data here, and is sent its own way.
+ALWAYS_INLINE bool is_arrow(u32 type) {
+    return type == entity_type::kArrow || type == entity_type::kSpectralArrow || type == entity_type::kTrident;
+}
+ALWAYS_INLINE bool is_thrown_item(u32 type) {
+    return type == entity_type::kSnowball || type == entity_type::kEgg || type == entity_type::kEnderPearl;
+}
+
 // ServerEntity.isFullPrecisionEncodingRequired: an item that lies against a block is not shown
 // 1/4096 of a block into it - when a step of that grid would lose some of where it is along the
 // block's face, it is sent as it is (entity_position_sync) instead.
@@ -285,6 +294,13 @@ u32 Tracker::non_default(u32 e) const {
         if (s_.start_pos[e] != 0) mask |= bit_of(ed::falling_block::kStartPos);
     } else if (s_.type[e] == entity_type::kExperienceOrb) {
         if (s_.fuse[e] != 0) mask |= bit_of(ed::experience_orb::kValue);  // (ExperienceOrb.DEFAULT_VALUE)
+    } else if (is_arrow(s_.type[e])) {
+        if (s_.shot_flags[e] & (shot::kCritical | shot::kNoPhysics)) mask |= bit_of(ed::abstract_arrow::kIdFlags);
+        if (s_.shot_flags[e] & shot::kInGround) mask |= bit_of(ed::abstract_arrow::kInGround);
+        if (s_.type[e] == entity_type::kArrow && s_.fuse[e] != shot::kNoColor) mask |= bit_of(ed::arrow::kIdEffectColor);
+    } else if (is_thrown_item(s_.type[e])) {
+        // (The stack it is shown as is never the default's: ItemStack has no equals, and SynchedEntityData asks.)
+        mask |= bit_of(ed::throwable_item_projectile::kItemStack);
     }
     return mask;
 }
@@ -361,6 +377,20 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
     if (s_.type[e] == entity_type::kFallingBlock) {
         if (mask & bit_of(ed::falling_block::kStartPos))
             p = cb::put_entity_block_pos(p, ed::falling_block::kStartPos, s_.start_pos[e]);
+        return p;
+    }
+    if (is_arrow(s_.type[e])) {  // (its pierce level is nothing here: nothing that pierces shoots)
+        if (mask & bit_of(ed::abstract_arrow::kIdFlags))
+            p = cb::put_entity_byte(p, ed::abstract_arrow::kIdFlags, s_.shot_flags[e] & (shot::kCritical | shot::kNoPhysics));
+        if (mask & bit_of(ed::abstract_arrow::kInGround))
+            p = cb::put_entity_bool(p, ed::abstract_arrow::kInGround, (s_.shot_flags[e] & shot::kInGround) != 0);
+        if ((mask & bit_of(ed::arrow::kIdEffectColor)) && s_.type[e] == entity_type::kArrow)
+            p = cb::put_entity_varint(p, ed::arrow::kIdEffectColor, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
+        return p;
+    }
+    if (is_thrown_item(s_.type[e])) {
+        if (mask & bit_of(ed::throwable_item_projectile::kItemStack))
+            p = cb::put_entity_item(p, ed::throwable_item_projectile::kItemStack, item::view(s_.item[e]));
         return p;
     }
     if (mask & bit_of(ed::avatar::kPlayerMainHand))
@@ -541,10 +571,17 @@ void Tracker::pair(u32 w, u32 e, base::ByteBuf& out) {
         const Sent& t = sent_[e];
         const u32 at = bundles_.len;
         write_packet(bundles_, threshold_, cb::BundleDelimiter{});
-        write_packet(
-            bundles_, threshold_,
-            cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw, t.head,
-                          s_.type[e] == entity_type::kFallingBlock ? s_.block_state[e] : 0u});  // Entity.getAddEntityPacket
+        // Entity.getAddEntityPacket's `data`: of a falling block its state (FallingBlockEntity), of what flies the
+        // id of who shot it, while that is there (Projectile: "owner == null ? 0 : owner.getId()").
+        u32 data = 0;
+        if (s_.type[e] == entity_type::kFallingBlock) {
+            data = s_.block_state[e];
+        } else if (UNLIKELY(is_arrow(s_.type[e]) || is_thrown_item(s_.type[e]))) {
+            if (const u32 owner = s_.resolve(s_.shot_owner(e)); owner != kNone) data = static_cast<u32>(s_.net_id(owner));
+        }
+        write_packet(bundles_, threshold_,
+                     cb::AddEntity{s_.net_id(e), s_.uuid[e], s_.type[e], t.bx, t.by, t.bz, t.mx, t.my, t.mz, t.pitch, t.yaw,
+                                   t.head, data});
         if (const u32 mask = non_default(e)) write_data(e, mask, bundles_);
         // sendPairingData: "new ClientboundUpdateAttributesPacket(id, getSyncableAttributes())" -
         // every instance that exists and clients are told of; of those, what a viewer is told.
@@ -655,7 +692,7 @@ void Tracker::partial_row(u32 w, base::ByteBuf& out) {
 // ServerEntity.sendChanges for one entity, into the arena. Everything it writes goes to all
 // viewers; the ranges recorded in self_ also go to the entity's own client
 // (sendToTrackingPlayersAndSelf). Not ported because nothing can be in those states yet:
-// passengers, minecarts on rails, arrows, item frames - and paths of more than one step (what
+// passengers, minecarts on rails, item frames - and paths of more than one step (what
 // a living entity that bounces off a slime block is sent as).
 HOT void Tracker::send_changes(u32 e) {
     Sent& t = sent_[e];
@@ -692,7 +729,11 @@ HOT void Tracker::send_changes(u32 e) {
             t.since_step = 0;
         }
         const double ox = x - t.bx, oy = y - t.by, oz = z - t.bz;
-        const bool send_position = ox * ox + oy * oy + oz * oz >= kPositionTolerance || t.tick_count % kForcedPositionPeriod == 0;
+        // "if (entity instanceof AbstractArrow) packet = createMovePacket(position, yRotn, xRotn, true, true)": an
+        // arrow is told where it is and how it is turned with every update, moved or not - one in the ground too.
+        const bool arrow = UNLIKELY(is_arrow(s_.type[e]));
+        const bool send_position =
+            arrow || ox * ox + oy * oy + oz * oz >= kPositionTolerance || t.tick_count % kForcedPositionPeriod == 0;
 
         // createMovePacket decides; the velocity goes out in front of whatever it decided.
         enum { kNothing, kPos, kPosRot, kRot, kSync } kind = kNothing;
@@ -706,7 +747,7 @@ HOT void Tracker::send_changes(u32 e) {
             dy = delta_units(y) - delta_units(t.by);
             dz = delta_units(z) - delta_units(t.bz);
             kind = !delta_fits(dx, dy, dz) || full_precision_required(f, s_.type[e], x, z, dx, dz) ? kSync
-                   : rotated                                                                       ? kPosRot
+                   : rotated || arrow                                                              ? kPosRot
                                                                                                    : kPos;
         } else if (rotated) {
             kind = kRot;

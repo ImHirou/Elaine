@@ -27,8 +27,8 @@
 //                                      shut, u8 the ticks its crafting still shows, u8 held by a signal; then a kept tag
 //                      kind 7 moving:  VarInt the block state a piston is moving, u8 the piston's direction,
 //                                      u8 flags (1 extending, 2 the piston's own part), float progress
-//   entities         u8 version (5; 4 has no kind 5, 3 no attributes, 2 no tag behind a record either, 1 no kind 4), then until
-//   the end
+//   entities         u8 version (6; 5 has no kind 6, 4 no kind 5, 3 no attributes, 2 no tag behind a record either,
+//                      1 no kind 4), then until the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
 //                      float yaw, pitch, head yaw, u8 flags (1 on the ground, 2 no gravity),
 //                      double fall distance
@@ -37,6 +37,11 @@
 //                      kind 3 other:   nothing more
 //                      kind 4 falling: VarInt block state, i32 time, u8 flags (1 DropItem, 2 CancelDrop)
 //                      kind 5 orb:     i16 value, i32 count, i16 age, i16 health (ExperienceOrb.addAdditionalSaveData)
+//                      kind 6 shot:    u8 flags (1 it has an owner, 2 it is clear of them, 4 it has had a tick; an
+//                                      arrow's: 8 in the ground, 16 critical, 32 it knows the block it hit), the
+//                                      owner's uuid if it has one, a stack (what it is shown or picked up as);
+//                                      and of an arrow i16 life, u8 shake, u8 pickup, double damage, VarInt the
+//                                      state of the block it hit, a stack (the weapon that shot it)
 //                      then what a tag said of it (VarInt n + n bytes: a compound, n = 0 for nothing),
 //                      and - of kind 3 - its attributes (VarInt n + n bytes: entity::Attributes::save)
 //   a stack          as a client sends one (ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC), and read
@@ -465,9 +470,15 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
         const bool is_item = slot < item_of_slot_.size() && item_of_slot_[slot] != kNone;
         const bool is_falling = slot < falling_.size() && falling_[slot].alive;
         const bool is_orb = slot < orbs_.size() && orbs_[slot].alive;
+        const bool shot = is_shot(slot);
         const phys::Body* body = slot < movers_.size() && movers_[slot].kind != gp::kMoverNone ? &movers_[slot].body : nullptr;
         u8* p = out.reserve(1 + kVarIntMaxBytes + 16 + 48 + 12 + 1 + 8);
-        p = put_u8(p, is_item ? kItem : is_falling ? kFalling : is_orb ? kOrb : type == entity_type::kTnt ? kTnt : kOther);
+        p = put_u8(p, is_item                     ? kItem
+                      : is_falling                ? kFalling
+                      : is_orb                    ? kOrb
+                      : shot                      ? kShot
+                      : type == entity_type::kTnt ? kTnt
+                                                  : kOther);
         p = put_varint(p, type);
         p = put_uuid(p, ents_.uuid[row]);
         p = put_f64(put_f64(put_f64(p, ents_.x[row]), ents_.y[row]), ents_.z[row]);
@@ -501,6 +512,25 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
             p = put_be32(p, static_cast<u32>(orb.count));
             p = put_be16(p, static_cast<u16>(orb.age));
             out.commit(put_be16(p, static_cast<u16>(orb.health)));
+        } else if (shot) {
+            const Shot& s = shots_[slot];
+            const bool arrow = arrow_kind(s.kind);
+            p = out.reserve(17);
+            p = put_u8(p, static_cast<u8>((s.has_owner ? kShotOwner : 0) | (s.left_owner ? kShotLeftOwner : 0) |
+                                          (s.has_been_shot ? kShotHasBeenShot : 0) | (s.arrow.in_ground ? kShotInGround : 0) |
+                                          ((ents_.shot_flags[row] & entity::shot::kCritical) ? kShotCritical : 0) |
+                                          (s.arrow.has_last_state ? kShotLastState : 0)));
+            if (s.has_owner) p = put_uuid(p, s.owner_uuid);
+            out.commit(p);
+            item::write_untrusted(out, ents_.item[row]);
+            if (arrow) {
+                p = out.reserve(12 + kVarIntMaxBytes);
+                p = put_be16(p, static_cast<u16>(static_cast<i16>(s.arrow.life)));
+                p = put_u8(put_u8(p, s.arrow.shake), s.pickup);
+                p = put_f64(p, s.base_damage);
+                out.commit(put_varint(p, s.arrow.last_state));
+                item::write_untrusted(out, s.weapon);
+            }
         } else if (type == entity_type::kTnt) {
             out.commit(put_be16(out.reserve(2), static_cast<u16>(ents_.fuse[row])));
         }
@@ -516,7 +546,7 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
         put_counted(out, {told.data, told.len});
         // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
         // for what has none or was never asked for one.
-        if (is_item || is_falling || is_orb || type == entity_type::kTnt) continue;
+        if (is_item || is_falling || is_orb || shot || type == entity_type::kTnt) continue;
         told.clear();
         if (living && (ents_.attrs.touched(slot) || ents_.attrs.implicit_bonus(slot))) ents_.attrs.save(slot, told);
         put_counted(out, {told.data, told.len});
@@ -546,7 +576,24 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         u32 falling_state = 0, falling_flags = 0;
         i32 falling_time = 0;
         i32 orb_value = 0, orb_count = 1, orb_age = 0, orb_health = 5;
-        if (record == kItem) {
+        u8 shot_flags = 0, shot_shake = 0, shot_pickup = 0;
+        Uuid shot_owner{};
+        i32 shot_life = 0;
+        double shot_damage = 2.0;
+        u32 shot_state = 0;
+        ItemStack weapon;
+        if (record == kShot) {
+            shot_flags = r.u8v();
+            if (shot_flags & kShotOwner) shot_owner = r.uuid();
+            if (item::read_untrusted(r, stack) != item::Verdict::kOk) stack = {};
+            if (type == entity_type::kArrow || type == entity_type::kSpectralArrow) {
+                shot_life = static_cast<i16>(r.be16());
+                shot_shake = r.u8v(), shot_pickup = r.u8v();
+                shot_damage = r.f64();
+                shot_state = r.varint();
+                if (item::read_untrusted(r, weapon) != item::Verdict::kOk) weapon = {};
+            }
+        } else if (record == kItem) {
             const item::Verdict v = item::read_untrusted(r, stack);
             age = r.be16(), delay = r.be16(), health = static_cast<i8>(r.u8v());
             if (v != item::Verdict::kOk) stack = {};
@@ -561,7 +608,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             orb_count = static_cast<i32>(r.be32());
             orb_age = static_cast<i16>(r.be16());
             orb_health = static_cast<i16>(r.be16());
-        } else if (record != kOther) {
+        } else if (record != kOther && record != kShot) {
             r.ok = false;
         }
         const std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
@@ -594,6 +641,29 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             if (type != entity_type::kExperienceOrb) continue;
             slot = add_orb(uuid, yaw, x, y, z, vx, vy, vz, orb_value, orb_count > 0 ? orb_count : 1, std::max(orb_age, 0),
                            orb_health);
+        } else if (record == kShot || shot_kind(type) != kNoShot) {
+            // (Of a type that flies here no more: passed over. What its numbers say is held to what they can
+            // be. One that was kept before anything flew here - a record of the kind "other", which hung where
+            // a command had put it - is what a tag without its entries makes it, and flies from now on.)
+            if (shot_kind(type) == kNoShot || shot_state >= world::state::kCount) continue;
+            if (stack.empty()) stack = default_shot_item(shot_kind(type));
+            const double velocity[3] = {vx, vy, vz};
+            slot = add_shot(type, uuid, x, y, z, velocity, yaw, pitch, std::move(stack), kNone);
+            const u32 row = ents_.by_slot(slot);
+            Shot& s = shots_[slot];
+            s.has_owner = (shot_flags & kShotOwner) != 0, s.owner_uuid = shot_owner;
+            s.left_owner = (shot_flags & kShotLeftOwner) != 0, s.has_been_shot = (shot_flags & kShotHasBeenShot) != 0;
+            if (arrow_kind(s.kind)) {
+                s.arrow.in_ground = (shot_flags & kShotInGround) != 0;
+                s.arrow.has_last_state = (shot_flags & kShotLastState) != 0;
+                s.arrow.last_state = static_cast<world::BlockState>(shot_state);
+                s.arrow.life = shot_life, s.arrow.shake = shot_shake;
+                s.pickup = shot_pickup <= kPickupCreativeOnly ? shot_pickup : static_cast<u8>(kPickupDisallowed);
+                s.base_damage = std::isfinite(shot_damage) ? shot_damage : 2.0;
+                s.weapon = std::move(weapon);
+                ents_.set_arrow_flag(row, entity::shot::kInGround, s.arrow.in_ground);
+                ents_.set_arrow_flag(row, entity::shot::kCritical, (shot_flags & kShotCritical) != 0);
+            }
         } else {
             entity::Store::Moves moved;
             const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);
@@ -612,7 +682,10 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
                 enter_push_grid(slot, x, z, entity_type::kInfo[type].width);
             } else if (entity_type::kInfo[type].living) {
                 keep_untickable(slot);
+                enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
                 attr_pending_.push_back(ents_.handle(row));  // nothing ticks it: Game::refresh_pending_attributes
+            } else if (type != entity_type::kItem) {
+                enter_still_grid(slot, x, z, entity_type::kInfo[type].width);  // (what nothing moves: Game::summon)
             }
         }
         if (slot == kNone) continue;
@@ -626,7 +699,8 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
         // its body then falls no more (Entity.getGravity).
-        if (flags & kNoGravity) {
+        // (...but what flies and was kept before anything flew: it had the flag only because nothing moved it.)
+        if ((flags & kNoGravity) && !(record == kOther && shot_kind(type) != kNoShot)) {
             ents_.set_no_gravity(ents_.by_slot(slot), true);
             if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) movers_[slot].body.no_gravity = true;
         }

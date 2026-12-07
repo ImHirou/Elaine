@@ -78,6 +78,12 @@ inline constexpr u32 kOnFire = 0, kShiftKeyDown = 1, kSprinting = 3, kSwimming =
 
 inline constexpr u8 kMainHandLeft = 0, kMainHandRight = 1;  // HumanoidArm ids; right is Avatar.DEFAULT_MAIN_HAND
 
+// Store::shot_flags, of an arrow: AbstractArrow.FLAG_CRIT and FLAG_NOPHYSICS as ID_FLAGS has them, and IN_GROUND.
+namespace shot {
+inline constexpr u8 kCritical = 1, kNoPhysics = 2, kInGround = 4;
+inline constexpr i32 kNoColor = -1;  // Arrow.NO_EFFECT_COLOR: ID_EFFECT_COLOR of an arrow that carries no potion
+}  // namespace shot
+
 // The columns as plain C data: what the plugin API will hand to LuaJIT FFI, so that a script
 // loops over `x[i]` without a call per entity. Valid until the next create/destroy.
 struct Columns {
@@ -313,6 +319,34 @@ class Store {
         dirty[ei] |= 1u << proto::gen::entity_data::item_entity::kItem;
     }
 
+    // ---- what flies (Projectile; server/projectiles.cpp keeps the rest of it)
+    // ThrowableItemProjectile.setItem: the stack a snowball, an egg, a pearl is shown as (DATA_ITEM_STACK) - in the
+    // column an item entity's stack has, and as that always dirty. An arrow keeps the stack it is picked up as
+    // there, which nobody is told.
+    void set_thrown_item(u32 ei, item::ItemStack v) {
+        item[ei] = std::move(v);
+        dirty[ei] |= 1u << proto::gen::entity_data::throwable_item_projectile::kItemStack;
+    }
+    // AbstractArrow.ID_FLAGS (shot::kCritical, kNoPhysics) and IN_GROUND (shot::kInGround here): shot_flags.
+    void set_arrow_flag(u32 ei, u8 bit, bool on) {
+        const u8 v = static_cast<u8>(on ? shot_flags[ei] | bit : shot_flags[ei] & ~bit);
+        if (v == shot_flags[ei]) return;
+        shot_flags[ei] = v;
+        dirty[ei] |= 1u << (bit == shot::kInGround ? proto::gen::entity_data::abstract_arrow::kInGround
+                                                   : proto::gen::entity_data::abstract_arrow::kIdFlags);
+    }
+    // Arrow.ID_EFFECT_COLOR: the colour of the potion it carries, -1 for none - in the column a fuse has.
+    void set_arrow_color(u32 ei, i32 v) {
+        if (v != fuse[ei]) {
+            fuse[ei] = v;
+            dirty[ei] |= 1u << proto::gen::entity_data::arrow::kIdEffectColor;
+        }
+    }
+    // Projectile.owner, as the handle of who it is (0: nobody, or nobody that is here) - in the column a falling
+    // block's start has: what its add_entity carries as `data` is that entity's id while it is there.
+    Handle shot_owner(u32 ei) const { return start_pos[ei]; }
+    void set_shot_owner(u32 ei, Handle owner) { start_pos[ei] = owner; }
+
     Columns columns() const { return {n_, players_, x, y, z, vx, vy, vz, yaw, pitch, head_yaw, flags, type, slot}; }
 
     // ---- columns, index = dense entity index. Read freely; write positions and rotations
@@ -339,6 +373,7 @@ class Store {
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made
+    u8* shot_flags = nullptr;                            // shot::k*: an arrow's two flags and whether it is in the ground
     Uuid* uuid = nullptr;                                // cold: only read when the entity is shown to someone
 
   private:
@@ -347,7 +382,7 @@ class Store {
         f(x), f(y), f(z), f(vx), f(vy), f(vz), f(yaw), f(pitch), f(head_yaw);
         f(flags), f(type), f(slot), f(dirty), f(shared_flags), f(pose), f(living_flags), f(skin_parts), f(main_hand), f(item),
             f(fuse), f(uuid);
-        f(block_state), f(start_pos);
+        f(block_state), f(start_pos), f(shot_flags);
     }
     void grow(u32 cap);
     void move_row(u32 from, u32 to, Moves& moved);

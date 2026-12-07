@@ -814,6 +814,26 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_short("Age", static_cast<i16>(orb.age));
         w.put_short("Value", static_cast<i16>(ents_.fuse[row]));
         w.put_int("Count", orb.count);
+    } else if (is_shot(slot)) {  // ---- Projectile, ThrowableItemProjectile, AbstractArrow
+        const Shot& shot = shots_[slot];
+        if (shot.has_owner) put_uuid(w, "Owner", shot.owner_uuid);
+        if (shot.left_owner) w.put_byte("LeftOwner", 1);
+        w.put_byte("HasBeenShot", shot.has_been_shot);
+        if (!arrow_kind(shot.kind)) {
+            stack("Item", ents_.item[row]);
+        } else {
+            w.put_short("life", static_cast<i16>(shot.arrow.life));
+            if (shot.arrow.has_last_state) put_block_state(w, "inBlockState", shot.arrow.last_state);
+            w.put_byte("shake", static_cast<i8>(shot.arrow.shake));
+            w.put_byte("inGround", shot.arrow.in_ground);
+            w.put_byte("pickup", static_cast<i8>(shot.pickup));
+            w.put_double("damage", shot.base_damage);
+            w.put_byte("crit", (ents_.shot_flags[row] & entity::shot::kCritical) != 0);
+            w.put_byte("PierceLevel", 0);
+            w.put_string("SoundEvent", "minecraft:entity.arrow.hit");
+            stack("item", ents_.item[row]);
+            if (!shot.weapon.empty()) stack("weapon", shot.weapon);
+        }
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);

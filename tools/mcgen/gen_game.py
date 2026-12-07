@@ -942,7 +942,10 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.iron_trapdoor.open", "block.wooden_door.open", "block.wooden_door.close", "block.copper_door.open",
           "block.straw_bed.break_leave",   # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
           # (experience: a level that is heard; what an orb sounds like as it is taken is its taker's client's own)
-          "entity.player.levelup", "entity.experience_orb.pickup"]
+          "entity.player.levelup", "entity.experience_orb.pickup",
+          # (what flies: thrown, shot, where it hits; who a pearl takes with it)
+          "entity.arrow.hit", "entity.arrow.shoot", "entity.snowball.throw", "entity.egg.throw", "entity.ender_pearl.throw",
+          "entity.player.teleport", "entity.breeze.deflect"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 

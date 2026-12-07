@@ -578,33 +578,6 @@ void Game::look_of(u32 pi, float yaw, double view[3]) const {
     view[2] = static_cast<double>(y_cos * x_cos);
 }
 
-namespace {
-
-// AABB.clip(from, to), as far as whether and where: the first point at which the way from `from`
-// to `to` enters the box - by a face it comes at from outside (AABB.getDirection / clipPoint,
-// with their 1e-7). One that begins inside enters nowhere.
-bool enters(const world::Aabb& box, const double from[3], const double to[3], double at[3]) {
-    double best = 1.0;
-    bool found = false;
-    for (u32 a = 0; a < 3; ++a) {
-        const double d = to[a] - from[a];
-        if (!(d > 1.0E-7 || d < -1.0E-7)) continue;
-        const double scale = ((d > 0 ? box.min[a] : box.max[a]) - from[a]) / d;
-        const u32 b = (a + 1) % 3, c = (a + 2) % 3;
-        const double pb = from[b] + scale * (to[b] - from[b]), pc = from[c] + scale * (to[c] - from[c]);
-        if (0.0 < scale && scale < best && box.min[b] - 1.0E-7 < pb && pb < box.max[b] + 1.0E-7 && box.min[c] - 1.0E-7 < pc &&
-            pc < box.max[c] + 1.0E-7) {
-            best = scale;
-            found = true;
-        }
-    }
-    if (found)
-        for (u32 a = 0; a < 3; ++a) at[a] = from[a] + best * (to[a] - from[a]);
-    return found;
-}
-
-}  // namespace
-
 // ProjectileUtil.getHitEntitiesAlong(attacker, range, PiercingWeapon::canHitEntity, COLLIDER): what
 // a spear reaches - everything its way passes through, or passes within the weapon's margin of
 // with nothing between, from the least of its reach to the most, which is further by how fast its
@@ -666,20 +639,20 @@ void Game::entities_along(u32 pi, const ItemStack& weapon, std::vector<entity::H
         double at[3];
         bool met = from[0] >= box.min[0] && from[0] < box.max[0] && from[1] >= box.min[1] && from[1] < box.max[1] &&
                    from[2] >= box.min[2] && from[2] < box.max[2];  // AABB.contains(from)
-        if (!met) met = enters(box, from, to, at);
+        if (!met) met = world::clip_box(box, from, to, at);
         if (!met && margin > 0.0f) {
             // Beside it, within the margin: a hit if nothing stands between there and its middle.
             world::Aabb wide = box;
             for (u32 a = 0; a < 3; ++a) wide.min[a] -= static_cast<double>(margin), wide.max[a] += static_cast<double>(margin);
             double outside[3];
-            if (enters(wide, from, to, outside)) {
+            if (world::clip_box(wide, from, to, outside)) {
                 double towards[3];
                 for (u32 a = 0; a < 3; ++a) towards[a] = (box.min[a] + box.max[a]) / 2.0;
                 if (const world::ClipHit block =
                         world::clip(world_, outside, towards, world::ClipBlock::kCollider, world::ClipFluid::kNone);
                     block.hit)
                     for (u32 a = 0; a < 3; ++a) towards[a] = block.at[a];
-                met = enters(box, outside, towards, at);
+                met = world::clip_box(box, outside, towards, at);
             }
         }
         if (met) hit.push_back(h);

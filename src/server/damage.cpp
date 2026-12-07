@@ -400,7 +400,10 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
             // dealDefaultKnockback: away from where it came from - a place, or what hit
             double xd = 0.0, zd = 0.0;
             const u32 direct = source.direct == entity::kNoEntity ? kNone : ents_.by_slot(source.direct);
-            if (source.has_position)
+            // (What flies throws the way it flew: Projectile.calculateHorizontalHurtKnockbackDirection, turned about.)
+            if (direct != kNone && is_shot(source.direct))
+                xd = -ents_.vx[direct], zd = -ents_.vz[direct];
+            else if (source.has_position)
                 xd = source.pos[0] - ents_.x[row], zd = source.pos[2] - ents_.z[row];
             else if (direct != kNone)
                 xd = ents_.x[direct] - ents_.x[row], zd = ents_.z[direct] - ents_.z[row];

@@ -75,6 +75,29 @@ ALWAYS_INLINE bool intersects(const Aabb& a, const Aabb& b) {
            a.max[2] > b.min[2];
 }
 
+// AABB.clip(from, to), as far as whether and where: the first point at which the way from `from` to `to` enters
+// the box - by a face it comes at from outside (AABB.getDirection / clipPoint, with their 1e-7). One that begins
+// inside enters nowhere.
+inline bool clip_box(const Aabb& box, const double from[3], const double to[3], double at[3]) {
+    double best = 1.0;
+    bool found = false;
+    for (u32 a = 0; a < 3; ++a) {
+        const double d = to[a] - from[a];
+        if (!(d > 1.0E-7 || d < -1.0E-7)) continue;
+        const double scale = ((d > 0 ? box.min[a] : box.max[a]) - from[a]) / d;
+        const u32 b = (a + 1) % 3, c = (a + 2) % 3;
+        const double pb = from[b] + scale * (to[b] - from[b]), pc = from[c] + scale * (to[c] - from[c]);
+        if (0.0 < scale && scale < best && box.min[b] - 1.0E-7 < pb && pb < box.max[b] + 1.0E-7 && box.min[c] - 1.0E-7 < pc &&
+            pc < box.max[c] + 1.0E-7) {
+            best = scale;
+            found = true;
+        }
+    }
+    if (found)
+        for (u32 a = 0; a < 3; ++a) at[a] = from[a] + best * (to[a] - from[a]);
+    return found;
+}
+
 // One collision shape a box meets, moved to its block (VoxelShape.move).
 struct Collider {
     Aabb box;  // a shape of one cell: that cell. A grid: the block's own cube (its coordinates are in the shape)

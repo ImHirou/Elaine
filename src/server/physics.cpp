@@ -174,6 +174,8 @@ void Game::tick_entities() {
             tick_falling(slot, row);
         else if (kind == gp::kMoverOrb)
             tick_orb(slot, row);
+        else if (kind == gp::kMoverShot)
+            tick_shot(slot, row);
         else if (LIKELY(kind != kMoverEmptyItem))
             tick_living(slot, row);
         else

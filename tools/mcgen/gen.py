@@ -2857,7 +2857,21 @@ ENTITY_DATA_CLASSES = [
     ("mob", "net.minecraft.world.entity.Mob", "living_entity"),
     ("ageable_mob", "net.minecraft.world.entity.AgeableMob", "mob"),
     ("armor_stand", "net.minecraft.world.entity.decoration.ArmorStand", "living_entity"),
+    # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
+    # (ENTITY_DATA_NONE: emit_entities looks).
+    ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
+    ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
+    ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
 ]
+ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile"]
+# Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
+# as of the version the port was written against, and what each says. A class that appears here or goes stops
+# the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game
+# asks. What flies is where its type is in #redirectable_projectile - a fireball, a charge of wind.)
+PICKABLE = {"Entity": False, "Interaction": True, "LivingEntity": True, "EndCrystal": True, "EnderDragon": False,
+            "EnderDragonPart": True, "ArmorStand": True, "BlockAttachedEntity": True, "FallingBlockEntity": True,
+            "PrimedTnt": True, "Player": True, "ShulkerBullet": True, "AbstractBoat": True, "AbstractMinecart": True,
+            "Projectile": "#redirectable_projectile", "AbstractArrow": "#redirectable_projectile"}
 LIVING = "net.minecraft.world.entity.LivingEntity"
 
 
@@ -2953,6 +2967,26 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         if not cls.endswith(".ZombifiedPiglin"):
             die(f"{cls}.isPreventingPlayerRest: read it, and teach emit_entities what it means")
         restful.add(cls)
+    # Entity.isPickable: of each type, what the first class up its chain that says anything says.
+    with zipfile.ZipFile(jar_for(version, client=False)) as z:
+        saying = [n[:-6].replace("/", ".") for n in z.namelist()
+                  if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"isPickable" in z.read(n)]
+        redirectable = json.loads(z.read("data/minecraft/tags/entity_type/redirectable_projectile.json"))["values"]
+    if any(not isinstance(e, str) or e.startswith("#") for e in redirectable):
+        die(f"#redirectable_projectile is {redirectable}: a tag in it - teach emit_entities to follow it")
+    declares, current = set(), None
+    for line in mcgen.javap_text(version, ["-p"], sorted(saying)).splitlines():
+        m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
+        if m:
+            current = m.group(1).rsplit(".", 1)[1]
+        elif current and re.search(r"\bisPickable\(", line):
+            declares.add(current)
+    if declares != set(PICKABLE):
+        die(f"other entity classes declare isPickable than gen.PICKABLE says: {sorted(declares ^ set(PICKABLE))} - read them")
+    pickable = {}
+    for i, r in rows.items():
+        says = next(PICKABLE[c.rsplit(".", 1)[1]] for c in chain(r[8]) if c.rsplit(".", 1)[1] in PICKABLE)
+        pickable[i] = ("minecraft:" + r[0]) in redirectable if says == "#redirectable_projectile" else says
     saved = {}
     for i, r in rows.items():
         up, attrs = chain(r[8]), game.get("minecraft:" + r[0], {}).get("attributes") or {}
@@ -2983,6 +3017,7 @@ struct Info {
     bool op_only_data;                // EntityType.onlyOpCanSetNbt: a spawn egg's tag is put on it for an operator only
     bool prevents_rest;               // a Monster whose isPreventingPlayerRest is true: nobody sleeps with it near
     bool enemy;                       // implements Enemy: what a conduit hunts
+    bool pickable;                    // Entity.isPickable: what flies can hit it (but a marker, a spectator: the game asks)
 };
 
 inline constexpr Info kInfo[kCount] = {
@@ -2993,7 +3028,7 @@ inline constexpr Info kInfo[kCount] = {
         enemy = "Enemy" in game.get("minecraft:" + name, {}).get("interfaces", ())
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
                    f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
-                   f"{str(prevents_rest).lower()}, {str(enemy).lower()}}},  // {name}\n")
+                   f"{str(prevents_rest).lower()}, {str(enemy).lower()}, {str(pickable[i]).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")
@@ -3015,6 +3050,9 @@ namespace serializer {
         out.append(f"inline constexpr unsigned {ident(name.lower())} = {i};\n")
     out.append("}  // namespace serializer\n")
     counts: dict[str, int] = {}
+    for cls in ENTITY_DATA_NONE:
+        if "SynchedEntityData.defineId" in pseudo_of(version, [cls], None):
+            die(f"{cls} defines synchronized data now: enter it in ENTITY_DATA_CLASSES, above the classes below it")
     for ns, cls, parent in ENTITY_DATA_CLASSES:
         defs = re.findall(r"^\s+(\w+) = SynchedEntityData\.defineId\((\w+)\.class, EntityDataSerializers\.(\w+)\);$",
                           pseudo_of(version, [cls], r"static \{\}"), re.M)

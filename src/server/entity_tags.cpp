@@ -2,8 +2,8 @@
 // An entity out of a tag: `/summon pig ~ ~ ~ {CustomName:"Bob",NoAI:1b}`, and what a chunk kept
 // of an entity. The keys are those of Entity.load and of
 // readAdditionalSaveData of LivingEntity, Mob, AgeableMob, ItemEntity, PrimedTnt,
-// FallingBlockEntity and ArmorStand (26.3); what a class below those saves (a pig's variant, a
-// villager's trades) is not read, and is nobody's here.
+// FallingBlockEntity, ArmorStand, Projectile, ThrowableItemProjectile and AbstractArrow (26.3); what a
+// class below those saves (a pig's variant, a villager's trades) is not read, and is nobody's here.
 //
 // What a tag says that every entity has a place for goes there - its motion into the table,
 // its fuse into the fuse. The rest - a name, tags, whether it is heard, an armor stand's pose -
@@ -237,6 +237,59 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.falling_time = number(tag, "Time", 0);
         out.drop_item = !tag.get("DropItem") || flag(tag, "DropItem");
         out.cancel_drop = flag(tag, "CancelDrop");
+    } else if (const u8 kind = shot_kind(type); kind != kNoShot) {
+        // Projectile.readAdditionalSaveData: who shot it (EntityReference: UUIDUtil.CODEC - four ints), whether it
+        // is clear of them, whether it has had a tick.
+        if (const nbt::Tag owner = tag.get("Owner"); owner.type == nbt::kIntArray && owner.size() == 4) {
+            u32 parts[4], i = 0;
+            for (const nbt::Tag part : owner.elements()) parts[i++] = static_cast<u32>(part.as_int());
+            out.shot_owner = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+            out.shot_has_owner = true;
+        }
+        out.shot_left_owner = flag(tag, "LeftOwner");
+        out.shot_has_been_shot = flag(tag, "HasBeenShot");
+        // ThrowableItemProjectile: "Item" - AbstractArrow: "item", the stack it is picked up as.
+        if (const nbt::Tag stack = tag.get(arrow_kind(kind) ? "item" : "Item")) {
+            const item::Verdict r = item::stack_from_nbt(stack, out.item, true);
+            if (r == item::Verdict::kUnsupported) {
+                why = "Items with components this server does not read";
+                return false;
+            }
+        }
+        if (arrow_kind(kind)) {
+            // AbstractArrow.readAdditionalSaveData. (Its SoundEvent is ARROW_HIT's for every arrow a bow shoots.)
+            out.arrow_life = static_cast<i16>(number(tag, "life", 0));
+            out.arrow_shake = number(tag, "shake", 0) & 255;
+            out.arrow_in_ground = flag(tag, "inGround");
+            out.arrow_crit = flag(tag, "crit");
+            if (const nbt::Tag damage = tag.get("damage"); damage.numeric()) out.arrow_damage = damage.as_double();
+            // Pickup.LEGACY_CODEC: the ordinal as a byte, and "pickup" of no such kind is DISALLOWED's.
+            out.arrow_pickup = number(tag, "pickup", 0);
+            if (out.arrow_pickup < kPickupDisallowed || out.arrow_pickup > kPickupCreativeOnly)
+                out.arrow_pickup = kPickupDisallowed;
+            if (number(tag, "PierceLevel", 0) > 0) {  // (what goes through one and hits the next: a crossbow's)
+                why = "Arrows that pierce";
+                return false;
+            }
+            if (const nbt::Tag weapon = tag.get("weapon")) {
+                const item::Verdict r = item::stack_from_nbt(weapon, out.arrow_weapon, true);
+                if (r == item::Verdict::kUnsupported) {
+                    why = "Items with components this server does not read";
+                    return false;
+                }
+            }
+            // "inBlockState": BlockState.CODEC - the block's name alone, or {Name, Properties}; of its default state here.
+            const nbt::Tag state = tag.get("inBlockState");
+            const nbt::Tag name = state.type == nbt::kCompound ? state.get("Name") : state;
+            if (name.type == nbt::kString) {
+                std::string id = nbt::to_utf8(name.str());
+                if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+                if (const u32 block = world::find_block(id); block != world::kNoId) {
+                    out.arrow_block = world::block_info(block).default_state;
+                    out.arrow_has_block = true;
+                }
+            }
+        }
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed ||
@@ -303,6 +356,31 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     wake(slot);
 }
 
+// What a tag said of something that flies, onto the projectile that was made for it (Projectile,
+// ThrowableItemProjectile and AbstractArrow.readAdditionalSaveData).
+void Game::apply_shot_tag(u32 slot, EntityTag& t) {
+    const u32 row = ents_.by_slot(slot);
+    Shot& s = shots_[slot];
+    s.has_owner = t.shot_has_owner, s.owner_uuid = t.shot_owner;
+    s.left_owner = t.shot_left_owner, s.has_been_shot = t.shot_has_been_shot;
+    if (!arrow_kind(s.kind)) {
+        // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
+        if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
+        t.item = {};
+        return;
+    }
+    if (!t.item.empty()) ents_.item[row] = std::move(t.item);  // setPickupItemStack: an empty one is the default's
+    t.item = {};
+    s.weapon = std::move(t.arrow_weapon);
+    s.pickup = static_cast<u8>(t.arrow_pickup);
+    s.base_damage = t.arrow_damage;
+    s.arrow.life = t.arrow_life, s.arrow.shake = static_cast<u8>(t.arrow_shake);
+    s.arrow.in_ground = t.arrow_in_ground;
+    s.arrow.has_last_state = t.arrow_has_block, s.arrow.last_state = t.arrow_block;
+    ents_.set_arrow_flag(row, entity::shot::kInGround, t.arrow_in_ground);
+    ents_.set_arrow_flag(row, entity::shot::kCritical, t.arrow_crit);
+}
+
 // SummonCommand.createEntity with a tag: the entity `tag` describes, at this place, looking along
 // `yaw` unless the tag says otherwise. kNone, and `why`, where the tag asks for what this server
 // cannot do; nothing was made then.
@@ -327,6 +405,7 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
     } else {
         slot = summon(type, x, y, z, yaw);
         if (type == entity_type::kTnt) ents_.set_fuse(ents_.by_slot(slot), read.fuse);
+        if (is_shot(slot)) apply_shot_tag(slot, read);
     }
     apply_entity_tag(slot, std::move(read));
     return slot;

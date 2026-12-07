@@ -622,6 +622,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     if (slot < movers_.size()) {
         Mover& mv = movers_[slot];
         if (mv.in_grid) move_in_push_grid(slot, ents_.x[row], ents_.z[row]);
+        if (mv.in_still_grid) move_in_still_grid(slot, ents_.x[row], ents_.z[row]);
         if (mv.kind != proto::gen::physics::kMoverNone ||
             row < players_.size()) {  // (a player's body is its connection's to tick)
             const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
@@ -645,6 +646,11 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         return add_falling(uuid, static_cast<BlockState>(gen::block::kSand), x, y, z, 0, false);
     // An ExperienceOrb as EntityType.create makes it: worth nothing (DEFAULT_VALUE), with no hop.
     if (type == entity_type::kExperienceOrb) return add_orb(uuid, yaw, x, y, z, 0, 0, 0, 0, 1, 0, 5);
+    // What flies, as EntityType.create makes it: still, nobody's, and the item its class is of.
+    if (const u8 kind = shot_kind(type); kind != kNoShot) {
+        const double still[3] = {0, 0, 0};
+        return add_shot(type, uuid, x, y, z, still, yaw, 0, default_shot_item(kind), kNone);
+    }
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
     const u32 slot = ents_.slot[row];
@@ -661,8 +667,10 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
         start_ticking(slot, kMoverEmptyItem);  // an item of nothing: gone with its first tick
     } else if (!entity_type::kInfo[type].living) {
         ents_.set_no_gravity(row, true);
+        enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
     } else {
         keep_untickable(slot);
+        enter_still_grid(slot, x, z, entity_type::kInfo[type].width);
         attr_pending_.push_back(ents_.handle(row));  // it lives, and nothing here ticks it: refresh_pending_attributes
     }
     return slot;
@@ -672,6 +680,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 void Game::remove_entity(u32 slot) {
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
     if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
+    if (is_shot(slot)) return remove_shot(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -679,6 +688,7 @@ void Game::remove_entity(u32 slot) {
     }
     stop_ticking(slot);
     leave_push_grid(slot);
+    leave_still_grid(slot);
     entity::Store::Moves moved;
     tracker_.despawn(ents_.by_slot(slot), out_.data(), moved);
 }

@@ -30,12 +30,17 @@ inline constexpr u8 kSignWaxed = 1, kSignAllowsOp = 2;  // a sign's flags
 // entities. Version 2 knows one kind more than version 1 (a falling block); version 3 has a tag
 // behind every record: what a tag once said of the entity (its name, its pose...), empty for most;
 // version 4, behind that of the kind kOther - which is what can be alive - its attributes
-// (entity::Attributes::save), empty for what has none; version 5 knows one kind more (an experience orb).
-inline constexpr u8 kEntitiesVersion = 5;
-enum : u8 { kItem = 1, kTnt = 2, kOther = 3, kFalling = 4, kOrb = 5 };
+// (entity::Attributes::save), empty for what has none; version 5 knows one kind more (an experience orb);
+// version 6 another (what flies: an arrow, what is thrown).
+inline constexpr u8 kEntitiesVersion = 6;
+enum : u8 { kItem = 1, kTnt = 2, kOther = 3, kFalling = 4, kOrb = 5, kShot = 6 };
 inline constexpr u8 kOnGround = 1, kNoGravity = 2;
 inline constexpr u8 kDropItem = 1, kCancelDrop = 2;  // a falling block's flags
-inline constexpr u16 kNeverPickUp = 32767;           // ItemEntity.INFINITE_PICKUP_DELAY
+// ...and a projectile's: somebody shot it (whose uuid follows), it is clear of them, it has had a tick; an arrow
+// is in the ground, is critical, knows the block it hit.
+inline constexpr u8 kShotOwner = 1, kShotLeftOwner = 2, kShotHasBeenShot = 4, kShotInGround = 8, kShotCritical = 16,
+                    kShotLastState = 32;
+inline constexpr u16 kNeverPickUp = 32767;  // ItemEntity.INFINITE_PICKUP_DELAY
 
 inline void put_counted(base::ByteBuf& out, std::span<const u8> bytes) {
     u8* p = out.reserve(proto::kVarIntMaxBytes + bytes.size());

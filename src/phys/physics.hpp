@@ -17,6 +17,8 @@
 //   FlowingFluid.getFlow (world/fluid.*); ItemEntity.setFluidMovement; LivingEntity.travelInFluid,
 //   travelInWater, travelInLava, getFluidFallingAdjustedMovement, jumpOutOfFluid, and
 //   travelInWater of the classes that have their own (Kind::water_travel)   ->  in a fluid
+//   ThrowableProjectile.tick, AbstractArrow.tick (how they move), Projectile.shoot, shootFromRotation,
+//   updateRotation, onAboveBubbleColumn / onInsideBubbleColumn, ProjectileDeflection.REVERSE   ->  what flies
 //
 // The functions here are pure: a Motion (position and velocity, which the entity table holds
 // in its columns), a Body (everything else Entity keeps about how it moves) and the blocks.
@@ -80,7 +82,12 @@ struct Kind {
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
+    // ---- what a column of bubbles does to it (Entity.onAboveBubbleColumn / onInsideBubbleColumn)
+    u8 bubbles = 0;  // kBubbles*
 };
+// Kind::bubbles. Entity's own: thrown up or pulled under, as fast as 1.8 and 0.9 where air is above the column
+// and 0.7 and 0.3 inside it. Projectile's: the same push with no end to it. An arrow in the ground: none.
+inline constexpr u8 kBubblesEntity = 0, kBubblesShot = 1, kBubblesNone = 2;
 inline constexpr Kind kItem{0.25f, 0.25f, 0.0f, 0.04, 0.999999f, false};  // EntityTypes.ITEM, ItemEntity
 inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};   // EntityTypes.TNT, PrimedTnt
 inline constexpr Kind kFallingBlock = [] {                                // EntityTypes.FALLING_BLOCK, FallingBlockEntity
@@ -92,6 +99,27 @@ inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb:
     Kind k{0.5f, 0.5f, 0.0f, 0.03, 0.999999f, false};
     k.eye_height = 0.425f;
     k.eyes = true;
+    return k;
+}();
+// What flies. EntityTypes.SNOWBALL, EGG (ThrowableProjectile: gravity 0.03) -
+inline constexpr Kind kThrown = [] {
+    Kind k{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};
+    k.bubbles = kBubblesShot;
+    return k;
+}();
+// ...ENDER_PEARL, the same but in a column of bubbles: ThrownEnderpearl has Entity's way with one back -
+inline constexpr Kind kPearl{0.25f, 0.25f, 0.0f, 0.03, 0.500001f, false};
+// ...ARROW, SPECTRAL_ARROW (AbstractArrow: gravity 0.05) - and one that is in the ground, which no current
+// carries (isPushedByFluid) and no column of bubbles moves.
+inline constexpr Kind kArrow = [] {
+    Kind k{0.5f, 0.5f, 0.0f, 0.05, 0.500001f, false};
+    k.bubbles = kBubblesShot;
+    return k;
+}();
+inline constexpr Kind kArrowInGround = [] {
+    Kind k = kArrow;
+    k.pushed_by_fluid = false;
+    k.bubbles = kBubblesNone;
     return k;
 }();
 // A living entity of some size (EntityType) with the default attributes of its type.
@@ -295,6 +323,86 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
 // off below 0.003, travelInAir (move, then gravity and friction) or travelInFluid - and the
 // blocks' effects. Not pushEntities: that takes the others (push_impulse below).
 Fate living_tick(World& w, const Kind& k, Motion& m, Body& b);
+
+// ---- what flies (Projectile)
+//
+// A projectile does not move as other entities do (Entity.move): it looks along the way its velocity would
+// take it in this tick, and is put where that way ends - at a block, at an entity, or at its end. So nothing
+// stops it but what it hits, and what it hits is told (the game: Projectile.onHit).
+//
+// Who is in the way is not physics' to say - the entities are the game's - so a tick comes in parts, and the
+// game asks between them: *_begin looks along the way as far as the blocks let it (Flight), the game cuts that
+// short at an entity, *_move puts it there. A tick of one with nobody about is throwable_tick / arrow_tick below:
+// what the recordings of a vanilla server are replayed by.
+//
+// `rot`: Entity.yRot and xRot, in that order - a projectile is turned the way it flies.
+
+// Projectile.lerpRotation: a fifth of the way from `old` to `now`, the short way round.
+float lerp_rotation(float old, float now);
+// Entity.setXRot: "Math.clamp(xRot % 360.0f, -90.0f, 90.0f)".
+float clamp_pitch(float pitch);
+// Projectile.getMovementToShoot + shoot: thrown along (x, y, z) at `power` blocks a tick, off by what is
+// drawn - `drawn`: six of RandomSource.nextDouble(), in order (triangle(0, 0.0172275 * uncertainty) of each
+// axis: the first less the second) - and turned that way.
+void shoot(Motion& m, float rot[2], double x, double y, double z, float power, float uncertainty, const double drawn[6]);
+// Projectile.shootFromRotation(source, xRot, yRot, yOffset, power, uncertainty): the way `source` looks, and
+// with what it moves by itself added (`known`: Entity.getKnownMovement; its fall or rise only where it does
+// not stand).
+void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
+                         const double drawn[6], const double known[3], bool source_on_ground);
+// ProjectileDeflection.REVERSE: back the way it came at half of `power` its speed, turned about by 170 to 190
+// degrees. `drawn`: RandomSource.nextFloat().
+void deflect_reverse(Motion& m, float rot[2], double power, float drawn);
+
+// The way a projectile is about to go: from where it is to where its velocity takes it, or to where a block
+// stops it (BlockGetter.clip: ClipContext.Block.COLLIDER, Fluid.NONE).
+struct Flight {
+    double from[3], to[3];
+    world::ClipHit block;  // .hit: `to` is on that block
+};
+// ThrowableProjectile.tick, of a snowball, an egg, a pearl:
+//   throwable_begin   handleFirstTickBubbleColumn, applyGravity, applyInertia (0.99, in water 0.8) - before it
+//                     moves - and the look along its way
+//   throwable_move    setPos(`at`: the end of that way, or where an entity is in it), updateRotation,
+//                     applyEffectsFromBlocks
+//   shot_base_tick    Projectile.tick -> Entity.baseTick (kGone: it fell out of the world)
+// Between the last two, Projectile.checkLeftOwner - the game's; after them, what it hit is told, if it is still there.
+void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f);
+void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]);
+Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b);
+// ...of one with nobody about: where a block is in the way, it ends there (Flight::block, for whoever asks).
+Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f);
+
+// What AbstractArrow keeps that its tick reads and writes.
+struct Arrow {
+    bool in_ground = false;          // IN_GROUND
+    bool has_last_state = false;     // lastState != null
+    world::BlockState last_state{};  // lastState: the block it hit (onHitBlock)
+    u8 shake = 0;                    // shakeTime: seven ticks after it hit, in which nobody picks it up
+    i32 life = 0;                    // ticks in the ground: at 1200 it is gone (tickDespawn)
+    i32 in_ground_time = 0;          // inGroundTime
+};
+enum class ArrowTick : u8 { kFlies, kInGround, kGone };
+// AbstractArrow.tick, of an arrow:
+//   arrow_begin   one that is inside a block's collision shape is in the ground. In the ground: it falls out
+//                 if the block is gone (shouldFall, startFalling - `random_float`: three draws), else a tick
+//                 of its 1200 passes (kGone at the last), and applyEffectsFromBlocks - kInGround: that was
+//                 the tick. Else, kFlies: in water its velocity is cut to 0.6 - for the ticks that follow:
+//                 this one goes the way it had - it is turned, and looks along its way
+//   arrow_move    stepMoveAndHit: setPos(`at`), applyEffectsFromBlocks(from, at)
+//   arrow_stick   onHitBlock, what of it is the arrow's own: a twentieth of a block back out of what it
+//                 hit, still, in the ground, shaking
+//   arrow_end     0.99 of its velocity out of water, gravity unless it is in the ground now, and
+//                 Projectile.tick -> Entity.baseTick
+// Between begin and move, Projectile.checkLeftOwner and who is in the way - the game's; between move and
+// end, what it hit is told: a block (arrow_stick), an entity.
+ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng);
+void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]);
+void arrow_stick(Motion& m, Arrow& a, world::BlockState hit);
+Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a);
+// ...of one with nobody about, whatever it hits (Projectile.hitTargetOrDeflectSelf: a block that is air by
+// now is no hit).
+Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng);
 
 // ---- at rest
 //

@@ -4,7 +4,7 @@
 
     physics_probe.py record <out.json> [--only REGEX]    # runs the vanilla server itself
     physics_probe.py emit <in.json> <out.bin>            # the recording as the unit test's vectors
-    physics_probe.py list                                # the scenarios
+    physics_probe.py list [--only REGEX]                 # the scenarios (of a lot: with their plots)
     physics_probe.py perf <out.json> [count]             # ...and how long it takes vanilla (runs the server too)
     physics_probe.py wire <out.json>                     # what a viewer is told about items that lie still
 
@@ -881,6 +881,98 @@ def scenarios() -> list[Sc]:
     follow("leaves", (0.5, 0.0, -6.5), (0.0, 0.5, -0.6), ticks=200)               # thrown out of reach: followed no more
     follow("outside", (-8.5, 0.0, 0.5), ticks=40)
     follow("above", (1.5, 7.2, 0.5), ticks=120)
+
+    # ------------------------------------------------------------------ what flies
+    # (`--only '^shot_'` into physics_shots.bin.) An arrow, and what is thrown - a snowball and, another in a column
+    # of bubbles, a pearl; an egg flies as a snowball does and is left out (one in eight leaves a chicken behind).
+    # Nothing but what it hits stops one (it does not move as other entities do: it is put where its way ends), so
+    # every plot has what ends the flight inside it. Nobody threw them: the pearl is gone where it lands. What is
+    # thrown is gone where it hits (None in the recording, from that tick on); an arrow stays in what it hit, falls
+    # when that is gone, and is recorded with whether it is in the ground, how long it shakes and has been there.
+    # Not recorded: what draws from a RandomSource and shows - there is none of it (an arrow that falls out of a
+    # block draws three numbers and multiplies nothing by them).
+    arrow, ball, pearl = "arrow", "snowball", "ender_pearl"
+    wall_e = column(3, -1, 0, 4, stone) + column(3, 0, 0, 4, stone) + column(3, 1, 0, 4, stone)
+    wall_w = column(-3, -1, 0, 4, stone) + column(-3, 0, 0, 4, stone) + column(-3, 1, 0, 4, stone)
+    wall_s = column(-1, 3, 0, 4, stone) + column(0, 3, 0, 4, stone) + column(1, 3, 0, 4, stone)
+
+    def sh(name, kind, pos, motion=(0.0, 0.0, 0.0), **kw):
+        S.append(Sc("shot_" + name, kind, pos, motion, **kw))
+
+    sh("arrow_drop", arrow, (0.5, 4.0, 0.5), ticks=60)
+    sh("arrow_drop_offcentre", arrow, (0.31, 2.7, 0.83), (0.01, 0.0, -0.02), ticks=60)
+    sh("arrow_lob", arrow, (-2.5, 0.5, 0.3), (0.35, 0.45, 0.1), ticks=70)
+    sh("arrow_lob_negative", arrow, (2.4, 0.75, 0.6), (-0.31, 0.5, -0.07), ticks=70)
+    sh("arrow_steep", arrow, (0.5, 0.1, 0.5), (0.02, 0.7, -0.03), ticks=80)
+    sh("arrow_fast_wall", arrow, (-2.5, 1.2, 0.5), (2.9, 0.1, 0.2), blocks=wall_e, ticks=40)
+    sh("arrow_fast_wall_negative", arrow, (2.5, 1.0, 0.7), (-2.6, 0.3, -0.25), blocks=wall_w, ticks=40)
+    sh("arrow_dispensed", arrow, (-2.5, 1.5, 0.5), (1.1, 0.0, 0.0), blocks=wall_e, ticks=40)     # as fast as a dispenser shoots
+    sh("arrow_south", arrow, (0.4, 1.3, -2.5), (0.03, 0.2, 1.3), blocks=wall_s, ticks=40)
+    sh("arrow_fast_down", arrow, (0.5, 8.0, 0.5), (0.1, -2.5, 0.05), ticks=40)
+    sh("arrow_ceiling", arrow, (0.5, 0.2, 0.5), (0.02, 1.2, 0.01), blocks=((0, 3, 0, stone),), ticks=90,
+       events=((30, 0, 3, 0, "minecraft:air"),))                                               # ...and falls out of it
+    sh("arrow_block_removed", arrow, (0.5, 3.0, 0.5), blocks=((0, 0, 0, stone),), ticks=80, events=((25, 0, 0, 0, "minecraft:air"),))
+    sh("arrow_block_replaced", arrow, (0.5, 3.0, 0.5), blocks=((0, 0, 0, stone),), ticks=60, events=((25, 0, 0, 0, ice),))
+    sh("arrow_in_block", arrow, (0.5, 0.5, 0.5), (0.3, 0.0, 0.0), blocks=((0, 0, 0, stone),), ticks=40)
+    sh("arrow_in_slab_top", arrow, (0.5, 0.75, 0.5), (0.0, 0.3, 0.0), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=50)
+    sh("arrow_slab", arrow, (0.4, 3.0, 0.6), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=50)
+    sh("arrow_stairs", arrow, (-1.4, 0.35, 0.45), (0.42, 0.12, 0.01), blocks=((0, 0, 0, "minecraft:oak_stairs[facing=east,half=bottom]"),),
+       ticks=50)
+    sh("arrow_fence", arrow, (-1.5, 1.2, 0.5), (0.3, 0.2, 0.0), blocks=((0, 0, 0, "minecraft:oak_fence"),), ticks=50)
+    sh("arrow_wall", arrow, (-1.5, 1.1, 0.45), (0.5, 0.15, 0.01), blocks=((0, 0, 0, "minecraft:cobblestone_wall"),), ticks=50)
+    sh("arrow_pane", arrow, (0.5, 0.6, -1.5), (0.0, 0.1, 0.6), blocks=((0, 0, 0, "minecraft:glass_pane[east=true,west=true]"),), ticks=50)
+    sh("arrow_graze", arrow, (1.0001, 1.5, -2.5), (0.0, 0.1, 0.45), blocks=((0, 1, 0, stone),), ticks=50)
+    sh("arrow_corner", arrow, (-1.5, 0.6, -1.5), (0.5, 0.05, 0.5), blocks=((0, 0, 1, stone), (1, 0, 0, stone)), ticks=50)
+    sh("arrow_no_gravity", arrow, (-2.5, 1.0, 0.5), (0.2, 0.05, 0.1), blocks=wall_e, nbt="NoGravity:1b", ticks=60)
+    sh("arrow_cobweb", arrow, (0.5, 4.0, 0.5), (0.05, 0.0, 0.02), blocks=((0, 1, 0, "minecraft:cobweb"), (0, 2, 0, "minecraft:cobweb")),
+       ticks=60)
+    sh("arrow_honey", arrow, (1.3, 3.5, 0.5), blocks=column(0, 0, 0, 2, "minecraft:honey_block"), ticks=60)
+    sh("arrow_powder_snow", arrow, (0.5, 4.0, 0.5), (0.02, 0.0, 0.0), blocks=drift(1, 2), ticks=60)
+    sh("arrow_scaffolding", arrow, (-2.5, 0.5, 0.5), (0.5, 0.15, 0.0), blocks=((0, 0, 0, "minecraft:scaffolding"),), ticks=50)
+    sh("arrow_scaffolding_above", arrow, (0.5, 3.0, 0.5), blocks=((0, 0, 0, "minecraft:scaffolding"),), ticks=50)
+    sh("arrow_crossing", arrow, (-2.5, 0.5, 0.5), (0.4, 0.4, 0.0), extra=(((2.5, 0.5, 0.5), (-0.4, 0.4, 0.0)),), ticks=60)
+    sh("arrow_fire", arrow, (-2.5, 0.5, 0.3), (0.2, 0.6, 0.05), nbt="Fire:130s", ticks=120)       # it burns down as it flies, not in the ground
+    sh("arrow_fluid_pool", arrow, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
+    sh("arrow_fluid_pool_thrown", arrow, (-2.5, 3.6, 0.5), (0.8, 0.2, 0.1), blocks=pool(1, 3), ticks=120)
+    sh("arrow_fluid_shallow", arrow, (-1.8, 0.6, 0.4), (0.9, 0.0, 0.02), blocks=channel() + wall_e, ticks=80)
+    sh("arrow_fluid_in_wall", arrow, (-2.2, 0.6, 0.4), (0.9, 0.0, 0.05), blocks=channel(), ticks=40)   # it begins in the channel's end
+    sh("arrow_fluid_channel", arrow, (-1.5, 1.5, 0.5), blocks=channel(), ticks=120)            # a current carries what flies
+    sh("arrow_fluid_fire_out", arrow, (0.5, 5.0, 0.5), blocks=pool(1, 3), nbt="Fire:200s", ticks=120)
+    sh("arrow_fluid_lava", arrow, (0.5, 4.0, 0.5), blocks=pool(1, 2, L), ticks=120)
+    sh("arrow_fluid_bubbles_up", arrow, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    sh("arrow_fluid_bubbles_down", arrow, (0.4, 5.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=100)
+    sh("arrow_fluid_bubbles_thrown", arrow, (-2.5, 3.5, 0.5), (0.6, 0.2, 0.05), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    sh("spectral_lob", "spectral_arrow", (-2.5, 0.5, 0.3), (0.3, 0.5, 0.12), ticks=70)
+    sh("ball_drop", ball, (0.5, 4.0, 0.5), ticks=40)
+    sh("ball_lob", ball, (-2.5, 0.5, 0.3), (0.35, 0.45, 0.1), ticks=60)
+    sh("ball_lob_negative", ball, (2.4, 0.75, 0.6), (-0.31, 0.5, -0.07), ticks=60)
+    sh("ball_thrown", ball, (-2.5, 1.5, 0.5), (1.4, 0.3, 0.1), blocks=wall_e, ticks=30)           # as fast as a hand throws
+    sh("ball_dispensed", ball, (2.5, 1.5, 0.4), (-1.1, 0.0, 0.02), blocks=wall_w, ticks=30)
+    sh("ball_ceiling", ball, (0.5, 0.2, 0.5), (0.02, 0.9, 0.01), blocks=((0, 3, 0, stone),), ticks=30)
+    sh("ball_no_gravity", ball, (-2.5, 1.0, 0.5), (0.2, 0.05, 0.1), blocks=wall_e, nbt="NoGravity:1b", ticks=60)
+    sh("ball_slab", ball, (0.4, 3.0, 0.6), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=40)
+    sh("ball_fence", ball, (-1.5, 1.2, 0.5), (0.3, 0.2, 0.0), blocks=((0, 0, 0, "minecraft:oak_fence"),), ticks=40)
+    sh("ball_graze", ball, (1.0001, 1.5, -2.5), (0.0, 0.1, 0.45), blocks=((0, 1, 0, stone),), ticks=40)
+    sh("ball_cobweb", ball, (0.5, 4.0, 0.5), (0.05, 0.0, 0.02), blocks=((0, 1, 0, "minecraft:cobweb"), (0, 2, 0, "minecraft:cobweb")),
+       ticks=60)
+    sh("ball_honey", ball, (1.2, 3.5, 0.5), blocks=column(0, 0, 0, 2, "minecraft:honey_block"), ticks=60)
+    sh("ball_powder_snow", ball, (0.5, 4.0, 0.5), (0.02, 0.0, 0.0), blocks=drift(1, 2), ticks=60)
+    sh("ball_fire", ball, (-2.5, 0.5, 0.3), (0.2, 0.6, 0.05), nbt="Fire:50s", ticks=80)
+    sh("ball_fluid_pool", ball, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
+    sh("ball_fluid_pool_thrown", ball, (-2.5, 3.6, 0.5), (0.8, 0.2, 0.1), blocks=pool(1, 3), ticks=120)
+    sh("ball_fluid_channel", ball, (-1.5, 1.5, 0.5), blocks=channel(), ticks=80)
+    sh("ball_fluid_lava", ball, (0.5, 4.0, 0.5), blocks=pool(1, 2, L), ticks=80)
+    sh("ball_fluid_bubbles_up", ball, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    sh("ball_fluid_bubbles_inside", ball, (0.4, 1.2, 0.6), blocks=pool(1, 4, up), floor=sand, ticks=120)   # in one as it appears
+    sh("ball_fluid_bubbles_top", ball, (0.5, 2.9, 0.5), (0.0, 0.2, 0.0), blocks=pool(1, 3, up), floor=sand, ticks=120)
+    sh("ball_fluid_bubbles_down", ball, (0.4, 5.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=100)
+    sh("ball_fluid_bubbles_lid", ball, (0.4, 0.5, 0.5), blocks=pool(1, 3, up) + lid(1, 3), floor=sand, ticks=100)
+    sh("pearl_lob", pearl, (-2.5, 0.5, 0.3), (0.35, 0.45, 0.1), ticks=60)
+    sh("pearl_thrown", pearl, (-2.5, 1.5, 0.5), (1.4, 0.3, 0.1), blocks=wall_e, ticks=30)
+    sh("pearl_fluid_pool", pearl, (0.5, 4.0, 0.5), blocks=pool(1, 3), ticks=120)
+    sh("pearl_fluid_bubbles_up", pearl, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
+    sh("pearl_fluid_bubbles_inside", pearl, (0.4, 1.2, 0.6), blocks=pool(1, 4, up), floor=sand, ticks=120)
+    sh("pearl_fluid_bubbles_down", pearl, (0.4, 5.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=100)
     return S
 
 
@@ -1022,6 +1114,10 @@ LIFE = re.compile(r"\bHealth: " + NUM + "f")      # ...which is this
 AIR = re.compile(r"\bAir: (-?\d+)s")
 HURT_TIME = re.compile(r"\bHurtTime: (-?\d+)s")
 DEATH_TIME = re.compile(r"\bDeathTime: (-?\d+)s")
+ROTATION = re.compile(r"\bRotation: \[" + NUM + "f, " + NUM + r"f\]")
+IN_GROUND = re.compile(r"\binGround: (\d)b")     # an arrow's, with the two that follow
+SHAKE = re.compile(r"\bshake: (-?\d+)b")
+ARROW_LIFE = re.compile(r"\blife: (-?\d+)s")
 DUMP = re.compile(r"^(e\d+) has the following entity data: (.*)$")
 
 
@@ -1100,7 +1196,8 @@ def record(out_path: str, only: str | None) -> None:
         # a while before anything is summoned - a hundred ticks are three steps of lava - and
         # from here on no block of such a plot may change but by the scenario's own events:
         # the bot is told of every change.
-        steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_"))]
+        steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_", "shot_arrow_fluid_", "shot_ball_fluid_",
+                                                          "shot_pearl_fluid_"))]
 
         def flowed() -> None:
             with bot.lock:
@@ -1212,6 +1309,13 @@ def record(out_path: str, only: str | None) -> None:
                 if fuse:
                     state["fuse"] = int(fuse.group(1))
                 state["fire"] = int(FIRE.search(nbt).group(1))
+                rotation = ROTATION.search(nbt)
+                state["rotation"] = [float(rotation.group(1)), float(rotation.group(2))]
+                stuck = IN_GROUND.search(nbt)
+                if stuck:
+                    state["in_ground"] = stuck.group(1) == "1"
+                    state["shake"] = int(SHAKE.search(nbt).group(1))
+                    state["arrow_life"] = int(ARROW_LIFE.search(nbt).group(1))
                 if health:
                     state["health"] = int(health.group(1))
                 life = LIFE.search(nbt)
@@ -1271,7 +1375,7 @@ def record(out_path: str, only: str | None) -> None:
             bot.c.close()
         v.stop()
 
-    out = {"version": VERSION, "format": 6, "bot": list(BOT_AT), "scenarios": [
+    out = {"version": VERSION, "format": 7, "bot": list(BOT_AT), "scenarios": [
         {"name": sc.name, "kind": sc.kind, "origin": sc.origin, "ticks": sc.ticks, "step_height": sc.step_height, "on_ground": sc.on_ground,
          "fireproof": sc.fireproof, "attributes": [list(a) for a in sc.attributes], "effects": [list(e) for e in sc.effects],
          "blocks": [list(b) for b in sorted(sc.abs_blocks)], "entities": sc.ents,
@@ -1283,7 +1387,8 @@ def record(out_path: str, only: str | None) -> None:
 
 # ----------------------------------------------------------------------------- emit
 
-KINDS = ["item", "tnt", "armor_stand", "pig", "falling_block", "living", "experience_orb"]    # "living": any other type, by its name
+KINDS = ["item", "tnt", "armor_stand", "pig", "falling_block", "living", "experience_orb", "shot"]    # "living": any other type, by its name
+SHOTS = ("arrow", "spectral_arrow", "snowball", "egg", "ender_pearl")                                 # "shot": these, likewise
 
 
 def emit(in_path: str, out_path: str) -> None:
@@ -1307,6 +1412,9 @@ def emit(in_path: str, out_path: str) -> None:
                                         # within eight blocks of a player is drawn to it
     v4 = rec.get("format", 1) >= 4      # (PHYSVEC4: `--only '^hurt_'` into physics_hurt.bin) with every state what lives has of
                                         # health - a float - and of air, and how long it flinches and dies
+    v7 = rec.get("format", 1) >= 7      # (PHYSVEC7: `--only '^shot_'` into physics_shots.bin) with every state how the entity
+                                        # is turned - yRot, xRot - and, of an arrow, whether it is in the ground (else 0),
+                                        # how long it shakes still and how long it has been there
 
     def text(v: str) -> bytes:
         raw = v.encode()
@@ -1319,7 +1427,7 @@ def emit(in_path: str, out_path: str) -> None:
     recorded = [sc for sc in rec["scenarios"] if sc["name"] in known]    # (a scenario taken off the list since is left out)
     distance = int(re.search(r"^simulation-distance=(\d+)$", (SERVER_DIR / "server.properties").read_text(), re.M).group(1))
     forced = sorted({(sc["origin"][0] >> 4, sc["origin"][2] >> 4) for sc in recorded if known[sc["name"]].at is not None})
-    o = bytearray((b"PHYSVEC6" if v6 else b"PHYSVEC5" if v5 else b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else
+    o = bytearray((b"PHYSVEC7" if v7 else b"PHYSVEC6" if v6 else b"PHYSVEC5" if v5 else b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else
                    b"PHYSVEC2" if v2 else b"PHYSVEC1") +
                   struct.pack("<iiiI", int(BOT_AT[0] // 16), int(BOT_AT[2] // 16), distance, len(forced)))
     for cx, cz in forced:
@@ -1331,7 +1439,7 @@ def emit(in_path: str, out_path: str) -> None:
     for sc in recorded:
         step = sc.get("step_height")
         events = sc.get("events", [])
-        kind = sc["kind"] if sc["kind"] in KINDS else "living"
+        kind = sc["kind"] if sc["kind"] in KINDS else "shot" if sc["kind"] in SHOTS else "living"
         o += text(sc["name"]) + struct.pack("<BBd", KINDS.index(kind), 1 if sc.get("on_ground") else 0, -1.0 if step is None else step)
         if v2:
             o += text(type_of(sc["kind"])) + struct.pack("<B", 1 if sc.get("fireproof") else 0)
@@ -1356,7 +1464,7 @@ def emit(in_path: str, out_path: str) -> None:
             last = 0
             for t in range(1, len(st)):
                 if (st[t] is None or st[t - 1] is None or st[t]["pos"] != st[t - 1]["pos"] or st[t]["on_ground"] != st[t - 1]["on_ground"] or
-                        st[t].get("fire") != st[t - 1].get("fire") or
+                        st[t].get("fire") != st[t - 1].get("fire") or st[t].get("shake") != st[t - 1].get("shake") or
                         any(st[t].get(k) != st[t - 1].get(k) for k in ("life", "air", "hurt_time", "death_time"))):
                     last = t
             keep = max(keep, last)
@@ -1372,12 +1480,16 @@ def emit(in_path: str, out_path: str) -> None:
                 if s_ is None:
                     o += struct.pack("<Bi7d", 2, 0, *([0.0] * 7)) + (struct.pack("<hh", 0, 0) if v2 else b"")
                     o += struct.pack("<fhhh", 0.0, 0, 0, 0) if v4 else b""
+                    o += struct.pack("<ffBBh", 0.0, 0.0, 0, 0, 0) if v7 else b""
                 else:
                     o += struct.pack("<Bi7d", 1 if s_["on_ground"] else 0, s_.get("fuse", 0), *s_["pos"], *s_["motion"], s_["fall"])
                     if v2:
                         o += struct.pack("<hh", s_["fire"], s_.get("health", 0))
                     if v4:
                         o += struct.pack("<fhhh", s_.get("life", 0.0), s_.get("air", 0), s_.get("hurt_time", 0), s_.get("death_time", 0))
+                    if v7:
+                        o += struct.pack("<ffBBh", *s_["rotation"], 1 if s_.get("in_ground") else 0, s_.get("shake", 0) & 255,
+                                         s_.get("arrow_life", 0))
             states += len(st)
     Path(out_path).write_bytes(bytes(o))
     print(f"wrote {out_path}: {len(recorded)} scenarios, {states} states, {len(o)} bytes")
@@ -1575,11 +1687,14 @@ def main() -> int:
     if len(a) == 3 and a[0] == "emit":
         emit(a[1], a[2])
         return 0
-    if a == ["list"]:
-        scs = scenarios()
-        place(scs)
+    if a[:1] == ["list"]:
+        # (A lot has its plots when it is recorded; all the lots together are more than there are plots.)
+        only = a[a.index("--only") + 1] if "--only" in a else None
+        scs = [s for s in scenarios() if not only or re.search(only, s.name)]
+        if only:
+            place(scs)
         for sc in scs:
-            print(f"{sc.name:32s} {sc.kind:12s} at {sc.origin} ticks {sc.ticks}")
+            print(f"{sc.name:32s} {sc.kind:12s} " + (f"at {sc.origin} " if only else "") + f"ticks {sc.ticks}")
         print(f"{len(scs)} scenarios")
         return 0
     print(__doc__)

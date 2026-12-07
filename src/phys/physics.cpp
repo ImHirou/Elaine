@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 
+#include "phys/mth.hpp"
 #include "world/block.hpp"
 #include "world/fluid.hpp"
 
@@ -503,6 +504,26 @@ bool blocks_between(const double from[3], const double to[3], const Aabb& at_tar
                             [&](i32 x, i32 y, i32 z) { return !seen.add(x, y, z) || visit(x, y, z, iterations + 1); });
 }
 
+// BubbleColumnBlock.entityInside, of an entity that is in the block (isPrecise): under air - `above` has no
+// collision shape and no fluid - it is thrown out of the water or pulled under (Entity.onAboveBubbleColumn; its
+// splashes are particles), under anything else carried (onInsideBubbleColumn) - and has not fallen. What flies
+// is pushed as hard and no speed ends it (Projectile's own two); an arrow in the ground not at all.
+ALWAYS_INLINE void bubble_column(const Kind& k, Motion& m, Body& b, bool down, BlockState above) {
+    const bool open = (gp::kState[above] & gp::kShapeMask) == gp::kShapeNone && !world::fluid_of(above);
+    if (LIKELY(k.bubbles == kBubblesEntity)) {
+        if (open) {
+            m.vel[1] = down ? std::max(-0.9, m.vel[1] - 0.03) : std::min(1.8, m.vel[1] + 0.1);
+        } else {
+            m.vel[1] = down ? std::max(-0.3, m.vel[1] - 0.03) : std::min(0.7, m.vel[1] + 0.06);
+            b.fall_distance = 0;
+        }
+    } else if (k.bubbles == kBubblesShot) {  // "setDeltaMovement(getDeltaMovement().add(0.0, yd, 0.0))"
+        const double yd = open ? (down ? -0.03 : 0.1) : (down ? -0.03 : 0.06);
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + yd, m.vel[2] = m.vel[2] + 0.0;
+        if (!open) b.fall_distance = 0;
+    }
+}
+
 // HoneyBlock.entityInside: what falls along the side of a honey block slides down it slowly.
 void honey_inside(const Kind& k, Motion& m, Body& b, i32 bx, i32 by, i32 bz) {
     constexpr double kDrag = 0.9800000190734863;
@@ -653,14 +674,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // (onInsideBubbleColumn) - and has not fallen.
             if (moved_far || (at_target.min[0] < x + 1.0 && at_target.max[0] > x && at_target.min[1] < y + 1.0 &&
                               at_target.max[1] > y && at_target.min[2] < z + 1.0 && at_target.max[2] > z)) {
-                const bool down = inside == gp::kInsideBubblesDown;
-                const BlockState above = w.blocks.block(x, y + 1, z);
-                if ((gp::kState[above] & gp::kShapeMask) == gp::kShapeNone && !world::fluid_of(above)) {
-                    m.vel[1] = down ? std::max(-0.9, m.vel[1] - 0.03) : std::min(1.8, m.vel[1] + 0.1);
-                } else {
-                    m.vel[1] = down ? std::max(-0.3, m.vel[1] - 0.03) : std::min(0.7, m.vel[1] + 0.06);
-                    b.fall_distance = 0;
-                }
+                bubble_column(k, m, b, inside == gp::kInsideBubblesDown, w.blocks.block(x, y + 1, z));
             }
         } else if (inside == gp::kInsideWitherRose) {  // WitherRoseBlock.entityInside: what lives withers
             if (k.living) b.hurts |= kInWitherRose;
@@ -1031,6 +1045,220 @@ void falling_move(World& w, Motion& m, Body& b) {
     look_around(w, kFallingBlock, m);
     move(w, kFallingBlock, m, b, m.vel[0], m.vel[1], m.vel[2]);
     apply_effects_from_blocks(w, kFallingBlock, m, b, old_pos);
+}
+
+// ---------------------------------------------------------------------------- what flies
+
+float lerp_rotation(float old, float now) {
+    while (now - old < -180.0f) old -= 360.0f;
+    while (now - old >= 180.0f) old += 360.0f;
+    return old + 0.2f * (now - old);  // Mth.lerp(0.2f, rotO, rot)
+}
+
+float clamp_pitch(float pitch) {
+    const float turned = std::fmod(pitch, 360.0f);
+    return turned < -90.0f ? -90.0f : turned > 90.0f ? 90.0f : turned;
+}
+
+namespace {
+
+constexpr double kDegrees = 57.2957763671875;  // (double) (180.0f / (float) Math.PI), as the classes have it
+
+// Where a velocity points: "(float) (Mth.atan2(x, z) * 57.2957763671875)" and, up or down, the same of y
+// over Vec3.horizontalDistance().
+ALWAYS_INLINE float yaw_of(const double v[3]) { return static_cast<float>(mth_atan2(v[0], v[2]) * kDegrees); }
+ALWAYS_INLINE float pitch_of(const double v[3]) {
+    return static_cast<float>(mth_atan2(v[1], std::sqrt(v[0] * v[0] + v[2] * v[2])) * kDegrees);
+}
+// Entity.setYRot / setXRot: what is no number is not taken.
+ALWAYS_INLINE void set_rot(float rot[2], float yaw, float pitch) {
+    if (std::isfinite(yaw)) rot[0] = yaw;
+    if (std::isfinite(pitch)) rot[1] = clamp_pitch(pitch);
+}
+
+// The look along its way: BlockGetter.clip from where it is to where its velocity would take it.
+ALWAYS_INLINE void look_along(World& w, const Motion& m, const double way[3], Flight& f) {
+    for (u32 a = 0; a < 3; ++a) f.from[a] = m.pos[a], f.to[a] = m.pos[a] + way[a];
+    f.block = {};
+    if (LIKELY(w.open)) return;  // (no block near: nothing to hit)
+    f.block = world::clip(w.blocks, f.from, f.to, world::ClipBlock::kCollider, world::ClipFluid::kNone);
+    if (f.block.hit) f.to[0] = f.block.at[0], f.to[1] = f.block.at[1], f.to[2] = f.block.at[2];
+}
+
+}  // namespace
+
+void shoot(Motion& m, float rot[2], double x, double y, double z, float power, float uncertainty, const double drawn[6]) {
+    double v[3] = {x, y, z};
+    normalize(v);
+    // "random.triangle(0.0, 0.0172275 * (double) uncertainty)": mean + spread * (nextDouble() - nextDouble())
+    const double spread = 0.0172275 * static_cast<double>(uncertainty);
+    for (u32 a = 0; a < 3; ++a)
+        m.vel[a] = (v[a] + (0.0 + spread * (drawn[2 * a] - drawn[2 * a + 1]))) * static_cast<double>(power);
+    set_rot(rot, yaw_of(m.vel), pitch_of(m.vel));
+}
+
+void shoot_from_rotation(Motion& m, float rot[2], float x_rot, float y_rot, float y_offset, float power, float uncertainty,
+                         const double drawn[6], const double known[3], bool source_on_ground) {
+    const float xd = -mth_sin(static_cast<double>(y_rot * 0.017453292f)) * mth_cos(static_cast<double>(x_rot * 0.017453292f));
+    const float yd = -mth_sin(static_cast<double>((x_rot + y_offset) * 0.017453292f));
+    const float zd = mth_cos(static_cast<double>(y_rot * 0.017453292f)) * mth_cos(static_cast<double>(x_rot * 0.017453292f));
+    shoot(m, rot, static_cast<double>(xd), static_cast<double>(yd), static_cast<double>(zd), power, uncertainty, drawn);
+    m.vel[0] = m.vel[0] + known[0];
+    m.vel[1] = m.vel[1] + (source_on_ground ? 0.0 : known[1]);
+    m.vel[2] = m.vel[2] + known[2];
+}
+
+void deflect_reverse(Motion& m, float rot[2], double power, float drawn) {
+    const float rotation = 170.0f + drawn * 20.0f;
+    const double scale = -power * 0.5;
+    m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * scale, m.vel[2] = m.vel[2] * scale;
+    if (std::isfinite(rot[0] + rotation)) rot[0] = rot[0] + rotation;
+}
+
+void throwable_begin(World& w, const Kind& k, Motion& m, Body& b, Flight& f) {
+    look_around(w, k, m);
+    // handleFirstTickBubbleColumn: the columns of bubbles its box is in as it appears each push it once
+    // (BubbleColumnBlock.entityInside, precisely) - in the order BlockScanUtils finds them: section by
+    // section (x, z, y), and x within z within y in a section.
+    if (UNLIKELY(b.first_tick && w.wet)) {
+        const Aabb box = box_of(k, m.pos);
+        const i32 lo[3] = {floor_i(box.min[0]), floor_i(box.min[1]), floor_i(box.min[2])};
+        const i32 hi[3] = {floor_i(box.max[0]), floor_i(box.max[1]), floor_i(box.max[2])};
+        for (i32 sx = lo[0] >> 4; sx <= hi[0] >> 4; ++sx)
+            for (i32 sz = lo[2] >> 4; sz <= hi[2] >> 4; ++sz)
+                for (i32 sy = lo[1] >> 4; sy <= hi[1] >> 4; ++sy)
+                    for (i32 y = std::max(lo[1], sy << 4); y <= std::min(hi[1], (sy << 4) + 15); ++y)
+                        for (i32 z = std::max(lo[2], sz << 4); z <= std::min(hi[2], (sz << 4) + 15); ++z)
+                            for (i32 x = std::max(lo[0], sx << 4); x <= std::min(hi[0], (sx << 4) + 15); ++x) {
+                                const u8 inside = material(w.blocks.block(x, y, z)).inside;
+                                if (inside == gp::kInsideBubblesUp || inside == gp::kInsideBubblesDown)
+                                    bubble_column(k, m, b, inside == gp::kInsideBubblesDown, w.blocks.block(x, y + 1, z));
+                            }
+    }
+    if (!b.no_gravity) m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -k.gravity, m.vel[2] = m.vel[2] + 0.0;  // applyGravity
+    // applyInertia: "isInWater() ? 0.8f : getAirDrag()" - in water as of its last base tick.
+    const double inertia = static_cast<double>(b.in_water ? 0.8f : 0.99f);
+    m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
+    look_along(w, m, m.vel, f);
+}
+
+void throwable_move(World& w, const Kind& k, Motion& m, Body& b, const double from[3], const double at[3], float rot[2]) {
+    m.pos[0] = at[0], m.pos[1] = at[1], m.pos[2] = at[2];
+    // updateRotation: from where it was turned as the tick began (xRotO, yRotO) - which is where it is turned still.
+    const float pitch = lerp_rotation(rot[1], pitch_of(m.vel)), yaw = lerp_rotation(rot[0], yaw_of(m.vel));
+    set_rot(rot, yaw, pitch);
+    apply_effects_from_blocks(w, k, m, b, from);
+}
+
+Fate shot_base_tick(World& w, const Kind& k, Motion& m, Body& b) { return base_tick(w, k, m, b); }
+
+Fate throwable_tick(World& w, const Kind& k, Motion& m, Body& b, float rot[2], Flight& f) {
+    throwable_begin(w, k, m, b, f);
+    const double from[3] = {f.from[0], f.from[1], f.from[2]};
+    throwable_move(w, k, m, b, from, f.to, rot);
+    return shot_base_tick(w, k, m, b);
+}
+
+ArrowTick arrow_begin(World& w, Motion& m, Body& b, Arrow& a, float rot[2], Flight& f, float (*random_float)(void*), void* rng) {
+    look_around(w, kArrow, m);
+    const double movement[3] = {m.vel[0], m.vel[1], m.vel[2]};
+    // "if (!blockState.isAir() && physicsEnabled)": inside the collision shape of the block it is in
+    // (VoxelShape.toAabbs, each AABB.contains: its lower faces count, its upper do not), it is in the ground.
+    const i32 bx = floor_i(m.pos[0]), by = floor_i(m.pos[1]), bz = floor_i(m.pos[2]);
+    const BlockState in = block_at(w, {bx, by, bz});
+    if (UNLIKELY(!world::is_air(in))) {
+        bool dynamic = false;
+        const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
+        for (const world::Box& box : world::collision_boxes(in, dynamic)) {
+            // "aabb.move(blockPos).contains(position)"
+            bool contains = true;
+            for (u32 axis = 0; axis < 3; ++axis)
+                contains &= m.pos[axis] >= box.min[axis] + origin[axis] && m.pos[axis] < box.max[axis] + origin[axis];
+            if (!contains) continue;
+            m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+            a.in_ground = true;
+            break;
+        }
+    }
+    if (a.shake > 0) --a.shake;
+    if (b.in_water) b.fire_ticks = std::min(0, b.fire_ticks);  // "if (isInWaterOrRain()) clearFire()"
+    if (a.in_ground) {
+        ArrowTick tick = ArrowTick::kInGround;
+        // "if (lastState != blockState && shouldFall()) startFalling(); else tickDespawn();" - the block it is
+        // in against the one it hit, which it stands a twentieth of a block out of: nearly always another.
+        // shouldFall: "level().noCollision(new AABB(position(), position()).inflate(0.06))".
+        const Aabb about{{m.pos[0] - 0.06, m.pos[1] - 0.06, m.pos[2] - 0.06},
+                         {m.pos[0] + 0.06, m.pos[1] + 0.06, m.pos[2] + 0.06}};
+        if (!(a.has_last_state && a.last_state == in) && (w.open || world::no_collision(w.blocks, about, w.near))) {
+            a.in_ground = false;  // startFalling
+            const float x = random_float(rng), y = random_float(rng), z = random_float(rng);
+            m.vel[0] = m.vel[0] * static_cast<double>(x * 0.2f);
+            m.vel[1] = m.vel[1] * static_cast<double>(y * 0.2f);
+            m.vel[2] = m.vel[2] * static_cast<double>(z * 0.2f);
+            a.life = 0;
+        } else if (++a.life >= 1200) {  // tickDespawn
+            tick = ArrowTick::kGone;
+        }
+        ++a.in_ground_time;
+        if (tick != ArrowTick::kGone) apply_effects_from_blocks(w, a.in_ground ? kArrowInGround : kArrow, m, b, m.pos);
+        b.shows_fire = b.fire_ticks > 0;  // setSharedFlagOnFire
+        return tick;
+    }
+    a.in_ground_time = 0;
+    // In water: "applyInertia(getWaterInertia())" - of its velocity; this tick's way is the one it had.
+    if (UNLIKELY(b.in_water)) {
+        const double inertia = static_cast<double>(0.6f);
+        m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
+    }
+    // "setXRot(lerpRotation(getXRot(), xRot)); setYRot(lerpRotation(getYRot(), yRot))"
+    const float pitch = lerp_rotation(rot[1], pitch_of(movement)), yaw = lerp_rotation(rot[0], yaw_of(movement));
+    set_rot(rot, yaw, pitch);
+    look_along(w, m, movement, f);
+    return ArrowTick::kFlies;
+}
+
+void arrow_move(World& w, Motion& m, Body& b, const double from[3], const double at[3]) {
+    m.pos[0] = at[0], m.pos[1] = at[1], m.pos[2] = at[2];
+    // "applyEffectsFromBlocks(initialPosition, nextLocation)": that one leg, whatever else it did this tick.
+    Movement leg;
+    for (u32 a = 0; a < 3; ++a) leg.from[a] = from[a], leg.to[a] = at[a];
+    leg.ordered = false, leg.z_first = false;
+    apply_effects(w, kArrow, m, b, &leg, 1, from);
+}
+
+void arrow_stick(Motion& m, Arrow& a, BlockState hit) {
+    a.last_state = hit, a.has_last_state = true;
+    // "setPos(position().subtract(new Vec3(signum(x), signum(y), signum(z)).scale(0.05000000074505806)))"
+    for (u32 axis = 0; axis < 3; ++axis) {
+        const double v = m.vel[axis];
+        const double sign = v > 0 ? 1.0 : v < 0 ? -1.0 : v;  // Math.signum: a zero (and what is no number) is itself
+        m.pos[axis] = m.pos[axis] - sign * 0.05000000074505806;
+    }
+    m.vel[0] = m.vel[1] = m.vel[2] = 0.0;
+    a.in_ground = true;
+    a.shake = 7;
+}
+
+Fate arrow_end(World& w, Motion& m, Body& b, const Arrow& a) {
+    if (!b.in_water) {  // "applyInertia(getAirDrag())"
+        const double inertia = static_cast<double>(0.99f);
+        m.vel[0] = m.vel[0] * inertia, m.vel[1] = m.vel[1] * inertia, m.vel[2] = m.vel[2] * inertia;
+    }
+    if (!a.in_ground && !b.no_gravity)  // applyGravity
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -kArrow.gravity, m.vel[2] = m.vel[2] + 0.0;
+    return base_tick(w, a.in_ground ? kArrowInGround : kArrow, m, b);
+}
+
+Fate arrow_tick(World& w, Motion& m, Body& b, Arrow& a, float rot[2], float (*random_float)(void*), void* rng) {
+    Flight f;
+    const ArrowTick tick = arrow_begin(w, m, b, a, rot, f, random_float, rng);
+    if (tick != ArrowTick::kFlies) return tick == ArrowTick::kGone ? Fate::kGone : Fate::kStays;
+    arrow_move(w, m, b, f.from, f.to);
+    if (f.block.hit) {
+        const BlockState hit = w.blocks.block(f.block.x, f.block.y, f.block.z);
+        if (!world::is_air(hit)) arrow_stick(m, a, hit);
+    }
+    return arrow_end(w, m, b, a);
 }
 
 namespace {

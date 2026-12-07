@@ -112,7 +112,20 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
           "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose", "kInsideTold"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
-MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb"]
+MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
+          "kMoverShot"]
+# What flies and is moved here (phys::throwable_*, phys::arrow_*): the classes whose types are, and what each
+# class of their chains declares of MOVE_METHODS, as of the version the port was written against - each read in
+# the jar, and ported there. A chain that changes stops the generator. (The other projectiles - a fireball, a
+# trident, a potion - stay where they are put until somebody ports them.)
+#   getDefaultGravity: 0.03 of what is thrown, 0.05 of an arrow     getAirDrag: 0.99 of both
+#   AbstractArrow.isPushedByFluid: not while it is in the ground - and then it has no base tick to look at a fluid
+#   AbstractArrow.move, push: one in the ground falls when something else moves it, and is not pushed
+SHOT_CLASSES = {"Arrow", "SpectralArrow", "Snowball", "ThrownEgg", "ThrownEnderpearl"}
+SHOT_DECLARES = {
+    "AbstractArrow": {"getAirDrag", "getDefaultGravity", "isPushedByFluid", "move", "push"},
+    "ThrowableProjectile": {"getAirDrag", "getDefaultGravity"},
+}
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
 # MOVE_METHODS below, so a class that answers one of them by itself - a squid's gravity - is seen.
@@ -524,12 +537,23 @@ struct Shape {
     if simulating != SIMULATION_DECLARES:
         die(f"other entity classes declare getMoveSimulationType than gen_physics.SIMULATION_DECLARES says: "
             f"{sorted(simulating ^ SIMULATION_DECLARES)} - read them, then update it and CLIENT_SIMULATED")
+    shot_chains = {c for t in types.values() if t["class"][0] in SHOT_CLASSES for c in t["class"]} - {"Entity"}
+    if {t["class"][0] for t in types.values()} & SHOT_CLASSES != SHOT_CLASSES:
+        die(f"gen_physics.SHOT_CLASSES names classes no entity type has any more: "
+            f"{sorted(SHOT_CLASSES - {t['class'][0] for t in types.values()})}")
+    shot_declared = living_declarations(version, shot_chains)
+    if shot_declared != SHOT_DECLARES:
+        changed = sorted(c for c in set(shot_declared) | set(SHOT_DECLARES) if shot_declared.get(c) != SHOT_DECLARES.get(c))
+        die(f"the classes of what flies declare other movement methods than the port was written against: "
+            f"{[(c, sorted(shot_declared.get(c, ()))) for c in changed]} - read them, then update gen_physics.SHOT_DECLARES")
     rows = {}
     for name, t in types.items():
         chain = t["class"]
         attrs = t.get("attributes", {})
         mover = "kMoverNone"
-        if chain[0] == "ItemEntity":
+        if chain[0] in SHOT_CLASSES:
+            mover = "kMoverShot"            # (phys::kThrown, phys::kArrow)
+        elif chain[0] == "ItemEntity":
             mover = "kMoverItem"            # (their gravity is a constant of each class: phys::kItem...)
         elif chain[0] == "PrimedTnt":
             mover = "kMoverTnt"

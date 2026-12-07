@@ -89,6 +89,7 @@ u32 Game::count_entities(const world::Aabb& box, bool living_only) {
     if (orb_count_ != 0) in_grid(orb_grid_, entity_type::kExperienceOrb);
     for (const u32 slot : tnt_) count += world::intersects(box_of(ents_.by_slot(slot)), box);
     for (const u32 slot : falling_slots_) count += world::intersects(box_of(ents_.by_slot(slot)), box);
+    for (const u32 slot : shot_slots_) count += world::intersects(box_of(ents_.by_slot(slot)), box);  // an arrow in it
     return count;
 }
 
