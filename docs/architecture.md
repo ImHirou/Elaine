@@ -2699,7 +2699,7 @@ is thrown how hard, whose health is what, what wears: no step differs. What the 
 - Lunge's push is made of the look by sines of our own, where vanilla has JOML's quaternion in
   float: the same to what a velocity packet can say.
 - Not there: a mob that attacks (`Mob.doHurtTarget`: there is no brain), and one that minds who
-  hit it; `Player.deflectProjectile` (nothing flies); teams; the dust a
+  hit it; `Player.deflectProjectile` (no fireball and no wind charge flies); teams; the dust a
   landing raises after a smash (`ServerPlayer.setSpawnExtraParticlesOnFall`) and of any hard
   landing; what a burst of wind triggers besides what opens (buttons, bells, candles: not ported); the
   dismounting a spear does (nobody rides); what an entity does when it is clicked (`interact` is
@@ -3047,6 +3047,69 @@ entity that is gone, and flies on to where it was; the rules `block_drops`, `mob
 `keep_inventory`; the dragon's experience, a baby's (there are no babies), a slime's by its size
 (it is the smallest); everything that *takes* levels - the enchanting table, the anvil; bottles
 o' enchanting, fishing, breeding, trading; statistics and advancements.
+
+## Projectiles (src/server/projectiles.cpp, ageable.cpp, src/phys/physics.*)
+
+`Projectile`, `ThrowableItemProjectile` (a snowball, an egg, an ender pearl) and `AbstractArrow` (an
+arrow, with a potion or without, and a spectral one), with the bow and the dispenser that shoot
+them (26.3). The rules of the area are `docs/conventions/projectiles.md`; this is why it is built
+the way it is.
+
+### A tick in parts
+
+Vanilla's tick of a projectile asks two things in its middle that have nothing to do with each
+other: the blocks along its way (`level.clip`) and the entities in what is left of that way
+(`ProjectileUtil.getEntityHitResult`). The first is `src/phys`'s kind of question - a pure function
+of the world's blocks, which can be held to a recording; the second is the game's - who is where,
+who may be hit, whose it is. So the tick is cut in parts: `throwable_begin` / `arrow_begin` apply
+what comes before the move and look along the way, the game finds who is in it (`shot_meets`), and
+`throwable_move` / `arrow_move` put the projectile where the way ends. What comes before and after
+is in vanilla's order to the statement, because the order is in the numbers: a snowball falls and
+is slowed *before* it moves and an arrow after, an arrow in water is slowed for the next tick's way
+and not this one's, and `lerpRotation` turns it a fifth of the way a tick.
+
+That part is held to a vanilla server like an item's and an orb's: 70 scenarios summoned with an
+exact velocity (`physics_probe.py`, the lot `shot_`; air, water, lava, a bubble column, blocks of
+every shape, an arrow whose block goes) and replayed bit for bit - where it is, how fast, how
+turned, and of an arrow whether it is in the ground, how it shakes and how long it has to live.
+What a server *draws* - where a throw goes within its spread - is no part of it: our generator is
+not vanilla's, so a throw matches in distribution and its flight from there on to the bit.
+
+### Who is in the way
+
+`ProjectileUtil` grows the way by a margin that depends on the projectile's age (nothing for two
+ticks, three tenths of a block from the eighth), and takes the nearest of what `canHitEntity`
+lets through: alive, `isPickable` (a generated table: `Entity.isPickable` is overridden by a dozen
+classes), and not its owner until it has left the owner's box once (`checkLeftOwner`). The
+candidates come from the indexes there are - the living by cell, primed TNT, falling blocks - and
+one that was missing: what no tick moves (a chicken stands in `OWN_MOVEMENT`) was in no index at
+all, and is in `still_grid_` now, entered and left where such an entity is made, moved by a
+command, and removed.
+
+### What it does
+
+A hit is `Game::hurt` with the projectile as the direct cause, which is why knockback goes the way
+the projectile flew, a shield sends an arrow back (`ProjectileDeflection.REVERSE`: what was not
+hurt), and power is a row of the enchantment tables with `who = kDirect`. A block is told first
+(`BlockState.onProjectileHit`) and the arrow stays in it after, remembering the state it hit: when
+that is another, and nothing holds the arrow, it falls - so an arrow that set off TNT falls with
+the next tick, and one in a target that lit up stays. The blocks a projectile was *in* are told
+before the hit, as `applyEffectsFromBlocks` comes before `hitTargetOrDeflectSelf`: a wooden button
+clicks, and then the arrow is heard.
+
+An ender pearl takes its owner to where the pearl was at the *start* of the tick it landed in
+(`oldPosition`), which is the side of the wall it came from. It is kept in its owner's file, not
+in a chunk: vanilla gives a pearl a chunk ticket so that it lands while its thrower is far away,
+and takes it out of the world with the player who leaves - the second is done, the first is not
+(a pearl in a chunk that does not tick waits, like everything here).
+
+### A chick
+
+An egg hatches a baby chicken, and a baby needed three things an entity did not have: an age that
+runs, a smaller box, and a moment at which it is grown. The age is not counted down per entity per
+tick - it is the tick at which the baby is grown (`Cold::grows_at`), in one heap for all of them
+(`ageable.cpp`), read back as `Age` when a tag or a file asks. A chicken still has no brain: the
+chick stands where it hatched.
 
 ## The world's life cycle (src/world/dimension.*, store.*, region.*, chunk_io.*, src/base/workers.*, src/server/chunks.cpp, persist.cpp, import.cpp)
 

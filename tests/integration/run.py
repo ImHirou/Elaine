@@ -14479,6 +14479,12 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     up = setblock(a, plate, "oak_pressure_plate")[plate]
     shot("arrow", plate, down=True)
     assert shows(step_game(a, 2), {plate: up - 1})
+    # ...and string is tripped by one.
+    wire = (12, y, 32)
+    slack = setblock(a, wire, "tripwire")[wire]
+    shot("arrow", wire, down=True)
+    got = step_game(a, 2)
+    assert wire in got and got[wire] != slack, got
 
 
 def rail(shape: str, block: str = "kRail", powered: bool | None = None) -> int:

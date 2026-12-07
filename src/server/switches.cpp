@@ -10,8 +10,9 @@
 // What a button sounds like and how long it stays in is its BlockSetType's and its own
 // (BlockInfo::alt: the click on, the click off, the ticks).
 //
-// What is NOT here: an arrow in a button (ButtonBlock.entityInside, checkPressed: nothing flies),
-// game events, the lever's particles.
+// An arrow in a wooden button holds it in (ButtonBlock.entityInside, checkPressed: Game::button_check_pressed).
+//
+// What is NOT here: game events, the lever's particles.
 #include "server/game.hpp"
 #include "server/redstone.hpp"
 

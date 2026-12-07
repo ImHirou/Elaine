@@ -11,7 +11,6 @@
 //   * fire. Flint and steel and a fire charge light a candle, and where vanilla would set fire to the block
 //     that was clicked they do nothing: FireBlock goes out in the rain, and there is no weather to put it out;
 //   * a campfire (CampfireBlock.canLight): its class is not ported;
-//   * a projectile that burns (onProjectileHit): there are no projectiles;
 //   * the smoke of a candle that is put out: Level.addParticle, which a server does not send.
 #include "server/game.hpp"
 #include "world/shapes.hpp"

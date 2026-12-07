@@ -3,7 +3,10 @@
 //   Projectile (tick, checkLeftOwner, isOutsideOwnerCollisionRange, canHitEntity, hitTargetOrDeflectSelf, deflect,
 //   onHit, onHitBlock, getAddEntityPacket's owner), ProjectileUtil (getHitResultOnMoveVector, getEntityHitResult,
 //   getManyEntityHitResult, computeMargin), ThrowableProjectile.tick, ThrowableItemProjectile,
-//   Snowball (onHitEntity, onHit), AbstractArrow (tick, stepMoveAndHit, canHitEntity, onHitEntity, onHitBlock)
+//   Snowball (onHitEntity, onHit), ThrownEgg.onHit, ThrownEnderpearl.onHit, AbstractArrow (tick, stepMoveAndHit,
+//   canHitEntity, onHitEntity, onHitBlock, doKnockback, playerTouch, tryPickup), Arrow / SpectralArrow
+//   .doPostHurtEffects, BowItem (use, releaseUsing, getPowerForTime), ProjectileWeaponItem (draw, useAmmo, shoot),
+//   Player.getProjectile, and BlockBehaviour.onProjectileHit of the block classes that have one and are ported
 //
 // How one moves is src/phys's (phys::throwable_*, phys::arrow_*: held to recordings of a vanilla server); who is
 // in its way is asked here, between the parts of its tick, and what it hits is told here.

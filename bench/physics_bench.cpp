@@ -103,11 +103,18 @@ std::vector<Thing> run(const std::string& name, const std::vector<Thing>& start,
     return things;
 }
 
-constexpr const char* kScenarios[] = {"physics: items at rest",         "physics: items falling",
-                                      "physics: items thrown, to rest", "physics: primed TNT at rest",
-                                      "physics: mobs at rest",          "physics: mobs falling",
-                                      "physics: mobs walking",          "physics: armor stands at rest",
-                                      "physics: armor stands falling",  "physics: items at rest, as the server ticks them"};
+constexpr const char* kScenarios[] = {"physics: items at rest",
+                                      "physics: items falling",
+                                      "physics: items thrown, to rest",
+                                      "physics: primed TNT at rest",
+                                      "physics: mobs at rest",
+                                      "physics: mobs falling",
+                                      "physics: mobs walking",
+                                      "physics: armor stands at rest",
+                                      "physics: armor stands falling",
+                                      "physics: items at rest, as the server ticks them",
+                                      "physics: arrows shot, to the ground",
+                                      "physics: arrows in the ground"};
 
 // The scenarios on one kind of ground. `blocks`: what stands on a quarter of its columns.
 void scenarios(const char* where, std::initializer_list<const char*> blocks) {
@@ -181,6 +188,43 @@ void scenarios(const char* where, std::initializer_list<const char*> blocks) {
         report((kScenarios[9] + at).c_str(), took / (400.0 * static_cast<double>(things.size())) * 1e9, "ns/entity tick");
         report((kScenarios[9] + at + ": at rest").c_str(), 100.0 * resting / static_cast<double>(things.size()), "%");
         g_sink = static_cast<u64>(things[0].m.vel[1] * 1e9);
+    }
+
+    // An arrow (phys::arrow_tick: the whole of AbstractArrow.tick where nothing alive is in its way): lobbed over
+    // the patch it looks along its way, comes down and stays; in the ground it asks every tick whether the block
+    // it is in is the one it hit - which is what a field of spent arrows costs for the minute each one stays.
+    if (selected((kScenarios[10] + at).c_str()) || selected((kScenarios[11] + at).c_str())) {
+        struct Shot {
+            phys::Arrow arrow;
+            float rot[2] = {0, 0};
+        };
+        const std::vector<Thing> start = f.scatter(1.5, 0.5, 0.6, 0.5);
+        std::vector<Thing> things;
+        std::vector<Shot> shots;
+        const auto half_way = +[](void*) { return 0.5f; };
+        const auto pass = [&] {
+            for (u32 i = 0; i < things.size(); ++i)
+                phys::arrow_tick(f.world, things[i].m, things[i].b, shots[i].arrow, shots[i].rot, half_way, nullptr);
+        };
+        double flying = 1e30;
+        for (int rep = 0; rep < 5; ++rep) {
+            things = start;
+            shots.assign(things.size(), Shot{});
+            const auto t0 = Clock::now();
+            for (u32 i = 0; i < 40; ++i) pass();
+            flying = std::min(flying, std::chrono::duration<double>(Clock::now() - t0).count());
+        }
+        report((kScenarios[10] + at).c_str(), flying / (40.0 * static_cast<double>(things.size())) * 1e9, "ns/entity tick");
+        // (Sixty ticks in, every one of them lies; five runs of a hundred end before the twelve hundred of its life.)
+        for (u32 i = 0; i < 20; ++i) pass();
+        u32 stuck = 0;
+        for (const Shot& shot : shots) stuck += shot.arrow.in_ground;
+        const double took = best_seconds(5, [&] {
+            for (u32 i = 0; i < 100; ++i) pass();
+        });
+        report((kScenarios[11] + at).c_str(), took / (100.0 * static_cast<double>(things.size())) * 1e9, "ns/entity tick");
+        report((kScenarios[11] + at + ": in the ground").c_str(), 100.0 * stuck / static_cast<double>(things.size()), "%");
+        g_sink = static_cast<u64>(things[0].m.pos[1] * 1e6);
     }
 }
 

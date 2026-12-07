@@ -105,6 +105,9 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               experience.hpp (a player's experience: Player's arithmetic as pure functions; what an orb is worth),
               experience.cpp (who is told of a player's experience; the orbs - awarded, merged, drawn to a player, taken,
               mending - and where experience comes from: a block, a mob, a furnace),
+              projectiles.cpp (what flies: an arrow, a snowball, an egg, a pearl - made, ticked around who is in its way,
+              what it does to what it hits, block or entity; thrown, shot by a bow, picked up),
+              ageable.cpp (a baby: its age, its size, the tick it is grown at - and the chick an egg hatches),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;
               how fast, as pure functions), loot.* (a loot table, run: what a block drops for a tool - and Block.dropResources - what a mob
               that dies leaves, and what a container is filled with: LootTable.fill),
@@ -162,7 +165,8 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               (feature_dump.cpp: src/worldgen decorating in an order it is given), and structure_probe.py, which is
               feature_probe.py for a world with structures: what starts where, what refers to it, what a structure makes
               (structure_dump.cpp: what src/worldgen says of structures, asked without a server) - and, as `locate`, asks
-              both servers where the nearest of every structure is; loot_probe.py, which has a bot open a chest of every
+              both servers where the nearest of every structure is; shot_probe.py, which has a bot throw, shoot a bow and
+              watch a dispenser and the blocks an arrow hits; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows;
               docs/architecture.md  the design in depth;

@@ -25,7 +25,7 @@
 //   * a player's own velocity: this server moves no player, so one that is thrown back is thrown
 //     from rest (Game::rest_velocity), and an attacker has nothing to lose "0.6 of" (see
 //     docs/architecture.md, "Combat");
-//   * Player.deflectProjectile (a fireball or a wind charge that is hit back): nothing flies here;
+//   * Player.deflectProjectile (a fireball or a wind charge that is hit back): neither flies here;
 //   * teams (isAlliedTo), statistics, advancements, and a mob that minds who hit it.
 #include <algorithm>
 #include <cmath>
