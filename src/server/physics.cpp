@@ -178,6 +178,13 @@ void Game::tick_entities() {
             tick_living(slot, row);
         else
             remove_entity(slot);  // ItemEntity.tick: "if (getItem().isEmpty()) discard()"
+        // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string).
+        if (UNLIKELY(movers_[slot].body.told)) {
+            if (movers_[slot].kind != gp::kMoverNone)
+                entities_told(slot);
+            else
+                movers_[slot].body.told = 0;
+        }
     }
     // Pack the list when a quarter of it is holes: the order stays.
     if (UNLIKELY(tick_holes_ > 64 && tick_holes_ * 4 > tick_order_.size())) {

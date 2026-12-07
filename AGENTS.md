@@ -260,6 +260,7 @@ changing that area:
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `world-generation.md` | `src/worldgen`: density, features, trees, templates, structures, the golden tests |
 | `block-updates.md`, `fluids.md`, `beds-and-sleep.md`, `mining-and-loot.md` | block hooks and their orders, porting a block class, loot tables |
+| `redstone.md` | signals as tables, the update order that is not improved, pistons, hoppers, rails, the probe sections and the benchmark |
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |

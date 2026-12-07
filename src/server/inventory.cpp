@@ -147,13 +147,15 @@ void Inventory::add_and_pick(ItemStack s) {
 i32 Menu::inventory_base() const {
     switch (kind_) {
         case Kind::kInventory: return menu_slot::kInvFirst;
-        case Kind::kChest: return static_cast<i32>(rows_) * 9;
+        case Kind::kChest: return static_cast<i32>(slots_);
         case Kind::kFurnace: return static_cast<i32>(Furnace::kSlots);
         default: return 10;  // CraftingMenu.INV_SLOT_START
     }
 }
 
-i32 Menu::slot_count() const { return kind_ == Kind::kInventory ? menu_slot::kCount : inventory_base() + kInventorySlots; }
+i32 Menu::slot_count() const {
+    return kind_ == Kind::kInventory ? menu_slot::kCount : inventory_base() + kInventorySlots + (crafter() ? 1 : 0);
+}
 
 Menu::SlotKind Menu::kind_of(i32 slot) const {
     if (kind_ == Kind::kInventory) {
@@ -162,6 +164,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
         if (slot < menu_slot::kArmorEnd) return SlotKind::kArmor;
         return slot == menu_slot::kOffhand ? SlotKind::kOffhand : SlotKind::kPlain;
     }
+    if (crafter() && slot == inventory_base() + kInventorySlots) return SlotKind::kShown;
     if (slot >= inventory_base() || kind_ == Kind::kChest) return SlotKind::kPlain;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
@@ -180,7 +183,9 @@ ItemStack& Menu::at(i32 slot) {
             return inv.items[inv::kHead - static_cast<u32>(slot - menu_slot::kArmorFirst)];  // 5..8 = 39..36
         return slot == menu_slot::kResult ? result_ : craft[slot - menu_slot::kCraftFirst];
     }
-    if (const i32 k = slot - inventory_base(); k >= 0)  // the inventory's 27, then the hotbar
+    if (const i32 k = slot - inventory_base(); k >= kInventorySlots)
+        return shown_;
+    else if (k >= 0)  // the inventory's 27, then the hotbar
         return inv.items[k < 27 ? 9 + k : k - 27];
     switch (kind_) {
         case Kind::kChest: return c_.chest[static_cast<u32>(slot) / Chest::kSlots][static_cast<u32>(slot) % Chest::kSlots];
@@ -207,7 +212,10 @@ u32 Menu::max_for(i32 slot, const ItemStack& s) const {
 bool Menu::may_place(i32 slot, const ItemStack& s) const {
     switch (kind_of(slot)) {
         case SlotKind::kResult:
+        case SlotKind::kShown:
         case SlotKind::kOutput: return false;
+        case SlotKind::kPlain:  // CrafterSlot.mayPlace: not into a slot that is shut
+            return !(crafter() && slot < inventory_base() && (c_.crafter->disabled >> slot & 1));
         // LivingEntity.isEquippableInSlot: the item's EQUIPPABLE names this slot and admits players.
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
@@ -216,6 +224,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
 }
 
 bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
+    if (kind_of(slot) == SlotKind::kShown) return false;
     if (kind_of(slot) != SlotKind::kArmor || cx.creative) return true;
     // ArmorSlot: what carries an enchantment with the prevent_armor_change effect stays on. In
     // the vanilla data that is the curse of binding alone.
@@ -248,7 +257,11 @@ void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
         case SlotKind::kInput:
         case SlotKind::kFuel:
         case SlotKind::kOutput: c_.furnace->set_item(static_cast<u32>(slot), std::move(s)); break;
-        default: at(slot) = std::move(s);
+        case SlotKind::kShown: break;
+        default:
+            // CrafterBlockEntity.setItem: a stack that is put into a slot that was shut opens it.
+            if (crafter() && slot < inventory_base()) c_.crafter->disabled &= static_cast<u16>(~(1u << slot));
+            at(slot) = std::move(s);
     }
 }
 
@@ -264,6 +277,7 @@ void Menu::set_by_player(i32 slot, ItemStack s, const Ctx& cx) {
 ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     ItemStack& in = at(slot);
     const SlotKind kind = kind_of(slot);
+    if (kind == SlotKind::kShown) return {};
     if (kind == SlotKind::kResult) return in.take();  // ResultContainer.removeItem: all of it, whatever was asked
     ItemStack taken = in.split(amount);
     if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);  // TransientCraftingContainer.removeItem
@@ -676,13 +690,16 @@ void Menu::set_creative(i32 slot, ItemStack stack, const Ctx& cx) {
     kind_ = was;
 }
 
-void Menu::open(Kind kind, u32 container_id, u32 rows) {
+void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter) {
+    crafter_ = crafter;
+    shown_ = {};
     DCHECK(kind_ == Kind::kInventory && kind != Kind::kInventory);
     own_carried_ = std::move(carried);  // each menu has a cursor of its own
     carried = {};
     kind_ = kind;
     container_id_ = static_cast<u8>(container_id);
     rows_ = static_cast<u8>(rows);
+    slots_ = static_cast<u8>(slots ? slots : rows * 9);
     open_ = Sync{};
 }
 
@@ -783,8 +800,13 @@ void Menu::own_remote_is_unknown(i32 slot) {
     own_.known[0] &= ~(1ull << slot);
 }
 
+// CrafterMenu.refreshRecipeResult (at its making, and whenever a change of a slot is found): what the nine make.
+// CrafterBlockEntity.containerData: 0..8 a slot that is shut, 9 a signal holds it.
+static i32 crafter_data(const Chest& crafter, u32 i) { return i < 9 ? (crafter.disabled >> i & 1) : crafter.triggered ? 1 : 0; }
+
 void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
     c_ = c;
+    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3);
     const i32 n = slot_count();
     ItemView items[menu_slot::kMax];
     for (i32 slot = 0; slot < n; ++slot) {
@@ -803,6 +825,13 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
                          cb::ContainerSetSlot{all.container_id, all.state_id, static_cast<i16>(slot), items[slot]});
         write_packet(out, threshold, cb::SetCursorItem{all.carried});
     }
+    if (crafter()) {
+        for (u32 i = 0; i < kCrafterData; ++i) {
+            open_.remote_data[i] = crafter_data(*c.crafter, i);
+            write_packet(out, threshold,
+                         cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(open_.remote_data[i])});
+        }
+    }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // sendInitialData: every data slot after the content
         open_.remote_data[i] = c.furnace->data(i);
@@ -814,6 +843,7 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
 void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) {
     c_ = c;
     Sync& s = sync();
+    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3);
     const i32 n = slot_count();
     for (i32 slot = 0; slot < n; ++slot) {
         const ItemStack& now = at(slot);
@@ -825,6 +855,14 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
     if (!(s.carried_known && matches(s.remote_carried, carried))) {
         remote_carried_is(carried);
         write_packet(out, threshold, cb::SetCursorItem{item::view(carried)});
+    }
+    if (crafter()) {
+        for (u32 i = 0; i < kCrafterData; ++i) {
+            const i32 now = crafter_data(*c.crafter, i);
+            if (now == s.remote_data[i]) continue;
+            s.remote_data[i] = now;
+            write_packet(out, threshold, cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(now)});
+        }
     }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // synchronizeDataSlotToRemote

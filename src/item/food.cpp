@@ -132,4 +132,10 @@ bool is_candle(u32 item) {
     return false;
 }
 
+bool is_note_block_top(u32 item) {
+    for (const u16 head : gf::kNoteTops)
+        if (head == item) return true;
+    return false;
+}
+
 }  // namespace item

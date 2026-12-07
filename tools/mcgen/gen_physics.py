@@ -52,6 +52,13 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
+    ("entityInside", "ButtonBlock"): None,             # an arrow presses it - and nothing flies here: not done
+    ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
+    ("entityInside", "TripWireBlock"): "kInsideTold",
+    ("entityInside", "HopperBlock"): "kInsideTold",    # an item in its bowl is taken in (HopperBlockEntity.entityInside)
+    ("entityInside", "DetectorRailBlock"): None,       # a minecart presses it - and nothing rides here: not done
+    # ...which asks again by its own shape (TripWireBlock.checkPressed: the entities in its bounds) - Game::entity_inside.
+    ("getEntityInsideCollisionShape", "TripWireBlock"): None,
 }
 # What hurts: read off these classes for every block, placeable or not - the world's generator
 # puts a cactus where no player can, and what lives is pricked by it all the same.
@@ -82,7 +89,10 @@ MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}
 # ...and the one whose shape is as who asks has it (world::Who, in every collision query): nothing in the table.
 # Scaffolding: its whole shape to nobody in particular and to who is above it (what the table has), the floor of
 # a piece that hangs to who is in it, else nothing (MATERIAL_FLAGS: kAskedShape; world::block_collisions).
-ASKED_COLLISION_SHAPE = {"PowderSnowBlock", "ScaffoldingBlock"}
+ASKED_COLLISION_SHAPE = {"PowderSnowBlock", "ScaffoldingBlock",
+                         # ...and what a piston is moving: its block entity's (where the block is on its way) - nothing in
+                         # the table, world::block_collisions asks the level's list of them (kMovingShape).
+                         "MovingPistonBlock"}
 
 MATERIAL_FLAGS = [
     ("kFence", 0x1, "#fences: an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),
@@ -99,7 +109,7 @@ MATERIAL_FLAGS = [
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
 INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",
-          "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose"]
+          "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose", "kInsideTold"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb"]

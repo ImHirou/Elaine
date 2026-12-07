@@ -1224,13 +1224,19 @@ void Game::tick_player_body(u32 pi) {
         }
     }
     body.splashed = 0, body.splash_volume = 0;  // (a player's splash is its client's to make)
+    // BlockBehaviour.entityInside of the blocks that do something about it (a plate, string) - once nothing here
+    // holds on to the body any more: what a block does about it may make entities.
+    const bool told = body.told != 0;
     const Burnt burnt = took_fire(pi, body, m.pos, true);
     // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
     if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
-               ents_.frozen(pi) == 0 && !ents_.effects.any(slot)))
+               ents_.frozen(pi) == 0 && !ents_.effects.any(slot))) {
+        if (UNLIKELY(told)) entities_told(slot);
         return;
+    }
     tick_health(pi, body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), p.shift);
+    if (UNLIKELY(told)) entities_told(slot);
 }
 
 // handleClientCommand: the death screen's button. (The other two - statistics, the game rules -

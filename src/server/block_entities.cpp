@@ -125,6 +125,10 @@ void Game::init_titles() {
     title_barrel_ = translatable("container.barrel");
     title_smoker_ = translatable("container.smoker");
     title_blast_furnace_ = translatable("container.blast_furnace");
+    title_hopper_ = translatable("container.hopper");
+    title_dropper_ = translatable("container.dropper");
+    title_dispenser_ = translatable("container.dispenser");
+    title_crafter_ = translatable("container.crafter");
 }
 
 // ---------------------------------------------------------------------------- blocks changing
@@ -233,6 +237,8 @@ bool Game::unpack_loot(u32 chest, bool spilling) {
     world_.mark_dirty(c.x, c.z);
     fill_loot(name, seed, pos, c.items, work, nullptr);
     if (work) erase_map_work(work);
+    // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
+    if (!spilling) container_changed(pos);
     return true;
 }
 
@@ -421,7 +427,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     const bool watching = p.spectator();
     const u32 block_kind_now = world::block_info_of(state).kind;
     if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
-        block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest)
+        block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest && block_kind_now != block_kind::kHopper &&
+        block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser)
         return Used::kPass;
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
@@ -513,6 +520,51 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             open_menu(pi, Menu::Kind::kFurnace, menu, title, 0);
             p.open_pos = pos;
             p.open_data[0] = data;
+            p.menu.send_all(out(pi), p.threshold, containers(p));
+            return Used::kSuccess;
+        }
+        case block_kind::kHopper:
+        case block_kind::kDropper:
+        case block_kind::kCrafter:
+        case block_kind::kDispenser: {  // HopperBlock / DispenserBlock / CrafterBlock.useWithoutItem: its menu - five slots, or
+                                        // three by three
+            if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
+            const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
+            if (!be || (be->data & kOpaqueBlockEntity)) return Used::kSuccess;
+            const u32 id = be->data;
+            const bool hopper = block_kind_now == block_kind::kHopper;
+            const bool crafter = block_kind_now == block_kind::kCrafter;
+            const std::vector<u8>& own = hopper                                   ? title_hopper_
+                                         : crafter                                ? title_crafter_
+                                         : block_kind_now == block_kind::kDropper ? title_dropper_
+                                                                                  : title_dispenser_;
+            nbt::Doc kept;
+            base::ByteBuf named;
+            const nbt::Tag name = kept_entry(chests_[id].keep, "CustomName", kept);
+            const std::span<const u8> title = name ? nameless(name, named) : std::span<const u8>(own);
+            if (watching && has_loot_table(id)) return cannot_watch(pi);
+            if (!watching && !unlocks(chests_[id].keep, p.menu.inv.selected_item())) {
+                chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
+                             name ? text::Text::encoded(title)
+                                  : text::Text::translatable(hopper                                   ? "container.hopper"
+                                                             : crafter                                ? "container.crafter"
+                                                             : block_kind_now == block_kind::kDropper ? "container.dropper"
+                                                                                                      : "container.dispenser"));
+                return Used::kSuccess;
+            }
+            if (!unpack_loot(id)) {
+                wait_for_loot(pos, pi, hand, face);
+                return Used::kSuccess;
+            }
+            if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
+            p.open_counted = false;  // (no lid, nobody counts who looks)
+            open_menu(pi, Menu::Kind::kChest,
+                      hopper    ? gen::menu::kHopper
+                      : crafter ? gen::menu::kCrafter3x3
+                                : gen::menu::kGeneric3x3,
+                      title, 1, hopper ? 5 : 9, crafter);
+            p.open_pos = pos;
+            p.open_data[0] = id;
             p.menu.send_all(out(pi), p.threshold, containers(p));
             return Used::kSuccess;
         }
@@ -628,7 +680,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kWallSign:
         case block_kind::kHangingSign:
         case block_kind::kWallHangingSign: return use_sign(pi, pos, state, held, hand);
-        default: return Used::kPass;
+        default: return use_redstone(pi, pos, state, world::block_info_of(state), held, hand);  // server/switches.cpp
     }
 }
 
@@ -708,8 +760,8 @@ bool Game::can_apply_item_to_block(u32 block, const ItemStack& stack) {
     if (!stack.patch()) return true;
     const u32 kind = world::block_info(block).kind;
     const item::Patches::Found data = item::effective(stack, item::component::kBlockEntityData);
-    if (data.state != item::Patches::State::kSet ||
-        (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit))
+    if (data.state != item::Patches::State::kSet || (!chest_kind(kind) && kind != block_kind::kFurnace && !sign_kind(kind) &&
+                                                     kind != block_kind::kConduit && !gadget_kind(kind)))
         return true;
     proto::Reader r(data.value);
     if (r.varint() != world::block_info(block).block_entity) return true;  // of another type: not looked at
@@ -747,7 +799,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     const bool chest = chest_kind(kind);
-    if (!chest && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit) return;
+    if (!chest && kind != block_kind::kFurnace && !sign_kind(kind) && kind != block_kind::kConduit && !gadget_kind(kind)) return;
     bool changed = false;
     std::string why;
     // ---- updateCustomBlockEntityTag: TypedEntityData.loadInto - what it saves, with the item's tag put over it
@@ -884,6 +936,7 @@ Containers Game::containers(const Player& p) {
     Containers c;
     if (p.menu.kind() == Menu::Kind::kChest) {
         c.chest[0] = chests_[p.open_data[0]].items;
+        if (p.menu.crafter()) c.crafter = &chests_[p.open_data[0]];
         if (p.open_data[1] != kNone) c.chest[1] = chests_[p.open_data[1]].items;
     } else if (p.menu.kind() == Menu::Kind::kFurnace) {
         c.furnace = &furnaces_[p.open_data[0]];
@@ -895,12 +948,12 @@ Containers Game::containers(const Player& p) {
 // new menu becomes the player's. A menu with a container behind it sends its contents once the
 // caller has said which (initMenu -> sendAllDataToRemote); the crafting menu, which has none,
 // does it here.
-void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows) {
+void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots, bool crafter) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
-    p.menu.open(kind, p.container_counter, rows);
+    p.menu.open(kind, p.container_counter, rows, slots, crafter);
     p.open_data[0] = p.open_data[1] = kNone;
     if (kind == Menu::Kind::kCrafting) p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
@@ -998,14 +1051,26 @@ void Game::chest_opened(u32 chest) {
     }
     if (is_chest(world_.block(pos.x, pos.y, pos.z)))
         block_event(pos.x, pos.y, pos.z, kEventOpenCount, static_cast<u8>(chests_[chest].open));
+    trapped_chest_count_changed(pos);
+}
+
+// TrappedChestBlockEntity.signalOpenCount, when the count is another: what it powers - around it, and around the
+// block under it - hears of it.
+void Game::trapped_chest_count_changed(BlockPos pos) {
+    const u32 block = world::block_of(world_.block(pos.x, pos.y, pos.z));
+    if (LIKELY(block != world::block_of(gen::block::kTrappedChest))) return;
+    update_neighbors_at(pos, block);
+    update_neighbors_at({pos.x, pos.y - 1, pos.z}, block);
 }
 
 // ContainerOpenersCounter.decrementOpeners
 void Game::chest_closed(u32 chest) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
+    const u32 before = chests_[chest].open;
     if (chests_[chest].open > 0 && --chests_[chest].open == 0) lid_moved(chest, false);
     if (is_chest(world_.block(pos.x, pos.y, pos.z)))
         block_event(pos.x, pos.y, pos.z, kEventOpenCount, static_cast<u8>(chests_[chest].open));
+    if (before != chests_[chest].open) trapped_chest_count_changed(pos);
 }
 
 // ChestBlock.tick / BarrelBlock.tick -> recheckOpen -> ContainerOpenersCounter.recheckOpeners:
@@ -1025,6 +1090,7 @@ void Game::recheck_chest(BlockPos pos) {
             lid_moved(chest, true);
         else if (open == 0)
             lid_moved(chest, false);
+        trapped_chest_count_changed(pos);
     }
     if (!barrel) block_event(pos.x, pos.y, pos.z, kEventOpenCount, static_cast<u8>(open));
     if (open > 0) schedule_tick(pos, world_.block(pos.x, pos.y, pos.z), kRecheckDelay);
@@ -1032,28 +1098,36 @@ void Game::recheck_chest(BlockPos pos) {
 
 // Level.blockEvent: queued for this tick's runBlockEvents - once. Vanilla keeps its events in
 // a set (an ObjectLinkedOpenHashSet of records), so one that is asked for twice before it is
-// sent is sent once: a lid that falls in the tick of its chest's recount is told once.
+// run is run once: a lid that falls in the tick of its chest's recount is told once.
 void Game::block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1) {
-    for (const BlockEventData& e : block_events_)
-        if (e.x == x && e.y == y && e.z == z && e.b0 == b0 && e.b1 == b1) return;
-    block_events_.push_back({x, y, z, b0, b1});
+    const u32 block = world::block_of(world_.block(x, y, z));
+    for (usize i = block_events_run_; i < block_events_.size(); ++i) {
+        const BlockEventData& e = block_events_[i];
+        if (e.x == x && e.y == y && e.z == z && e.b0 == b0 && e.b1 == b1 && e.block == block) return;
+    }
+    block_events_.push_back({x, y, z, b0, b1, block});
 }
 
-// ServerLevel.runBlockEvents: each event that its block still answers to goes to everyone
-// within 64 blocks.
+// ServerLevel.runBlockEvents: each event, in the order it was asked for - one that an event asks for while it
+// runs too (a piston that pushes a piston) - is answered by its block, if that is still the block it was asked
+// of (doBlockEvent), and what the block says yes to goes to everyone within 64 blocks.
 void Game::run_block_events() {
     if (LIKELY(block_events_.empty())) return;
-    for (const BlockEventData& e : block_events_) {
+    for (block_events_run_ = 0; block_events_run_ < block_events_.size();) {
+        const BlockEventData e = block_events_[block_events_run_++];
         const BlockState state = world_.block(e.x, e.y, e.z);
-        if (!is_chest(state)) continue;  // doBlockEvent: the block is another one by now
+        if (world::block_of(state) != e.block) continue;
+        // (A chest's lid is its client's alone: ChestBlockEntity.triggerEvent says yes to its one event.)
+        if (!is_chest(state) && !trigger_event(state, {e.x, e.y, e.z}, e.b0, e.b1)) continue;
         scratch_.clear();
-        write_packet(scratch_, s_.compression_threshold, cb::BlockEvent{e.x, e.y, e.z, e.b0, e.b1, world::block_of(state)});
+        write_packet(scratch_, s_.compression_threshold, cb::BlockEvent{e.x, e.y, e.z, e.b0, e.b1, e.block});
         for (u32 i = 0; i < players_.size(); ++i) {
             const double dx = e.x - ents_.x[i], dy = e.y - ents_.y[i], dz = e.z - ents_.z[i];
             if (dx * dx + dy * dy + dz * dz < kBlockEventRange * kBlockEventRange) out(i).append(scratch_.data, scratch_.len);
         }
     }
     block_events_.clear();
+    block_events_run_ = 0;
 }
 
 // ---------------------------------------------------------------------------- furnaces
@@ -1078,6 +1152,7 @@ void Game::tick_furnaces() {
                                (t.lit ? 0 : 1)));
         }
         if (UNLIKELY(!t.spilled.empty())) drop_contents(pos, &t.spilled, 1);  // Containers.dropItemStack
+        if (UNLIKELY(t.changed)) container_changed(pos);                      // "if (changed) setChanged(level, pos, state)"
         if (UNLIKELY(t.cooked != 0)) furnace_used_recipe(furnaces_[i], t.cooked - 1u);
     }
 }

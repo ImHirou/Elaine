@@ -63,6 +63,7 @@ void Game::attack_block(BlockState state, BlockPos pos) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kDragonEgg: teleport_dragon_egg(state, pos); break;
         case block_kind::kRedstoneOre: light_redstone_ore(state, pos); break;
+        case block_kind::kNoteBlock: play_note(state, pos); break;  // NoteBlock.attack
         default: break;
     }
 }

@@ -66,5 +66,8 @@ u32 default_clock(u32 dimension_type);
 // Level.updateSkyBrightness in the overworld, without weather: how many levels the sky's light
 // is down by at this time of the overworld's clock. 0 by day, 11 in the middle of the night.
 i32 sky_darken(i64 overworld_ticks);
+// EnvironmentAttributes.SUN_ANGLE in the overworld, in degrees: 0 at noon, on round the day (a daylight detector
+// reads the hour off it).
+float sun_angle(i64 overworld_ticks);
 
 }  // namespace server

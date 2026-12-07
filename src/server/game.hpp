@@ -55,7 +55,12 @@ namespace server {
 bool chat_allowed(std::string_view s);
 
 // The block kinds whose block entity is a Chest (Game::chests_): a chest of any kind, and a barrel.
-constexpr bool chest_kind(u32 kind) { return kind == proto::gen::block_kind::kChest || kind == proto::gen::block_kind::kBarrel; }
+// ...and, since redstone, a hopper, a dropper and a dispenser: the same stacks behind a smaller menu.
+constexpr bool chest_kind(u32 kind) {
+    namespace k = proto::gen::block_kind;
+    return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
+           kind == k::kCrafter;
+}
 // #copper_chests, of a block of kind kChest: it weathers, or is one that would but for its wax
 // (BlockInfo::alt[2], see kPlaceChest).
 constexpr bool copper_chest(const world::BlockInfo& chest) { return chest.weather != 0 || chest.alt[2] != 0; }
@@ -83,6 +88,8 @@ struct LiveFeatures;
 struct LiveFeaturesFree {
     void operator()(LiveFeatures* p) const;
 };
+
+struct RailState;
 
 class Game {
   public:
@@ -122,6 +129,7 @@ class Game {
     static constexpr u32 kUpdateKnownShape = 16;     // the neighbours' shapes are left alone
     static constexpr u32 kUpdateSuppressDrops = 32;  // a neighbour that breaks of it drops nothing
     static constexpr u32 kUpdateMoveByPiston = 64;
+    static constexpr u32 kUpdateSkipWireShape = 128;  // UPDATE_SKIP_SHAPE_UPDATE_ON_WIRE: dust is not asked for its shape
     static constexpr u32 kUpdateSkipContainer = 256;  // SKIP_BLOCK_ENTITY_SIDEEFFECTS: what a container held is not spilled
     static constexpr u32 kUpdateSkipOnPlace = 512;    // the new block is not told it was placed
     static constexpr u32 kUpdateAll = kUpdateNeighbors | kUpdateClients;
@@ -322,6 +330,7 @@ class Game {
     struct BlockEventData {
         i32 x, y, z;
         u8 b0, b1;
+        u32 block;  // the block it was asked of: it is run only if that is still there
     };
     // CollectingNeighborUpdater.NeighborUpdates: one of the things a block change makes its
     // neighbours do, waiting for its turn (server/block_updates.cpp).
@@ -339,6 +348,11 @@ class Game {
         i32 limit;
     };
     static constexpr u8 kNoSide = 0xFF;
+    // InteractionResult, of a block that was clicked: nothing for it (the item has the click),
+    // done (the client swung its arm itself), or done where only the server knows it was (the
+    // player is shown its own arm swing).
+    // (kConsume: the click is taken and no arm swings.)
+    enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail, kConsume };
 
     // PlayerChunkSender: the chunks of a player's view that are ready and have not gone out yet,
     // and how fast its client takes them. `bits` is a window over the view: a bit per chunk of
@@ -473,6 +487,7 @@ class Game {
     }
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
     void on_container_close(u32 pi);
+    void on_container_slot_state(u32 pi, const proto::sb::ContainerSlotStateChanged& s);
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
@@ -587,6 +602,9 @@ class Game {
         bool own_physics = false;
         bool attr_update = false;
         u64 retry = 0;  // ...not before this tick
+        // Entity.pistonDeltas, of the tick pistonDeltasGameTime: how far pistons have moved it this tick, an axis each.
+        u64 piston_tick = ~0ull;
+        double piston_delta[3] = {0, 0, 0};
         phys::Body body;
         // What a hit left behind (LivingEntity's cooldown, flinch and death counters): of what
         // lives, a player too. At rest for nearly all - and what is not, is not asleep.
@@ -949,14 +967,198 @@ class Game {
     world::BlockState update_shape(world::BlockState state, proto::BlockPos pos, u32 direction, proto::BlockPos neighbour_pos,
                                    world::BlockState neighbour);
     world::BlockState shape_beside(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 direction,
-                                   world::BlockState neighbour);
+                                   proto::BlockPos neighbour_pos, world::BlockState neighbour);
     world::BlockState update_from_neighbour_shapes(world::BlockState state, proto::BlockPos pos);
     void on_place(world::BlockState state, proto::BlockPos pos, world::BlockState old);
     bool can_survive(world::BlockState state, proto::BlockPos pos) const;
     bool touches_water(proto::BlockPos pos) const;
-    void schedule_tick(proto::BlockPos pos, world::BlockState state, i32 delay) {
-        world_.schedule_tick(pos.x, pos.y, pos.z, world::block_of(state), delay);
+    void schedule_tick(proto::BlockPos pos, world::BlockState state, i32 delay, i32 priority = world::kTickPriorityNormal) {
+        world_.schedule_tick(pos.x, pos.y, pos.z, world::block_of(state), delay, priority);
     }
+    // LevelTickAccess.hasScheduledTick / willTickThisTick, of the block's own ticks.
+    bool has_scheduled_tick(proto::BlockPos pos, world::BlockState state) const {
+        return world_.has_scheduled_tick(pos.x, pos.y, pos.z, world::block_of(state));
+    }
+    bool will_tick_this_tick(proto::BlockPos pos, world::BlockState state) {
+        return world_.block_ticks().will_tick(pos.x, pos.y, pos.z, world::block_of(state));
+    }
+    void update_neighbours_on_block_set(proto::BlockPos pos, world::BlockState old);
+    void update_neighbors_at_except(proto::BlockPos pos, u32 source_block, u32 skip);
+    void neighbor_changed_at(proto::BlockPos pos, u32 source_block);
+    void update_neighbour_for_output_signal(proto::BlockPos pos, u32 source_block);
+    void update_indirect_neighbour_shapes(world::BlockState state, proto::BlockPos pos, u32 flags, i32 limit);
+    void affect_neighbors_after_removal(world::BlockState old, proto::BlockPos pos, bool moved);
+    // ---- redstone: what arrives of a signal (server/signals.cpp). `dir` is the direction a block is asked
+    // about - from whoever asks towards it (SignalGetter.getSignal(pos.relative(d), d)).
+    // BlockState.getSignal(level, pos, dir) and getDirectSignal: a row of the state's, or - of dust, a
+    // comparator, a trapped chest - what the level says.
+    ALWAYS_INLINE u32 signal_of(world::BlockState s, proto::BlockPos pos, u32 dir) const {
+        const u32 row = world::state::kSignalRow[s];
+        if (LIKELY(row == 0)) return 0;
+        if (LIKELY(row != world::state::kSignalDynamic)) return world::state::kSignalRows[row].weak >> (4 * dir) & 15;
+        return dynamic_signal(s, pos, dir, false);
+    }
+    ALWAYS_INLINE u32 direct_signal_of(world::BlockState s, proto::BlockPos pos, u32 dir) const {
+        const u32 row = world::state::kSignalRow[s];
+        if (LIKELY(row == 0)) return 0;
+        if (LIKELY(row != world::state::kSignalDynamic)) return world::state::kSignalRows[row].strong >> (4 * dir) & 15;
+        return dynamic_signal(s, pos, dir, true);
+    }
+    u32 dynamic_signal(world::BlockState s, proto::BlockPos pos, u32 dir, bool direct) const;
+    u32 get_signal(proto::BlockPos pos, u32 dir) const;
+    bool has_signal(proto::BlockPos pos, u32 dir) const { return get_signal(pos, dir) > 0; }
+    u32 direct_signal_to(proto::BlockPos pos) const;
+    bool has_neighbour_signal(proto::BlockPos pos) const;
+    u32 best_neighbour_signal(proto::BlockPos pos) const;
+    u32 control_input_signal(proto::BlockPos pos, u32 dir, bool only_diodes) const;
+    // ---- dust (server/wire.cpp)
+    bool wire_survives(proto::BlockPos pos) const;
+    u32 wire_connecting_side(proto::BlockPos pos, u32 dir, bool can_connect_up) const;
+    world::BlockState wire_connection_state(world::BlockState state, proto::BlockPos pos) const;
+    world::BlockState wire_update_shape(world::BlockState state, proto::BlockPos pos, u32 dir, world::BlockState neighbour) const;
+    u32 wire_signal(world::BlockState state, proto::BlockPos pos, u32 dir) const;
+    u32 wire_target_strength(proto::BlockPos pos) const;
+    bool wire_update_power(proto::BlockPos pos, world::BlockState state);
+    void wire_check_corner_change_at(proto::BlockPos pos);
+    void wire_update_neighbors_of_neighboring_wires(proto::BlockPos pos);
+    void wire_placed(world::BlockState state, proto::BlockPos pos, world::BlockState old);
+    void wire_removed(world::BlockState old, proto::BlockPos pos, bool moved);
+    void wire_neighbor_changed(world::BlockState state, proto::BlockPos pos);
+    void wire_indirect_shapes(world::BlockState state, proto::BlockPos pos, u32 flags, i32 limit);
+    Used use_wire(u32 pi, proto::BlockPos pos, world::BlockState state);
+    // ---- the torch, the repeater, the observer (server/diodes.cpp)
+    bool torch_has_signal(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    void torch_notify_neighbors(proto::BlockPos pos, u32 block);
+    bool torch_toggled_too_frequently(proto::BlockPos pos, bool add);
+    void tick_redstone_torch(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void diode_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void diode_check_tick_on_neighbor(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool diode_locked(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    u32 diode_input_signal(world::BlockState state, proto::BlockPos pos) const;
+    u32 diode_alternate_signal(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    bool diode_should_turn_on(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    void diode_update_neighbors_in_front(world::BlockState state, proto::BlockPos pos);
+    void tick_diode(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void diode_placed_by(proto::BlockPos pos);
+    void observer_update_neighbors_in_front(world::BlockState state, proto::BlockPos pos);
+    void comparator_check_tick_on_neighbor(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    u32 comparator_input_signal(world::BlockState state, proto::BlockPos pos) const;
+    u32 comparator_calculate_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    void comparator_refresh_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    i32 comparator_output(proto::BlockPos pos) const;
+    // BlockState.getAnalogOutputSignal: what a comparator reads off the block at `pos`.
+    u32 analog_output_signal(world::BlockState state, proto::BlockPos pos);
+    static u32 container_signal(const ItemStack* const* halves, u32 count, u32 slots);
+    // BlockEntity.setChanged: what the container at `pos` holds is not what it was - the comparators that read it hear.
+    void container_changed(proto::BlockPos pos);
+    u32 new_gadget(proto::BlockPos pos);
+    static bool gadget_kind(u32 kind) {
+        return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector;
+    }
+    // ---- what something on it, in it or beside it sets off (server/detectors.cpp)
+    u32 count_entities(const world::Aabb& box, bool living_only);
+    void entity_inside(u32 row, proto::BlockPos pos);
+    void entities_told(u32 slot);
+    u32 plate_signal_strength(proto::BlockPos pos, const world::BlockInfo& info);
+    void plate_check_pressed(proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, u32 old_signal);
+    static world::Aabb tripwire_box(world::BlockState state, proto::BlockPos pos);
+    void tripwire_update_source(proto::BlockPos pos, world::BlockState state);
+    void tripwire_set_pressed(proto::BlockPos pos, bool pressed);
+    void hook_calculate_state(proto::BlockPos pos, world::BlockState state, bool being_destroyed, bool can_update,
+                              i32 wire_source, world::BlockState wire_source_state, bool has_source_state);
+    void hook_emit_state(proto::BlockPos pos, bool attached, bool powered, bool was_attached, bool was_powered);
+    void hook_notify_neighbors(u32 block, proto::BlockPos pos, u32 direction);
+    world::BlockState note_with_instrument_at(world::BlockState state, proto::BlockPos pos) const;
+    void play_note(world::BlockState state, proto::BlockPos pos);
+    bool note_block_event(world::BlockState state, proto::BlockPos pos);
+    void bulb_check_and_flip(world::BlockState state, proto::BlockPos pos);
+    void update_daylight_detector(world::BlockState state, proto::BlockPos pos);
+    void tick_daylight_detectors();
+    void detector_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    world::BlockState detector_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                      world::BlockState neighbour);
+    void detector_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, world::BlockState old);
+    void detector_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos, bool moved);
+    bool detector_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    void tick_detector(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    world::BlockState detector_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
+                                             proto::BlockPos at, bool replacing_clicked) const;
+    // BlockBehaviour.triggerEvent: the block at a block event's place answers it; true: the event goes to the clients.
+    bool trigger_event(world::BlockState state, proto::BlockPos pos, u8 b0, u8 b1);
+    // ---- hoppers, and one container giving to another (server/hoppers.cpp)
+    static u32 container_size(u32 kind);
+    bool container_at(proto::BlockPos pos, ContainerView& out);
+    void container_view_changed(const ContainerView& c);
+    bool try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 slot);
+    void add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 face);
+    bool hopper_eject(u32 id, proto::BlockPos pos, u32 facing);
+    bool hopper_suck(u32 id, proto::BlockPos pos);
+    bool hopper_take_item_entity(u32 id, proto::BlockPos pos, u32 item_slot);
+    bool hopper_try_move(u32 id, proto::BlockPos pos, bool suck, u32 item_slot);
+    void tick_hoppers();
+    void hopper_check_powered(world::BlockState state, proto::BlockPos pos);
+    void hopper_entity_inside(u32 row, proto::BlockPos pos);
+    // The crafter (server/dispensers.cpp)
+    void crafter_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void crafter_dispense(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void crafter_dispense_item(u32 id, proto::BlockPos pos, u32 front, ItemStack stack);
+    world::BlockState crafter_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    void tick_crafters();
+    // server/rails.cpp
+    friend struct RailState;
+    world::BlockState rail_update_dir(world::BlockState state, proto::BlockPos pos, bool first);
+    world::BlockState rail_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    void rail_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, world::BlockState old);
+    void rail_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 source_block);
+    void rail_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos, bool moved);
+    bool rail_find_power(proto::BlockPos pos, world::BlockState state, bool forward, u32 depth) const;
+    void detector_rail_check(proto::BlockPos pos, world::BlockState state);
+    void tick_detector_rail(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    // ---- the dropper and the dispenser (server/dispensers.cpp)
+    void dispenser_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void dispenser_spawn_item(proto::BlockPos pos, u32 facing, ItemStack stack);
+    void dispense_from(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool dispenser_insert(u32 id, ItemStack& stack);
+    // ---- pistons (server/pistons.cpp)
+    u32 new_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
+    void set_moving_piston(proto::BlockPos pos, world::BlockState moved, u32 direction, bool extending, bool source);
+    MovingPiston* moving_piston_at(proto::BlockPos pos);
+    void remove_moving_piston(proto::BlockPos pos, u32 data);
+    void moving_piston_final_tick(u32 data);
+    void tick_moving_pistons();
+    void show_moving_piston(u32 data);
+    static void write_moving_piston(const MovingPiston& m, nbt::Writer& w);
+    bool piston_neighbor_signal(proto::BlockPos pos, u32 push_direction) const;
+    void piston_check_if_extend(world::BlockState state, proto::BlockPos pos);
+    bool piston_trigger_event(world::BlockState state, proto::BlockPos pos, u8 b0, u8 b1);
+    bool piston_move_blocks(proto::BlockPos piston_pos, u32 direction, bool extending, bool sticky);
+    void move_collided_entities(u32 data, float new_progress);
+    void move_stuck_entities(u32 data, float new_progress);
+    void collect_entities(const world::Aabb& box, std::vector<entity::Handle>& out);
+    void move_entity_by_piston(u32 row, u32 movement, double delta);
+    void piston_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 source_block);
+    bool piston_head_survives(world::BlockState state, proto::BlockPos pos) const;
+    static bool piston_head_fits(world::BlockState head, world::BlockState base);
+    bool supports_rigid(proto::BlockPos pos) const;
+    void piston_head_removed(world::BlockState old, proto::BlockPos pos);
+    // ---- what is switched by a hand (server/switches.cpp)
+    void switch_update_neighbours(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void pull_lever(world::BlockState state, proto::BlockPos pos);
+    void press_button(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 by);
+    // ---- the hooks of all of them, by kind (server/redstone.cpp)
+    void redstone_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 source_block);
+    world::BlockState redstone_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                      proto::BlockPos neighbour_pos, world::BlockState neighbour);
+    void redstone_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, world::BlockState old);
+    void redstone_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos, bool moved);
+    bool redstone_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    void tick_redstone(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    world::BlockState redstone_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
+                                             proto::BlockPos at, bool replacing_clicked) const;
+    void redstone_placed_by(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info);
+    Used use_redstone(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
+                      u32 hand);
+    void redstone_explosion_hit(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     void run_block_ticks();
     void tick_block(world::BlockState state, proto::BlockPos pos);
     // ---- fluids flow (server/fluids.cpp; what a fluid asks of the world is world/fluid.hpp)
@@ -1185,11 +1387,6 @@ class Game {
     void tick_falling(u32 slot, u32 row);
 
     // ---- block entities and the menus on them (server/block_entities.cpp)
-    // InteractionResult, of a block that was clicked: nothing for it (the item has the click),
-    // done (the client swung its arm itself), or done where only the server knows it was (the
-    // player is shown its own arm swing).
-    // (kConsume: the click is taken and no arm swings.)
-    enum class Used : u8 { kPass, kSuccess, kSuccessServer, kFail, kConsume };
     Used use_block(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand, u32 face);
     Used use_openable(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
     Used use_bed(u32 pi, proto::BlockPos pos, world::BlockState state, u32 hand);
@@ -1243,13 +1440,15 @@ class Game {
     world::BlockState sign_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
                                          proto::BlockPos at, bool replacing_clicked) const;
     world::BlockState chest_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at, u32 face) const;
-    void open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows);
+    void open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots = 0,
+                   bool crafter = false);
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
     void chest_opened(u32 chest);
     void chest_closed(u32 chest);
     void lid_moved(u32 chest, bool open);
+    void trapped_chest_count_changed(proto::BlockPos pos);
     void block_event(i32 x, i32 y, i32 z, u8 b0, u8 b1);
     void run_block_events();
     void tick_furnaces();
@@ -1312,7 +1511,6 @@ class Game {
     u32 random_int(u32 bound) { return static_cast<u32>((random() >> 32) * bound >> 32); }               // nextInt(bound)
 
     // ---- TNT and explosions (server/explosion.cpp)
-    bool has_neighbour_signal(proto::BlockPos pos) const;
     void prime_tnt(proto::BlockPos pos, i32 fuse, bool sound);
     void tick_tnt(u32 slot, u32 row);
     // What kind of explosion: TNT's unless it says otherwise (ExplosionDamageCalculator and the
@@ -1523,14 +1721,49 @@ class Game {
     std::vector<u32> sign_free_;
     std::vector<Conduit> conduits_;  // walked every tick (tick_conduits): each looks around every fortieth
     std::vector<u32> conduit_free_;
+    std::vector<Gadget> gadgets_;  // a comparator's output, a daylight detector: block entities that are a number, or nothing
+    std::vector<u32> gadget_free_;
+    // What pistons are moving: the entries, the free ones, and those that are under way in the order they were
+    // made (kNone: ended in this pass) - which is the order they tick in.
+    std::vector<MovingPiston> moving_;
+    std::vector<u32> moving_free_, moving_order_;
+    std::vector<u32> crafter_order_;  // the crafters, likewise (CrafterBlockEntity.serverTick)
+    std::vector<u32> hopper_order_;   // the hoppers (entries of chests_) in the order they were made: the order they tick in
+    std::vector<world::BlockState> piston_scratch_;
+    std::vector<entity::Handle> piston_entities_;
+    // Dust that was asked and had nothing to do (server/wire.cpp, "asked again"): where, as what, and at which count
+    // of everything a signal is read from - a block that changed, a comparator's output - since the updates that run
+    // began. A piece of dust that is asked again before that count moved has the same answer, and is not asked.
+    struct WireMemo {
+        proto::BlockPos pos{};
+        u64 serial = 0;
+        world::BlockState state = 0;
+    };
+    static constexpr u32 kWireMemos = 256;
+    WireMemo wire_memo_[kWireMemos];
+    u64 signal_serial_ = 1;
+    // movedByPiston, of the onPlace that runs and of the neighborChanged that runs (a rail's are asked: one a piston
+    // set down where nothing holds it goes without telling its neighbours).
+    bool placing_moved_ = false;
+    bool told_moved_ = false;
+    bool handling_tick_ = false;                   // Level.isHandlingTick: from the scheduled ticks to the block events of a tick
     std::vector<u32> editing_signs_;               // the signs somebody may write on just now (tick_signs)
     const proto::sb::UseItemOn* using_ = nullptr;  // ...and the click itself, while its block is asked (Game::use_block)
     u32 last_use_face_ = 0;                        // the face of the block that is being clicked (BlockHitResult.getDirection)
     std::vector<BlockEventData> block_events_;
+    usize block_events_run_ = 0;  // while they run: how many of them have been
     // CollectingNeighborUpdater: the updates that wait (a stack), those the one that runs has
     // made, how many there have been since the first of this chain, and how many there may be.
     std::vector<NeighborUpdate> update_stack_, update_added_;
     u32 update_count_ = 0;
+    // RedstoneWireBlock.shouldSignal: false while dust asks what the blocks around it give - then dust gives nothing.
+    mutable bool wire_signals_ = true;
+    // RedstoneTorchBlock.RECENT_TOGGLES: where a torch went out of late, and when - eight times in sixty ticks burn it out.
+    struct TorchToggle {
+        proto::BlockPos pos;
+        u64 when;
+    };
+    std::vector<TorchToggle> torch_toggles_;
     u64 time_ = 0;  // Level.getGameTime: what scheduled ticks are due by
     // ServerClockManager: the world's clocks, and what the overworld's makes of the sky's light
     // (Level.skyDarken, brought up to date once a tick).
@@ -1552,7 +1785,7 @@ class Game {
     std::vector<u32> falling_slots_;  // the falling blocks there are: what a block being placed, or an explosion, looks through
     // Menu titles, as the text components vanilla sends (text::transcode), and update_recipes.
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_barrel_, title_smoker_,
-        title_blast_furnace_;
+        title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

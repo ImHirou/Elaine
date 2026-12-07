@@ -1071,7 +1071,8 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "block_destruction"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu.
-WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10}
+WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10,
+                "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9}
 
 
 # ----------------------------------------------------------------------------- item stacks
@@ -1298,8 +1299,9 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         assert 1 <= cid <= 100 and types.get(kind) in WINDOW_SLOTS, (cid, kind)
         base = WINDOW_SLOTS[types[kind]]
         # A new AbstractContainerMenu on the client: empty slots over the one inventory.
+        # (CrafterMenu: a slot more, behind the inventory's - what its nine make.)
         self.window = {"id": cid, "type": types[kind], "title": title, "base": base, "data": {},
-                       "slots": [None] * base + self.slots[9:45]}
+                       "slots": [None] * base + self.slots[9:45] + [None] * (types[kind] == "kCrafter3x3")}
         self.menu_log.append((name, cid, types[kind], title))
     elif name == "container_set_data":
         cid, index, value = r.varint(), r.i16(), r.i16()

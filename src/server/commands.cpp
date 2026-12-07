@@ -856,9 +856,9 @@ struct Game::Commands {
         }
         // 2 | 256, or 2 | 816 for `strict`: clients, and never what the old block held.
         const u32 flags = kUpdateClients | kUpdateSkipContainer | (strict ? kUpdateKnownShape | kUpdateSkipOnPlace : 0u);
+        const BlockState old = g.world_.block(pos.x, pos.y, pos.z);
         if (place && !g.place_block_input(pos, block, flags)) return in.fail(tr("commands.setblock.failed"));
-        // ServerLevel.updateNeighboursOnBlockSet: the neighbours hear of the block that is there now.
-        if (!strict) g.update_neighbors_at(pos, world::block_of(g.world_.block(pos.x, pos.y, pos.z)));
+        if (!strict) g.update_neighbours_on_block_set(pos, old);
         in.success(tr("commands.setblock.success").arg(pos.x).arg(pos.y).arg(pos.z));
         return 1;
     }
@@ -882,8 +882,8 @@ struct Game::Commands {
         for (i32 cz = lo.z >> 4; cz <= hi.z >> 4; ++cz)
             for (i32 cx = lo.x >> 4; cx <= hi.x >> 4; ++cx) g.world_.ticking(cx, cz);
         cmd::BlockArg air;
-        air.state = world::kAir;  // FillCommand.HOLLOW_CORE
-        std::vector<BlockPos> placed;
+        air.state = world::kAir;                              // FillCommand.HOLLOW_CORE
+        std::vector<std::pair<BlockPos, BlockState>> placed;  // FillCommand.UpdatedPosition
         i32 count = 0;
         for (i32 z = lo.z; z <= hi.z; ++z) {  // BlockPos.betweenClosed: x runs fastest, then y, then z
             for (i32 y = lo.y; y <= hi.y; ++y) {
@@ -896,7 +896,7 @@ struct Game::Commands {
                     const bool edge = x == lo.x || x == hi.x || y == lo.y || y == hi.y || z == lo.z || z == hi.z;
                     const cmd::BlockArg* what = edge || !(outline || hollow) ? &block : hollow ? &air : nullptr;
                     if (what && g.place_block_input(pos, *what, flags)) {
-                        if (!strict) placed.push_back(pos);
+                        if (!strict) placed.push_back({pos, old});
                         ++count;
                     } else if (affected) {
                         ++count;
@@ -904,7 +904,7 @@ struct Game::Commands {
                 }
             }
         }
-        for (const BlockPos pos : placed) g.update_neighbors_at(pos, world::block_of(g.world_.block(pos.x, pos.y, pos.z)));
+        for (const auto& [pos, old] : placed) g.update_neighbours_on_block_set(pos, old);
         if (count == 0) return in.fail(tr("commands.fill.failed"));
         in.success(tr("commands.fill.success").arg(count));
         return count;

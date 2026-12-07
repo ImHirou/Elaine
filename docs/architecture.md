@@ -2076,6 +2076,70 @@ tick queue under load and the random pass belong with the first claim that any o
 - Falling: anvils and pointed dripstone, which hurt what they land on; a falling block's own
   tag from `/summon` (it is sand).
 
+## Redstone (src/server/signals.cpp, wire.cpp, diodes.cpp, switches.cpp, detectors.cpp, pistons.cpp, hoppers.cpp, dispensers.cpp, rails.cpp, redstone.hpp)
+
+The rules of the area are `docs/conventions/redstone.md`; this is why it is built so.
+
+**A signal is read from tables.** `BlockState.getSignal(level, pos, direction)` is a virtual call into one of
+twenty classes in vanilla; here it is `kSignalRows[kSignalRow[state]]` - a nibble weak and a nibble strong for each
+direction - because every class but three answers from its state alone. The generator makes the rows from a rule a
+class (`SIGNALS`, gen_game.py), and refuses a placeable block whose class has signal hooks and no rule: a new
+version's new source cannot be forgotten. Dust, a comparator and a trapped chest ask the level (`dynamic_signal`).
+`SignalGetter`'s methods are ported as they stand, sides in their order and early exits at 15, since "which side
+answered" is behaviour wherever the question is "is there any".
+
+**Dust is vanilla's, in vanilla's order.** The default evaluator recomputes a piece from what is around it and, when
+its power changes, tells the neighbours of itself and of its six neighbours - 42 calls - in the iteration order of
+a `HashSet<BlockPos>`. That order decides which of two pistons on one line extends first, so it is reproduced
+(`redstone::wire_update_order`: the hash of `Vec3i`, `HashMap`'s `h ^ h >>> 16`, sixteen buckets, insertion order
+inside a bucket) rather than replaced by something tidier; a line that goes dark steps down piece by piece exactly
+as vanilla's does. Mods that make dust fast change that order, or the number of intermediate states; this server
+does neither. What it leaves out is only the question whose answer cannot have changed: a piece of dust is asked
+about ten times for each change on a line, and what it does is a function of the block states around it and of a
+comparator's output. A counter moves with every change of either (`signal_serial_`: `Game::set_block`, a
+comparator's new output, the start of a run of updates); a piece that was asked and had nothing to do is remembered
+with the count (`wire_memo_`, 256 places), and asked again at the same count it is skipped. The update is still
+queued and still runs in its place. `dev` builds evaluate anyway and stop on a different answer, so the whole test
+suite and every probe check it.
+
+**Pistons** are `PistonBaseBlock` and `PistonStructureResolver` line for line, including the block event that does
+the moving (`run_block_events` loops as `ServerLevel.runBlockEvents`: an event added by an event runs in the same
+tick) and the `HashMap` order blocks are taken away in. A block on its way is a `MovingPiston` entry; clients
+animate it from the block event, and are sent every block again when it lands. `Game::supports_rigid` answers "does
+this hold a rail" for a block on its way as `PistonMovingBlockEntity.getCollisionShape` would - found by the probe:
+a rail pushed together with the stone under it stays.
+
+**Hoppers, droppers, the crafter** keep their stacks in `Chest` entries, so everything a chest can do with a tag,
+a name, a lock and a loot table they can. `Dimension::block_entity` was a scan of the chunk's list; a field of
+hoppers asks it twice a hopper a tick, so a chunk with 24 or more block entities gets an open-addressing table of
+indices (4096 idle hoppers in one chunk: 10.0 ms a tick by the scan, 0.66 by the table - and 0.5 once a hopper stopped
+looking itself up before it knew there was something to take).
+
+**What it costs**, against the vanilla server on the same machine (`tools/vanilla/redstone_perf.py`: the same
+commands build the same contraptions on both, a bot stands by and is told every block change, `/tick sprint` times
+the ticks; a case's number is its tick less the empty world's; i5-9300H, release build, vanilla 26.3 on
+OpenJDK 25 with a warmed JIT; a laptop's numbers, good to about a tenth):
+
+| case | what runs | vanilla, ms a tick | ours, ms a tick | |
+|---|---|---|---|---|
+| nothing | an empty flat world, one player | 0.129 | 0.0012 | |
+| clocks | 115 pairs of observers that look at each other | 0.191 | 0.034 | 6x |
+| dust | the same, each observer driving a line of 15 dust (3450 pieces, on and off every 2 ticks) | 35.6 | 6.45 | 6x |
+| pistons | the same, each observer driving a sticky piston with a stone (230 pistons) | 2.20 | 0.45 | 5x |
+| hoppers | 460 pairs of hoppers passing a stack back and forth | 0.168 | 0.071 | 2x |
+| idle | 4096 empty hoppers in one chunk | 0.80 | 0.50 | 2x |
+
+Both servers were told of the same number of block changes a tick in every case (1297 and 1253 for dust, the
+difference being the ticks either ran at its own pace between two sprints). Dust without the memory of what was
+asked: 8.0 ms where it is 4.9 with it (92 rows), the same blocks changing. The dust case is vanilla's worst - a line
+going dark is quadratic in its length - and stays quadratic here: it is the same work, done faster. Where the time
+goes now is the update engine itself (a third: 42 calls a change, most to blocks that have nothing to hear) and
+`get_signal`.
+
+**Not exact, and known**: block entities tick by kind (furnaces, then hoppers, crafters, moving blocks), not in
+vanilla's one list by age - two different kinds that act on each other in the same tick may do so in the other
+order; a block on a piston's way has no shape for entities.
+
 ## Physics (src/phys/, src/world/collide.*, src/server/physics.cpp)
 
 What moves by itself - an item, a primed TNT, a living thing nobody steers - moves as on a

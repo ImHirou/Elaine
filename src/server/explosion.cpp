@@ -61,17 +61,6 @@ Aabb tnt_box(const entity::Store& e, u32 row) {
 
 // ---------------------------------------------------------------------------- the block
 
-// SignalGetter.hasNeighborSignal: is a redstone signal arriving from one of the six sides? The
-// only source there can be is a block that powers all its sides (PoweredBlock: a block of
-// redstone); nothing conducts or emits a direct signal yet.
-bool Game::has_neighbour_signal(BlockPos pos) const {
-    for (u32 dir = 0; dir < 6; ++dir) {
-        const BlockState s = world_.block(pos.x + world::kStepX[dir], pos.y + world::kStepY[dir], pos.z + world::kStepZ[dir]);
-        if (s != world::kAir && world::block_info_of(s).kind == block_kind::kPowered) return true;
-    }
-    return false;
-}
-
 // TntBlock.prime / wasExploded: the block becomes an entity, hopping up in a random direction.
 // (The caller takes the block away.)
 void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound) {

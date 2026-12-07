@@ -96,8 +96,9 @@ MILESTONES = [
      r".*SkullBlock|.*HeadBlock|BeaconBlock|BellBlock|EnchantingTableBlock|BeehiveBlock|.*CopperGolemStatueBlock|"
      r"CreakingHeartBlock|SculkSensorBlock|CalibratedSculkSensorBlock|SculkShriekerBlock|VaultBlock|TrialSpawnerBlock|SpawnerBlock|"
      r"PotentSulfurBlock)$"),
-    ("Redstone", "Signals (`SignalGetter`) beyond \"is there a block of redstone beside me\". Neighbour updates in vanilla's order and "
-     "scheduled ticks are there; TNT and the lamp ask for a neighbour signal, a block of redstone is the one source so far.",
+    ("Redstone", "Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are "
+     "not there: what flies (an arrow on a button or a target, what a dispenser shoots), what rides (a detector rail feels nothing), "
+     "lightning on a rod, and most of what a dispenser does with an item but drop it.",
      r"^(RedstoneWireBlock|RedstoneTorchBlock|RedstoneWallTorchBlock|RepeaterBlock|ComparatorBlock|LeverBlock|ButtonBlock|"
      r"PressurePlateBlock|WeightedPressurePlateBlock|ObserverBlock|PistonBaseBlock|PistonHeadBlock|MovingPistonBlock|NoteBlock|"
      r"TargetBlock|RedstoneLampBlock|TripWireHookBlock|TripWireBlock|DaylightDetectorBlock|RailBlock|PoweredRailBlock|"
@@ -124,7 +125,7 @@ SYSTEMS = [
     ("x", "The particles and the sound of a block breaking, for the others (level event 2001)"),
     ("x", "The sound of a block being placed, for the others (`sound`)"),
     (" ", "Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them"),
-    (" ", "Redstone signals beyond the block of redstone"),
+    ("x", "Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons"),
     (" ", "The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)"),
     (" ", "Experience orbs: a furnace's stored experience, ores blown up by a player's TNT"),
     ("x", "Item physics: dropped and spilled items fall and are pushed by explosions"),

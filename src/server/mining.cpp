@@ -23,6 +23,7 @@
 #include "item/tool.hpp"
 #include "server/game.hpp"
 #include "server/mining.hpp"
+#include "server/redstone.hpp"
 
 namespace server {
 
@@ -254,7 +255,15 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_);
     // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
     const bool changed = remove_block(pos);
-    // (Block.destroy: MovingPistonBlock's alone.)
+    // Block.destroy - MovingPistonBlock's alone: the base behind a block that was on its way goes with it.
+    if (changed && world::block_info_of(adjusted).kind == block_kind::kMovingPiston) {
+        const u32 facing = redstone::moving_facing(adjusted);
+        const BlockPos behind{pos.x - world::kStepX[facing], pos.y - world::kStepY[facing], pos.z - world::kStepZ[facing]};
+        const BlockState base = world_.block(behind.x, behind.y, behind.z);
+        if (const world::BlockInfo& info = world::block_info_of(base);
+            info.kind == block_kind::kPiston && redstone::piston_extended(base, info))
+            remove_block(behind);
+    }
     if (creative) return true;
     mine_block(pi, adjusted);
     if (changed && can_destroy) player_destroy(pi, pos, dropped ? world::kAir : adjusted, destroyed_with);
@@ -285,6 +294,18 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // Block.spawnDestroyParticles: the others see and hear it break (its own client did that by
     // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
+    // PistonHeadBlock.playerWillDestroy: who gets no drop takes the base with the head, without one.
+    if (world::block_info_of(state).kind == block_kind::kPistonHead && players_[pi].instabuild()) {
+        const u32 facing = redstone::head_facing(state);
+        const BlockPos behind{pos.x - world::kStepX[facing], pos.y - world::kStepY[facing], pos.z - world::kStepZ[facing]};
+        if (piston_head_fits(state, world_.block(behind.x, behind.y, behind.z))) break_block(behind, false);
+    }
+    // TripWireBlock.playerWillDestroy: shears in the hand disarm it before it goes (a change of 260: nobody is told) -
+    // so that its hooks are let go, not set off.
+    if (world::block_info_of(state).kind == block_kind::kTripwire &&
+        players_[pi].menu.inv.selected_item().item() == gen::item::kShears &&
+        (state - props::tripwire::kFirst) / props::tripwire::kDisarmedStride % 2 != 0)  // (disarmed: true, false)
+        set_block(pos, static_cast<BlockState>(state - props::tripwire::kDisarmedStride), kUpdateAged);
     // (Block.spawnDestroyParticles(level, player, pos, state): this event whatever the class - a
     // StrawBedBlock's own is the one of a block that breaks by itself, Game::break_block.)
     level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state), pi);

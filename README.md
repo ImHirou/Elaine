@@ -18,23 +18,24 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                      | 🚧 In progress      | ⬜ Planned            |
 | --------------------------- | ------------------- | -------------------- |
-| Protocol 26.3               | Blocks (1068/1286)  | Mob AI               |
+| Protocol 26.3               | Blocks (1141/1286)  | Mob AI               |
 | Encryption                  | Commands (33)       | Mob spawning         |
-| Chunks & light              | Block entities      | Redstone             |
-| World saving                | Recipes (1235/1266) | Nether               |
-| Anvil worldtype import      | Enchantments        | The End              |
-| Physics                     |                     | Weather              |
-| Entity tracking             |                     | Projectiles          |
-| Inventory                   |                     | Vehicles             |
-| Fluids                      |                     | Brewing & enchanting |
-| Game modes                  |                     | Advancements         |
-| Combat                      |                     | Secure chat          |
-| Mob effects                 |                     | Lua plugins          |
-| Attributes                  |                     | Proxy support        |
-| Day & night                 |                     | Whitelist & bans     |
-| Chat                        |                     | RCON                 |
+| Chunks & light              | Block entities      | Nether               |
+| World saving                | Recipes (1235/1266) | The End              |
+| Anvil worldtype import      | Enchantments        | Weather              |
+| Physics                     |                     | Projectiles          |
+| Entity tracking             |                     | Vehicles             |
+| Inventory                   |                     | Brewing & enchanting |
+| Fluids                      |                     | Advancements         |
+| Game modes                  |                     | Secure chat          |
+| Combat                      |                     | Lua plugins          |
+| Mob effects                 |                     | Proxy support        |
+| Attributes                  |                     | Whitelist & bans     |
+| Day & night                 |                     | RCON                 |
+| Chat                        |                     |                      |
 | Terrain generation          |                     |                      |
 | Experience                  |                     |                      |
+| Redstone                    |                     |                      |
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md).
 

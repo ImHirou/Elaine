@@ -193,6 +193,11 @@ struct Body {
     i32 melt_at[3] = {0, 0, 0};
     bool stepped = false;  // Block.stepOn of a block that is told (redstone ore): it stands on the one at stepped_at
     i32 stepped_at[3] = {0, 0, 0};
+    // BlockBehaviour.entityInside of a block that is told (a pressure plate, a tripwire): it was in the blocks at
+    // told_at this tick - the first four of them - which its keeper tells (and takes: told is 0 again).
+    static constexpr u32 kMaxTold = 4;
+    u8 told = 0;
+    i32 told_at[kMaxTold][3] = {};
     // Entity.checkFallDamage: it came down this tick - Block.fallOn is to be run for the state
     // it came down on, with how far it had fallen.
     bool landed = false;

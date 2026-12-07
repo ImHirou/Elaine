@@ -1188,6 +1188,7 @@ struct Respawn {
 struct Sound {
     static constexpr u32 kId = ids::play::cb::kSound;
     static constexpr u32 kSourceBlocks = 4, kSourceHostile = 5, kSourceNeutral = 6, kSourcePlayers = 7;  // SoundSource ordinals
+    static constexpr u32 kSourceRecords = 2;
     u32 sound;  // sound_event registry id
     u32 source;
     double x, y, z;  // sent as (int)(v * 8.0)
@@ -1729,6 +1730,20 @@ struct ContainerClick {
 struct ContainerClose {
     u32 container_id;
     static ContainerClose decode(Reader& r) { return {r.varint()}; }
+};
+
+// ServerboundContainerSlotStateChangedPacket: a slot of a crafter is shut, or opened.
+struct ContainerSlotStateChanged {
+    u32 slot;
+    u32 container_id;
+    bool enabled;  // newState
+    static ContainerSlotStateChanged decode(Reader& r) {
+        ContainerSlotStateChanged p;
+        p.slot = r.varint();
+        p.container_id = r.varint();
+        p.enabled = r.u8v() != 0;
+        return p;
+    }
 };
 
 // 26.x: the left mouse button, whatever it hit - the air, a block, an entity (then `attack`

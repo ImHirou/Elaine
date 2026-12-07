@@ -22,6 +22,7 @@
 
 #include "item/recipes.hpp"
 #include "item/stack.hpp"
+#include "world/block.hpp"
 
 namespace server {
 
@@ -34,9 +35,28 @@ struct Chest {
     i32 x = 0, y = 0, z = 0;
     u16 open = 0;        // ContainerOpenersCounter.openCount: players that have it open
     bool alive = false;  // false: a free entry of the store
+    // Of a hopper (which holds five of the stacks): HopperBlockEntity.cooldownTime and tickedGameTime.
+    i32 timer = -1;
+    u64 ticked = 0;
+    bool hopper = false;
+    // Of a crafter (which holds nine): the slots that are shut (a bit each: CrafterBlockEntity.containerData 0..8),
+    // craftingTicksRemaining, and containerData 9 - a signal holds it.
+    bool crafter = false;
+    bool triggered = false;
+    u8 crafting = 0;
+    u16 disabled = 0;
     // What else its tag says - CustomName, lock, components - as a tag: an entry of
     // Game::opaque_, ~0 for none.
     u32 keep = ~0u;
+};
+
+// A block entity that holds one number, or nothing: a comparator (ComparatorBlockEntity.output), a daylight
+// detector (which only ticks).
+struct Gadget {
+    i32 x = 0, y = 0, z = 0;
+    i32 value = 0;
+    bool alive = false;
+    u32 keep = ~0u;  // its components, as a tag: an entry of Game::opaque_
 };
 
 struct Furnace {
@@ -46,6 +66,7 @@ struct Furnace {
     // What one tick did beyond the furnace itself.
     struct Ticked {
         bool lit_changed = false;  // the block's `lit` property has to follow
+        bool changed = false;      // setChanged: fuel was lit, a thing was cooked, or it went on or out
         bool lit = false;
         ItemStack spilled;  // consumeFuel: the remainder of a fuel that left more fuel behind it drops out
         // setRecipeUsed: a thing was cooked this tick - by this recipe (item::cooking_name), + 1; 0: none was.
@@ -87,6 +108,30 @@ struct Sign {
     Uuid editor{};   // playerWhoMayEdit, while `editing`
     bool editing = false, waxed = false;
     bool allow_op = false;  // allow_op_features: the click commands of its lines are run
+    bool alive = false;
+};
+
+// A Container at a block, as a hopper sees it (HopperBlockEntity.getContainerAt): the stacks of its halves -
+// one, or the two of a pair of chests - `size` to a half; of a furnace its three, and the furnace.
+struct ContainerView {
+    ItemStack* part[2] = {nullptr, nullptr};
+    u32 chest[2] = {~0u, ~0u};  // entries of Game::chests_
+    proto::BlockPos pos[2] = {};
+    Furnace* furnace = nullptr;
+    const Chest* crafter = nullptr;  // (a crafter takes by a rule of its own)
+    u32 count = 0, size = 0, kind = 0;
+};
+
+// A block a piston is moving (PistonMovingBlockEntity): what it is, which way its piston points, and how far
+// along it is - half the way a tick.
+struct MovingPiston {
+    i32 x = 0, y = 0, z = 0;
+    world::BlockState moved = 0;  // movedState
+    u8 direction = 0;             // the piston's facing
+    bool extending = false;       // pushed out (else pulled back)
+    bool source = false;          // isSourcePiston: it is the piston's own head, or its base on the way back
+    float progress = 0, progress_o = 0;
+    u64 last_ticked = 0;  // the game time of its last tick
     bool alive = false;
 };
 

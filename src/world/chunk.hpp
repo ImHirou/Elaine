@@ -190,6 +190,12 @@ struct Chunk {
     // The chunk's block entities, in no order. A handful at most in nearly every chunk that has
     // any: finding one by position is a scan of this array.
     BlockEntityRef* block_entities = nullptr;
+    // Where in block_entities the one at a block is, for a chunk that holds many (a field of hoppers, each asking
+    // every tick what is over it): an open-addressing table of indices, a power of two long and at most half full,
+    // or null - it is a cache, thrown away when an entry leaves the list and made again by the next that asks
+    // (Dimension::block_entity).
+    u16* block_entity_index = nullptr;
+    u32 block_entity_index_mask = 0;
     BlockEntityTag* block_entity_tags = nullptr;  // [block_entity_cap], beside block_entities - or null: nobody has one
     u16 block_entity_count = 0, block_entity_cap = 0;
     // Light sections whose data changed since the last broadcast (bit = light section index).

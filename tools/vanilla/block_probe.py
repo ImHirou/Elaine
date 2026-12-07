@@ -116,7 +116,8 @@ from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
-            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked", "tnt")
+            "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
+            "wire", "diodes", "comparator", "switches", "detectors", "pistons", "hoppers", "rails", "crafter", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
@@ -1576,6 +1577,286 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
+
+    # ---- redstone. Mostly by the console: a block a command sets is told nothing itself, its neighbours are - so
+    # what reads a signal stands before what gives it. Tick by tick, on the same blocks of both worlds: the order
+    # dust tells its neighbours in is by where they are.
+    if console:
+        def sets(*blocks) -> None:
+            for pos, what in blocks:
+                setblock(pos, "minecraft:" + what)
+
+        section("wire")
+        at = place(53)
+        step("lamps, then a block of redstone and a row of dust that ends at one of them", ticks=6,
+             action=lambda: sets((at(3, 1, 3), "redstone_lamp"), (at(0, 1, 4), "redstone_lamp"), (at(-1, 0, 4), "redstone_lamp"),
+                                 (at(-3, 1, 3), "redstone_block"), (at(-2, 1, 3), "redstone_wire"), (at(-1, 1, 3), "redstone_wire"),
+                                 (at(0, 1, 3), "redstone_wire"), (at(1, 1, 3), "redstone_wire"), (at(2, 1, 3), "redstone_wire")))
+        step("a branch south, up a stone and down again", ticks=6,
+             action=lambda: sets((at(1, 1, 5), "stone"), (at(1, 1, 4), "redstone_wire"), (at(1, 2, 5), "redstone_wire"),
+                                 (at(1, 1, 6), "redstone_wire"), (at(2, 1, 6), "redstone_lamp")))
+        step("a stone over the piece before the step: the way up is cut", lambda: sets((at(1, 2, 4), "stone")), ticks=8)
+        step("...and open again", lambda: sets((at(1, 2, 4), "air")), ticks=8)
+        step("the source goes", lambda: sets((at(-3, 1, 3), "air")), ticks=10)
+        step("...and comes back", lambda: sets((at(-3, 1, 3), "redstone_block")), ticks=6)
+        step("B clicks a single piece of dust twice: a dot, a cross", ticks=6,
+             action=lambda: (sets((at(-3, 1, 6), "redstone_wire")), lock.sync(), b.select(8), b.use(at(-3, 1, 6)), lock.sync(),
+                             b.use(at(-3, 1, 6))))
+        step("the stone under the step goes: the dust on it breaks", lambda: sets((at(1, 1, 5), "air")), ticks=8)
+        # Sixteen pieces: the last is dark. And two pistons that face one place, set off by one row of dust: which
+        # of them hears first is which goes out.
+        step("a long row, and pistons at its end that face each other", ticks=6,
+             action=lambda: (fill(at(-7, 1, 8), at(8, 1, 8), "minecraft:redstone_wire"),
+                             sets((at(8, 1, 7), "piston[facing=east]"), (at(10, 1, 7), "piston[facing=west]"),
+                                  (at(9, 1, 8), "redstone_wire"), (at(10, 1, 8), "redstone_wire"))))
+        step("a block of redstone at its far end... too far", lambda: sets((at(-8, 1, 8), "redstone_block")), ticks=8)
+        step("...and one beside its last pieces", lambda: sets((at(9, 1, 9), "redstone_block")), ticks=8)
+        step("that one goes", lambda: sets((at(9, 1, 9), "air")), ticks=8)
+        step("a second pair, north and south of the dust", ticks=6,
+             action=lambda: sets((at(4, 1, 7), "sticky_piston[facing=up]"), (at(4, 1, 9), "sticky_piston[facing=up]"),
+                                 (at(4, 3, 7), "stone"), (at(4, 3, 9), "stone")))
+        step("the near source again", lambda: sets((at(9, 1, 9), "redstone_block")), ticks=8)
+        step("...and gone", lambda: sets((at(9, 1, 9), "air")), ticks=10)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-8, 1, 1), at(12, 4, 10), "minecraft:air"),
+                             fill(at(-8, 0, 1), at(12, 0, 10), "minecraft:grass_block")))
+
+        section("diodes")
+        at = place(54)
+        step("a torch on a stone, lamps over it and beside it", ticks=6,
+             action=lambda: sets((at(0, 1, 3), "stone"), (at(0, 3, 3), "redstone_lamp"), (at(1, 2, 3), "redstone_lamp"),
+                                 (at(0, 2, 3), "redstone_torch"), (at(0, 1, 2), "lever[face=wall,facing=north]")))
+        step("B pulls the lever on the stone", lambda: (b.select(8), b.use(at(0, 1, 2))), ticks=10)
+        step("...and back", lambda: b.use(at(0, 1, 2)), ticks=10)
+        step("a torch on the wall of a block of redstone: off", lambda: sets((at(-2, 1, 3), "redstone_block"), (at(-2, 1, 4), "redstone_wall_torch[facing=south]")), ticks=6)
+        # A clock of one torch: it burns out.
+        step("a torch that powers its own block, by dust", ticks=60,
+             action=lambda: sets((at(3, 1, 5), "stone"), (at(3, 2, 5), "redstone_wire"), (at(4, 1, 5), "redstone_wall_torch[facing=east]"),
+                                 (at(4, 2, 5), "stone"), (at(4, 3, 5), "redstone_wire")))
+        step("...taken away", lambda: fill(at(3, 1, 5), at(4, 3, 5), "minecraft:air"), ticks=6)
+        step("repeaters of every delay behind one block of redstone, a lamp before each", ticks=14,
+             action=lambda: (sets(*[((at(-3 + i, 1, 8), "redstone_lamp")) for i in range(4)],
+                                  *[((at(-3 + i, 1, 7), f"repeater[facing=north,delay={i + 1}]")) for i in range(4)]),
+                             fill(at(-3, 1, 6), at(0, 1, 6), "minecraft:redstone_block")))
+        step("the blocks go", lambda: fill(at(-3, 1, 6), at(0, 1, 6), "minecraft:air"), ticks=14)
+        step("a pulse of two ticks into the slowest: it is stretched", ticks=2, action=lambda: sets((at(0, 1, 6), "redstone_block")))
+        step("...the pulse ends", lambda: sets((at(0, 1, 6), "air")), ticks=20)
+        step("a repeater that points into the side of the first: locked while it is on", ticks=8,
+             action=lambda: sets((at(-4, 1, 7), "repeater[facing=west]"), (at(-5, 1, 7), "redstone_block")))
+        step("the first one's source comes: it stays off", lambda: sets((at(-3, 1, 6), "redstone_block")), ticks=8)
+        step("the lock goes: now it turns on", lambda: sets((at(-5, 1, 7), "air")), ticks=10)
+        step("B clicks the first repeater: the next delay", lambda: b.use(at(-3, 1, 7)), ticks=4)
+        step("an observer that looks at a lamp, dust behind it", ticks=8,
+             action=lambda: sets((at(3, 1, 8), "redstone_lamp"), (at(5, 1, 8), "redstone_wire"), (at(4, 1, 8), "observer[facing=west]")))
+        step("the lamp is lit: the observer sees it", lambda: sets((at(3, 1, 9), "redstone_block")), ticks=10)
+        step("...and sees it go out", lambda: sets((at(3, 1, 9), "air")), ticks=14)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(6, 4, 10), "minecraft:air")))
+
+        section("comparator")
+        at = place(55)
+        full = ",".join('{Slot:%db,id:"minecraft:dirt",count:64}' % i for i in range(3))
+        step("a comparator behind a furnace with one stack, dust before it", ticks=8,
+             action=lambda: sets((at(-2, 1, 3), 'furnace{Items:[{Slot:0b,id:"minecraft:dirt",count:64}]}'),
+                                 (at(-1, 1, 3), "comparator[facing=west]"), (at(0, 1, 3), "redstone_wire")))
+        step("...and one behind a stone behind a full furnace", ticks=8,
+             action=lambda: sets((at(-2, 1, 5), "furnace{Items:[" + full + "]}"), (at(-1, 1, 5), "stone"),
+                                 (at(0, 1, 5), "comparator[facing=west]"), (at(1, 1, 5), "redstone_wire")))
+        step("a block of redstone at the side of the second", lambda: sets((at(0, 1, 6), "redstone_block")), ticks=8)
+        step("B clicks it: it subtracts", lambda: (b.select(8), b.use(at(0, 1, 5))), ticks=8)
+        step("the block at its side goes", lambda: sets((at(0, 1, 6), "air")), ticks=8)
+        step("a comparator behind a cake, a composter and a block of redstone", ticks=8,
+             action=lambda: sets((at(3, 1, 3), "cake[bites=2]"), (at(4, 1, 3), "comparator[facing=west]"), (at(5, 1, 3), "redstone_wire"),
+                                 (at(3, 1, 5), "composter[level=5]"), (at(4, 1, 5), "comparator[facing=west]"), (at(5, 1, 5), "redstone_wire"),
+                                 (at(3, 1, 7), "redstone_block"), (at(4, 1, 7), "comparator[facing=west]"), (at(5, 1, 7), "redstone_wire")))
+        step("the furnace goes: the comparator that read it is dark", lambda: sets((at(-2, 1, 3), "air")), ticks=8)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-4, 1, 1), at(6, 3, 8), "minecraft:air")))
+
+        section("switches")
+        at = place(56)
+        hotbar("kLever", "kStoneButton", "kOakButton", "kRedstoneLamp", "kStone", "kNoteBlock", "kCopperBulb", "kDaylightDetector")
+        step("B builds a lamp and puts a lever on top of it, a stone button on its west and a wooden one on its east", ticks=6,
+             action=lambda: (b.select(3), b.use(at(0, 0, 3)), b.select(0), b.use(at(0, 1, 3)), b.select(1), against(at(0, 1, 3), WEST),
+                             b.select(2), against(at(0, 1, 3), EAST)))
+        step("B pulls the lever", lambda: (b.select(8), b.use(at(0, 2, 3))), ticks=6)
+        step("...and back", lambda: b.use(at(0, 2, 3)), ticks=8)
+        step("B presses the stone button", lambda: b.use(at(-1, 1, 3)), ticks=30)
+        step("B presses the wooden one", lambda: b.use(at(1, 1, 3)), ticks=40)
+        step("B puts a lever under a stone, and one on its south side", ticks=6,
+             action=lambda: (b.select(4), b.use(at(3, 0, 3)), b.use(at(3, 1, 3)), b.dig(at(3, 1, 3)), lock.sync(), b.select(0),
+                             b.use(at(3, 2, 3), face=0, cursor=(0.5, 0.0, 0.5)), against(at(3, 2, 3), SOUTH)))
+        step("B breaks the lamp: what was on it goes", lambda: b.dig(at(0, 1, 3)), ticks=8)
+        step("B places a note block and a block of redstone beside it", ticks=6,
+             action=lambda: (b.select(5), b.use(at(-3, 0, 3)), lock.sync(), sets((at(-4, 1, 3), "redstone_block"))))
+        step("B tunes it twice, and hits it", lambda: (b.select(8), b.use(at(-3, 1, 3)), lock.sync(), b.use(at(-3, 1, 3)), lock.sync(),
+                                                       b.dig(at(-3, 1, 3))), ticks=6)
+        step("a stone under a second one: a drum", lambda: sets((at(-3, 1, 5), "stone"), (at(-3, 2, 5), "note_block"), (at(-4, 2, 5), "redstone_block")), ticks=6)
+        step("a copper bulb, and a signal three times", ticks=4, action=lambda: sets((at(2, 1, 6), "copper_bulb"), (at(3, 1, 6), "redstone_block")))
+        step("...off", lambda: sets((at(3, 1, 6), "air")), ticks=4)
+        step("...on", lambda: sets((at(3, 1, 6), "redstone_block")), ticks=4)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 3, 8), "minecraft:air")))
+
+        section("detectors")
+        at = place(57)
+        item = '{Item:{id:"minecraft:stone",count:1}}'
+        step("three plates, each with a lamp", ticks=4,
+             action=lambda: sets((at(-2, 1, 4), "redstone_lamp"), (at(0, 1, 4), "redstone_lamp"), (at(2, 1, 4), "redstone_lamp"),
+                                 (at(-2, 1, 3), "oak_pressure_plate"), (at(0, 1, 3), "stone_pressure_plate"),
+                                 (at(2, 1, 3), "light_weighted_pressure_plate")))
+        step("an item falls on each", ticks=30,
+             action=lambda: [console("summon item {} {} {} {}".format(at(x, 0, 0)[0] + 0.5, at(0, 2, 0)[1] + 0.5, at(0, 0, 3)[2] + 0.5, item)) for x in (-2, 0, 2)])
+        step("an armor stand on the stone one and on the weighted one", ticks=30,
+             action=lambda: [console("summon armor_stand {} {} {}".format(at(x, 0, 0)[0] + 0.5, at(0, 1, 0)[1], at(0, 0, 3)[2] + 0.5)) for x in (0, 2)])
+        step("all of them gone", lambda: console("kill @e[type=!minecraft:player]"), ticks=40)
+        step("string between two hooks", ticks=6,
+             action=lambda: sets((at(-3, 1, 6), "stone"), (at(2, 1, 6), "stone"), (at(2, 1, 7), "redstone_lamp"),
+                                 (at(-2, 1, 6), "tripwire_hook[facing=east]"), (at(1, 1, 6), "tripwire_hook[facing=west]"),
+                                 (at(-1, 1, 6), "tripwire"), (at(0, 1, 6), "tripwire")))
+        step("an item on the string", ticks=20,
+             action=lambda: console("summon item {} {} {} {}".format(at(-1, 0, 0)[0] + 0.5, at(0, 1, 0)[1] + 0.3, at(0, 0, 6)[2] + 0.5, item)))
+        step("...gone", lambda: console("kill @e[type=minecraft:item]"), ticks=24)
+        step("a piece of the string is taken away", lambda: sets((at(-1, 1, 6), "air")), ticks=24)
+        # (It looks every twentieth tick of the game's time, which is no two servers' the same: what it comes to is
+        # compared, not when.)
+        step("a daylight detector at noon", ticks=60, about=[at(4, 1, 6)],
+             action=lambda: (console("time set noon"), sets((at(4, 1, 6), "daylight_detector"))))
+        step("...in the evening", lambda: console("time set 12500"), ticks=60, about=[at(4, 1, 6)])
+        step("...at midnight", lambda: console("time set midnight"), ticks=60, about=[at(4, 1, 6)])
+        step("...in the morning", lambda: console("time set 23500"), ticks=60, about=[at(4, 1, 6)])
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("time set noon"), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 3, 8), "minecraft:air")))
+
+        section("pistons")
+        at = place(58)
+        step("a piston with a stone before it, and a sticky one", ticks=4,
+             action=lambda: sets((at(-3, 1, 3), "piston[facing=east]"), (at(-2, 1, 3), "stone"),
+                                 (at(-3, 1, 6), "sticky_piston[facing=east]"), (at(-2, 1, 6), "stone")))
+        step("a signal to both", lambda: sets((at(-3, 1, 4), "redstone_block"), (at(-3, 1, 7), "redstone_block")), ticks=8)
+        step("...and away", lambda: sets((at(-3, 1, 4), "air"), (at(-3, 1, 7), "air")), ticks=8)
+        step("a pulse of one tick: the sticky one leaves its block", ticks=1, action=lambda: sets((at(-3, 1, 7), "redstone_block")))
+        step("...the pulse ends", lambda: sets((at(-3, 1, 7), "air")), ticks=10)
+        step("twelve stones before one piston, thirteen before another", ticks=4,
+             action=lambda: (sets((at(-6, 2, 9), "piston[facing=east]"), (at(-6, 4, 9), "piston[facing=east]")),
+                             fill(at(-5, 2, 9), at(6, 2, 9), "minecraft:stone"), fill(at(-5, 4, 9), at(7, 4, 9), "minecraft:stone")))
+        step("a signal to both", lambda: sets((at(-6, 3, 9), "redstone_block")), ticks=8)
+        step("what a piston breaks, what it does not move, what it moves", ticks=4,
+             action=lambda: sets((at(2, 1, 3), "piston[facing=south]"), (at(2, 1, 4), "dandelion"),
+                                 (at(4, 1, 3), "piston[facing=south]"), (at(4, 1, 4), "obsidian"),
+                                 (at(6, 1, 3), "piston[facing=south]"), (at(6, 1, 4), "furnace"),
+                                 (at(8, 1, 3), "piston[facing=south]"), (at(8, 1, 4), "redstone_lamp"), (at(8, 1, 6), "redstone_block")))
+        step("a signal to the four", lambda: fill(at(2, 2, 3), at(8, 2, 3), "minecraft:redstone_block"), ticks=8)
+        step("a sticky piston with slime: what clings to it comes along", ticks=4,
+             action=lambda: sets((at(0, 1, 6), "sticky_piston[facing=up]"), (at(0, 2, 6), "slime_block"), (at(1, 2, 6), "stone"),
+                                 (at(0, 3, 6), "stone"), (at(-1, 2, 6), "honey_block")))
+        step("up", lambda: sets((at(0, 1, 7), "redstone_block")), ticks=8)
+        step("down", lambda: sets((at(0, 1, 7), "air")), ticks=8)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-7, 1, 1), at(10, 5, 10), "minecraft:air")))
+
+        section("hoppers")
+        at = place(59)
+        step("a chest of three stones over a hopper over a barrel, a comparator on the barrel", ticks=4,
+             action=lambda: sets((at(0, 1, 3), "barrel"), (at(1, 1, 3), "comparator[facing=west]"), (at(2, 1, 3), "redstone_wire"),
+                                 (at(0, 2, 3), "hopper[facing=down]")))
+        step("the chest is set", lambda: sets((at(0, 3, 3), 'chest{Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')), ticks=40)
+        step("a dropper that points at a hopper, and one that points at nothing", ticks=4,
+             action=lambda: sets((at(-3, 1, 5), "hopper[facing=east]"), (at(-2, 1, 5), "comparator[facing=west]"), (at(-1, 1, 5), "redstone_wire"),
+                                 (at(-3, 2, 5), 'dropper[facing=down]{Items:[{Slot:4b,id:"minecraft:dirt",count:2}]}'),
+                                 (at(3, 1, 5), 'dropper[facing=up]{Items:[{Slot:0b,id:"minecraft:dirt",count:1}]}')))
+        step("a signal to the first: its item goes into the hopper", lambda: sets((at(-4, 2, 5), "redstone_block")), ticks=14)
+        # (Which way the item is thrown is drawn. And vanilla tells of a new entity where it is made - ChunkMap.addEntity -
+        # so before the click and the smoke of the dropper that made it; here the tracker tells at the end of the tick.)
+        step("a signal to the second: its item is thrown out", lambda: sets((at(4, 1, 5), "redstone_block")), ticks=14, chance=True)
+        step("a dispenser with TNT", ticks=4,
+             action=lambda: sets((at(-2, 1, 8), 'dispenser[facing=up]{Items:[{Slot:0b,id:"minecraft:tnt",count:1}]}')))
+        step("...set off", lambda: sets((at(-3, 1, 8), "redstone_block")), ticks=8)
+        step("the fuse burns", ticks=90, loose=True)
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 4, 9), "minecraft:air")))
+
+        section("rails")
+        at = place(60)
+        hotbar("kRail", "kPoweredRail", "kStone", "kLever", "kDetectorRail", "kActivatorRail")
+        step("B lays three rails in a row to the south", ticks=4,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), b.use(at(0, 0, 4)), b.use(at(0, 0, 5))))
+        step("...one east of the last: a curve", lambda: b.use(at(1, 0, 5)), ticks=4)
+        step("...one west of it: a junction", lambda: b.use(at(-1, 0, 5)), ticks=4)
+        step("B puts a lever beside the junction, and pulls it: the curve turns", ticks=6,
+             action=lambda: (b.select(3), b.use(at(0, 0, 6)), lock.sync(), b.select(8), b.use(at(0, 1, 6))))
+        step("...and back", lambda: b.use(at(0, 1, 6)), ticks=6)
+        step("a stone east of the row and a rail on it: the one before it climbs", ticks=6,
+             action=lambda: (b.select(2), b.use(at(2, 0, 5)), b.select(0), b.use(at(2, 1, 5))))
+        step("B breaks that stone: the rail on it goes, and the slope lies down", lambda: b.dig(at(2, 1, 5)), ticks=8)
+        step("B lays a rail west and one east of an empty place, looking south, then one between", ticks=6,
+             action=lambda: (b.select(0), b.use(at(-3, 0, 8)), b.use(at(-1, 0, 8)), b.use(at(-2, 0, 8))))
+        step("eleven powered rails in a row, laid by B from west to east", ticks=6,
+             action=lambda: (b.select(1), [b.use(at(-5 + i, 0, 10)) for i in range(11)]))
+        step("a block of redstone at the western end: nine of them are on", lambda: sets((at(-6, 1, 10), "redstone_block")), ticks=6)
+        step("...and one at the eastern end: all of them", lambda: sets((at(6, 1, 10), "redstone_block")), ticks=6)
+        step("the western one goes", lambda: sets((at(-6, 1, 10), "air")), ticks=6)
+        step("B breaks the rail in the middle", lambda: b.dig(at(0, 1, 10)), ticks=6)
+        step("the eastern one goes", lambda: sets((at(6, 1, 10), "air")), ticks=6)
+        step("a detector rail that is set pressed comes up; activator rails and a slope of powered ones, by the console", ticks=6,
+             action=lambda: sets((at(-3, 1, 12), "redstone_lamp"), (at(-4, 1, 12), "detector_rail[powered=true]"),
+                                 (at(0, 1, 12), "activator_rail"), (at(1, 1, 12), "activator_rail"), (at(2, 1, 12), "stone"),
+                                 (at(2, 2, 12), "powered_rail"), (at(3, 2, 12), "stone"), (at(3, 3, 12), "powered_rail"),
+                                 (at(-1, 1, 12), "redstone_torch")))
+        step("the torch goes", lambda: sets((at(-1, 1, 12), "air")), ticks=6)
+        step("two pistons, one over the other: rails that ride on stones", ticks=4,
+             action=lambda: sets((at(-4, 1, 14), "piston[facing=east]"), (at(-3, 1, 14), "stone"), (at(-3, 2, 14), "stone"),
+                                 (at(-4, 2, 14), "piston[facing=east]"), (at(-2, 1, 14), "stone"), (at(-1, 1, 14), "stone"),
+                                 (at(-2, 2, 14), "rail"), (at(-1, 2, 14), "rail")))
+        step("...pushed: the rails stay", lambda: sets((at(-4, 3, 14), "redstone_block")), ticks=10)
+        step("a piston, a rail before it and a hole in the floor before that", ticks=4,
+             action=lambda: sets((at(3, 1, 14), "piston[facing=east]"), (at(4, 1, 14), "powered_rail[shape=east_west]"),
+                                 (at(5, 0, 14), "air")))
+        step("...pushed: the rail goes", lambda: sets((at(3, 2, 14), "redstone_block")), ticks=10)
+        step("the console clears the place", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-7, 1, 1), at(8, 4, 15), "minecraft:air"),
+                             sets((at(5, 0, 14), "grass_block"))))
+
+        section("crafter")
+        at = place(61)
+        log = '{Slot:0b,id:"minecraft:oak_log",count:2}'
+        cake = ",".join('{Slot:%db,id:"minecraft:%s",count:1}' % (i, what) for i, what in enumerate(
+            ["milk_bucket", "milk_bucket", "milk_bucket", "sugar", "egg", "sugar", "wheat", "wheat", "wheat"]))
+        step("a crafter with logs that faces a barrel, a comparator behind each", ticks=6,
+             action=lambda: sets((at(-2, 1, 3), "barrel"), (at(-2, 1, 4), "comparator[facing=north]"), (at(-2, 1, 5), "redstone_wire"),
+                                 (at(-3, 1, 4), "comparator[facing=north]"), (at(-3, 1, 5), "redstone_wire"),
+                                 (at(-3, 1, 3), "crafter[orientation=east_up]{Items:[" + log + "]}")))
+        step("a signal: four ticks on it crafts, and shows it for six", lambda: sets((at(-3, 2, 3), "redstone_block")), ticks=14)
+        step("...off and on again: the second log", ticks=2, action=lambda: sets((at(-3, 2, 3), "air")))
+        step("...on", lambda: sets((at(-3, 2, 3), "redstone_block")), ticks=14)
+        step("...and once more, with nothing to make", ticks=2, action=lambda: sets((at(-3, 2, 3), "air")))
+        step("...on", lambda: sets((at(-3, 2, 3), "redstone_block")), ticks=8)
+        step("a crafter that faces nothing makes a cake: it and three buckets lie before it", ticks=4,
+             action=lambda: sets((at(2, 1, 3), "crafter[orientation=south_up]{Items:[" + cake + "]}"),
+                                 (at(2, 1, 2), "comparator[facing=south]"), (at(2, 1, 1), "redstone_wire")))
+        step("...its signal", lambda: sets((at(2, 2, 3), "redstone_block")), ticks=12, chance=True)
+        step("a crafter with shut slots: a comparator counts them; one that comes held crafts by itself", ticks=10,
+             action=lambda: sets((at(5, 1, 3), "crafter[orientation=up_north]{disabled_slots:[I;0,1,2,8]," +
+                                               "Items:[{Slot:2b,id:\"minecraft:stone\",count:1}]}"),
+                                 (at(5, 1, 4), "comparator[facing=north]"), (at(5, 1, 5), "redstone_wire")))
+        step("a crafter into a crafter, one by one", ticks=4,
+             action=lambda: sets((at(-2, 1, 8), "crafter[orientation=west_up]"), (at(-2, 1, 9), "comparator[facing=north]"),
+                                 (at(-2, 1, 10), "redstone_wire"),
+                                 (at(-3, 1, 8), "crafter[orientation=east_up]{Items:[{Slot:4b,id:\"minecraft:oak_log\",count:1}]}")))
+        step("...its signal", lambda: sets((at(-3, 2, 8), "redstone_block")), ticks=12)
+        step("a hopper fills a crafter: evenly, and not the shut slots", ticks=4,
+             action=lambda: sets((at(3, 1, 8), "crafter[orientation=north_up]{disabled_slots:[I;0,1,2,3,4,5]}"),
+                                 (at(3, 1, 9), "comparator[facing=north]"), (at(3, 1, 10), "redstone_wire")))
+        step("...the hopper", ticks=60,
+             action=lambda: sets((at(3, 2, 8), 'hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:stone",count:6}]}')))
+        hotbar("kCrafter", "kStone")
+        step("B places a crafter looking level, then one looking down and one looking up", ticks=6,
+             action=lambda: (b.select(0), b.look(0.0, 0.0), b.use(at(-1, 0, 2)), lock.sync(), b.look(0.0, 90.0), b.use(at(0, 0, 2)),
+                             lock.sync(), b.select(1), b.use(at(1, 0, 2)), b.use(at(1, 1, 2)), b.use(at(1, 2, 2)), lock.sync(),
+                             b.dig(at(1, 2, 2)), lock.sync(), b.select(0), b.look(90.0, -90.0),
+                             b.use(at(1, 3, 2), face=0, cursor=(0.5, 0.0, 0.5)), b.look(0.0, 0.0)))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(6, 4, 10), "minecraft:air")))
 
     section("tnt")
     at = place(6)

@@ -110,6 +110,7 @@ struct Inventory {
 struct Containers {
     ItemStack* chest[2] = {nullptr, nullptr};  // ChestMenu: 27 stacks each; [1] is the second half of a double chest
     Furnace* furnace = nullptr;                // FurnaceMenu
+    Chest* crafter = nullptr;                  // CrafterMenu: the crafter whose nine stacks chest[0] is
 };
 
 class Menu {
@@ -145,7 +146,12 @@ class Menu {
     // ---- opening and closing
     // ServerPlayer.openMenu's new menu: a ChestMenu of `rows` rows, a FurnaceMenu, a
     // CraftingMenu. The player's own menu must be the one open (close() first).
-    void open(Kind kind, u32 container_id, u32 rows = 0);
+    // (`slots`: of a ChestMenu's kin whose container is no rows of nine - a hopper's five.)
+    void open(Kind kind, u32 container_id, u32 rows = 0, u32 slots = 0, bool crafter = false);
+    // CrafterMenu: a ChestMenu of nine slots in all but a slot behind the inventory's that shows what the nine make,
+    // slots that can be shut, and ten numbers (CrafterBlockEntity.containerData).
+    bool crafter() const { return kind_ == Kind::kChest && crafter_; }
+    static constexpr u32 kCrafterData = 10;
     // ServerPlayer.doCloseContainer: AbstractContainerMenu.removed of the open menu - the cursor
     // (and a crafting grid) go back into the inventory, or out into the world - after which the
     // player's own menu is the open one again and knows what the client holds of the inventory.
@@ -190,7 +196,8 @@ class Menu {
 
   private:
     // The kinds of slot there are (Slot and its subclasses).
-    enum class SlotKind : u8 { kResult, kCraft, kArmor, kPlain, kOffhand, kInput, kFuel, kOutput };
+    // (kShown: NonInteractiveResultSlot - what a crafter would make, to look at.)
+    enum class SlotKind : u8 { kResult, kCraft, kArmor, kPlain, kOffhand, kInput, kFuel, kOutput, kShown };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a
     // drag.
@@ -200,7 +207,7 @@ class Menu {
         u64 known[2] = {0, 0};  // bit = slot: remote[slot] is what the client holds
         bool carried_known = false;
         u32 state_id = 0;
-        i32 remote_data[Furnace::kDataCount] = {0, 0, 0, 0};
+        i32 remote_data[kCrafterData] = {};  // (a furnace's four, a crafter's ten)
         // A drag over several slots (QUICK_CRAFT) arrives as start, one click per slot, end.
         u64 quickcraft_slots[2] = {0, 0};
         u8 quickcraft_status = 0;
@@ -238,7 +245,10 @@ class Menu {
 
     Kind kind_ = Kind::kInventory;
     u8 container_id_ = 0;
-    u8 rows_ = 0;             // ChestMenu.containerRows
+    u8 rows_ = 0;   // ChestMenu.containerRows
+    u8 slots_ = 0;  // ...and how many slots its container has: rows of nine, or a hopper's five
+    bool crafter_ = false;
+    ItemStack shown_;         // the last slot of a CrafterMenu
     Containers c_;            // of the operation in progress, or of the last one
     ItemStack result_;        // slot 0 of the player's own menu
     ItemStack table_[9];      // the 3x3 grid of an open CraftingMenu, row by row

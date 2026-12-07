@@ -279,7 +279,7 @@ void Game::explosion_hit(BlockState state, BlockPos pos) {
         }
         case block_kind::kCandle:
         case block_kind::kCandleCake: candle_blown(state, pos); break;  // AbstractCandleBlock.onExplosionHit
-        default: break;
+        default: redstone_explosion_hit(state, info, pos); break;       // server/switches.cpp
     }
 }
 

@@ -202,6 +202,7 @@ void Game::run(const std::atomic<bool>& stop) {
             // then the block ticks that are due, the fluids' after them, then
             // (ServerChunkCache.tickChunks) the random ticks.
             world_.set_time(++time_);
+            handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
             run_random_ticks();
@@ -230,6 +231,7 @@ void Game::run(const std::atomic<bool>& stop) {
         tracker_.tick(out_.data());
         track_ns += base::now_ns() - t1;
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities
+        handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
             tick_entities();
@@ -245,6 +247,10 @@ void Game::run(const std::atomic<bool>& stop) {
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
+            if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
+            if (UNLIKELY(!hopper_order_.empty())) tick_hoppers();
+            if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
+            if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
             if (UNLIKELY(!editing_signs_.empty())) tick_signs();
         }
         tick_players();
@@ -1063,6 +1069,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kContainerClose: {
             sb::ContainerClose::decode(rd);
             if (rd.ok) on_container_close(pi);
+            break;
+        }
+        case sbid::kContainerSlotStateChanged: {
+            const auto s = sb::ContainerSlotStateChanged::decode(rd);
+            if (rd.ok) on_container_slot_state(pi, s);
             break;
         }
         case sbid::kPlayerAction: {

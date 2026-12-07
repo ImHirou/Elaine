@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1068 blocks today. This file is that list, block class by block class,
+of what is **done**: 1141 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -40,7 +40,7 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] The particles and the sound of a block breaking, for the others (level event 2001)
 - [x] The sound of a block being placed, for the others (`sound`)
 - [ ] Fluids: water and lava that flow, fluid ticks, waterlogged blocks that ask for them
-- [ ] Redstone signals beyond the block of redstone
+- [x] Redstone signals (`SignalGetter`), dust in vanilla's order, block events, pistons
 - [ ] The time of day and the weather: light that changes with them, rain and snow on blocks (`tickPrecipitation`)
 - [ ] Experience orbs: a furnace's stored experience, ores blown up by a player's TNT
 - [x] Item physics: dropped and spilled items fall and are pushed by explosions
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (108 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (116 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -331,7 +331,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   oak_leaves, birch_leaves, jungle_leaves, acacia_leaves, dark_oak_leaves
 - [x] **WeatheringCopperBarsBlock** (4) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   copper_bars, exposed_copper_bars, weathered_copper_bars, oxidized_copper_bars
-- [ ] **WeatheringCopperBulbBlock** (4) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `isRandomlyTicking`, `neighborChanged`, `onPlace`, `randomTick`  
+- [x] **WeatheringCopperBulbBlock** (4) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `isRandomlyTicking`, `neighborChanged`, `onPlace`, `randomTick`  
   copper_bulb, exposed_copper_bulb, weathered_copper_bulb, oxidized_copper_bulb
 - [x] **WeatheringCopperChainBlock** (4) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   copper_chain, exposed_copper_chain, weathered_copper_chain, oxidized_copper_chain
@@ -351,7 +351,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   copper_trapdoor, exposed_copper_trapdoor, weathered_copper_trapdoor, oxidized_copper_trapdoor
 - [x] **WeatheringLanternBlock** (4) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   copper_lantern, exposed_copper_lantern, weathered_copper_lantern, oxidized_copper_lantern
-- [ ] **WeatheringLightningRodBlock** (4) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `isSignalSource`, `onPlace`, `ownSignal`, `randomTick`, `tick`, `updateShape`  
+- [x] **WeatheringLightningRodBlock** (4) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `isSignalSource`, `onPlace`, `ownSignal`, `randomTick`, `tick`, `updateShape`  
   lightning_rod, exposed_lightning_rod, weathered_lightning_rod, oxidized_lightning_rod
 - [x] **AttachedStemBlock** (2) - `canSurvive`, `getCloneItemStack`, `updateShape`  
   attached_pumpkin_stem, attached_melon_stem
@@ -438,7 +438,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
 - [x] **WeepingVinesPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getStateForPlacement`, `tick`, `updateShape`  
   weeping_vines_plant
 
-## 7. Blocks that answer a click without a menu (128 of 136 blocks)
+## 7. Blocks that answer a click without a menu (136 of 136 blocks)
 
 Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand changes, the block changes state, a sound plays.
 
@@ -454,9 +454,9 @@ Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand 
   candle_cake, white_candle_cake, orange_candle_cake, magenta_candle_cake, light_blue_candle_cake, yellow_candle_cake, lime_candle_cake, pink_candle_cake, gray_candle_cake, light_gray_candle_cake, cyan_candle_cake, purple_candle_cake, blue_candle_cake, brown_candle_cake, green_candle_cake, red_candle_cake, black_candle_cake
 - [x] **FenceGateBlock** (13) - `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `updateShape`, `useWithoutItem`  
   oak_fence_gate, spruce_fence_gate, birch_fence_gate, jungle_fence_gate, acacia_fence_gate, cherry_fence_gate, dark_oak_fence_gate, pale_oak_fence_gate, mangrove_fence_gate, poplar_fence_gate, bamboo_fence_gate, crimson_fence_gate, warped_fence_gate
-- [ ] **CopperBulbBlock** (4) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`  
+- [x] **CopperBulbBlock** (4) - `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`  
   waxed_copper_bulb, waxed_exposed_copper_bulb, waxed_weathered_copper_bulb, waxed_oxidized_copper_bulb
-- [ ] **LightningRodBlock** (4) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `isSignalSource`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
+- [x] **LightningRodBlock** (4) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `isSignalSource`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
   waxed_lightning_rod, waxed_exposed_lightning_rod, waxed_weathered_lightning_rod, waxed_oxidized_lightning_rod
 - [x] **CakeBlock** (1) - `canSurvive`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `updateShape`, `useItemOn`, `useWithoutItem`  
   cake
@@ -484,7 +484,7 @@ Needs: The menu classes and their recipes: `AnvilMenu`, `GrindstoneMenu`, `LoomM
 - [ ] **StonecutterBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
   stonecutter
 
-## 9. Block entities: containers (7 of 49 blocks)
+## 9. Block entities: containers (12 of 49 blocks)
 
 Needs: The chest's machinery again - a block entity with stacks, a menu, what the client is told - plus each one's own tick or rule: hoppers move items, shulker boxes keep theirs when broken (stacks inside stacks).
 
@@ -504,15 +504,15 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   brewing_stand
 - [ ] **ChiseledBookShelfBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   chiseled_bookshelf
-- [ ] **CrafterBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `setPlacedBy`, `tick`, `triggerEvent`, `useWithoutItem`  
+- [x] **CrafterBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `setPlacedBy`, `tick`, `triggerEvent`, `useWithoutItem`  
   crafter
-- [ ] **DispenserBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `tick`, `triggerEvent`, `useWithoutItem`  
+- [x] **DispenserBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `tick`, `triggerEvent`, `useWithoutItem`  
   dispenser
-- [ ] **DropperBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `tick`, `triggerEvent`, `useWithoutItem`  
+- [x] **DropperBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `tick`, `triggerEvent`, `useWithoutItem`  
   dropper
 - [ ] **EnderChestBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   ender_chest
-- [ ] **HopperBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `entityInside`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`, `triggerEvent`, `useWithoutItem`  
+- [x] **HopperBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `entityInside`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`, `triggerEvent`, `useWithoutItem`  
   hopper
 - [ ] **JukeboxBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   jukebox
@@ -520,10 +520,10 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   lectern
 - [x] **SmokerBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useWithoutItem`  
   smoker
-- [ ] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
+- [x] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (68 of 132 blocks)
+## 10. Block entities: what a client is shown (69 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
@@ -561,7 +561,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   enchanting_table
 - [ ] **PiglinWallSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   piglin_wall_head
-- [ ] **PistonHeadBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getCloneItemStack`, `neighborChanged`, `playerWillDestroy`, `updateShape`  
+- [x] **PistonHeadBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getCloneItemStack`, `neighborChanged`, `playerWillDestroy`, `updateShape`  
   piston_head
 - [ ] **PlayerHeadBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   player_head
@@ -584,51 +584,51 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
 - [ ] **WitherWallSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `setPlacedBy`, `triggerEvent`  
   wither_skeleton_wall_skull
 
-## 11. Redstone (1 of 52 blocks)
+## 11. Redstone (52 of 52 blocks)
 
-Needs: Signals (`SignalGetter`) beyond "is there a block of redstone beside me". Neighbour updates in vanilla's order and scheduled ticks are there; TNT and the lamp ask for a neighbour signal, a block of redstone is the one source so far.
+Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/redstone.md). Left for the systems that are not there: what flies (an arrow on a button or a target, what a dispenser shoots), what rides (a detector rail feels nothing), lightning on a rod, and most of what a dispenser does with an item but drop it.
 
-- [ ] **ButtonBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `tick`, `updateShape`, `useWithoutItem`  
+- [x] **ButtonBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `tick`, `updateShape`, `useWithoutItem`  
   stone_button, oak_button, spruce_button, birch_button, jungle_button, acacia_button, cherry_button, dark_oak_button, pale_oak_button, mangrove_button, poplar_button, bamboo_button, crimson_button, warped_button, polished_blackstone_button
-- [ ] **PressurePlateBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `isPossibleToRespawnInThis`, `isSignalSource`, `ownSignal`, `tick`, `updateShape`  
+- [x] **PressurePlateBlock** (15) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `isPossibleToRespawnInThis`, `isSignalSource`, `ownSignal`, `tick`, `updateShape`  
   stone_pressure_plate, oak_pressure_plate, spruce_pressure_plate, birch_pressure_plate, jungle_pressure_plate, acacia_pressure_plate, cherry_pressure_plate, dark_oak_pressure_plate, pale_oak_pressure_plate, mangrove_pressure_plate, poplar_pressure_plate, bamboo_pressure_plate, crimson_pressure_plate, warped_pressure_plate, polished_blackstone_pressure_plate
-- [ ] **PistonBaseBlock** (2) - `getStateForPlacement`, `neighborChanged`, `onPlace`, `setPlacedBy`, `triggerEvent`  
+- [x] **PistonBaseBlock** (2) - `getStateForPlacement`, `neighborChanged`, `onPlace`, `setPlacedBy`, `triggerEvent`  
   sticky_piston, piston
-- [ ] **PoweredRailBlock** (2) - `affectNeighborsAfterRemoval`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onPlace`, `updateShape`  
+- [x] **PoweredRailBlock** (2) - `affectNeighborsAfterRemoval`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onPlace`, `updateShape`  
   powered_rail, activator_rail
-- [ ] **WeightedPressurePlateBlock** (2) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `isPossibleToRespawnInThis`, `isSignalSource`, `ownSignal`, `tick`, `updateShape`  
+- [x] **WeightedPressurePlateBlock** (2) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getDirectSignal`, `isPossibleToRespawnInThis`, `isSignalSource`, `ownSignal`, `tick`, `updateShape`  
   light_weighted_pressure_plate, heavy_weighted_pressure_plate
-- [ ] **ComparatorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `setPlacedBy`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
+- [x] **ComparatorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `setPlacedBy`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   comparator
-- [ ] **DaylightDetectorBlock** (1, *block entity*) - `getMenuProvider`, `isSignalSource`, `ownSignal`, `triggerEvent`, `useWithoutItem`  
+- [x] **DaylightDetectorBlock** (1, *block entity*) - `getMenuProvider`, `isSignalSource`, `ownSignal`, `triggerEvent`, `useWithoutItem`  
   daylight_detector
-- [ ] **DetectorRailBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
+- [x] **DetectorRailBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `entityInside`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
   detector_rail
-- [ ] **LeverBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `updateShape`, `useWithoutItem`  
+- [x] **LeverBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `onExplosionHit`, `ownSignal`, `updateShape`, `useWithoutItem`  
   lever
-- [ ] **MovingPistonBlock** (1, *block entity*) - `destroy`, `getCloneItemStack`, `getDrops`, `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
+- [x] **MovingPistonBlock** (1, *block entity*) - `destroy`, `getCloneItemStack`, `getDrops`, `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
   moving_piston
-- [ ] **NoteBlock** (1) - `attack`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
+- [x] **NoteBlock** (1) - `attack`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
   note_block
-- [ ] **ObserverBlock** (1) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `onPlace`, `ownSignal`, `shouldRedstoneWireConnectTo`, `tick`, `updateShape`  
+- [x] **ObserverBlock** (1) - `affectNeighborsAfterRemoval`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `onPlace`, `ownSignal`, `shouldRedstoneWireConnectTo`, `tick`, `updateShape`  
   observer
-- [ ] **RailBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onPlace`, `updateShape`  
+- [x] **RailBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `neighborChanged`, `onPlace`, `updateShape`  
   rail
 - [x] **RedstoneLampBlock** (1) - `getStateForPlacement`, `neighborChanged`, `tick`  
   redstone_lamp
-- [ ] **RedstoneTorchBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
+- [x] **RedstoneTorchBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
   redstone_torch
-- [ ] **RedstoneWallTorchBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
+- [x] **RedstoneWallTorchBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `tick`, `updateShape`  
   redstone_wall_torch
-- [ ] **RedstoneWireBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `shouldRedstoneWireConnectTo`, `updateIndirectNeighbourShapes`, `updateShape`, `useWithoutItem`  
+- [x] **RedstoneWireBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `shouldRedstoneWireConnectTo`, `updateIndirectNeighbourShapes`, `updateShape`, `useWithoutItem`  
   redstone_wire
-- [ ] **RepeaterBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `setPlacedBy`, `shouldRedstoneWireConnectTo`, `tick`, `updateShape`, `useWithoutItem`  
+- [x] **RepeaterBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getSignal`, `getStateForPlacement`, `isSignalSource`, `neighborChanged`, `onPlace`, `ownSignal`, `setPlacedBy`, `shouldRedstoneWireConnectTo`, `tick`, `updateShape`, `useWithoutItem`  
   repeater
-- [ ] **TargetBlock** (1) - `isSignalSource`, `onPlace`, `onProjectileHit`, `ownSignal`, `tick`  
+- [x] **TargetBlock** (1) - `isSignalSource`, `onPlace`, `onProjectileHit`, `ownSignal`, `tick`  
   target
-- [ ] **TripWireBlock** (1) - `affectNeighborsAfterRemoval`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `tick`, `updateShape`  
+- [x] **TripWireBlock** (1) - `affectNeighborsAfterRemoval`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `tick`, `updateShape`  
   tripwire
-- [ ] **TripWireHookBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `tick`, `updateShape`  
+- [x] **TripWireHookBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `tick`, `updateShape`  
   tripwire_hook
 
 ## 12. Portals and technical blocks (0 of 10 blocks)

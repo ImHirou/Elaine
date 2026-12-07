@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "server/clock.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <iterator>
 
 #include PROTO_GEN_TIMELINES_HPP
@@ -36,10 +38,51 @@ i64 time_to_move_to(const tl::Marker& m, i64 total_ticks) {
     return total_ticks + (duration > 0 ? duration : m.period + duration);
 }
 
+// EasingType.CubicBezier.apply: the curve's y where its x is `x` - by Newton's method, four steps of at most a
+// quarter each, then by halving - in floats, as written.
+struct Bezier {
+    float xa, xb, xc, ya, yb, yc;  // CubicCurve of x and of y: curveFromControls
+    explicit Bezier(const float c[4])
+        : xa(((3.0f * c[0]) - (3.0f * c[2])) + 1.0f),
+          xb((-6.0f * c[0]) + (3.0f * c[2])),
+          xc(3.0f * c[0]),
+          ya(((3.0f * c[1]) - (3.0f * c[3])) + 1.0f),
+          yb((-6.0f * c[1]) + (3.0f * c[3])),
+          yc(3.0f * c[1]) {}
+    static float curve(float a, float b, float c, float t) { return ((((a * t) + b) * t) + c) * t; }
+    float apply(float x) const {
+        float t = x;
+        bool solved = false;
+        for (int i = 0; i < 4; ++i) {
+            const float error = curve(xa, xb, xc, t) - x;
+            if (std::fabs(error) < 1.0e-5f) {
+                solved = true;
+                break;
+            }
+            const float gradient = ((((3.0f * xa) * t) + (2.0f * xb)) * t) + xc;
+            if (gradient < 1.0e-5f) break;
+            t = t - std::clamp(error / gradient, -0.25f, 0.25f);
+        }
+        if (!solved) {  // solveTBisect
+            float t0 = 0.0f, t1 = 1.0f;
+            while (t0 < t1) {
+                const float error = curve(xa, xb, xc, t) - x;
+                if (std::fabs(error) < 1.0e-5f) break;
+                if (error < 0.0f)
+                    t0 = t;
+                else
+                    t1 = t;
+                t = (t1 + t0) / 2.0f;
+            }
+        }
+        return curve(ya, yb, yc, t);
+    }
+};
+
 // KeyframeTrackSampler.sample for a track that repeats: the keyframes, one segment from the
 // last (a period back) to the first and one from the last to the first a period on
-// (bakeSegments); linear in between (EasingType.LINEAR, Mth.lerp) - in floats, as written.
-float sample(const tl::Keyframe* keys, u32 n, i32 period, i64 ticks) {
+// (bakeSegments); linear in between (EasingType.LINEAR, Mth.lerp) - or eased - in floats, as written.
+float sample(const tl::Keyframe* keys, u32 n, i32 period, i64 ticks, const Bezier* ease = nullptr) {
     const i64 at = ((ticks % period) + period) % period;  // Math.floorMod
     // getSegmentAt: the first segment that ends after `at`, the last one if none does.
     i32 from_ticks = keys[n - 1].ticks - period, to_ticks = keys[0].ticks;
@@ -53,7 +96,8 @@ float sample(const tl::Keyframe* keys, u32 n, i32 period, i64 ticks) {
     }
     if (at <= from_ticks) return from;
     if (at >= to_ticks) return to;
-    const float alpha = static_cast<float>(at - from_ticks) / static_cast<float>(to_ticks - from_ticks);
+    float alpha = static_cast<float>(at - from_ticks) / static_cast<float>(to_ticks - from_ticks);
+    if (ease) alpha = ease->apply(alpha);
     return from + alpha * (to - from);
 }
 
@@ -120,6 +164,14 @@ i32 sky_darken(i64 overworld_ticks) {
     if (level < 0.0f) level = 0.0f;
     if (level > kSkyLightDefault) level = kSkyLightDefault;
     return static_cast<i32>(15.0f - level);
+}
+
+// EnvironmentAttributeSystem.getValue(SUN_ANGLE, pos): the day's track, which sets it (no biome and no weather
+// has a word about it), in degrees.
+float sun_angle(i64 overworld_ticks) {
+    static const Bezier ease(tl::kSunAngleBezier);
+    return sample(tl::kSunAngle, static_cast<u32>(std::size(tl::kSunAngle)), tl::kTimelines[tl::kSkyLightTimeline].period,
+                  overworld_ticks, &ease);
 }
 
 }  // namespace server

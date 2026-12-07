@@ -5,7 +5,8 @@
 //
 // Written with the wire's own primitives (big-endian, VarInts) and read with proto::Reader:
 //
-//   block entities   u8 version (3; 2 is the same without kind 4, 1 without kind 3), VarInt count, then per block entity
+//   block entities   u8 version (5, which has kinds 6 to 8; each older one is the same without its last kind), VarInt count, then
+//   per block entity
 //                      u8 xz (x << 4 | z in the chunk), i16 y, VarInt block_entity_type, u8 kind
 //                      kind 0 kept:    VarInt n + n bytes - the tag it came with (an import, a feature
 //                                      that filled it in), as nbt::Doc::write left it; n = 0 for one
@@ -20,6 +21,12 @@
 //                      kind 4 sign:    u8 flags (1 waxed, 2 allow_op_features), its front text and its
 //                                      back text (VarInt n + n bytes each: SignText.STREAM_CODEC, n = 0
 //                                      for an empty side), then a kept tag. Of any of the four signs
+//                      kind 5 conduit: u8 hunting, and if so the uuid of whom; then a kept tag
+//                      kind 6 gadget:  i32 - a comparator's output, nothing of a daylight detector - then a kept tag
+//                      kind 8 machine: a chest's stacks, then i32 a hopper's cooldown, u16 the slots of a crafter that are
+//                                      shut, u8 the ticks its crafting still shows, u8 held by a signal; then a kept tag
+//                      kind 7 moving:  VarInt the block state a piston is moving, u8 the piston's direction,
+//                                      u8 flags (1 extending, 2 the piston's own part), float progress
 //   entities         u8 version (5; 4 has no kind 5, 3 no attributes, 2 no tag behind a record either, 1 no kind 4), then until
 //   the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
@@ -79,6 +86,18 @@ u32 Game::new_chest(BlockPos pos) {
     }
     chests_[data].alive = true;
     chests_[data].x = pos.x, chests_[data].y = pos.y, chests_[data].z = pos.z;
+    // A hopper's (its block stands already): it ticks, after the hoppers that were made before it.
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kHopper) {
+        chests_[data].hopper = true;
+        hopper_order_.push_back(data);
+    }
+    // A crafter's: held by a signal if its block says so (CrafterBlock.newBlockEntity).
+    if (const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
+        world::block_info_of(state).kind == block_kind::kCrafter) {
+        chests_[data].crafter = true;
+        chests_[data].triggered = (state - world::block_info_of(state).first_state) % 2 == 0;
+        crafter_order_.push_back(data);
+    }
     return data;
 }
 
@@ -114,6 +133,12 @@ void Game::free_block_entity(u32 kind, u32 data) {
     if (data & kOpaqueBlockEntity) return free_kept(data & ~kOpaqueBlockEntity);
     if (chest_kind(kind)) {
         free_kept(chests_[data].keep);
+        if (chests_[data].hopper)  // (its place in the order ends with it; the pass that walks the list packs it)
+            for (u32& entry : hopper_order_)
+                if (entry == data) entry = kNone;
+        if (chests_[data].crafter)
+            for (u32& entry : crafter_order_)
+                if (entry == data) entry = kNone;
         chests_[data] = {};
         chest_free_.push_back(data);
     } else if (kind == block_kind::kFurnace) {
@@ -128,6 +153,15 @@ void Game::free_block_entity(u32 kind, u32 data) {
         free_kept(conduits_[data].keep);
         conduits_[data] = {};
         conduit_free_.push_back(data);
+    } else if (gadget_kind(kind)) {
+        free_kept(gadgets_[data].keep);
+        gadgets_[data] = {};
+        gadget_free_.push_back(data);
+    } else if (kind == block_kind::kMovingPiston) {
+        moving_[data] = {};
+        moving_free_.push_back(data);
+        for (u32& entry : moving_order_)  // (its place in the order ends with it; the pass that walks the list packs it)
+            if (entry == data) entry = kNone;
     }
 }
 
@@ -171,11 +205,14 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
         const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
         const bool opaque = (be.data & kOpaqueBlockEntity) != 0;
         put_block_entity(out, be.xz, be.y, be.type,
-                         opaque                         ? kKept
-                         : chest_kind(kind)             ? kChest
-                         : sign_kind(kind)              ? kSign
-                         : kind == block_kind::kConduit ? kConduit
-                                                        : kFurnace);
+                         opaque                                                        ? kKept
+                         : kind == block_kind::kHopper || kind == block_kind::kCrafter ? kMachine
+                         : chest_kind(kind)                                            ? kChest
+                         : sign_kind(kind)                                             ? kSign
+                         : kind == block_kind::kConduit                                ? kConduit
+                         : gadget_kind(kind)                                           ? kGadget
+                         : kind == block_kind::kMovingPiston                           ? kMoving
+                                                                                       : kFurnace);
         if (opaque) {
             kept(be.data & ~kOpaqueBlockEntity);
         } else if (kind == block_kind::kConduit) {  // whom it hunts (ConduitBlockEntity.saveAdditional: Target)
@@ -185,6 +222,16 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             if (conduit.hunting) p = put_uuid(p, conduit.target);
             out.commit(p);
             kept(conduit.keep);
+        } else if (gadget_kind(kind)) {
+            out.commit(put_be32(out.reserve(4), static_cast<u32>(gadgets_[be.data].value)));
+            kept(gadgets_[be.data].keep);
+        } else if (kind == block_kind::kMovingPiston) {  // (PistonMovingBlockEntity.saveAdditional: progressO)
+            const MovingPiston& m = moving_[be.data];
+            u8* p = out.reserve(kVarIntMaxBytes + 6);
+            p = put_varint(p, m.moved);
+            p = put_u8(p, m.direction);
+            p = put_u8(p, static_cast<u8>((m.extending ? 1 : 0) | (m.source ? 2 : 0)));
+            out.commit(put_f32(p, m.progress_o));
         } else if (sign_kind(kind)) {
             const Sign& sign = signs_[be.data];
             *out.reserve(1) = static_cast<u8>((sign.waxed ? kSignWaxed : 0) | (sign.allow_op ? kSignAllowsOp : 0));
@@ -195,6 +242,13 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
         } else if (chest_kind(kind)) {
             const Chest& chest = chests_[be.data];
             for (const ItemStack& stack : chest.items) item::write_untrusted(out, stack);
+            if (chest.hopper || chest.crafter) {  // kMachine
+                u8* p = out.reserve(8);
+                p = put_be32(p, static_cast<u32>(chest.timer));
+                p = put_be16(p, chest.disabled);
+                p = put_u8(p, chest.crafting);
+                out.commit(put_u8(p, chest.triggered ? 1 : 0));
+            }
             kept(chest.keep);
         } else {
             const Furnace& f = furnaces_[be.data];
@@ -241,6 +295,8 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_sign(pos));
         } else if (tag.empty() && info.kind == block_kind::kConduit) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_conduit(pos));
+        } else if (tag.empty() && gadget_kind(info.kind)) {
+            world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
         } else {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         }
@@ -282,13 +338,25 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             // components) is made ours here, where the item codecs may be used - if it can be.
             if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
-        } else if (record == kChest) {
+        } else if (record == kChest || record == kMachine) {
             Chest chest;
             stacks(chest.items, Chest::kSlots);
+            if (record == kMachine) {
+                chest.timer = static_cast<i32>(r.be32());
+                chest.disabled = r.be16();
+                chest.crafting = r.u8v();
+                chest.triggered = r.u8v() != 0;
+            }
             const std::span<const u8> tag = r.bytes(r.varint());
             if (!r.ok || !fits || !chest_kind(kind)) continue;
             const u32 data = new_chest(pos);
             for (u32 s = 0; s < Chest::kSlots; ++s) chests_[data].items[s] = std::move(chest.items[s]);
+            if (record == kMachine) {
+                if (chests_[data].hopper) chests_[data].timer = chest.timer;
+                if (chests_[data].crafter)
+                    chests_[data].disabled = chest.disabled & 0x1FF, chests_[data].crafting = chest.crafting,
+                    chests_[data].triggered = chest.triggered;
+            }
             chests_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         } else if (record == kFurnace || record == kFurnaceV1) {
@@ -338,6 +406,25 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             conduits_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (hunting) show_conduit(data);  // whom it hunts, for the chunk's packet
+        } else if (record == kMoving) {
+            const u32 moved = r.varint();
+            const u8 direction = r.u8v(), flags = r.u8v();
+            const float progress = r.f32();
+            if (!r.ok || !fits || kind != block_kind::kMovingPiston || moved >= gen::block::kStateCount || direction > 5)
+                continue;
+            const u32 data =
+                new_moving_piston(pos, static_cast<world::BlockState>(moved), direction, flags & 1, (flags & 2) != 0);
+            moving_[data].progress = moving_[data].progress_o = progress;
+            world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+            show_moving_piston(data);
+        } else if (record == kGadget) {
+            const i32 value = static_cast<i32>(r.be32());
+            const std::span<const u8> tag = r.bytes(r.varint());
+            if (!r.ok || !fits || !gadget_kind(kind)) continue;
+            const u32 data = new_gadget(pos);
+            gadgets_[data].value = value;
+            gadgets_[data].keep = keep(tag);
+            world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         } else {
             r.ok = false;
         }
@@ -358,6 +445,9 @@ void Game::drop_block_entities(world::Chunk& c) {
         free_block_entity(kind, be.data);
     }
     c.block_entity_count = 0;
+    std::free(c.block_entity_index);  // (the table that found them: world::Dimension::block_entity makes it anew)
+    c.block_entity_index = nullptr;
+    c.block_entity_index_mask = 0;
 }
 
 // ---------------------------------------------------------------------------- entities

@@ -460,6 +460,137 @@ PORTED_BLOCKS = {
     "StrawBedBlock": ("kBed", "kPlaceBed", _BED | {"spawnDestroyParticles"}),
     # The wither rose: a flower on what #supports_wither_rose has, and what lives withers in it (entityInside).
     "WitherRoseBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside"}),
+    # ---- redstone (docs/conventions/redstone.md). What a state gives of a signal is a table (SIGNALS below),
+    # and what the class does when it hears of a change is server/wire.cpp, diodes.cpp, switches.cpp.
+    # Dust: its sides by what stands around it, its power by what arrives (RedstoneWireBlock + DefaultRedstoneWireEvaluator).
+    "RedstoneWireBlock": ("kWire", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
+        "getSignal", "getStateForPlacement", "isSignalSource", "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate",
+        "shouldRedstoneWireConnectTo", "updateIndirectNeighbourShapes", "updateShape", "useWithoutItem"}),
+    # The torch: off two ticks after the block it is on is powered, burnt out when it is toggled too often.
+    "RedstoneTorchBlock": ("kRedstoneTorch", "kPlaceRedstoneTorch", {
+        "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
+        "getSignal", "isSignalSource", "neighborChanged", "onPlace", "ownSignal", "tick", "updateShape"},
+        "StandingAndWallBlockItem"),
+    "RedstoneWallTorchBlock": ("kRedstoneWallTorch", "kPlaceRedstoneTorch", {
+        "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
+        "getSignal", "getStateForPlacement", "isSignalSource", "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate", "tick",
+        "updateShape"}, "StandingAndWallBlockItem"),
+    # DiodeBlock: a signal in at the back, out at the front after its delay; locked by a diode at its side.
+    "RepeaterBlock": ("kRepeater", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
+        "getSignal", "getStateForPlacement", "isSignalSource", "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate",
+        "setPlacedBy", "shouldRedstoneWireConnectTo", "tick", "updateShape", "useWithoutItem"}),
+    # FaceAttachedHorizontalDirectionalBlock: on a floor, a wall or a ceiling; a lever stays as it is pulled, a button
+    # comes back after its ticks. entityInside is an arrow's (gen_physics.PORTED_ENTITY_HOOKS): nothing flies here.
+    "LeverBlock": ("kLever", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "animateTick", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
+        "getStateForPlacement", "isSignalSource", "mirror", "onExplosionHit", "ownSignal", "rotate", "updateShape",
+        "useWithoutItem"}),
+    "ButtonBlock": ("kButton", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getDirectSignal", "getShape",
+        "getStateForPlacement", "isSignalSource", "mirror", "onExplosionHit", "ownSignal", "rotate", "tick", "updateShape",
+        "useWithoutItem"}),
+    # ComparatorBlock: what it reads at its back - a signal, or what a container holds - against its sides; its
+    # output is its block entity's (server/diodes.cpp).
+    "ComparatorBlock": ("kComparator", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape", "getSignal",
+        "getStateForPlacement", "isSignalSource", "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate", "setPlacedBy",
+        "tick", "triggerEvent", "updateShape", "useWithoutItem"}),
+    # BasePressurePlateBlock: down while something is on it, looked at again every twenty ticks (ten for the
+    # weighted ones, whose power is how many are on it); what counts is its BlockSetType's (server/detectors.cpp).
+    "PressurePlateBlock": ("kPlate", "kPlaceDefault", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getDirectSignal", "getShape",
+        "isPossibleToRespawnInThis", "isSignalSource", "ownSignal", "tick", "updateShape"}),
+    "WeightedPressurePlateBlock": ("kWeightedPlate", "kPlaceDefault", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getDirectSignal", "getShape",
+        "isPossibleToRespawnInThis", "isSignalSource", "ownSignal", "tick", "updateShape"}),
+    # String between two hooks: what touches it powers both hooks (TripWireHookBlock.calculateState).
+    "TripWireBlock": ("kTripwire", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "entityInside", "getEntityInsideCollisionShape", "getShape",
+        "getStateForPlacement", "mirror", "onPlace", "playerWillDestroy", "rotate", "tick", "updateShape"}),
+    "TripWireHookBlock": ("kTripwireHook", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getDirectSignal", "getShape",
+        "getStateForPlacement", "isSignalSource", "mirror", "ownSignal", "rotate", "setPlacedBy", "tick", "updateShape"}),
+    # DaylightDetectorBlock: its power is the sky's light where it stands, by the hour - looked at every twentieth tick
+    # of the game by its block entity; a click turns it over (server/detectors.cpp).
+    "DaylightDetectorBlock": ("kDaylightDetector", "kPlaceDefault", {
+        "createBlockStateDefinition", "getMenuProvider", "getShape", "isSignalSource", "ownSignal", "triggerEvent",
+        "useShapeForLightOcclusion", "useWithoutItem"}),
+    # NoteBlock: its instrument by what is over and under it, its note by a click; a signal plays it (a block event).
+    "NoteBlock": ("kNoteBlock", "kPlaceRedstone", {
+        "attack", "createBlockStateDefinition", "getStateForPlacement", "neighborChanged", "triggerEvent", "updateShape",
+        "useItemOn", "useWithoutItem"}),
+    # TargetBlock: powered by what hits it (onProjectileHit: nothing flies here), for the ticks that follow.
+    "TargetBlock": ("kTarget", "kPlaceDefault", {
+        "createBlockStateDefinition", "isSignalSource", "onPlace", "onProjectileHit", "ownSignal", "tick"}),
+    # A chest that gives a signal while it is open (TrappedChestBlockEntity.signalOpenCount): a chest in everything else.
+    "TrappedChestBlock": ("kChest", "kPlaceChest", _CHEST | {"getDirectSignal", "isSignalSource", "ownSignal"}),
+    # CopperBulbBlock: lit and dark by turns, at each signal that arrives.
+    "CopperBulbBlock": ("kCopperBulb", "kPlaceDefault", {
+        "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "neighborChanged", "onPlace"}),
+    "WeatheringCopperBulbBlock": ("kCopperBulb", "kPlaceDefault", {
+        "createBlockStateDefinition", "getAnalogOutputSignal", "hasAnalogOutputSignal", "neighborChanged", "onPlace"} | _WEATHERS),
+    # LightningRodBlock: powered for eight ticks by a bolt that strikes it - and there is no lightning: it stands.
+    "LightningRodBlock": ("kLightningRod", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getDirectSignal", "getFluidState", "getShape",
+        "getStateForPlacement", "isPathfindable", "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "tick",
+        "updateShape"}),
+    "WeatheringLightningRodBlock": ("kLightningRod", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getDirectSignal", "getFluidState", "getShape",
+        "getStateForPlacement", "isPathfindable", "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "tick",
+        "updateShape"} | _WEATHERS),
+    # Pistons (server/pistons.cpp): the base asks for a block event when its signal comes or goes; the event moves
+    # the blocks before it - each a moving_piston with a block entity for the two ticks it takes - and the head is
+    # the arm of one that is out. Neither the head nor a block on its way has an item.
+    "PistonBaseBlock": ("kPiston", "kPlaceRedstone", {
+        "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable", "mirror", "neighborChanged", "onPlace",
+        "rotate", "setPlacedBy", "triggerEvent", "useShapeForLightOcclusion"}),
+    "PistonHeadBlock": ("kPistonHead", None, {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getCloneItemStack", "getShape", "isPathfindable",
+        "mirror", "neighborChanged", "playerWillDestroy", "rotate", "updateShape", "useShapeForLightOcclusion"}),
+    "MovingPistonBlock": ("kMovingPiston", None, {
+        "createBlockStateDefinition", "destroy", "getCloneItemStack", "getCollisionShape", "getDrops", "getMenuProvider",
+        "getRenderShape", "getShape", "isPathfindable", "mirror", "rotate", "triggerEvent", "useWithoutItem"}),
+    # The containers of redstone: their stacks are a Chest's (Game::chests_), behind a menu of their own size.
+    # HopperBlock: it takes from what is over it and gives to what it points at, a stack every eighth tick, unless a
+    # signal holds it (server/hoppers.cpp). DispenserBlock, DropperBlock: a signal that arrives sends one stack out -
+    # dropped, used, or put into the container before it (server/dispensers.cpp).
+    "HopperBlock": ("kHopper", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "entityInside", "getAnalogOutputSignal",
+        "getInteractionShape", "getMenuProvider", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isPathfindable",
+        "mirror", "neighborChanged", "onPlace", "rotate", "triggerEvent", "useWithoutItem"}),
+    "DropperBlock": ("kDropper", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
+        "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "tick", "triggerEvent",
+        "useWithoutItem"}),
+    "DispenserBlock": ("kDispenser", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
+        "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "tick", "triggerEvent",
+        "useWithoutItem"}),
+    # CrafterBlock: a signal that arrives makes what its nine stacks make, four ticks on, and sends it out as a
+    # dropper does (server/dispensers.cpp); a slot of it can be shut (CrafterBlockEntity).
+    "CrafterBlock": ("kCrafter", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
+        "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "setPlacedBy", "tick",
+        "triggerEvent", "useWithoutItem"}),
+    # Rails (server/rails.cpp): a rail takes the shape that joins it to the rails around it (RailState); a powered one
+    # is on while a signal reaches it along at most eight of its kind; a detector is pressed by a minecart - and
+    # nothing rides here: it lies as it was laid.
+    "RailBlock": ("kRail", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
+        "getStateForPlacement", "mirror", "neighborChanged", "onPlace", "rotate", "updateShape"}),
+    "PoweredRailBlock": ("kPoweredRail", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
+        "getStateForPlacement", "mirror", "neighborChanged", "onPlace", "rotate", "updateShape"}),
+    "DetectorRailBlock": ("kDetectorRail", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getAnalogOutputSignal",
+        "getDirectSignal", "getFluidState", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isSignalSource",
+        "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate", "tick", "updateShape"}),
+    # A pulse of two ticks out of its back when the block before its face changes shape.
+    "ObserverBlock": ("kObserver", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getDirectSignal", "getSignal", "getStateForPlacement",
+        "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "shouldRedstoneWireConnectTo", "tick", "updateShape"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -480,12 +611,12 @@ CROPS = {"CropBlock": (7, False, None, 0), "CarrotBlock": (7, False, None, 0), "
 BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
-EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "AbstractCandleBlock"}
+EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "AbstractCandleBlock", "LeverBlock", "ButtonBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
                    "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock", "BubbleColumnBlock",
-                   "FrostedIceBlock", "CandleCakeBlock"}
+                   "FrostedIceBlock", "CandleCakeBlock", "PistonHeadBlock", "MovingPistonBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -534,7 +665,10 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kCoralWallFan", "kSeagrass", "kSeaPickle", "kBubbleColumn", "kFrostedIce", "kPowderSnow", "kConduit",
                "kCarpet", "kMossyCarpet", "kLadder", "kLilyPad", "kSnowLayer", "kMultiface", "kHangingMoss", "kPath",
                "kSporeBlossom", "kScaffolding", "kDragonEgg", "kComposter", "kEndPortalFrame", "kRespawnAnchor",
-               "kRedstoneOre", "kLight", "kCandle", "kCandleCake"]
+               "kRedstoneOre", "kLight", "kCandle", "kCandleCake", "kWire", "kRedstoneTorch", "kRedstoneWallTorch",
+               "kRepeater", "kComparator", "kLever", "kButton", "kObserver", "kPlate", "kWeightedPlate", "kTripwire",
+               "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
+               "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -548,12 +682,13 @@ RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "
 WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", "WeatheringCopperStairBlock",
                       "WeatheringCopperBarsBlock", "WeatheringCopperChainBlock", "WeatheringLanternBlock",
                       "WeatheringCopperGrateBlock", "WeatheringCopperChestBlock", "WeatheringCopperTrapDoorBlock",
-                      "WeatheringCopperDoorBlock"}   # (a door by its lower half: Game::random_tick)
+                      "WeatheringCopperDoorBlock",   # (a door by its lower half: Game::random_tick)
+                      "WeatheringCopperBulbBlock", "WeatheringLightningRodBlock"}
 # Classes whose updateShape only asks for the tick of the water in a waterlogged block
 # (ticks.scheduleTick(pos, Fluids.WATER, ...), then super): their dry states carry no kHookShape,
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
-                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock"}
+                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -572,6 +707,13 @@ LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlo
 RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice",
                     "LiquidBlock": "lava sets fire to what burns around it: it waits for fire"}
 
+# NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
+# is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
+# under the note block and have a pitch (Type.BASE_BLOCK); the heads work from above it; the last has no sound here.
+NOTE_INSTRUMENTS = ["harp", "basedrum", "snare", "hat", "bass", "flute", "bell", "guitar", "chime", "xylophone", "iron_xylophone",
+                    "cow_bell", "didgeridoo", "bit", "banjo", "pling", "trumpet", "trumpet_exposed", "trumpet_oxidized",
+                    "trumpet_weathered", "zombie", "skeleton", "creeper", "dragon", "wither_skeleton", "piglin", "custom_head"]
+NOTE_BASE_INSTRUMENTS = 20
 # Property layouts the C++ side computes states from: block -> [(property, values in order)].
 # state = first_state + sum(value index * stride); gen.py emits the strides and checks the orders.
 _CLUSTER = [("facing", ["north", "east", "south", "west", "up", "down"]), ("waterlogged", ["true", "false"])]
@@ -592,6 +734,34 @@ STATE_LAYOUTS = {
     "minecraft:snow": [("layers", ["1", "2", "3", "4", "5", "6", "7", "8"])],
     # (LivingEntity.trapdoorUsableAsLadder: an open trapdoor over a ladder that hangs as it does)
     "minecraft:ladder": [("facing", ["north", "south", "west", "east"]), ("waterlogged", ["true", "false"])],
+    "minecraft:redstone_wire": [("east", ["up", "side", "none"]), ("north", ["up", "side", "none"]),
+                                ("power", [str(i) for i in range(16)]), ("south", ["up", "side", "none"]),
+                                ("west", ["up", "side", "none"])],
+    "minecraft:redstone_torch": [("lit", ["true", "false"])],
+    "minecraft:redstone_wall_torch": [("facing", ["north", "south", "west", "east"]), ("lit", ["true", "false"])],
+    "minecraft:repeater": [("delay", ["1", "2", "3", "4"]), ("facing", ["north", "south", "west", "east"]),
+                           ("locked", ["true", "false"]), ("powered", ["true", "false"])],
+    "minecraft:lever": [("face", ["floor", "wall", "ceiling"]), ("facing", ["north", "south", "west", "east"]),
+                        ("powered", ["true", "false"])],
+    "minecraft:observer": [("facing", ["north", "east", "south", "west", "up", "down"]), ("powered", ["true", "false"])],
+    "minecraft:piston_head": [("facing", ["north", "east", "south", "west", "up", "down"]), ("short", ["true", "false"]),
+                              ("type", ["normal", "sticky"])],
+    "minecraft:moving_piston": [("facing", ["north", "east", "south", "west", "up", "down"]), ("type", ["normal", "sticky"])],
+    "minecraft:hopper": [("enabled", ["true", "false"]), ("facing", ["down", "north", "south", "west", "east"])],
+    "minecraft:crafter": [("crafting", ["true", "false"]),
+                          ("orientation", ["down_east", "down_north", "down_south", "down_west", "up_east", "up_north", "up_south",
+                                           "up_west", "west_up", "east_up", "north_up", "south_up"]),
+                          ("triggered", ["true", "false"])],
+    "minecraft:comparator": [("facing", ["north", "south", "west", "east"]), ("mode", ["compare", "subtract"]),
+                             ("powered", ["true", "false"])],
+    "minecraft:tripwire": [("attached", ["true", "false"]), ("disarmed", ["true", "false"]), ("east", ["true", "false"]),
+                           ("north", ["true", "false"]), ("powered", ["true", "false"]), ("south", ["true", "false"]),
+                           ("west", ["true", "false"])],
+    "minecraft:tripwire_hook": [("attached", ["true", "false"]), ("facing", ["north", "south", "west", "east"]),
+                                ("powered", ["true", "false"])],
+    "minecraft:target": [("power", [str(i) for i in range(16)])],
+    "minecraft:daylight_detector": [("inverted", ["true", "false"]), ("power", [str(i) for i in range(16)])],
+    "minecraft:note_block": [("instrument", NOTE_INSTRUMENTS), ("note", [str(i) for i in range(25)]), ("powered", ["true", "false"])],
 }
 # The same for whole families: props::<name> has the strides (no kFirst: BlockInfo::first_state),
 # and every block whose own class is one of the classes has exactly this layout.
@@ -602,7 +772,7 @@ _HORIZONTAL = ["north", "south", "west", "east"]
 _FOUR = ["1", "2", "3", "4"]
 _SIXTEEN = [str(i) for i in range(16)]
 FAMILY_LAYOUTS = {
-    "chest": ({"ChestBlock", "CopperChestBlock", "WeatheringCopperChestBlock"},
+    "chest": ({"ChestBlock", "CopperChestBlock", "WeatheringCopperChestBlock", "TrappedChestBlock"},
               [("facing", _HORIZONTAL), ("type", ["single", "left", "right"]), _WET]),
     "furnace": ({"FurnaceBlock", "SmokerBlock", "BlastFurnaceBlock"}, [("facing", _HORIZONTAL), ("lit", _BOOL)]),
     "flower_bed": ({"FlowerBedBlock"}, [("facing", _HORIZONTAL), ("flower_amount", _FOUR)]),
@@ -658,10 +828,85 @@ FAMILY_LAYOUTS = {
     "leaves": ({"LeavesBlock", "TintedParticleLeavesBlock", "UntintedParticleLeavesBlock", "MangroveLeavesBlock"},
                [("distance", ["1", "2", "3", "4", "5", "6", "7"]), ("persistent", _BOOL), _WET]),
     "bed": ({"BedBlock", "StrawBedBlock"}, [("facing", _HORIZONTAL), ("occupied", _BOOL), ("part", ["head", "foot"])]),
+    "button": ({"ButtonBlock"}, [("face", ["floor", "wall", "ceiling"]), ("facing", _HORIZONTAL), ("powered", _BOOL)]),
+    "plate": ({"PressurePlateBlock"}, [("powered", _BOOL)]),
+    "dispenser": ({"DispenserBlock", "DropperBlock"},
+                  [("facing", ["north", "east", "south", "west", "up", "down"]), ("triggered", _BOOL)]),
+    "piston": ({"PistonBaseBlock"}, [("extended", _BOOL), ("facing", ["north", "east", "south", "west", "up", "down"])]),
+    "weighted_plate": ({"WeightedPressurePlateBlock"}, [("power", _SIXTEEN)]),
+    "rail": ({"RailBlock"}, [("shape", ["north_south", "east_west", "ascending_east", "ascending_west", "ascending_north",
+                                        "ascending_south", "south_east", "south_west", "north_west", "north_east"]), _WET]),
+    "powered_rail": ({"PoweredRailBlock", "DetectorRailBlock"},
+                     [("powered", _BOOL), ("shape", ["north_south", "east_west", "ascending_east", "ascending_west",
+                                                     "ascending_north", "ascending_south"]), _WET]),
+    "copper_bulb": ({"CopperBulbBlock", "WeatheringCopperBulbBlock"}, [("lit", _BOOL), ("powered", _BOOL)]),
+    "lightning_rod": ({"LightningRodBlock", "WeatheringLightningRodBlock"},
+                      [("facing", ["north", "east", "south", "west", "up", "down"]), ("powered", _BOOL), _WET]),
+}
+
+# ---- redstone signals: what a state gives, as tables (state::kSignalRow -> kSignalRows; server/signals.cpp).
+# A block's answer to BlockState.getSignal(level, pos, direction) and getDirectSignal is its class's - the classes
+# that declare ownSignal, getSignal and getDirectSignal for it (gamedata's hooks), read in the jar and written
+# here as a function of the state's properties: (own, weak, strong), weak and strong a predicate of the
+# direction asked about (Direction's names). None: it asks the level too (dust its connections, a comparator and a
+# trapped chest their block entity) - the code answers (kSignalDynamic). A block whose class is not ported gives
+# nothing, as it does nothing else; a ported class whose three are not listed stops the generator.
+_DIRECTIONS = ["down", "up", "north", "south", "west", "east"]
+
+
+def _attached_to(p):   # FaceAttachedHorizontalDirectionalBlock.getConnectedDirection
+    return {"ceiling": "down", "floor": "up"}.get(p["face"], p["facing"])
+
+
+def _fifteen(p, name="powered"):
+    return 15 if p[name] == "true" else 0
+
+
+SIGNALS = {
+    # (ownSignal, getSignal, getDirectSignal) -> props -> (own, weak(direction), strong(direction))
+    ("PoweredBlock", None, None): lambda p: (15, lambda d: True, lambda d: False),
+    ("LeverBlock", None, "LeverBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == _attached_to(p)),
+    ("ButtonBlock", None, "ButtonBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == _attached_to(p)),
+    # RedstoneTorchBlock.getSignal: every way but up; getDirectSignal: down, what getSignal says of down.
+    ("RedstoneTorchBlock", "RedstoneTorchBlock", "RedstoneTorchBlock"):
+        lambda p: (_fifteen(p, "lit"), lambda d: d != "up", lambda d: d == "down"),
+    # RedstoneWallTorchBlock.getSignal: every way but the one it faces.
+    ("RedstoneTorchBlock", "RedstoneWallTorchBlock", "RedstoneTorchBlock"):
+        lambda p: (_fifteen(p, "lit"), lambda d: d != p["facing"], lambda d: d == "down"),
+    # DiodeBlock: out of its front, weak and strong alike - what a repeater gives is 15 (getOutputSignal).
+    ("DiodeBlock", "DiodeBlock", "DiodeBlock"): lambda p: (_fifteen(p), lambda d: d == p["facing"], lambda d: d == p["facing"]),
+    ("ObserverBlock", "ObserverBlock", "ObserverBlock"):
+        lambda p: (_fifteen(p), lambda d: d == p["facing"], lambda d: d == p["facing"]),
+    ("RedstoneWireBlock", "RedstoneWireBlock", "RedstoneWireBlock"): None,
+    # BasePressurePlateBlock: every way, and strongly into what it lies on. Its power is `powered`, or `power`.
+    ("BasePressurePlateBlock", None, "BasePressurePlateBlock"):
+        lambda p: (int(p["power"]) if "power" in p else _fifteen(p), lambda d: True, lambda d: d == "up"),
+    ("TripWireHookBlock", None, "TripWireHookBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == p["facing"]),
+    ("TargetBlock", None, None): lambda p: (int(p["power"]), lambda d: True, lambda d: False),
+    ("DaylightDetectorBlock", None, None): lambda p: (int(p["power"]), lambda d: True, lambda d: False),
+    ("LightningRodBlock", None, "LightningRodBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == p["facing"]),
+    # DetectorRailBlock: every way, and strongly into what it lies on.
+    ("DetectorRailBlock", None, "DetectorRailBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == "up"),
+    # TrappedChestBlock: by how many have it open (its block entity's) - upwards strongly too.
+    ("TrappedChestBlock", None, "TrappedChestBlock"): None,
+}
+# ...and the classes whose answer is the code's though their hooks are a listed tuple's (ComparatorBlock.getOutputSignal).
+SIGNALS_DYNAMIC = {"ComparatorBlock"}
+# BlockBehaviour.shouldRedstoneWireConnectTo(state, level, pos, direction), by the class that declares it: props ->
+# the directions it says yes to (a wire asks about a block beside it with the direction towards it, and about the
+# block over or under that one with none: "none"). BlockBehaviour's own: a signal source, and a direction.
+WIRE_CONNECTS = {
+    "RedstoneWireBlock": lambda p: {"none", "north", "south", "west", "east"},
+    "RepeaterBlock": lambda p: {p["facing"], {"north": "south", "south": "north", "west": "east", "east": "west"}[p["facing"]]},
+    "ObserverBlock": lambda p: {p["facing"]},
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
-SOUNDS = ["block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
+SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.click", "block.tripwire.click_on", "block.tripwire.click_off", "block.tripwire.attach",
+          "block.tripwire.detach", "block.copper_bulb.turn_on", "block.copper_bulb.turn_off",
+          "block.stone_pressure_plate.click_on", "block.wooden_pressure_plate.click_off", "block.note_block.harp",
+          "block.lever.click", "block.stone_button.click_on", "block.wooden_button.click_off",   # (a button's are its BlockInfo::alt)
+          "block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
           "block.cake.add_candle", "item.flintandsteel.use", "item.firecharge.use",
           "block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
           "entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)

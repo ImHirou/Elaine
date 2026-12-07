@@ -80,6 +80,7 @@ Furnace::Ticked Furnace::tick() {
                             fuel = {};
                         }
                         lit = true;
+                        out.changed = true;
                     }
                 }
                 if (lit) {
@@ -97,6 +98,7 @@ Furnace::Ticked Furnace::tick() {
                         input.shrink(1);
                         if (input.empty()) input = {};
                         out.cooked = static_cast<u16>(recipe.recipe + 1);  // setRecipeUsed(recipe)
+                        out.changed = true;
                     }
                 } else {
                     cook = 0;
@@ -108,6 +110,7 @@ Furnace::Ticked Furnace::tick() {
     }
     out.lit = lit;
     out.lit_changed = was_lit != lit;
+    out.changed |= out.lit_changed;
     return out;
 }
 

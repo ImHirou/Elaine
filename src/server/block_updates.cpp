@@ -97,6 +97,7 @@ BlockState lamp_state(bool lit) { return static_cast<BlockState>(props::redstone
 bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     const BlockState old = world_.block(pos.x, pos.y, pos.z);
     if (!world_.set_block(pos.x, pos.y, pos.z, state, (flags & (kUpdateClients | kUpdateUnseen)) != kUpdateUnseen)) return false;
+    ++signal_serial_;            // (what dust was told so far it may be told again: wire_memo_)
     DCHECK(!expect_no_change_);  // a section that was counted as having nothing to do did something
     wake_near(pos);              // what lay at rest on it, or beside it
     const u32 old_block = world::block_of(old), new_block = world::block_of(state);
@@ -123,37 +124,60 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             chests_[gone].alive = false;  // ChestBlockEntity.stopOpen does nothing for a removed chest
             // (Containers.dropContents asks the chest for each stack: one that is still to be filled is filled first)
             if (spill) unpack_loot(gone, true);
-            if (spill) drop_contents(pos, chests_[gone].items, Chest::kSlots);
+            if (spill) drop_contents(pos, chests_[gone].items, container_size(gone_kind));
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
             if (spill) drop_contents(pos, furnaces_[gone].items, Furnace::kSlots);
             // AbstractFurnaceBlockEntity.preRemoveSideEffects: ...and the experience it owes, out of the middle of its block.
             if (spill) pop_furnace_experience(furnaces_[gone], pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
-        } else if (sign_kind(gone_kind) || gone_kind == block_kind::kConduit) {  // nothing to spill, nobody to tell: gone at once
+        } else if (sign_kind(gone_kind) || gone_kind == block_kind::kConduit || gadget_kind(gone_kind) ||
+                   gone_kind == block_kind::kMovingPiston) {
+            // Nothing to spill, nobody to tell: gone at once. (PistonMovingBlockEntity.preRemoveSideEffects is its
+            // finalTick, which finds another block where it was and only ends.)
             free_block_entity(gone_kind, gone);
             gone_kind = block_kind::kPlain;
         }
     }
-    // (BlockState.affectNeighborsAfterRemoval comes here. Of the ported classes the containers
-    // have one, and it tells comparators.)
-    if (!(flags & kUpdateSkipOnPlace)) on_place(state, pos, old);
+    // BlockState.affectNeighborsAfterRemoval: the block that went tells what it powered, or what read it.
+    // (LevelChunk.setBlockState: "if (blockChanged || newBlock instanceof BaseRailBlock) ... if ((flags & 1) != 0
+    // || movedByPiston)" - and nothing more of this change if that left another block here.)
+    const bool moved = (flags & kUpdateMoveByPiston) != 0;
+    bool still = true;
+    if (old_block != new_block && ((flags & kUpdateNeighbors) || moved) && (st::kHooks[old] & st::kHookRemoved)) {
+        affect_neighbors_after_removal(old, pos, moved);
+        still = world::block_of(world_.block(pos.x, pos.y, pos.z)) == new_block;
+    }
+    if (still && !(flags & kUpdateSkipOnPlace)) {
+        placing_moved_ = moved;
+        on_place(state, pos, old);
+    }
     // EntityBlock.newBlockEntity - if the block is still the one that was set, and has none yet.
-    if (old_block != new_block &&
-        (chest_kind(now.kind) || now.kind == block_kind::kFurnace || sign_kind(now.kind) || now.kind == block_kind::kConduit) &&
+    if (still && old_block != new_block &&
+        (chest_kind(now.kind) || now.kind == block_kind::kFurnace || sign_kind(now.kind) || now.kind == block_kind::kConduit ||
+         gadget_kind(now.kind)) &&
         world::block_of(world_.block(pos.x, pos.y, pos.z)) == new_block && !(kept && world_.block_entity(pos.x, pos.y, pos.z))) {
         const u32 data = chest_kind(now.kind)               ? new_chest(pos)
                          : sign_kind(now.kind)              ? new_sign(pos)
                          : now.kind == block_kind::kConduit ? new_conduit(pos)
+                         : gadget_kind(now.kind)            ? new_gadget(pos)
                                                             : new_furnace(pos, cooker_of(now.block_entity));
         world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
     }
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
     // may have made it something else, with a setBlock of its own (a TNT that went off).
-    if (world_.block(pos.x, pos.y, pos.z) == state) {
-        if (flags & kUpdateNeighbors) update_neighbors_at(pos, old_block);
-        if (!(flags & kUpdateKnownShape) && limit > 0)
-            update_neighbour_shapes(state, pos, flags & ~(kUpdateNeighbors | kUpdateSuppressDrops), limit - 1);
+    if (still && world_.block(pos.x, pos.y, pos.z) == state) {
+        if (flags & kUpdateNeighbors) {
+            update_neighbors_at(pos, old_block);
+            // ("if (blockState.hasAnalogOutputSignal()) updateNeighbourForOutputSignal(pos, block)")
+            if (st::kRedstone[state] & st::kAnalogOutput) update_neighbour_for_output_signal(pos, new_block);
+        }
+        if (!(flags & kUpdateKnownShape) && limit > 0) {
+            const u32 shape_flags = flags & ~(kUpdateNeighbors | kUpdateSuppressDrops);
+            update_indirect_neighbour_shapes(old, pos, shape_flags, limit - 1);
+            update_neighbour_shapes(state, pos, shape_flags, limit - 1);
+            update_indirect_neighbour_shapes(state, pos, shape_flags, limit - 1);
+        }
     }
     if (gone_kind != block_kind::kPlain) {
         // In vanilla a menu finds its container gone at its player's next tick: it shows the
@@ -231,6 +255,53 @@ void Game::update_neighbors_at(BlockPos pos, u32 source_block) {
     add_update({NeighborUpdate::kMulti, kNoSide, 0, false, 0, static_cast<u16>(source_block), pos, {}, 0, 0});
 }
 
+// ServerLevel.updateNeighboursOnBlockSet: what a command does about a block it set - the change itself told
+// nobody (no UPDATE_NEIGHBORS) - once it has set them all: the block that went says so, the neighbours hear of
+// the block that is there now, and so do the comparators that read it.
+void Game::update_neighbours_on_block_set(BlockPos pos, BlockState old) {
+    const BlockState now = world_.block(pos.x, pos.y, pos.z);
+    const u32 block = world::block_of(now);
+    if (world::block_of(old) != block && (st::kHooks[old] & st::kHookRemoved)) affect_neighbors_after_removal(old, pos, false);
+    update_neighbors_at(pos, block);
+    if (st::kRedstone[now] & st::kAnalogOutput) update_neighbour_for_output_signal(pos, block);
+}
+
+// NeighborUpdater.updateNeighborsAtExceptFromFacing: ...five of them - not the one in direction `skip`.
+void Game::update_neighbors_at_except(BlockPos pos, u32 source_block, u32 skip) {
+    add_update({NeighborUpdate::kMulti, static_cast<u8>(skip), 0, false, 0, static_cast<u16>(source_block), pos, {}, 0, 0});
+}
+
+// Level.neighborChanged(pos, block, orientation): the block at `pos` alone hears that something changed.
+void Game::neighbor_changed_at(BlockPos pos, u32 source_block) {
+    add_update({NeighborUpdate::kSimple, kNoSide, 0, false, 0, static_cast<u16>(source_block), pos, {}, 0, 0});
+}
+
+// BlockStateBase.updateIndirectNeighbourShapes: of the classes that have one - dust, whose arms reach
+// a step up and down to dust that is no neighbour of it (server/wire.cpp).
+void Game::update_indirect_neighbour_shapes(BlockState state, BlockPos pos, u32 flags, i32 limit) {
+    constexpr u32 kWireStates = 3 * 3 * 16 * 3 * 3;  // (props::redstone_wire: four sides of three, sixteen powers)
+    if (UNLIKELY(static_cast<u32>(state - props::redstone_wire::kFirst) < kWireStates))
+        wire_indirect_shapes(state, pos, flags, limit);
+}
+
+// BlockBehaviour.affectNeighborsAfterRemoval, for the classes that have one (state::kHookRemoved): what read
+// a container hears that it is gone (Containers.updateNeighboursAfterDestroy), what a source powered that
+// it is no more.
+void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool moved) {
+    const world::BlockInfo& info = world::block_info_of(old);
+    switch (info.kind) {
+        case block_kind::kChest:
+        case block_kind::kBarrel:
+        case block_kind::kHopper:
+        case block_kind::kDropper:
+        case block_kind::kDispenser:
+        case block_kind::kCrafter:
+        case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
+        // (ChestBlock's the same - a trapped chest's too: what it powered hears of it when its neighbours do.)
+        default: redstone_removed(old, info, pos, moved); break;  // server/redstone.cpp
+    }
+}
+
 // BlockStateBase.updateNeighbourShapes: each of the six takes the shape it has beside `state`.
 void Game::update_neighbour_shapes(BlockState state, BlockPos pos, u32 flags, i32 limit) {
     for (const u32 dir : kShapeOrder)
@@ -251,7 +322,10 @@ void Game::add_update(const NeighborUpdate& update) {
         LOG_ERROR("Too many chained neighbor updates. Skipping the rest. First skipped position: %d, %d, %d", update.pos.x,
                   update.pos.y, update.pos.z);
     }
-    if (!running) run_updates();
+    if (!running) {
+        ++signal_serial_;  // (whatever happened since the last updates ran, by whatever way)
+        run_updates();
+    }
 }
 
 // CollectingNeighborUpdater.runUpdates
@@ -279,6 +353,8 @@ bool Game::run_next(usize at) {
             const NeighborUpdate s = u;
             const BlockState current = world_.block(s.pos.x, s.pos.y, s.pos.z);
             if (LIKELY(!(st::kHooks[current] & st::kHookShape))) return false;
+            // ("if ((updateFlags & 128) != 0 && currentState.is(Blocks.REDSTONE_WIRE)) return")
+            if (UNLIKELY(s.flags & kUpdateSkipWireShape) && world::block_info_of(current).kind == block_kind::kWire) return false;
             const BlockState shaped = update_shape(current, s.pos, s.dir, s.from, s.state);
             if (shaped == current) return false;
             // Block.updateOrDestroy: a block that cannot stay breaks, and drops unless told not to.
@@ -296,7 +372,9 @@ bool Game::run_next(usize at) {
         }
         case NeighborUpdate::kFull: {
             const NeighborUpdate f = u;
+            told_moved_ = f.moved;
             neighbor_changed(f.state, f.pos, f.block);
+            told_moved_ = false;
             return false;
         }
         default: {  // kMulti: the next of the six, in NeighborUpdater.UPDATE_ORDER
@@ -340,7 +418,8 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
         case block_kind::kGate:
         case block_kind::kTrapdoor:
         case block_kind::kDoor: openable_neighbor_changed(state, pos, source_block); break;  // open while a signal arrives
-        default: break;
+        case block_kind::kWire: wire_neighbor_changed(state, pos); break;                    // server/wire.cpp
+        default: redstone_neighbor_changed(state, world::block_info_of(state), pos, source_block); break;  // server/redstone.cpp
     }
 }
 
@@ -348,10 +427,9 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
 // (at `neighbour_pos`) is `neighbour` - for the classes that override it, itself for the others.
 // Air: it cannot stay. A block may ask for a tick here (ScheduledTickAccess).
 BlockState Game::update_shape(BlockState state, BlockPos pos, u32 dir, BlockPos neighbour_pos, BlockState neighbour) {
-    (void)neighbour_pos;
     if (!(st::kHooks[state] & st::kHookShape)) return state;
     const world::BlockInfo& info = world::block_info_of(state);
-    const BlockState shaped = shape_beside(state, info, pos, dir, neighbour);
+    const BlockState shaped = shape_beside(state, info, pos, dir, neighbour_pos, neighbour);
     // SimpleWaterloggedBlock: a block that holds water asks for the water's tick whenever its shape
     // is asked - every class of them, the first thing it does; but a sign, which looks first
     // whether it can stay, and asks only if it does (SignBlock.updateShape, behind its subclasses').
@@ -361,8 +439,24 @@ BlockState Game::update_shape(BlockState state, BlockPos pos, u32 dir, BlockPos 
 }
 
 // ...the shape itself, class by class.
-BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) {
+BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, BlockPos pos, u32 dir, BlockPos neighbour_pos,
+                              BlockState neighbour) {
     switch (info.kind) {
+        case block_kind::kWire: return wire_update_shape(state, pos, dir, neighbour);  // server/wire.cpp
+        case block_kind::kRedstoneTorch:
+        case block_kind::kRedstoneWallTorch:
+        case block_kind::kRepeater:
+        case block_kind::kComparator:
+        case block_kind::kLever:
+        case block_kind::kButton:
+        case block_kind::kObserver:
+        case block_kind::kPlate:
+        case block_kind::kWeightedPlate:
+        case block_kind::kTripwire:
+        case block_kind::kTripwireHook:
+        case block_kind::kPistonHead:
+        case block_kind::kNoteBlock:
+            return redstone_update(state, info, pos, dir, neighbour_pos, neighbour);  // server/diodes.cpp
         case block_kind::kChest: return chest_update_shape(state, dir, neighbour);
         case block_kind::kSnowy:
         case block_kind::kSpreading:  // SnowyBlock: snowy while what lies on it is snow
@@ -492,7 +586,8 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kScaffolding: schedule_tick(pos, state, 1); break;  // ScaffoldingBlock: it looks what holds it
         case block_kind::kDragonEgg:
         case block_kind::kComposter: clicked_placed(state, world::block_info_of(state), pos); break;  // server/clicked.cpp
-        default: break;
+        case block_kind::kWire: wire_placed(state, pos, old); break;                                  // server/wire.cpp
+        default: redstone_placed(state, world::block_info_of(state), pos, old); break;                // server/redstone.cpp
     }
 }
 
@@ -556,6 +651,17 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kTallSeagrass:
         case block_kind::kSmallDripleaf: return double_plant_can_survive(state, info, pos);
         case block_kind::kDoor: return door_can_survive(state, info, pos);
+        case block_kind::kWire: return wire_survives(pos);
+        case block_kind::kRedstoneTorch:
+        case block_kind::kRedstoneWallTorch:
+        case block_kind::kRepeater:
+        case block_kind::kComparator:
+        case block_kind::kLever:
+        case block_kind::kButton:
+        case block_kind::kPlate:
+        case block_kind::kWeightedPlate:
+        case block_kind::kPistonHead:
+        case block_kind::kTripwireHook: return redstone_survives(state, info, pos);  // server/switches.cpp
         case block_kind::kLantern: {  // LanternBlock: Block.canSupportCenter of what it hangs from or stands on
             if ((state - info.first_state) / props::lantern::kHangingStride != 0)  // (hanging: true, false)
                 return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
@@ -641,7 +747,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kCoralBlock:
         case block_kind::kCoral:
         case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;  // dead, out of water
-        default: break;
+        default: tick_redstone(state, world::block_info_of(state), pos); break;                      // server/redstone.cpp
     }
 }
 

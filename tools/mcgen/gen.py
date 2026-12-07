@@ -497,6 +497,9 @@ BLOCK_FLAGS = [
     ("kPlaceWet", 49, "the default state, and wet in a source of water (BlockInfo::wet_stride)"),
     ("kPlaceCandle", 50, "CandleBlock: one more onto the candles that are there, else one, wet in a source of water "
                          "(props::candle)"),
+    ("kPlaceRedstone", 51, "a block of redstone whose class says how it is placed: dust by what is around it, a repeater turned "
+                           "to its placer, a lever on the face it is put on... (Game::redstone_for_placement, by the block's kind)"),
+    ("kPlaceRedstoneTorch", 52, "the redstone torch's StandingAndWallBlockItem: as kPlaceTorch, of blocks that are lit or not"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
     ("kCustomReplace", 0x200, "overrides canBeReplaced(state, context): kReplaceable alone does not decide"),
@@ -549,6 +552,15 @@ HOOK_FLAGS = [
     ("kHookPlace", "onPlace", "...onPlace"),
     ("kHookTick", "tick", "...tick: what a scheduled tick of it runs"),
     ("kFallThrough", None, "FallingBlock.isFree(): air, fire, a liquid, or replaceable - what stands on it falls"),
+    ("kHookRemoved", "affectNeighborsAfterRemoval", "...affectNeighborsAfterRemoval: what the block that went tells"),
+]
+# proto::gen::state::kRedstone: what a state is to a signal (the rest is state::kSignalRow and kWireConnect).
+REDSTONE_FLAGS = [
+    ("kSignalSource", "BlockState.isSignalSource()"),
+    ("kAnalogOutput", "hasAnalogOutputSignal(): a comparator reads it"),
+    ("kDiode", "DiodeBlock.isDiode: a repeater or a comparator"),
+    ("kRigidTop", "isFaceSturdy(UP, SupportType.RIGID) - Block.canSupportRigidBlock: a diode, a plate and a rail stand on it"),
+    ("kBlocksHopper", "isCollisionShapeFullBlock and not in #does_not_block_hoppers: a hopper under it takes in no items"),
 ]
 # proto::gen::state::kRandom: what a random tick does with the state, and what the state is to
 # the random ticks of the blocks under it.
@@ -900,6 +912,70 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         r |= rbit["kNoSpread"] if (smothers or st["fluid"][i] in water) else 0  # canPropagate, negated
         r |= rbit["kSmothersNylium"] if dark else 0                              # NyliumBlock.canBeNylium, negated
         random_ticks[i] = r
+    # ---- redstone: what a state gives of a signal, and what it is to dust beside it (gen_game.SIGNALS)
+    for col in ("signal_source", "analog_output", "sturdy_rigid", "collision_full_block"):
+        if len(cols.get(col, ())) != n:
+            die(f"gamedata/states.json: no column {col} - run: mcgen.py gamedata")
+    redbit = {name: 1 << i for i, (name, _) in enumerate(REDSTONE_FLAGS)}
+    open_to_hoppers = tagged("does_not_block_hoppers")
+    signal_rows: list[tuple[int, int]] = [(0, 0)]
+    signal_row = bytearray(n)
+    redstone = bytearray(n)
+    wire_connect = bytearray(n)
+    horizontal = ("north", "south", "west", "east")
+    for b in ext_blocks:
+        name = b["name"]
+        gb = game["blocks"][name]
+        gh = gb["hooks"]
+        rule, dynamic = None, False
+        if ported_of[name] and any(h in gh for h in ("isSignalSource", "ownSignal", "getSignal", "getDirectSignal")):
+            key = (gh.get("ownSignal"), gh.get("getSignal"), gh.get("getDirectSignal"))
+            if key not in gen_game.SIGNALS:
+                die(f"{name}: its class is ported, and what it gives of a signal - ownSignal, getSignal, getDirectSignal of {key} - "
+                    "is no row of gen_game.SIGNALS")
+            rule = gen_game.SIGNALS[key]
+            dynamic = rule is None or gb["class"][0] in gen_game.SIGNALS_DYNAMIC
+        connects = gh.get("shouldRedstoneWireConnectTo")
+        if connects and connects not in gen_game.WIRE_CONNECTS and ported_of[name]:
+            die(f"{name}: {connects}.shouldRedstoneWireConnectTo is not read (gen_game.WIRE_CONNECTS)")
+        for s in blocks[name]["states"]:
+            i, props = s["id"], s.get("properties", {})
+            f = (redbit["kSignalSource"] if cols["signal_source"][i] else 0) | (redbit["kAnalogOutput"] if cols["analog_output"][i] else 0)
+            f |= redbit["kDiode"] if "DiodeBlock" in gb["class"] else 0
+            f |= redbit["kRigidTop"] if cols["sturdy_rigid"][i] >> 1 & 1 else 0
+            f |= redbit["kBlocksHopper"] if cols["collision_full_block"][i] and b["id"] not in open_to_hoppers else 0
+            if dynamic:
+                signal_row[i] = 0xFF
+            elif rule:
+                own, weak, strong = rule(props)
+                if not 0 <= own <= 15 or (own and not cols["signal_source"][i]):
+                    die(f"{name}: a signal of {own} from a state that is no signal source")
+                row = (sum(own << 4 * k for k, d in enumerate(gen_game._DIRECTIONS) if weak(d)),
+                       sum(own << 4 * k for k, d in enumerate(gen_game._DIRECTIONS) if strong(d)))
+                if row not in signal_rows:
+                    signal_rows.append(row)
+                signal_row[i] = signal_rows.index(row)
+            if connects in gen_game.WIRE_CONNECTS and ported_of[name]:
+                yes = gen_game.WIRE_CONNECTS[connects](props)
+            else:
+                yes = set(horizontal) if cols["signal_source"][i] else set()
+            wire_connect[i] = sum(1 << gen_game._DIRECTIONS.index(d) for d in yes if d != "none") | (0x40 if "none" in yes else 0)
+            redstone[i] = f
+    if len(signal_rows) >= 0xFF:
+        die(f"{len(signal_rows)} rows of signals: kSignalRow is one byte a state")
+    # BlockState.getPistonPushReaction, and whether nothing breaks it (getDestroySpeed is -1): what a piston asks.
+    reactions = game["states"]["legend"]["push_reaction"]
+    if reactions != ["PUSH_PULL", "PUSH", "POPPED", "IMMOVEABLE", "IGNORE_ENTITY"] or len(cols["push_reaction"]) != n or \
+            len(cols["destroy_speed"]) != n:
+        die(f"PushReaction is {reactions}: server/pistons.cpp knows it by other names")
+    push = bytes(cols["push_reaction"][i] | (8 if cols["destroy_speed"][i] == -1.0 else 0) for i in range(n))
+    # BlockState.instrument(): what a state is to a note block over or under it, and what each instrument sounds like.
+    instruments = game["enums"]["net.minecraft.world.level.block.state.properties.NoteBlockInstrument"]
+    if [c["serialized"] for c in instruments] != gen_game.NOTE_INSTRUMENTS or \
+            [c["type"] == "BASE_BLOCK" for c in instruments] != [k < gen_game.NOTE_BASE_INSTRUMENTS for k in range(len(instruments))] or \
+            game["states"]["legend"]["instrument"] != [c["name"] for c in instruments] or len(cols["instrument"]) != n:
+        die("NoteBlockInstrument is not what gen_game.NOTE_INSTRUMENTS has: read NoteBlock and its instruments again")
+    note_sounds = [sound_ids[c["soundEvent"]] for c in instruments]
     for col in ("sturdy_full", "sturdy_center"):
         if len(cols[col]) != n or any(not 0 <= v < 64 for v in cols[col]):
             die(f"gamedata/states.json: column {col} is not six bits a state")
@@ -1443,6 +1519,11 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
         "state_fluid_facts.bin": bytes(fluid_facts),
         "state_flow.bin": bytes(flow_faces),
         "state_hooks.bin": bytes(hooks),
+        "state_redstone.bin": bytes(redstone),
+        "state_instrument.bin": bytes(cols["instrument"]),
+        "state_push.bin": push,
+        "state_signal.bin": bytes(signal_row),
+        "state_wire_connect.bin": bytes(wire_connect),
         "state_outline.bin": bytes(outline_col),
         "state_random.bin": bytes(random_ticks),
         "state_sturdy_full.bin": bytes(cols["sturdy_full"]),
@@ -1530,6 +1611,9 @@ namespace proto::gen::state {
     o.append("\n// kHooks[state]\n")
     for name, _, why in HOOK_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{hbit[name]:02X};  // {why}\n")
+    o.append("\n// kRedstone[state]\n")
+    for name, why in REDSTONE_FLAGS:
+        o.append(f"inline constexpr unsigned char {name} = 0x{redbit[name]:02X};  // {why}\n")
     o.append("\n// kRandom[state]\n")
     for name, why in RANDOM_FLAGS:
         o.append(f"inline constexpr unsigned char {name} = 0x{rbit[name]:02X};  // {why}\n")
@@ -1560,6 +1644,39 @@ inline constexpr unsigned char kHooks[] = {
 };
 inline constexpr unsigned char kRandom[] = {
 #embed "state_random.bin"
+};
+inline constexpr unsigned char kRedstone[] = {
+#embed "state_redstone.bin"
+};
+// What a state gives of a signal: BlockState.getSignal(level, pos, direction) is the nibble `direction` of
+// kSignalRows[kSignalRow[state]].weak, getDirectSignal the same of .strong - but for a state whose row is
+// kSignalDynamic, which asks the level too (dust, a comparator, a trapped chest: server/signals.cpp). Row 0: nothing.
+inline constexpr unsigned char kSignalDynamic = 0xFF;
+inline constexpr unsigned char kSignalRow[] = {
+#embed "state_signal.bin"
+};
+struct SignalRow {
+    unsigned weak, strong;
+};
+inline constexpr SignalRow kSignalRows[] = {
+SIGNAL_ROWS};
+// BlockState.shouldRedstoneWireConnectTo(level, pos, direction): the bit of the direction, kWireConnectNone for none.
+inline constexpr unsigned char kWireConnectNone = 0x40;
+inline constexpr unsigned char kWireConnect[] = {
+#embed "state_wire_connect.bin"
+};
+static_assert(sizeof kRedstone == kCount && sizeof kSignalRow == kCount && sizeof kWireConnect == kCount);
+// BlockState.instrument(): the NoteBlockInstrument a note block over or under the state plays, by its ordinal - and
+// the sound of each (sound_event ids).
+inline constexpr unsigned char kInstrument[] = {
+#embed "state_instrument.bin"
+};
+inline constexpr unsigned short kNoteSounds[] = {NOTE_SOUNDS};
+// BlockState.getPistonPushReaction() (PushReaction's ordinals, the low three bits) - and kUnbreakable: its destroy
+// speed is -1, no piston moves it.
+inline constexpr unsigned char kPushPull = 0, kPushOnly = 1, kPopped = 2, kImmoveable = 3, kPushMask = 7, kUnbreakable = 8;
+inline constexpr unsigned char kPush[] = {
+#embed "state_push.bin"
 };
 // BlockState.isFaceSturdy(level, pos, direction, SupportType.FULL / CENTER): bit = direction. Asked
 // of the state alone: a block whose support shape depends on where it is answers for nowhere.
@@ -1680,7 +1797,9 @@ enum Direction : unsigned char { kDown, kUp, kNorth, kSouth, kWest, kEast };
 //   kOccludes[kOcclusion[from]][direction] >> kOcclusion[to] & 1
 // precomputed with Shapes.faceShapeOccludes() over every pair of face shapes.
 inline constexpr unsigned long long kOccludes[kOcclusionTuples][6] = {
-""".replace("{WALL_MOVED_STATES}", "{" + ", ".join(str(state) for state, _ in sorted(wall_moved)) + "}"))
+""".replace("{WALL_MOVED_STATES}", "{" + ", ".join(str(state) for state, _ in sorted(wall_moved)) + "}")
+             .replace("SIGNAL_ROWS", "".join(f"    {{0x{w:06X}, 0x{g:06X}}},\n" for w, g in signal_rows))
+             .replace("NOTE_SOUNDS", ", ".join(str(x) for x in note_sounds)))
     for row in matrix:
         o.append("    {" + ", ".join(f"0x{m:X}ull" for m in row) + "},\n")
     o.append("""};
@@ -1871,7 +1990,16 @@ namespace block_flag {
             pname = "".join(part.capitalize() for part in p["name"].split("_"))
             info.append(f"inline constexpr unsigned k{pname}Stride = {p['stride']};  // {', '.join(p['values'])}\n")
         info.append(f"}}  // namespace {family}\n")
-    info.append("}  // namespace props\n\n}  // namespace proto::gen\n")
+    info.append("}  // namespace props\n\n")
+    # DispenserBlock.DISPENSER_REGISTRY: the items a dispenser does something of its own with (the rest it drops,
+    # or - what is worn - puts on whoever stands before it).
+    registry = game["statics"]["net.minecraft.world.level.block.DispenserBlock"]["DISPENSER_REGISTRY"]
+    special = sorted(item_ids[name] for name in registry)
+    if len(special) < 40 or "minecraft:tnt" not in registry or "minecraft:bucket" not in registry:
+        die("DispenserBlock.DISPENSER_REGISTRY: not what server/dispensers.cpp takes it for")
+    info.append("// DispenserBlock.DISPENSER_REGISTRY: the items with a dispense behaviour of their own, in id order.\n"
+                f"namespace dispenser {{\ninline constexpr unsigned short kSpecial[{len(special)}] = {{" +
+                ", ".join(map(str, special)) + "};\n}  // namespace dispenser\n\n}  // namespace proto::gen\n")
     files["block_info.hpp"] = "".join(info)
 
     t = [hdr, """
@@ -1907,9 +2035,10 @@ namespace proto::gen {
         if it["class"][0] == "StandingAndWallBlockItem":
             standing, wall = it["fields"]["block"], it["fields"]["wallBlock"]
             pair_kind = (ported_of.get(standing) or (None,))[0]
-            if pair_kind not in ("kTorch", "kSign", "kCoral"):
+            if pair_kind not in ("kTorch", "kSign", "kCoral", "kRedstoneTorch"):
                 continue
-            want = {"kTorch": "kWallTorch", "kSign": "kWallSign", "kCoral": "kCoralWallFan"}[pair_kind]
+            want = {"kTorch": "kWallTorch", "kSign": "kWallSign", "kCoral": "kCoralWallFan",
+                    "kRedstoneTorch": "kRedstoneWallTorch"}[pair_kind]
             if it["fields"]["attachmentDirection"] != "DOWN" or (ported_of.get(wall) or (None,))[0] != want:
                 die(f"{it['name']}: a torch or sign item that hangs, or whose wall block is not the ported wall block")
             torch_pairs[standing] = torch_pairs[wall] = (standing, wall)
@@ -1940,8 +2069,9 @@ namespace proto::gen {
         # drops is its loot table's, every block's: gen_mining.LootCompiler.)
         if kind:
             cls = gb["class"][0]
-            if any(h in gb["hooks"] for h in signal_hooks) and cls != "PoweredBlock":
-                die(f"{name}: a placeable block with a redstone signal of its own ({cls}) - TNT would have to know")
+            # (What it gives of a signal is a row of state::kSignalRows, or the code's: gen_game.SIGNALS, above.)
+            if any(h in gb["hooks"] for h in signal_hooks) and not ported:
+                die(f"{name}: a placeable block with a redstone signal of its own ({cls}), and its class is not ported")
             # (StairBlock.getExplosionResistance is its base block's: what blockdata.json has, and the
             # same as its own setting - checked below.)
             overridden = [h for h in drop_hooks if h in gb["hooks"] and (h, gb["hooks"][h]) != ("getExplosionResistance", "StairBlock")]
@@ -1966,7 +2096,7 @@ namespace proto::gen {
             if set(blocks[name]["properties"]) != {"snowy"}:
                 die(f"{name}: a SnowyBlock with more properties than `snowy`")
             alt = [snowy["false"], snowy["true"], default_of(gb["fields"]["baseBlock"]) if own_kind == "kSpreading" else 0]
-        elif kind in (bf["kPlaceTorch"], bf["kPlaceSign"], bf["kPlaceHangingSign"]):
+        elif kind in (bf["kPlaceTorch"], bf["kPlaceSign"], bf["kPlaceHangingSign"], bf["kPlaceRedstoneTorch"]):
             pair = torch_pairs.get(name)
             if pair is None:
                 die(f"{name}: a torch or a sign that no StandingAndWallBlockItem places")
@@ -1992,7 +2122,7 @@ namespace proto::gen {
             # HoneycombItem.WAX_OFF_BY_BLOCK: what it is without its wax - withPropertiesOf is
             # the same offset from the first state (props::chest is one layout for all of them).
             copper = "CopperChestBlock" in gb["class"]
-            if copper != (b["id"] in copper_chests) or (not copper and gb["class"][0] != "ChestBlock"):
+            if copper != (b["id"] in copper_chests) or (not copper and gb["class"][0] not in ("ChestBlock", "TrappedChestBlock")):
                 die(f"{name}: CopperChestBlock and #copper_chests are not the same blocks - chestCanConnectTo is read off the class")
             waxed = copper and "WeatheringCopper" not in gb["interfaces"]
             bare = wax_off.get(name)
@@ -2109,6 +2239,19 @@ namespace proto::gen {
             alt = [sound(opens[0]), sound(opens[1]), (1 if opens[2] else 0) | (2 if opens[3] else 0)]
         elif own_kind == "kBed":
             alt = bed_alt(name, gb)
+        elif own_kind in ("kPlate", "kWeightedPlate"):
+            # BasePressurePlateBlock: the clicks of its BlockSetType - and what presses it: everything (0) or what
+            # lives alone (1: PressurePlateSensitivity.MOBS); of a weighted one, how many make it fifteen.
+            kind_of_set = gb["fields"]["type"]
+            what = (gb["fields"]["maxWeight"] if own_kind == "kWeightedPlate"
+                    else ["EVERYTHING", "MOBS"].index(kind_of_set["pressurePlateSensitivity"]))
+            if own_kind == "kWeightedPlate" and kind_of_set["pressurePlateSensitivity"] != "EVERYTHING":
+                die(f"{name}: a weighted plate counts every entity (WeightedPressurePlateBlock.getSignalStrength)")
+            alt = [sound(kind_of_set["pressurePlateClickOn"]), sound(kind_of_set["pressurePlateClickOff"]), what]
+        elif own_kind == "kButton":
+            # ButtonBlock: the clicks of its BlockSetType, and how long it stays in.
+            alt = [sound(gb["fields"]["type"]["buttonClickOn"]), sound(gb["fields"]["type"]["buttonClickOff"]),
+                   gb["fields"]["ticksToStayPressed"]]
         # ChangeOverTimeBlock: every block of the family counts when one of them weathers, ported or not.
         weather = 0
         if "WeatheringCopper" in gb["interfaces"]:
@@ -2638,6 +2781,27 @@ struct Keyframe {
                f"inline constexpr unsigned kSkyLightTimeline = {timelines.index(having[0])};\n"
                f"inline constexpr Keyframe kSkyLight[{len(keys)}] = {{\n")
     out.extend(f"    {{{k['ticks']}, {k['value']!r}f}},\n" for k in keys)
+    out.append("};\n\n")
+    # visual/sun_angle in the overworld: what a daylight detector reads the time of day off. A track of the same
+    # timeline that sets the value (no modifier: "override"), eased by a cubic bezier.
+    attribute = "minecraft:visual/sun_angle"
+    if attribute in overworld.get("attributes", {}):
+        die(f"the overworld sets {attribute} itself now: teach emit_timelines and server/clock.cpp")
+    if [n for n in in_overworld if attribute in read("timeline", n).get("tracks", {})] != having:
+        die(f"{attribute}: not a track of {having[0]} alone")
+    for path in vanilla.names:
+        if path.startswith("data/minecraft/worldgen/biome/") and b"sun_angle" in vanilla.zip.read(path):
+            die(f"{path} changes the sun's angle: it is one for the whole overworld here (server/clock.cpp)")
+    track = read("timeline", having[0])["tracks"][attribute]
+    bezier = track.get("ease", {}).get("cubic_bezier") if isinstance(track.get("ease"), dict) else None
+    if "modifier" in track or not bezier or len(bezier) != 4 or len(track["keyframes"]) < 2:
+        die(f"{attribute} in {having[0]}: {track} - no longer a track that overrides, eased by a cubic bezier")
+    keys = track["keyframes"]
+    out.append(f"// {attribute} of {having[0]}: the value itself, in degrees, eased between keyframes by a cubic bezier\n"
+               f"// (EasingType.CubicBezier: x1, y1, x2, y2).\n"
+               f"inline constexpr float kSunAngleBezier[4] = {{{', '.join(repr(float(b)) + 'f' for b in bezier)}}};\n"
+               f"inline constexpr Keyframe kSunAngle[{len(keys)}] = {{\n")
+    out.extend(f"    {{{k['ticks']}, {float(k['value'])!r}f}},\n" for k in keys)
     out.append("};\n\n}  // namespace proto::gen::timeline\n")
     return "".join(out)
 

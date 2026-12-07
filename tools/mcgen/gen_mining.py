@@ -58,6 +58,14 @@ MINING_HOOKS = {
     # RedStoneOreBlock.attack: it lights up; DragonEggBlock.attack: it is somewhere else - by the block's kind,
     # where a player begins to break it (Game::attack_block).
     ("attack", "RedStoneOreBlock"): "kNone",
+    # NoteBlock.attack: it plays (Game::attack_block). TripWireBlock.playerWillDestroy: shears in the hand disarm
+    # it first (Game::player_will_destroy).
+    ("attack", "NoteBlock"): "kNone",
+    ("playerWillDestroy", "TripWireBlock"): "kNone",
+    # PistonHeadBlock.playerWillDestroy: who gets no drop takes the base with the head, without one; MovingPistonBlock.
+    # destroy: the base behind a block on its way goes with it (Game::player_will_destroy, Game::destroy_block).
+    ("playerWillDestroy", "PistonHeadBlock"): "kNone",
+    ("destroy", "MovingPistonBlock"): "kNone",
     ("attack", "DragonEggBlock"): "kNone",
 }
 # Item classes that answer for themselves what the TOOL component answers for the rest.

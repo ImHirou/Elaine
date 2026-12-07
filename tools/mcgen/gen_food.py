@@ -212,6 +212,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:candles" not in item_tags:
         die("gen_food: the item tag #candles is gone: read CakeBlock.useItemOn again")
     candles = sorted(item_tags["minecraft:candles"])
+    # ---- #noteblock_top_instruments: the heads NoteBlock.useItemOn leaves to their own click on its top.
+    if "minecraft:noteblock_top_instruments" not in item_tags:
+        die("gen_food: the item tag #noteblock_top_instruments is gone: read NoteBlock.useItemOn again")
+    heads = sorted(item_tags["minecraft:noteblock_top_instruments"])
 
     o = [hdr, f"""
 #include "effects.hpp"
@@ -259,7 +263,9 @@ inline constexpr Edible kEdibles[{len(rows)}] = {{
     for i in range(0, words, 4):
         o.append("    " + ", ".join(f"0x{w:016X}ull" for w in lands[i:i + 4]) + ",\n")
     o.append(f"}};\n\n// The items of #candles: what makes a candle cake of a whole cake.\n"
-             f"inline constexpr unsigned short kCandles[{len(candles)}] = {{{', '.join(map(str, candles))}}};\n")
+             f"inline constexpr unsigned short kCandles[{len(candles)}] = {{{', '.join(map(str, candles))}}};\n"
+             f"// The items of #noteblock_top_instruments: heads, which a note block's top does not take the click of.\n"
+             f"inline constexpr unsigned short kNoteTops[{len(heads)}] = {{{', '.join(map(str, heads))}}};\n")
     o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
     for i, kind in enumerate(CONSUME_KINDS):
         o.append(f"inline constexpr unsigned char {kind} = {i};\n")

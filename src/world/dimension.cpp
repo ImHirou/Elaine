@@ -558,13 +558,58 @@ bool Dimension::set_block(i32 x, i32 y, i32 z, BlockState s, bool tell) {
 
 // ---------------------------------------------------------------------------- block entities
 
+namespace {
+
+// A chunk's list of block entities is searched from end to end while it is short; from this many on, by a table.
+// (Measured with tools/vanilla/redstone_perf.py, case "idle": 4096 hoppers in one chunk, each asking for the one
+// over it and for itself every tick, cost 2.4 us a hopper by the scan.)
+constexpr u32 kIndexFrom = 24;
+constexpr u16 kNoIndex = 0xFFFF;
+
+ALWAYS_INLINE u32 index_hash(u8 xz, i32 y) {
+    return (static_cast<u32>(xz) | static_cast<u32>(y & 0xFFFF) << 8) * 0x9E3779B1u >> 12;
+}
+
+void index_insert(Chunk& c, u32 at) {
+    u32 slot = index_hash(c.block_entities[at].xz, c.block_entities[at].y) & c.block_entity_index_mask;
+    while (c.block_entity_index[slot] != kNoIndex) slot = (slot + 1) & c.block_entity_index_mask;
+    c.block_entity_index[slot] = static_cast<u16>(at);
+}
+
+void index_drop(Chunk& c) {
+    std::free(c.block_entity_index);
+    c.block_entity_index = nullptr;
+    c.block_entity_index_mask = 0;
+}
+
+void index_build(Chunk& c) {
+    u32 cap = 64;
+    while (cap < c.block_entity_count * 2u) cap *= 2;
+    auto* table = static_cast<u16*>(std::malloc(cap * sizeof(u16)));
+    if (UNLIKELY(!table)) std::abort();
+    std::fill_n(table, cap, kNoIndex);
+    c.block_entity_index = table;
+    c.block_entity_index_mask = cap - 1;
+    for (u32 i = 0; i < c.block_entity_count; ++i) index_insert(c, i);
+}
+
+}  // namespace
+
 const BlockEntityRef* Dimension::block_entity(i32 x, i32 y, i32 z) const {
     const Chunk* c = map_.find(x >> 4, z >> 4);
     if (!c) return nullptr;
     const u8 xz = static_cast<u8>((x & 15) << 4 | (z & 15));
-    for (u32 i = 0; i < c->block_entity_count; ++i)
-        if (c->block_entities[i].xz == xz && c->block_entities[i].y == y) return &c->block_entities[i];
-    return nullptr;
+    if (LIKELY(c->block_entity_count < kIndexFrom)) {
+        for (u32 i = 0; i < c->block_entity_count; ++i)
+            if (c->block_entities[i].xz == xz && c->block_entities[i].y == y) return &c->block_entities[i];
+        return nullptr;
+    }
+    if (UNLIKELY(!c->block_entity_index)) index_build(const_cast<Chunk&>(*c));  // (a cache: the chunk is no other for it)
+    for (u32 slot = index_hash(xz, y) & c->block_entity_index_mask;; slot = (slot + 1) & c->block_entity_index_mask) {
+        const u16 at = c->block_entity_index[slot];
+        if (at == kNoIndex) return nullptr;
+        if (c->block_entities[at].xz == xz && c->block_entities[at].y == y) return &c->block_entities[at];
+    }
 }
 
 void Dimension::add_block_entity(i32 x, i32 y, i32 z, u32 type, u32 data) {
@@ -587,6 +632,12 @@ void Dimension::add_block_entity(i32 x, i32 y, i32 z, u32 type, u32 data) {
     if (c->block_entity_tags) c->block_entity_tags[c->block_entity_count] = {};
     c->block_entities[c->block_entity_count++] = {static_cast<u8>((x & 15) << 4 | (z & 15)), static_cast<u8>(type),
                                                   static_cast<i16>(y), data};
+    if (c->block_entity_index) {  // (its place in the table, while the table is at most half full)
+        if (c->block_entity_count * 2u > c->block_entity_index_mask + 1)
+            index_drop(*c);
+        else
+            index_insert(*c, c->block_entity_count - 1);
+    }
     c->dirty = true;
     invalidate(*c);
 }
@@ -597,6 +648,7 @@ bool Dimension::remove_block_entity(i32 x, i32 y, i32 z, u32& data) {
     if (!found) return false;
     data = found->data;
     const usize at = static_cast<usize>(found - c->block_entities);
+    index_drop(*c);  // (the last entry takes the place of the one that goes)
     c->block_entities[at] = c->block_entities[--c->block_entity_count];
     if (c->block_entity_tags) {
         std::free(c->block_entity_tags[at].bytes);
@@ -613,6 +665,7 @@ void Dimension::free_block_entities(Chunk& c) {
         for (u32 i = 0; i < c.block_entity_count; ++i) std::free(c.block_entity_tags[i].bytes);
     std::free(c.block_entity_tags);
     std::free(c.block_entities);
+    index_drop(c);
     c.block_entity_tags = nullptr;
     c.block_entities = nullptr;
 }

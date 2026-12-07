@@ -495,6 +495,8 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
             double_plant_placed(at, world_.block(at.x, at.y, at.z));
         if (placed.kind == gen::block_kind::kBed) bed_placed(at, world_.block(at.x, at.y, at.z));
         if (placed.kind == gen::block_kind::kMossyCarpet) mossy_placed(at, world_.block(at.x, at.y, at.z));
+        if ((placed.flags & block_flag::kPlaceMask) == block_flag::kPlaceRedstone)
+            redstone_placed_by(pi, at, world_.block(at.x, at.y, at.z), placed);
     }
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player
@@ -593,6 +595,28 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
             }
             return world::Section::kNoState;
         }
+        case block_flag::kPlaceRedstoneTorch: {  // the same, of a wall block whose facings are two states apart (lit, not)
+            u32 dirs[6];
+            placement_directions(pi, u.direction, replacing_clicked, dirs);
+            BlockState wall = world::Section::kNoState;
+            for (const u32 dir : dirs) {
+                if (dir < world::kNorth) continue;
+                const BlockState s = static_cast<BlockState>(block.alt[1] + (world::opposite(dir) - world::kNorth) *
+                                                                                gen::props::redstone_wall_torch::kFacingStride);
+                if (can_survive(s, at)) {
+                    wall = s;
+                    break;
+                }
+            }
+            for (const u32 dir : dirs) {
+                if (dir == world::kUp) continue;
+                const BlockState possible = dir == world::kDown ? block.alt[0] : wall;
+                if (possible != world::Section::kNoState && can_survive(possible, at)) return possible;
+            }
+            return world::Section::kNoState;
+        }
+        case block_flag::kPlaceRedstone:
+            return redstone_for_placement(pi, u, block, at, replacing_clicked);  // server/switches.cpp
         case block_flag::kPlaceSign:
         case block_flag::kPlaceHangingSign: return sign_for_placement(pi, u, block, kind, at, replacing_clicked);
         case block_flag::kPlaceCluster: {  // AmethystClusterBlock: on the clicked face, wet in a source of water
@@ -674,6 +698,12 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kBambooSapling) return pick_item(pi, ItemStack(gen::item::kBamboo, 1));
     // FlowerPotBlock.getCloneItemStack: what is in the pot; of an empty one, the pot.
     if (block.kind == gen::block_kind::kFlowerPot) return pick_item(pi, ItemStack(block.alt[0] ? block.alt[0] : block.item, 1));
+    // PistonHeadBlock.getCloneItemStack: the piston it is the head of. (A block on its way gives nothing: MovingPistonBlock's.)
+    if (block.kind == gen::block_kind::kPistonHead)
+        return pick_item(pi, ItemStack((world_.block(pos.x, pos.y, pos.z) - block.first_state) % 2 ? gen::item::kStickyPiston
+                                                                                                   : gen::item::kPiston,
+                                       1));
+    if (block.kind == gen::block_kind::kMovingPiston) return;
     // CandleCakeBlock.getCloneItemStack: "new ItemStack(Blocks.CAKE)".
     if (block.kind == gen::block_kind::kCandleCake) return pick_item(pi, ItemStack(gen::item::kCake, 1));
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&

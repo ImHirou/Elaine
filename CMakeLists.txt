@@ -187,6 +187,15 @@ set(MC_GAME_SOURCES
   src/server/block_entities.cpp
   src/server/block_shapes.cpp
   src/server/openables.cpp
+  src/server/signals.cpp
+  src/server/wire.cpp
+  src/server/diodes.cpp
+  src/server/switches.cpp
+  src/server/detectors.cpp
+  src/server/pistons.cpp
+  src/server/rails.cpp
+  src/server/hoppers.cpp
+  src/server/dispensers.cpp
   src/server/double_plants.cpp
   src/server/crops.cpp
   src/server/attached.cpp
@@ -393,6 +402,7 @@ if(MC_TESTS)
       tests/unit/player_data_test.cpp
       tests/unit/ticks_test.cpp
       tests/unit/fluid_test.cpp
+      tests/unit/redstone_test.cpp
       tests/unit/physics_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp

@@ -13,8 +13,19 @@ namespace server::record {
 // block entities. Version 2 knows one kind more than version 1 (a furnace with the speed of its
 // fuel), version 3 one more than that (a sign), version 4 another (a conduit); otherwise they are
 // the same. A furnace is written as the newer kind.
-inline constexpr u8 kVersion = 4;
-enum : u8 { kKept = 0, kChest = 1, kFurnaceV1 = 2, kFurnace = 3, kSign = 4, kConduit = 5 };
+// Version 5 knows a comparator and a daylight detector (kGadget), and a block a piston is moving (kMoving).
+inline constexpr u8 kVersion = 5;
+enum : u8 {
+    kKept = 0,
+    kChest = 1,
+    kFurnaceV1 = 2,
+    kFurnace = 3,
+    kSign = 4,
+    kConduit = 5,
+    kGadget = 6,
+    kMoving = 7,
+    kMachine = 8
+};
 inline constexpr u8 kSignWaxed = 1, kSignAllowsOp = 2;  // a sign's flags
 // entities. Version 2 knows one kind more than version 1 (a falling block); version 3 has a tag
 // behind every record: what a tag once said of the entity (its name, its pose...), empty for most;

@@ -664,6 +664,11 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             }
         } else if (inside == gp::kInsideWitherRose) {  // WitherRoseBlock.entityInside: what lives withers
             if (k.living) b.hurts |= kInWitherRose;
+        } else if (inside == gp::kInsideTold) {  // a plate, a tripwire: the block does something about it (Game::entity_inside)
+            if (b.told < Body::kMaxTold) {
+                b.told_at[b.told][0] = x, b.told_at[b.told][1] = y, b.told_at[b.told][2] = z;
+                ++b.told;
+            }
         } else if (inside == gp::kInsideBerryBush || inside == gp::kInsideBerries) {
             // SweetBerryBushBlock.entityInside: what lives - but a fox, and a bee - is held by it,
             // and pricked by one that has grown if it moved sideways since its tick began (the

@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Hoppers, and what one container gives another. Ports of (26.3):
+//   HopperBlock (getStateForPlacement, onPlace, neighborChanged, checkPoweredState, entityInside)
+//   HopperBlockEntity (pushItemsTick, tryMoveItems, inventoryFull, ejectItems, getSlots, isFullContainer,
+//   suckInItems, tryTakeInItemFromSlot, addItem (both), canPlaceItemInContainer, canTakeItemFromContainer,
+//   tryMoveInItem, getContainerAt, getBlockContainer, canMergeItems, entityInside)
+//   and of the containers it meets: ChestBlock.getContainer (both halves of a pair, blocked or not),
+//   AbstractFurnaceBlockEntity (getSlotsForFace, canPlaceItem, canPlaceItemThroughFace,
+//   canTakeItemThroughFace, setItem)
+//
+// A hopper's five stacks, like a dropper's nine, are a Chest's (Game::chests_: one store for every
+// block entity that is stacks and a menu); what a hopper has besides is its cooldown and the tick it
+// last ran in. They tick in the order they were made, as vanilla's block entities do: a row of
+// hoppers hands an item on by that order (HopperBlockEntity.tickedGameTime decides whether the
+// next one waits eight ticks or seven).
+//
+// What is NOT here:
+//   * the composter as a container (WorldlyContainerHolder), a brewing stand, a shulker box, a
+//     chiseled bookshelf, a crafter - blocks whose class is not ported are no container to a hopper;
+//   * minecarts and boats with a chest (HopperBlockEntity.getEntityContainer): there are none.
+#include "server/game.hpp"
+#include "server/redstone.hpp"
+
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using namespace redstone;
+using world::BlockInfo;
+using world::BlockState;
+namespace block_kind = proto::gen::block_kind;
+namespace props = proto::gen::props;
+namespace st = world::state;
+
+namespace {
+
+constexpr i32 kMoveItemSpeed = 8;  // HopperBlockEntity.MOVE_ITEM_SPEED
+constexpr u32 kHopperSlots = 5, kDispenserSlots = 9;
+
+// AbstractFurnaceBlockEntity.SLOTS_FOR_UP / DOWN / SIDES
+constexpr u8 kFurnaceUp[] = {Furnace::kInput}, kFurnaceDown[] = {Furnace::kResult, Furnace::kFuel},
+             kFurnaceSides[] = {Furnace::kFuel};
+
+// HopperBlockEntity.canMergeItems
+bool can_merge(const ItemStack& a, const ItemStack& b) {
+    return a.count() <= a.max_stack() && item::same_item_same_components(a, b);
+}
+
+}  // namespace
+
+// How many stacks the container of a block of this kind holds (Container.getContainerSize).
+u32 Game::container_size(u32 kind) {
+    return kind == block_kind::kHopper                                                                      ? kHopperSlots
+           : kind == block_kind::kDropper || kind == block_kind::kDispenser || kind == block_kind::kCrafter ? kDispenserSlots
+                                                                                                            : Chest::kSlots;
+}
+
+// HopperBlockEntity.getBlockContainer: the container the block at `pos` is - a chest (both halves of a pair,
+// the right one first: ChestBlock.getContainer(.., true)), a barrel, a hopper, a dropper, a dispenser, a furnace.
+// Looking into one fills it, if it names a loot table (RandomizableContainerBlockEntity.unpackLootTable).
+bool Game::container_at(BlockPos pos, ContainerView& out) {
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    if (!(st::kFlags[state] & st::kBlockEntity)) return false;
+    const BlockInfo& info = world::block_info_of(state);
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity)) return false;
+    out = {};
+    out.kind = info.kind;
+    out.pos[0] = pos;
+    if (info.kind == block_kind::kFurnace) {
+        out.furnace = &furnaces_[ref->data];
+        out.count = 1, out.size = Furnace::kSlots;
+        out.part[0] = out.furnace->items;
+        return true;
+    }
+    if (!chest_kind(info.kind)) return false;
+    if (has_loot_table(ref->data) && !unpack_loot(ref->data)) return false;
+    out.chest[0] = ref->data;
+    out.count = 1, out.size = container_size(info.kind);
+    out.part[0] = chests_[ref->data].items;
+    if (info.kind == block_kind::kCrafter) out.crafter = &chests_[ref->data];
+    BlockPos other;
+    if (info.kind == block_kind::kChest && chest_other_half(state, pos, other)) {
+        const world::BlockEntityRef* second = world_.block_entity(other.x, other.y, other.z);
+        if (second && !(second->data & kOpaqueBlockEntity) && (!has_loot_table(second->data) || unpack_loot(second->data))) {
+            // (DoubleBlockCombiner: the half whose `type` is right is the first.)
+            const bool this_first = (state - info.first_state) / props::chest::kTypeStride % 3 == 2;
+            const u32 a = this_first ? 0 : 1, b = 1 - a;
+            out.chest[a] = ref->data, out.pos[a] = pos, out.part[a] = chests_[ref->data].items;
+            out.chest[b] = second->data, out.pos[b] = other, out.part[b] = chests_[second->data].items;
+            out.count = 2;
+        }
+    }
+    return true;
+}
+
+// Container.setChanged: its chunk is to be saved, and what reads it looks again.
+void Game::container_view_changed(const ContainerView& c) {
+    for (u32 i = 0; i < c.count; ++i) {
+        world_.mark_dirty(c.pos[i].x, c.pos[i].z);
+        container_changed(c.pos[i]);
+    }
+}
+
+namespace {
+
+ItemStack& slot_of(ContainerView& c, u32 slot) { return c.part[slot / c.size][slot % c.size]; }
+u32 slot_count(const ContainerView& c) { return c.count * c.size; }
+bool view_empty(ContainerView& c) {
+    for (u32 i = 0; i < slot_count(c); ++i)
+        if (!slot_of(c, i).empty()) return false;
+    return true;
+}
+// HopperBlockEntity.getSlots: a WorldlyContainer's slots for the face - a furnace's - or all of them.
+std::span<const u8> furnace_slots(u32 face) {
+    return face == world::kUp     ? std::span<const u8>(kFurnaceUp)
+           : face == world::kDown ? std::span<const u8>(kFurnaceDown)
+                                  : std::span<const u8>(kFurnaceSides);
+}
+// Container.canPlaceItem (and, of a furnace, canPlaceItemThroughFace, which is the same): a furnace takes nothing
+// into its result, and into its fuel slot fuel alone - or an empty bucket, while none stands there.
+bool can_place(ContainerView& c, u32 slot, const ItemStack& stack) {
+    if (c.crafter) {
+        // CrafterBlockEntity.canPlaceItem: not into a slot that is shut, nor onto a stack while a slot after it is
+        // empty or holds less of the same - which spreads what comes in evenly over the grid.
+        const Chest& crafter = *c.crafter;
+        if (crafter.disabled >> slot & 1) return false;
+        const ItemStack& in = crafter.items[slot];
+        if (in.empty()) return true;
+        if (in.count() >= in.max_stack()) return false;
+        for (u32 i = slot + 1; i < 9; ++i) {  // smallerStackExist
+            if (crafter.disabled >> i & 1) continue;
+            const ItemStack& other = crafter.items[i];
+            if (other.empty() || (other.count() < in.count() && same_item_same_components(other, in))) return false;
+        }
+        return true;
+    }
+    if (!c.furnace) return true;
+    if (slot == Furnace::kResult) return false;
+    if (slot != Furnace::kFuel) return true;
+    return item::is_fuel(stack) ||
+           (stack.item() == proto::gen::item::kBucket && c.furnace->items[Furnace::kFuel].item() != proto::gen::item::kBucket);
+}
+// WorldlyContainer.canTakeItemThroughFace: out of a furnace's bottom its fuel slot gives only buckets.
+bool can_take(ContainerView& c, u32 slot, const ItemStack& stack, u32 face) {
+    if (!c.furnace || face != world::kDown || slot != Furnace::kFuel) return true;
+    return stack.item() == proto::gen::item::kWaterBucket || stack.item() == proto::gen::item::kBucket;
+}
+
+}  // namespace
+
+// HopperBlockEntity.tryMoveInItem: `stack` into slot `slot` of the container - all of it into an empty slot,
+// what fits onto the same thing. `from`: the hopper it comes out of (kNone: no hopper). True: something went in.
+bool Game::try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 slot) {
+    if (!can_place(c, slot, stack)) return false;
+    ItemStack& current = slot_of(c, slot);
+    const bool was_empty = view_empty(c);
+    bool success = false;
+    if (current.empty()) {
+        if (c.furnace)
+            c.furnace->set_item(slot, stack);  // (another input begins to cook from nothing)
+        else
+            current = stack;
+        stack = {};
+        success = true;
+    } else if (can_merge(current, stack)) {
+        const i32 space = static_cast<i32>(stack.max_stack()) - static_cast<i32>(current.count());
+        const i32 count = std::min(static_cast<i32>(stack.count()), space);
+        if (count > 0) {
+            stack.shrink(static_cast<u32>(count));
+            if (stack.empty()) stack = {};
+            current.grow(static_cast<u32>(count));
+            success = true;
+        }
+    }
+    if (!success) return false;
+    // A hopper that was empty waits before it passes on what it was given: eight ticks, or seven if it has had
+    // its turn this tick and the giver's comes later.
+    if (was_empty && c.kind == block_kind::kHopper) {
+        Chest& hopper = chests_[c.chest[0]];
+        if (!(hopper.timer > kMoveItemSpeed)) {
+            const bool skip = from_hopper != kNone && hopper.ticked >= chests_[from_hopper].ticked;
+            hopper.timer = kMoveItemSpeed - (skip ? 1 : 0);
+        }
+    }
+    container_view_changed(c);
+    return true;
+}
+
+// HopperBlockEntity.addItem(from, container, stack, direction): into the slots its face has, in their order.
+// What is left of the stack stays in `stack`.
+void Game::add_item_to_container(u32 from_hopper, ContainerView& c, ItemStack& stack, u32 face) {
+    if (c.furnace && face != kNoSide) {
+        for (const u8 slot : furnace_slots(face)) {
+            if (stack.empty()) break;
+            try_move_in_item(from_hopper, c, stack, slot);
+        }
+        return;
+    }
+    for (u32 i = 0; i < slot_count(c) && !stack.empty(); ++i) try_move_in_item(from_hopper, c, stack, i);
+}
+
+// ---------------------------------------------------------------------------- the hopper
+
+// HopperBlockEntity.ejectItems: one item of its first stack that the container it points at takes.
+bool Game::hopper_eject(u32 id, BlockPos pos, u32 facing) {
+    ContainerView to;
+    if (!container_at(step(pos, facing), to)) return false;
+    const u32 face = world::opposite(facing);
+    // isFullContainer: every slot of that face is a full stack
+    bool full = true;
+    if (to.furnace) {
+        for (const u8 slot : furnace_slots(face))
+            full &= to.furnace->items[slot].count() >= to.furnace->items[slot].max_stack() && !to.furnace->items[slot].empty();
+    } else {
+        for (u32 i = 0; i < slot_count(to) && full; ++i)
+            full = !slot_of(to, i).empty() && slot_of(to, i).count() >= slot_of(to, i).max_stack();
+    }
+    if (full) return false;
+    for (u32 slot = 0; slot < kHopperSlots; ++slot) {
+        ItemStack& stack = chests_[id].items[slot];
+        if (stack.empty()) continue;
+        ItemStack one = stack.with_count(1);
+        add_item_to_container(id, to, one, face);
+        if (!one.empty()) continue;
+        ItemStack& again = chests_[id].items[slot];
+        again.shrink(1);
+        if (again.empty()) again = {};
+        container_view_changed(to);
+        return true;
+    }
+    return false;
+}
+
+// HopperBlockEntity.suckInItems: one item out of the container over it - the first its bottom gives - or, with
+// nothing in the way, an item that lies in or over its bowl.
+bool Game::hopper_suck(u32 id, BlockPos pos) {
+    const BlockPos above{pos.x, pos.y + 1, pos.z};
+    ContainerView from;
+    if (container_at(above, from)) {
+        // (Itself as a container only once there is something to take: an empty one over it is the usual case,
+        // and what a hopper that waits costs every tick.)
+        ContainerView self;
+        bool have_self = false;
+        const auto take = [&](u32 slot) {
+            ItemStack& stack = slot_of(from, slot);
+            if (stack.empty() || !can_take(from, slot, stack, world::kDown)) return false;
+            if (!have_self) {
+                if (!container_at(pos, self)) return false;
+                have_self = true;
+            }
+            ItemStack one = stack.with_count(1);
+            add_item_to_container(kNone, self, one, kNoSide);
+            if (!one.empty()) return false;
+            ItemStack& again = slot_of(from, slot);
+            again.shrink(1);
+            if (again.empty()) again = {};
+            container_view_changed(from);
+            return true;
+        };
+        if (from.furnace) {
+            for (const u8 slot : furnace_slots(world::kDown))
+                if (take(slot)) return true;
+            return false;
+        }
+        for (u32 i = 0; i < slot_count(from); ++i)
+            if (take(i)) return true;
+        return false;
+    }
+    if (st::kRedstone[world_.block(above.x, above.y, above.z)] & st::kBlocksHopper) return false;
+    // getItemsAtAndAbove: Hopper.SUCK_AABB - from eleven sixteenths up its own block to the top of the next.
+    const world::Aabb bowl{{static_cast<double>(pos.x), pos.y + 0.6875, static_cast<double>(pos.z)},
+                           {pos.x + 1.0, pos.y + 2.0, pos.z + 1.0}};
+    const double half = static_cast<double>(entity_type::kInfo[entity_type::kItem].width / 2.0f);
+    item_scratch_.clear();
+    item_grid_.for_each(item_cell_of(bowl.min[0] - half), item_cell_of(bowl.min[2] - half), item_cell_of(bowl.max[0] + half),
+                        item_cell_of(bowl.max[2] + half), [&](u32 slot) { item_scratch_.push_back(slot); });
+    for (usize i = 0; i < item_scratch_.size(); ++i) {
+        const u32 row = ents_.by_slot(item_scratch_[i]);
+        if (row == kNone || !world::intersects(box_of(row), bowl)) continue;
+        if (hopper_take_item_entity(id, pos, item_scratch_[i])) return true;
+    }
+    return false;
+}
+
+// HopperBlockEntity.addItem(container, itemEntity): what fits of its stack; true only if all of it did.
+bool Game::hopper_take_item_entity(u32 id, BlockPos pos, u32 item_slot) {
+    (void)id;
+    const u32 row = ents_.by_slot(item_slot);
+    if (row == kNone || ents_.item[row].empty()) return false;
+    ContainerView self;
+    if (!container_at(pos, self)) return false;
+    ItemStack rest = ents_.item[row];
+    add_item_to_container(kNone, self, rest, kNoSide);
+    if (rest.empty()) {
+        remove_entity(item_slot);
+        return true;
+    }
+    if (rest.count() != ents_.item[row].count()) {
+        ents_.set_item(row, std::move(rest));
+        wake(item_slot);
+    }
+    return false;
+}
+
+// HopperBlockEntity.tryMoveItems: out first, then in - and eight ticks of rest when either moved something.
+bool Game::hopper_try_move(u32 id, BlockPos pos, bool suck, u32 item_slot) {
+    if (chests_[id].timer > 0) return false;
+    const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    const BlockInfo& info = world::block_info_of(state);
+    if (info.kind != block_kind::kHopper || !hopper_enabled(state)) return false;
+    bool changed = false;
+    const auto empty = [&] {
+        for (u32 i = 0; i < kHopperSlots; ++i)
+            if (!chests_[id].items[i].empty()) return false;
+        return true;
+    };
+    const auto full = [&] {  // inventoryFull
+        for (u32 i = 0; i < kHopperSlots; ++i) {
+            const ItemStack& s = chests_[id].items[i];
+            if (s.empty() || s.count() != s.max_stack()) return false;
+        }
+        return true;
+    };
+    if (!empty()) changed = hopper_eject(id, pos, hopper_facing(state));
+    if (!full()) changed |= suck ? hopper_suck(id, pos) : hopper_take_item_entity(id, pos, item_slot);
+    if (!changed) return false;
+    chests_[id].timer = kMoveItemSpeed;
+    world_.mark_dirty(pos.x, pos.z);
+    container_changed(pos);
+    return true;
+}
+
+// HopperBlockEntity.pushItemsTick, for every hopper, in the order they were made.
+void Game::tick_hoppers() {
+    const usize n = hopper_order_.size();
+    bool holes = false;
+    for (usize i = 0; i < n; ++i) {
+        const u32 id = hopper_order_[i];
+        if (id == kNone) {
+            holes = true;
+            continue;
+        }
+        Chest& h = chests_[id];
+        const BlockPos pos{h.x, h.y, h.z};
+        const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        --h.timer;
+        h.ticked = time_;
+        if (h.timer > 0) continue;
+        h.timer = 0;
+        hopper_try_move(id, pos, true, kNone);
+    }
+    if (UNLIKELY(holes)) {
+        usize kept = 0;
+        for (const u32 id : hopper_order_)
+            if (id != kNone) hopper_order_[kept++] = id;
+        hopper_order_.resize(kept);
+    }
+}
+
+// HopperBlock.checkPoweredState: a signal holds it.
+void Game::hopper_check_powered(BlockState state, BlockPos pos) {
+    const bool on = !has_neighbour_signal(pos);
+    if (on != hopper_enabled(state))
+        set_block(pos, static_cast<BlockState>(on ? state - hop::kEnabledStride : state + hop::kEnabledStride), kUpdateClients);
+}
+
+// HopperBlock.entityInside: an item whose box reaches into its bowl is taken in.
+void Game::hopper_entity_inside(u32 row, BlockPos pos) {
+    if (ents_.type[row] != entity_type::kItem || ents_.item[row].empty()) return;
+    const world::Aabb bowl{{static_cast<double>(pos.x), pos.y + 0.6875, static_cast<double>(pos.z)},
+                           {pos.x + 1.0, pos.y + 2.0, pos.z + 1.0}};
+    if (!world::intersects(box_of(row), bowl)) return;
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
+    hopper_try_move(ref->data, pos, false, ents_.slot[row]);
+}
+
+}  // namespace server

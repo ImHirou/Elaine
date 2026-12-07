@@ -665,7 +665,8 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     EXPECT_EQ(hooks(blk::kWallTorch), st::kHookShape);
     EXPECT_EQ(hooks(blk::kRedstoneLamp), st::kHookNeighbor | st::kHookTick);
     EXPECT_EQ(hooks(blk::kTnt), st::kHookNeighbor | st::kHookPlace);
-    EXPECT_EQ(hooks(blk::kChest), st::kHookShape | st::kHookTick);
+    // (affectNeighborsAfterRemoval: a comparator that read it hears that it is gone)
+    EXPECT_EQ(hooks(blk::kChest), st::kHookShape | st::kHookTick | st::kHookRemoved);
     EXPECT_EQ(hooks(blk::kGrassBlock), st::kHookShape);
     EXPECT_EQ(hooks(blk::kPodzol), st::kHookShape);
     EXPECT_EQ(hooks(blk::kAmethystCluster), st::kHookShape);
@@ -673,8 +674,10 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     // and when a neighbour's shape does (its block tick is the bubble column's: there is none).
     EXPECT_EQ(hooks(blk::kWater), st::kHookShape | st::kHookNeighbor | st::kHookPlace | st::kHookTick);
     EXPECT_EQ(hooks(blk::kLava), hooks(blk::kWater));
-    // A class that is not ported has none, whatever vanilla's does (a lever).
-    EXPECT_EQ(hooks(blk::kLever), 0);
+    // A lever goes with what it is on, and one that was on tells what it powered.
+    EXPECT_EQ(hooks(blk::kLever), st::kHookShape | st::kHookRemoved);
+    // A class that is not ported has none, whatever vanilla's does (a bell).
+    EXPECT_EQ(hooks(blk::kBell), 0);
     // Lava ticks at random in vanilla - it sets fire to what burns - and that tick is not ported.
     EXPECT_TRUE(flags_of(blk::kLava) & st::kRandomTicks);
     EXPECT_EQ(st::kRandom[blk::kLava] & st::kRandomTick, 0);
@@ -816,14 +819,15 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         ASSERT_LT(info.item, item_count());
         const u32 kind = info.flags & block_flag::kPlaceMask;
         if (kind == block_flag::kPlaceNone) continue;
-        if (kind == block_flag::kPlaceTorch || kind == block_flag::kPlaceSign || kind == block_flag::kPlaceHangingSign) {
+        if (kind == block_flag::kPlaceTorch || kind == block_flag::kPlaceRedstoneTorch || kind == block_flag::kPlaceSign ||
+            kind == block_flag::kPlaceHangingSign) {
             // A torch and its wall block share an item, which places either (StandingAndWallBlockItem);
             // so do a sign's two blocks, and a hanging sign's (HangingSignItem).
             const ItemInfo& item = item_info(info.item);
             ASSERT_TRUE(item.flags & item_flag::kStandingAndWall) << block_name(b);
             ASSERT_EQ(info.alt[0], block_info(item.block).default_state) << block_name(b);
             ASSERT_TRUE(block_of(info.alt[0]) == b || block_of(info.alt[1]) == b) << block_name(b);
-            // facing: four walls - of a sign with and without water in it
+            // facing: four walls - of a sign with and without water in it, of a redstone torch lit and not
             ASSERT_EQ(block_info_of(info.alt[1]).state_count, kind == block_flag::kPlaceTorch ? 4u : 8u) << block_name(b);
         } else if (kind == block_flag::kPlaceCoralFan) {
             // A coral fan and its wall fan share an item too; both have water in them first, and what each dies

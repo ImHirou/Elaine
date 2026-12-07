@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The dropper and the dispenser. Ports of (26.3):
+//   DispenserBlock (neighborChanged, tick, dispenseFrom, getStateForPlacement, getDispensePosition),
+//   DropperBlock.dispenseFrom, DispenserBlockEntity (getRandomSlot, insertItem)
+//   DefaultDispenseItemBehavior (dispense, execute, spawnItem, consumeWithRemainder,
+//   addToInventoryOrDispense), OptionalDispenseItemBehavior.playSound
+//   and, of DispenseItemBehavior.bootStrap, what a dispenser does with: TNT (a primed one before it) and an
+//   empty bucket (the fluid before it is taken up)
+//
+// Their nine stacks are a Chest's (Game::chests_); a signal that arrives - at the block, or at the one
+// over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
+//
+// What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
+//   * what flies (arrows, snowballs, eggs, potions, fire charges, wind charges, fireworks, bottles o'
+//     enchanting), boats and minecarts: there are no such entities;
+//   * a full bucket, bone meal, flint and steel, a spawn egg, an armor stand, armor put on who stands before
+//     it, shears, a carved pumpkin, a head, a shulker box, glowstone, a glass bottle, a brush, honeycomb, a
+//     potion of water: each is a behaviour of its own that is not ported yet. Which items have one is the
+//     jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
+#include <algorithm>
+#include <iterator>
+
+#include "server/game.hpp"
+#include "server/redstone.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+using namespace redstone;
+using world::BlockInfo;
+using world::BlockState;
+namespace block_kind = proto::gen::block_kind;
+namespace props = proto::gen::props;
+namespace st = world::state;
+
+namespace {
+
+constexpr i32 kTriggerDuration = 4;  // DispenserBlock.TRIGGER_DURATION
+constexpr u32 kEventDispense = 1000, kEventFail = 1001,
+              kEventSmoke = 2000;  // LevelEvent.SOUND_DISPENSER_DISPENSE, _FAIL, PARTICLES_SHOOT_SMOKE
+constexpr u32 kSlots = 9;
+
+u32 dispenser_facing(BlockState s, const BlockInfo& info) { return kFacingOfSix[(s - info.first_state) / disp::kFacingStride]; }
+
+}  // namespace
+
+// DispenserBlock.neighborChanged
+void Game::dispenser_neighbor_changed(BlockState state, const BlockInfo& info, BlockPos pos) {
+    const bool should = has_neighbour_signal(pos) || has_neighbour_signal({pos.x, pos.y + 1, pos.z});
+    const bool triggered = (state - info.first_state) % 2 == 0;
+    if (should && !triggered) {
+        schedule_tick(pos, state, kTriggerDuration);
+        set_block(pos, static_cast<BlockState>(state - 1), kUpdateClients);
+    } else if (!should && triggered) {
+        set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
+    }
+}
+
+// DefaultDispenseItemBehavior.spawnItem: out of the face, with a speed that is drawn.
+void Game::dispenser_spawn_item(BlockPos pos, u32 facing, ItemStack stack) {
+    // DispenserBlock.getDispensePosition: seven tenths of a block from the middle, along the face
+    const double x = pos.x + 0.5 + 0.7 * world::kStepX[facing], z = pos.z + 0.5 + 0.7 * world::kStepZ[facing];
+    const double y = pos.y + 0.5 + 0.7 * world::kStepY[facing] - (facing < world::kNorth ? 0.125 : 0.15625);
+    const double pow = random_double() * 0.1 + 0.2;
+    // RandomSource.triangle(mode, deviation): mode + deviation * (nextDouble() - nextDouble())
+    const auto triangle = [&](double mode) { return mode + 0.0172275 * 6.0 * (random_double() - random_double()); };
+    const double vx = triangle(world::kStepX[facing] * pow), vy = triangle(0.2), vz = triangle(world::kStepZ[facing] * pow);
+    spawn_item(std::move(stack), x, y, z, vx, vy, vz, 10, 0);
+}
+
+// DispenserBlock / DropperBlock.dispenseFrom
+void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) {
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
+    const u32 id = ref->data;
+    if (has_loot_table(id) && !unpack_loot(id)) return;
+    // DispenserBlockEntity.getRandomSlot: one of the stacks it holds, each as likely as the other.
+    i32 slot = -1;
+    u32 odds = 1;
+    for (u32 i = 0; i < kSlots; ++i)
+        if (!chests_[id].items[i].empty() && random_int(odds++) == 0) slot = static_cast<i32>(i);
+    if (slot < 0) return level_event(kEventFail, pos, 0);
+    const u32 facing = dispenser_facing(state, info);
+    const BlockPos front = step(pos, facing);
+    const auto dispensed = [&](bool ok) {  // playSound, playAnimation
+        level_event(ok ? kEventDispense : kEventFail, pos, 0);
+        level_event(kEventSmoke, pos, static_cast<i32>(facing));
+    };
+    const auto changed = [&] {
+        world_.mark_dirty(pos.x, pos.z);
+        container_changed(pos);
+    };
+    const auto take_one = [&] {
+        ItemStack& s = chests_[id].items[slot];
+        s.shrink(1);
+        if (s.empty()) s = {};
+    };
+    if (info.kind == block_kind::kDropper) {
+        // Into the container before it, if there is one - else out, as an item.
+        ContainerView into;
+        if (container_at(front, into)) {
+            ItemStack one = chests_[id].items[slot].with_count(1);
+            add_item_to_container(kNone, into, one, world::opposite(facing));
+            if (one.empty()) take_one();
+        } else {
+            dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+            take_one();
+            dispensed(true);
+        }
+        return changed();
+    }
+    const u32 item = chests_[id].items[slot].item();
+    namespace it = gen::item;
+    if (item == it::kTnt) {          // a primed TNT at the foot of the block before it
+        prime_tnt(front, 80, true);  // "new PrimedTnt(level, x + 0.5, y, z + 0.5, null)", heard
+        take_one();
+        dispensed(true);
+    } else if (item == it::kBucket) {  // the fluid before it is taken up; the full bucket stays in it, or falls out
+        const BlockState target = world_.block(front.x, front.y, front.z);
+        const u32 filled = pickup_block(front, target, false);
+        if (filled == 0) {
+            dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+            take_one();
+        } else {
+            take_one();
+            ItemStack full(filled, 1);
+            if (chests_[id].items[slot].empty()) {
+                chests_[id].items[slot] = full;
+            } else if (!dispenser_insert(id, full)) {
+                dispenser_spawn_item(pos, facing, full);
+                level_event(kEventDispense, pos, 0);
+                level_event(kEventSmoke, pos, static_cast<i32>(facing));
+            }
+        }
+        dispensed(true);
+    } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
+                                   static_cast<u16>(item)) &&
+               chests_[id].items[slot].equip_slot() == gen::kNoEquipSlot &&
+               chests_[id].items[slot].info().kind != gen::item_kind::kSpawnEgg) {
+        // DefaultDispenseItemBehavior: what has no behaviour of its own, and is not worn, is dropped.
+        dispenser_spawn_item(pos, facing, chests_[id].items[slot].with_count(1));
+        take_one();
+        dispensed(true);
+    } else {
+        // A behaviour that is not ported: nothing leaves it.
+        return level_event(kEventFail, pos, 0);
+    }
+    changed();
+}
+
+// DispenserBlockEntity.insertItem: onto the same thing, or into the first empty slot. True: all of it went in.
+bool Game::dispenser_insert(u32 id, ItemStack& stack) {
+    for (u32 i = 0; i < kSlots && !stack.empty(); ++i) {
+        ItemStack& target = chests_[id].items[i];
+        if (!target.empty() && !item::same_item_same_components(stack, target)) continue;
+        const i32 room = static_cast<i32>(std::min<u32>(99, stack.max_stack())) - static_cast<i32>(target.count());
+        const i32 moved = std::min(static_cast<i32>(stack.count()), room);
+        if (moved <= 0) continue;
+        if (target.empty())
+            target = stack.with_count(static_cast<u32>(moved));
+        else
+            target.grow(static_cast<u32>(moved));
+        stack.shrink(static_cast<u32>(moved));
+    }
+    return stack.empty();
+}
+
+// ---------------------------------------------------------------------------- the crafter
+//
+// CrafterBlock, CrafterBlockEntity. Its nine stacks are a grid: a signal that arrives makes, four ticks later, what
+// they make - one of each is used up - and sends it out of its front as a dropper would, into the container there
+// or onto the ground; what an ingredient leaves behind (a bucket) follows it out. A slot can be shut: nothing is put
+// into it, and a comparator counts it as full.
+
+namespace {
+
+namespace crafter = props::crafter;
+constexpr i32 kCraftingTickDelay = 4;  // CrafterBlock.CRAFTING_TICK_DELAY
+constexpr u8 kMaxCraftingTicks = 6;    // CrafterBlock.MAX_CRAFTING_TICKS: how long it shows that it made something
+constexpr u32 kEventCraft = 1049, kEventCraftFail = 1050,
+              kEventWhiteSmoke = 2010;  // LevelEvent.SOUND_CRAFTER_CRAFT, _FAIL, PARTICLES_SHOOT_WHITE_SMOKE
+constexpr u32 kGrid = 9;
+// FrontAndTop.front(), by `orientation`: down_east .. down_west, up_east .. up_west, west_up, east_up, north_up, south_up
+constexpr u8 kFrontOfOrientation[12] = {world::kDown, world::kDown, world::kDown, world::kDown, world::kUp,    world::kUp,
+                                        world::kUp,   world::kUp,   world::kWest, world::kEast, world::kNorth, world::kSouth};
+bool crafter_triggered(BlockState s, const BlockInfo& info) { return (s - info.first_state) % 2 == 0; }
+u32 crafter_front(BlockState s, const BlockInfo& info) {
+    return kFrontOfOrientation[(s - info.first_state) / crafter::kOrientationStride % 12];
+}
+
+}  // namespace
+
+// CrafterBlock.getStateForPlacement: its front to its placer; its top by where the placer looks, of one that
+// faces up or down. Held at once where a signal is.
+BlockState Game::crafter_for_placement(u32 pi, const BlockInfo& block, BlockPos at) const {
+    u32 dirs[6];
+    nearest_looking_directions(pi, dirs);
+    const u32 front = world::opposite(dirs[0]);
+    const u32 looks = horizontal_direction(ents_.yaw[pi]);
+    u32 orientation;
+    if (front < world::kNorth) {
+        static constexpr u8 kOfTop[6] = {0, 0, 1,
+                                         2, 3, 0};  // (east, north, south, west - by Direction: north, south, west, east)
+        const u32 top = front == world::kDown ? world::opposite(looks) : looks;
+        orientation = (front == world::kDown ? 0 : 4) + kOfTop[top];
+    } else {
+        static constexpr u8 kOfFront[6] = {0, 0, 10, 11, 8, 9};
+        orientation = kOfFront[front];
+    }
+    return static_cast<BlockState>(block.first_state + crafter::kCraftingStride + orientation * crafter::kOrientationStride +
+                                   (has_neighbour_signal(at) ? 0 : 1));
+}
+
+// CrafterBlock.neighborChanged: a signal that arrives holds it and asks for the tick that crafts; one that goes
+// lets it go.
+void Game::crafter_neighbor_changed(BlockState state, const BlockInfo& info, BlockPos pos) {
+    const bool should = has_neighbour_signal(pos), triggered = crafter_triggered(state, info);
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    Chest* be = ref && !(ref->data & kOpaqueBlockEntity) ? &chests_[ref->data] : nullptr;
+    if (should && !triggered) {
+        schedule_tick(pos, state, kCraftingTickDelay);
+        set_block(pos, static_cast<BlockState>(state - 1), kUpdateClients);
+        if (be) be->triggered = true;
+    } else if (!should && triggered) {
+        const u32 off = state - info.first_state;
+        set_block(pos, static_cast<BlockState>(info.first_state + crafter::kCraftingStride + off % crafter::kCraftingStride + 1),
+                  kUpdateClients);
+        if (be) be->triggered = false;
+    }
+}
+
+// CrafterBlock.dispenseItem: into the container before it - one by one into a crafter - and the rest onto the ground.
+void Game::crafter_dispense_item(u32 id, BlockPos pos, u32 front, ItemStack stack) {
+    (void)id;
+    ContainerView into;
+    if (container_at(step(pos, front), into)) {
+        if (into.kind == block_kind::kCrafter) {
+            while (!stack.empty()) {
+                ItemStack one = stack.with_count(1);
+                add_item_to_container(kNone, into, one, world::opposite(front));
+                if (!one.empty()) break;
+                stack.shrink(1);
+            }
+        } else {
+            while (!stack.empty()) {
+                const u32 before = stack.count();
+                add_item_to_container(kNone, into, stack, world::opposite(front));
+                if (stack.count() == before) break;
+            }
+        }
+    }
+    if (stack.empty()) return;
+    dispenser_spawn_item(pos, front, std::move(stack));
+    level_event(kEventCraft, pos, 0);
+    level_event(kEventWhiteSmoke, pos, static_cast<i32>(front));
+}
+
+// CrafterBlock.dispenseFrom (its tick)
+void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos pos) {
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
+    const u32 id = ref->data;
+    if (has_loot_table(id) && !unpack_loot(id)) return;
+    ItemStack result = item::craft(chests_[id].items, 3, 3);
+    if (result.empty()) return level_event(kEventCraftFail, pos, 0);
+    chests_[id].crafting = kMaxCraftingTicks;
+    set_block(pos, static_cast<BlockState>(info.first_state + (state - info.first_state) % crafter::kCraftingStride),
+              kUpdateClients);
+    const u32 front = crafter_front(state, info);
+    // (What the ingredients leave is asked before any of them is used up, and follows the result out.)
+    u32 remainder[kGrid];
+    for (u32 i = 0; i < kGrid; ++i) {
+        const ItemStack& in = chests_[id].items[i];
+        remainder[i] = in.empty() ? 0 : item::crafting_remainder(in.item());
+    }
+    crafter_dispense_item(id, pos, front, std::move(result));
+    for (const u32 left : remainder)
+        if (left) crafter_dispense_item(id, pos, front, ItemStack(left, 1));
+    for (u32 i = 0; i < kGrid; ++i) {
+        ItemStack& in = chests_[id].items[i];
+        if (in.empty()) continue;
+        in.shrink(1);
+        if (in.empty()) in = {};
+    }
+    world_.mark_dirty(pos.x, pos.z);
+    container_changed(pos);
+}
+
+// CrafterBlockEntity.serverTick, of each in the order they were made: it shows that it made something for six ticks.
+void Game::tick_crafters() {
+    const usize n = crafter_order_.size();
+    bool gone = false;
+    for (usize i = 0; i < n; ++i) {
+        const u32 id = crafter_order_[i];
+        if (id == kNone) {
+            gone = true;
+            continue;
+        }
+        if (LIKELY(chests_[id].crafting == 0)) continue;
+        const BlockPos pos{chests_[id].x, chests_[id].y, chests_[id].z};
+        const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+        if (UNLIKELY(!chunk || !chunk->ticking)) continue;
+        world_.mark_dirty(pos.x, pos.z);
+        if (--chests_[id].crafting != 0) continue;
+        const BlockState state = world_.block(pos.x, pos.y, pos.z);
+        const BlockInfo& info = world::block_info_of(state);
+        if (info.kind != block_kind::kCrafter) continue;
+        set_block(pos, static_cast<BlockState>(info.first_state + crafter::kCraftingStride +
+                                               (state - info.first_state) % crafter::kCraftingStride));
+    }
+    if (gone) {
+        usize kept = 0;
+        for (const u32 id : crafter_order_)
+            if (id != kNone) crafter_order_[kept++] = id;
+        crafter_order_.resize(kept);
+    }
+}
+
+// handleContainerSlotStateChanged -> CrafterBlockEntity.setSlotState: an empty slot of the crafter that is open is
+// shut, or opened.
+void Game::on_container_slot_state(u32 pi, const sb::ContainerSlotStateChanged& s) {
+    Player& p = players_[pi];
+    if (p.spectator() || s.container_id != p.menu.container_id() || !p.menu.crafter()) return;
+    Chest& be = chests_[p.open_data[0]];
+    if (s.slot >= kGrid || !be.items[s.slot].empty()) return;  // slotCanBeDisabled
+    be.disabled = static_cast<u16>(s.enabled ? be.disabled & ~(1u << s.slot) : be.disabled | (1u << s.slot));
+    world_.mark_dirty(be.x, be.z);
+    container_changed({be.x, be.y, be.z});
+}
+
+}  // namespace server

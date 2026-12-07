@@ -1194,9 +1194,9 @@ def placement_rules(srv: Server):
     expect_ack(a, seq)
     assert mc.parse_section_blocks_update(b.expect("section_blocks_update")) == back
 
-    # A block whose placement needs behaviour that is not written yet (a lever: what it is on, its
+    # A block whose placement needs behaviour that is not written yet (a bell: what it hangs on, its
     # signal) is not placed at all; the client is told what is really there.
-    give(a, 39, mc.ITEM["kLever"])
+    give(a, 39, mc.ITEM["kBell"])
     a.send("set_carried_item", struct.pack(">h", 3))
     seq += 1
     click(a, (8, -61, 12), 1, seq=seq)
@@ -6953,8 +6953,8 @@ def command_blocks(srv: Server):
     assert run_command(a, "setblock 8 -60 11")["said"] == [failure(tr("command.unknown.command")), here("setblock 8 -60 11", 17)]
     assert run_command(a, "setblock 8 999 11 stone")["said"] == [failure(tr("argument.pos.outofworld"))]
     assert run_command(a, "setblock 100000 -60 11 stone")["said"] == [failure(tr("argument.pos.unloaded"))]
-    got = run_command(a, "setblock 8 -60 11 lever")
-    assert got["said"] == [failure("The block minecraft:lever is not supported by this server yet")] and not got["blocks"]
+    got = run_command(a, "setblock 8 -60 11 bell")
+    assert got["said"] == [failure("The block minecraft:bell is not supported by this server yet")] and not got["blocks"]
 
     # /fill: a 5 x 3 x 3 box, east of Alice.
     lo, hi = (10, -60, 10), (14, -58, 12)
@@ -12185,6 +12185,12 @@ def the_world_is_kept():
         settle(a)
         made = build_something(a)
         made |= build_more(a)
+        # What redstone keeps beside its blocks: the slots of a crafter that are shut, what a comparator gives.
+        srv.console('setblock 40 -60 40 crafter{disabled_slots:[I;1,7],Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
+        srv.console('setblock 44 -60 40 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}')
+        srv.console("setblock 44 -60 41 comparator[facing=north]")
+        srv.console("setblock 44 -60 42 redstone_wire")
+        collect(a, ticks=6)
         # Bob comes to look: his chunks are the world as it is now.
         b = srv.client()
         join(b, "Bob", view=3)
@@ -12247,6 +12253,10 @@ def the_world_is_kept():
         assert sorted(c.chunks[(0, 0)]["block_entities"]) == sorted([
             ((8, -60, 10), mc.BLOCK_ENTITY["kChest"], None), (made["smoker"], mc.BLOCK_ENTITY["kSmoker"], None),
             (made["barrel"], mc.BLOCK_ENTITY["kBarrel"], None)])
+        srv.console("data get block 40 -60 40 disabled_slots")
+        srv.wait_log("40, -60, 40 has the following block data: [I; 1, 7]")
+        srv.console("data get block 44 -60 41 OutputSignal")
+        srv.wait_log("44, -60, 41 has the following block data: 1")
         back = the_stone(c)
         assert near(back.pos, where), (back.pos, where)
         open_and_check_chest(c, made["chest"], 1)
@@ -12894,10 +12904,11 @@ def experience_from_mobs_and_furnaces(srv: Server):
     srv.wait_log("8, -60, 11 has the following block data: {}")
     # ...and one that is broken pays out of the middle of its block: ten ingots of iron, seven tenths of a point each.
     mark = len(a.entity_log)
-    said('setblock 8 -60 13 furnace{RecipesUsed:{"minecraft:iron_ingot_from_smelting_iron_ore":10}}')
-    said("setblock 8 -60 13 air destroy")
+    # (Beside the first furnace, not behind it: an orb that flies to its player is stopped by a block in its way.)
+    said('setblock 10 -60 10 furnace{RecipesUsed:{"minecraft:iron_ingot_from_smelting_iron_ore":10}}')
+    said("setblock 10 -60 10 air destroy")
     settle(a, ticks=2)
-    assert orbs_at(a, (8, -60, 13), mark) == [7], orbs_at(a, (8, -60, 13), mark)
+    assert orbs_at(a, (10, -60, 10), mark) == [7], orbs_at(a, (10, -60, 10), mark)
     assert xp_total(a, had + 7) == had + 7
 
 
@@ -13234,6 +13245,659 @@ def bone_meal_on_moss(srv: Server):
         hit((8, -61, 6))
         assert a.level_events[events:] == [(1505, (8, -61, 6), 15, False)], (block, a.level_events[events:])   # (what grows is drawn)
         run_command(a, "fill 5 -60 3 11 -59 9 air")
+
+
+# ----------------------------------------------------------------------------- redstone
+
+# The states of redstone, by their properties - written out from the layouts of the 26.3 blocks
+# (blocks.json), not asked of the server: the first state of a block is its default state less
+# what the default's own values add.
+WIRE_FIRST = mc.BLOCK["kRedstoneWire"] - (2 * 432 + 2 * 144 + 2 * 3 + 2)      # (default: no side, no power)
+_SIDE = {"up": 0, "side": 1, "none": 2}
+
+
+def dust(power: int = 0, north: str = "none", east: str = "none", south: str = "none", west: str = "none") -> int:
+    """redstone_wire: east (432), north (144), power (9), south (3), west (1); a side is up, side, none."""
+    return WIRE_FIRST + _SIDE[east] * 432 + _SIDE[north] * 144 + power * 9 + _SIDE[south] * 3 + _SIDE[west]
+
+
+def line(power: int, axis: str = "x") -> int:
+    """Dust that runs west to east ("x") or north to south ("z")."""
+    return dust(power, east="side", west="side") if axis == "x" else dust(power, north="side", south="side")
+
+
+REPEATER_FIRST = mc.BLOCK["kRepeater"] - (2 + 1)                            # (default: delay 1, north, not locked, not powered)
+_FACING = {"north": 0, "south": 1, "west": 2, "east": 3}
+
+
+def repeater(facing: str, delay: int = 1, locked: bool = False, powered: bool = False) -> int:
+    """repeater: delay (16), facing (4), locked (2), powered (1); true before false."""
+    return REPEATER_FIRST + (delay - 1) * 16 + _FACING[facing] * 4 + (0 if locked else 2) + (0 if powered else 1)
+
+
+LEVER_FIRST = mc.BLOCK["kLever"] - (8 + 1)                                  # (default: on a wall, north, not powered)
+_FACE = {"floor": 0, "wall": 1, "ceiling": 2}
+
+
+def lever(face: str, facing: str, powered: bool) -> int:
+    """lever, and every button from its own first state: face (8), facing (2), powered (1)."""
+    return LEVER_FIRST + _FACE[face] * 8 + _FACING[facing] * 2 + (0 if powered else 1)
+
+
+def button(block: str, face: str, facing: str, powered: bool) -> int:
+    return mc.BLOCK[block] - (8 + 1) + _FACE[face] * 8 + _FACING[facing] * 2 + (0 if powered else 1)
+
+
+TORCH_LIT, TORCH_OFF = mc.BLOCK["kRedstoneTorch"], mc.BLOCK["kRedstoneTorch"] + 1      # redstone_torch: lit (true, false)
+LAMP_LIT, LAMP_OFF = mc.BLOCK["kRedstoneLamp"] - 1, mc.BLOCK["kRedstoneLamp"]
+_SIX = {"north": 0, "east": 1, "south": 2, "west": 3, "up": 4, "down": 5}
+
+
+def observer(facing: str, powered: bool = False) -> int:
+    """observer: facing (2; north, east, south, west, up, down), powered (1). The default looks south."""
+    return mc.BLOCK["kObserver"] - (2 * 2 + 1) + _SIX[facing] * 2 + (0 if powered else 1)
+
+
+def after(c: Client, lines, done, ticks: int = 60) -> dict:
+    """Run the commands, then let ticks pass until done(changes) - the block changes of all of it. (A command's own
+    three ticks may already have brought what is waited for.)"""
+    changes = {}
+    for line in [lines] if isinstance(lines, str) else lines:
+        changes.update(run_command(c, line)["blocks"])
+    for _ in range(ticks):
+        if done(changes):
+            return changes
+        changes.update(collect(c, ticks=1))
+    assert done(changes), f"never happened; block changes so far: {changes}"
+    return changes
+
+
+def setblock(c: Client, pos: tuple, what: str, ticks: int = 3) -> dict:
+    """/setblock, and the block changes it brought."""
+    return run_command(c, f"setblock {pos[0]} {pos[1]} {pos[2]} minecraft:{what}", ticks=ticks)["blocks"]
+
+
+@test()
+def redstone_dust_carries_a_signal(srv: Server):
+    """Dust takes the power of a block of redstone beside it, loses one a block, points along its
+    line, and lights a lamp at its end; when the source goes it is dark at once, and the lamp four
+    ticks later."""
+    a = wet_start(srv)
+    y = -60
+    end, beside, under_beside = (12, y, 12), (10, y, 13), (9, y - 1, 13)
+    # (A lamp that a command sets is not told to look around: the lamps stand first.)
+    for at in (end, beside, under_beside):
+        setblock(a, at, "redstone_lamp")
+    assert shows(setblock(a, (8, y, 12), "redstone_block"), {(8, y, 12): mc.BLOCK["kRedstoneBlock"]})
+    # The first piece joins the block and runs on to the other side - and powers the block it lies on, which
+    # lights the lamp beside that block.
+    assert shows(setblock(a, (9, y, 12), "redstone_wire"), {(9, y, 12): line(15), under_beside: LAMP_LIT})
+    # Each further piece is one weaker. A lamp beside the line stays dark: dust powers what it points at.
+    got = setblock(a, (10, y, 12), "redstone_wire")
+    assert shows(got, {(10, y, 12): line(14)}) and beside not in got
+    got = setblock(a, (11, y, 12), "redstone_wire")
+    assert shows(got, {(11, y, 12): line(13), end: LAMP_LIT}) and (9, y, 12) not in got
+    # A branch: the piece it leaves is a T, the new one a line of its own, a step weaker.
+    got = setblock(a, (10, y, 11), "redstone_wire")
+    assert shows(got, {(10, y, 11): line(13, "z"), (10, y, 12): dust(14, north="side", east="side", west="side")})
+    assert beside not in got
+    # The source goes: all of it dark in that tick, the lamps four ticks on.
+    got = setblock(a, (8, y, 12), "air")
+    assert shows(got, {(8, y, 12): AIR, (9, y, 12): line(0), (10, y, 12): dust(0, north="side", east="side", west="side"),
+                       (11, y, 12): line(0), (10, y, 11): line(0, "z")})
+    assert end not in got
+    assert step_game(a, 3) == {}
+    assert step_game(a, 1) == {end: LAMP_OFF, under_beside: LAMP_OFF}
+
+
+@test()
+def redstone_dust_climbs_and_breaks(srv: Server):
+    """Dust goes up the side of a block to the dust on it, unless a block over it cuts it off; and it
+    breaks with what it lies on."""
+    a = wet_start(srv)
+    y = -60
+    setblock(a, (8, y, 12), "redstone_block")
+    setblock(a, (9, y, 12), "redstone_wire")
+    setblock(a, (10, y, 12), "stone")
+    got = setblock(a, (10, y + 1, 12), "redstone_wire")
+    # The lower piece goes up the stone's side; the upper one points down to it (and on, as a line does).
+    assert shows(got, {(10, y + 1, 12): line(14), (9, y, 12): dust(15, east="up", west="side")})
+    # A block over the lower piece: the way up is cut. The upper piece is dark, and - joined to nothing - a cross.
+    got = setblock(a, (9, y + 1, 12), "stone")
+    assert shows(got, {(9, y, 12): line(15), (10, y + 1, 12): dust(0, "side", "side", "side", "side")})
+    got = setblock(a, (9, y + 1, 12), "air")
+    assert shows(got, {(10, y + 1, 12): line(14), (9, y, 12): dust(15, east="up", west="side")})
+    # What the upper piece lies on goes: it breaks, and drops its dust.
+    got = setblock(a, (10, y, 12), "air")
+    assert shows(got, {(10, y, 12): AIR, (10, y + 1, 12): AIR, (9, y, 12): line(15)})
+    assert len(items_of(a, "kRedstone")) == 1
+
+
+@test()
+def redstone_torch_inverts(srv: Server):
+    """A redstone torch is off two ticks after the block it stands on is powered, and on again two
+    ticks after that ended; one that is toggled eight times in sixty ticks burns out."""
+    a = wet_start(srv)
+    y = -60
+    torch, top, side, low, switch = (8, y + 1, 12), (8, y + 2, 12), (9, y + 1, 12), (7, y, 12), (8, y, 11)
+    setblock(a, (8, y, 12), "stone")
+    for at in (top, side, low):
+        setblock(a, at, "redstone_lamp")
+    # A torch powers the block over it and what is beside it - not what is beside the block it stands on.
+    got = setblock(a, torch, "redstone_torch")
+    assert shows(got, {torch: TORCH_LIT, top: LAMP_LIT, side: LAMP_LIT}) and low not in got
+    # A lever on the stone's north face, pulled: the stone is powered - the lamp beside it is lit at once, the
+    # torch on it is off two ticks later, and what the torch lit four ticks after that.
+    setblock(a, switch, "lever[face=wall,facing=north]")
+    click(a, switch, 2, seq=1)
+    assert shows(collect(a), {switch: lever("wall", "north", True), low: LAMP_LIT})
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {torch: TORCH_OFF}
+    assert step_game(a, 3) == {}
+    assert step_game(a, 1) == {top: LAMP_OFF, side: LAMP_OFF}
+    click(a, switch, 2, seq=2)
+    assert shows(collect(a), {switch: lever("wall", "north", False)})
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {torch: TORCH_LIT, top: LAMP_LIT, side: LAMP_LIT}
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {low: LAMP_OFF}
+
+
+@test()
+def repeater_delays_and_locks(srv: Server):
+    """A repeater passes a signal on after twice its delay in ticks, at full strength; a powered
+    repeater at its side locks it as it is."""
+    a = wet_start(srv)
+    y = -60
+    first, second, lamp, source, lock = (9, y, 12), (9, y, 13), (10, y, 12), (8, y, 12), (9, y, 14)
+    # West to east: a source, a repeater of delay 3 that takes it in at its west, a lamp.
+    setblock(a, lamp, "redstone_lamp")
+    setblock(a, first, "repeater[facing=west,delay=3]")
+    setblock(a, source, "redstone_block")
+    assert step_game(a, 5) == {}
+    assert step_game(a, 1) == {first: repeater("west", 3, powered=True), lamp: LAMP_LIT}
+    # A second repeater points into its side; powered, it locks the first.
+    setblock(a, second, "repeater[facing=south]")
+    setblock(a, lock, "redstone_block")
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {second: repeater("south", powered=True), first: repeater("west", 3, locked=True, powered=True)}
+    # Its input goes: locked, it stays on.
+    setblock(a, source, "air")
+    assert step_game(a, 10) == {}
+    # The lock goes: now it follows its input, after its delay - and the lamp four ticks after that.
+    setblock(a, lock, "air")
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {second: repeater("south"), first: repeater("west", 3, powered=True)}
+    assert step_game(a, 5) == {}
+    assert step_game(a, 1) == {first: repeater("west", 3)}
+    assert step_game(a, 3) == {}
+    assert step_game(a, 1) == {lamp: LAMP_OFF}
+
+
+@test()
+def lever_and_button(srv: Server):
+    """A lever stays as it is pulled and powers the block it is on; a stone button comes back after
+    twenty ticks, a wooden one after thirty. Both are placed on the face that is clicked, and go
+    with it."""
+    a, b = two_builders(srv)
+    y = -60
+    for slot, item in enumerate(("kLever", "kStoneButton", "kRedstoneLamp")):
+        give(a, 36 + slot, I[item], 4)
+    lamp, top, west = (8, y, 12), (8, y + 1, 12), (7, y, 12)
+    hold(a, 2)
+    click(a, (8, y - 1, 12), 1, seq=1)
+    collect(a)
+    # A lever on top of the lamp: on the floor, turned as its placer looks.
+    hold(a, 0)
+    click(a, lamp, 1, seq=2)
+    got = collect(a)
+    placed = got[top]
+    assert placed in [lever("floor", f, False) for f in _FACING], got
+    collect(b)
+    a.sounds.clear(), b.sounds.clear()
+    hold(a, 3)                                   # an empty hand
+    click(a, top, 1, seq=3)                      # pulled: on, the lamp under it lit
+    assert shows(collect(a), {top: placed - 1, lamp: LAMP_LIT})
+    collect(b)
+    assert [s[0] for s in b.sounds] == [mc.SOUND["kBlockLeverClick"]] == [s[0] for s in a.sounds]
+    assert abs(b.sounds[0][3] - 0.3) < 1e-6 and abs(b.sounds[0][4] - 0.6) < 1e-6, b.sounds
+    click(a, top, 1, seq=4)
+    assert shows(collect(a), {top: placed})
+    assert until(a, lambda ch: lamp in ch, ticks=8, others=(b,))[lamp] == LAMP_OFF
+    # A button on the lamp's west face: it sticks out west.
+    hold(a, 1)
+    click(a, lamp, 4, seq=5)
+    assert shows(collect(a), {west: button("kStoneButton", "wall", "west", False)})
+    collect(b)
+    a.sounds.clear(), b.sounds.clear()
+    hold(a, 3)
+    click(a, west, 4, seq=6)
+    assert shows(collect(a, ticks=2), {west: button("kStoneButton", "wall", "west", True), lamp: LAMP_LIT})
+    collect(b, ticks=2)
+    assert [s[0] for s in b.sounds] == [mc.SOUND["kBlockStoneButtonClickOn"]] and a.sounds == []       # (its own client clicked)
+    got = until(a, lambda ch: west in ch, ticks=25, others=(b,))
+    assert got[west] == button("kStoneButton", "wall", "west", False)
+    # The lamp goes: so do the lever and the button on it, and each drops.
+    dig(a, lamp, seq=7)
+    assert shows(collect(a), {lamp: AIR, top: AIR, west: AIR})
+    assert len(items_of(a, "kLever")) == 1 and len(items_of(a, "kStoneButton")) == 1
+
+
+@test()
+def observer_pulses(srv: Server):
+    """An observer sees the block before its face change and gives a pulse of two ticks out of its
+    back, two ticks later."""
+    a = wet_start(srv)
+    y = -60
+    eye, lamp, watched = (9, y, 12), (8, y, 12), (10, y, 12)
+
+    def pulse():
+        assert step_game(a, 1) == {}
+        assert step_game(a, 1) == {eye: observer("east", True), lamp: LAMP_LIT}
+        assert step_game(a, 1) == {}
+        assert step_game(a, 1) == {eye: observer("east", False)}
+        assert step_game(a, 3) == {}
+        assert step_game(a, 1) == {lamp: LAMP_OFF}
+
+    # It looks east; its back is west, where a lamp stands. One that a command sets takes its shape from what
+    # is around it (BlockInput.place) - which an observer answers with a pulse.
+    setblock(a, lamp, "redstone_lamp")
+    assert shows(setblock(a, eye, "observer[facing=east]"), {eye: observer("east", False)})
+    pulse()
+    setblock(a, watched, "stone")
+    pulse()
+    # A change beside it, not before its face: nothing.
+    setblock(a, (9, y, 13), "stone")
+    assert step_game(a, 6) == {}
+
+
+
+def comparator(facing: str, subtract: bool = False, powered: bool = False) -> int:
+    """comparator: facing (4), mode (2; compare, subtract), powered (1). The default: north, comparing, off."""
+    return mc.BLOCK["kComparator"] - 1 + _FACING[facing] * 4 + (2 if subtract else 0) + (0 if powered else 1)
+
+
+def plate(block: str, powered: bool) -> int:
+    return mc.BLOCK[block] - (0 if not powered else 1)
+
+
+def hook(facing: str, attached: bool = False, powered: bool = False) -> int:
+    """tripwire_hook: attached (8), facing (2), powered (1)."""
+    return mc.BLOCK["kTripwireHook"] - 9 + (0 if attached else 8) + _FACING[facing] * 2 + (0 if powered else 1)
+
+
+def string(attached: bool = False, powered: bool = False, east: bool = False, north: bool = False, south: bool = False,
+           west: bool = False, disarmed: bool = False) -> int:
+    """tripwire: attached (64), disarmed (32), east (16), north (8), powered (4), south (2), west (1)."""
+    bits = ((attached, 64), (disarmed, 32), (east, 16), (north, 8), (powered, 4), (south, 2), (west, 1))
+    return mc.BLOCK["kTripwire"] - 127 + sum(0 if on else stride for on, stride in bits)
+
+
+def bulb(lit: bool, powered: bool) -> int:
+    return mc.BLOCK["kCopperBulb"] - 3 + (0 if lit else 2) + (0 if powered else 1)
+
+
+@test()
+def comparator_reads_what_a_container_holds(srv: Server):
+    """A comparator gives what the container at its back holds - one for anything at all, fifteen for
+    full - two ticks after it hears of it; a stronger signal at its side shuts it."""
+    a = wet_start(srv)
+    y = -60
+    stone = '{id:"minecraft:dirt",count:64}'
+    # A furnace with one stack of three, a comparator that reads it at its west, dust beyond.
+    setblock(a, (8, y, 12), 'furnace{Items:[{Slot:0b,id:"minecraft:dirt",count:64}]}')
+    setblock(a, (9, y, 12), "comparator[facing=west]")
+    assert shows(setblock(a, (10, y, 12), "redstone_wire"), {(10, y, 12): line(0)})
+    assert step_game(a, 1) == {}
+    # (1 / 3 full: floor(14 / 3) + 1.)
+    assert step_game(a, 1) == {(9, y, 12): comparator("west", powered=True), (10, y, 12): line(5)}
+    got = run_command(a, "data get block 9 -60 12 OutputSignal")["said"]
+    assert got == [tr("commands.data.block.query", 9, -60, 12, "5")] or "5" in str(got), got
+    # A full one, read through a block that conducts.
+    setblock(a, (8, y, 14), "furnace{Items:[{Slot:0b,%s,{Slot:1b,%s,{Slot:2b,%s]}" % ((stone[1:],) * 3))
+    setblock(a, (9, y, 14), "stone")
+    setblock(a, (10, y, 14), "comparator[facing=west]")
+    setblock(a, (11, y, 14), "redstone_wire")
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {(10, y, 14): comparator("west", powered=True), (11, y, 14): line(15)}
+    # A block of redstone at its side: as strong as its input, and it compares - it stays on; it subtracts - nothing is left.
+    setblock(a, (10, y, 15), "redstone_block")
+    assert step_game(a, 3) == {}
+    click(a, (10, y, 14), 1, seq=1)
+    assert shows(collect(a), {(10, y, 14): comparator("west", subtract=True), (11, y, 14): line(0)})
+
+
+@test()
+def pressure_plates_feel_what_is_on_them(srv: Server):
+    """A wooden plate is pressed by anything - an item - a stone one by what lives alone; a weighted one
+    counts. Each looks again every twenty ticks (ten), and comes up when nothing is left on it."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    y = -60
+    wood, stone, gold = (12, y, 12), (12, y, 14), (12, y, 16)
+    weighted = mc.BLOCK["kLightWeightedPressurePlate"]          # its states are its power, from none
+    for at in (wood, stone, gold):
+        setblock(a, (at[0] + 1, at[1], at[2]), "redstone_lamp")
+    setblock(a, wood, "oak_pressure_plate")
+    setblock(a, stone, "stone_pressure_plate")
+    setblock(a, gold, "light_weighted_pressure_plate")
+    item = '{Item:{id:"minecraft:stone",count:1}}'
+    a.sounds.clear()
+    got = after(a, [f"summon item {at[0] + 0.5} {y + 0.5} {at[2] + 0.5} {item}" for at in (wood, stone, gold)],
+                lambda ch: wood in ch and gold in ch, ticks=20)
+    assert got[wood] == plate("kOakPressurePlate", True) and got[(13, y, 12)] == LAMP_LIT
+    assert got[gold] == weighted + 1 and stone not in got       # one entity of fifteen: power 1; an item is nothing to stone
+    assert mc.SOUND["kBlockStonePressurePlateClickOn"] not in [s[0] for s in a.sounds]
+    # Two more on the weighted one: power 3.
+    # (Armor stands: what lives, stays where it is put, and leaves nothing behind.)
+    after(a, [f"summon armor_stand {gold[0] + 0.5} {y} {gold[2] + 0.5}"] * 2, lambda ch: ch.get(gold) == weighted + 3, ticks=20)
+    # What lives presses stone.
+    got = after(a, f"summon armor_stand {stone[0] + 0.5} {y} {stone[2] + 0.5}", lambda ch: stone in ch, ticks=20)
+    assert got[stone] == plate("kStonePressurePlate", True)
+    # All gone: each plate comes up at its next look, and its lamp four ticks later.
+    a.sounds.clear()
+    got = after(a, "kill @e[type=!player]",
+                lambda ch: ch.get(gold) == weighted and all(at in ch for at in (wood, stone)), ticks=80)
+    assert got[wood] == plate("kOakPressurePlate", False) and got[stone] == plate("kStonePressurePlate", False)
+    assert mc.SOUND["kBlockWoodenPressurePlateClickOff"] in [s[0] for s in a.sounds]
+    # A plate goes with what it lies on.
+    assert after(a, f"setblock {wood[0]} {y - 1} {wood[2]} air", lambda ch: ch.get(wood) == AIR, ticks=5)
+
+
+@test()
+def tripwire_powers_its_hooks(srv: Server):
+    """String between two hooks that face each other attaches them; what touches the string powers
+    both, until ten ticks after it has gone."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    y = -60
+    west, east, lamp = (8, y, 12), (11, y, 12), (12, y, 13)
+    setblock(a, (7, y, 12), "stone")
+    setblock(a, (12, y, 12), "stone")
+    setblock(a, lamp, "redstone_lamp")
+    setblock(a, west, "tripwire_hook[facing=east]")
+    setblock(a, east, "tripwire_hook[facing=west]")
+    got = setblock(a, (9, y, 12), "tripwire")
+    assert shows(got, {(9, y, 12): string(west=True)}) and west not in got
+    # The line is whole: both hooks and both pieces of string are attached.
+    got = setblock(a, (10, y, 12), "tripwire")
+    assert shows(got, {west: hook("east", attached=True), east: hook("west", attached=True),
+                       (9, y, 12): string(attached=True, east=True, west=True),
+                       (10, y, 12): string(attached=True, east=True, west=True)})
+    # Something in the string: it is powered, and so are both hooks - and the block a hook hangs on, which lights a lamp.
+    got = after(a, 'summon item 9.5 -59.9 12.5 {Item:{id:"minecraft:stone",count:1}}', lambda ch: lamp in ch, ticks=20)
+    assert got[(9, y, 12)] == string(attached=True, powered=True, east=True, west=True)
+    assert got[west] == hook("east", True, True) and got[east] == hook("west", True, True) and got[lamp] == LAMP_LIT
+    got = after(a, "kill @e[type=item]", lambda ch: east in ch and west in ch, ticks=30)
+    assert got[west] == hook("east", True, False) and got[east] == hook("west", True, False)
+    # A piece of the string goes, and no shears cut it: the hooks are set off - and ten ticks on they find the
+    # line broken, and nothing is attached any more.
+    got = after(a, "setblock 9 -60 12 minecraft:air", lambda ch: ch.get(west) == hook("east") and ch.get(east) == hook("west"),
+                ticks=20)
+    assert got[(10, y, 12)] == string(east=True), got
+
+
+@test()
+def note_block_bulb_and_trapped_chest(srv: Server):
+    """A note block plays when a signal arrives, its instrument by the block under it; a copper bulb
+    turns over at each signal; a trapped chest gives a signal while it is open."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    y = -60
+    note, lamp, light = (8, y, 12), (10, y, 12), (8, y, 14)
+    assert shows(setblock(a, note, "note_block"), {note: mc.BLOCK["kNoteBlock"]})          # over grass: a harp
+    a.sounds.clear()
+    assert shows(setblock(a, (7, y, 12), "redstone_block"), {note: mc.BLOCK["kNoteBlock"] - 1})
+    settle(a, ticks=2)
+    harp = [s for s in a.sounds if s[0] == mc.SOUND["kBlockNoteBlockHarp"]]
+    assert len(harp) == 1 and abs(harp[0][3] - 3.0) < 1e-6 and abs(harp[0][4] - 0.5) < 1e-6, a.sounds   # note 0: half pitch
+    # Under stone it is a bass drum: its state says so.
+    got = setblock(a, (8, y - 1, 12), "stone")
+    assert got[note] == mc.BLOCK["kNoteBlock"] - 1 + 50, got
+    # The bulb: on at a signal, still on when the signal leaves, off at the next.
+    setblock(a, light, "waxed_copper_bulb")
+    waxed = mc.BLOCK["kWaxedCopperBulb"] - mc.BLOCK["kCopperBulb"]
+    assert shows(setblock(a, (7, y, 14), "redstone_block"), {light: bulb(True, True) + waxed})
+    assert shows(setblock(a, (7, y, 14), "air"), {light: bulb(True, False) + waxed})
+    assert shows(setblock(a, (7, y, 14), "redstone_block"), {light: bulb(False, True) + waxed})
+    # The trapped chest, a lamp beside it.
+    setblock(a, lamp, "redstone_lamp")
+    setblock(a, (9, y, 12), "trapped_chest")
+    hold(a, 5)
+    click(a, (9, y, 12), 1, seq=1)
+    assert until(a, lambda ch: lamp in ch, ticks=5)[lamp] == LAMP_LIT
+    close_window(a)
+    assert until(a, lambda ch: lamp in ch, ticks=12)[lamp] == LAMP_OFF
+
+
+@test()
+def daylight_detector_follows_the_sky(srv: Server):
+    """A daylight detector under the open sky gives fifteen at noon and nothing at midnight - looked
+    at every twentieth tick - and, turned over by a click, the other way round."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    at = (8, -60, 12)
+    first = mc.BLOCK["kDaylightDetector"] - 16            # inverted (16; true, false), power (1)
+    got = after(a, ["time set noon", "setblock 8 -60 12 minecraft:daylight_detector"],
+                lambda ch: ch.get(at, 0) != mc.BLOCK["kDaylightDetector"] and at in ch, ticks=25)
+    assert got[at] == first + 16 + 15
+    assert after(a, "time set midnight", lambda ch: at in ch, ticks=25)[at] == first + 16
+    hold(a, 5)
+    click(a, at, 1, seq=1)
+    got = until(a, lambda ch: at in ch, ticks=5)            # turned over: fifteen less the four the night leaves
+    assert got[at] == first + 11, (got, first)
+
+
+
+def piston(block: str, facing: str, extended: bool = False) -> int:
+    """piston, sticky_piston: extended (6; true, false), facing (1; north, east, south, west, up, down). The default: north, in."""
+    return mc.BLOCK[block] - 6 + (0 if extended else 6) + _SIX[facing]
+
+
+def piston_head(facing: str, sticky: bool = False, short: bool = False) -> int:
+    """piston_head: facing (4), short (2; true, false), type (1; normal, sticky). The default: north, long, normal."""
+    return mc.BLOCK["kPistonHead"] - 2 + _SIX[facing] * 4 + (0 if short else 2) + (1 if sticky else 0)
+
+
+@test()
+def pistons_push_and_pull(srv: Server):
+    """A piston that gets a signal pushes the block before it - the block arrives two ticks after the
+    piston went out, and its arm with it; one that loses it draws its arm in, and a sticky one the
+    block too. Thirteen blocks are too many; what gives way is broken instead."""
+    a = wet_start(srv)
+    y = -60
+    base, arm, far, power = (8, y, 12), (9, y, 12), (10, y, 12), (8, y, 13)
+    STONE = mc.BLOCK["kStone"]
+    setblock(a, base, "piston[facing=east]")
+    setblock(a, arm, "stone")
+    setblock(a, power, "redstone_block")
+    # The event of this tick: the piston is out (what it pushes is on its way, which no client is told - it moves it itself).
+    assert step_game(a, 1) == {base: piston("kPiston", "east", True)}
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {arm: piston_head("east"), far: STONE}
+    # The signal goes: the arm is gone at once, the base is itself again two ticks on. The stone stays.
+    setblock(a, power, "air")
+    assert step_game(a, 1) == {arm: AIR}
+    assert step_game(a, 1) == {}
+    assert step_game(a, 1) == {base: piston("kPiston", "east")}
+    # A sticky one brings its block back.
+    base, arm, far, power = (8, y, 15), (9, y, 15), (10, y, 15), (8, y, 16)
+    setblock(a, base, "sticky_piston[facing=east]")
+    setblock(a, arm, "stone")
+    setblock(a, power, "redstone_block")
+    assert step_game(a, 1) == {base: piston("kStickyPiston", "east", True)}
+    assert step_game(a, 2) == {arm: piston_head("east", sticky=True), far: STONE}
+    setblock(a, power, "air")
+    assert step_game(a, 1) == {far: AIR}
+    assert step_game(a, 2) == {arm: STONE, base: piston("kStickyPiston", "east")}
+    # Twelve blocks it pushes, thirteen it does not.
+    base, power = (8, y, 18), (8, y, 19)
+    run_command(a, f"fill 9 {y} 18 21 {y} 18 minecraft:stone")
+    setblock(a, base, "piston[facing=east]")
+    setblock(a, power, "redstone_block")
+    assert step_game(a, 3) == {}
+    setblock(a, (21, y, 18), "air")
+    setblock(a, power, "air")
+    setblock(a, power, "redstone_block")
+    assert step_game(a, 1) == {base: piston("kPiston", "east", True)}
+    # (Every block of the row is set down where it went - told to the clients, though what stands there looks as before.)
+    assert step_game(a, 2) == {(9, y, 18): piston_head("east"), **{(x, y, 18): STONE for x in range(10, 22)}}
+    # What is popped: a flower before the piston is broken, and drops.
+    base, arm, power = (8, y, 21), (9, y, 21), (8, y, 22)
+    setblock(a, base, "piston[facing=east]")
+    setblock(a, arm, "dandelion")
+    setblock(a, power, "redstone_block")
+    # (The flower's place is told - it broke - and by then holds the arm on its way: moving_piston, facing east.)
+    assert step_game(a, 1) == {base: piston("kPiston", "east", True), arm: mc.BLOCK["kMovingPiston"] + 2}
+    assert step_game(a, 2) == {arm: piston_head("east")}
+    assert len(items_of(a, "kDandelion")) == 1
+    # A head goes with its base, and a base with its head.
+    assert shows(setblock(a, base, "air"), {base: AIR, arm: AIR})
+
+
+def tag_of(c: Client, pos: tuple, path: str) -> str:
+    """What /data get says of a tag in the block entity at `pos`, as text."""
+    return str(run_command(c, f"data get block {pos[0]} {pos[1]} {pos[2]} {path}")["said"])
+
+
+@test()
+def hoppers_droppers_and_dispensers(srv: Server):
+    """A hopper takes one item every eighth tick out of the container over it and gives it to the one
+    it points at; it takes in what lies on it; a signal holds it. A dropper gives an item to the
+    container before it, or drops it; a dispenser primes its TNT."""
+    a = wet_start(srv)
+    y = -60
+    top, mid, low = (8, y + 2, 12), (8, y + 1, 12), (8, y, 12)
+    setblock(a, low, "barrel")
+    setblock(a, mid, "hopper[facing=down]")
+    setblock(a, top, 'chest{Items:[{Slot:0b,id:"minecraft:stone",count:3}]}')
+    # One item a turn: taken in, and passed on at its next turn - eight ticks later.
+    step_game(a, 1)
+    assert "'1'" in tag_of(a, mid, "Items[0].count") or "1" in tag_of(a, mid, "Items[0].count")
+    step_game(a, 8)
+    assert "minecraft:stone" in tag_of(a, low, "Items[0].id")
+    step_game(a, 24)
+    assert "'text': '3'" in tag_of(a, low, "Items[0].count"), tag_of(a, low, "Items[0]")
+    assert "[]" in tag_of(a, top, "Items") or "'text': '[]'" in tag_of(a, top, "Items") or "Items" not in tag_of(a, top, "Items")
+    # A signal holds a hopper: its `enabled` goes, and nothing moves.
+    setblock(a, (9, y + 2, 12), "stone")
+    assert shows(setblock(a, (9, y + 1, 12), "redstone_block"), {mid: mc.BLOCK["kHopper"] + 5})
+    # A dropper that points up into the hopper... gives it an item when its signal comes, four ticks on.
+    drop, power = (12, y, 12), (13, y, 12)
+    setblock(a, drop, 'dropper[facing=up]{Items:[{Slot:4b,id:"minecraft:dirt",count:2}]}')
+    setblock(a, power, "redstone_block")
+    assert step_game(a, 3) == {}
+    step_game(a, 1)
+    settle(a)
+    assert len(items_of(a, "kDirt")) == 1                      # nothing over it: it drops
+    assert "'text': '1'" in tag_of(a, drop, "Items[0].count")
+    # ...and a hopper over nothing takes in what lies in its bowl.
+    bowl = (12, y, 15)
+    setblock(a, bowl, "hopper")
+    run_command(a, 'summon item 12.5 -59.0 15.5 {Item:{id:"minecraft:gravel",count:5}}')
+    step_game(a, 12)
+    assert "minecraft:gravel" in tag_of(a, bowl, "Items[0].id") and len(items_of(a, "kGravel")) == 0
+    # A dispenser primes the TNT it holds.
+    gun, trigger = (16, y, 12), (16, y, 13)
+    setblock(a, gun, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:tnt",count:1}]}')
+    setblock(a, trigger, "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    assert len(of_type(a, "kTnt")) == 1
+
+
+def rail(shape: str, block: str = "kRail", powered: bool | None = None) -> int:
+    """The state of a dry rail, from its default (north_south, not powered): RailShape's order, two states a shape; of
+    one that carries a signal twelve a `powered`."""
+    shapes = ["north_south", "east_west", "ascending_east", "ascending_west", "ascending_north", "ascending_south",
+              "south_east", "south_west", "north_west", "north_east"]
+    return mc.BLOCK[block] - (12 if powered else 0) + shapes.index(shape) * 2
+
+
+@test()
+def rails_join_and_carry_power(srv: Server):
+    """A rail turns to the rails beside it and climbs to one a step higher; powered rails are on as far as
+    eight from the one a signal reaches; a rail goes with what it lies on. (Compared with vanilla: block_probe's
+    rails.)"""
+    a = wet_start(srv)
+    y = -60
+    setblock(a, (8, y, 12), "rail")
+    setblock(a, (8, y, 13), "rail")
+    # One east of the second: the second is a curve from north to east.
+    assert shows(setblock(a, (9, y, 13), "rail"), {(8, y, 13): rail("north_east"), (9, y, 13): rail("east_west")})
+    # A rail on a stone east of that: the one before it climbs.
+    setblock(a, (10, y, 13), "stone")
+    assert shows(setblock(a, (10, y + 1, 13), "rail"), {(9, y, 13): rail("ascending_east")})
+    # Ten powered rails and a signal at one end: nine are on.
+    for i in range(10):
+        setblock(a, (8 + i, y, 16), "powered_rail[shape=east_west]")
+    got = setblock(a, (7, y, 16), "redstone_block")
+    on = rail("east_west", "kPoweredRail", True)
+    assert shows(got, {(8 + i, y, 16): on for i in range(9)}) and (17, y, 16) not in got
+    off = rail("east_west", "kPoweredRail", False)
+    assert shows(setblock(a, (7, y, 16), "air"), {(8 + i, y, 16): off for i in range(9)})
+    # What a rail lies on goes: so does the rail - and the slope that leaned on it - and they drop.
+    got = setblock(a, (10, y, 13), "air")
+    assert shows(got, {(10, y + 1, 13): 0, (9, y, 13): 0})
+    settle(a)
+    assert len(items_of(a, "kRail")) == 2
+
+
+@test()
+def crafter_crafts_what_its_grid_makes(srv: Server):
+    """A crafter's menu shows its nine stacks and what they make; an empty slot of it can be shut; a signal
+    makes it craft four ticks later - one of each stack is used, what is made lies before it - and it shows that
+    for six ticks. (Compared with vanilla: block_probe's crafter. The menu and the packet that shuts a slot: read
+    from the jar, not compared.)"""
+    a = wet_start(srv)
+    y = -60
+    pos = (8, y, 12)
+    east = mc.BLOCK["kCrafter"] - 2         # (its default faces north: `orientation` is two states a value, east_up before north_up)
+    setblock(a, pos, 'crafter[orientation=east_up]{Items:[{Slot:0b,id:"minecraft:oak_log",count:2}]}')
+    click(a, pos, 1, seq=1)
+    collect(a)
+    w = a.window
+    assert w and w["type"] == "kCrafter3x3" and len(w["slots"]) == 46, w
+    assert w["slots"][0] == plain("kOakLog", 2) and w["slots"][45] == plain("kOakPlanks", 4), (w["slots"][0], w["slots"][45])
+    assert w["data"] == {i: 0 for i in range(10)}, w["data"]
+    # ServerboundContainerSlotStateChangedPacket: slot, container, newState. An empty slot is shut; one that holds
+    # something is not.
+    a.send("container_slot_state_changed", varint(3) + varint(w["id"]) + b"\x00")
+    a.send("container_slot_state_changed", varint(0) + varint(w["id"]) + b"\x00")
+    settle(a)
+    assert a.window["data"][3] == 1 and a.window["data"][0] == 0, a.window["data"]
+    assert "3" in tag_of(a, pos, "disabled_slots")
+    # A signal holds it at once, and its menu says so...
+    assert shows(setblock(a, (8, y + 1, 12), "redstone_block"), {pos: east - 1})
+    assert a.window["data"][9] == 1
+    # ...and four ticks on a log is four planks before it.
+    assert pos not in step_game(a, 3)
+    assert shows(step_game(a, 1), {pos: east - 1 - 24})
+    settle(a)
+    planks = items_of(a, "kOakPlanks")
+    assert len(planks) == 1 and planks[0].data[D_ITEM][1][1] == 4, planks
+    assert a.window["slots"][0] == plain("kOakLog", 1) and a.window["slots"][45] == plain("kOakPlanks", 4)
+    # (Six ticks of its block entity, the first of them in the tick that crafted.)
+    assert pos not in step_game(a, 4)
+    assert shows(step_game(a, 1), {pos: east - 1})
+    # With the signal gone and back it crafts the last log; then there is nothing to show.
+    setblock(a, (8, y + 1, 12), "air")
+    setblock(a, (8, y + 1, 12), "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    assert a.window["slots"][0] is None and a.window["slots"][45] is None, (a.window["slots"][0], a.window["slots"][45])
 
 
 def main() -> int:

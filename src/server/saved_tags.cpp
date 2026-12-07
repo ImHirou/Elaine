@@ -293,6 +293,26 @@ bool read_target(nbt::Tag tag, Uuid& out) {
     return true;
 }
 
+// HopperBlockEntity / CrafterBlockEntity.loadAdditional, what they read beyond a container's: a hopper's cooldown;
+// of a crafter how long it still shows that it made something, the empty slots that are shut, and whether a signal
+// holds it. (ValueInput.getIntOr: a number of any kind, else the default.)
+void machine_from_tag(Chest& c, nbt::Tag tag) {
+    if (tag.type != nbt::kCompound) return;
+    const auto int_or = [&](std::string_view name, i32 otherwise) {
+        const nbt::Tag t = tag.get(name);
+        return t.numeric() ? t.as_int() : otherwise;
+    };
+    if (c.hopper) c.timer = int_or("TransferCooldown", -1);
+    if (!c.crafter) return;
+    c.crafting = static_cast<u8>(std::clamp(int_or("crafting_ticks_remaining", 0), 0, 255));
+    c.disabled = 0;
+    if (const nbt::Tag shut = tag.get("disabled_slots"); shut.type == nbt::kIntArray)
+        for (const nbt::Tag v : shut.elements())
+            if (const i32 slot = v.as_int(); slot > -1 && slot < 9 && c.items[slot].empty())
+                c.disabled |= static_cast<u16>(1u << slot);
+    c.triggered = int_or("triggered", 0) == 1;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------- block entities
@@ -311,7 +331,7 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
     }
-    if (kind == gen::block_kind::kConduit) {  // (ConduitBlockEntity.loadAdditional takes a Target or none)
+    if (kind == gen::block_kind::kConduit || gadget_kind(kind)) {  // (a Target or none; an OutputSignal or none)
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
@@ -375,6 +395,24 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         }
         return Loaded::kOk;
     }
+    if (gadget_kind(kind)) {  // ComparatorBlockEntity.loadAdditional: "input.getIntOr("OutputSignal", 0)"
+        base::ByteBuf rest;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        Gadget& g = gadgets_[ref->data];
+        const i32 before = g.value;
+        if (const nbt::Tag output = tag.get("OutputSignal"); kind == gen::block_kind::kComparator)
+            g.value = output.numeric() ? output.as_int() : 0;
+        if (with_components) {
+            drop_kept(g.keep);
+            g.keep = keep_tag({rest.data, rest.len});
+        }
+        changed = before != g.value;
+        if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
     const bool chest = chest_kind(kind);
     if (!chest && kind != gen::block_kind::kFurnace) return Loaded::kNone;
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
@@ -388,6 +426,7 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     if (chest) {
         Chest& c = chests_[ref->data];
         for (u32 i = 0; i < Chest::kSlots; ++i) c.items[i] = std::move(read.items[i]);
+        machine_from_tag(c, tag);
     } else {
         Furnace& f = furnaces_[ref->data];
         for (u32 i = 0; i < Furnace::kSlots; ++i) f.items[i] = std::move(read.items[i]);
@@ -406,10 +445,23 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     const world::BlockInfo& info = world::block_info_of(state);
     const bool chest = chest_kind(info.kind);
     const bool conduit = info.kind == gen::block_kind::kConduit;
-    if ((!chest && info.kind != gen::block_kind::kFurnace && !sign_kind(info.kind) && !conduit) || type != info.block_entity)
+    const bool gadget = gadget_kind(info.kind);
+    if ((!chest && info.kind != gen::block_kind::kFurnace && !sign_kind(info.kind) && !conduit && !gadget) ||
+        type != info.block_entity)
         return false;
     nbt::Doc doc;
     if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    if (gadget) {  // a comparator of a vanilla world gives what it gave
+        base::ByteBuf rest;
+        if (!read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        if (const nbt::Tag output = doc.root().get("OutputSignal"); info.kind == gen::block_kind::kComparator && output.numeric())
+            gadgets_[data].value = output.as_int();
+        gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (conduit) {  // a conduit of a vanilla world hunts whom it hunted
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
@@ -444,6 +496,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         data = new_chest(pos);
         for (u32 i = 0; i < Chest::kSlots; ++i) chests_[data].items[i] = std::move(read.items[i]);
         chests_[data].keep = keep_tag({read.rest.data, read.rest.len});
+        machine_from_tag(chests_[data], doc.root());
     } else {
         data = new_furnace(pos, cooker_of(type));
         Furnace& f = furnaces_[data];
@@ -455,6 +508,28 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
     world_.mark_dirty(pos.x, pos.z);  // (it is written as a chest from now on)
     return true;
+}
+
+// PistonMovingBlockEntity.saveAdditional: what it moves, which way its piston points (Direction.LEGACY_ID_CODEC:
+// the direction's number), how far it had come at its last tick, and the two flags.
+void Game::write_moving_piston(const MovingPiston& m, nbt::Writer& w) {
+    put_block_state(w, "blockState", m.moved);
+    w.put_int("facing", m.direction);
+    w.put_float("progress", m.progress_o);
+    w.put_byte("extending", m.extending ? 1 : 0);
+    w.put_byte("source", m.source ? 1 : 0);
+}
+
+// What a client is shown of a block on its way (BlockEntity.getUpdateTag: saveCustomOnly) - as it is made. A client
+// that is near moves it by itself, from the piston's block event; one that is sent the chunk later begins here.
+void Game::show_moving_piston(u32 data) {
+    const MovingPiston& m = moving_[data];
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    w.root(nbt::kCompound);
+    write_moving_piston(m, w);
+    w.end_compound();
+    world_.set_block_entity_tag(m.x, m.y, m.z, {tag.data, tag.len});
 }
 
 Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
@@ -476,6 +551,34 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         write_sign_tag(sign, w);
         nbt::Doc doc;
         if (const nbt::Tag components = kept_entry(sign.keep, "components", doc)) {
+            w.put_raw("components", components.type, components.bytes());
+        } else {
+            w.begin_compound("components");
+            w.end_compound();
+        }
+        w.put_string("id", world::block_entity_type_name(ref->type));
+        w.put_int("x", x);
+        w.put_int("y", y);
+        w.put_int("z", z);
+        w.end_compound();
+        return Saved::kOk;
+    }
+    if (kind == gen::block_kind::kMovingPiston) {  // PistonMovingBlockEntity.saveAdditional, BlockEntity.components, saveMetadata
+        write_moving_piston(moving_[ref->data], w);
+        w.begin_compound("components");
+        w.end_compound();
+        w.put_string("id", world::block_entity_type_name(ref->type));
+        w.put_int("x", x);
+        w.put_int("y", y);
+        w.put_int("z", z);
+        w.end_compound();
+        return Saved::kOk;
+    }
+    if (gadget_kind(kind)) {  // ComparatorBlockEntity.saveAdditional (a daylight detector saves nothing of its own)
+        const Gadget& g = gadgets_[ref->data];
+        if (kind == gen::block_kind::kComparator) w.put_int("OutputSignal", g.value);
+        nbt::Doc doc;
+        if (const nbt::Tag components = kept_entry(g.keep, "components", doc)) {
             w.put_raw("components", components.type, components.bytes());
         } else {
             w.begin_compound("components");
@@ -531,10 +634,21 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
     kept_as_is("lock");  // BaseContainerBlockEntity.saveAdditional: lockKey.addToTag, CustomName
     kept_as_is("CustomName");
     if (chest_kind(kind)) {  // ChestBlockEntity.saveAdditional: "if (!trySaveLootTable(output)) saveAllItems"
+        const Chest& c = chests_[ref->data];
+        if (c.crafter) w.put_int("crafting_ticks_remaining", c.crafting);  // CrafterBlockEntity.saveAdditional
         if (kept_as_is("LootTable"))
             kept_as_is("LootTableSeed");
         else
-            items(chests_[ref->data].items, Chest::kSlots);
+            items(c.items, Chest::kSlots);
+        if (c.hopper) w.put_int("TransferCooldown", c.timer);  // HopperBlockEntity.saveAdditional
+        if (c.crafter) {
+            i32 shut[9];
+            u32 n = 0;
+            for (i32 i = 0; i < 9; ++i)
+                if (c.disabled >> i & 1) shut[n++] = i;
+            w.put_int_array("disabled_slots", {shut, n});
+            w.put_int("triggered", c.triggered ? 1 : 0);
+        }
     } else {  // AbstractFurnaceBlockEntity.saveAdditional
         const Furnace& f = furnaces_[ref->data];
         w.put_int("cooking_time_spent", f.cook);
