@@ -999,7 +999,7 @@ def ported_block(game_block: dict):
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
-              "kScaffolding", "kFlintAndSteel", "kFireCharge"]
+              "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1036,6 +1036,19 @@ PORTED_ITEMS = {
     # campfire - wait for fire: FireBlock goes out in the rain, and there is no weather.
     "FlintAndSteelItem": ("kFlintAndSteel", {"useOn"}),
     "FireChargeItem": ("kFireCharge", {"useOn"}),
+    # use: thrown the way its holder looks (server/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
+    # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
+    "SnowballItem": ("kSnowball", {"use"}),
+    "EggItem": ("kEgg", {"use"}),
+    "EnderpearlItem": ("kEnderPearl", {"use"}),
+    # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
+    # hard as it was drawn (server/projectiles.cpp: Game::release_bow). getUseAnimation: its client's.
+    "BowItem": ("kBow", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
+    # What a bow shoots and a dispenser shoots (ArrowItem.createArrow, asProjectile: no hook of Item's). The one
+    # with a potion: getDefaultInstance and getName are of the stack as it is shown.
+    "ArrowItem": ("kArrow", set()),
+    "SpectralArrowItem": ("kArrow", set()),
+    "TippedArrowItem": ("kArrow", {"getDefaultInstance", "getName"}),
 }
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they

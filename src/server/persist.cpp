@@ -653,6 +653,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             Shot& s = shots_[slot];
             s.has_owner = (shot_flags & kShotOwner) != 0, s.owner_uuid = shot_owner;
             s.left_owner = (shot_flags & kShotLeftOwner) != 0, s.has_been_shot = (shot_flags & kShotHasBeenShot) != 0;
+            this->shot_owner(slot);  // (found now, if it is here)
             if (arrow_kind(s.kind)) {
                 s.arrow.in_ground = (shot_flags & kShotInGround) != 0;
                 s.arrow.has_last_state = (shot_flags & kShotLastState) != 0;

@@ -55,6 +55,15 @@ bool Game::on_cooldown(const Player& p, const ItemStack& stack) const {
     return false;
 }
 
+// ItemCooldowns.addCooldown(stack, ticks) - "cooldowns.put(group, ...)", the group being the item - and its
+// client is told (ServerItemCooldowns.onCooldownStarted).
+void Game::add_cooldown(u32 pi, u32 item, u32 ticks) {
+    Player& p = players_[pi];
+    std::erase_if(p.cooldowns, [&](const Player::Cooldown& c) { return c.item == item; });
+    p.cooldowns.push_back({static_cast<u16>(item), p.ticks + ticks});
+    send(pi, cb::Cooldown{world::item_name(item), ticks});
+}
+
 // Consumable.startConsuming: who may eat it (Player.canEat: whom nothing hurts, what can always
 // be eaten, who is hungry) begins to.
 void Game::use_consumable(u32 pi, const ItemStack& held, u32 hand) {
@@ -204,11 +213,7 @@ void Game::finish_using(u32 pi, const item::Edible& e) {
                 drop(pi, std::move(left), false, true);  // Prediction.PREDICTED
         }
     }
-    if (e.cooldown) {  // ItemCooldowns.addCooldown: "cooldowns.put(group, ...)", and its client is told
-        std::erase_if(players_[pi].cooldowns, [&](const Player::Cooldown& c) { return c.item == item; });
-        players_[pi].cooldowns.push_back({static_cast<u16>(item), players_[pi].ticks + e.cooldown});
-        send(pi, cb::Cooldown{world::item_name(item), e.cooldown});
-    }
+    if (e.cooldown) add_cooldown(pi, item, e.cooldown);
     stop_using(pi);
     touch_inventory(pi);
 }

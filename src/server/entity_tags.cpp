@@ -160,9 +160,19 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.age = number(tag, "Age", 0);
         c.forced_age = number(tag, "ForcedAge", 0);
         if (flag(tag, "AgeLocked")) c.bits |= cold::kAgeLocked;
-        if (c.age < 0) {  // a baby: half the size, which is another body to the physics
+        // A baby is smaller, which is another body to the physics: of a kind it moves there is none. (A chicken
+        // it does not move, and an egg hatches one: server/ageable.cpp.)
+        if (c.age < 0 && !can_be_baby(type)) {
             why = "Mobs that are not grown up";
             return false;
+        }
+    }
+    if (type == entity_type::kChicken) {  // Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name
+        if (const nbt::Tag variant = tag.get("variant"); variant.type == nbt::kString) {
+            std::string id = nbt::to_utf8(variant.str());
+            if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+            for (u32 i = 0; i < reg::chicken_variant::kCount; ++i)
+                if (reg::chicken_variant::kNames[i] == id) c.variant = static_cast<u8>(i + 1);
         }
     }
     // ---- the kinds that are something of their own
@@ -292,7 +302,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         }
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
-                   c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed ||
+                   c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
@@ -346,6 +356,14 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
+    // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on - and a chicken's variant.
+    if (c.age < 0) {
+        const i32 age = c.age;
+        c.age = 0;
+        set_age(row, age);
+    }
+    if (c.variant && c.variant - 1u != reg::chicken_variant::kTemperate)
+        ents_.dirty[row] |= 1u << proto::gen::entity_data::chicken::kVariant;
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -363,6 +381,7 @@ void Game::apply_shot_tag(u32 slot, EntityTag& t) {
     Shot& s = shots_[slot];
     s.has_owner = t.shot_has_owner, s.owner_uuid = t.shot_owner;
     s.left_owner = t.shot_left_owner, s.has_been_shot = t.shot_has_been_shot;
+    shot_owner(slot);  // (found now, if it is here: who comes to see the projectile is told whose it is)
     if (!arrow_kind(s.kind)) {
         // "setItem(input.read("Item", ItemStack.CODEC).orElseGet(() -> new ItemStack(getDefaultItem())))"
         if (!t.item.empty()) ents_.set_thrown_item(row, t.item.with_count(1));
@@ -453,7 +472,8 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->bits & cold::kPersistent) w.put_byte("PersistenceRequired", 1);
     if (c->bits & cold::kLeftHanded) w.put_byte("LeftHanded", 1);
     if (c->bits & cold::kPickUpLoot) w.put_byte("CanPickUpLoot", 1);
-    if (c->age) w.put_int("Age", c->age);
+    if (c->age) w.put_int("Age", age_of(row));
+    if (c->variant) w.put_string("variant", reg::chicken_variant::kNames[c->variant - 1]);
     if (c->forced_age) w.put_int("ForcedAge", c->forced_age);
     if (c->bits & cold::kAgeLocked) w.put_byte("AgeLocked", 1);
     if (c->bits & cold::kShowArms) w.put_byte("ShowArms", 1);

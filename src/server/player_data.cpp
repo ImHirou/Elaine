@@ -63,7 +63,18 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
     p = proto::put_f32(p, d.xp_progress);
     p = proto::put_be32(p, static_cast<u32>(d.xp_total));
     p = proto::put_be32(p, static_cast<u32>(d.score));
-    out.commit(p);
+    const u32 pearls = std::min<u32>(static_cast<u32>(d.pearls.size()), record::kPlayerPearls);
+    out.commit(proto::put_u8(p, static_cast<u8>(pearls)));
+    for (u32 i = 0; i < pearls; ++i) {
+        const PlayerData::Pearl& pearl = d.pearls[i];
+        p = out.reserve(16 + 48 + 8 + 1);
+        p = proto::put_uuid(p, pearl.uuid);
+        for (const double v : pearl.pos) p = proto::put_f64(p, v);
+        for (const double v : pearl.velocity) p = proto::put_f64(p, v);
+        p = proto::put_f32(proto::put_f32(p, pearl.yaw), pearl.pitch);
+        out.commit(proto::put_u8(p, pearl.flags));
+        item::write_untrusted(out, pearl.item);
+    }
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -189,6 +200,30 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         // What Player's arithmetic can come to hold, and no more: a level and a total that are no less than
         // nothing, a part of a level. (The comparison is false for a NaN.)
         if (out.xp_level < 0 || out.xp_total < 0 || !(out.xp_progress >= 0.0f && out.xp_progress <= 1.0f)) return false;
+    }
+    out.pearls.clear();
+    if (version >= 9) {
+        const u32 pearls = r.u8v();
+        if (!r.ok || pearls > record::kPlayerPearls) return false;
+        for (u32 i = 0; i < pearls; ++i) {
+            PlayerData::Pearl pearl;
+            pearl.uuid = r.uuid();
+            for (double& v : pearl.pos) v = r.f64();
+            for (double& v : pearl.velocity) v = r.f64();
+            pearl.yaw = r.f32(), pearl.pitch = r.f32();
+            pearl.flags = r.u8v();
+            const item::Verdict v = item::read_untrusted(r, pearl.item);
+            if (!r.ok || v == item::Verdict::kMalformed) return false;
+            // Where an entity can be, moving as one can (Entity.load: no more than ten blocks a tick). False for a NaN.
+            bool whole = (pearl.flags & ~(record::kPearlLeftOwner | record::kPearlHasBeenShot | record::kPearlNoGravity)) == 0 &&
+                         std::isfinite(pearl.yaw) && std::isfinite(pearl.pitch);
+            for (u32 a = 0; a < 3; ++a)
+                whole = whole && std::abs(pearl.pos[a]) <= (a == 1 ? kMaxVertical : kMaxHorizontal) &&
+                        std::abs(pearl.velocity[a]) <= 10.0;
+            if (!whole) return false;
+            if (v == item::Verdict::kOk && !pearl.item.empty())
+                out.pearls.push_back(std::move(pearl));  // (one that is nothing: left out)
+        }
     }
     return r.done();
 }

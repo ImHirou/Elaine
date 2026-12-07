@@ -2857,13 +2857,17 @@ ENTITY_DATA_CLASSES = [
     ("mob", "net.minecraft.world.entity.Mob", "living_entity"),
     ("ageable_mob", "net.minecraft.world.entity.AgeableMob", "mob"),
     ("armor_stand", "net.minecraft.world.entity.decoration.ArmorStand", "living_entity"),
+    # A chicken: what an egg hatches is of the egg's variant. (PathfinderMob, between Mob and AgeableMob, and
+    # Animal, between AgeableMob and it, define nothing: ENTITY_DATA_NONE.)
+    ("chicken", "net.minecraft.world.entity.animal.chicken.Chicken", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
     ("abstract_arrow", "net.minecraft.world.entity.projectile.arrow.AbstractArrow", "entity"),
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
 ]
-ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile"]
+ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
+                    "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game

@@ -616,11 +616,30 @@ class Game {
     void shot_hit_block(u32 slot, const world::ClipHit& hit);
     void shot_hit_entity(u32 slot, entity::Handle target, const double at[3]);
     void thrown_hit(u32 slot);
+    void egg_hit(u32 slot);
+    void pearl_hit(u32 slot);
+    u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty);
+    Used throw_item(u32 pi, const ItemStack& held, u32 hand);
     void arrow_hit_entity(u32 slot, entity::Handle target);
     void arrow_hit_block(u32 slot, const world::ClipHit& hit);
     void enter_still_grid(u32 slot, double x, double z, float width);
     void leave_still_grid(u32 slot);
     void move_in_still_grid(u32 slot, double x, double z);
+
+    // ---- what is not grown up (server/ageable.cpp): AgeableMob's age, of the one kind that can be a baby here
+    static bool can_be_baby(u32 type) { return type == proto::gen::entity_type::kChicken; }
+    PoseSize size_of_ageable(u32 row) const;
+    i32 age_of(u32 row) const;
+    void set_age(u32 row, i32 age);
+    void grow_up_due();
+    bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
+    bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
+    bool hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg);
+    struct GrowingUp {
+        u64 at;  // entity::Cold::grows_at, as it was when this was entered
+        entity::Handle who;
+    };
+    std::vector<GrowingUp> growing_;  // the babies that are growing up: a heap, the soonest first
 
     // ---- item entities (server/item_entities.cpp)
     void spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
@@ -727,6 +746,7 @@ class Game {
     void heal(u32 row, float amount);
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
+    void add_cooldown(u32 pi, u32 item, u32 ticks);
     void use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void start_using(u32 pi, u32 hand, u32 ticks);
     void stop_using(u32 pi);

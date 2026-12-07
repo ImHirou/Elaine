@@ -318,6 +318,19 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
             play_sound(k->sound, cb::Sound::kSourcePlayers, ents_.x[pi], ents_.y[pi], ents_.z[pi], 1.0f, 1.0f, pi);
         return;
     }
+    // What is thrown - a snowball, an egg, a pearl - by anybody who is no spectator: a throw is no building.
+    if (kind == gen::item_kind::kSnowball || kind == gen::item_kind::kEgg || kind == gen::item_kind::kEnderPearl) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        const u32 before = held.count();
+        throw_item(pi, held, u.hand);
+        // ServerPlayerGameMode.useItem: the hand holds one less than it did - not a creative player's - and
+        // the whole menu is told anew (sendAllDataToRemote). Then the arm, which its own client predicted.
+        if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).count() != before)
+            p.menu.send_all(out(pi), p.threshold, containers(p));
+        swing(pi, u.hand, {}, false);
+        dirty_[pi] |= kEquipDirty;
+        return;
+    }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;

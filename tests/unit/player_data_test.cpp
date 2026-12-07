@@ -93,6 +93,12 @@ Bytes head8(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw,
     out[0] = 8;
     return out;
 }
+// Version 9: and behind those the pearls it has in the air.
+Bytes head9(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 9;
+    return out;
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -188,14 +194,26 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.respawn_yaw = -90.5f, d.respawn_pitch = 12.25f;
     // Level 12 and a quarter, 200 points in all - and a score of 260: what it was ever given.
     d.xp_level = 12, d.xp_progress = 0.25f, d.xp_total = 200, d.score = 260;
+    // A pearl of its in the air: clear of it, ticked, falling; shown as the pearl it is.
+    PlayerData::Pearl pearl;
+    pearl.uuid = {0x0102030405060708ull, 0x090A0B0C0D0E0F10ull};
+    pearl.pos[0] = 4.5, pearl.pos[1] = 80.25, pearl.pos[2] = -9.75;
+    pearl.velocity[0] = 0.5, pearl.velocity[1] = -1.25, pearl.velocity[2] = 0.0;
+    pearl.yaw = 90.0f, pearl.pitch = -45.5f;
+    pearl.flags = 3;
+    pearl.item = item::ItemStack(it::kEnderPearl, 1);
+    d.pearls.push_back(pearl);
+    const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
+                         f64(-9.75) + f64(0.5) + f64(-1.25) + f64(0.0) + f32(90.0f) + f32(-45.5f) + Bytes{3} +
+                         plain(it::kEnderPearl, 1);
     const Bytes rest = Bytes{40, 3} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
-                       f32(0.25f) + be32(200) + be32(260);
+                       f32(0.25f) + be32(200) + be32(260) + pearls;
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head8(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head9(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -241,7 +259,43 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.xp_progress, 0.25f);
     EXPECT_EQ(back.xp_total, 200);
     EXPECT_EQ(back.score, 260);
+    ASSERT_EQ(back.pearls.size(), 1u);
+    EXPECT_TRUE(back.pearls[0].uuid == pearl.uuid);
+    EXPECT_EQ(back.pearls[0].pos[1], 80.25);
+    EXPECT_EQ(back.pearls[0].velocity[1], -1.25);
+    EXPECT_EQ(back.pearls[0].pitch, -45.5f);
+    EXPECT_EQ(back.pearls[0].flags, 3);
+    EXPECT_TRUE(item::matches(back.pearls[0].item, pearl.item));
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before anything flew says nothing of pearls: the player has none in the air. And what is no pearl is
+// no file.
+TEST(PlayerData, AnOlderFileHasNoPearls) {
+    PlayerData d;
+    d.pearls.emplace_back();  // must not survive the read
+    const Bytes body = stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0) + f32(0.0f) +
+                       Bytes{0} + Bytes{0, 0} + be32(0) + f32(0.0f) + be32(0) + be32(0);
+    ASSERT_TRUE(read_player(head8(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d));
+    EXPECT_TRUE(d.pearls.empty());
+    const auto with = [&](const Bytes& tail) { return read_player(head9(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + tail, d); };
+    const auto one = [&](double y, double vy, float pitch, u8 flags, const Bytes& stack) {
+        return Bytes{1} + be64(1) + be64(2) + f64(0.5) + f64(y) + f64(0.5) + f64(0.0) + f64(vy) + f64(0.0) + f32(0.0f) +
+               f32(pitch) + Bytes{flags} + stack;
+    };
+    EXPECT_TRUE(with(Bytes{0}));
+    EXPECT_TRUE(with(one(70.0, -0.5, 10.0f, 7, plain(it::kEnderPearl, 1))));
+    ASSERT_EQ(d.pearls.size(), 1u);
+    EXPECT_TRUE(with(one(70.0, -0.5, 10.0f, 0, kEmpty))) << "a pearl of nothing is left out";
+    EXPECT_TRUE(d.pearls.empty());
+    EXPECT_FALSE(with({})) << "cut short";
+    EXPECT_FALSE(with(Bytes{1})) << "cut short";
+    EXPECT_FALSE(with(Bytes{33})) << "more pearls than a file holds";
+    EXPECT_FALSE(with(one(70.0, -0.5, 10.0f, 8, plain(it::kEnderPearl, 1)))) << "a flag there is none of";
+    EXPECT_FALSE(with(one(70.0, -11.0, 10.0f, 0, plain(it::kEnderPearl, 1)))) << "faster than anything moves";
+    EXPECT_FALSE(with(one(std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0f, 0, plain(it::kEnderPearl, 1))));
+    EXPECT_FALSE(with(one(70.0, 0.0, std::numeric_limits<float>::infinity(), 0, plain(it::kEnderPearl, 1))));
+    EXPECT_FALSE(with(Bytes{0, 0})) << "something behind it";
 }
 
 // A file of before there was experience says nothing of it: the player has none. And what is no

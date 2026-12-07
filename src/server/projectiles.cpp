@@ -146,6 +146,45 @@ void Game::set_shot_owner(u32 slot, u32 owner) {
     ents_.set_shot_owner(ents_.by_slot(slot), owner == kNone ? 0 : ents_.handle(owner));
 }
 
+// ---------------------------------------------------------------------------- thrown
+
+// Projectile.spawnProjectileFromRotation(factory, level, stack, shooter, yOffset, power, uncertainty): one of
+// `type`, made a tenth of a block under its shooter's eyes ("getEyeY() - 0.10000000149011612"), its shooter's,
+// and shot the way that one looks - off by what is drawn, and with what the shooter moves by itself.
+u32 Game::shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty) {
+    phys::Motion m{{ents_.x[shooter], eye_y(shooter) - 0.10000000149011612, ents_.z[shooter]}, {0, 0, 0}};
+    float rot[2] = {0, 0};
+    double drawn[6];
+    for (double& d : drawn) d = random_double();
+    phys::shoot_from_rotation(m, rot, ents_.pitch[shooter], ents_.yaw[shooter], y_offset, power, uncertainty, drawn,
+                              players_[shooter].known, (ents_.flags[shooter] & flag::kOnGround) != 0);
+    // Mth.createInsecureUUID
+    const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
+    const u32 slot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(stack), shooter);
+    ents_.flags[ents_.by_slot(slot)] |= flag::kNeedsSync;  // Projectile.shoot: "needsSync = true"
+    return slot;
+}
+
+// SnowballItem / EggItem / EnderpearlItem.use: heard by everybody about, thrown the way its holder looks at a
+// block and a half a tick, one less in the hand - and of a pearl, a second before the next (its use_cooldown:
+// ItemStack.applyAfterUseComponentSideEffects).
+Game::Used Game::throw_item(u32 pi, const ItemStack& held, u32 hand) {
+    const u32 kind = held.info().kind;
+    const bool egg = kind == gen::item_kind::kEgg, pearl = kind == gen::item_kind::kEnderPearl;
+    const u32 type = egg ? entity_type::kEgg : pearl ? entity_type::kEnderPearl : entity_type::kSnowball;
+    const u32 sound = egg     ? gen::sound::kEntityEggThrow
+                      : pearl ? gen::sound::kEntityEnderPearlThrow
+                              : gen::sound::kEntitySnowballThrow;
+    // (An egg is heard among the players' sounds, the other two among the neutral ones.)
+    play_sound(sound, egg ? cb::Sound::kSourcePlayers : cb::Sound::kSourceNeutral, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0.5f,
+               0.4f / (random_float() * 0.4f + 0.8f));
+    const u32 item = held.item();
+    shoot_from(type, pi, held.with_count(1), 0.0f, 1.5f, 1.0f);
+    consume(pi, hand);
+    if (const u32 ticks = item::use_cooldown(item)) add_cooldown(pi, item, ticks);
+    return Used::kSuccess;
+}
+
 // ---------------------------------------------------------------------------- who is in the way
 
 // Entity.canBeHitByProjectile: "isAlive() && isPickable()" - what lives and is not dying, a primed TNT, a falling
@@ -286,6 +325,12 @@ void Game::shot_took_fire(u32 slot, const double began[3]) {
 // of who threw it, Entity.baseTick - and what it hit is told.
 void Game::tick_thrown(u32 slot, u32 row) {
     Shot& s = shots_[slot];
+    // ThrownEnderpearl.tick: the pearl of a player who has died is gone (the game rule ender_pearls_vanish_on_death,
+    // which is as it is made).
+    if (s.kind == kShotPearl) {
+        if (const u32 owner = shot_owner(slot); owner != kNone && owner < players_.size() && dead_or_dying(owner))
+            return remove_shot(slot);
+    }
     const phys::Kind& kind = s.kind == kShotPearl ? phys::kPearl : phys::kThrown;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
@@ -405,6 +450,50 @@ void Game::shot_hit_entity(u32 slot, entity::Handle target, const double[3]) {
     if (is_shot(slot)) thrown_hit(slot);
 }
 
+// ThrownEgg.onHit: one egg in eight hatches - a chick, or of one in thirty-two of those four - and it breaks.
+void Game::egg_hit(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    if (random_int(8) == 0) {
+        const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+        const float yaw = ents_.yaw[row];
+        const ItemStack egg = ents_.item[row];  // (a copy: making a chick may move the rows)
+        const u32 count = random_int(32) == 0 ? 4 : 1;
+        for (u32 i = 0; i < count; ++i)
+            if (!hatch_chick(x, y, z, yaw, egg)) break;  // "if (!chicken.fudgePositionAfterSizeChange(...)) break"
+    }
+}
+
+// ThrownEnderpearl.onHit: who threw it is where the pearl was as this tick began - if that one is here, alive
+// and awake - turned as it is, with no fall behind it, and five points the worse for it; one time in twenty an
+// endermite is left where it stood (not in a peaceful world).
+void Game::pearl_hit(u32 slot) {
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone || owner >= players_.size()) return;  // (nothing but a player throws one here)
+    if (dead_or_dying(owner) || sleeping(owner)) return;     // isAllowedToTeleportOwner
+    const double to[3] = {shots_[slot].old_pos[0], shots_[slot].old_pos[1], shots_[slot].old_pos[2]};
+    const entity::Handle who = ents_.handle(owner);
+    if (random_float() < 0.05f && difficulty_ != Difficulty::kPeaceful) {
+        // "endermite.snapTo(owner.getX(), owner.getY(), owner.getZ(), owner.getYRot(), owner.getXRot())"
+        const double x = ents_.x[owner], y = ents_.y[owner], z = ents_.z[owner];
+        const float yaw = ents_.yaw[owner], pitch = ents_.pitch[owner];
+        if (ents_.size() < entity::kMaxEntities) {
+            const u32 mite = ents_.by_slot(summon(entity_type::kEndermite, x, y, z, yaw));
+            ents_.pitch[mite] = pitch;
+        }
+    }
+    u32 pi = ents_.resolve(who);
+    // "player.teleport(new TeleportTransition(level, teleportPos, Vec3.ZERO, 0.0f, 0.0f, Relative.ROTATION, ...))":
+    // there, still, and turned as it was.
+    constexpr u32 kRelYRot = 8, kRelXRot = 16;  // Relative, as player_position has them (Game::teleport)
+    if (teleport(pi, to[0], to[1], to[2], kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi], false)) {
+        movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
+        reset_impulse(pi);                               // resetCurrentImpulseContext
+        hurt(pi, entity::damage_of(dmg::kEnderPearl), 5.0f);
+    }
+    // "level.playSound(null, x, y, z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS)"
+    play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, to[0], to[1], to[2], 1.0f, 1.0f);
+}
+
 // Projectile.hitTargetOrDeflectSelf + onHit, of a block: one that is air by now is no hit at all - it flies on
 // from there. Else onHitBlock (the block is told: BlockState.onProjectileHit), and what its class does.
 void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
@@ -416,8 +505,12 @@ void Game::shot_hit_block(u32 slot, const world::ClipHit& hit) {
 // Snowball.onHit, and what an egg and a pearl share with it: it breaks - seen by whoever sees it, entity event 3
 // (a pearl's burst is its client's own) - and is gone.
 void Game::thrown_hit(u32 slot) {
-    const u32 row = ents_.by_slot(slot);
-    if (shots_[slot].kind != kShotPearl) entity_event(row, kEventHit);
+    const u8 kind = shots_[slot].kind;
+    if (kind == kShotEgg) egg_hit(slot);
+    if (kind == kShotPearl) pearl_hit(slot);
+    // (A chick, an endermite, a hit: entities were made, and rows moved.)
+    if (!is_shot(slot)) return;
+    if (kind != kShotPearl) entity_event(ents_.by_slot(slot), kEventHit);
     remove_shot(slot);
 }
 

@@ -276,8 +276,12 @@ u32 Tracker::non_default(u32 e) const {
             if (c->bits & (cold::kShowArms | cold::kNoBasePlate | cold::kMarker)) mask |= bit_of(ed::armor_stand::kClientFlags);
             for (u32 i = 0; i < 6; ++i)
                 if (c->posed & (1u << i)) mask |= bit_of(ed::armor_stand::kHeadPose + i);
-        } else if (entity_type::kInfo[s_.type[e]].mob && (c->bits & (cold::kNoAi | cold::kLeftHanded))) {
-            mask |= bit_of(ed::mob::kMobFlags);
+        } else if (entity_type::kInfo[s_.type[e]].mob) {
+            if (c->bits & (cold::kNoAi | cold::kLeftHanded)) mask |= bit_of(ed::mob::kMobFlags);
+            // AgeableMob.DATA_BABY_ID, and a chicken's variant where it is not its kind's own (temperate).
+            if (c->age < 0 && entity_type::kInfo[s_.type[e]].ageable) mask |= bit_of(ed::ageable_mob::kBaby);
+            if (c->variant && s_.type[e] == entity_type::kChicken && c->variant - 1u != proto::reg::chicken_variant::kTemperate)
+                mask |= bit_of(ed::chicken::kVariant);
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -354,11 +358,19 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                     p = cb::put_entity_rotations(p, ed::armor_stand::kHeadPose + i, c->pose[i]);
             return p;
         }
-        if (mask & bit_of(ed::mob::kMobFlags) && e >= s_.players() &&
-            entity_type::kInfo[s_.type[e]].mob)  // 1 NoAI, 2 left-handed
-            return cb::put_entity_byte(
-                p, ed::mob::kMobFlags,
-                static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0)));
+        if (e >= s_.players() && entity_type::kInfo[s_.type[e]].mob) {
+            if (mask & bit_of(ed::mob::kMobFlags))  // 1 NoAI, 2 left-handed
+                p = cb::put_entity_byte(
+                    p, ed::mob::kMobFlags,
+                    static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0)));
+            // AgeableMob: is it a baby. Chicken: its variant, a registry id (ChickenVariant.STREAM_CODEC: holderRegistry).
+            if ((mask & bit_of(ed::ageable_mob::kBaby)) && entity_type::kInfo[s_.type[e]].ageable)
+                p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
+            if ((mask & bit_of(ed::chicken::kVariant)) && s_.type[e] == entity_type::kChicken)
+                p = cb::put_entity_varint(p, ed::chicken::kVariant, ed::serializer::kChickenVariant,
+                                          c->variant ? c->variant - 1u : proto::reg::chicken_variant::kTemperate);
+            return p;
+        }
     }
     if (s_.type[e] == entity_type::kItem) {
         if (mask & bit_of(ed::item_entity::kItem)) p = cb::put_entity_item(p, ed::item_entity::kItem, item::view(s_.item[e]));

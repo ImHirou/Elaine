@@ -70,6 +70,10 @@ world::Aabb Game::box_of(u32 row) const {
         return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], size.width, size.height);
     }
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
+    if (UNLIKELY(info.ageable)) {  // (a baby is smaller: AgeableMob.DATA_BABY_ID -> refreshDimensions)
+        const PoseSize size = size_of_ageable(row);
+        return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], size.width, size.height);
+    }
     return world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height);
 }
 

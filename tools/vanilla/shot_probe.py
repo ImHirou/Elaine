@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What does a server show of what flies - an arrow, a snowball, an egg, a pearl? Record it, on vanilla and
+on ours, and diff.
+
+    tools/vanilla/compare.py shot_probe                 # both servers, both recordings, the diff
+    tools/vanilla/compare.py shot_probe -k throw        # only that part: fly, throw, bow, dispense, blocks
+    shot_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=...]
+    shot_probe.py diff <vanilla.json> <ours.json>
+
+`record` joins two bots (tests/integration/mcproto.py, offline mode): A watches, B acts. The game stands still
+(pace.py) but for the ticks a step asks for.
+
+  fly       the console summons projectiles with an exact velocity - nothing of them is drawn - and the game
+            takes ticks: an arrow falls and stays in the ground, one flies and is critical, one burns, one hits
+            a pig; a snowball breaks; a pearl nobody threw is gone.
+  throw     B throws: a snowball, a pearl - which takes it along, for five points, and is not thrown again for
+            a second - eggs; as a creative player, a survivor, an adventurer, a spectator.
+  bow       B shoots: a bow drawn for so many ticks, with and without arrows, with enchantments; the arrow
+            is picked up again.
+  dispense  a dispenser the console fills and powers: arrows, snowballs, eggs - and a pearl, which it drops.
+  blocks    what an arrow does to the blocks it hits: a target, a wooden button, a plate.
+
+What is compared, step by step, of what each bot was told: the projectiles that appeared (whose they are, the
+data they came with), what happened in order - sounds, entity events, hits, the arm, cooldowns, health, a
+teleport, level events, the slot in the hand - and, at the end of the step, where each projectile was last said
+to be, how turned, how fast, with which data; and which are gone.
+
+Reading the diff:
+  * Use names vanilla has not seen.
+  * How a projectile is thrown is drawn (Projectile.getMovementToShoot: up to 0.0172275 an axis), and so is the
+    pitch of most sounds: a step whose projectiles were thrown and not summoned says that they appeared and
+    whose they are, not where they went ("drawn"). The steps of `fly` are exact to the last bit told.
+  * A tracker counts loops of the server, and of those a game that stands has as many as the bots take to read:
+    WHEN the update of every tenth or twentieth loop falls is each server's own. So what is compared of where a
+    projectile is, is the last that was said of it in a step - after it has come to rest, or as it went - and
+    not how many packets said so.
+  * An egg hatches one time in eight: the chicks are left out. A pearl leaves an endermite one time in twenty:
+    left out too.
+  * A vanilla server shows a new entity to who is near the moment it is made, ours when its tracker next looks:
+    the same tick, another place among that tick's packets - what appeared is listed first.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests" / "integration"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plat  # noqa: E402
+plat.utf8_mode()  # (before mcproto reads the generated headers)
+import mcproto as mc  # noqa: E402
+from pace import Lockstep, console_of  # noqa: E402
+from swing_probe import Hands, RELEASE_USE, _sound_names, _stack  # noqa: E402
+from mcproto import varint  # noqa: E402
+
+MOVES = {"move_entity_pos", "move_entity_pos_rot", "move_entity_rot", "entity_position_sync", "set_entity_motion",
+         "teleport_entity", "rotate_head"}
+LOGGED = MOVES | {"add_entity", "remove_entities", "set_entity_data", "entity_event", "take_item_entity", "swing_animation",
+                  "damage_event", "hurt_animation", "sound", "level_event", "cooldown", "set_health", "player_position",
+                  "container_set_slot", "container_set_content", "game_event", "update_mob_effect", "remove_mob_effect",
+                  "block_update", "section_blocks_update", "disconnect"}
+# The entities a recording is about, by type: what flies, who throws, and what is hit.
+KINDS = {mc.ENTITY_TYPE[k]: label for k, label in (
+    ("kArrow", "arrow"), ("kSpectralArrow", "spectral"), ("kSnowball", "ball"), ("kEgg", "egg"), ("kEnderPearl", "pearl"),
+    ("kPig", "pig"), ("kItem", "item"), ("kPlayer", "player"), ("kTnt", "tnt"))}
+ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
+EAST = -90.0    # the yaw of who looks east
+
+
+class Thrower(Hands):
+    logged = LOGGED
+
+
+def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set = frozenset()) -> None:
+    steps: list[dict] = []
+    lock = Lockstep(console_of(console))
+    section = ["setup"]     # the part of the script a step belongs to (--only): "setup" is always played
+    a = Thrower(port, name_a)
+    a.begin(lock)
+    lock.place((a,), "shot " + name_a + name_b)
+    b = Thrower(port, name_b)
+
+    def step(name: str, actions=None, ticks: int = 6, run: int = 0, drawn: bool = False, b_alive: bool = True):
+        """`actions`: what B does (or the console) at the start of which client tick - one callable for tick 0, or
+        {tick: callable}. `run`: then the game takes so many ticks. `drawn`: what flies in it was thrown, not
+        summoned - where it goes is the server's draw."""
+        if only and section[0] not in only and section[0] != "setup":
+            return
+        if callable(actions):
+            actions = {0: actions}
+        actions = actions or {}
+        mark_a, mark_b = len(a.log), len(b.log)
+        for i in range(ticks):
+            if i in actions:
+                actions[i]()
+            if not b_alive:
+                lock.leave(b)
+            elif b in lock.bots:
+                b.tick_end()
+            lock.mark()
+        lock.sync()
+        if run:
+            lock.run(run)
+            lock.sync()
+            # (...and loops enough for every tracker to have said where its entity is now: an arrow's speaks every
+            # twentieth, counted from when it was made.)
+            for _ in range(24):
+                lock.mark()
+        steps.append({"step": name, "part": section[0], "drawn": drawn, "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
+
+    def join_b():
+        b.begin(lock)
+        lock.place((b,), "shot " + name_a + name_b)
+
+    def stand_apart():
+        target = (a.pos[0] + 6.0, a.pos[2])
+        for _ in range(40):
+            dx, dz = target[0] - b.pos[0], target[1] - b.pos[2]
+            if abs(dx) < 1e-9 and abs(dz) < 1e-9:
+                break
+            b.move(dx=max(-2.0, min(2.0, dx)), dz=max(-2.0, min(2.0, dz)))
+            b.tick_end()
+            lock.mark()
+        # (A client tick in which it did not move: what it is known to move by is nothing - which a throw adds.)
+        b.tick_end()
+        b.tick_end()
+
+    lock.console("gamerule minecraft:spawn_mobs false")
+    step("B joins", join_b, ticks=20)
+    step("B walks to six blocks from A", stand_apart)
+    home = tuple(b.pos)
+
+    def at(dx: float, dy: float, dz: float) -> str:
+        return f"{home[0] + dx} {home[1] + dy} {home[2] + dz}"
+
+    def summon(what: str, dx: float, dy: float, dz: float, nbt: str = "") -> None:
+        lock.console(f"summon {what} {at(dx, dy, dz)} {{Tags:[\"shot\"]{',' + nbt if nbt else ''}}}")
+
+    def clear() -> None:
+        lock.console("kill @e[tag=shot]")
+
+    def ench(**levels) -> dict:
+        return {"kEnchantments": varint(len(levels)) + b"".join(varint(ENCHANTMENT["minecraft:" + k]) + varint(v) for k, v in levels.items())}
+
+    # ---- what flies, summoned with what it flies by: nothing is drawn.
+    section[0] = "fly"
+    step("an arrow three blocks up, still", lambda: summon("arrow", 0, 3, 2))
+    step("...it falls, and stays in the ground", run=24)
+    step("...where it is told to be, again and again", run=45)
+    step("the block under it goes: it falls on", lambda: lock.console(f"setblock {at(0, -1, 2)} minecraft:air"), run=20)
+    step("the block is put back; the arrow is taken away", lambda: (lock.console(f"setblock {at(0, -1, 2)} minecraft:grass_block"), clear()))
+    step("an arrow lobbed south, critical", lambda: summon("arrow", 0, 1, 2, "Motion:[0.0d,0.5d,0.6d],crit:1b"))
+    step("...lands", run=40)
+    step("a fast one, flat: as a bow shoots", lambda: (clear(), summon("arrow", 0, 1.5, 2, "Motion:[0.3d,0.0d,2.9d]")), run=30)
+    step("a spectral arrow, burning", lambda: (clear(), summon("spectral_arrow", 0, 2, 2, "Motion:[0.1d,0.2d,0.4d],Fire:200s")), run=30)
+    step("an arrow at a pig two blocks off: three of its ten", lambda: (
+        clear(), summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("arrow", 0, 0.5, 3, "Motion:[0.0d,0.0d,1.5d]")), run=4)
+    # (A second after the first: a hit within the cooldown of another counts only for what it is harder by.)
+    step("the pig's flinch is over", run=20)
+    step("a critical one: more, by a draw", lambda: summon("arrow", 0, 0.5, 3, "Motion:[0.0d,0.0d,1.5d],crit:1b"), run=4, drawn=True)
+    step("an arrow at a primed TNT: sent back", lambda: (
+        clear(), summon("tnt", 0, 0, 5, "fuse:400s,NoGravity:1b"), summon("arrow", 0, 0.5, 3, "Motion:[0.0d,0.0d,1.5d]")),
+        run=3, drawn=True)
+    step("a snowball thrown south and up", lambda: (clear(), summon("snowball", 0, 2, 2, "Motion:[0.05d,0.3d,0.5d]")))
+    step("...breaks where it lands", run=30)
+    step("a snowball at a pig: nothing taken, the pig thrown", lambda: (
+        summon("pig", 0, 0, 5, 'NoAI:1b,attributes:[{id:"minecraft:movement_speed",base:0d}]'),
+        summon("snowball", 0, 0.5, 3, "Motion:[0.0d,0.0d,1.5d]")), run=4)
+    step("a pearl nobody threw: gone where it lands", lambda: (clear(), summon("ender_pearl", 0, 1, 2, "Motion:[0.0d,0.2d,0.5d]")),
+         run=30)
+    step("a snowball that nothing pulls down flies on", lambda: summon("snowball", 0, 2, 2, "Motion:[0.0d,0.0d,0.2d],NoGravity:1b"),
+         run=12)
+    step("...and is taken away", clear)
+
+    # ---- thrown by B: a creative player first.
+    section[0] = "throw"
+    # (Thrown level, a snowball comes down a dozen blocks off: well within what both bots are shown - a view of two
+    # chunks - so that where it breaks is seen. One that flies further is out of sight before it lands, or is not.)
+    step("B is creative, with snowballs, pearls and eggs; it looks east", lambda: (
+        lock.console(f"gamemode creative {name_b}"), b.give(36, "kSnowball", 16), b.give(37, "kEnderPearl", 4),
+        b.give(38, "kEgg", 16), b.give(39, "kBlueEgg", 16), b.give(45, "kSnowball", 2), b.select(0), b.look(EAST, 0.0)), ticks=10)
+    step("a snowball thrown: it has as many", b.use, drawn=True)
+    step("...flies and breaks", run=20, drawn=True)
+    step("the console makes B a survivor in a world that hurts", lambda: (
+        lock.console("difficulty normal"), lock.console("gamerule minecraft:natural_health_regeneration false"),
+        lock.console(f"gamemode survival {name_b}")), ticks=10)
+    step("a snowball thrown: one less", b.use, drawn=True)
+    step("...with the off hand, the main one empty", {0: lambda: b.select(8), 3: lambda: b.use(1)}, ticks=9, drawn=True)
+    step("...flown out", lambda: b.select(1), run=20, drawn=True)
+    step("a pearl thrown down before its feet, and another at once: not that one", {0: lambda: b.look(EAST, 30.0), 2: b.use, 5: b.use},
+         ticks=10, drawn=True)
+    step("the cooldown runs out, the pearl still in the air of a game that stands", ticks=30)
+    step("...it lands: B is there, five points the worse", run=12, drawn=True)
+    # (Where the pearl was is a little over the ground: a client would fall the rest, and one that hangs there is
+    # put out by a vanilla server for flying.)
+    step("B comes down", lambda: b.move(dy=home[1] - b.pos[1]))
+    step("an egg at its feet", {0: lambda: (b.select(2), b.look(EAST, 90.0)), 2: b.use}, run=4, drawn=True)
+    step("a blue one", {0: lambda: b.select(3), 2: b.use}, run=4, drawn=True)
+    step("an adventurer throws too", {0: lambda: (lock.console(f"gamemode adventure {name_b}"), b.select(0), b.look(EAST, 0.0)),
+                                      4: b.use}, ticks=10, drawn=True)
+    step("a spectator throws nothing", {0: lambda: lock.console(f"gamemode spectator {name_b}"), 4: b.use}, ticks=10, run=20)
+    step("B is creative again; nothing lies about", lambda: (
+        lock.console(f"gamemode creative {name_b}"), lock.console("kill @e[type=chicken]"), lock.console("kill @e[type=endermite]"),
+        lock.console("kill @e[type=item]")), ticks=10)
+
+    section[0] = "setup"
+    step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
+    lock.close()
+    with open(out_path, "w") as f:
+        json.dump({"ids": {"A": a.entity_id, "B": b.entity_id}, "home": home, "steps": steps}, f, indent=1)
+    a.c.close()
+    print(f"wrote {out_path}: A is entity {a.entity_id}, B is {b.entity_id}")
+
+
+# ----------------------------------------------------------------------------- diff
+
+class Seen:
+    """What a client holds of the entities a recording is about: mcproto's model of them, and of nothing else."""
+
+    def __init__(self, own: int):
+        self.entities: dict = {}
+        self.entity_log: list = []
+        self.attribute_log: list = []
+        self.in_bundle = False
+        self.entity_id = own
+        self.own_data: dict = {}
+        self.own_attributes: dict = {}
+        self.own_velocity = None
+        self.permission_level = 0
+
+    apply = mc._apply_entity_packet
+
+
+def _data(data: dict) -> str:
+    """Synchronized data as a row: index and value, a stack with its components in one order."""
+    shown = []
+    for index in sorted(data):
+        ser, value = data[index]
+        if ser == mc.SERIALIZER["kItemStack"]:
+            value = _stack(value)
+        shown.append(f"{index}: {value}")
+    return "{" + ", ".join(shown) + "}"
+
+
+def _normalise(rec: dict, who: str) -> dict[str, list]:
+    own = rec["ids"][who]
+    names = {rec["ids"]["A"]: "A", rec["ids"]["B"]: "B"}
+    hx, hy, hz = rec["home"]
+    sounds = _sound_names()
+    seen = Seen(own)
+    counts: dict = {}
+    out = {}
+
+    def rel(pos) -> str:
+        return f"({pos[0] - hx!r}, {pos[1] - hy!r}, {pos[2] - hz!r})"
+
+    def told_at(pos) -> str:
+        """Where an entity was last said to be, as near as a move says it: in 4096ths of a block (VecDeltaCodec) -
+        which of the two packets said it, the one that is exact or the one that is not, is the tracker's timing."""
+        return rel(tuple(mc.java_round(v * 4096.0) / 4096.0 for v in pos))
+
+    def near(x: float, z: float) -> bool:
+        return abs(x - hx) <= 48 and abs(z - hz) <= 48
+
+    for st in rec["steps"]:
+        appeared, happened, touched, gone = [], [], set(), []
+        drawn = st["drawn"]
+        for name, h in st.get(who, []):
+            r = mc.Reader(bytes.fromhex(h))
+            if name == "add_entity":
+                eid = r.varint()
+                r.take(16)
+                kind = r.varint()
+                x, _, z = r.f64(), r.f64(), r.f64()
+                if kind not in KINDS or not near(x, z):
+                    continue
+                if eid not in names:
+                    counts[kind] = counts.get(kind, 0) + 1
+                    names[eid] = f"{KINDS[kind]}{counts[kind]}"
+                seen.apply(name, mc.Reader(bytes.fromhex(h)))
+                e = seen.entities[eid]
+                if KINDS[kind] in ("player", "item"):
+                    continue
+                owner = names.get(e.object_data, e.object_data)
+                appeared.append(("add_entity", f"{names[eid]} of {owner}" + (
+                    " (drawn)" if drawn and e.object_data else f" at {rel(e.pos)} moving {e.velocity!r} turned {e.yaw:g} {e.pitch:g}")))
+                touched.add(eid)
+            elif name == "remove_entities":
+                for eid in [r.varint() for _ in range(r.varint())]:
+                    if eid in seen.entities:
+                        del seen.entities[eid]
+                        if not names[eid].startswith(("player", "item")):
+                            gone.append(("remove_entities", names[eid]))
+                        touched.discard(eid)
+                        names.pop(eid)
+            elif name in mc.ENTITY_PACKETS:
+                eid = r.i32() if name == "entity_event" else r.varint()
+                if eid not in seen.entities and eid != own:
+                    continue
+                if name == "set_entity_data" and (eid == own or names.get(eid, "").startswith(("player", "item"))):
+                    continue        # (who throws: its flags are swing_probe's business)
+                seen.apply(name, mc.Reader(bytes.fromhex(h)))
+                if eid != own:
+                    touched.add(eid)
+                if name == "entity_event":
+                    happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
+                elif name == "take_item_entity":
+                    collector = seen.entity_log[-1][2][0]
+                    happened.append((name, f"{names[eid]} -> {names.get(collector, collector)}"))
+                elif name == "swing_animation":
+                    happened.append((name, f"{names.get(eid, eid)} {seen.entity_log[-1][2]}"))
+            elif name == "sound":
+                holder, source = r.varint(), r.varint()
+                x, _, z = r.i32() / 8.0, r.i32() / 8.0, r.i32() / 8.0
+                event = sounds.get(holder - 1, str(holder - 1))
+                # (What flies, who throws, what is hit and what a dispenser says; not what an animal says by itself.)
+                if not near(x, z) or not event.startswith(("entity.arrow", "entity.snowball", "entity.egg", "entity.ender_pearl",
+                                                           "entity.player.teleport", "entity.player.hurt", "entity.pig.hurt",
+                                                           "entity.generic", "block.dispenser", "item.", "block.wooden_button",
+                                                           "block.wooden_pressure_plate", "entity.item.pickup")):
+                    continue
+                volume, pitch = r.f32(), r.f32()
+                fixed = event in ("entity.player.teleport",) or event.startswith(("block.", "entity.item.pickup"))
+                happened.append((name, f"{event} source {source} volume {volume:g}" + (f" pitch {pitch:g}" if fixed else "")))
+            elif name == "damage_event":
+                eid, kind, cause, direct = r.varint(), r.varint(), r.varint() - 1, r.varint() - 1
+                if eid in names:
+                    by = lambda i: "nobody" if i < 0 else names.get(i, "another")      # noqa: E731
+                    happened.append((name, f"{names[eid]} type {kind} by {by(cause)} with {by(direct)}"))
+            elif name == "hurt_animation":
+                eid = r.varint()
+                if eid in names:
+                    happened.append((name, f"{names[eid]}" + ("" if drawn else f" {r.f32():g}")))
+            elif name == "cooldown":
+                happened.append((name, f"{r.str()} for {r.varint()}"))
+            elif name == "set_health":
+                happened.append((name, f"health {r.f32():g} food {r.varint()}"))
+            elif name == "player_position":
+                r.varint()
+                pos, delta, rot = (r.f64(), r.f64(), r.f64()), (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32())
+                happened.append((name, ("somewhere" if drawn else rel(pos)) + f" moving {delta} turned {rot} relative {r.i32():#x}"))
+            elif name == "level_event":
+                kind = r.i32()
+                pos = mc.unpack_block_pos(r.u64())
+                if near(pos[0], pos[2]):
+                    happened.append((name, f"{kind} at {rel(pos)} data {r.i32()}"))
+            elif name == "game_event":
+                event = r.u8()
+                if event == 6:      # PLAY_ARROW_HIT_SOUND: its arrow hit a player
+                    happened.append((name, f"{event} {r.f32():g}"))
+            elif name == "container_set_slot":
+                r.varint(), r.varint()
+                happened.append((name, f"slot {r.i16()}: {_stack(mc.read_item(r))}"))
+            elif name == "container_set_content":
+                r.varint(), r.varint()
+                stacks = [mc.read_item(r) for _ in range(r.varint())]
+                held = {i: _stack(s) for i, s in enumerate(stacks) if s is not None}
+                happened.append((name, f"{held}"))
+            elif name in ("update_mob_effect", "remove_mob_effect"):
+                eid, effect = r.varint(), r.varint()
+                happened.append((name, f"{names.get(eid, eid)} effect {effect}" + ("" if name[0] == "r" else f" {r.varint()} for {r.svarint()}")))
+            elif name == "block_update":
+                pos = mc.unpack_block_pos(r.u64())
+                # (Where B throws no block changes: what a vanilla server sends there is the blocks about a player
+                # whose client stands where the server's own body of it does not.)
+                if near(pos[0], pos[2]) and st["part"] not in ("throw", "bow"):
+                    happened.append((name, f"{rel(pos)} state {r.varint()}"))
+            elif name == "disconnect":
+                happened.append((name, h[:40]))
+        last = []
+        for eid in sorted(touched, key=lambda i: names[i]):
+            e = seen.entities[eid]
+            if names[eid] in ("A", "B") or names[eid].startswith(("player", "item", "tnt")):
+                continue
+            if names[eid].startswith("pig"):       # (what is hit: how it is thrown is the damage section's business)
+                # (A mob as it appears: vanilla says how healthy it is, ours where that is not its kind's.)
+                health = e.data.get(mc.DATA["kHealth"], (None, 10.0))[1]
+                if health <= 0:     # (the console killed it: in which step that is told is not this probe's business)
+                    continue
+                last.append(("told", f"{names[eid]} health " + ("(drawn)" if drawn else f"{health:g}")))
+                continue
+            where = "" if drawn else f" at {told_at(e.pos)} turned {e.yaw:g} {e.pitch:g} moving {e.velocity!r}"
+            last.append(("told", f"{names[eid]}{where} data {_data(e.data)}"))
+        if drawn:
+            # Of two things in the air, which lands first is drawn: their entity events in one order.
+            events = sorted(row for row in happened if row[0] == "entity_event")
+            happened = [events.pop(0) if row[0] == "entity_event" else row for row in happened]
+        out[st["step"]] = appeared + happened + last + sorted(gone)
+    return out
+
+
+def diff(path_ref: str, path_ours: str) -> int:
+    ref, ours = json.load(open(path_ref)), json.load(open(path_ours))
+    different = 0
+    for who in ("A", "B"):
+        print(f"################ what {who} is told (left: {path_ref}, right: {path_ours})")
+        left, right = _normalise(ref, who), _normalise(ours, who)
+        for step in left:
+            x, y = left[step], right.get(step, [])
+            print(f"== {step}: {'same' if x == y else 'DIFFERENT'} ({len(x)} / {len(y)} rows)")
+            if x == y:
+                continue
+            different += 1
+            for i in range(max(len(x), len(y))):
+                lhs = x[i] if i < len(x) else ("", "")
+                rhs = y[i] if i < len(y) else ("", "")
+                if lhs == rhs:
+                    print(f"   {lhs[0]:19s}{lhs[1]}")
+                else:
+                    print(f" < {lhs[0]:19s}{lhs[1]}\n > {rhs[0]:19s}{rhs[1]}")
+    print(f"{different} steps differ")
+    return different
+
+
+def main() -> int:
+    if len(sys.argv) >= 4 and sys.argv[1] == "record":
+        if len(sys.argv) < 7:
+            raise SystemExit("record <port> <out.json> <name A> <name B> <console>: the console keeps the servers in step - compare.py has one")
+        only = {w for arg in sys.argv[7:] if arg.startswith("--only=") for w in arg[len("--only="):].split(",") if w}
+        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], only)
+        return 0
+    if len(sys.argv) >= 4 and sys.argv[1] == "diff":    # (compare.py says --only= here too: the steps are the recording's)
+        return 1 if diff(sys.argv[2], sys.argv[3]) else 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

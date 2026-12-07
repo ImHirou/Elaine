@@ -61,6 +61,13 @@ float potion_duration_scale(const ItemStack& stack);
 void stew_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 // OminousBottleAmplifier.value.
 u32 ominous_amplifier(const ItemStack& stack);
+// UseCooldown.ticks() of an item that is not consumed (a pearl): the ticks before the next use of one after a use
+// that did something; 0: it has none. (A stack that says otherwise is refused where stacks are read.)
+inline u32 use_cooldown(u32 item) {
+    for (u32 i = 0; i < proto::gen::food::kUseCooldownCount; ++i)
+        if (proto::gen::food::kUseCooldowns[i].item == item) return proto::gen::food::kUseCooldowns[i].ticks;
+    return 0;
+}
 // DeathProtection.deathEffects of a stack that has the component, in their order; false: it has none.
 bool death_protection(const ItemStack& stack, std::span<const proto::gen::food::Consumed>& effects);
 inline std::span<const EffectInstance> instances_of(const proto::gen::food::Consumed& c) {

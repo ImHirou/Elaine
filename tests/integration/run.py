@@ -8582,9 +8582,18 @@ def a_player_comes_back(srv: Server):
     # ...and where it comes back to when it dies: a place a command said.
     srv.console("spawnpoint Bob 4 -60 6 45 10")
     srv.wait_log("Set spawn point to 4, -60, 6")
+    # ...and a pearl of his in the air (it hangs there: nothing pulls it down). It leaves with him.
+    whose = a.entities[jb["login"]["entity_id"]].uuid
+    ints = struct.unpack(">iiii", bytes.fromhex(whose))
+    srv.console(f"summon ender_pearl 20.5 -40 20.5 {{Owner:[I;{','.join(map(str, ints))}],NoGravity:1b,LeftOwner:1b}}")
+    settle(a, b, ticks=3)
+    (pearl,) = of_type(a, "kEnderPearl").values()
+    assert pearl.object_data == jb["login"]["entity_id"] and pearl.pos == (20.5, -40.0, 20.5), (pearl.object_data, pearl.pos)
+    pearl_uuid = pearl.uuid
     b.close()
     a.expect("player_info_remove")
     settle(a, ticks=6)
+    assert not of_type(a, "kEnderPearl")
     dropped = list(of_type(a, "kItem").values())
     assert [e.data[D_ITEM] for e in dropped] == [(STACK, plain("kDirt", 3))], [e.data for e in dropped]
     assert not of_type(a, "kPlayer")
@@ -8607,6 +8616,10 @@ def a_player_comes_back(srv: Server):
     assert 11000 < b.effects[bob][absorption][1] < 12000, b.effects[bob]
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
     assert b.xp == (progress, 100, 7) and b.xp_log == [b.xp], b.xp_log      # ...and its experience, told once
+    # ...and his pearl is in the air again, where it was, and his.
+    (pearl,) = of_type(a, "kEnderPearl").values()
+    assert pearl.uuid == pearl_uuid and pearl.object_data == bob and pearl.pos == (20.5, -40.0, 20.5), (pearl.object_data, pearl.pos)
+    srv.console("kill @e[type=ender_pearl]")
     assert a.entities[bob].data[mc.DATA["kScore"]] == (mc.SERIALIZER["kInt"], 100)
     assert len(a.entities[bob].data[mc.DATA["kEffectParticles"]][1]) == 2
     assert jb["abilities"][0] == 0x01 | 0x02 | 0x04 | 0x08, jb["abilities"]     # ...and flying
@@ -8998,6 +9011,8 @@ def what_flies(srv: Server):
     mark = len(a.entity_log)
     step_game(a, 3)
     assert egg not in a.entities and pearl not in a.entities and events(egg, mark) == [3] and not events(pearl, mark)
+    run_command(a, "kill @e[type=chicken]")     # (one egg in eight leaves a chick: things_are_thrown looks at those)
+    step_game(a, 22)
 
     # ---- an arrow and what stands in its way: a pig two blocks off, hit in the arrow's second tick - as hard as
     # the arrow is fast then: ceil(|(1.485, -0.05, 0)| * 2) = 3 of its ten.
@@ -9006,8 +9021,9 @@ def what_flies(srv: Server):
     said("summon arrow ~3 ~0.5 ~ {Motion:[1.5d,0.0d,0.0d]}")
     (arrow,) = seen("kArrow")
     assert abs(a.entities[arrow].spawned[1][0] - 1.5) < 1e-3, a.entities[arrow].spawned
+    hits = len(a.damage_events)
     step_game(a, 1)
-    assert arrow in a.entities and not a.damage_events
+    assert arrow in a.entities and not a.damage_events[hits:]
     step_game(a, 1)
     settle(a, ticks=2)
     assert arrow not in a.entities and a.damage_events[-1] == (pig, mc.DAMAGE_TYPE["minecraft:arrow"], arrow, arrow, None), a.damage_events
@@ -9046,6 +9062,159 @@ def what_flies(srv: Server):
     back = float(number(f"data get entity {one} Motion[0]"))
     assert -0.16 < back < -0.14, back      # 1.485 * -0.1, then a tick of drag
     said("kill @e[type=!player]")
+
+
+@test(gamemode="survival")
+def things_are_thrown(srv: Server):
+    """SnowballItem, EggItem, EnderpearlItem.use: thrown the way its holder looks, from a tenth of a block under its
+    eyes, at a block and a half a tick; heard and seen by the others, whose arm swings; one less in the hand. A
+    pearl takes who threw it to where it lands, for five points, and is not thrown again for a second. An egg may
+    hatch a chick of its own variant - a baby, which grows up. Who may not build may throw; a spectator may not."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    BOOL, STACK, VARIANT = mc.SERIALIZER["kBoolean"], mc.SERIALIZER["kItemStack"], mc.SERIALIZER["kChickenVariant"]
+    ITEM, BABY, CHICKEN_VARIANT = mc.THROWN_DATA["kItemStack"], mc.AGEABLE_DATA["kBaby"], mc.AGEABLE_DATA["kVariant"]
+    HOTBAR = 36
+    bx, by, bz = SPAWN[0] + 2, SPAWN[1], SPAWN[2]
+    seq = [500]
+
+    def throw(yaw: float = 0.0, pitch: float = 0.0, hand: int = 0) -> None:
+        seq[0] += 1
+        use(b, seq[0], yaw, pitch, hand)
+
+    def number(line: str) -> str:
+        return said_one(a, line)["with"][-1]["extra"][0]["text"]
+
+    def step(ticks: int) -> None:
+        step_game(a, ticks)
+        settle(b, ticks=2)
+
+    for line in ("give Bob snowball 16", "give Bob ender_pearl 2", "give Bob blue_egg 64"):
+        said_one(a, line)
+    settle(a, b)
+    assert said_one(a, "tick freeze") == tr("commands.tick.status.frozen")
+    # (Bob stands: a client tick in which he did not move, and what he is known to move by is nothing - it was the
+    # two blocks he came here by, which a throw would have had added to it: Projectile.shootFromRotation.)
+    b.send("client_tick_end")
+    b.send("client_tick_end")
+    settle(a, b)
+
+    # ---- a snowball, east and a little up: it is Bob's, appears a tenth of a block under his eyes, and flies the
+    # way he looks at a block and a half a tick - but for the little that is drawn (0.0172275 an axis, at most).
+    heard, shown = len(a.sounds), len(a.entity_log)
+    throw(yaw=-90.0, pitch=-20.0)
+    settle(a, b, ticks=3)
+    (ball,) = of_type(a, "kSnowball")
+    e = a.entities[ball]
+    eyes = by + struct.unpack(">f", struct.pack(">f", 1.62))[0] - 0.10000000149011612
+    assert e.object_data == idb and e.spawned[0] == (bx, eyes, bz), (e.object_data, e.spawned)
+    want = (1.5 * math.cos(math.radians(20)), 1.5 * math.sin(math.radians(20)), 0.0)
+    assert all(abs(got - w) < 1.5 * 0.0172275 + 1e-3 for got, w in zip(e.spawned[1], want)), (e.spawned[1], want)
+    assert e.data[ITEM][0] == STACK and e.data[ITEM][1][:2] == (mc.ITEM["kSnowball"], 1), e.data
+    (thrown,) = [x for x in a.sounds[heard:] if x[0] == mc.SOUND["kEntitySnowballThrow"]]
+    assert thrown[1] == 6 and thrown[2] == (bx, by, bz) and thrown[3] == 0.5 and 0.4 / 1.2 - 1e-6 <= thrown[4] <= 0.5 + 1e-6, thrown
+    assert any(x[0] == mc.SOUND["kEntitySnowballThrow"] for x in b.sounds), "who throws hears it too (playSound(null, ...))"
+    assert ("swing_animation", idb) in [(name, eid) for name, eid, _ in a.entity_log[shown:]], a.entity_log[shown:]
+    assert server_menu(b)[HOTBAR] == plain("kSnowball", 15)
+    # The game stands: it hangs where it appeared. A tick, and it has gone the way it was thrown.
+    step(1)
+    flown = [float(number(f"data get entity @e[type=snowball,limit=1] Pos[{i}]")) for i in range(3)]
+    assert flown[0] > bx + 1.3 and flown[1] > eyes + 0.4, flown
+    said_one(a, "kill @e[type=snowball]")
+
+    # ---- a pearl, thrown down before his feet: where it lands he is, five points the worse - and no second one
+    # follows it for a second.
+    b.send("set_carried_item", struct.pack(">h", 1))
+    settle(a, b)
+    hits = len(a.damage_events)
+    throw(yaw=-90.0, pitch=30.0)
+    settle(a, b, ticks=2)
+    (pearl,) = of_type(a, "kEnderPearl")
+    assert a.entities[pearl].object_data == idb and b.cooldowns == [("minecraft:ender_pearl", 20)], b.cooldowns
+    throw(yaw=-90.0, pitch=30.0)
+    settle(a, b, ticks=2)
+    assert len(of_type(a, "kEnderPearl")) == 1 and server_menu(b)[HOTBAR + 1] == plain("kEnderPearl", 1), "on its cooldown: not thrown"
+    moved = []
+    for _ in range(12):
+        step_game(a, 1)
+        b.send("ping_request", struct.pack(">q", 9))
+        while True:
+            name, r = b.recv()
+            if name == "pong_response":
+                break
+            if name == "player_position":
+                moved.append(r)
+        if moved:
+            break
+    assert len(moved) == 1 and pearl not in a.entities, "the pearl landed, and took Bob with it"
+    r = moved[0]
+    tid, x, y, z = r.varint(), r.f64(), r.f64(), r.f64()
+    delta, rot, relative = (r.f64(), r.f64(), r.f64()), (r.f32(), r.f32()), r.i32()
+    assert bx + 1.0 < x < bx + 4.0 and by <= y < by + 1.0 and abs(z - bz) < 0.2, (x, y, z)
+    assert delta == (0.0, 0.0, 0.0) and rot == (0.0, 0.0) and relative == 8 | 16, (delta, rot, relative)   # still, and turned as he was
+    b.send("accept_teleportation", varint(tid) + struct.pack(">dddff", x, y, z, -90.0, 30.0))
+    settle(a, b, ticks=3)
+    assert b.health == 15.0 and a.damage_events[hits:] == [(idb, mc.DAMAGE_TYPE["minecraft:ender_pearl"], None, None, None)], (
+        b.health, a.damage_events[hits:])
+    assert any(s_[0] == mc.SOUND["kEntityPlayerTeleport"] and s_[1] == 7 for s_ in a.sounds), "heard where he is now"
+    for _ in range(40):
+        if len(b.cooldowns) == 2:
+            break
+        settle(a, b, ticks=1)
+    assert b.cooldowns[1] == ("minecraft:ender_pearl", 0), b.cooldowns
+    bx, by, bz = x, y, z
+
+    # ---- eggs, at his feet: one in eight hatches - a chick, of the egg's variant (a blue egg's is cold), a day from
+    # grown; or four of them.
+    b.send("set_carried_item", struct.pack(">h", 2))
+    settle(a, b)
+    eggs = 0
+    while not of_type(a, "kChicken"):
+        assert eggs < 64, "sixty-four eggs, and not a chick"
+        if eggs % 16 == 0:          # (sixteen to a stack: the next one)
+            b.send("set_carried_item", struct.pack(">h", 2 + eggs // 16))
+        throw(yaw=0.0, pitch=90.0)
+        eggs += 1
+        settle(a, b, ticks=2)
+        step(3)
+    left = sum(stack[1] for stack in server_menu(b)[HOTBAR + 2:HOTBAR + 6] if stack)
+    assert not of_type(a, "kEgg") and left == 64 - eggs, (of_type(a, "kEgg"), left, eggs)
+    chicks = of_type(a, "kChicken")
+    assert len(chicks) in (1, 4), chicks
+    for chick in chicks.values():
+        assert chick.data[BABY] == (BOOL, True) and chick.data[CHICKEN_VARIANT] == (VARIANT, mc.load_registry("chicken_variant").index("minecraft:cold")), chick.data
+        assert abs(chick.pos[0] - bx) < 0.5 and abs(chick.pos[2] - bz) < 0.5, chick.pos
+    one = "@e[type=chicken,limit=1]"
+    assert -24000 <= int(number(f"data get entity {one} Age")) <= -23990
+    assert "minecraft:cold" in json.dumps(said_one(a, f"data get entity {one} variant"))
+    said_one(a, "kill @e[type=chicken]") if len(chicks) == 1 else run_command(a, "kill @e[type=chicken]")
+    step(22)
+
+    # ---- a baby grows up: three ticks from grown, three ticks later it is.
+    said_one(a, "summon chicken ~ ~ ~6 {Age:-3}")
+    settle(a, b)
+    (hen,) = of_type(a, "kChicken")
+    assert a.entities[hen].data[BABY] == (BOOL, True)
+    step(2)
+    assert number(f"data get entity {one} Age") == "-1" and a.entities[hen].data[BABY] == (BOOL, True)
+    step(1)
+    assert number(f"data get entity {one} Age") == "0" and a.entities[hen].data[BABY] == (BOOL, False)
+
+    # ---- who may not build throws all the same; a spectator throws nothing.
+    b.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    a.ignore |= {"player_abilities", "game_event", "player_info_update"}
+    b.send("set_carried_item", struct.pack(">h", 0))
+    said_one(a, "gamemode adventure Bob")
+    settle(a, b)
+    throw(yaw=-90.0, pitch=-20.0)
+    settle(a, b, ticks=3)
+    assert len(of_type(a, "kSnowball")) == 1 and server_menu(b)[HOTBAR] == plain("kSnowball", 14)
+    said_one(a, "kill @e[type=snowball]")
+    said_one(a, "gamemode spectator Bob")
+    settle(a, b)
+    throw(yaw=-90.0, pitch=-20.0)
+    settle(a, b, ticks=3)
+    assert not of_type(a, "kSnowball") and server_menu(b)[HOTBAR] == plain("kSnowball", 14)
 
 
 @test()

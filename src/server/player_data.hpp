@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (8)
+//     u8      version (9)
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -36,6 +36,10 @@
 //     f32     ...how far into it (experienceProgress), 0 to 1                         not before version 8
 //     i32     ...all its experience (totalExperience)
 //     i32     its score (Player.DATA_SCORE_ID)
+//     u8      p, at most 32; then p of the pearls it has in the air (ServerPlayer.enderPearls:   - not before version 9
+//             they leave with it and come back with it), each
+//               the entity's uuid, f64 x3 where it is, f64 x3 how it moves, f32 x2 how it is turned,
+//               u8 flags (1 clear of who threw it, 2 it has had a tick, 4 nothing pulls it down), the stack it is shown as
 //
 // Big-endian, like everything else that is kept (server/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -80,10 +84,21 @@ struct PlayerData {
     // Its experience and its score: none where the file says nothing of them (of a version before 8).
     i32 xp_level = 0, xp_total = 0, score = 0;
     float xp_progress = 0;
+    // The pearls it threw that have not landed: none where the file says nothing of them (of a version before 9).
+    struct Pearl {
+        Uuid uuid{};
+        double pos[3] = {0, 0, 0}, velocity[3] = {0, 0, 0};
+        float yaw = 0, pitch = 0;
+        u8 flags = 0;  // record::kPearl*
+        ItemStack item;
+    };
+    std::vector<Pearl> pearls;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 8;
+inline constexpr u8 kPlayerVersion = 9;
+inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
+inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold

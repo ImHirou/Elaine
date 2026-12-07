@@ -311,6 +311,7 @@ add_library(core STATIC
   src/server/eating.cpp
   src/server/experience.cpp
   src/server/projectiles.cpp
+  src/server/ageable.cpp
   src/server/effects.cpp
   src/server/loot.cpp
   src/entity/store.cpp

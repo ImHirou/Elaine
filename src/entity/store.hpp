@@ -112,6 +112,7 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
+inline constexpr u64 kNotGrowing = ~0ull;  // Cold::grows_at of what does not age
 struct Cold {
     std::vector<u8> name;                       // CustomName: a text component as a tag (type, payload); empty: none
     std::vector<u8> data;                       // `data`: a compound of anybody's (CustomData), type and payload; empty: none
@@ -120,8 +121,12 @@ struct Cold {
     float absorption = 0.0f;                    // LivingEntity.absorptionAmount (a player's: DATA_PLAYER_ABSORPTION_ID)
     i32 score = 0;                              // Player.DATA_SCORE_ID: the experience points it was ever given (a player's)
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
-    float pose[6][3] = {};        // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
-    i32 age = 0, forced_age = 0;  // AgeableMob
+    float pose[6][3] = {};  // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
+    // AgeableMob: its age as a tag said it - of one that is growing up (grows_at is a tick) below nought, and how
+    // far below is counted from that tick (Game::age_of).
+    i32 age = 0, forced_age = 0;
+    u64 grows_at = kNotGrowing;  // the pass over the entities in which a baby is grown; kNotGrowing: it does not age
+    u8 variant = 0;              // a chicken's variant (Chicken.DATA_VARIANT_ID): its id and one; 0: its kind's own
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one

@@ -84,6 +84,7 @@ SWING = _constants("entities.hpp", "proto::gen::swing_animation")   # SwingAnima
 TNT_DATA = _constants("entities.hpp", "primed_tnt")     # entity-data accessors of primed TNT: TNT_DATA["kFuse"]
 FALLING_DATA = _constants("entities.hpp", "falling_block")   # ...of a falling block: FALLING_DATA["kStartPos"]
 ORB_DATA = _constants("entities.hpp", "experience_orb")      # ...of an experience orb: ORB_DATA["kValue"]
+AGEABLE_DATA = {**_constants("entities.hpp", "ageable_mob"), **_constants("entities.hpp", "chicken")}   # ...of what can be a baby, and a chicken
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
@@ -1439,7 +1440,7 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.bool()
         elif ser == SERIALIZER["kInt"]:                 # (a VarInt of an int: a score may be less than nothing)
             value = r.svarint()
-        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"]):
+        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kChickenVariant"]):   # (the last: a registry id)
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)

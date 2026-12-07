@@ -138,6 +138,7 @@ void Game::stop_ticking(u32 slot) {
 void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
+    if (UNLIKELY(!growing_.empty())) grow_up_due();
     refresh_pending_attributes();
     tick_untickable_vitals();
     tick_untickable_effects();
@@ -199,6 +200,85 @@ void Game::tick_entities() {
         tick_order_.resize(kept);
         tick_holes_ = 0;
     }
+}
+
+// ---------------------------------------------------------------------------- room for a box
+
+// CollisionGetter.findFreePosition(entity, allowedCenters, preferredCenter, sizeX, sizeY, sizeZ): of the places
+// the middle of a box of `size` may be - within `reach` of `centre`, each way - the one nearest to `centre` where
+// the box is in no block's collision shape. False: there is none.
+//
+// Vanilla cuts the box of those places by every collision box about, each grown by half the size, and asks the
+// shape that is left for its nearest point (VoxelShape.closestPointTo). Here the same box is cut along the same
+// planes into cells, and the nearest point of the free ones taken - the same place, but where two are as near:
+// then it is the first in x, y, z.
+bool Game::find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]) {
+    double lo[3], hi[3];
+    for (u32 a = 0; a < 3; ++a) lo[a] = centre[a] - reach[a], hi[a] = centre[a] + reach[a];
+    // The collision boxes within reach of them ("allowedCenters.bounds().inflate(sizeX, sizeY, sizeZ)"), each grown
+    // by half the box: a middle inside one of these is a box inside the block.
+    struct Grown {
+        double min[3], max[3];
+    };
+    std::vector<Grown> solid;
+    std::vector<double> cuts[3];
+    for (u32 a = 0; a < 3; ++a) cuts[a] = {lo[a], hi[a]};
+    const double half[3] = {size[0] / 2.0, size[1] / 2.0, size[2] / 2.0};
+    for (i32 bx = floor_int(lo[0] - size[0]) - 1; bx <= floor_int(hi[0] + size[0]) + 1; ++bx) {
+        for (i32 by = floor_int(lo[1] - size[1]) - 1; by <= floor_int(hi[1] + size[1]) + 1; ++by) {
+            for (i32 bz = floor_int(lo[2] - size[2]) - 1; bz <= floor_int(hi[2] + size[2]) + 1; ++bz) {
+                const world::BlockState s = world_.block(bx, by, bz);
+                if (LIKELY(world::is_air(s))) continue;
+                bool dynamic = false;
+                const double origin[3] = {static_cast<double>(bx), static_cast<double>(by), static_cast<double>(bz)};
+                for (const world::Box& box : world::collision_boxes(s, dynamic)) {
+                    Grown g;
+                    bool near = true;
+                    for (u32 a = 0; a < 3; ++a) {
+                        g.min[a] = origin[a] + box.min[a] - half[a];
+                        g.max[a] = origin[a] + box.max[a] + half[a];
+                        near &= g.min[a] < hi[a] && g.max[a] > lo[a];
+                    }
+                    if (!near) continue;
+                    solid.push_back(g);
+                    for (u32 a = 0; a < 3; ++a) {
+                        if (g.min[a] > lo[a] && g.min[a] < hi[a]) cuts[a].push_back(g.min[a]);
+                        if (g.max[a] > lo[a] && g.max[a] < hi[a]) cuts[a].push_back(g.max[a]);
+                    }
+                }
+            }
+        }
+    }
+    for (std::vector<double>& c : cuts) {
+        std::sort(c.begin(), c.end());
+        c.erase(std::unique(c.begin(), c.end()), c.end());
+    }
+    bool found = false;
+    double best = 0;
+    for (usize i = 0; i + 1 < cuts[0].size(); ++i) {
+        for (usize j = 0; j + 1 < cuts[1].size(); ++j) {
+            for (usize k = 0; k + 1 < cuts[2].size(); ++k) {
+                const double cell_lo[3] = {cuts[0][i], cuts[1][j], cuts[2][k]};
+                const double cell_hi[3] = {cuts[0][i + 1], cuts[1][j + 1], cuts[2][k + 1]};
+                const double mid[3] = {(cell_lo[0] + cell_hi[0]) / 2.0, (cell_lo[1] + cell_hi[1]) / 2.0,
+                                       (cell_lo[2] + cell_hi[2]) / 2.0};
+                bool free = true;
+                for (const Grown& g : solid)
+                    free &= !(mid[0] > g.min[0] && mid[0] < g.max[0] && mid[1] > g.min[1] && mid[1] < g.max[1] &&
+                              mid[2] > g.min[2] && mid[2] < g.max[2]);
+                if (!free) continue;
+                double at[3], d2 = 0;  // "Mth.clamp(point, min, max)" on each axis
+                for (u32 a = 0; a < 3; ++a) {
+                    at[a] = std::clamp(centre[a], cell_lo[a], cell_hi[a]);
+                    d2 += (at[a] - centre[a]) * (at[a] - centre[a]);
+                }
+                if (found && !(d2 < best)) continue;
+                found = true, best = d2;
+                to[0] = at[0], to[1] = at[1], to[2] = at[2];
+            }
+        }
+    }
+    return found;
 }
 
 // ---------------------------------------------------------------------------- to and from the entity table

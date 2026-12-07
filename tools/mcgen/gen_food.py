@@ -109,6 +109,7 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     no_item = 0xFFFF
     rows: list[tuple] = [(0.0, 0.0, 0, 0, no_item, 0, 0, 0, 0, 0, "not consumed")]
     row_of = [0] * len(item_ids)
+    cooldowns: list[tuple] = []
     seen_unported = set()
     for name in sorted(item_ids, key=item_ids.get):
         components = components_of(name)
@@ -122,6 +123,12 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
             if listener in components and consumable is not None and components[listener] != own:
                 die(f"{name}: its own {listener} is {components[listener]!r} - what a stack without a patch gives is read as {own!r}")
         if consumable is None:
+            # UseCooldown of what is not consumed - a pearl, a charge of wind: what Item.use leaves when it did
+            # something (ItemStack.applyAfterUseComponentSideEffects).
+            if (wait := components.get("minecraft:use_cooldown")) is not None:
+                if set(wait) - {"seconds"}:                            # (cooldown_group: the item's own id)
+                    die(f"{name}: a use_cooldown the table has no column for: {wait}")
+                cooldowns.append((item_ids[name], int(f32(f32(wait["seconds"]) * 20.0)), name))
             continue
         food = components.get("minecraft:food")
         if name in UNPORTED_CONSUMABLES:
@@ -257,7 +264,18 @@ inline constexpr Edible kEdibles[{len(rows)}] = {{
     o.append(f"}};\n// The row of an item's own components, by item id.\ninline constexpr unsigned char kEdibleOf[{len(row_of)}] = {{\n")
     for i in range(0, len(row_of), 32):
         o.append("    " + ", ".join(map(str, row_of[i:i + 32])) + ",\n")
-    o.append(f"}};\n\n// #entities_can_teleport_to, a bit a block: what a random teleport lands on.\n"
+    o.append(f"""}};
+// UseCooldown of the items that are not consumed, by item: the ticks before the next use of one - of its group,
+// which is the item itself - after a use that did something ("(int) (seconds * 20.0f)").
+struct UseCooldown {{
+    unsigned short item, ticks;
+}};
+inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
+""")
+    for item, ticks, name in cooldowns:
+        o.append(f"    {{{item}, {ticks}}},  // {name.split(':', 1)[1]}\n")
+    o.append(f"}};\ninline constexpr unsigned kUseCooldownCount = {len(cooldowns)};\n")
+    o.append(f"\n// #entities_can_teleport_to, a bit a block: what a random teleport lands on.\n"
              f"inline constexpr unsigned kBlockWords = {words};\n"
              f"inline constexpr unsigned long long kTeleportsOnto[kBlockWords] = {{\n")
     for i in range(0, words, 4):

@@ -571,6 +571,23 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     }
     // readAdditionalSaveData: the abilities as they were saved, then what the mode says of them.
     p.flying = (p.abilities().flags & Abilities::kFlying) != 0;
+    // ServerPlayer.loadAndSpawnEnderPearls: the pearls it had in the air are there again, and its own. (One that
+    // is in the world already - of a file older than the chunk that kept it - is that one: no two of one UUID.)
+    if (saved) {
+        for (PlayerData::Pearl& pearl : saved->pearls) {
+            const bool there = std::any_of(shot_slots_.begin(), shot_slots_.end(),
+                                           [&](u32 slot) { return ents_.uuid[ents_.by_slot(slot)] == pearl.uuid; });
+            if (there || ents_.size() >= entity::kMaxEntities) continue;
+            const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
+                                      pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
+            shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;
+            shots_[slot].has_been_shot = (pearl.flags & record::kPearlHasBeenShot) != 0;
+            if (pearl.flags & record::kPearlNoGravity) {
+                ents_.set_no_gravity(ents_.by_slot(slot), true);
+                movers_[slot].body.no_gravity = true;
+            }
+        }
+    }
     LOG_INFO("%s (%s) joined [%zu online]", p.name.c_str(), j.remote.c_str(), players_.size());
 
     // Same order as vanilla's PlayerList.placeNewPlayer, minus what we do not simulate yet.
@@ -813,6 +830,14 @@ void Game::remove_player(u32 pi) {
     // (ServerPlayer.disconnect, before it: who slept is beside its bed again, and the bed is free.)
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, false);
     save_player(pi);
+    // "for (ThrownEnderpearl pearl : player.getEnderPearls()) pearl.setRemoved(UNLOADED_WITH_PLAYER)": its pearls
+    // leave with it - they are in its file - and are in the air again when it comes back.
+    if (UNLIKELY(!shot_slots_.empty())) {
+        for (usize i = shot_slots_.size(); i-- > 0;) {
+            const Shot& s = shots_[shot_slots_[i]];
+            if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == uuid) remove_shot(shot_slots_[i]);
+        }
+    }
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it is the holder of no map: one that comes back is told everything anew)
     const bool chest_open = p.menu.kind() == Menu::Kind::kChest;
     p.menu.leave(effects_);
@@ -901,6 +926,21 @@ void Game::save_player(u32 pi) {
         d.fire = static_cast<i16>(body.fire_ticks);
         d.fall_distance = body.fall_distance;
         d.frozen = ents_.frozen(pi);
+    }
+    // ServerPlayer.addAdditionalSaveData: "ender_pearls" - the pearls of its that are in the air.
+    for (const u32 slot : shot_slots_) {
+        const Shot& s = shots_[slot];
+        if (s.kind != kShotPearl || !s.has_owner || !(s.owner_uuid == p.uuid)) continue;
+        const u32 row = ents_.by_slot(slot);
+        PlayerData::Pearl& pearl = d.pearls.emplace_back();
+        pearl.uuid = ents_.uuid[row];
+        pearl.pos[0] = ents_.x[row], pearl.pos[1] = ents_.y[row], pearl.pos[2] = ents_.z[row];
+        pearl.velocity[0] = ents_.vx[row], pearl.velocity[1] = ents_.vy[row], pearl.velocity[2] = ents_.vz[row];
+        pearl.yaw = ents_.yaw[row], pearl.pitch = ents_.pitch[row];
+        pearl.flags =
+            static_cast<u8>((s.left_owner ? record::kPearlLeftOwner : 0) | (s.has_been_shot ? record::kPearlHasBeenShot : 0) |
+                            ((ents_.flags[row] & entity::flag::kNoGravity) ? record::kPearlNoGravity : 0));
+        pearl.item = ents_.item[row];
     }
     player_scratch_.clear();
     write_player(player_scratch_, d);

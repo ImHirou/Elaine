@@ -785,10 +785,12 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }
     if (info.ageable) {  // ---- AgeableMob
-        w.put_int("Age", c.age);
+        w.put_int("Age", age_of(row));
         w.put_int("ForcedAge", c.forced_age);
         w.put_byte("AgeLocked", (c.bits & cold::kAgeLocked) != 0);
     }
+    if (type == gen::entity_type::kChicken)  // ---- Chicken: VariantUtils.writeVariant (what else it saves, nothing here has)
+        w.put_string("variant", reg::chicken_variant::kNames[c.variant ? c.variant - 1 : reg::chicken_variant::kTemperate]);
     if (is_item) {  // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);
