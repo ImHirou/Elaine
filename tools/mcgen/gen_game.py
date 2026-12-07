@@ -695,7 +695,9 @@ SOUNDS = ["block.composter.empty", "block.composter.ready", "block.respawn_ancho
           # (what opens sounds as its BlockSetType or WoodType says - BlockInfo::alt; the tests name these)
           "block.fence_gate.open", "block.fence_gate.close", "block.wooden_trapdoor.open", "block.wooden_trapdoor.close",
           "block.iron_trapdoor.open", "block.wooden_door.open", "block.wooden_door.close", "block.copper_door.open",
-          "block.straw_bed.break_leave"]   # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
+          "block.straw_bed.break_leave",   # (what is worn sounds as its EQUIPPABLE says: the tests name this one)
+          # (experience: a level that is heard; what an orb sounds like as it is taken is its taker's client's own)
+          "entity.player.levelup", "entity.experience_orb.pickup"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 
@@ -1326,6 +1328,10 @@ struct Cooking {
                  f"inline constexpr Cooking kCooking[kCookingCount] = {{\n")
         for name, kind, ing, item, count, ticks, xp in b["cooking"]:
             o.append(f"    {{{ing}, {item}, {ticks}, {count}, {kind}, {_cfloat32(xp)}}},  // {name}\n")
+        o.append("};\n// ...and what each is called: the key a furnace keeps the recipes it has used by (RecipesUsed).\n"
+                 "inline constexpr const char* kCookingNames[kCookingCount] = {\n")
+        for name, *_ in b["cooking"]:
+            o.append(f'    "{name if ":" in name else "minecraft:" + name}",\n')
         o.append("};\n\n}  // namespace proto::gen::recipe\n")
 
         # ClientboundUpdateRecipesPacket: Map<ResourceKey<RecipePropertySet>, RecipePropertySet>

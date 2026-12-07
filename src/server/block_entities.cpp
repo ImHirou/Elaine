@@ -18,7 +18,8 @@
 // a menu does is server/inventory.cpp.
 //
 // What is NOT here:
-//   * a furnace gives no experience (no orbs yet), and nothing is remembered about its recipes;
+//   * the recipes a furnace has used are remembered for the experience they are worth, and given to nobody
+//     (the recipe book: there is none);
 //   * comparators (affectNeighborsAfterRemoval, getAnalogOutputSignal): there are none;
 //   * custom names: a chest named on an anvil cannot be placed (its item carries a component);
 //   * wax and axes: a copper chest is waxed, scraped or made by no item here (HoneycombItem,
@@ -1077,6 +1078,7 @@ void Game::tick_furnaces() {
                                (t.lit ? 0 : 1)));
         }
         if (UNLIKELY(!t.spilled.empty())) drop_contents(pos, &t.spilled, 1);  // Containers.dropItemStack
+        if (UNLIKELY(t.cooked != 0)) furnace_used_recipe(furnaces_[i], t.cooked - 1u);
     }
 }
 

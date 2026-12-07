@@ -13,9 +13,9 @@
 //
 // Not here: its custom name, its lock and its components (BaseContainerBlockEntity.name /
 // lockKey, BlockEntity.components) and the recipes a furnace has used - those are kept beside it
-// as the tags they are (`keep`; server/saved_tags.cpp) and read where they are acted on. Not
-// anywhere: loot tables (RandomizableContainerBlockEntity), the experience a furnace has stored
-// up - it gives none when emptied, and experience orbs do not exist yet.
+// as the tags they are (`keep`; server/saved_tags.cpp) and read where they are acted on: a
+// furnace's tick says which recipe it cooked by, the game counts it there (RecipesUsed) and pays
+// the experience of it out (server/experience.cpp).
 #pragma once
 
 #include <vector>
@@ -48,6 +48,8 @@ struct Furnace {
         bool lit_changed = false;  // the block's `lit` property has to follow
         bool lit = false;
         ItemStack spilled;  // consumeFuel: the remainder of a fuel that left more fuel behind it drops out
+        // setRecipeUsed: a thing was cooked this tick - by this recipe (item::cooking_name), + 1; 0: none was.
+        u16 cooked = 0;
     };
 
     ItemStack items[kSlots];

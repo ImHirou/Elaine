@@ -536,7 +536,11 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
     if (saved) p.food = saved->food;  // FoodData.readAdditionalSaveData
-    if (saved) {                      // Player.readAdditionalSaveData: SleepTimer; ServerPlayer's: respawn
+    if (saved) {                      // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, Score
+        p.xp.level = saved->xp_level, p.xp.progress = saved->xp_progress, p.xp.total = saved->xp_total;
+        ents_.set_score(pi, saved->score);
+    }
+    if (saved) {  // Player.readAdditionalSaveData: SleepTimer; ServerPlayer's: respawn
         p.sleep_counter = saved->sleep_counter;
         p.respawn = {saved->respawn_set,
                      saved->respawn_forced,
@@ -689,7 +693,14 @@ void Game::respawn(u32 pi) {
     p.in_water = p.eyes_in_water = false;
     p.sent_health = -1.0f;  // lastSentHealth
     p.food = {};            // a new FoodData: death keeps nothing of what it ate
-    p.sent_food = -1;       // lastSentFood
+    // ServerPlayer.restoreFrom: its experience and its score are the old player's only where the
+    // rule keep_inventory holds (as it is made: it does not) or it was a spectator.
+    if (!p.spectator()) {
+        p.xp = {};
+        ents_.set_score(pi, 0);
+    }
+    p.take_xp_delay = 0;
+    p.sent_food = -1;  // lastSentFood
     p.sent_saturation_zero = true;
     p.ticks = 0;
     p.sleep_counter = 0;
@@ -740,7 +751,9 @@ void Game::respawn(u32 pi) {
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
-    // (set_experience: there is none here. sendActivePlayerEffects: one that died has none. No post effects.)
+    send_experience(pi);            // (the new player's: none)
+    p.sent_xp = Player::kXpUnsent;  // restoreFrom: "lastSentExp = -1" - its first tick tells it once more
+    // (sendActivePlayerEffects: one that died has none. No post effects.)
     send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the level begins to load, how it ticks
     send(pi,
          cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
@@ -868,6 +881,7 @@ void Game::save_player(u32 pi) {
     d.food = p.food;
     d.absorption = ents_.absorption(pi);
     d.sleep_counter = p.sleep_counter;
+    d.xp_level = p.xp.level, d.xp_progress = p.xp.progress, d.xp_total = p.xp.total, d.score = ents_.score(pi);
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;

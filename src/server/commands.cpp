@@ -476,7 +476,8 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         }
         if (sel.has_rot_x && !in_rotation(sel.rot_x, ents_.pitch[row])) return false;
         if (sel.has_rot_y && !in_rotation(sel.rot_y, ents_.yaw[row])) return false;
-        if (sel.has_level && !(is_player && sel.level.matches(0))) return false;  // experienceLevel: nobody has any
+        // "entity instanceof ServerPlayer player && level.matches(player.experienceLevel)"
+        if (sel.has_level && !(is_player && sel.level.matches(players_[row].xp.level))) return false;
         const double dx = ents_.x[row] - at[0], dy = ents_.y[row] - at[1], dz = ents_.z[row] - at[2];
         if (boxed) {  // AABB.intersects(entity.getBoundingBox())
             const entity_type::Info& info = entity_type::kInfo[type];
@@ -607,6 +608,8 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         apply_view(row, chunk_of(ents_.x[row]), chunk_of(ents_.z[row]), pview_[row]);  // ChunkMap.move
     } else if (const u32 slot = ents_.slot[row]; slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) {
         move_item_cell(slot, old_x, old_z);  // an item lies in the grid cell of where it is
+    } else if (slot < orbs_.size() && orbs_[slot].alive) {
+        move_orb_cell(slot, old_x, old_z);  // ...and so does an orb
     }
     // Where it stands now: the grid of what can be pushed, and - for what moves by itself -
     // TeleportCommand.performTeleport's setOnGround(true), which looks for the block under it.
@@ -640,6 +643,8 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
     // FallingBlockEntity.DEFAULT_BLOCK_STATE: without a tag to say otherwise it is sand.
     if (type == entity_type::kFallingBlock)
         return add_falling(uuid, static_cast<BlockState>(gen::block::kSand), x, y, z, 0, false);
+    // An ExperienceOrb as EntityType.create makes it: worth nothing (DEFAULT_VALUE), with no hop.
+    if (type == entity_type::kExperienceOrb) return add_orb(uuid, yaw, x, y, z, 0, 0, 0, 0, 1, 0, 5);
     entity::Store::Moves moved;
     const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, 0, moved);
     const u32 slot = ents_.slot[row];
@@ -666,6 +671,7 @@ u32 Game::summon(u32 type, double x, double y, double z, float yaw) {
 // Entity.discard, whatever the entity is.
 void Game::remove_entity(u32 slot) {
     if (slot < item_of_slot_.size() && item_of_slot_[slot] != kNone) return remove_item(slot);
+    if (slot < orbs_.size() && orbs_[slot].alive) return remove_orb(slot);
     std::erase(tnt_, slot);
     if (slot < falling_.size() && falling_[slot].alive) {
         falling_[slot] = {};
@@ -1848,6 +1854,80 @@ struct Game::Commands {
         return scaled(result, in.number("scale", 1.0));
     }
 
+    // ---- /experience add <target> <amount> [points|levels]
+    // ---- /experience set <target> <amount> [points|levels]
+    // ---- /experience query <target> (points|levels)
+    // ExperienceCommand. What is told is CommandResponseTracker's count of the players it worked
+    // for: one of them by its name, more by their number - and none (points set beyond what the
+    // level holds, for each of them) the one error it has.
+    static i32 experience_add(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "target", slots)) return 0;
+        const i32 amount = in.integer("amount");
+        const bool levels = in.has("levels");
+        Tracked t;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            if (levels)
+                g.give_experience_levels(pi, amount);
+            else
+                g.give_experience_points(pi, amount);
+            track(g, t, pi, true);
+        }
+        Text message = tr(std::string("commands.experience.add.") + (levels ? "levels" : "points") +
+                          (t.changed == 1 ? ".success.single" : ".success.multiple"));
+        message.arg(amount);
+        if (t.changed == 1)
+            message.arg(t.only);
+        else
+            message.arg(t.changed);
+        in.success(message);
+        return static_cast<i32>(t.changed);
+    }
+    static i32 experience_set(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (!players(in, "target", slots)) return 0;
+        const i32 amount = in.integer("amount");
+        const bool levels = in.has("levels");
+        Tracked t;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            // POINTS: "if (a >= p.getXpNeededForNextLevel()) return false" - no more than its level holds.
+            if (!levels && amount >= xp_needed(g.players_[pi].xp.level)) continue;
+            if (levels)
+                g.set_experience_levels(pi, amount);
+            else
+                g.set_experience_points(pi, amount);
+            track(g, t, pi, true);
+        }
+        if (t.changed == 0) return in.fail(tr("commands.experience.set.points.invalid"));
+        Text message = tr(std::string("commands.experience.set.") + (levels ? "levels" : "points") +
+                          (t.changed == 1 ? ".success.single" : ".success.multiple"));
+        message.arg(amount);
+        if (t.changed == 1)
+            message.arg(t.only);
+        else
+            message.arg(t.changed);
+        in.success(message);
+        return static_cast<i32>(t.changed);
+    }
+    static i32 experience_query(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        g.select(in.value("target")->selector, in.source, true, slots);  // EntityArgument.getPlayer
+        if (slots.empty()) return in.fail(tr("argument.entity.notfound.player"));
+        const u32 pi = g.ents_.by_slot(slots[0]);
+        const bool levels = in.has("levels");
+        const i32 result = levels ? g.players_[pi].xp.level : xp_points(g.players_[pi].xp);
+        in.success(tr(levels ? "commands.experience.query.levels" : "commands.experience.query.points")
+                       .arg(g.display_name(pi))
+                       .arg(result),
+                   false);
+        return result;
+    }
+
     static i32 gamemode(Invocation& in) {
         Game& g = in.game;
         const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
@@ -2114,6 +2194,10 @@ void Game::init_commands() {
     r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_other);
     r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_other);
     r.add("me <action:message>", cmd::kAll, &C::me);
+    r.add("experience add <target:players> <amount:int> [(points|levels)]", cmd::kGamemasters, &C::experience_add);
+    r.add("experience set <target:players> <amount:int(0)> [(points|levels)]", cmd::kGamemasters, &C::experience_set);
+    r.add("experience query <target:player> (points|levels)", cmd::kGamemasters, &C::experience_query);
+    r.alias("xp", "experience", cmd::kGamemasters);
     r.add("fill <from:block_pos> <to:block_pos> <block:block_state> [(outline|hollow|destroy|strict)]", cmd::kGamemasters,
           &C::fill);
     r.add(

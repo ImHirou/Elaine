@@ -112,6 +112,7 @@ struct Cold {
     std::vector<std::string> tags;              // Tags (Entity.getTags)
     float health = -1.0f;                       // LivingEntity's; below 0: its type's maximum
     float absorption = 0.0f;                    // LivingEntity.absorptionAmount (a player's: DATA_PLAYER_ABSORPTION_ID)
+    i32 score = 0;                              // Player.DATA_SCORE_ID: the experience points it was ever given (a player's)
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
     float pose[6][3] = {};        // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
     i32 age = 0, forced_age = 0;  // AgeableMob
@@ -220,6 +221,14 @@ class Store {
             dirty[ei] |= 1u << proto::gen::entity_data::primed_tnt::kFuse;
         }
     }
+    // ExperienceOrb.setValue: the points one orb of it is worth (DATA_VALUE). The one synchronized number of its
+    // kind, as a primed TNT's fuse is of its own: it has that column.
+    void set_orb_value(u32 ei, i32 v) {
+        if (v != fuse[ei]) {
+            fuse[ei] = v;
+            dirty[ei] |= 1u << proto::gen::entity_data::experience_orb::kValue;
+        }
+    }
     // LivingEntity.getHealth: what was kept of it, or - nothing having touched it - what its type
     // is made with. (A player's is always kept: set as it joins.)
     float health(u32 ei) const {
@@ -273,6 +282,16 @@ class Store {
         make_cold(ei).absorption = v;
         if (ei < players_) dirty[ei] |= 1u << proto::gen::entity_data::player::kPlayerAbsorption;
     }
+    // Player.getScore / setScore (DATA_SCORE_ID): what its death screen shows.
+    i32 score(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->score : 0;
+    }
+    void set_score(u32 ei, i32 v) {
+        if (v == score(ei)) return;
+        make_cold(ei).score = v;
+        dirty[ei] |= 1u << proto::gen::entity_data::player::kScore;
+    }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.
     bool sleeping(u32 ei) const {
         const Cold* c = cold(ei);
@@ -315,7 +334,8 @@ class Store {
     item::ItemStack* item = nullptr;                     // ItemEntity.DATA_ITEM (item entities); change the count in place
                                                          // where vanilla does, anything else through set_item()
     i32* fuse = nullptr;                                 // PrimedTnt.DATA_FUSE_ID (primed TNT): 4 bytes a row for one kind,
-                                                         // against a lookup per TNT and tick in the tracker's encode pass
+                                                         // against a lookup per TNT and tick in the tracker's encode pass.
+                                                         // Of an experience orb: ExperienceOrb.DATA_VALUE (set_orb_value)
     u16* block_state = nullptr;                          // FallingBlockEntity.blockState: what its add_entity carries as `data`
     u64* start_pos = nullptr;                            // FallingBlockEntity.DATA_START_POS as the wire packs a BlockPos;
                                                          // 0 is BlockPos.ZERO, its default. Written once, when it is made

@@ -169,7 +169,7 @@ bool update_fluids(World& w, const Kind& k, Motion& m, Body& b, u8 when = kSplas
                     // FluidTracker.eyesInside: the cell its eyes are in, up to where the fluid
                     // stands for a camera (FluidState.getHeightForCamera: all of the cell, for a
                     // source under something whole).
-                    if (k.living && tag == world::fluid::kWaterFamily && x == eye_x && z == eye_z &&
+                    if ((k.living || k.eyes) && tag == world::fluid::kWaterFamily && x == eye_x && z == eye_z &&
                         !(eye_y < static_cast<double>(y))) {
                         const float camera =
                             world::fluid_source(f) && world::face_sturdy(w.blocks.block(x, y + 1, z), world::kDown) ? 1.0f
@@ -956,6 +956,68 @@ void tnt_tick(World& w, Motion& m, Body& b) {
     // push of their currents. (It has no base tick: its first tick is never over, so it makes no
     // splash and is never "in lava".)
     update_fluids(w, kTnt, m, b);
+}
+
+Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng) {
+    look_around(w, kOrb, m);
+    if (UNLIKELY(base_tick(w, kOrb, m, b) == Fate::kGone)) return Fate::kGone;
+    const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    // (A current may have given it a velocity that reaches further; and what follows may: the pull, lava.)
+    if (UNLIKELY(w.wet || toward)) {
+        const double reach[3] = {m.vel[0], m.vel[1], m.vel[2]};
+        // followNearbyPlayer adds a tenth of a block a tick at most, lava sets a fifth: looked around for both.
+        for (double& v : m.vel) v = std::fabs(v) + 0.2;
+        look_around(w, kOrb, m);
+        m.vel[0] = reach[0], m.vel[1] = reach[1], m.vel[2] = reach[2];
+    }
+    // "colliding = !level().noCollision(getBoundingBox())": of nobody in particular (no entity is passed).
+    const Aabb box = box_of(kOrb, m.pos);
+    const bool colliding = !w.open && !world::no_collision(w.blocks, box, w.near);
+    const double gravity = b.no_gravity ? 0.0 : kOrb.gravity;  // Entity.getGravity
+    if (UNLIKELY(b.eyes_in_water)) {  // setUnderwaterMovement: it rises, to six hundredths of a block a tick
+        m.vel[0] = m.vel[0] * 0.9900000095367432;
+        m.vel[1] = std::min(m.vel[1] + 5.000000237487257E-4, 0.05999999865889549);
+        m.vel[2] = m.vel[2] * 0.9900000095367432;
+    } else if (!colliding && gravity != 0) {  // applyGravity
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + -gravity, m.vel[2] = m.vel[2] + 0.0;
+    }
+    // "if (level().getFluidState(blockPosition()).is(FluidTags.LAVA))": thrown up, and a little sideways.
+    if (UNLIKELY(w.wet)) {
+        const world::FluidState f = world::fluid_of(w.blocks.block(floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])));
+        if (f && world::fluid_family(f) == world::fluid::kLavaFamily) {
+            const float x0 = random_float(rng), x1 = random_float(rng);
+            const float z0 = random_float(rng), z1 = random_float(rng);
+            m.vel[0] = static_cast<double>((x0 - x1) * 0.2f);
+            m.vel[1] = 0.20000000298023224;
+            m.vel[2] = static_cast<double>((z0 - z1) * 0.2f);
+        }
+    }
+    // followNearbyPlayer: "power = 1 - Math.sqrt(length) / 8.0; add(delta.normalize().scale(power * power * 0.1))".
+    if (toward) {
+        double delta[3] = {toward[0] - m.pos[0], toward[1] - m.pos[1], toward[2] - m.pos[2]};
+        const double length = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+        const double power = 1.0 - std::sqrt(length) / 8.0;
+        normalize(delta);
+        const double scale = power * power * 0.1;
+        for (u32 a = 0; a < 3; ++a) m.vel[a] = m.vel[a] + delta[a] * scale;
+    } else if (UNLIKELY(colliding)) {
+        // "if (followingPlayer == null && colliding)": where its next step would leave it in a block as
+        // well, it is shot out through the nearest side.
+        if (!world::no_collision(w.blocks, world::moved(box, m.vel[0], m.vel[1], m.vel[2]), w.near)) {
+            move_towards_closest_space(w, m, m.pos[0], (box.min[1] + box.max[1]) / 2.0, m.pos[2], random_float, rng);
+            b.needs_sync = true;
+        }
+    }
+    const double fall_speed = m.vel[1];
+    move(w, kOrb, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    apply_effects_from_blocks(w, kOrb, m, b, old_pos);
+    float friction = 0.98f;  // getAirDrag
+    if (b.on_ground) friction = friction * material(block_at(w, on_pos(w, m, b, kOrb.below_offset))).friction;
+    const double scale = static_cast<double>(friction);
+    m.vel[0] = m.vel[0] * scale, m.vel[1] = m.vel[1] * scale, m.vel[2] = m.vel[2] * scale;
+    // What came down harder than gravity alone brings it bounces: two fifths of its fall, upwards.
+    if (b.vertical_collision_below && fall_speed < -gravity) m.vel[1] = -fall_speed * 0.4;
+    return Fate::kStays;
 }
 
 void falling_move(World& w, Motion& m, Body& b) {

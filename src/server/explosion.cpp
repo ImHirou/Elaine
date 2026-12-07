@@ -17,7 +17,7 @@
 //   * damage: nothing has health. An item has (five points), an armor stand breaks; a mob is
 //     only thrown;
 //   * a player's own velocity is not kept, so its knock-back is the client's alone;
-//   * blocks that give experience when blown up by a player's TNT give none (no orbs);
+//   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
 //   * fire (Explosion.fire) and the wind charge's block triggers: no explosion here makes them.
 #include <algorithm>
 #include <bit>
@@ -280,6 +280,22 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
             if (health <= 0) remove_item(slot);
         }
     }
+    // Experience orbs: thrown likewise, and hurt (ExperienceOrb.hurtServer: five points of health, and gone with them).
+    if (orb_count_ != 0) {
+        const entity_type::Info& info = entity_type::kInfo[entity_type::kExperienceOrb];
+        const double half = static_cast<double>(info.width / 2.0f);
+        orb_scratch_.clear();
+        orb_grid_.for_each(item_cell_of(area.min[0] - half), item_cell_of(area.min[2] - half), item_cell_of(area.max[0] + half),
+                           item_cell_of(area.max[2] + half), [&](u32 slot) { orb_scratch_.push_back(slot); });
+        for (usize i = 0; i < orb_scratch_.size(); ++i) {  // (by index, and by slot: one that is gone moves rows)
+            const u32 row = ents_.by_slot(orb_scratch_[i]);
+            const Hit h = hit(entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height), ents_.x[row],
+                              ents_.y[row], ents_.z[row], ents_.y[row] + static_cast<double>(info.eye_height));
+            if (!h.in_reach) continue;
+            push(row, h.dir[0] * h.power, h.dir[1] * h.power, h.dir[2] * h.power);
+            if (kind.damages) hurt_orb(row, blast, h.damage);
+        }
+    }
     // The living: thrown from where their eyes are. An armor stand in reach is broken by it
     // (ArmorStand.hurtServer: any explosion), whether or not the centre can see it.
     if (push_grid_.size() > np) {
@@ -325,8 +341,9 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         const world::BlockInfo& info = world::block_info_of(state);
         if (info.kind != block_kind::kTnt) {
             // BlockBehaviour.onExplosionHit: spawnAfterBreak, then getDrops - for no tool, and with
-            // what set the explosion off as the entity that broke the block.
-            spawn_after_break(state, pos, ItemStack());
+            // what set the explosion off as the entity that broke the block. ("doDropExperienceHack =
+            // explosion.getIndirectSourceEntity() instanceof Player": nobody is known to have lit anything here.)
+            spawn_after_break(state, pos, ItemStack(), false);
             drops_.clear();
             block_drops(state, pos, ItemStack(), true, drops_);
             for (ItemStack& stack : drops_) {

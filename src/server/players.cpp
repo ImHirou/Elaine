@@ -274,7 +274,8 @@ void Game::tick_players() {
             ack_[pi] = -1;
         }
         if (UNLIKELY(players_[pi].respawn_waiting)) respawn(pi);  // (the chunks it comes back to may be there now)
-        tick_sleep(pi);                                           // Player.tick begins with it
+        if (UNLIKELY(players_[pi].take_xp_delay > 0)) --players_[pi].take_xp_delay;  // Player.tick begins with it...
+        tick_sleep(pi);                                                              // ...and goes on with this
         tick_player_health(pi);
         // Player.tick, after its LivingEntity's: "if (!isEyeInFluid(FluidTags.WATER) && isEquipped(Items.TURTLE_HELMET))
         // turtleHelmetTick()" - ten seconds of water breathing, given anew every tick it is out of the
@@ -304,6 +305,15 @@ void Game::tick_players() {
     if (UNLIKELY(!item_slot_.empty()))
         for (u32 pi = 0; pi < n; ++pi)
             if (LIKELY(!players_[pi].dead)) pick_up_items(pi);  // Player.aiStep: "if (getHealth() > 0 && !isSpectator())"
+    // ...and one of the orbs there, any of them. What that gave it its client hears in this tick
+    // (ServerPlayer.doTick tells of its experience after Player.tick, which is where it touches).
+    if (UNLIKELY(orb_count_ != 0)) {
+        for (u32 pi = 0; pi < n; ++pi) {
+            if (UNLIKELY(players_[pi].dead)) continue;
+            pick_up_orbs(pi);
+            if (UNLIKELY(players_[pi].xp.total != players_[pi].sent_xp)) send_experience(pi);
+        }
+    }
     // LivingEntity.aiStep ends with pushEntities: what a player stands in is pushed away from
     // it. (Only asked while there is anything but players to push.)
     if (UNLIKELY(push_grid_.size() > n)) {

@@ -340,16 +340,30 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
         write_packet(scratch_, s_.compression_threshold, cb::EntityEvent{ents_.net_id(row), kBroke[slot]});
         tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
         if (player) out(row).append(scratch_.data, scratch_.len);
+        // LivingEntity.detectEquipmentUpdates comes with its wearer's next tick: a player's own
+        // (tick_players), a mob's the game's (show_worn).
+        if (player)
+            touch_inventory(row);
+        else
+            worn_pending_.push_back(ents_.handle(row));
     } else {
-        u8 value[8];  // (put_varint stores eight bytes, whatever the number's length)
-        item::PatchBuilder patch(stack.patch());
-        patch.set(item::component::kDamage, {value, static_cast<usize>(put_varint(value, static_cast<u32>(now)) - value)});
-        item::PatchId id = 0;
-        if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+        set_damage(row, slot, now);
     }
+}
+
+// ItemStack.setDamageValue of the stack an entity has in an EquipmentSlot: "Mth.clamp(value, 0, getMaxDamage())".
+void Game::set_damage(u32 row, u32 slot, i32 value) {
+    if (equipment(row, slot).empty()) return;
+    ItemStack& stack = const_cast<ItemStack&>(equipment(row, slot));  // (the game's own, which nothing else holds)
+    u8 bytes[8];  // (put_varint stores eight bytes, whatever the number's length)
+    item::PatchBuilder patch(stack.patch());
+    const u32 now = static_cast<u32>(std::clamp(value, 0, item::max_damage(stack)));
+    patch.set(item::component::kDamage, {bytes, static_cast<usize>(put_varint(bytes, now) - bytes)});
+    item::PatchId id = 0;
+    if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
     // LivingEntity.detectEquipmentUpdates comes with its wearer's next tick: a player's own
     // (tick_players), a mob's the game's (show_worn).
-    if (player)
+    if (row < players_.size())
         touch_inventory(row);
     else
         worn_pending_.push_back(ents_.handle(row));

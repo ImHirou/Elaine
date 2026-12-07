@@ -127,6 +127,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
             if (spill) drop_contents(pos, furnaces_[gone].items, Furnace::kSlots);
+            // AbstractFurnaceBlockEntity.preRemoveSideEffects: ...and the experience it owes, out of the middle of its block.
+            if (spill) pop_furnace_experience(furnaces_[gone], pos.x + 0.5, pos.y + 0.5, pos.z + 0.5);
         } else if (sign_kind(gone_kind) || gone_kind == block_kind::kConduit) {  // nothing to spill, nobody to tell: gone at once
             free_block_entity(gone_kind, gone);
             gone_kind = block_kind::kPlain;

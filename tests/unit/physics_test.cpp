@@ -29,6 +29,9 @@
 // fourth, "PHYSVEC4": behind every state
 //     ... f32 Health, i16 Air, i16 HurtTime, i16 DeathTime
 // of what lives. There an entity is "gone" from the tick it dies in: no selector finds the dying.
+// physics_orbs.bin - experience orbs - is in the sixth, "PHYSVEC6": behind the force-loaded chunks
+//     ... f64 x, y, z                                         where the bot stood
+// for an orb within eight blocks of a player is drawn to it (and one the bot would take ends before that).
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -86,6 +89,9 @@ constexpr unsigned char kBubbleVectors[] = {
 constexpr unsigned char kSnowVectors[] = {
 #embed "data/physics_snow.bin"
 };
+constexpr unsigned char kOrbVectors[] = {
+#embed "data/physics_orbs.bin"
+};
 
 struct State {
     double pos[3], vel[3], fall;
@@ -107,7 +113,7 @@ struct Event {
     u32 tick;
     BlockAtPos block;
 };
-enum class Kind : u8 { kItem, kTnt, kArmorStand, kPig, kFallingBlock, kLiving };
+enum class Kind : u8 { kItem, kTnt, kArmorStand, kPig, kFallingBlock, kLiving, kOrb };
 struct Scenario {
     std::string name;
     Kind kind;
@@ -156,6 +162,9 @@ struct Ticking {
         i32 x0, z0, x1, z1;
     };
     std::vector<Rect> forced;
+    // (The sixth form.) Where the one player stood - on its feet, its eyes 1.62 up: what an orb follows.
+    bool has_bot = false;
+    double bot[3] = {0, 0, 0};
     bool at(double x, double z) const {
         const i32 x_chunk = static_cast<i32>(std::floor(x)) >> 4, z_chunk = static_cast<i32>(std::floor(z)) >> 4;
         if (std::max(std::abs(x_chunk - cx), std::abs(z_chunk - cz)) <= distance) return true;
@@ -168,7 +177,8 @@ struct Ticking {
 std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned char> vectors = kVectors) {
     VectorReader r(vectors.data(), vectors.size());
     std::vector<Scenario> out;
-    const bool fifth = std::memcmp(vectors.data(), "PHYSVEC5", 8) == 0;
+    const bool sixth = std::memcmp(vectors.data(), "PHYSVEC6", 8) == 0;
+    const bool fifth = sixth || std::memcmp(vectors.data(), "PHYSVEC5", 8) == 0;
     const bool fourth = fifth || std::memcmp(vectors.data(), "PHYSVEC4", 8) == 0;
     const bool third = fourth || std::memcmp(vectors.data(), "PHYSVEC3", 8) == 0;
     const bool second = third || std::memcmp(vectors.data(), "PHYSVEC2", 8) == 0;
@@ -179,6 +189,10 @@ std::vector<Scenario> load_vectors(Ticking& ticking, std::span<const unsigned ch
         Ticking::Rect rect;
         rect.x0 = r.get<i32>(), rect.z0 = r.get<i32>(), rect.x1 = r.get<i32>(), rect.z1 = r.get<i32>();
         ticking.forced.push_back(rect);
+    }
+    if (sixth) {
+        ticking.has_bot = true;
+        for (double& v : ticking.bot) v = r.get<double>();
     }
     const u32 count = r.get<u32>();
     for (u32 i = 0; i < count; ++i) {
@@ -273,6 +287,7 @@ phys::Kind kind_of(const Scenario& s) {
         case Kind::kItem: return phys::kItem;
         case Kind::kTnt: return phys::kTnt;
         case Kind::kFallingBlock: return phys::kFallingBlock;
+        case Kind::kOrb: return phys::kOrb;
         case Kind::kArmorStand:
         case Kind::kPig:
         case Kind::kLiving: break;
@@ -304,6 +319,9 @@ float no_random(void*) {
     return 0.0f;
 }
 
+// What an orb may draw: only in the tick it ends in (lava throws it about, and takes the last of it).
+float any_random(void*) { return 0.5f; }
+
 u64 bits(double v) { return std::bit_cast<u64>(v); }
 // The same double - but for the sign of a zero, which the recording does not have: what
 // /data get prints went through DoubleTag.valueOf, and that hands out one zero for both.
@@ -334,7 +352,8 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         bool gone = false, done = false;
         bool asleep = false;
         phys::ItemRest rest{};
-        i32 health = 5;  // ItemEntity.health
+        i32 health = 5;          // ItemEntity.health, ExperienceOrb.health
+        bool following = false;  // ExperienceOrb.followingPlayer: the bot, or nobody
         // What lives: its health, the breath it holds, the hits it counts down - as the game
         // keeps them (server/damage.cpp), and deals a tick's hurts out to them (Game::tick_health).
         float life = 0, most = 0;
@@ -356,7 +375,8 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             l.b.on_ground = sc.on_ground;  // OnGround:1b in the summon; what it stands on is not known yet
             // (What it wears is not in the file: the scenarios that put leather boots on it say so by their names.)
             l.b.leather_boots = sc.name.find("boots") != std::string::npos;
-            l.b.fire_ticks = s0.fire;  // Fire in the summon
+            l.b.no_gravity = sc.name.find("no_gravity") != std::string::npos;  // (...and so do those summoned with NoGravity)
+            l.b.fire_ticks = s0.fire;                                          // Fire in the summon
             // Entity.fireImmune: the type's - and an item's stack may be one that does not burn.
             l.b.fire_immune = gp::kEntity[sc.type].fire_immune || sc.fireproof;
             l.effects = sc.effects;
@@ -370,6 +390,12 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
         }
     }
     std::sort(live.begin(), live.end(), [](const Live& a, const Live& b) { return a.ent->id < b.ent->id; });
+    // The ground about the bot: what is drawn to it crosses chunks nothing of the recording stands in.
+    if (ticking.has_bot)
+        for (i32 dx = -1; dx <= 1; ++dx)
+            for (i32 dz = -1; dz <= 1; ++dz)
+                dim.ticking((static_cast<i32>(std::floor(ticking.bot[0])) >> 4) + dx,
+                            (static_cast<i32>(std::floor(ticking.bot[2])) >> 4) + dz);
 
     char text[512];
     for (u32 t = 1; t < ticks; ++t) {
@@ -412,6 +438,19 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                         l.asleep = phys::item_rests(world, l.m, l.b, t, l.ent->id, l.rest);
                     break;
                 case Kind::kTnt: phys::tnt_tick(world, l.m, l.b); break;
+                case Kind::kOrb: {
+                    // Game::orb_follows, of the one player a recording has: the one it follows while that
+                    // is within eight blocks, the nearest within eight blocks otherwise.
+                    const double dx = ticking.bot[0] - l.m.pos[0], dy = ticking.bot[1] - l.m.pos[1],
+                                 dz = ticking.bot[2] - l.m.pos[2];
+                    const double d2 = dx * dx + dy * dy + dz * dz;
+                    l.following = ticking.has_bot && (l.following ? !(d2 > 64.0) : d2 < 64.0);
+                    // "followingPlayer.getY() + (double) followingPlayer.getEyeHeight() / 2.0": a player on its feet
+                    const double toward[3] = {ticking.bot[0], ticking.bot[1] + static_cast<double>(1.62f) / 2.0, ticking.bot[2]};
+                    fate = phys::orb_tick(world, l.m, l.b, l.following ? toward : nullptr, any_random, nullptr);
+                    l.b.needs_sync = l.b.sync_position = false;
+                    break;
+                }
                 case Kind::kFallingBlock: {
                     // FallingBlockEntity.tick as Game::tick_falling runs it: on the ground it is a block
                     // again, or broken - gone either way; in the air it is slowed (Entity.getAirDrag).
@@ -450,6 +489,12 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             if (l.sc->kind == Kind::kItem) {
                 l.health -= l.b.burned ? 1 : 0;
                 l.health -= 4 * static_cast<i32>(l.b.lava_hurts);
+                if (l.health <= 0) fate = phys::Fate::kGone;
+            }
+            // ...and so has an orb (ExperienceOrb.hurtServer; Game::tick_orb).
+            if (l.sc->kind == Kind::kOrb) {
+                l.health -= l.b.burned ? 1 : 0;
+                for (u32 i = 0; i < l.b.lava_hurts && l.health > 0; ++i) l.health -= 4;
                 if (l.health <= 0) fate = phys::Fate::kGone;
             }
             // (Game::tick_living: what a tick hurt, what counts a hit down, what holds its breath or has lost some, does not
@@ -567,7 +612,9 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             bool same = l.b.on_ground == want.on_ground && same_double(l.b.fall_distance, want.fall);
             for (u32 a = 0; a < 3; ++a)
                 same = same && same_double(l.m.pos[a], want.pos[a]) && same_double(l.m.vel[a], want.vel[a]);
-            if (l.sc->burns) same = same && l.b.fire_ticks == want.fire && (l.sc->kind != Kind::kItem || l.health == want.health);
+            if (l.sc->burns)
+                same = same && l.b.fire_ticks == want.fire &&
+                       ((l.sc->kind != Kind::kItem && l.sc->kind != Kind::kOrb) || l.health == want.health);
             if (l.sc->lives && !(l.life == want.life && l.air == want.air && l.vitals.hurt_time == want.hurt_time)) {
                 std::snprintf(text, sizeof text,
                               "tick %u, entity %d:\n      vanilla health %.9g air %d hurt time %d\n      here    health %.9g air "
@@ -586,7 +633,8 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 "      here    pos (%.17g, %.17g, %.17g) vel (%.17g, %.17g, %.17g) ground %d fall %.17g fire %d health %d",
                 t, l.ent->id, want.pos[0], want.pos[1], want.pos[2], want.vel[0], want.vel[1], want.vel[2], want.on_ground,
                 want.fall, want.fire, want.health, l.m.pos[0], l.m.pos[1], l.m.pos[2], l.m.vel[0], l.m.vel[1], l.m.vel[2],
-                l.b.on_ground, l.b.fall_distance, l.b.fire_ticks, l.sc->kind == Kind::kItem ? l.health : 0);
+                l.b.on_ground, l.b.fall_distance, l.b.fire_ticks,
+                l.sc->kind == Kind::kItem || l.sc->kind == Kind::kOrb ? l.health : 0);
             if (diffs[l.scenario].empty()) diffs[l.scenario] = text;
             l.done = true;  // what follows a difference is not worth reading
         }
@@ -796,6 +844,37 @@ TEST(Physics, ReplaysThePowderSnowAVanillaServerRecorded) {
         }
         std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
     }
+}
+
+// Experience orbs (ExperienceOrb.tick): the fall at their own gravity and the bounce at its end, a throw, ice, slime,
+// honey, a wall, a cobweb; the way up under water and a current; fire and lava and the five points they take; and
+// the pull of a player within eight blocks - on the ground, through the air, into reach and out of it.
+TEST(Physics, ReplaysTheOrbsAVanillaServerRecorded) {
+    Ticking ticking;
+    const std::vector<Scenario> scenarios = load_vectors(ticking, kOrbVectors);
+    ASSERT_GE(scenarios.size(), 35u);
+    ASSERT_TRUE(ticking.has_bot);
+    std::vector<std::string> diffs;
+    replay(scenarios, ticking, diffs);
+    u32 states = 0, failed = 0, gone = 0, followed = 0;
+    for (usize i = 0; i < scenarios.size(); ++i) {
+        EXPECT_EQ(scenarios[i].kind, Kind::kOrb) << scenarios[i].name;
+        for (const Entity& e : scenarios[i].entities) {
+            states += static_cast<u32>(e.states.size());
+            gone += e.states.back().gone;
+            // Drawn to the bot: nearer to it at the end than at the beginning.
+            const auto far = [&](const State& s) {
+                return std::hypot(s.pos[0] - ticking.bot[0], s.pos[1] - ticking.bot[1], s.pos[2] - ticking.bot[2]);
+            };
+            followed += scenarios[i].name.starts_with("orb_follow_") && far(e.states.back()) < far(e.states.front()) - 1.0;
+        }
+        if (diffs[i].empty()) continue;
+        ++failed;
+        ADD_FAILURE() << scenarios[i].name << ": " << diffs[i];
+    }
+    EXPECT_GE(gone, 1u) << "no orb burned up: the recording is of something else";
+    EXPECT_GE(followed, 4u) << "hardly any orb was drawn to the bot";
+    std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
 }
 
 // ...and the same with what may rest resting: nothing in a column of bubbles is skipped that would have moved.

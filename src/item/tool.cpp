@@ -140,6 +140,43 @@ void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>&
     }
 }
 
+namespace {
+
+// EnchantmentValueEffect.process, of the kinds the tables hold (SetValue, AddValue, MultiplyValue).
+float value_effect(const mining::Value& v, i32 level, float value) {
+    const float by = level_value(v.value, level);
+    switch (v.op) {
+        case mining::value_effect::kSet: return by;
+        case mining::value_effect::kAdd: return value + by;
+        default: return value * by;
+    }
+}
+
+}  // namespace
+
+i32 block_experience(const ItemStack& tool, i32 amount) {
+    if (LIKELY(!tool.enchanted())) return amount;
+    float value = static_cast<float>(amount);
+    for (const mining::Value& v : mining::kBlockExperience)
+        if (const u32 level = tool.enchantment_level(v.enchantment)) value = value_effect(v, static_cast<i32>(level), value);
+    return static_cast<i32>(value);  // MutableFloat.intValue
+}
+
+u32 repairs_with_xp(const ItemStack& stack, u32 slot) {
+    if (LIKELY(!stack.enchanted())) return 0;
+    u32 n = 0;
+    for (const mining::Value& v : mining::kRepairWithXp) n += ((v.slots >> slot) & 1) && stack.enchantment_level(v.enchantment);
+    return n;
+}
+
+i32 durability_from_xp(const ItemStack& stack, i32 amount) {
+    float value = static_cast<float>(amount);
+    if (stack.enchanted())
+        for (const mining::Value& v : mining::kRepairWithXp)
+            if (const u32 level = stack.enchantment_level(v.enchantment)) value = value_effect(v, static_cast<i32>(level), value);
+    return std::max(0, static_cast<i32>(value));  // "Math.max(0, modifiedDurability.intValue())"
+}
+
 i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user) {
     if (LIKELY(!stack.enchanted())) return amount;
     float change = static_cast<float>(amount);

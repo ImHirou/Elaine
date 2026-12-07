@@ -288,6 +288,17 @@ TEST(Packets, HealthAndDeathLayoutsAreTheJars) {
         EXPECT_EQ(r.f32(), 5.0f);
         EXPECT_TRUE(r.done());
     }
+    {  // ClientboundSetExperiencePacket: "writeFloat(experienceProgress); writeVarInt(experienceLevel);
+       // writeVarInt(totalExperience)"
+        // - the level before the total, though the class's fields and its constructor have them the other way round.
+        cb::SetExperience packet{};
+        packet.progress = 0.25f, packet.total = 1395, packet.level = 30;
+        Reader r = encoded(packet);
+        EXPECT_EQ(r.f32(), 0.25f);
+        EXPECT_EQ(r.varint(), 30u);
+        EXPECT_EQ(r.varint(), 1395u);
+        EXPECT_TRUE(r.done());
+    }
     {  // ClientboundChangeDifficultyPacket: Difficulty.STREAM_CODEC (the id, a VarInt), boolean locked
         Reader r = encoded(cb::ChangeDifficulty{3, true});
         EXPECT_EQ(r.varint(), 3u);

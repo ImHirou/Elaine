@@ -83,6 +83,7 @@ EQUIPMENT_SLOT = _constants("entities.hpp", "proto::gen::equipment_slot")
 SWING = _constants("entities.hpp", "proto::gen::swing_animation")   # SwingAnimationType ids: SWING["kWhack"]
 TNT_DATA = _constants("entities.hpp", "primed_tnt")     # entity-data accessors of primed TNT: TNT_DATA["kFuse"]
 FALLING_DATA = _constants("entities.hpp", "falling_block")   # ...of a falling block: FALLING_DATA["kStartPos"]
+ORB_DATA = _constants("entities.hpp", "experience_orb")      # ...of an experience orb: ORB_DATA["kValue"]
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
@@ -502,6 +503,10 @@ class Client:
         self.own_velocity = None    # set_entity_motion about the player itself: what a hit made of its velocity
         self.health = self.food = self.saturation = None
         self.health_log: list[tuple] = []      # every set_health: (health, food, saturation)
+        # Its experience as the server has said it (set_experience: handleSetExperience ->
+        # LocalPlayer.setExperienceValues): (how far into its level, all of it, its level); every such packet.
+        self.xp = None
+        self.xp_log: list[tuple] = []
         # The effects the client knows of an entity - its own, mostly: a vanilla server tells nobody
         # else's - as handleUpdateMobEffect keeps them: {entity id: {effect id: (amplifier, duration, flags)}},
         # flags 1 ambient, 2 visible, 4 show icon. And every such packet as it came:
@@ -607,6 +612,10 @@ class Client:
         if name == "set_health":
             self.health, self.food, self.saturation = r.f32(), r.varint(), r.f32()
             self.health_log.append((self.health, self.food, self.saturation))
+        elif name == "set_experience":      # ClientboundSetExperiencePacket: float progress, VarInt level, VarInt total
+            progress, level, total = r.f32(), r.svarint(), r.svarint()
+            self.xp = (progress, total, level)      # (as the class has them, and LocalPlayer.setExperienceValues takes them)
+            self.xp_log.append(self.xp)
         elif name == "update_mob_effect":   # ClientboundUpdateMobEffectPacket: entity, effect, amplifier, duration, flags
             eid, effect, amplifier, duration, flags = r.varint(), r.varint(), r.varint(), r.svarint(), r.u8()
             assert eid == self.entity_id or eid in self.entities, f"update_mob_effect for unknown entity {eid}"
@@ -999,7 +1008,7 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
-HEALTH_PACKETS = {"set_health", "update_mob_effect", "remove_mob_effect", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
+HEALTH_PACKETS = {"set_health", "set_experience", "update_mob_effect", "remove_mob_effect", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}
 
 
@@ -1424,7 +1433,9 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.f32()
         elif ser == SERIALIZER["kBoolean"]:
             value = r.bool()
-        elif ser in (SERIALIZER["kInt"], SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"]):
+        elif ser == SERIALIZER["kInt"]:                 # (a VarInt of an int: a score may be less than nothing)
+            value = r.svarint()
+        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"]):
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)

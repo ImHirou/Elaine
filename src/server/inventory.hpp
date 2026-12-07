@@ -29,7 +29,7 @@
 //
 // Not here yet: what items do when clicked onto each other (bundles) - such a click is handled
 // like any other, and the slot packets that follow put the client right; the recipe book
-// (place_recipe); the experience a furnace's result gives.
+// (place_recipe).
 #pragma once
 
 #include <vector>
@@ -60,6 +60,9 @@ struct Effect {
         kEquipSound,     // LivingEntity.onEquipItem: armour or a shield went on
         kInventorySlot,  // Inventory.createInventoryUpdatePacket: tell the client this slot (set_player_inventory)
         kSetSlot,        // CraftingMenu.slotChangedCraftingGrid: the result slot, sent the moment the grid changes
+        // FurnaceResultSlot.checkTakeAchievements: something was taken out of the furnace that is open - the
+        // experience its recipes have earned lies at the taker's feet (awardUsedRecipesAndPopExperience)
+        kFurnaceTaken,
     };
     Kind kind;
     bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
@@ -75,6 +78,7 @@ struct Effect {
     static Effect inventory_slot(u32 index, ItemStack now) {
         return {kInventorySlot, false, false, static_cast<u8>(index), 0, std::move(now)};
     }
+    static Effect furnace_taken() { return {kFurnaceTaken, false, false, 0, 0, {}}; }
     static Effect set_slot(u32 container, u32 state, ItemStack now) {
         return {kSetSlot, false, false, static_cast<u8>(container), static_cast<u16>(state), std::move(now)};
     }

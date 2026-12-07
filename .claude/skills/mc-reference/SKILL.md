@@ -82,6 +82,7 @@ class names containing `$` (`'…ClientboundPlayerInfoUpdatePacket$Action'`).
 | `ClientboundPlayerChatPacket` | VarInt global index (the server's count per recipient, from 0), sender UUID, VarInt index, optional 256-byte signature (no length), `SignedMessageBody.Packed` (content of 256 chars, long ms, long salt, VarInt count of at most 20 packed signatures: VarInt id + 1, or 0 and the 256 bytes), optional component, `FilterMask` (VarInt type; 2 is followed by a `BIT_SET`), `ChatType.Bound` (holder: registry id + 1; the name; an optional target name) - `proto::cb::PlayerChatTail` |
 | `ClientboundSetTimePacket` | long game time, then a map: VarInt count x (VarInt `world_clock` id, `ClockNetworkState`: **VarLong** total ticks, float partial tick, float rate - 0 for a clock that stands). No day time, no "tick day time" flag: 26.x has clocks - `proto::cb::SetTime` |
 | `ClientboundCommandSuggestionsPacket` | VarInt id, VarInt start, VarInt length (chars, in the line as the client sent it), VarInt count x (string, optional tooltip component) |
+| `ClientboundSetExperiencePacket` | float progress, VarInt **level**, VarInt total - the class's fields and constructor have total before level. `codec` prints fields in declaration order and a `write` as types only: for neighbours of one type read `pseudo` (it was caught by `command_probe.py -k experience`, not by reading) - `proto::cb::SetExperience` |
 | `ClientboundUpdateAttributesPacket` | VarInt entity, VarInt count (at most 128) x (`AttributeSnapshot`: the attribute's id in `minecraft:attribute` as a VarInt, double base, VarInt n x (identifier, double amount, VarInt operation id)) - the base and *all* modifiers of each attribute named; the client replaces what it had, and throws for an entity that is not alive - `proto::cb::UpdateAttributes` |
 | `ServerboundChatCommandSignedPacket` | command, long timestamp, long salt, up to 8 x (argument name of 16 chars, 256-byte signature), then `LastSeenMessages.Update`: VarInt offset, 20 bits as 3 bytes, a checksum byte |
 
@@ -323,6 +324,10 @@ The vanilla server takes `--world <name>` (and `--universe <dir>`): another worl
   other parser puts it back in front), the empty string `MutableComponent.append` drops, and the second, absolute
   `player_position` a server sends when a confirmed teleport does not match were found. The bot is opped from the
   console after it joined: asked to op a name it has not seen, vanilla looks it up at Mojang.
+- An experience orb looks for `getNearestPlayer(this, 8.0)`, which `pseudo` shows as a call with a last argument `0`: that
+  is `false` - the overload with `filterOutCreative`, whose predicate is `EntitySelector.NO_SPECTATORS` - not "no
+  predicate". Which overload a call is, is the descriptor of its `invoke*` (`mcgen.py javap <class> --method <name>`:
+  `(DDDDZ)`).
 - `tools/vanilla/physics_probe.py`: what vanilla *computes*, not what it sends - positions and velocities of
   entities as exact doubles, tick by tick (`record`: `/tick freeze`, `/tick step 1`, `/data get entity`, whose
   decimals are the shortest that name the double). It starts the server itself. What it taught: a step is only

@@ -96,6 +96,7 @@ Furnace::Ticked Furnace::tick() {
                             items[kFuel] = ItemStack(proto::gen::item::kWaterBucket, 1);
                         input.shrink(1);
                         if (input.empty()) input = {};
+                        out.cooked = static_cast<u16>(recipe.recipe + 1);  // setRecipeUsed(recipe)
                     }
                 } else {
                     cook = 0;

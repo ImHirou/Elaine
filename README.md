@@ -19,24 +19,25 @@ is compared with a real vanilla server before it is called done.
 | ✅ Done                      | 🚧 In progress      | ⬜ Planned            |
 | --------------------------- | ------------------- | -------------------- |
 | Protocol 26.3               | Blocks (1068/1286)  | Mob AI               |
-| Encryption                  | Commands (32)       | Mob spawning         |
+| Encryption                  | Commands (33)       | Mob spawning         |
 | Chunks & light              | Block entities      | Redstone             |
 | World saving                | Recipes (1235/1266) | Nether               |
 | Anvil worldtype import      | Enchantments        | The End              |
 | Physics                     |                     | Weather              |
-| Entity tracking             |                     | Experience           |
-| Inventory                   |                     | Projectiles          |
-| Fluids                      |                     | Vehicles             |
-| Game modes                  |                     | Brewing & enchanting |
-| Combat                      |                     | Advancements         |
-| Mob effects                 |                     | Secure chat          |
-| Attributes                  |                     | Lua plugins          |
-| Day & night                 |                     | Proxy support        |
-| Chat                        |                     | Whitelist & bans     |
-| Windows support             |                     | RCON                 |
+| Entity tracking             |                     | Projectiles          |
+| Inventory                   |                     | Vehicles             |
+| Fluids                      |                     | Brewing & enchanting |
+| Game modes                  |                     | Advancements         |
+| Combat                      |                     | Secure chat          |
+| Mob effects                 |                     | Lua plugins          |
+| Attributes                  |                     | Proxy support        |
+| Day & night                 |                     | Whitelist & bans     |
+| Chat                        |                     | RCON                 |
+| Windows support             |                     |                      |
 | Terrain generation          |                     |                      |
 | Structures (48/48)          |                     |                      |
 | Loot tables & treasure maps |                     |                      |
+| Experience                  |                     |                      |
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md).
 

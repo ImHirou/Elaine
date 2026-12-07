@@ -27,7 +27,7 @@ constexpr double kMotionTolerance = 1.0E-7;
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
 // (...and the bed of what sleeps: eleven.)
-constexpr usize kDataEntriesMax = 12 * cb::kEntityDataEntryMax + 6 * 14 + 11;
+constexpr usize kDataEntriesMax = 13 * cb::kEntityDataEntryMax + 6 * 14 + 11;  // (...and a player's score)
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -262,6 +262,7 @@ u32 Tracker::non_default(u32 e) const {
         if (c->bits & cold::kEffectAmbience) mask |= bit_of(ed::living_entity::kEffectAmbience);
         if (c->bits & cold::kSleeping) mask |= bit_of(ed::living_entity::kSleepingPos);
         if (c->absorption != 0.0f && e < s_.players()) mask |= bit_of(ed::player::kPlayerAbsorption);
+        if (c->score != 0 && e < s_.players()) mask |= bit_of(ed::player::kScore);
         if (s_.type[e] == entity_type::kArmorStand) {
             if (c->bits & (cold::kShowArms | cold::kNoBasePlate | cold::kMarker)) mask |= bit_of(ed::armor_stand::kClientFlags);
             for (u32 i = 0; i < 6; ++i)
@@ -282,6 +283,8 @@ u32 Tracker::non_default(u32 e) const {
         if (s_.fuse[e] != kDefaultFuse) mask |= bit_of(ed::primed_tnt::kFuse);
     } else if (s_.type[e] == entity_type::kFallingBlock) {
         if (s_.start_pos[e] != 0) mask |= bit_of(ed::falling_block::kStartPos);
+    } else if (s_.type[e] == entity_type::kExperienceOrb) {
+        if (s_.fuse[e] != 0) mask |= bit_of(ed::experience_orb::kValue);  // (ExperienceOrb.DEFAULT_VALUE)
     }
     return mask;
 }
@@ -350,6 +353,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             p = cb::put_entity_varint(p, ed::primed_tnt::kFuse, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
         return p;
     }
+    if (s_.type[e] == entity_type::kExperienceOrb) {  // its value: which of the eleven orbs a client draws
+        if (mask & bit_of(ed::experience_orb::kValue))
+            p = cb::put_entity_varint(p, ed::experience_orb::kValue, ed::serializer::kInt, static_cast<u32>(s_.fuse[e]));
+        return p;
+    }
     if (s_.type[e] == entity_type::kFallingBlock) {
         if (mask & bit_of(ed::falling_block::kStartPos))
             p = cb::put_entity_block_pos(p, ed::falling_block::kStartPos, s_.start_pos[e]);
@@ -361,6 +369,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
         p = cb::put_entity_byte(p, ed::avatar::kPlayerModeCustomisation, s_.skin_parts[e]);
     if (UNLIKELY(mask & bit_of(ed::player::kPlayerAbsorption)) && e < s_.players())
         p = cb::put_entity_float(p, ed::player::kPlayerAbsorption, s_.absorption(e));
+    if (UNLIKELY(mask & bit_of(ed::player::kScore)) && e < s_.players())
+        p = cb::put_entity_varint(p, ed::player::kScore, ed::serializer::kInt, static_cast<u32>(s_.score(e)));
     return p;
 }
 

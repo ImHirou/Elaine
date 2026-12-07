@@ -198,6 +198,13 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.item_age = number(tag, "Age", 0);
         out.pickup_delay = number(tag, "PickupDelay", 0);
         out.item_health = number(tag, "Health", 5);
+    } else if (type == entity_type::kExperienceOrb) {
+        // ExperienceOrb.readAdditionalSaveData: three shorts, and a count that is one where it is no positive number.
+        out.orb_health = static_cast<i16>(number(tag, "Health", 5));
+        out.orb_age = static_cast<i16>(number(tag, "Age", 0));
+        out.orb_value = static_cast<i16>(number(tag, "Value", 0));
+        const nbt::Tag count = tag.get("Count");
+        out.orb_count = count.numeric() && count.as_int() > 0 ? count.as_int() : 1;  // ExtraCodecs.POSITIVE_INT
     } else if (type == entity_type::kTnt) {
         out.fuse = number(tag, "fuse", 80);
     } else if (type == entity_type::kFallingBlock) {
@@ -314,6 +321,9 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
         slot = add_falling(uuid, read.falling, x, y, z, read.falling_time, false);
         falling_[slot].drop_item = read.drop_item;
         falling_[slot].cancel_drop = read.cancel_drop;
+    } else if (type == entity_type::kExperienceOrb) {
+        const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
+        slot = add_orb(uuid, yaw, x, y, z, 0, 0, 0, read.orb_value, read.orb_count, read.orb_age, read.orb_health);
     } else {
         slot = summon(type, x, y, z, yaw);
         if (type == entity_type::kTnt) ents_.set_fuse(ents_.by_slot(slot), read.fuse);

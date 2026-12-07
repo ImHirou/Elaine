@@ -20,7 +20,8 @@
 //                      kind 4 sign:    u8 flags (1 waxed, 2 allow_op_features), its front text and its
 //                                      back text (VarInt n + n bytes each: SignText.STREAM_CODEC, n = 0
 //                                      for an empty side), then a kept tag. Of any of the four signs
-//   entities         u8 version (4; 3 has no attributes, 2 no tag behind a record either, 1 no kind 4), then until the end
+//   entities         u8 version (5; 4 has no kind 5, 3 no attributes, 2 no tag behind a record either, 1 no kind 4), then until
+//   the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
 //                      float yaw, pitch, head yaw, u8 flags (1 on the ground, 2 no gravity),
 //                      double fall distance
@@ -28,6 +29,7 @@
 //                      kind 2 tnt:     i16 fuse
 //                      kind 3 other:   nothing more
 //                      kind 4 falling: VarInt block state, i32 time, u8 flags (1 DropItem, 2 CancelDrop)
+//                      kind 5 orb:     i16 value, i32 count, i16 age, i16 health (ExperienceOrb.addAdditionalSaveData)
 //                      then what a tag said of it (VarInt n + n bytes: a compound, n = 0 for nothing),
 //                      and - of kind 3 - its attributes (VarInt n + n bytes: entity::Attributes::save)
 //   a stack          as a client sends one (ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC), and read
@@ -372,9 +374,10 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
         const u32 type = ents_.type[row];
         const bool is_item = slot < item_of_slot_.size() && item_of_slot_[slot] != kNone;
         const bool is_falling = slot < falling_.size() && falling_[slot].alive;
+        const bool is_orb = slot < orbs_.size() && orbs_[slot].alive;
         const phys::Body* body = slot < movers_.size() && movers_[slot].kind != gp::kMoverNone ? &movers_[slot].body : nullptr;
         u8* p = out.reserve(1 + kVarIntMaxBytes + 16 + 48 + 12 + 1 + 8);
-        p = put_u8(p, is_item ? kItem : is_falling ? kFalling : type == entity_type::kTnt ? kTnt : kOther);
+        p = put_u8(p, is_item ? kItem : is_falling ? kFalling : is_orb ? kOrb : type == entity_type::kTnt ? kTnt : kOther);
         p = put_varint(p, type);
         p = put_uuid(p, ents_.uuid[row]);
         p = put_f64(put_f64(put_f64(p, ents_.x[row]), ents_.y[row]), ents_.z[row]);
@@ -401,6 +404,13 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
             p = put_varint(p, ents_.block_state[row]);
             p = put_be32(p, static_cast<u32>(f.time));
             out.commit(put_u8(p, static_cast<u8>((f.drop_item ? kDropItem : 0) | (f.cancel_drop ? kCancelDrop : 0))));
+        } else if (is_orb) {
+            const Orb& orb = orbs_[slot];
+            p = out.reserve(10);
+            p = put_be16(p, static_cast<u16>(static_cast<i16>(ents_.fuse[row])));
+            p = put_be32(p, static_cast<u32>(orb.count));
+            p = put_be16(p, static_cast<u16>(orb.age));
+            out.commit(put_be16(p, static_cast<u16>(orb.health)));
         } else if (type == entity_type::kTnt) {
             out.commit(put_be16(out.reserve(2), static_cast<u16>(ents_.fuse[row])));
         }
@@ -416,7 +426,7 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
         put_counted(out, {told.data, told.len});
         // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
         // for what has none or was never asked for one.
-        if (is_item || is_falling || type == entity_type::kTnt) continue;
+        if (is_item || is_falling || is_orb || type == entity_type::kTnt) continue;
         told.clear();
         if (living && (ents_.attrs.touched(slot) || ents_.attrs.implicit_bonus(slot))) ents_.attrs.save(slot, told);
         put_counted(out, {told.data, told.len});
@@ -445,6 +455,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         i8 health = 0;
         u32 falling_state = 0, falling_flags = 0;
         i32 falling_time = 0;
+        i32 orb_value = 0, orb_count = 1, orb_age = 0, orb_health = 5;
         if (record == kItem) {
             const item::Verdict v = item::read_untrusted(r, stack);
             age = r.be16(), delay = r.be16(), health = static_cast<i8>(r.u8v());
@@ -455,6 +466,11 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             falling_state = r.varint();
             falling_time = static_cast<i32>(r.be32());
             falling_flags = r.u8v();
+        } else if (record == kOrb) {
+            orb_value = static_cast<i16>(r.be16());
+            orb_count = static_cast<i32>(r.be32());
+            orb_age = static_cast<i16>(r.be16());
+            orb_health = static_cast<i16>(r.be16());
         } else if (record != kOther) {
             r.ok = false;
         }
@@ -481,6 +497,13 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             tracker_.created_with_velocity(row);
             falling_[slot].drop_item = (falling_flags & kDropItem) != 0;
             falling_[slot].cancel_drop = (falling_flags & kCancelDrop) != 0;
+        } else if (record == kOrb || type == entity_type::kExperienceOrb) {
+            // (A count that is none is one, as ExperienceOrb reads it; an age past its end ends it with its first
+            // tick. One that was kept before orbs were anything here - a record of the kind "other" - is worth
+            // nothing, as a tag without its numbers makes it.)
+            if (type != entity_type::kExperienceOrb) continue;
+            slot = add_orb(uuid, yaw, x, y, z, vx, vy, vz, orb_value, orb_count > 0 ? orb_count : 1, std::max(orb_age, 0),
+                           orb_health);
         } else {
             entity::Store::Moves moved;
             const u32 row = tracker_.spawn(type, false, uuid, x, y, z, yaw, pitch, moved);

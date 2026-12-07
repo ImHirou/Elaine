@@ -309,9 +309,10 @@ void Menu::grid_changed(const Ctx& cx) {
 // ingredient is used up, and what an ingredient leaves behind (a bucket) takes its place - or
 // goes to the inventory when the cell still holds something else.
 //
-// A furnace's result would hand out the experience its recipes have earned here
-// (FurnaceResultSlot.checkTakeAchievements); there are no experience orbs yet.
+// A furnace's result hands out the experience its recipes have earned (FurnaceResultSlot.onTake
+// and onQuickCraft: checkTakeAchievements) - whatever was taken, and however little of it.
 void Menu::on_take(i32 slot, const Ctx& cx) {
+    if (kind_of(slot) == SlotKind::kOutput) cx.fx.push_back(Effect::furnace_taken());
     if (kind_of(slot) != SlotKind::kResult) return;
     const bool table = kind_ == Kind::kCrafting;
     ItemStack* grid = table ? table_ : craft;

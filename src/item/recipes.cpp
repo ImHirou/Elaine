@@ -190,7 +190,15 @@ Smelting cooking(Cooker type, u32 item) {
     const u16 at = index().cook[static_cast<u32>(type)][item];
     if (!at) return {};
     const rc::Cooking& s = rc::kCooking[at - 1];
-    return {s.result, s.count, s.ticks, s.experience};
+    return {s.result, s.count, s.ticks, s.experience, static_cast<u16>(at - 1)};
+}
+
+std::string_view cooking_name(u32 recipe) { return rc::kCookingNames[recipe]; }
+
+float cooking_experience(std::string_view name) {
+    for (u32 i = 0; i < rc::kCookingCount; ++i)
+        if (name == rc::kCookingNames[i]) return rc::kCooking[i].experience;
+    return -1.0f;
 }
 
 u32 fuel_ticks(const ItemStack& s, bool fast) {

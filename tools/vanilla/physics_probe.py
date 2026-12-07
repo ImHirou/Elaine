@@ -24,7 +24,9 @@ server's physics and compares bits.
 
 The scenarios are in lots, each a recording of its own (`--only '^hurt_'`, then `emit` into its
 file): the plain ones (physics_vectors.bin), falling blocks, what is in a fluid or on fire, what
-has attributes of its own, and - physics_hurt.bin - what a tick takes of something that has
+has attributes of its own, experience orbs (`--only '^orb_'` into physics_orbs.bin: the bot stands
+where a recording's orbs are drawn to it, and one it takes is cut off the recording a little before
+that), and - physics_hurt.bin - what a tick takes of something that has
 health: there every state has `Health`, `Air`, `HurtTime` and `DeathTime` too, the mobs are
 summoned so that nothing but the world hurts them, and one that dies is gone from the recording
 in that tick (no selector finds the dying). Where the world is peaceful the probe puts the
@@ -95,7 +97,7 @@ def fixed(v: float) -> str:
 @dataclass
 class Sc:
     name: str
-    kind: str                       # item | tnt | armor_stand | pig | falling_block
+    kind: str                       # item | tnt | armor_stand | pig | falling_block | experience_orb | any other type
     pos: tuple                      # relative to the plot's origin: the block above the middle of its floor
     motion: tuple = (0.0, 0.0, 0.0)
     blocks: tuple = ()              # (dx, dy, dz, "minecraft:ice[...]"), relative likewise
@@ -812,6 +814,73 @@ def scenarios() -> list[Sc]:
     # (One that is in the snow climbs out of it - ClimbOnTopOfPowderSnowGoal, a brain's: not recorded.)
     sn("endermite_on_top", "endermite", (0.5, 1.6, 0.5), blocks=drift(1), nbt=still, ticks=60)
     sn("giant_far", "giant", (0.5, 5.0, 0.5), blocks=drift(3), nbt="PersistenceRequired:1b", ticks=80)
+
+    # ------------------------------------------------------------------ experience orbs
+    # (`--only '^orb_'` into physics_orbs.bin.) ExperienceOrb.tick: gravity of 0.03 unless it is in a block, a bounce
+    # off the ground, the way up under water, the pull of a player within eight blocks. Each of another value, and
+    # fewer than forty of them: orbs of one value whose ids are the same modulo forty merge, which is no physics.
+    # What draws from its RandomSource is not recorded but for the tick an orb ends in: lava throws it about, and
+    # one that is stuck in a block with nobody to follow is shot out of it.
+    orb = "experience_orb"
+    orbs = [0]
+
+    def xp(name, pos, motion=(0.0, 0.0, 0.0), **kw):
+        orbs[0] += 1
+        kw["nbt"] = f"Value:{orbs[0]}s" + ("," + kw["nbt"] if kw.get("nbt") else "")
+        S.append(Sc("orb_" + name, orb, pos, motion, **kw))
+
+    xp("drop", (0.5, 3.0, 0.5), ticks=80)
+    xp("drop_offcentre", (0.3, 2.7, 0.81), ticks=70)
+    xp("drop_high", (0.5, 11.0, 0.5), (0.01, 0.0, 0.0), ticks=110)
+    xp("rest", (0.5, 0.0, 0.5), ticks=40)
+    xp("rest_moving", (0.2, 0.0, 0.5), (0.05, 0.0, 0.02), ticks=60)
+    xp("throw", (-2.2, 0.5, 0.3), (0.25, 0.2, 0.1), ticks=110)
+    xp("throw_negative", (2.1, 0.75, 0.6), (-0.21, 0.33, -0.17), ticks=110)
+    xp("throw_steep", (0.5, 0.1, 0.5), (0.02, 0.9, -0.03), ticks=110)
+    xp("hop", (0.5, 0.0, 0.5), (0.13, 0.4, -0.06), ticks=90)          # as one is made: up to 0.4 up, 0.2 sideways
+    xp("no_gravity", (0.5, 2.0, 0.5), (0.1, 0.05, 0.02), nbt="NoGravity:1b", ticks=80)
+    xp("slide_ice", (-2.5, 0.0, 0.5), (0.3, 0.0, 0.05), floor=ice, ticks=120)
+    xp("slime", (0.5, 4.0, 0.5), (0.02, 0.0, 0.0), floor="minecraft:slime_block", ticks=160)
+    xp("soul_sand", (-1.5, 1.5, 0.5), (0.12, 0.0, 0.04), floor="minecraft:soul_sand", ticks=90)
+    xp("honey_side", (1.2, 3.5, 0.5), blocks=column(0, 0, 0, 2, "minecraft:honey_block"), ticks=80)
+    xp("wall", (0.5, 0.2, 0.5), (0.4, 0.3, 0.05), blocks=column(2, 0, 0, 2, stone), ticks=80)
+    xp("ceiling", (0.5, 0.3, 0.5), (0.01, 0.6, 0.0), blocks=((0, 2, 0, stone),), ticks=70)
+    xp("edge", (0.3, 1.0, 0.5), (0.45, 0.0, 0.0), blocks=((0, 0, 0, stone),), ticks=90)
+    xp("onto_slab", (0.4, 3.0, 0.6), blocks=((0, 0, 0, "minecraft:stone_slab[type=bottom]"),), ticks=70)
+    xp("into_stairs", (-1.4, 0.35, 0.45), (0.22, 0.12, 0.01), blocks=((0, 0, 0, "minecraft:oak_stairs[facing=east,half=bottom]"),),
+       ticks=80)
+    xp("cobweb", (0.5, 4.0, 0.5), (0.05, 0.0, 0.02), blocks=((0, 1, 0, "minecraft:cobweb"), (0, 2, 0, "minecraft:cobweb")), ticks=160)
+    xp("floor_removed", (0.5, 0.0, 0.5), blocks=under, ticks=90, events=((30, 0, -1, 0, "minecraft:air"),))
+    # ...in water it rises while its eyes are under (0.425 over its feet), and a current carries it
+    xp("fluid_pool_drop", (0.5, 4.0, 0.5), blocks=pool(1, 2), ticks=140)
+    xp("fluid_pool_bottom", (0.3, 0.0, 0.6), blocks=pool(1, 2), ticks=120)
+    xp("fluid_pool_thrown", (-0.5, 0.8, 0.5), (0.3, 0.1, 0.12), blocks=pool(1, 2), ticks=120)
+    xp("fluid_channel", (-1.5, 0.3, 0.5), blocks=channel(), ticks=160)
+    xp("fluid_shaft", (0.5, 5.5, 0.5), blocks=shaft(4), ticks=120)
+    xp("fluid_water_comes_and_goes", (0.5, 0.0, 0.5), blocks=cell, ticks=140, events=((30, 0, 0, 0, W), (90, 0, 0, 0, "minecraft:air")))
+    # ...and burns: five points of health, one a second on fire
+    xp("fire", (0.5, 2.0, 0.5), nbt="Fire:50s", ticks=80)
+    xp("fire_dies", (0.5, 2.0, 0.5), nbt="Fire:130s", ticks=130)
+    xp("fluid_fire_into_water", (0.5, 3.0, 0.5), nbt="Fire:200s", blocks=pool(1, 2), ticks=80)
+    # (No lava: an orb whose feet are in a block of it is thrown about by chance every tick - before it is deep enough
+    # to be hurt, where it came from above: recorded, it hopped out of the pool unharmed.)
+    # ...and is drawn to a player within eight blocks - the bot, on the world's own ground - for as long as it stays
+    # that near: where it would touch the bot it is taken, in a tick of the bot's own, and the recording of it
+    # ends a little before (`emit`).
+    bx, by, bz = int(BOT_AT[0] - 0.5), int(BOT_AT[1]), int(BOT_AT[2] - 0.5)
+    near = dict(at=(bx, by, bz), floor=None)
+
+    def follow(name, pos, motion=(0.0, 0.0, 0.0), **kw):
+        xp("follow_" + name, pos, motion, **near, **kw)
+
+    follow("ground", (5.5, 0.0, 0.5), ticks=200)
+    follow("ground_diagonal", (-3.5, 0.0, -4.5), ticks=200)
+    follow("air", (4.5, 5.0, 2.5), ticks=120)
+    follow("thrown_past", (-5.5, 1.0, 3.5), (0.3, 0.3, -0.25), ticks=200)
+    follow("edge_of_reach", (0.5, 0.0, 8.4), (0.0, 0.0, -0.12), ticks=200)       # outside eight blocks, sliding in
+    follow("leaves", (0.5, 0.0, -6.5), (0.0, 0.5, -0.6), ticks=200)               # thrown out of reach: followed no more
+    follow("outside", (-8.5, 0.0, 0.5), ticks=40)
+    follow("above", (1.5, 7.2, 0.5), ticks=120)
     return S
 
 
@@ -1031,7 +1100,7 @@ def record(out_path: str, only: str | None) -> None:
         # a while before anything is summoned - a hundred ticks are three steps of lava - and
         # from here on no block of such a plot may change but by the scenario's own events:
         # the bot is told of every change.
-        steady = [sc for sc in scs if sc.name.startswith("fluid_")]
+        steady = [sc for sc in scs if sc.name.startswith(("fluid_", "orb_fluid_"))]
 
         def flowed() -> None:
             with bot.lock:
@@ -1187,7 +1256,8 @@ def record(out_path: str, only: str | None) -> None:
             v.cmd("kill @e[tag=phys]")
             for sc in scs:
                 ox, oy, oz = sc.origin
-                v.cmd(f"fill {ox - 3} {oy - 6} {oz - 3} {ox + 3} {oy + 12} {oz + 3} minecraft:air")
+                if oy - 6 >= -64:       # (a plot on the world's own ground has nothing of its own to take down)
+                    v.cmd(f"fill {ox - 3} {oy - 6} {oz - 3} {ox + 3} {oy + 12} {oz + 3} minecraft:air")
             if difficulty:
                 v.cmd(f"difficulty {difficulty}")
             v.cmd("tick unfreeze")
@@ -1201,7 +1271,7 @@ def record(out_path: str, only: str | None) -> None:
             bot.c.close()
         v.stop()
 
-    out = {"version": VERSION, "format": 5, "scenarios": [
+    out = {"version": VERSION, "format": 6, "bot": list(BOT_AT), "scenarios": [
         {"name": sc.name, "kind": sc.kind, "origin": sc.origin, "ticks": sc.ticks, "step_height": sc.step_height, "on_ground": sc.on_ground,
          "fireproof": sc.fireproof, "attributes": [list(a) for a in sc.attributes], "effects": [list(e) for e in sc.effects],
          "blocks": [list(b) for b in sorted(sc.abs_blocks)], "entities": sc.ents,
@@ -1213,7 +1283,7 @@ def record(out_path: str, only: str | None) -> None:
 
 # ----------------------------------------------------------------------------- emit
 
-KINDS = ["item", "tnt", "armor_stand", "pig", "falling_block", "living"]    # "living": any other type, by its name
+KINDS = ["item", "tnt", "armor_stand", "pig", "falling_block", "living", "experience_orb"]    # "living": any other type, by its name
 
 
 def emit(in_path: str, out_path: str) -> None:
@@ -1233,6 +1303,8 @@ def emit(in_path: str, out_path: str) -> None:
     v3 = rec.get("format", 1) >= 3
     v5 = rec.get("format", 1) >= 5      # (PHYSVEC5: `--only '^fx_'` into physics_effects.bin) and the effects a scenario's
                                         # entities were summoned with: name, amplifier, ticks - in the order given
+    v6 = rec.get("format", 1) >= 6      # (PHYSVEC6: `--only '^orb_'` into physics_orbs.bin) and where the bot stood: an orb
+                                        # within eight blocks of a player is drawn to it
     v4 = rec.get("format", 1) >= 4      # (PHYSVEC4: `--only '^hurt_'` into physics_hurt.bin) with every state what lives has of
                                         # health - a float - and of air, and how long it flinches and dies
 
@@ -1247,10 +1319,13 @@ def emit(in_path: str, out_path: str) -> None:
     recorded = [sc for sc in rec["scenarios"] if sc["name"] in known]    # (a scenario taken off the list since is left out)
     distance = int(re.search(r"^simulation-distance=(\d+)$", (SERVER_DIR / "server.properties").read_text(), re.M).group(1))
     forced = sorted({(sc["origin"][0] >> 4, sc["origin"][2] >> 4) for sc in recorded if known[sc["name"]].at is not None})
-    o = bytearray((b"PHYSVEC5" if v5 else b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else b"PHYSVEC2" if v2 else b"PHYSVEC1") +
+    o = bytearray((b"PHYSVEC6" if v6 else b"PHYSVEC5" if v5 else b"PHYSVEC4" if v4 else b"PHYSVEC3" if v3 else
+                   b"PHYSVEC2" if v2 else b"PHYSVEC1") +
                   struct.pack("<iiiI", int(BOT_AT[0] // 16), int(BOT_AT[2] // 16), distance, len(forced)))
     for cx, cz in forced:
         o += struct.pack("<iiii", cx - 1, cz - 1, cx + 1, cz + 1)
+    if v6:
+        o += struct.pack("<3d", *rec["bot"])
     o += struct.pack("<I", len(recorded))
     states = 0
     for sc in recorded:
@@ -1288,6 +1363,10 @@ def emit(in_path: str, out_path: str) -> None:
         keep = max([keep] + [when for when, *_ in events]) + 26
         for e in sc["entities"]:
             st = e["states"][:keep + 1]
+            # An orb the bot took: in which tick is the bot's own business (a player ticks while the game stands).
+            # The recording ends two ticks before it is seen to be gone.
+            if sc["name"].startswith("orb_follow_") and None in st:
+                st = st[:max(1, st.index(None) - 2)]
             o += struct.pack("<iI", e["id"], len(st))
             for s_ in st:
                 if s_ is None:

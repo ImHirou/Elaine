@@ -313,6 +313,7 @@ bool Game::invulnerable_to_base(u32 row, const DamageSource& source) const {
 bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const u32 type = ents_.type[row];
     if (!living(row)) {
+        if (type == entity_type::kExperienceOrb) return hurt_orb(row, source, damage);
         if (type != entity_type::kItem || invulnerable_to_base(row, source)) return false;  // (a falling block, a TNT: nothing)
         return hurt_item(row, source, damage);
     }
@@ -623,7 +624,13 @@ void Game::die(u32 row, const DamageSource& source) {
     entity::Vitals& v = vitals_of(row);
     if (v.dead) return;
     v.dead = true;  // handleKillingBlow
+    // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
+    // them entities: the row is found again after each.)
+    const entity::Handle self = ents_.handle(row);
     drop_death_loot(row, source);
+    if ((row = ents_.resolve(self)) == kNone) return;
+    drop_experience(row);
+    if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
 }
@@ -1038,8 +1045,14 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     message.encode(text_scratch_);
     send(pi, cb::PlayerCombatKill{ents_.net_id(pi), {text_scratch_.data, text_scratch_.len}});
     broadcast_system(message);
-    stop_using(pi);                               // LivingEntity.die
-    if (!players_[pi].spectator()) drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment (and no experience)
+    stop_using(pi);  // LivingEntity.die
+    if (!players_[pi].spectator()) {
+        drop_all(pi);  // dropAllDeathLoot: Player.dropEquipment...
+        // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a
+        // level, a hundred at most (Player.getBaseExperienceReward; the rule keep_inventory as it is made).
+        // What it had stays its own until it comes back as a new player (Game::respawn).
+        award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
+    }
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
     phys::Body& body = movers_[ents_.slot[pi]].body;  // clearFire, setTicksFrozen(0), setSharedFlagOnFire(false)
@@ -1111,6 +1124,8 @@ void Game::tick_player_health(u32 pi) {
         p.sent_food = p.food.level;
         p.sent_saturation_zero = empty;
     }
+    // ...and its experience, when what it has in all is another number than it was told.
+    if (UNLIKELY(p.xp.total != p.sent_xp)) send_experience(pi);
 }
 
 // MinecraftServer.setDifficulty: everyone is told. (Nothing locks it, and nothing but hunger asks

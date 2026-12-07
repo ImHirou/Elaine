@@ -102,7 +102,7 @@ INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInside
           "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
-MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock"]
+MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb"]
 # The attributes a living entity's tick reads (LivingEntity.getAttributeValue in travel, move and what they
 # call): src/phys takes them as values, of the entity's own instances. The methods that read them are among
 # MOVE_METHODS below, so a class that answers one of them by itself - a squid's gravity - is seen.
@@ -180,7 +180,7 @@ WATER_SLOW_DOWN = {"PolarBear": 0.98, "SkeletonHorse": 0.96}
 # hostile; an item is AMBIENT, a rabbit HOSTILE only as the killer rabbit, a variant nothing here is).
 SPLASHES = ["kSplashGeneric", "kSplashHostile", "kSplashAxolotl"]     # entity.generic.splash, entity.hostile.splash, entity.axolotl.splash
 SPLASH = {"Monster": "kSplashHostile", "Hoglin": "kSplashHostile", "Axolotl": "kSplashAxolotl"}
-SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "ItemEntity": 8, "Player": 7}
+SOUND_SOURCE = {"Monster": 5, "Hoglin": 5, "AbstractCubeMob": 5, "ItemEntity": 8, "ExperienceOrb": 8, "Player": 7}
 SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
@@ -525,6 +525,8 @@ struct Shape {
             mover = "kMoverTnt"
         elif chain[0] == "FallingBlockEntity":
             mover = "kMoverFallingBlock"
+        elif chain[0] == "ExperienceOrb":
+            mover = "kMoverOrb"             # (phys::kOrb, phys::orb_tick)
         elif "LivingEntity" in chain:
             if "ArmorStand" in chain:
                 mover = "kMoverArmorStand"

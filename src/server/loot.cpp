@@ -906,10 +906,16 @@ void Game::drop_resources(BlockState state, BlockPos pos, const ItemStack& tool,
     spawn_after_break(state, pos, tool);
 }
 
-// BlockState.spawnAfterBreak, of the classes that have one. (DropExperienceBlock's is experience:
-// there are no orbs here.)
-void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& tool) {
-    if (LIKELY(item::mining_hook_of(world::block_of(state)) != item::mining_hook::kInfested)) return;
+// BlockState.spawnAfterBreak, of the classes that have one: experience (`drop_experience`: not
+// of a block an explosion took that no player set off), or a silverfish.
+void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& tool, bool drop_experience) {
+    const u32 hook = item::mining_hook_of(world::block_of(state));
+    if (LIKELY(hook == item::mining_hook::kNone)) return;
+    if (hook == item::mining_hook::kExperience) {
+        if (drop_experience) drop_block_experience(state, pos, tool);
+        return;
+    }
+    if (hook != item::mining_hook::kInfested) return;
     // InfestedBlock: a silverfish comes out, unless the tool keeps it in. (Mob.spawnAnim, the puff
     // of smoke it comes in, is an entity event of an entity nobody was shown yet: not sent.)
     if (item::prevents_infested_spawns(tool) || ents_.size() >= entity::kMaxEntities) return;

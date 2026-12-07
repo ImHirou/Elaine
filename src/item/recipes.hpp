@@ -20,6 +20,8 @@
 // Tick thread only (results with components hold patches of item::patches()).
 #pragma once
 
+#include <string_view>
+
 #include "item/stack.hpp"
 
 namespace item {
@@ -38,12 +40,18 @@ struct Smelting {
     u8 count = 0;
     u16 ticks = 0;  // AbstractCookingRecipe.cookingTime
     float experience = 0;
+    u16 recipe = 0;  // which recipe it is: cooking_name(recipe), where there is a result
 };
 
 // RecipeManager.getRecipeFor(type, new SingleRecipeInput(stack)): by item alone - no cooking
 // ingredient looks at components.
 Smelting cooking(Cooker type, u32 item);
 inline Smelting smelting(u32 item) { return cooking(Cooker::kSmelting, item); }
+// The recipe's key ("minecraft:iron_ingot_from_smelting_iron_ore"): what a furnace keeps the recipes it has
+// used by (RecipesUsed) - and, of a key, what one use of that recipe gives of experience
+// (AbstractCookingRecipe.experience); below 0: no cooking recipe is called that.
+std::string_view cooking_name(u32 recipe);
+float cooking_experience(std::string_view name);
 // RecipePropertySet.FURNACE_INPUT / SMOKER_INPUT / BLAST_FURNACE_INPUT: AbstractFurnaceMenu.canSmelt.
 inline bool cookable(Cooker type, const ItemStack& s) { return cooking(type, s.item()).result != 0; }
 inline bool smeltable(const ItemStack& s) { return cookable(Cooker::kSmelting, s); }

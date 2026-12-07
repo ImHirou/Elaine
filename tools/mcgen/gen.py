@@ -30,6 +30,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       game's code adds (gen_attributes.py)
   damage.hpp          damage types with their tags, and what an entity type says of being hurt: its sounds,
                       its air, the tags the hurt path asks about (gen_damage.py)
+  experience.hpp      where experience comes from: what a mob that dies leaves, what a block that breaks
+                      gives (gen_experience.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -56,6 +58,7 @@ import gen_attributes
 import gen_combat
 import gen_damage
 import gen_effects
+import gen_experience
 import gen_food
 import gen_commands
 import gen_game
@@ -2686,6 +2689,7 @@ ENTITY_DATA_CLASSES = [
     ("item_entity", "net.minecraft.world.entity.item.ItemEntity", "entity"),
     ("primed_tnt", "net.minecraft.world.entity.item.PrimedTnt", "entity"),
     ("falling_block", "net.minecraft.world.entity.item.FallingBlockEntity", "entity"),
+    ("experience_orb", "net.minecraft.world.entity.ExperienceOrb", "entity"),
     ("mob", "net.minecraft.world.entity.Mob", "living_entity"),
     ("ageable_mob", "net.minecraft.world.entity.AgeableMob", "mob"),
     ("armor_stand", "net.minecraft.world.entity.decoration.ArmorStand", "living_entity"),
@@ -2986,6 +2990,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["attributes.hpp"] = gen_attributes.emit(hdr, d, static_regs, game)
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
+    tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

@@ -1016,6 +1016,20 @@ struct SetHealth {
     u8* encode(u8* p) const { return put_f32(put_varint(put_f32(p, health), food), saturation); }
 };
 
+// set_experience (ClientboundSetExperiencePacket): a player's own experience - how far into its
+// level (the bar), its level, all it has (which a client shows nowhere). On the wire in that
+// order: "writeFloat(experienceProgress); writeVarInt(experienceLevel); writeVarInt(totalExperience)" -
+// not the order of the class's fields and of its constructor, which have the total before the level.
+struct SetExperience {
+    static constexpr u32 kId = ids::play::cb::kSetExperience;
+    float progress;
+    i32 total, level;
+    usize bound() const { return 4 + 5 + 5; }
+    u8* encode(u8* p) const {
+        return put_varint(put_varint(put_f32(p, progress), static_cast<u32>(level)), static_cast<u32>(total));
+    }
+};
+
 // update_mob_effect (ClientboundUpdateMobEffectPacket): an effect of an entity as it is now - sent
 // to the entity's own client (and to whoever rides it): nobody else is told what effects an
 // entity has, only what its data shows of them. The effect by its id in minecraft:mob_effect

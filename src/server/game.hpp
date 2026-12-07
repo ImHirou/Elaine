@@ -31,6 +31,7 @@
 #include "proto/packets.hpp"
 #include "server/command.hpp"
 #include "server/console.hpp"
+#include "server/experience.hpp"
 #include "server/files.hpp"
 #include "server/food.hpp"
 #include "server/inventory.hpp"
@@ -219,6 +220,13 @@ class Game {
         i32 sent_food = -99999999;
         bool sent_saturation_zero = true;
         u32 ticks = 0;  // Entity.tickCount, of the ticks this body has had: what a peaceful world's regeneration goes by
+        // ---- experience (server/experience.hpp, server/experience.cpp): what it has, and what its
+        // client was last told it has in all (ServerPlayer.lastSentExp) - set_experience goes out when
+        // that is another, and a write that is to be told makes it one (kXpUnsent).
+        Experience xp;
+        static constexpr i32 kXpUnsent = -1;
+        i32 sent_xp = -99999999;
+        u8 take_xp_delay = 0;  // Player.takeXpDelay: the ticks until it takes another orb
         // ---- its arm (server/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
@@ -507,6 +515,46 @@ class Game {
         rng_ ^= rng_ >> 27;
         return rng_ * 0x2545F4914F6CDD1Dull;
     }
+
+    // ---- experience (server/experience.cpp): a player's, and the orbs
+    void give_experience_points(u32 pi, i32 points);
+    void give_experience_levels(u32 pi, i32 levels);
+    void set_experience_points(u32 pi, i32 points);
+    void set_experience_levels(u32 pi, i32 levels);
+    void level_up_sound(u32 pi, const LevelUp& heard);
+    void send_experience(u32 pi);
+    // What an ExperienceOrb has beyond its row of the entity table (where its value is): by entity slot.
+    struct Orb {
+        i32 count = 1;                 // ExperienceOrb.count: how many orbs of its value this one is
+        i32 age = 0;                   // age: at 6000 it is gone
+        u32 ticks = 0;                 // Entity.tickCount: every twentieth it looks for its like
+        u32 cell = 0;                  // its place in its cell of orb_grid_
+        entity::Handle following = 0;  // followingPlayer; 0: nobody
+        i16 health = 5;                // health: what fire, lava and an explosion take of
+        bool alive = false;
+    };
+    void award_experience(double x, double y, double z, i32 amount);
+    bool merge_into_orb(double x, double y, double z, i32 value);
+    void spawn_orb(double x, double y, double z, i32 value);
+    u32 add_orb(Uuid uuid, float yaw, double x, double y, double z, double vx, double vy, double vz, i32 value, i32 count,
+                i32 age, i32 health);
+    void remove_orb(u32 slot);
+    void move_orb_cell(u32 slot, double old_x, double old_z);
+    void unstuck_orb(u32 slot);
+    u32 orb_follows(u32 slot, u32 row);
+    void scan_orb_merges(u32 slot);
+    void tick_orb(u32 slot, u32 row);
+    bool hurt_orb(u32 row, const entity::DamageSource& source, float damage);
+    void pick_up_orbs(u32 pi);
+    void touch_orb(u32 pi, u32 slot);
+    i32 repair_player_items(u32 pi, i32 amount);
+    // ...and where it comes from: a block that breaks, a mob that dies, what a furnace has cooked.
+    void pop_experience(proto::BlockPos pos, i32 amount);
+    void drop_block_experience(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
+    i32 experience_reward(u32 row);
+    void drop_experience(u32 row);
+    void furnace_used_recipe(Furnace& f, u32 recipe);
+    void pop_furnace_experience(Furnace& f, double x, double y, double z);
 
     // ---- item entities (server/item_entities.cpp)
     void spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_delay = 40, u64 age = 0);
@@ -850,7 +898,8 @@ class Game {
         bool on_ground = false, no_gravity = false, glowing = false, invisible = false;
         ItemStack item;  // an item entity's stack, its age, its pickup delay, its health
         i32 item_age = 0, pickup_delay = 0, item_health = 5;
-        i32 fuse = 80;                  // a primed TNT's
+        i32 orb_value = 0, orb_count = 1, orb_age = 0, orb_health = 5;  // an experience orb's: Value, Count, Age, Health
+        i32 fuse = 80;                                                  // a primed TNT's
         world::BlockState falling = 0;  // a falling block's state, the ticks it has fallen, whether it drops
         bool has_falling = false, drop_item = true, cancel_drop = false;
         i32 falling_time = 0;
@@ -886,7 +935,7 @@ class Game {
                      std::vector<ItemStack>& out, u32 interact = 0);
     void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
-    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool);
+    void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool drop_experience = true);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
     void pop_resource_from_face(proto::BlockPos pos, u32 face, ItemStack stack);
     void level_event(u32 type, proto::BlockPos pos, i32 data, u32 except = kNone);
@@ -1311,6 +1360,7 @@ class Game {
     void hurt_and_break(u32 pi, u32 hand, i32 amount);
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
+    void set_damage(u32 row, u32 slot, i32 value);
     void show_worn();
     void player_destroy(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
     bool place_block(u32 pi, const proto::sb::UseItemOn& u, const ItemStack& held, bool from_use = false);
@@ -1451,7 +1501,13 @@ class Game {
     std::vector<u32> item_scratch_;  // candidates of one spatial query, as entity slots
     std::vector<u32> item_dead_;     // entity slots to remove at the end of tick_items()
     std::vector<i8> item_health_;    // ItemEntity.health: 5, less what explosions took
-    Effects effects_;                // what the menu operation being handled asks of the world
+    // Experience orbs: by entity slot, and where they are - by the same 2 x 2 block cells as the
+    // items, in a grid of their own (an orb asks only for orbs, a player's touch for either).
+    std::vector<Orb> orbs_;
+    ItemGrid orb_grid_;
+    std::vector<u32> orb_scratch_;  // candidates of one spatial query, as entity slots
+    u32 orb_count_ = 0;             // how many there are
+    Effects effects_;               // what the menu operation being handled asks of the world
 
     // Block entities: what a chest (of wood or copper; a barrel too) and a furnace (a smoker, a
     // blast furnace) hold. A world::BlockEntityRef's `data` is the

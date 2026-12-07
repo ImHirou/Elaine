@@ -19,9 +19,9 @@ inline constexpr u8 kSignWaxed = 1, kSignAllowsOp = 2;  // a sign's flags
 // entities. Version 2 knows one kind more than version 1 (a falling block); version 3 has a tag
 // behind every record: what a tag once said of the entity (its name, its pose...), empty for most;
 // version 4, behind that of the kind kOther - which is what can be alive - its attributes
-// (entity::Attributes::save), empty for what has none.
-inline constexpr u8 kEntitiesVersion = 4;
-enum : u8 { kItem = 1, kTnt = 2, kOther = 3, kFalling = 4 };
+// (entity::Attributes::save), empty for what has none; version 5 knows one kind more (an experience orb).
+inline constexpr u8 kEntitiesVersion = 5;
+enum : u8 { kItem = 1, kTnt = 2, kOther = 3, kFalling = 4, kOrb = 5 };
 inline constexpr u8 kOnGround = 1, kNoGravity = 2;
 inline constexpr u8 kDropItem = 1, kCancelDrop = 2;  // a falling block's flags
 inline constexpr u16 kNeverPickUp = 32767;           // ItemEntity.INFINITE_PICKUP_DELAY

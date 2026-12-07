@@ -1249,6 +1249,35 @@ TEST(Tracker, ItemEntitiesCarryTheirStack) {
     EXPECT_EQ(take(w.client(a).log), (Log{"remove " + id}));
 }
 
+// An experience orb's value is the one number of its own (ExperienceOrb.DATA_VALUE: accessor 8, an INT) - told with
+// the entity where it is not nothing, which is what a client makes an orb with - and a player's score
+// (Player.DATA_SCORE_ID, an INT) goes to whoever sees it and to itself.
+TEST(Tracker, AnOrbCarriesItsValueAndAPlayerItsScore) {
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10), b = w.add_player(2.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log), take(w.client(b).log);
+    const u32 orb = w.add(et::kExperienceOrb, 2, 64, 2);
+    w.store.set_orb_value(orb, 73);
+    const u32 worthless = w.add(et::kExperienceOrb, 3, 64, 2);
+    w.tick();
+    EXPECT_EQ(w.view(a, orb).type, static_cast<u32>(et::kExperienceOrb));
+    EXPECT_EQ(w.view(a, orb).data, (std::map<u32, double>{{ed::experience_orb::kValue, 73.0}}));
+    EXPECT_TRUE(w.view(a, worthless).data.empty());
+    take(w.client(a).log), take(w.client(b).log);
+
+    w.store.set_score(b, 100);
+    w.store.set_score(b, 100);  // no change: not dirty twice
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"data 2"}));
+    EXPECT_EQ(w.view(a, b).data.at(ed::player::kScore), 100.0);
+    EXPECT_EQ(w.client(b).own_data.at(ed::player::kScore), 100.0);
+    // ...and whoever comes to see it later is told with the rest of what is not as a new player's.
+    const u32 c = w.add_player(1.5, 64, 0.5, 10);
+    w.tick();
+    EXPECT_EQ(w.view(c, b).data, (std::map<u32, double>{{kHealth, 20.0}, {ed::player::kScore, 100.0}}));
+}
+
 TEST(Grid, SmallCellsForSmallQuestions) {
     // The same grid with small cells (the game keeps items in one of 2 blocks): here 4.
     entity::BasicGrid<2> grid;

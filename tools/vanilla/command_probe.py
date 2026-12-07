@@ -28,7 +28,10 @@ sections the world is one a player can be hurt in: the probe puts the difficulty
 regeneration of health off, and back afterwards - and hunger (sections difficulty and food):
 `/difficulty` and the one game rule, what a sprint, a jump and a hit cost a player (its four
 numbers read after each), how one that is full heals, how one with nothing starves on each
-difficulty, what a peaceful world gives back. A player's ticks are its
+difficulty, what a peaceful world gives back - and experience (section experience): every way of
+writing `/experience`, what a player is told of its own, an orb as `/data get` shows it tick by
+tick - lying still, and drawn to a player - what a player that takes one has then, and what one
+that dies leaves and comes back with. A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
 `diff` lines two recordings up step by step.
@@ -79,7 +82,8 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_player_inventory", "take_item_entity", "open_screen", "block_entity_data", "open_sign_editor", "level_event",
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
-          "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate"}
+          "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
+          "set_experience"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -129,7 +133,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "locate", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "attribute", "damage", "death", "sleep", "difficulty", "food", "effect", "permissions")
+            "tick", "gamemode", "attribute", "damage", "death", "sleep", "difficulty", "food", "effect", "experience", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -1946,6 +1950,116 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     if wanted():
         hurting(False)
 
+    # ---- experience: /experience, an orb, what the dead leave
+    section("experience")
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run("gamemode creative @a")
+    xp = "experience"
+    for line in (f"{xp} query @s points", f"{xp} query @s levels", f"{xp} add @s 3", f"{xp} add @s 4 levels", f"{xp} add @a 1 levels",
+                 "xp add @a 10 points", f"{xp} add @s 0", f"{xp} add @s 0 levels", f"{xp} query @s points", f"{xp} query @s levels",
+                 f"{xp} query {name_b} points", f"{xp} query {name_b} levels",
+                 # set: so many points into the level it has, never the whole of it; or the level
+                 f"{xp} set @s 6 points", f"{xp} set @s 6", f"{xp} set @s 100 points", f"{xp} set @a 12", f"{xp} set @a 20",
+                 f"{xp} set @a 5", f"{xp} set @s 9 levels", f"{xp} set @s 9 levels", f"{xp} set {name_b} 30 levels",
+                 f"{xp} query @s points", f"{xp} query {name_b} points", f"{xp} set @s 0", f"{xp} set @s -1", f"{xp} set @s -1 levels",
+                 # what a player saves as
+                 f"data get entity {name_b} XpLevel", f"data get entity {name_b} XpP", f"data get entity {name_b} XpTotal",
+                 f"data get entity {name_b} Score", "data get entity @s XpP", "data get entity @s XpTotal", "data get entity @s Score",
+                 # who has a level
+                 f"{xp} query @a[level=30,limit=1] levels", f"{xp} query @a[level=..9,limit=1] levels",
+                 f"{xp} query @a[level=10..29,limit=1] levels", f"{xp} query @a levels", f"{xp} query @e[limit=1] levels",
+                 # points taken away take levels with them; a float's sums, far out
+                 f"{xp} add @s -20", f"{xp} query @s levels", f"{xp} query @s points", "data get entity @s XpP",
+                 "data get entity @s XpTotal", "data get entity @s Score", f"{xp} add @s -100000", f"{xp} query @s levels",
+                 "data get entity @s Score", f"{xp} add @s 1395", f"{xp} query @s levels", "data get entity @s XpP",
+                 f"{xp} add @s 2147483647", f"{xp} query @s levels", "data get entity @s XpP", "data get entity @s XpTotal",
+                 "data get entity @s Score", f"{xp} add @s 7", "data get entity @s XpTotal", f"{xp} add @s -2147483648",
+                 f"{xp} query @s levels", "data get entity @s XpTotal", f"{xp} add @s 2147483647 levels", f"{xp} add @s 5 levels",
+                 f"{xp} query @s levels", f"{xp} add @s -2147483648 levels", f"{xp} query @s levels", "data get entity @s XpP",
+                 # what is no line of it
+                 "xp", f"{xp} add", f"{xp} add @s", f"{xp} add @s 1 kilograms", f"{xp} add @s 1.5", f"{xp} query @s",
+                 f"{xp} set @s 3000000000", f"{xp} give @s 3"):
+        run(line)
+    run(f"{xp} query @s levels", b)
+    # ---- an orb: what a tag makes of it, and what `/data get` shows of it tick by tick. More than eight blocks from
+    # either bot it lies where it is put; then one that is drawn to A, the nearer of the two - until A has it.
+    orb = "@e[type=experience_orb,limit=1]"
+    run(f"{xp} set @a 0 levels")
+    run(f"{xp} set @a 0 points")
+    run("summon experience_orb ~ ~ ~9.5 {Value:7,Count:2}")
+    run(f"data get entity {orb}")
+    run(f"data get entity {orb}", ticks=17)
+    run("kill @e[type=experience_orb]")
+    run("summon experience_orb ~ ~1.5 ~9.5 {Value:3,Motion:[0.1d,0.2d,0.05d]}")
+    for _ in range(4):
+        run(f"data get entity {orb}", ticks=7)
+    run("kill @e[type=experience_orb]")
+    run("summon experience_orb ~ ~ ~9.5 {}")
+    run(f"data get entity {orb}")
+    run("summon experience_orb ~ ~ ~9.5 {Value:5,Count:0,Age:5990s,Health:2s}")
+    run('data get entity @e[type=experience_orb,nbt={Value:5s},limit=1]', ticks=8)
+    run('data get entity @e[type=experience_orb,nbt={Value:5s},limit=1]', ticks=3)        # ...and its five minutes are over
+    run("kill @e[type=experience_orb]")
+
+    def has(bot, total: int) -> "callable":
+        """until=: the bot was told it has `total` points of experience in all."""
+        def told(_log) -> bool:
+            for kind, data in reversed(bot.log):
+                if kind == "set_experience":
+                    r = mc.Reader(bytes.fromhex(data))
+                    return (r.f32(), r.svarint(), r.svarint())[2] == total
+            return False
+        return told
+
+    def gathers(what: str, total: int, action=None, also=None, bot=a) -> None:
+        """A step in which the game runs - twenty ticks at a time, for as long as it takes: an orb hops as it appears,
+        and how far is drawn - until the bot has been told it has `total` points in all (and `also` holds)."""
+        if not wanted():
+            return
+        mark_a, mark_b = len(a.log), len(b.log)
+        if action:
+            action()
+        for _ in range(300):
+            lock.step(20)
+            if has(bot, total)(None) and (not also or also(a.log[mark_a:])):
+                break
+        else:
+            raise SystemExit(f"{what}: {bot.name} has not got {total} points")
+        steps.append({"step": what, "section": current[0], "A": a.log[mark_a:], "B": b.log[mark_b:]})
+        print(f"{what}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
+
+    run("summon experience_orb ~ ~ ~4.5 {Value:3,Count:2}")
+    for _ in range(6):
+        run(f"data get entity {orb} Pos", ticks=4)
+        run(f"data get entity {orb} Motion", ticks=0)
+    gathers("...A has it (orbs)", 6)
+    run(f"{xp} query @s points")
+    run(f"data get entity {orb}")
+    # ...and one a spectator stands beside: nobody to it - it is drawn to B, further off.
+    run("gamemode spectator")
+    run("summon experience_orb ~ ~ ~1 {Value:9}")
+    run(f"data get entity {orb} Motion", ticks=10)
+    run(f"data get entity {orb} Pos", ticks=10)
+    gathers("...B has it (orbs)", 19, bot=b)      # (the ten points it was given, and these nine)
+    run("gamemode creative")
+    # ---- B dies with thirty levels and a bit: a hundred points lie where it fell, and are A's - it comes back with none.
+    run(f"gamemode survival {name_b}")
+    run(f"{xp} set {name_b} 30 levels")
+    run(f"{xp} set {name_b} 50 points")
+    if wanted():
+        hurting(True)
+        gathers(f"/kill {name_b} (orbs)", 106, lambda: a.say(f"kill {name_b}"), also=gone)
+        run(f"data get entity {name_b} XpLevel")
+        back(b)
+        hurting(False)
+    run(f"{xp} query {name_b} levels")
+    run(f"{xp} query {name_b} points")
+    run(f"data get entity {name_b} Score")
+    run(f"{xp} set @a 0 levels")
+    run(f"{xp} set @a 0 points")
+    run("gamemode creative @a")
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -2189,6 +2303,15 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         if st.get("section") != "food" or st["step"].startswith("B begins anew"):
             return [(name, f"health {health!r} food {food}")], []
         return [(name, f"health {health!r} food {food} saturation {saturation!r}")], []
+    if name == "set_experience":
+        progress, level, total = r.f32(), r.svarint(), r.svarint()
+        # Orbs are taken one every other tick of the player's own, whichever touches it then: what it has when it
+        # has them all is what the step waits for.
+        if "(orbs)" in st["step"]:
+            return [], []
+        return [(name, f"progress {progress!r} total {total} level {level}")], []
+    if name == "take_item_entity" and st.get("section") == "experience":
+        return [], []       # (which orb is taken when - and whether one that died is still there to see it)
     if name in ("update_mob_effect", "remove_mob_effect"):
         eid, effect = r.varint(), EFFECT_NAMES[r.varint()]
         if name == "remove_mob_effect":
@@ -2258,7 +2381,9 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
             shown.pop(mc.DATA["kHealth"])
         return [(name, f"{whose(eid)}: {shown[k]} {data[k][1]!r}") for k in sorted(data) if k in shown and not fresh], []
     if name == "remove_entities":   # (in the order of a set, where they are several: at the end of the step, sorted)
-        return [], [("~" + name, f"{whose(r.varint())}") for _ in range(r.varint())]
+        gone = [("~" + name, f"{whose(r.varint())}") for _ in range(r.varint())]
+        # (An orb goes when it is taken, or - for one that died - with everything else it saw: when is drawn.)
+        return [], [row for row in gone if not ("(orbs)" in st["step"] and row[1] == "another's")]
     if name == "sound":
         holder = r.varint()
         if holder == 0:
@@ -2276,6 +2401,8 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
         kind = next(k for k, v in mc.ENTITY_TYPE.items() if v == etype)
         if kind == "kItem":     # what the dead leave: how it is thrown is drawn
             return [], [(name, "an item")]
+        if kind == "kExperienceOrb" and "(orbs)" in st["step"]:     # ...and so is how its orbs hop
+            return [], [(name, "an orb")]
         if kind == "kPlayer":   # (where: vanilla shows it where it was last told to be, and moves it then)
             return [], [(name, whose(eid))]
         return [], [(name, f"{kind} at {rel((r.f64(), r.f64(), r.f64()))}")]
@@ -2327,7 +2454,7 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") in ("damage", "death", "sleep", "food", "effect") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
+            if st.get("section") in ("damage", "death", "sleep", "food", "effect", "experience") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
                         rows.append(row)

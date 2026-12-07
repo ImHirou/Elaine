@@ -87,6 +87,12 @@ Bytes head7(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw,
     out[0] = 7;
     return out;
 }
+// Version 8: and behind those its experience and its score.
+Bytes head8(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 8;
+    return out;
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -180,13 +186,16 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.respawn_set = d.respawn_forced = true;
     d.respawn_pos[0] = -7, d.respawn_pos[1] = 64, d.respawn_pos[2] = 300;
     d.respawn_yaw = -90.5f, d.respawn_pitch = 12.25f;
-    const Bytes rest = Bytes{40, 3} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f);
+    // Level 12 and a quarter, 200 points in all - and a score of 260: what it was ever given.
+    d.xp_level = 12, d.xp_progress = 0.25f, d.xp_total = 200, d.score = 260;
+    const Bytes rest = Bytes{40, 3} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
+                       f32(0.25f) + be32(200) + be32(260);
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head7(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head8(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -228,7 +237,36 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.respawn_pos[2], 300);
     EXPECT_EQ(back.respawn_yaw, -90.5f);
     EXPECT_EQ(back.respawn_pitch, 12.25f);
+    EXPECT_EQ(back.xp_level, 12);
+    EXPECT_EQ(back.xp_progress, 0.25f);
+    EXPECT_EQ(back.xp_total, 200);
+    EXPECT_EQ(back.score, 260);
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before there was experience says nothing of it: the player has none. And what is no
+// experience is no file.
+TEST(PlayerData, AnOlderFileHasNoExperience) {
+    PlayerData d;
+    d.xp_level = 3, d.xp_progress = 0.5f, d.xp_total = 30, d.score = 30;  // must not survive the read
+    const Bytes body =
+        stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0) + f32(0.0f) + Bytes{0} + Bytes{0, 0};
+    ASSERT_TRUE(read_player(head7(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d));
+    EXPECT_EQ(d.xp_level, 0);
+    EXPECT_EQ(d.xp_progress, 0.0f);
+    EXPECT_EQ(d.xp_total, 0);
+    EXPECT_EQ(d.score, 0);
+    const auto with = [&](const Bytes& tail) { return read_player(head8(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + tail, d); };
+    EXPECT_TRUE(with(be32(30) + f32(1.0f) + be32(1395) + be32(0xFFFFFFFFu)));  // (a score is any int: it wraps)
+    EXPECT_EQ(d.xp_level, 30);
+    EXPECT_EQ(d.score, -1);
+    EXPECT_FALSE(with({})) << "cut short";
+    EXPECT_FALSE(with(be32(0xFFFFFFFFu) + f32(0.0f) + be32(0) + be32(0))) << "a level below none";
+    EXPECT_FALSE(with(be32(0) + f32(0.0f) + be32(0xFFFFFFFFu) + be32(0))) << "less than no experience";
+    EXPECT_FALSE(with(be32(0) + f32(1.5f) + be32(0) + be32(0))) << "more of a level than a level";
+    EXPECT_FALSE(with(be32(0) + f32(-0.5f) + be32(0) + be32(0)));
+    EXPECT_FALSE(with(be32(0) + f32(std::numeric_limits<float>::quiet_NaN()) + be32(0) + be32(0)));
+    EXPECT_FALSE(with(be32(0) + f32(0.0f) + be32(0) + be32(0) + Bytes{0})) << "something behind it";
 }
 
 // A file of before there were beds says nothing of sleep: the player comes back where a newcomer

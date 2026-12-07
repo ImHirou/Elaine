@@ -47,9 +47,14 @@ MINING_HOOKS = {
     ("playerDestroy", "IceBlock"): "kIce",
     # InfestedBlock.spawnAfterBreak: a silverfish, unless the tool keeps it in.
     ("spawnAfterBreak", "InfestedBlock"): "kInfested",
-    # DropExperienceBlock.spawnAfterBreak: experience orbs. There are none here: a gap with a name.
+    # DropExperienceBlock.spawnAfterBreak and the others that drop experience: how much is gen_experience's
+    # (XP_BLOCKS, which stops at a class it does not know), the orbs Game::spawn_after_break's.
     ("spawnAfterBreak", "DropExperienceBlock"): "kExperience",
     ("spawnAfterBreak", "RedStoneOreBlock"): "kExperience",
+    ("spawnAfterBreak", "SculkCatalystBlock"): "kExperience",
+    ("spawnAfterBreak", "SculkSensorBlock"): "kExperience",
+    ("spawnAfterBreak", "SculkShriekerBlock"): "kExperience",
+    ("spawnAfterBreak", "SpawnerBlock"): "kExperience",
     # RedStoneOreBlock.attack: it lights up; DragonEggBlock.attack: it is somewhere else - by the block's kind,
     # where a player begins to break it (Game::attack_block).
     ("attack", "RedStoneOreBlock"): "kNone",
@@ -78,6 +83,8 @@ SLOT_GROUPS = {"any": EQUIPMENT_SLOTS, "mainhand": ["mainhand"], "offhand": ["of
                "feet": ["feet"], "legs": ["legs"], "chest": ["chest"], "head": ["head"],
                "armor": ["feet", "legs", "chest", "head", "body"], "body": ["body"], "saddle": ["saddle"]}
 OPERATIONS = ["add_value", "add_multiplied_base", "add_multiplied_total"]   # AttributeModifier.Operation, by id
+# EnchantmentValueEffect, of the kinds the tables hold: type -> (the table's word, the field its LevelBasedValue is in).
+VALUE_EFFECTS = {"minecraft:set": ("kSet", "value"), "minecraft:add": ("kAdd", "value"), "minecraft:multiply": ("kMultiply", "factor")}
 
 
 def level_value(v, where: str) -> tuple:
@@ -259,6 +266,29 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
             gives.append((enchantment_ids[name], attribute_ids[effect["attribute"]], OPERATIONS.index(effect["operation"]), mask,
                           level_value(effect["amount"], f"{name}, attributes"), effect["id"]))
 
+    # ---- the enchantments' BLOCK_EXPERIENCE and REPAIR_WITH_XP effects (EnchantmentHelper.processBlockExperience,
+    # modifyDurabilityToRepairFromXp): an EnchantmentValueEffect each, with no requirement - what a broken
+    # block's experience and an orb's points come to for the stack. MOB_EXPERIENCE: no enchantment has one.
+    def value_effects(component: str) -> list[tuple]:
+        out = []
+        for name in enchantments:
+            e = json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
+            mask = sum(1 << EQUIPMENT_SLOTS.index(s) for group in e["slots"] for s in SLOT_GROUPS[group])
+            for effect in e.get("effects", {}).get(component, []):
+                where = f"{name}, {component}"
+                value = effect.get("effect", {})
+                kind = value.get("type")
+                if set(effect) != {"effect"} or kind not in VALUE_EFFECTS or set(value) != {"type", VALUE_EFFECTS[kind][1]}:
+                    die(f"{where}: an effect the tables have no columns for (a requirement, or a value that is not "
+                        f"set, add or multiply): {effect}")
+                out.append((enchantment_ids[name], VALUE_EFFECTS[kind][0], mask, level_value(value[VALUE_EFFECTS[kind][1]], where),
+                            name.split(":", 1)[1]))
+        return out
+    block_xp, repair_xp = value_effects("minecraft:block_experience"), value_effects("minecraft:repair_with_xp")
+    if not block_xp or not repair_xp or value_effects("minecraft:mob_experience"):
+        die("no enchantment changes a block's experience or repairs with it any more, or one changes a mob's: "
+            "read EnchantmentHelper.processBlockExperience / processMobExperience / modifyDurabilityToRepairFromXp again")
+
     def value_row(v: tuple) -> str:
         return f"{{level_value::{v[0]}, {cfloat32(v[1])}, {cfloat32(v[2])}, {cfloat32(v[3])}, {cfloat32(v[4])}}}"
 
@@ -336,7 +366,18 @@ namespace proto::gen::mining {
     for enchantment, attribute, operation, mask, amount, ident in gives:
         o.append(f"    {{{enchantment}, {attribute}, {operation}, 0x{mask:02X}, {value_row(amount)}, \"{ident}\"}},\n")
     o.append(f"}};\ninline constexpr unsigned kGivesCount = {len(gives)};\n"
-             f"inline constexpr std::string_view kSlotNames[{len(EQUIPMENT_SLOTS)}] = {{" +
+             "// EnchantmentValueEffect (SetValue, AddValue, MultiplyValue): what a number becomes for a stack with\n"
+             "// `enchantment` - in one of `slots`, where a slot is asked about.\nnamespace value_effect {\n")
+    o.extend(f"inline constexpr unsigned char {k} = {i};\n" for i, (k, _) in enumerate(VALUE_EFFECTS.values()))
+    o.append("}  // namespace value_effect\nstruct Value {\n    unsigned short enchantment;\n    unsigned char op;\n"
+             "    unsigned short slots;\n    LevelValue value;\n};\n")
+    for table, label, what in ((block_xp, "kBlockExperience", "BLOCK_EXPERIENCE: the experience of a block the stack broke"),
+                               (repair_xp, "kRepairWithXp", "REPAIR_WITH_XP: the durability an orb's points give the stack back")):
+        o.append(f"// {what}\ninline constexpr Value {label}[{len(table)}] = {{\n")
+        for enchantment, op, mask, value, name in table:
+            o.append(f"    {{{enchantment}, value_effect::{op}, 0x{mask:02X}, {value_row(value)}}},  // {name}\n")
+        o.append("};\n")
+    o.append(f"inline constexpr std::string_view kSlotNames[{len(EQUIPMENT_SLOTS)}] = {{" +
              ", ".join(f'"{s}"' for s in EQUIPMENT_SLOTS) + "};  // EquipmentSlot.getSerializedName, by ordinal\n\n"
              "}  // namespace proto::gen::mining\n")
     entity_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:entity_type"]["entries"].items()}

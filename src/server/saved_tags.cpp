@@ -694,6 +694,12 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_float("FallHurtAmount", 0.0f);
         w.put_int("FallHurtMax", 40);
         w.put_byte("CancelDrop", f.cancel_drop);
+    } else if (slot < orbs_.size() && orbs_[slot].alive) {  // ---- ExperienceOrb
+        const Orb& orb = orbs_[slot];
+        w.put_short("Health", orb.health);
+        w.put_short("Age", static_cast<i16>(orb.age));
+        w.put_short("Value", static_cast<i16>(ents_.fuse[row]));
+        w.put_int("Count", orb.count);
     } else if (type == gen::entity_type::kTnt) {  // ---- PrimedTnt
         w.put_short("fuse", static_cast<i16>(ents_.fuse[row]));
         put_block_state(w, "block_state", gen::block::kTnt);
@@ -729,6 +735,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.end_compound();
         }
         w.put_int("SelectedItemSlot", inv.selected);
+        // Player.addAdditionalSaveData: its experience and its score. (XpSeed is the enchanting table's: there is none.)
+        w.put_float("XpP", p.xp.progress);
+        w.put_int("XpLevel", p.xp.level);
+        w.put_int("XpTotal", p.xp.total);
+        w.put_int("Score", ents_.score(row));
         // FoodData.addAdditionalSaveData
         w.put_int("foodLevel", p.food.level);
         w.put_int("foodTickTimer", p.food.timer);

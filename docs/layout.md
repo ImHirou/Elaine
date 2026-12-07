@@ -31,7 +31,7 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
               unbreaking, the attribute modifiers a stack's enchantments give - tables of gen_mining.py),
               combat.* (what a hit asks of the stacks in it: the modifiers an item gives its holder, what it is as a
               weapon, a spear, a shield; what enchantments add to a hit and keep off one - tables of gen_combat.py)
-src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, a living entity - in the
+src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), mth.hpp (Mth.sin's table)
 src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++, the 48-bit one, positional factories,
@@ -102,6 +102,9 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               what is eaten gives of them, a potion, a totem; what the infested, the weaving and the wind charged leave),
               food.hpp (hunger: FoodData as pure functions), eating.cpp (an item that is used over time: begun, shown, eaten;
               the random teleport of a chorus fruit),
+              experience.hpp (a player's experience: Player's arithmetic as pure functions; what an orb is worth),
+              experience.cpp (who is told of a player's experience; the orbs - awarded, merged, drawn to a player, taken,
+              mending - and where experience comes from: a block, a mob, a furnace),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;
               how fast, as pure functions), loot.* (a loot table, run: what a block drops for a tool - and Block.dropResources - what a mob
               that dies leaves, and what a container is filled with: LootTable.fill),
@@ -144,7 +147,7 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest;  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
 bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
-              fuel, the ported block classes; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
+              fuel, the ported block classes; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,

@@ -50,7 +50,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
                                 static_cast<u32>(a.hidden[i].duration));
         out.commit(p);
     }
-    p = out.reserve(2 + 12 + 8);
+    p = out.reserve(2 + 12 + 8 + 16);
     p = proto::put_u8(p, d.sleep_counter);
     p = proto::put_u8(
         p,
@@ -59,6 +59,10 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         for (const i32 v : d.respawn_pos) p = proto::put_be32(p, static_cast<u32>(v));
         p = proto::put_f32(proto::put_f32(p, d.respawn_yaw), d.respawn_pitch);
     }
+    p = proto::put_be32(p, static_cast<u32>(d.xp_level));
+    p = proto::put_f32(p, d.xp_progress);
+    p = proto::put_be32(p, static_cast<u32>(d.xp_total));
+    p = proto::put_be32(p, static_cast<u32>(d.score));
     out.commit(p);
 }
 
@@ -174,6 +178,17 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
                 !(out.respawn_pitch >= -90.0f && out.respawn_pitch <= 90.0f))
                 return false;
         }
+    }
+    out.xp_level = out.xp_total = out.score = 0;
+    out.xp_progress = 0.0f;
+    if (version >= 8) {
+        out.xp_level = static_cast<i32>(r.be32());
+        out.xp_progress = r.f32();
+        out.xp_total = static_cast<i32>(r.be32());
+        out.score = static_cast<i32>(r.be32());
+        // What Player's arithmetic can come to hold, and no more: a level and a total that are no less than
+        // nothing, a part of a level. (The comparison is false for a NaN.)
+        if (out.xp_level < 0 || out.xp_total < 0 || !(out.xp_progress >= 0.0f && out.xp_progress <= 1.0f)) return false;
     }
     return r.done();
 }

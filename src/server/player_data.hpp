@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (7)
+//     u8      version (8)
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -32,6 +32,10 @@
 //     u8      where it comes back to (ServerPlayer.respawnConfig): 0 nowhere of its     not before version 7
 //             own, 1 a place, 3 a place a command forced; and of a place
 //               i32 x3 the block, f32 x2 the yaw and pitch it had there
+//     i32     its level (Player.experienceLevel)                                    - this and what follows
+//     f32     ...how far into it (experienceProgress), 0 to 1                         not before version 8
+//     i32     ...all its experience (totalExperience)
+//     i32     its score (Player.DATA_SCORE_ID)
 //
 // Big-endian, like everything else that is kept (server/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -73,10 +77,13 @@ struct PlayerData {
     bool respawn_set = false, respawn_forced = false;
     i32 respawn_pos[3] = {0, 0, 0};
     float respawn_yaw = 0, respawn_pitch = 0;
+    // Its experience and its score: none where the file says nothing of them (of a version before 8).
+    i32 xp_level = 0, xp_total = 0, score = 0;
+    float xp_progress = 0;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 7;
+inline constexpr u8 kPlayerVersion = 8;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
 inline constexpr u32 kPlayerHiddenEffects = 16;      // the most that lie under one effect in a file
 inline constexpr u32 kPlayerAttributeBytes = 65536;  // the most of them a file may hold

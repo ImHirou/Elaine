@@ -2604,9 +2604,16 @@ def furnace_smelts(srv: Server):
         if pos in changes:
             break
     assert changes[pos] == off and w["data"][0] == 0, (changes, w["data"])
+    # The furnace has used a recipe once (AbstractFurnaceBlockEntity.setRecipeUsed), and owes the tenth of a point it is
+    # worth - paid when the stone is taken: one point, one time in ten (createExperience), and then it owes nothing.
+    srv.console("data get block 8 -60 10 RecipesUsed")
+    srv.wait_log('8, -60, 10 has the following block data: {"minecraft:stone": 1}')
     menu_click(c, 2, 0, QUICK_MOVE)          # the stone into the inventory: the hotbar's far end first
-    settle(c)
+    settle(c, ticks=8)
     assert w["slots"][2] is None and w["slots"][38] == plain("kStone", 1)
+    assert c.xp[1] in (0, 1), c.xp
+    srv.console("data get block 8 -60 10 RecipesUsed")
+    srv.wait_log("8, -60, 10 has the following block data: {}")
 
 
 COOKERS = (("kSmoker", "container.smoker", "kBeef", "kCookedBeef", "kIronOre"),
@@ -6757,10 +6764,20 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "fill", "gamemode", "gamerule", "give", "help", "kick",
-                            "kill", "list", "locate", "me", "msg",
+    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "experience", "fill", "gamemode", "gamerule", "give",
+                            "help", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
-                            "tm", "tp", "w"], sorted(tree)
+                            "tm", "tp", "w", "xp"], sorted(tree)
+    # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
+    # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
+    xp = tree["experience"]["children"]
+    assert list(xp) == ["add", "set", "query"] and tree["xp"]["redirect"] == "experience", (list(xp), tree["xp"])
+    add, put = xp["add"]["children"]["target"], xp["set"]["children"]["target"]
+    assert (add["parser"], add["properties"]) == ("kEntity", {"amount": "multiple", "type": "players"})
+    assert (add["children"]["amount"]["properties"], put["children"]["amount"]["properties"]) == ({}, {"min": 0})
+    assert add["children"]["amount"]["executable"] and list(add["children"]["amount"]["children"]) == ["points", "levels"]
+    who = xp["query"]["children"]["target"]
+    assert who["properties"] == {"amount": "single", "type": "players"} and not who["executable"] and list(who["children"]) == ["points", "levels"]
     # /seed (SeedCommand): the world's seed - this server was started with one - in brackets, green,
     # copied by a click (ComponentUtils.copyOnClickText).
     assert run_command(a, "seed")["said"] == [tr("commands.seed.success", tr("chat.square_brackets", {
@@ -8553,6 +8570,15 @@ def a_player_comes_back(srv: Server):
     srv.wait_log("Applied effect Absorption to Bob")
     settle(a, b)
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
+    # ...and its experience: a hundred points are seven levels (7 + 9 + ... + 19 = 91) and nine of the twenty-one the
+    # eighth takes - and its score, which is what it was ever given.
+    assert b.xp == (0.0, 0, 0)
+    srv.console("experience add Bob 100")
+    srv.wait_log("Gave 100 experience points to Bob")
+    settle(a, b)
+    assert b.xp[1:] == (100, 7) and abs(b.xp[0] - 9 / 21) < 1e-5, b.xp
+    progress = b.xp[0]
+    assert a.entities[jb["login"]["entity_id"]].data[mc.DATA["kScore"]] == (mc.SERIALIZER["kInt"], 100)
     # ...and where it comes back to when it dies: a place a command said.
     srv.console("spawnpoint Bob 4 -60 6 45 10")
     srv.wait_log("Set spawn point to 4, -60, 6")
@@ -8580,6 +8606,8 @@ def a_player_comes_back(srv: Server):
     assert b.effects[bob][strength] == (1, -1, 6) and b.effects[bob][absorption][0] == 0
     assert 11000 < b.effects[bob][absorption][1] < 12000, b.effects[bob]
     assert b.own_data[mc.DATA["kPlayerAbsorption"]] == (mc.SERIALIZER["kFloat"], 4.0)
+    assert b.xp == (progress, 100, 7) and b.xp_log == [b.xp], b.xp_log      # ...and its experience, told once
+    assert a.entities[bob].data[mc.DATA["kScore"]] == (mc.SERIALIZER["kInt"], 100)
     assert len(a.entities[bob].data[mc.DATA["kEffectParticles"]][1]) == 2
     assert jb["abilities"][0] == 0x01 | 0x02 | 0x04 | 0x08, jb["abilities"]     # ...and flying
     assert jb["center"] == (0, 0)
@@ -8853,9 +8881,45 @@ def items_at(c: Client, pos: tuple, since: int = 0) -> list:
             if eid in stacks and stacks[eid] is not None:
                 stacks[(eid, len(stacks))] = stacks[eid]     # (kept, under a key no entity has)
             stacks.pop(eid, None)
-        elif name == "set_entity_data" and stacks.get(eid, 0) is None and mc.ITEM_DATA["kItem"] in what:
-            stacks[eid] = what[mc.ITEM_DATA["kItem"]][1]
+        elif name == "set_entity_data" and stacks.get(eid, 0) is None and what.get(mc.ITEM_DATA["kItem"], (None,))[0] == STACK:
+            stacks[eid] = what[mc.ITEM_DATA["kItem"]][1]        # (an item: an orb appears there too, and has a number)
     return sorted((stack[0], stack[1]) for stack in stacks.values() if stack is not None)
+
+
+def orbs_at(c: Client, pos: tuple, since: int = 0) -> list:
+    """The experience orbs that appeared in a block's cell, as this client was shown them: what one of each is worth.
+    (How many an orb counts for is the server's own: what an award merged into another is seen as one.)"""
+    INT, orbs = mc.SERIALIZER["kInt"], {}
+    for name, eid, what in c.entity_log[since:]:
+        if name == "add_entity" and all(pos[i] <= what[i] < pos[i] + 1 for i in range(3)):
+            orbs[(eid, len(orbs))] = None
+            last = (eid, len(orbs) - 1)
+        elif name == "set_entity_data" and orbs and last[0] == eid and orbs[last] is None and what.get(mc.ORB_DATA["kValue"], (None,))[0] == INT:
+            orbs[last] = what[mc.ORB_DATA["kValue"]][1]
+    return sorted(v for v in orbs.values() if v is not None)
+
+
+def xp_total(c: Client, at_least: int, limit: int = 3000) -> int:
+    """Hold on until this client has been told it has `at_least` points of experience in all; how many it has then.
+    (An orb hops as it appears - up to five blocks off - and from six blocks it is drawn in at a crawl: the limit
+    is of the slowest. Most are there within a second.)"""
+    for _ in range(limit):
+        if c.xp and c.xp[1] >= at_least:
+            return c.xp[1]
+        settle(c, ticks=1)
+    raise AssertionError(f"{c.xp}: {at_least} points of experience were to come")
+
+
+def gather(c: Client, limit: int = 3000) -> int:
+    """Hold on until every orb this client sees is gone - taken, where somebody stands near: what it has of
+    experience then."""
+    for _ in range(limit):
+        if not of_type(c, "kExperienceOrb"):
+            settle(c, ticks=2)
+            if not of_type(c, "kExperienceOrb"):
+                return c.xp[1]
+        settle(c, ticks=1)
+    raise AssertionError(f"{len(of_type(c, 'kExperienceOrb'))} orbs lie about still")
 
 
 @test()
@@ -9059,7 +9123,18 @@ def what_a_mined_block_gives(srv: Server):
     assert gave("stone_slab[type=double]", PICK, 12) == [(I["kStoneSlab"], 2)]
     assert gave("pink_petals[flower_amount=3]", HAND, 0) == [(I["kPinkPetals"], 3)]
     assert gave("diamond_ore", PICK, 12) == [(I["kDiamond"], 1)]
+    # ...and its experience (DropExperienceBlock.spawnAfterBreak: three to seven points, as orbs out of the middle of the
+    # block), which is Alice's when the orbs have come to her. Not for silk touch: it takes the block, experience and all.
+    spots = [(x, -60, z) for z in (4, 12) for x in range(5, 12)]
+    assert a.xp == (0.0, 0, 0), a.xp
+    ore = [p for p in spots if orbs_at(a, p, mark[0])]
+    assert len(ore) == 1 and 3 <= sum(orbs_at(a, ore[0], mark[0])) <= 7, [orbs_at(a, p, mark[0]) for p in ore]
+    assert 3 <= gather(a) <= 7, a.xp
+    had = a.xp
     assert gave("diamond_ore", SILK, 12) == [(I["kDiamondOre"], 1)]
+    assert not any(orbs_at(a, p, mark[0]) for p in spots)
+    settle(a, ticks=10)
+    assert a.xp == had and not of_type(a, "kExperienceOrb")
     # A chest that was given a name drops as a chest of that name.
     pos = next(spot)
     mark[0] = len(a.entity_log)
@@ -12137,6 +12212,8 @@ def the_world_is_kept():
         srv.console("effect give @e[tag=dazed] minecraft:slowness infinite 2")
         srv.console("effect give @e[tag=dazed] minecraft:resistance infinite 1 true")
         srv.console("effect give @e[tag=dazed] minecraft:glowing 1")
+        # ...and experience on the ground, far from anybody: four orbs of seventeen in one, a while old.
+        srv.console("summon experience_orb 30.5 -60 30.5 {Value:17,Count:4,Age:100}")
         settle(a, ticks=3)
         srv.console("data get entity @e[type=cow,limit=1] attributes")
         cows = re.search(r"Cow has the following entity data: (.*)", srv.wait_log("Cow has the following entity data")).group(1)
@@ -12211,6 +12288,10 @@ def the_world_is_kept():
         srv.wait_log("value of modifier minecraft:effect.slowness on attribute Speed for entity Sheep is -0.4500")
         srv.console("data get entity @e[tag=dazed,limit=1] Glowing")
         srv.wait_log("Sheep has the following entity data: 1b")
+        # The orb is what it was, and no younger.
+        srv.console("data get entity @e[type=experience_orb,limit=1]")
+        orb = re.search(r"Experience Orb has the following entity data: (.*)", srv.wait_log("Experience Orb has the following entity data")).group(1)
+        assert "Value: 17s" in orb and "Count: 4" in orb and "Health: 5s" in orb and 100 < int(re.search(r"Age: (\d+)s", orb).group(1)) < 400, orb
         # Alice is back where she stood, with what she had; Bob too, and he had nothing.
         a = srv.client()
         ja = join(a, "Alice", view=3)
@@ -12572,6 +12653,252 @@ def a_vanilla_world_is_imported():
         if srv:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
+
+
+# ----------------------------------------------------------------------------- experience
+
+@test()
+def experience_command(srv: Server):
+    """/experience (ExperienceCommand) and what a player has of it: points fill the bar and the bar fills levels, its
+    client is told (set_experience) whenever a command changed anything, every fifth level is heard, a selector asks
+    for a level - and one that dies leaves seven points a level, a hundred at most, and comes back with none."""
+    a, b, ida, idb = hurt_start(srv)
+    alice, bob = player_name("Alice"), player_name("Bob")
+    INT, SCORE = mc.SERIALIZER["kInt"], mc.DATA["kScore"]
+
+    def said(line: str) -> dict:
+        got = said_one(a, line)
+        settle(a, b, ticks=2)
+        return got
+
+    # Its first tick tells a player what it has (ServerPlayer.lastSentExp): nothing.
+    assert a.xp_log == [(0.0, 0, 0)] and b.xp_log == [(0.0, 0, 0)]
+    assert said("experience add @s 3") == tr("commands.experience.add.points.success.single", 3, alice)
+    assert a.xp == (f32(3 / 7), 3, 0), a.xp
+    # ...and whoever sees it its score: all it was ever given (Player.increaseScore).
+    assert b.entities[ida].data[SCORE] == (INT, 3) and a.own_data[SCORE] == (INT, 3)
+    assert said("xp add @s 4 levels") == tr("commands.experience.add.levels.success.single", 4, alice)
+    assert a.xp == (f32(3 / 7), 3, 4), "levels are not points: the bar and the total stay"
+    assert said("experience add @a 1 levels") == tr("commands.experience.add.levels.success.multiple", 1, 2)
+    assert a.xp[2] == 5 and b.xp == (0.0, 0, 1)
+    assert not [x for x in a.sounds if x[0] == mc.SOUND["kEntityPlayerLevelup"]], "not in a player's first hundred ticks"
+    assert said("experience query @s points") == tr("commands.experience.query.points", alice, 7)      # 3/7 of the 17 a sixth level takes
+    assert said("xp query Bob levels") == tr("commands.experience.query.levels", bob, 1)
+    # Set: so many points into the level it has - never the whole of it - or the level itself.
+    assert said("experience set @s 6 points") == tr("commands.experience.set.points.success.single", 6, alice)
+    assert a.xp == (f32(6 / 17), 3, 5), a.xp
+    assert said("experience set @s 17 points") == failure(tr("commands.experience.set.points.invalid"))
+    assert said("experience set @a 9") == tr("commands.experience.set.points.success.single", 9, alice), "Bob's level takes nine"
+    assert a.xp[0] == f32(9 / 17) and b.xp == (0.0, 0, 1)
+    assert said("experience set @a 8") == tr("commands.experience.set.points.success.multiple", 8, 2)
+    assert a.xp[0] == f32(8 / 17) and b.xp == (f32(8 / 9), 0, 1)
+    assert said("experience set Bob 24 levels") == tr("commands.experience.set.levels.success.single", 24, bob)
+    assert b.xp == (f32(8 / 9), 0, 24)
+    # A level that is a fifth is heard by everyone near - a hundred ticks after the last one that was.
+    settle(a, b, ticks=110)
+    assert said("xp add Bob 1 levels") == tr("commands.experience.add.levels.success.single", 1, bob)
+    sound, source, at, volume, pitch = a.sounds[-1]
+    assert (sound, source, at, pitch) == (mc.SOUND["kEntityPlayerLevelup"], 7, (SPAWN[0] + 2, SPAWN[1], SPAWN[2]), 1.0), a.sounds[-1]
+    assert volume == f32(f32(25 / 30) * 0.75) and b.sounds[-1] == a.sounds[-1]
+    assert said("xp add Bob 5 levels") == tr("commands.experience.add.levels.success.single", 5, bob)
+    assert len([x for x in a.sounds if x[0] == sound]) == 1 and b.xp[2] == 30
+    # Who has a level: @a[level=...] (EntitySelectorOptions: "level").
+    assert said("experience query @a[level=30,limit=1] levels") == tr("commands.experience.query.levels", bob, 30)
+    assert said("experience query @a[level=..5,limit=1] levels") == tr("commands.experience.query.levels", alice, 5)
+    assert said("experience query @a[level=6..29,limit=1] levels") == failure(tr("argument.entity.notfound.player"))
+    # Points taken away take levels with them, and below nothing there is nothing; the score goes down with them.
+    assert said("experience add @s -1000") == tr("commands.experience.add.points.success.single", -1000, alice)
+    assert a.xp == (0.0, 0, 0) and b.entities[ida].data[SCORE] == (INT, 3 - 1000)
+
+    # ---- Bob dies with thirty levels: a hundred points lie where he fell (Player.getBaseExperienceReward), as orbs
+    # of 73, 17, 7 and 3 - which come to Alice, two blocks off, one every other tick. He comes back with nothing.
+    mark = len(a.entity_log)
+    assert run_command(a, "kill Bob")["said"][0] == tr("death.attack.genericKill", bob)
+    settle(a, b)
+    assert orbs_at(a, (10, -60, 8), mark) == [3, 7, 17, 73], orbs_at(a, (10, -60, 8), mark)
+    assert gather(a) == 100
+    takes = [what for name, _, what in a.entity_log[mark:] if name == "take_item_entity"]
+    assert takes == [(a.entity_id, 1)] * 4, takes
+    settle(a, b, ticks=24)
+    assert b.xp[2] == 30, "what it had is its own until it is back"
+    told = len(b.xp_log)
+    come_back(b)
+    settle(a, b, ticks=4)
+    assert b.xp == (0.0, 0, 0) and b.xp_log[told:] == [(0.0, 0, 0)] * 2, b.xp_log[told:]     # PlayerList.respawn, then its first tick
+    assert SCORE not in a.entities[idb].data
+
+
+@test()
+def experience_orbs(srv: Server):
+    """An ExperienceOrb: what a tag makes of it and `/data get` shows; it is drawn to a player within eight blocks and
+    taken an orb every other tick, which whoever sees it is shown (take_item_entity); orbs of one value and one group
+    merge; fire takes of its five points, an explosion all of them; at five minutes it is gone; a spectator is nothing
+    to it - and what mends by
+    experience is mended before its holder gets any (ExperienceOrb.repairPlayerItems)."""
+    a = wet_start(srv)      # an operator, creative, in a game that stands still
+    INT, VALUE = mc.SERIALIZER["kInt"], mc.ORB_DATA["kValue"]
+    one = "@e[type=experience_orb,limit=1]"
+
+    def said(line: str, ticks: int = 3) -> dict:
+        return said_one(a, line, ticks)
+
+    def number(line: str) -> str:
+        return said(line)["with"][-1]["extra"][0]["text"]
+
+    def orbs() -> dict:
+        settle(a, ticks=2)
+        return of_type(a, "kExperienceOrb")
+
+    assert said("summon experience_orb ~3 ~ ~ {Value:7,Count:3}")["translate"] == "commands.summon.success"
+    (orb,) = orbs()
+    e = a.entities[orb]
+    assert e.data[VALUE] == (INT, 7) and e.pos == (SPAWN[0] + 3, SPAWN[1], SPAWN[2]) and e.object_data == 0, (e.data, e.pos)
+    assert [number(f"data get entity {one} {key}") for key in ("Value", "Count", "Health", "Age")] == ["7", "3", "5", "0"]
+    # The game stands: so does the orb. Its first tick draws it to Alice, three blocks west of it.
+    assert number(f"data get entity {one} Motion[0]") == "0.0" and a.xp == (0.0, 0, 0)
+    step_game(a, 1)
+    assert float(number(f"data get entity {one} Motion[0]")) < -0.01
+    # ...and when it touches her (Player.aiStep: her box, a block wider each way) she takes one orb of the three
+    # every other tick: seven points each.
+    mark = len(a.entity_log)
+    assert said("tick unfreeze") == tr("commands.tick.status.running")
+    assert xp_total(a, 21) == 21
+    assert [x[1] for x in a.xp_log] == [0, 7, 14, 21] and a.xp[2] == 2 and abs(a.xp[0] - 5 / 11) < 1e-5, a.xp_log
+    assert [what for name, eid, what in a.entity_log[mark:] if name == "take_item_entity" and eid == orb] == [(a.entity_id, 1)] * 3
+    assert not orbs()
+    assert said("tick freeze") == tr("commands.tick.status.frozen")
+
+    # ---- orbs merge with their like: of one value, and of one group - their ids the same modulo forty. Of forty-one
+    # in one place two are, and the first of them to tick (every twentieth tick: its first) takes the other in.
+    for _ in range(41):
+        srv.console("summon experience_orb 20.5 -60 8.5 {Value:3}")
+    for _ in range(200):
+        if len(orbs()) == 41:
+            break
+    assert len(orbs()) == 41
+    step_game(a, 1)
+    assert len(orbs()) == 40
+    assert number("data get entity @e[type=experience_orb,nbt={Count:2},limit=1] Count") == "2"
+    assert said("kill @e[type=experience_orb]") == tr("commands.kill.success.multiple", 40)
+    assert not orbs()
+
+    # ---- it is on fire: a point of its five a second. And five minutes old, it is gone.
+    said("summon experience_orb ~12 ~ ~ {Value:1,Fire:30s}")
+    step_game(a, 10)
+    assert number(f"data get entity {one} Health") == "5"
+    step_game(a, 1)
+    assert number(f"data get entity {one} Health") == "4"
+    said("kill @e[type=experience_orb]")
+    said("summon experience_orb ~12 ~ ~ {Value:1,Age:5998s}")
+    step_game(a, 1)
+    assert len(orbs()) == 1 and number(f"data get entity {one} Age") == "5999"
+    step_game(a, 1)
+    assert not orbs()
+
+    # ...and an explosion beside it takes all five at once (ExperienceOrb.hurtServer).
+    said("summon experience_orb ~ ~ ~14 {Value:1}")
+    said("summon tnt ~ ~ ~15 {fuse:2s}")
+    assert len(orbs()) == 1
+    step_game(a, 4)
+    assert not orbs() and a.explosions, "the TNT went off, and the orb with it"
+
+    # ---- one that is more than eight blocks from anybody is drawn nowhere; and a spectator is nobody to it.
+    said("summon experience_orb ~8.5 ~ ~ {Value:1}")
+    step_game(a, 3)
+    assert number(f"data get entity {one} Motion[0]") == "0.0"
+    said("kill @e[type=experience_orb]")
+    change_mode(a, "gamemode spectator")
+    said("summon experience_orb ~0.5 ~ ~ {Value:5}")
+    step_game(a, 5)
+    assert len(orbs()) == 1 and number(f"data get entity {one} Motion[0]") == "0.0" and a.xp[1] == 21
+    change_mode(a, "gamemode creative")
+    settle(a, ticks=4)
+    assert not orbs() and a.xp[1] == 26, "a player ticks while the game stands: it takes what touches it"
+
+    # ---- mending: what she holds that mends by experience is mended first - two points of durability a point - and
+    # only what that leaves over is hers. Ten points of wear: an orb of 3 mends six; one of 7 the last four, and
+    # leaves her 7 - 4 * 7 / 14 = 5.
+    said("give @s diamond_pickaxe[damage=10,enchantments={mending:1}]")
+    settle(a)
+    assert server_menu(a)[36][2]["kDamage"] == 10
+    said("summon experience_orb ~ ~ ~ {Value:3}")
+    settle(a, ticks=4)
+    assert not orbs() and a.xp[1] == 26 and server_menu(a)[36][2]["kDamage"] == 4, (a.xp, server_menu(a)[36])
+    said("summon experience_orb ~ ~ ~ {Value:7}")
+    settle(a, ticks=4)
+    assert not orbs() and a.xp[1] == 31 and server_menu(a)[36][2].get("kDamage", 0) == 0, (a.xp, server_menu(a)[36])
+
+
+@test(gamemode="survival")
+def experience_from_mobs_and_furnaces(srv: Server):
+    """Where experience comes from besides ore (what_a_mined_block_gives): a mob a player killed leaves what its kind
+    does - an animal one to three points, a monster five and more for what it wears - and one that died otherwise
+    nothing; a furnace owes what the recipes it has used are worth, and pays when something is taken out of it, or
+    when it is broken."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    a.send("move_player_status_only", b"\x01")
+
+    def said(line: str) -> dict:
+        return said_one(a, line)
+
+    def killed(what: str, tag: str = "", by_hand: bool = True) -> list:
+        """A mob of half a point of health beside Alice, punched - or killed by a command: the orbs it left, by value."""
+        before, mark = set(a.entities), len(a.entity_log)
+        said(f"summon {what} ~1.5 ~ ~ {{NoAI:1b,Health:0.5f{tag}}}")
+        settle(a, ticks=2)
+        (eid,) = set(a.entities) - before
+        if by_hand:
+            a.send("attack", varint(eid))
+            a.send("punch")
+        else:
+            said(f"kill @e[type={what}]")
+        settle(a, ticks=24)             # it has died, and its twenty ticks of dying are over
+        assert eid not in a.entities, f"the {what} lives"
+        return orbs_at(a, (10, -60, 8), mark)
+
+    # A pig, punched: dead, and a player's doing ("lastHurtByPlayerMemoryTime > 0") - one to three points, which are hers.
+    settle(a, ticks=30)         # (her arm has rested)
+    assert 1 <= sum(killed("pig")) <= 3
+    had = gather(a)
+    assert 1 <= had <= 3, a.xp
+    # ...and one that a command killed: nobody's doing, and nothing of experience.
+    assert killed("pig", by_hand=False) == [] and gather(a) == had
+    # A zombie is five points (Monster's xpReward) - and one to three more for the sword it holds, unless it dropped it.
+    assert sum(killed("zombie")) == 5
+    assert gather(a) == had + 5
+    had += 5
+    assert 5 <= sum(killed("zombie", ',equipment:{mainhand:{id:"minecraft:iron_sword"}}')) <= 8
+    assert had + 5 <= gather(a) <= had + 8, (a.xp, had)
+    had = a.xp[1]
+    said("kill @e[type=item]")
+
+    # ---- a furnace that has smelted ten stones owes ten times a tenth of a point (RecipesUsed, the tag it keeps):
+    # whatever is taken out of it, the experience lies at the taker's feet.
+    pos = (8, -60, 11)
+    said('setblock 8 -60 11 furnace{RecipesUsed:{"minecraft:stone":10},Items:[{Slot:2b,id:"minecraft:stone",count:10}]}')
+    click(a, pos, 1, seq=1)
+    collect(a)
+    assert a.window and a.window["slots"][2] == plain("kStone", 10)
+    menu_click(a, 2, 1, PICKUP)             # half of them: all it owes
+    assert xp_total(a, had + 1) == had + 1
+    had = a.xp[1]
+    menu_click(a, 2, 0, QUICK_MOVE)         # ...and the rest: it owes nothing more
+    settle(a, ticks=10)
+    assert a.xp[1] == had
+    close_window(a)
+    srv.console("data get block 8 -60 11 RecipesUsed")
+    srv.wait_log("8, -60, 11 has the following block data: {}")
+    # ...and one that is broken pays out of the middle of its block: ten ingots of iron, seven tenths of a point each.
+    mark = len(a.entity_log)
+    said('setblock 8 -60 13 furnace{RecipesUsed:{"minecraft:iron_ingot_from_smelting_iron_ore":10}}')
+    said("setblock 8 -60 13 air destroy")
+    settle(a, ticks=2)
+    assert orbs_at(a, (8, -60, 13), mark) == [7], orbs_at(a, (8, -60, 13), mark)
+    assert xp_total(a, had + 7) == had + 7
 
 
 def run_one(fn, sargs: dict, keep_log: bool, label: str = "") -> bool:

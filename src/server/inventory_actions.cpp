@@ -241,6 +241,10 @@ void Game::apply_effects(u32 pi) {
             case Effect::kEquipSound: play_sound(fx.value, ents_.x[pi], ents_.y[pi], ents_.z[pi]); break;
             case Effect::kInventorySlot: send(pi, cb::SetPlayerInventory{fx.slot, item::view(fx.stack)}); break;
             case Effect::kSetSlot: send(pi, cb::ContainerSetSlot{fx.slot, fx.value, 0, item::view(fx.stack)}); break;
+            case Effect::kFurnaceTaken:  // AbstractFurnaceBlockEntity.awardUsedRecipesAndPopExperience(player): where it stands
+                if (const Player& p = players_[pi]; p.menu.kind() == Menu::Kind::kFurnace && p.open_data[0] != kNone)
+                    pop_furnace_experience(furnaces_[p.open_data[0]], ents_.x[pi], ents_.y[pi], ents_.z[pi]);
+                break;
         }
     }
     effects_.clear();

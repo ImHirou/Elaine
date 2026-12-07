@@ -447,9 +447,8 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
   *and* the server), and its `onGround` is what that found unless a packet of the same tick said
   otherwise: a client that says "in the air" and sends nothing more is on the ground a tick
   later there, and stays in the air here. A real client says where it is whenever it moves.
-- **Experience** from ores, sculk and spawners (`DropExperienceBlock.spawnAfterBreak`): there are
-  no orbs. The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`) and the exhaustion of a
-  block mined: there are neither.
+- The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`): there are none. (The experience of
+  ores, sculk and spawners - `DropExperienceBlock.spawnAfterBreak` and its like - is in "Experience".)
 - **A block whose class is not ported** - a shulker box,
   redstone ore; they are in imported and generated worlds - is mined by `Block`'s own rules: its
   class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, and it drops what its
@@ -1330,8 +1329,8 @@ differs:
 - not sent at all, a known gap rather than a difference in what is sent: a player's footsteps.
   (A block breaking is seen and heard by the others: level event 2001; a block placed is heard
   by them: `BlockItem.place`'s sound.)
-- a furnace gives no experience when it is emptied, ores blown up by a player's TNT none
-  either: there are no experience orbs;
+- ores blown up by a player's TNT give no experience (who lit a TNT is not kept: see below).
+  What a furnace has cooked it pays ("Experience");
 - an explosion hurts what lives ("Health and damage") as nothing's: who lit a TNT is not kept, so
   it is never a `player_explosion`; an armor stand breaks with its sound but without its particles.
 
@@ -2525,7 +2524,7 @@ it expects, never for a number of ticks.
 
 What a mob's attack would be (nothing here attacks but players: "Combat"); damage that scales with
 the difficulty (it counts as on normal) and the game rules (vanilla's defaults: an inventory drops,
-everything that can hurt does); experience; a mob's own `drop_chances` and `DeathLootTable`, and what
+everything that can hurt does); a mob's own `drop_chances` and `DeathLootTable`, and what
 nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
 rider, a raid's captain - which is as the mob is made; who lit a
 TNT; fire as a block, lightning, anvils,
@@ -2851,6 +2850,140 @@ a potion of harming a vanilla server plays the footstep of the body it moves by 
 What the dead and the hurt leave - silverfish, cobwebs, a burst of wind - are draws of the
 server's, and held by a scenario of ours alone (`effects_of_the_dead_and_the_hurt`).
 
+## Experience (src/server/experience.*, src/phys/physics.*, tools/mcgen/gen_experience.py)
+
+`Player`'s three numbers, `ExperienceOrb`, and the three places experience comes from (26.3). The
+rule of the port is the usual one: vanilla's expressions as they are written, the tables from the
+jar, and the two things a client can check for itself - its bar and the orb it moves by itself -
+held to a vanilla server.
+
+### Three numbers
+
+`server/experience.hpp` is the arithmetic and nothing else: a level, how far into it (a float, 0
+to 1) and all the points there ever were. `xp_give_points` is `Player.giveExperiencePoints` loop
+for loop - the bar is a float, a level is filled by dividing and multiplying by what it takes
+(`xp_needed`: 7 + 2 a level, 37 + 5 from the fifteenth, 112 + 9 from the thirtieth), and the
+float's sums are vanilla's: two billion points given at once are level 21863 and 0.3686238 on
+both servers, which the probe asks. `/experience set` writes the bar or the level and leaves the
+total alone, as `ServerPlayer.setExperiencePoints` does - the total is what a client is *not*
+shown, and is what decides whether it is told: `ServerPlayer.lastSentExp` is the total it was last
+sent, a write sets it to -1, and the player's own tick sends `set_experience` when the two differ
+(`Player::sent_xp`, `Game::send_experience`). So a player is told once as it joins, once after any
+write, and twice as it comes back from a death (`PlayerList.respawn` sends it, and `restoreFrom`
+has set the -1).
+
+The packet's fields are written progress, level, total - not in the order of the class's fields
+or of its constructor, which have the total before the level. The first cut of this had them the
+other way round, from the declaration; the probe showed vanilla's levels where ours had totals.
+`mcgen.py codec` prints the fields and, below, the *types* a `write` puts out: where two
+neighbours are of one type, the order is in `pseudo`.
+
+A player's score is all it was ever given, less what was taken (`Player.increaseScore`): entity
+data, so whoever sees the player is told, and it is `entity::Cold`'s (a player always has one).
+Every fifth level is heard, a hundred of the player's ticks after the last one that was.
+
+### An orb
+
+A row of the entity table. Its value - the one synchronized number it has - is in the column a
+primed TNT keeps its fuse in (`Store::set_orb_value`): one kind's number a row is not worth a
+column of its own. What else `ExperienceOrb` keeps is `Game::Orb`, by slot: how many orbs it is
+(`count` - an award that finds an orb of its value takes it for one more, and a client never
+learns), its age, its five points of health, whom it follows. A grid of 2-block cells
+(`orb_grid_`, the kind the items have) answers the three questions asked about orbs: which lie
+where an award falls, which lie beside this one, which touch this player.
+
+`ExperienceOrb.award` makes orbs of eleven sizes, the largest first (`orb_value`): a hundred
+points are 73, 17, 7 and 3. Each first looks for an orb to go into - of its value, within half a
+block, and of a *group*: its id, modulo forty, a number that is drawn (`tryMergeToExisting`) - and
+is a new entity otherwise, turned and thrown by chance. Orbs that lie together merge the same way
+every twentieth tick of their own (`scanForMerges`: the ids the same modulo forty). Ids here are
+slots plus one and come round again where vanilla's only grow; the groups are as arbitrary on
+either server.
+
+Its tick is `phys::orb_tick` - `Entity.baseTick`, then: under water (its eyes: 0.425 over its
+feet, which is why a `Kind` can ask for eyes without being alive) it rises, else it falls at 0.03
+unless it is *in* a block; a block of lava at its feet throws it about; whom it follows draws it,
+by `(1 - distance / 8)^2 / 10` a tick along the line to the middle of that player; one that is in
+a block with nobody to follow is shot out of it; the move, friction, and a bounce of two fifths
+off the ground. Whom it follows is the game's to say (`Game::orb_follows`): the one it followed
+while that one is within eight blocks, else the nearest player within eight blocks who is no
+spectator - if that one is alive. The pull is strong near and next to nothing at seven blocks: on
+grass an orb is drawn in from six blocks at a hundredth of a block a tick, which is vanilla's and
+what a scenario has to wait for.
+
+A player takes one orb a tick of those that touch its box (grown by a block sideways, half a block
+up and down), any of them (`Player.aiStep`), and then none for a tick (`takeXpDelay`): whoever
+sees the orb is shown it fly (`take_item_entity`, which is where a client makes the sound), what
+the player holds or wears that mends by experience is mended first - one such thing, by chance,
+by twice the orb's points, and what that left over goes on to the next (`repairPlayerItems`) -
+and the rest is the player's. Its client is told in the same tick: `ServerPlayer.doTick` looks at
+`lastSentExp` after `Player.tick`, which is where it touched.
+
+### Held to a recording
+
+An orb is one of the things a client moves by itself (`getMoveSimulationType` is
+`SERVER_AND_CLIENT`), pull included: where the server has it a tick later than the client, or a
+hair elsewhere, it twitches at the next update. So its tick is recorded like an item's
+(`physics_probe.py`, the lot `orb_`: 38 scenarios in `tests/unit/data/physics_orbs.bin`) and
+replayed bit for bit (`Physics.ReplaysTheOrbsAVanillaServerRecorded`). The probe's bot stands on
+the world's ground, the plots hang fourteen blocks over it - out of an orb's reach - and eight
+scenarios are put *beside* the bot: an orb on the ground five blocks off, in the air, thrown past
+it, sliding into reach, thrown out of it. The file's sixth form says where the bot stood. A bot
+takes what touches it in a tick of its own, which a frozen game does not count: a recording ends
+two ticks before its orb is seen to be gone.
+
+Two things are not recorded. Lava: an orb whose feet are in a block of it is given a velocity that
+is drawn, every tick - and, as the recording of a pool showed, hops out before it is deep enough
+to be hurt. And an orb stuck in a block, which is shot out at a speed that is drawn.
+
+`command_probe.py`, section `experience`, is the other half: `/experience` in every spelling,
+with the numbers a client is told; an orb as `/data get` prints it after so many ticks - at rest,
+thrown, and four and a half blocks from a bot, where position and velocity are the same doubles
+on both servers step by step; what the bot has when it has taken them; what a spectator is to an
+orb (nobody: it goes to the other bot); what a bot that dies with thirty levels leaves, and what
+it comes back with. No step differs. What is left out of the comparison is what an orb's first
+hop decides: which orb is taken when, and whether the dead bot is still there to see it.
+
+### Where it comes from
+
+- **A block.** `BlockState.spawnAfterBreak` of the classes that drop experience
+  (`DropExperienceBlock`, `RedStoneOreBlock`, the sculk blocks, `SpawnerBlock`): a number drawn
+  from the block's range, through the enchantments of the tool that broke it - silk touch sets
+  it to nothing (`block_experience`, a value effect: a table of `gen_mining.py`) - and out of the
+  middle of the block. Which blocks, and their ranges, are `gen::experience::kBlocks`
+  (`gen_experience.py`): the range is a field of the block where its class keeps one and the
+  constant of the method where it does not, and there the generator holds the method's text to
+  what it was read as. Not for a block an explosion took: vanilla gives it only when a player set
+  the explosion off, and who lit a TNT is not kept.
+- **A mob.** `LivingEntity.dropExperience`, behind its loot: if a player's hit is remembered, what
+  its kind's `getBaseExperienceReward` answers. That is `Mob.xpReward` - a field every class sets
+  in its constructor, or does not - with one to three points more for each thing the mob still
+  wears, and a few classes have a method of their own (an animal's one to three; a hoglin's and a
+  piglin's without the bonus). `gen_experience.py` reads the jar for the constructors that set the
+  field and the classes that declare the method, and compares both with its tables: a mob class
+  that is new, or sets another number, stops it.
+- **A furnace.** It counts the recipes it has used (`setRecipeUsed`) - in the tag it keeps beside
+  it, `RecipesUsed`, which is what it saves as and what an imported furnace brings along; the
+  tick says which recipe cooked (`Furnace::Ticked::cooked`) and the game counts. Whatever is taken
+  out of its result slot pays all of it at the taker's feet (`FurnaceResultSlot`: a menu effect,
+  `Effect::kFurnaceTaken`), and a furnace that is broken pays out of the middle of its block:
+  each recipe its experience times its count, a fraction of a point by chance
+  (`createExperience`).
+
+### What it costs, and what is not there
+
+An orb is ticked in full every tick: there is no shorter tick for one that lies still, as an item
+has. It could not be skipped whole in any case - it looks for somebody to follow every tick - and
+it lives five minutes at most. Whom it follows is asked of every player while they are few
+(sixteen), of the grid the living are in beyond that. Not measured.
+
+Not there: the order vanilla's entity sections hand orbs out in (which of several an award goes
+into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
+entity that is gone, and flies on to where it was; the rules `block_drops`, `mob_drops` and
+`keep_inventory`; the dragon's experience, a baby's (there are no babies), a slime's by its size
+(it is the smallest); everything that *takes* levels - the enchanting table, the anvil; bottles
+o' enchanting, fishing, breeding, trading; statistics and advancements.
+
 ## The world's life cycle (src/world/dimension.*, store.*, region.*, chunk_io.*, src/base/workers.*, src/server/chunks.cpp, persist.cpp, import.cpp)
 
 A world is larger than memory and older than the process. Chunks come from somewhere when
@@ -3110,7 +3243,7 @@ What does differ, and is a gap rather than a difference of the import:
 
 - **Players of an imported world.** `players/` of a vanilla world is left alone: whoever played
   there starts anew here. Of our own players, what is not kept is what does not exist yet -
-  experience, an ender chest.
+  an ender chest.
 - **A whole terrain generator.** Flat ground, the overworld's bare rock ("World generation"), or
   nothing.
 - **Export** back to Anvil; a converter for worlds saved by another data version.
@@ -4434,8 +4567,8 @@ None of it is touched unless a command runs.
   `AgeableMob` save, and in full an item's, a primed TNT's, a falling block's and an armor
   stand's; of what the server does not keep, the value a fresh one has. Not written: the
   entries of the classes below those (a pig's `variant`, an animal's `InLove`); of a player
-  everything about what does not exist here (food, experience, the recipe book, the ender
-  chest). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
+  everything about what does not exist here (the recipe book, the ender chest; `XpSeed`, which
+  is the enchanting table's). `attributes` are the entity's own (`AttributeMap.pack`), in the order of their ids
   where vanilla's is that of a map of objects; the bonus `Mob.finalizeSpawn` draws for a mob's
   follow range is made of its UUID here. A mob is never
   left-handed (one in twenty is). A player's `Motion` is zero where vanilla's stands under one
@@ -4456,7 +4589,7 @@ None of it is touched unless a command runs.
   profile); in online mode Mojang would have to be asked.
 - Suggestions the server computes (`ask_server`) are answered for `/time` (see "Time"); `/op`
   and `/deop` still leave their argument to the client's own completion of player names.
-- Every command about something that does not exist: weather, experience, scoreboards and teams, `execute`,
+- Every command about something that does not exist: weather, scoreboards and teams, `execute`,
   `clear` (the inventory can do it; its item predicates are the work), bans and the whitelist.
 
 ## Chat (src/server/chat.cpp)
@@ -4762,8 +4895,7 @@ Roughly in dependency order:
    plants of two blocks ("What opens, and what is two blocks"). Next: what else needs something
    to stand on, and what grows. Fluid ticks are there, water and lava flow
    ("Water and lava"), the water of a waterlogged block with them, and the sponge takes it up;
-   what is in them floats, sinks, is carried and burns ("In water and lava"); buckets pour them out and take them up ("Buckets"). Then redstone, the other block entities. And what the first four still lack:
-   experience orbs.
+   what is in them floats, sinks, is carried and burns ("In water and lava"); buckets pour them out and take them up ("Buckets"). Then redstone, the other block entities.
 8. **Commands**: tags into the world - block entity data, `/summon`'s tag
    (the SNBT reader is there) - `facing`, then the commands that wait for their subject. **Chat**: signed (see "Chat").
    **Time**: the weather, game rules.

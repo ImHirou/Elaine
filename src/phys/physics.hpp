@@ -9,6 +9,8 @@
 //   ItemEntity.tick                                                      ->  item_tick()
 //   PrimedTnt.tick                                                       ->  tnt_tick()
 //   FallingBlockEntity.tick (how it moves)                               ->  falling_move()
+//   ExperienceOrb.tick (how it moves), setUnderwaterMovement,
+//   followNearbyPlayer (the pull)                                        ->  orb_tick()
 //   LivingEntity.aiStep / travel / travelInAir, with nobody steering     ->  living_tick()
 //   WebBlock / HoneyBlock.entityInside, SlimeBlock.stepOn                ->  inside the effects
 //   Entity.updateFluidInteraction, EntityFluidInteraction.update, CurrentAccumulator.applyTo,
@@ -75,6 +77,7 @@ struct Kind {
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
     bool carefully = false;         // Entity.isSteppingCarefully / isSuppressingBounce: it sneaks (a player's alone)
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
+    bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
     bool snow_walker = false;    // #powder_snow_walkable_mobs: it walks on it (and so does what wears leather boots: Body)
 };
@@ -83,6 +86,12 @@ inline constexpr Kind kTnt{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};   // Ent
 inline constexpr Kind kFallingBlock = [] {                                // EntityTypes.FALLING_BLOCK, FallingBlockEntity
     Kind k{0.98f, 0.98f, 0.0f, 0.04, 0.500001f, false};
     k.falling_block = true;
+    return k;
+}();
+inline constexpr Kind kOrb = [] {  // EntityTypes.EXPERIENCE_ORB, ExperienceOrb: gravity 0.03, and eyes (0.85 of its height)
+    Kind k{0.5f, 0.5f, 0.0f, 0.03, 0.999999f, false};
+    k.eye_height = 0.425f;
+    k.eyes = true;
     return k;
 }();
 // A living entity of some size (EntityType) with the default attributes of its type.
@@ -270,6 +279,13 @@ void tnt_tick(World& w, Motion& m, Body& b);
 // blocks it passed do to it. What follows - landing, or the drag of the air - is the caller's
 // (server/falling.cpp): it depends on the block the entity is.
 void falling_move(World& w, Motion& m, Body& b);
+// ExperienceOrb.tick, the part that decides where it is: under water it rises, in the open it falls,
+// lava throws it up; it is drawn to whom it follows - `toward`: that player's place, half its eye
+// height up ("getY() + getEyeHeight() / 2.0"), or null for nobody - and one that is in a block with
+// nobody to follow is shot out of it; the move, the blocks' effects, friction, and a bounce off the
+// ground. Not its value's business: merging, age, who picks it up, what lava does to it.
+// `random_float(rng)`: RandomSource.nextFloat(), drawn in lava and for one stuck in a block.
+Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random_float)(void*), void* rng);
 // LivingEntity.tick for a living entity nobody steers: aiStep with no input - the velocity cut
 // off below 0.003, travelInAir (move, then gravity and friction) or travelInFluid - and the
 // blocks' effects. Not pushEntities: that takes the others (push_impulse below).

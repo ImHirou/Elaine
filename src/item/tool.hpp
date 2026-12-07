@@ -25,7 +25,7 @@ namespace mining_hook {
 inline constexpr u32 kNone = 0;
 inline constexpr u32 kIce = 1;         // IceBlock.playerDestroy: water where it was
 inline constexpr u32 kInfested = 2;    // InfestedBlock.spawnAfterBreak: a silverfish
-inline constexpr u32 kExperience = 3;  // DropExperienceBlock.spawnAfterBreak: orbs, which there are none of
+inline constexpr u32 kExperience = 3;  // DropExperienceBlock.spawnAfterBreak and its like: experience (gen_experience.XP_BLOCKS)
 }  // namespace mining_hook
 u32 mining_hook_of(u32 block);
 // IceBlock.playerDestroy: the block under ice that makes water of it - #ice_melts_when_destroyed_above,
@@ -68,5 +68,14 @@ void enchantment_modifiers(const ItemStack& stack, u32 slot, std::vector<Given>&
 // EnchantmentHelper.processDurabilityChange: what `amount` points of wear come to for the stack's
 // enchantments (unbreaking lets some off, each at a chance). `next_float`: RandomSource.nextFloat.
 i32 wear_after_enchantments(const ItemStack& stack, i32 amount, float (*next_float)(void* user), void* user);
+
+// EnchantmentHelper.processBlockExperience: what `amount` points of a block's experience come to
+// for the enchantments of the stack that broke it (silk touch: none).
+i32 block_experience(const ItemStack& tool, i32 amount);
+// How many of the stack's enchantments mend it with experience (an effect REPAIR_WITH_XP) and are
+// for EquipmentSlot `slot` (Enchantment.matchingSlot): what EnchantmentHelper.getRandomItemWith counts.
+u32 repairs_with_xp(const ItemStack& stack, u32 slot);
+// EnchantmentHelper.modifyDurabilityToRepairFromXp: the durability `amount` points give the stack back.
+i32 durability_from_xp(const ItemStack& stack, i32 amount);
 
 }  // namespace item
