@@ -41,8 +41,12 @@ sponge: set into spread water, set dry with water beside it, set beside a wet sl
 afloat: an item set into a pool, into a channel that carries it, dropped into the pool - a
 splash, and the hiss of one that burned - into lava, where it burns up or, being of netherite,
 floats: every move of it that the bots are told, and what they hear; and concrete powder that
-falls into the pool from far enough up to be faster than a block a tick. Last, TNT on five sides
-of a block of redstone.
+falls into the pool from far enough up to be faster than a block a tick. Heads and banners: placed
+standing and against a stone, a head under a signal, what a tag makes of each - shown to the bots, played
+by a note block, dropped again - the shelf mushroom, infested deepslate, and a wither out of three skulls;
+then eggs: a turtle's on sand before dawn, a sniffer's on moss and frogspawn on water, each let run until
+it has hatched (what the bots are shown of block entities and which mobs appear is compared in those steps
+alone: `shown`). Last, TNT on five sides of a block of redstone.
 
 `vanilla` starts the reference server under the rules in AGENTS.md (from .cache/vanilla-server/,
 the cached jar, Java 25; gamemode=creative, level-type=flat, spawn-protection=0,
@@ -96,6 +100,7 @@ Reading the diff:
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import socket
 import subprocess
@@ -117,10 +122,12 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "wire", "diodes", "comparator", "switches", "detectors", "pistons", "hoppers", "rails", "crafter", "tnt")
+            "heads", "eggs", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "hoppers", "rails", "crafter", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
-WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode"}
+WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data"}
+# The mobs a block makes of itself (a step with `shown`): how many of each kind appeared, and in which cell.
+MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole")}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "bundle_delimiter", "move_entity_pos", "move_entity_pos_rot",
           "entity_position_sync", "set_entity_motion", "teleport_entity"}
 TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.ENTITY_TYPE["kFallingBlock"]
@@ -162,14 +169,17 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     for bot in (a, b):
         bot.begin(lock)
 
-    def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False, chance=False):
+    def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False, chance=False,
+             shown=False):
         """What a frozen game makes of `action` is tick 0; then `ticks` ticks, one by one.
         `until(blocks)`: go on (at most `ticks`) until the block changes B has seen in this
         step satisfy it. `about`: the places a step about random ticks is about - what becomes
         of them is what is compared, not when: its ticks pass twenty at a time. `loose`: a step
         of explosions - they are counted. `follow`: a step about where its items go - every move
         of them the bots are told is compared, tick by tick. `chance`: what drops in this step is drawn
-        (a loot table with a chance in it) - the items on the ground are not compared."""
+        (a loot table with a chance in it) - the items on the ground are not compared. `shown`: a step about what a
+        block entity is and what a block hatches - what the bots are shown of block entities is compared, the
+        stacks on the ground with all they carry, a sound that is named, and the mobs that appeared."""
         if not wanted():
             return
         mark_a, mark_b = len(a.log), len(b.log)
@@ -195,7 +205,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                 ran += now
             if until and not until(_blocks(b.log[mark_b:])):
                 print(f"!! {name}: it did not happen within {ticks} ticks")
-        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance,
+        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown,
                       "A": [(n, d, t) for (n, d), t in zip(a.log[mark_a:], a.stamps[mark_a:])],
                       "B": [(n, d, t) for (n, d), t in zip(b.log[mark_b:], b.stamps[mark_b:])]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
@@ -1578,6 +1588,99 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
+    # ---- heads and banners (server/heads.cpp), the shelf mushroom, infested deepslate.
+    section("heads")
+    if console and wanted():
+        at = place(62)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kSkeletonSkull", "kPlayerHead", "kStone", "kShelfMushroom", "kBoneMeal", "kWitherSkeletonSkull", "kInfestedDeepslate")
+        b.give(36 + 7, "kWhiteBanner", 16)
+        idle(3)
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("B stands a skull on the ground, and puts one against the north side of a stone", ticks=4, shown=True,
+             action=lambda: (setblock(at(2, 1, 4), "minecraft:stone"), lock.sync(), b.select(0), b.use(at(0, 0, 3)),
+                             against(at(2, 1, 4), NORTH)))
+        step("a block of redstone beside the one that stands: powered; it goes: not", ticks=4, shown=True,
+             action=lambda: (setblock(at(1, 1, 3), "minecraft:redstone_block"), lock.sync(), setblock(at(1, 1, 3), "minecraft:air")))
+        step("B looks east and stands a player's head beside it", ticks=4, shown=True,
+             action=lambda: (b.look(-90.0, 0.0), b.select(1), b.use(at(-1, 0, 3)), b.look(0.0, 0.0)))
+        step("the console sets a head that is somebody's, with a sound and a name, on a note block", ticks=4, shown=True,
+             action=lambda: (setblock(at(-3, 0, 3), "minecraft:note_block"), lock.sync(), setblock(
+                 at(-3, 1, 3), 'minecraft:player_head{profile:{name:"Notch"},note_block_sound:"minecraft:entity.pig.ambient",'
+                               'custom_name:"Bob"}')))
+        step("a signal reaches the note block: the head's sound", lambda: setblock(at(-3, 0, 4), "minecraft:redstone_block"),
+             ticks=4, shown=True)
+        step("the head is destroyed: it drops as what it was", lambda: setblock(at(-3, 1, 3), "minecraft:air destroy"), ticks=4,
+             shown=True)
+        step("...and one that is a creeper's, with a name: the name alone", ticks=4, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             setblock(at(-3, 1, 3), 'minecraft:creeper_head{custom_name:"Hiss",note_block_sound:"minecraft:entity.pig.ambient"}'),
+                             lock.sync(), setblock(at(-3, 1, 3), "minecraft:air destroy")))
+        step("the console clears the place", action=clear, ticks=6)
+        step("B stands a banner on the ground, and hangs one on the north side of a stone", ticks=4, shown=True,
+             action=lambda: (setblock(at(2, 1, 4), "minecraft:stone"), lock.sync(), b.select(7), b.use(at(0, 0, 3)),
+                             against(at(2, 1, 4), NORTH)))
+        step("the ground goes from under the one, the stone from behind the other", ticks=4,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:air"), lock.sync(), setblock(at(2, 1, 4), "minecraft:air")))
+        step("the console sets a banner with a pattern and a name", ticks=4, shown=True, action=lambda: (
+            console("kill @e[type=minecraft:item]"), setblock(at(0, 0, 3), "minecraft:grass_block"), lock.sync(), setblock(
+                at(-2, 1, 3), 'minecraft:red_banner{patterns:[{pattern:"minecraft:creeper",color:"white"}],CustomName:"Flag"}')))
+        step("...and destroys it: it drops as what it was", lambda: setblock(at(-2, 1, 3), "minecraft:air destroy"), ticks=4,
+             shown=True)
+        step("the console clears the place", action=clear, ticks=6)
+        step("B hangs a shelf mushroom on the north side of a stone, tries one on the ground, and gives the first bone meal twice",
+             ticks=4, action=lambda: (setblock(at(2, 1, 4), "minecraft:stone"), lock.sync(), b.select(3), against(at(2, 1, 4), NORTH),
+                                      b.use(at(0, 0, 3)), b.select(4), b.use(at(2, 1, 3)), b.use(at(2, 1, 3))))
+        step("the stone goes: the mushroom goes, as two", lambda: setblock(at(2, 1, 4), "minecraft:air"), ticks=4)
+        step("B puts infested deepslate on the ground and against the north side of a stone", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(2, 1, 4), "minecraft:stone"), lock.sync(),
+                             b.select(6), b.use(at(0, 0, 3)), against(at(2, 1, 4), NORTH)))
+        step("the console clears the place", action=clear, ticks=6)
+        console("difficulty easy")
+        step("a T of soul sand, two skulls on it by the console, and the third: nothing", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:soul_sand"), fill(at(-1, 2, 4), at(1, 2, 4), "minecraft:soul_sand"),
+                             fill(at(-1, 3, 4), at(1, 3, 4), "minecraft:wither_skeleton_skull")))
+        step("B takes the third away and puts it there by hand: a wither", ticks=2, shown=True,
+             action=lambda: (setblock(at(1, 3, 4), "minecraft:air"), lock.sync(), b.select(5), b.use(at(1, 2, 4))))
+        step("the console takes it away", lambda: console("tp @e[type=minecraft:wither] ~ -200 ~"), ticks=4, loose=True)
+        step("the console clears the place", action=clear, ticks=6, loose=True)
+        speed(rest_speed)
+
+    # ---- eggs (server/eggs.cpp). When a turtle's egg cracks is a random tick, and how long the others take is
+    # drawn: what comes of them is compared, not when.
+    section("eggs")
+    if console and wanted():
+        at = place(63)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kTurtleEgg", "kSnifferEgg")
+        b.give(36 + 8, None)
+        AIR_ = 0
+        gone = lambda *where: (lambda blocks: all(blocks.get(p) == AIR_ for p in where))
+        step("B sets five turtle eggs in one place: four", lambda: (b.select(0), [b.use(at(0, 0, 3)) for _ in range(5)]), ticks=4)
+        step("the console sets three on sand: seen to settle", ticks=4,
+             action=lambda: (console("time set 6000"), setblock(at(2, 0, 3), "minecraft:sand"), lock.sync(),
+                             setblock(at(2, 1, 3), "minecraft:turtle_egg[eggs=3]")))
+        step("before dawn, with random ticks: they crack, and are three small turtles", ticks=400, shown=True, about=[at(2, 1, 3)],
+             until=gone(at(2, 1, 3)), action=lambda: (console("time set 21100"), speed(RANDOM_TICK_SPEED)))
+        step("the console takes them away", ticks=4, loose=True,
+             action=lambda: (speed(0), console("time set 6000"), console("tp @e[type=minecraft:turtle] ~ -200 ~")))
+        step("a sniffer's egg on moss, and frogspawn on water: seen to be glad of the moss", ticks=4,
+             action=lambda: (setblock(at(-2, 0, 3), "minecraft:moss_block"), setblock(at(-2, 1, 3), "minecraft:sniffer_egg"),
+                             setblock(at(-2, 0, 5), "minecraft:water"), setblock(at(-2, 1, 5), "minecraft:frogspawn")))
+        step("...in time: a small sniffer, and tadpoles in the water", ticks=1200, shown=True, about=[at(-2, 1, 3), at(-2, 1, 5)],
+             until=gone(at(-2, 1, 3), at(-2, 1, 5)), action=lambda: lock.run(12000))
+        step("frogspawn on water again; the water becomes stone: gone", ticks=4,
+             action=lambda: (console("tp @e[type=minecraft:sniffer] ~ -200 ~"), console("tp @e[type=minecraft:tadpole] ~ -200 ~"),
+                             setblock(at(-2, 0, 5), "minecraft:water"), setblock(at(-2, 1, 5), "minecraft:frogspawn"), lock.sync(),
+                             setblock(at(-2, 0, 5), "minecraft:stone")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
     # ---- redstone. Mostly by the console: a block a command sets is told nothing itself, its neighbours are - so
     # what reads a signal stands before what gives it. Tick by tick, on the same blocks of both worlds: the order
     # dust tells its neighbours in is by where they are.
@@ -1913,6 +2016,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         first = None               # when the first of the step's events that a tick sends came
         timed = st.get("about") is None     # (a step about random ticks says what it is about)
         final: dict = {}           # for the steps that are about random ticks: what the blocks ended up as
+        mobs: dict = {}            # (kind, cell) -> how many appeared there
 
         def row(kind: str, text: str, ms: int | None = None, chunk: tuple = ()) -> None:
             """`ms`: when it came - of what a server sends with its tick. A level event and a
@@ -1965,8 +2069,20 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "add_transient_block":
                 pos = _rel(mc.unpack_block_pos(r.u64()), origin)
                 row(name, f"{pos} = {r.varint()}", ms)
+            elif name == "block_entity_data":
+                if st.get("shown"):     # (a compound's entries come in the order of a hash map: sorted)
+                    where = _rel(mc.unpack_block_pos(r.u64()), origin)
+                    kind = r.varint()
+                    rows.append((name, f"{where} type {kind}: {json.dumps(r.nbt(), sort_keys=True)}"))
             elif name == "sound":
-                sound, source = r.varint() - 1, r.varint()
+                sound = r.varint() - 1
+                if sound < 0:           # a sound that is named (a head on a note block): its name, and no fixed range
+                    sound = r.str()
+                    r.bool()
+                    if st.get("shown"):
+                        rows.append((name, f"{sound} source {r.varint()}"))
+                    continue
+                source = r.varint()
                 pos = tuple(v / 8 - o for v, o in zip((r.i32(), r.i32(), r.i32()), origin))
                 # Only the sounds this server makes at all - and of those an entity's (a splash,
                 # the hiss of its fire: every source but BLOCKS) only where the step follows its
@@ -1987,6 +2103,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 velocity = tuple(round(v, 4) for v in mc.read_lp_vec3(r))
                 r.take(3)
                 data = r.varint()
+                if etype in MOBS and st.get("shown"):
+                    cell = _rel(tuple(math.floor(v) for v in pos), origin)
+                    mobs[(MOBS[etype], cell)] = mobs.get((MOBS[etype], cell), 0) + 1
                 if etype in (TNT, ITEM_ENTITY, FALLING):
                     kind = "tnt" if etype == TNT else "item" if etype == ITEM_ENTITY else "falling"
                     counts[kind] += 1
@@ -2011,7 +2130,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         # What was dropped - not what two stacks that lay close enough became later.
                         stack = tuple(data[mc.ITEM_DATA["kItem"]][1][:2])
                         if dropped.setdefault(eid, stack) == stack:
-                            items.append(stack)
+                            # (...with what it carries, where the step is about that: as text, a component's map sorted)
+                            items.append((*stack, json.dumps(data[mc.ITEM_DATA["kItem"]][1][2], sort_keys=True, default=str))
+                                         if st.get("shown") else stack)
                 elif kinds[eid].startswith("falling"):
                     start = data.get(mc.FALLING_DATA["kStartPos"])
                     if start:
@@ -2047,6 +2168,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 rows.append((name, hexdata))
         if final:
             rows.append(("blocks in the end", str(sorted(final.items()))))
+        for (kind, cell), count in sorted(mobs.items()):    # (how many tadpoles is drawn)
+            rows.append(("mobs", f"{'some' if kind == 'tadpole' else count} {kind} in {cell}"))
         if items and not st.get("chance"):
             rows.append(("items on the ground", str(sorted(items))))
         # A falling block is told where it began twice when it is seen from its first tick: once with the

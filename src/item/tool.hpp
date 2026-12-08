@@ -26,6 +26,7 @@ inline constexpr u32 kNone = 0;
 inline constexpr u32 kIce = 1;         // IceBlock.playerDestroy: water where it was
 inline constexpr u32 kInfested = 2;    // InfestedBlock.spawnAfterBreak: a silverfish
 inline constexpr u32 kExperience = 3;  // DropExperienceBlock.spawnAfterBreak and its like: experience (gen_experience.XP_BLOCKS)
+inline constexpr u32 kTurtleEgg = 4;   // TurtleEggBlock.playerDestroy: one egg fewer where the eggs were
 }  // namespace mining_hook
 u32 mining_hook_of(u32 block);
 // IceBlock.playerDestroy: the block under ice that makes water of it - #ice_melts_when_destroyed_above,

@@ -410,6 +410,8 @@ bool Game::can_be_replaced(u32 pi, BlockState s, const ItemStack& held, const sb
         // not sneak. CandleBlock's: the same.
         case gen::block_kind::kSeaPickle: return !players_[pi].shift && b.item == held.item() && sea_pickles(s, b) < 4;
         case gen::block_kind::kCandle: return !players_[pi].shift && b.item == held.item() && candles(s, b) < 4;
+        case gen::block_kind::kTurtleEgg:  // TurtleEggBlock's: the same
+            return !players_[pi].shift && b.item == held.item() && (s - b.first_state) / gen::props::turtle_egg::kEggsStride < 3;
         // VineBlock.canBeReplaced: by anything - its own item too - while it has a face to spare.
         case gen::block_kind::kVine: return std::popcount(static_cast<u32>(b.state_count - 1 - (s - b.first_state))) < 5;
         case gen::block_kind::kSnowLayer:
@@ -509,6 +511,8 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
         apply_item_to_block(at, held);
     if (world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state)) {  // setPlacedBy
         if (sign_kind(placed.kind)) sign_placed(pi, at);
+        // WitherSkullBlock.setPlacedBy: the third skull on a T of soul sand is a wither (server/golems.cpp).
+        if (head_kind(placed.kind)) try_spawn_wither(at);
         // The upper half of what has two (DoorBlock, DoublePlantBlock): as the lower one is now.
         if (placed.kind == gen::block_kind::kDoor) door_placed(at, world_.block(at.x, at.y, at.z));
         if (two_halves(placed.kind) && placed.kind != gen::block_kind::kDoor)
@@ -657,6 +661,10 @@ BlockState Game::state_for_placement(u32 pi, const sb::UseItemOn& u, const world
         case block_flag::kPlaceBed: return bed_for_placement(pi, block);
         case block_flag::kPlaceFarmland:  // FarmlandBlock / PathBlock.getStateForPlacement: dirt where it cannot stay
             return can_survive(block.default_state, at) ? block.default_state : block.alt[0];
+        case block_flag::kPlaceHead:
+        case block_flag::kPlaceBanner: return decor_for_placement(pi, u, block, kind, at, replacing_clicked);  // server/heads.cpp
+        case block_flag::kPlaceTurtleEgg: return turtle_egg_for_placement(block, at);                          // server/eggs.cpp
+        case block_flag::kPlaceShelfMushroom:
         case block_flag::kPlaceLadder:
         case block_flag::kPlaceSnowLayer:
         case block_flag::kPlaceMultiface:
@@ -726,6 +734,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kMovingPiston) return;
     // CandleCakeBlock.getCloneItemStack: "new ItemStack(Blocks.CAKE)".
     if (block.kind == gen::block_kind::kCandleCake) return pick_item(pi, ItemStack(gen::item::kCake, 1));
+    // AbstractBannerBlock.getCloneItemStack: the banner with its patterns and its name (server/heads.cpp).
+    if (banner_kind(block.kind)) return pick_item(pi, banner_item(pos));
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&
         block.kind != gen::block_kind::kBerryBush) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),

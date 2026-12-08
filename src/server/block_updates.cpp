@@ -163,6 +163,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
                                                             : new_furnace(pos, cooker_of(now.block_entity));
         world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
+        if (decor_kind(now.kind)) show_decor(pos);
     }
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
     // may have made it something else, with a setBlock of its own (a TNT that went off).
@@ -419,6 +420,8 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
         case block_kind::kTrapdoor:
         case block_kind::kDoor: openable_neighbor_changed(state, pos, source_block); break;  // open while a signal arrives
         case block_kind::kWire: wire_neighbor_changed(state, pos); break;                    // server/wire.cpp
+        case block_kind::kSkull:
+        case block_kind::kWallSkull: head_neighbor_changed(state, world::block_info_of(state), pos); break;  // server/heads.cpp
         default: redstone_neighbor_changed(state, world::block_info_of(state), pos, source_block); break;  // server/redstone.cpp
     }
 }
@@ -543,8 +546,12 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kHangingMoss:
         case block_kind::kPath:
         case block_kind::kSporeBlossom:
+        case block_kind::kShelfMushroom:
         case block_kind::kScaffolding: return attached_update(state, info, pos, dir, neighbour);  // server/attached.cpp
-        default: return shaped_update(state, info, pos, dir, neighbour);                          // server/block_shapes.cpp
+        case block_kind::kBanner:
+        case block_kind::kWallBanner: return decor_update(state, info, pos, dir);           // server/heads.cpp
+        case block_kind::kFrogspawn: return frogspawn_survives(pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
+        default: return shaped_update(state, info, pos, dir, neighbour);                    // server/block_shapes.cpp
     }
 }
 
@@ -587,7 +594,10 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kDragonEgg:
         case block_kind::kComposter: clicked_placed(state, world::block_info_of(state), pos); break;  // server/clicked.cpp
         case block_kind::kWire: wire_placed(state, pos, old); break;                                  // server/wire.cpp
-        default: redstone_placed(state, world::block_info_of(state), pos, old); break;                // server/redstone.cpp
+        case block_kind::kTurtleEgg:
+        case block_kind::kSnifferEgg:
+        case block_kind::kFrogspawn: egg_placed(state, world::block_info_of(state), pos); break;  // server/eggs.cpp
+        default: redstone_placed(state, world::block_info_of(state), pos, old); break;            // server/redstone.cpp
     }
 }
 
@@ -634,7 +644,11 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kHangingMoss:
         case block_kind::kPath:
         case block_kind::kSporeBlossom:
+        case block_kind::kShelfMushroom:
         case block_kind::kScaffolding: return attached_survives(state, info, pos);  // server/attached.cpp
+        case block_kind::kBanner:
+        case block_kind::kWallBanner: return decor_survives(state, info, pos);  // server/heads.cpp
+        case block_kind::kFrogspawn: return frogspawn_survives(pos);
         case block_kind::kBubbleColumn: return bubbles_survive(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
@@ -741,6 +755,8 @@ void Game::tick_block(BlockState state, BlockPos pos) {
                 fall(pos, state);
             break;
         case block_kind::kComposter: tick_clicked(state, world::block_info_of(state), pos); break;  // server/clicked.cpp
+        case block_kind::kSnifferEgg:
+        case block_kind::kFrogspawn: tick_egg(state, world::block_info_of(state), pos); break;  // server/eggs.cpp
         case block_kind::kHangingMoss:
         case block_kind::kPath:
         case block_kind::kScaffolding: tick_attached(state, world::block_info_of(state), pos); break;  // server/attached.cpp
@@ -813,6 +829,7 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kLeaves: tick_tree(state, pos); break;           // server/trees.cpp
         case block_kind::kFlowerPot: tick_pot(state, info, pos); break;   // server/pots.cpp
         case block_kind::kSnowLayer: tick_snow_layer(state, pos); break;  // server/attached.cpp
+        case block_kind::kTurtleEgg: tick_turtle_egg(state, pos); break;  // server/eggs.cpp
         case block_kind::kRedstoneOre:                                    // RedStoneOreBlock.randomTick: a lit one is dark again
             set_block(pos, static_cast<BlockState>(state + props::redstone_ore::kLitStride));
             break;

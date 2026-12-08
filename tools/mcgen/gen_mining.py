@@ -29,7 +29,7 @@ from mcgen import die
 # rules (docs/architecture.md, "Mining").
 MINED_HOOKS = ("attack", "getDestroyProgress", "playerWillDestroy", "destroy", "playerDestroy", "spawnAfterBreak")
 BLOCK_BASES = ("Block", "BlockBehaviour")
-HOOK_KINDS = ["kNone", "kIce", "kInfested", "kExperience"]
+HOOK_KINDS = ["kNone", "kIce", "kInfested", "kExperience", "kTurtleEgg"]
 MINING_HOOKS = {
     # TntBlock.playerWillDestroy primes an unstable TNT: block_kind::kTnt, in Game::player_will_destroy.
     ("playerWillDestroy", "TntBlock"): "kNone",
@@ -67,6 +67,8 @@ MINING_HOOKS = {
     ("playerWillDestroy", "PistonHeadBlock"): "kNone",
     ("destroy", "MovingPistonBlock"): "kNone",
     ("attack", "DragonEggBlock"): "kNone",
+    # TurtleEggBlock.playerDestroy: Block's, then one egg fewer where the eggs were (decreaseEggs).
+    ("playerDestroy", "TurtleEggBlock"): "kTurtleEgg",
 }
 # Item classes that answer for themselves what the TOOL component answers for the rest.
 #   DebugStickItem.canDestroyBlock: false, whoever holds it.
@@ -412,14 +414,18 @@ namespace proto::gen::mining {
 # LootItemFunctions that copy what a block entity holds onto the stack it drops as. The game's own block
 # entities have a name to give (CopyComponentsFunction with minecraft:custom_name alone: every container that
 # is ported); these are of block entities the game keeps as a tag it does not read - a shulker box with what
-# is in it, a banner with its patterns - and a block of theirs drops as a plain stack (docs/architecture.md,
-# "Mining"). A set that is not here stops the generator.
+# is in it - and a block of theirs drops as a plain stack (docs/architecture.md, "Mining"). A set that is not
+# here stops the generator.
 UNREAD_COPIES = [
     ["minecraft:custom_name", "minecraft:container", "minecraft:lock", "minecraft:container_loot"],   # shulker boxes
-    ["minecraft:custom_name", "minecraft:item_name", "minecraft:tooltip_display", "minecraft:banner_patterns",
-     "minecraft:rarity"],                                                                              # banners
     ["minecraft:bees"],                                                                                # bee nests, beehives
     ["minecraft:pot_decorations"],                                                                     # the decorated pot
+]
+# ...and the sets of block entities the game reads (Game::block_entity_component): the components named go onto
+# the stack, each that the block entity has (kCopyComponents).
+READ_COPIES = [
+    ["minecraft:custom_name", "minecraft:item_name", "minecraft:tooltip_display", "minecraft:banner_patterns",
+     "minecraft:rarity"],                                                                              # banners
     ["minecraft:profile", "minecraft:note_block_sound", "minecraft:custom_name"],                      # the player head
 ]
 # ...and CopyBlockState, which writes properties of the block into the stack's BLOCK_STATE: of blocks whose
@@ -439,7 +445,8 @@ FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCo
               "kLootingBonus", "kSmelt", "kSetPotion", "kOminousAmplifier",
               # ...and what the tables of containers shape a stack with
               "kSetDamage", "kEnchantRandomly", "kEnchantWithLevels", "kSetEnchantment", "kSetStewEffect", "kSetInstrument",
-              "kSetName", "kFiltered", "kDiscard", "kExplorationMap"]
+              "kSetName", "kFiltered", "kDiscard", "kExplorationMap",
+              "kCopyComponents"]
 # SetNameFunction.Target, by the name a table says it by: the component the name becomes.
 NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:custom_name"}
 # The types a table that another names may be of, by the type of the table that names it.
@@ -798,6 +805,10 @@ class LootCompiler:
                 die(f"{self.where}: copy_components from {f['source']}")
             if f["include"] == ["minecraft:custom_name"]:
                 row = ("kCopyName", "kConstant", False, cond, 0, 0, 0)
+            elif f["include"] in READ_COPIES:
+                types = self.static_regs["minecraft:data_component_type"]["entries"]
+                row = ("kCopyComponents", "kConstant", False, cond, len(f["include"]), 0,
+                       self.run(self.refs, [types[n]["protocol_id"] for n in f["include"]]))
             elif f["include"] in UNREAD_COPIES:
                 row = ("kCopyUnread", "kConstant", False, cond, 0, 0, 0)
             else:
@@ -1222,6 +1233,7 @@ struct Cond {
 // level `b`, more by that with `add`. kSetStewEffect: one of the `a` kStews from `c`. kSetInstrument: one of the
 // `a` kInstruments from `c`. kSetName: kNames[`a`]. kFiltered: for a stack with a map id the `a` functions of
 // kRefs from `c`, for another the `b` after them. kDiscard: no stack. kExplorationMap: kMaps[`a`].
+// kCopyComponents: the `a` components (their types) of kRefs from `c` go from the block entity onto the stack.
 struct Func {
     unsigned char kind, how;
     bool add;

@@ -209,6 +209,8 @@ set(MC_GAME_SOURCES
   src/server/bone_meal.cpp
   src/server/pots.cpp
   src/server/golems.cpp
+  src/server/heads.cpp
+  src/server/eggs.cpp
   src/server/beds.cpp
   src/server/block_updates.cpp
   src/server/chat.cpp

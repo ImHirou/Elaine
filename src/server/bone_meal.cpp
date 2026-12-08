@@ -62,6 +62,10 @@ bool Game::meal_other(BlockState state, const BlockInfo& info, BlockPos pos) {
         case meal::kHangingMoss: return meal_hanging_moss(state, info, pos);  // server/attached.cpp
         case meal::kMossyCarpet: return meal_mossy_carpet(state, info, pos);
         case meal::kLichen: return meal_lichen(state, info, pos);
+        case meal::kShelfMushroom:  // ShelfMushroomBlock: the larger of its two, and nothing for one that is
+            if ((state - info.first_state) / gen::props::shelf_mushroom::kAgeStride >= 1) return false;
+            set_block(pos, static_cast<BlockState>(state + gen::props::shelf_mushroom::kAgeStride), kUpdateClients);
+            return true;
         case meal::kMushroom: {
             // MushroomBlock: with room for the cap, four times in ten the huge one - the mushroom gone first,
             // and back if none came (growMushroom).

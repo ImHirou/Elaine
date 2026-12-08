@@ -18,6 +18,8 @@
 // the experience of it out (server/experience.cpp).
 #pragma once
 
+#include <span>
+#include <string_view>
 #include <vector>
 
 #include "item/recipes.hpp"
@@ -110,6 +112,15 @@ struct Sign {
     bool allow_op = false;  // allow_op_features: the click commands of its lines are run
     bool alive = false;
 };
+
+// What a head's block entity, or a banner's, saves of its own (SkullBlockEntity / BannerBlockEntity.saveAdditional,
+// in its order): an entry of its tag, and the item component it is - whose codec is the entry's. A head or a
+// banner is a Gadget whose kept tag holds these beside its components (server/heads.cpp).
+struct DecorEntry {
+    std::string_view name;
+    u32 component;
+};
+std::span<const DecorEntry> decor_entries(bool banner);
 
 // A Container at a block, as a hopper sees it (HopperBlockEntity.getContainerAt): the stacks of its halves -
 // one, or the two of a pair of chests - `size` to a half; of a furnace its three, and the furnace.

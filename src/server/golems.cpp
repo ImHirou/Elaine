@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Golems out of blocks: a carved pumpkin or a jack o'lantern that comes to be on two blocks of
 // snow is a snow golem, on a T of four blocks of iron an iron golem, on a block of copper (#copper)
-// a copper golem.
+// a copper golem. And the wither: three skulls on a T of soul sand (WitherSkullBlock.checkSpawn).
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   CarvedPumpkinBlock (onPlace, trySpawnGolem, spawnGolemInWorld, clearPatternBlocks, updatePatternBlocks)
@@ -19,6 +19,8 @@
 //   * IronGolem.setPlayerCreated: a golem's own data, which nothing keeps; nothing here reads it;
 //   * what a golem does (no mob has a brain): it stands where it was made;
 //   * the advancement.
+#include <algorithm>
+
 #include "server/game.hpp"
 
 namespace server {
@@ -30,13 +32,16 @@ namespace {
 
 struct Pattern {
     i32 width, height;
-    const char* cells;  // rows from the top: ^ the pumpkin, # the body, ~ air, anything else whatever is there
-    BlockState body;    // the block of #...
-    u8 body_tag;        // ...or, if this is not 0, the bit of state::kGrow a state of it has
+    const char* cells;    // rows from the top: ^ the pumpkin, # the body, ~ air, anything else whatever is there
+    BlockState body;      // the block of #...
+    u8 body_tag;          // ...or, if this is not 0, the bit of state::kGrow a state of it has
+    bool wither = false;  // ^ is a wither skeleton's skull, standing or on a wall, and # is #wither_summon_base_blocks
 };
 constexpr Pattern kSnowGolem{1, 3, "^##", static_cast<BlockState>(gen::block::kSnowBlock), 0};
 constexpr Pattern kIronGolem{3, 3, "~^~###~#~", static_cast<BlockState>(gen::block::kIronBlock), 0};
 constexpr Pattern kCopperGolem{1, 2, "^#", 0, world::state::kCopperTag};
+// WitherSkullBlock.getOrCreateWitherFull: "^^^", "###", "~#~".
+constexpr Pattern kWither{3, 3, "^^^###~#~", 0, 0, true};
 
 struct Match {
     BlockPos corner;
@@ -57,9 +62,15 @@ BlockPos cell(const Match& m, i32 right, i32 down) {
 bool fits(const Pattern& p, char c, BlockState state) {
     switch (c) {
         case '^':  // "state.is(Blocks.CARVED_PUMPKIN) || state.is(Blocks.JACK_O_LANTERN)"
+            if (p.wither)
+                return world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kWitherSkeletonSkull)) ||
+                       world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kWitherSkeletonWallSkull));
             return world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kCarvedPumpkin)) ||
                    world::block_of(state) == world::block_of(static_cast<BlockState>(gen::block::kJackOLantern));
         case '#':
+            if (p.wither)
+                return std::find(std::begin(gen::attached::kWitherBase), std::end(gen::attached::kWitherBase),
+                                 world::block_of(state)) != std::end(gen::attached::kWitherBase);
             return p.body_tag ? (world::state::kGrow[state] & p.body_tag) != 0
                               : world::block_of(state) == world::block_of(p.body);
         case '~': return world::is_air(state);
@@ -116,6 +127,36 @@ void Game::try_spawn_golem(BlockPos pos) {
     if (make(kSnowGolem, gen::entity_type::kSnowGolem, 0, 2)) return;
     if (make(kIronGolem, gen::entity_type::kIronGolem, 1, 2)) return;
     make(kCopperGolem, gen::entity_type::kCopperGolem, 0, 0);
+}
+
+// WitherSkullBlock.checkSpawn, from its setPlacedBy: a wither skeleton's skull that is the third on a T of soul
+// sand is a wither - where the game is not peaceful. The blocks go as a golem's do, and the wither stands in
+// the middle of the T's foot, a little over half a block up, turned along the T.
+//
+// What vanilla does besides is the wither's own, and no mob has anything of its own here: it is not
+// invulnerable while it gathers its strength (makeInvulnerable), shows no bar, and does nothing.
+void Game::try_spawn_wither(BlockPos pos) {
+    const BlockState placed = state_for_client(pos);
+    if (world::block_of(placed) != world::block_of(static_cast<BlockState>(gen::block::kWitherSkeletonSkull)) &&
+        world::block_of(placed) != world::block_of(static_cast<BlockState>(gen::block::kWitherSkeletonWallSkull)))
+        return;
+    if (pos.y < world_.min_y() || difficulty_ == Difficulty::kPeaceful) return;
+    Match m;
+    if (!find(kWither, pos, [&](BlockPos p) { return state_for_client(p); }, m)) return;
+    if (ents_.size() >= entity::kMaxEntities) return;
+    for (i32 x = 0; x < kWither.width; ++x)
+        for (i32 y = 0; y < kWither.height; ++y) {
+            const BlockPos at = cell(m, x, y);
+            const BlockState was = state_for_client(at);
+            set_block(at, world::kAir, kUpdateClients);
+            level_event(kLevelEventDestroyBlock, at, was);
+        }
+    const BlockPos feet = cell(m, 1, 2);
+    // "match.getForwards().getAxis() == Direction.Axis.X ? 0.0f : 90.0f"
+    const float yaw = m.forwards == world::kWest || m.forwards == world::kEast ? 0.0f : 90.0f;
+    summon(gen::entity_type::kWither, feet.x + 0.5, feet.y + 0.55, feet.z + 0.5, yaw);
+    for (i32 x = 0; x < kWither.width; ++x)
+        for (i32 y = 0; y < kWither.height; ++y) update_neighbors_at(cell(m, x, y), world::block_of(world::kAir));
 }
 
 }  // namespace server

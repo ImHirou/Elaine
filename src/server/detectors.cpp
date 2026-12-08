@@ -20,7 +20,6 @@
 // What is NOT here:
 //   * lightning: the rod is placed, shown and saved, and nothing sets it off (a target is set off by what
 //     flies: server/projectiles.cpp, Game::shot_hits_block);
-//   * a note block under a head (NoteBlockInstrument.CUSTOM_HEAD asks the skull's block entity);
 //   * an entity that crosses string within one tick is seen only where its tick ends (vanilla clips
 //     its path against the string's shape); a boat or a minecart, which nothing moves here, presses
 //     nothing; game events, statistics, the note's particle (the client's, by the block event).
@@ -565,7 +564,7 @@ BlockState Game::detector_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
 // blocks away) - and true: the event goes on to the clients, who show the note.
 bool Game::note_block_event(BlockState state, BlockPos pos) {
     const u32 instrument = note_instrument(state);
-    if (instrument + 1 == std::size(st::kNoteSounds)) return false;  // CUSTOM_HEAD: its sound is a skull's, and there is none
+    if (instrument + 1 == std::size(st::kNoteSounds)) return play_head_note(pos);  // CUSTOM_HEAD: the sound its head names
     float pitch = 1.0f;
     if (instrument < kNoteBaseInstruments)  // getPitchFromNote: (float)Math.pow(2.0, (note - 12) / 12.0)
         pitch = static_cast<float>(std::pow(2.0, static_cast<double>(static_cast<i32>(note_of(state)) - 12) / 12.0));

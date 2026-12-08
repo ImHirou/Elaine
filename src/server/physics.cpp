@@ -320,7 +320,15 @@ void Game::tick_living(u32 slot, u32 row) {
     // was made once - or its own.
     phys::Kind own;
     if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
-    const phys::Kind& kind = UNLIKELY(mv.own_physics) ? own : phys::living_kind(ents_.type[row]);
+    const entity::Cold* const cold = ents_.cold(row);
+    // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
+    const bool small = UNLIKELY(cold != nullptr) && cold->age < 0 && entity_type::kInfo[ents_.type[row]].ageable;
+    if (UNLIKELY(small)) {
+        if (!mv.own_physics) own = phys::living_kind(ents_.type[row]);
+        const PoseSize size = size_of_ageable(row);
+        own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
+    }
+    const phys::Kind& kind = UNLIKELY(mv.own_physics || small) ? own : phys::living_kind(ents_.type[row]);
     const bool first_tick = mv.body.first_tick;
     // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
     // the effects - which comes after the move here, before it in vanilla - will leave them.
@@ -331,8 +339,7 @@ void Game::tick_living(u32 slot, u32 row) {
         mv.body.dolphins_grace = moving.dolphins_grace, mv.body.weaving = moving.weaving;
     }
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr))
-        mv.body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
+    if (UNLIKELY(cold != nullptr)) mv.body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};

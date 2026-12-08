@@ -22,7 +22,8 @@
 //                                      back text (VarInt n + n bytes each: SignText.STREAM_CODEC, n = 0
 //                                      for an empty side), then a kept tag. Of any of the four signs
 //                      kind 5 conduit: u8 hunting, and if so the uuid of whom; then a kept tag
-//                      kind 6 gadget:  i32 - a comparator's output, nothing of a daylight detector - then a kept tag
+//                      kind 6 gadget:  i32 - a comparator's output, nothing of a daylight detector, a head or a
+//                                      banner - then a kept tag (a head's and a banner's own entries are in it)
 //                      kind 8 machine: a chest's stacks, then i32 a hopper's cooldown, u16 the slots of a crafter that are
 //                                      shut, u8 the ticks its crafting still shows, u8 held by a signal; then a kept tag
 //                      kind 7 moving:  VarInt the block state a piston is moving, u8 the piston's direction,
@@ -302,6 +303,7 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_conduit(pos));
         } else if (tag.empty() && gadget_kind(info.kind)) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
+            if (decor_kind(info.kind)) show_decor(pos);
         } else {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         }
@@ -430,6 +432,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             gadgets_[data].value = value;
             gadgets_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+            if (decor_kind(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
         } else {
             r.ok = false;
         }

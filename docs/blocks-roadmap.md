@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1141 blocks today. This file is that list, block class by block class,
+of what is **done**: 1192 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -51,7 +51,7 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [ ] Comparator output of containers (`getAnalogOutputSignal`)
 - [x] Persistence of block entities with their chunk
 
-## 0. Plain blocks (302 of 303 blocks)
+## 0. Plain blocks (303 of 303 blocks)
 
 Needs: Nothing: a state that is stored, lit and sent. Done since the first world.
 
@@ -81,7 +81,7 @@ Needs: Nothing: a state that is stored, lit and sent. Done since the first world
   honey_block
 - [x] **IceBlock** (1) - `playerDestroy`, `randomTick`  
   ice
-- [ ] **InfestedRotatedPillarBlock** (1) - `getStateForPlacement`, `spawnAfterBreak`  
+- [x] **InfestedRotatedPillarBlock** (1) - `getStateForPlacement`, `spawnAfterBreak`  
   infested_deepslate
 - [x] **MagmaBlock** (1) - `stepOn`  
   magma_block
@@ -174,7 +174,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
 - [x] **SnowyBlock** (1) - `getStateForPlacement`, `updateShape`  
   podzol
 
-## 3. Support: blocks that need something to stand on or hang from (74 of 81 blocks)
+## 3. Support: blocks that need something to stand on or hang from (76 of 81 blocks)
 
 Needs: `canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); each class is its own rule of placement and its own drops. Survival drops need loot tables with a tool.
 
@@ -220,7 +220,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   dead_bush
 - [x] **FireflyBushBlock** (1) - `canSurvive`, `updateShape`  
   firefly_bush
-- [ ] **FrogspawnBlock** (1) - `canSurvive`, `entityInside`, `onPlace`, `tick`, `updateShape`  
+- [x] **FrogspawnBlock** (1) - `canSurvive`, `entityInside`, `onPlace`, `tick`, `updateShape`  
   frogspawn
 - [x] **HangingRootsBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   hanging_roots
@@ -232,7 +232,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   lily_pad
 - [x] **NetherSproutsBlock** (1) - `canSurvive`, `updateShape`  
   nether_sprouts
-- [ ] **ShelfMushroomBlock** (1) - `bounceOn`, `canSurvive`, `getStateForPlacement`, `updateShape`  
+- [x] **ShelfMushroomBlock** (1) - `bounceOn`, `canSurvive`, `getStateForPlacement`, `updateShape`  
   shelf_mushroom
 - [x] **ShortDryGrassBlock** (1) - `canSurvive`, `updateShape`  
   short_dry_grass
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (116 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (118 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -413,7 +413,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   sculk
 - [ ] **SculkCatalystBlock** (1, *block entity*) - `getMenuProvider`, `spawnAfterBreak`, `tick`, `triggerEvent`  
   sculk_catalyst
-- [ ] **SnifferEggBlock** (1) - `onPlace`, `tick`  
+- [x] **SnifferEggBlock** (1) - `onPlace`, `tick`  
   sniffer_egg
 - [ ] **SoulFireBlock** (1) - `canSurvive`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `spawnDestroyByEntityParticles`, `updateShape`  
   soul_fire
@@ -425,7 +425,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   sweet_berry_bush
 - [x] **TorchflowerCropBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   torchflower_crop
-- [ ] **TurtleEggBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `fallOn`, `getStateForPlacement`, `onPlace`, `playerDestroy`, `randomTick`, `stepOn`  
+- [x] **TurtleEggBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `fallOn`, `getStateForPlacement`, `onPlace`, `playerDestroy`, `randomTick`, `stepOn`  
   turtle_egg
 - [x] **TwistingVinesBlock** (1) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `tick`, `updateShape`  
   twisting_vines
@@ -523,15 +523,15 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
 - [x] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (69 of 132 blocks)
+## 10. Block entities: what a client is shown (115 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
-- [ ] **BannerBlock** (16, *block entity*) - `canSurvive`, `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `triggerEvent`, `updateShape`  
+- [x] **BannerBlock** (16, *block entity*) - `canSurvive`, `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `triggerEvent`, `updateShape`  
   white_banner, orange_banner, magenta_banner, light_blue_banner, yellow_banner, lime_banner, pink_banner, gray_banner, light_gray_banner, cyan_banner, purple_banner, blue_banner, brown_banner, green_banner, red_banner, black_banner
 - [x] **BedBlock** (16) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   white_bed, orange_bed, magenta_bed, light_blue_bed, yellow_bed, lime_bed, pink_bed, gray_bed, light_gray_bed, cyan_bed, purple_bed, blue_bed, brown_bed, green_bed, red_bed, black_bed
-- [ ] **WallBannerBlock** (16, *block entity*) - `canSurvive`, `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `triggerEvent`, `updateShape`  
+- [x] **WallBannerBlock** (16, *block entity*) - `canSurvive`, `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `triggerEvent`, `updateShape`  
   white_wall_banner, orange_wall_banner, magenta_wall_banner, light_blue_wall_banner, yellow_wall_banner, lime_wall_banner, pink_wall_banner, gray_wall_banner, light_gray_wall_banner, cyan_wall_banner, purple_wall_banner, blue_wall_banner, brown_wall_banner, green_wall_banner, red_wall_banner, black_wall_banner
 - [x] **CeilingHangingSignBlock** (13, *block entity*) - `canSurvive`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `setPlacedBy`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
   oak_hanging_sign, spruce_hanging_sign, birch_hanging_sign, acacia_hanging_sign, cherry_hanging_sign, jungle_hanging_sign, dark_oak_hanging_sign, pale_oak_hanging_sign, crimson_hanging_sign, warped_hanging_sign, mangrove_hanging_sign, poplar_hanging_sign, bamboo_hanging_sign
@@ -541,11 +541,11 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   oak_wall_hanging_sign, spruce_wall_hanging_sign, birch_wall_hanging_sign, acacia_wall_hanging_sign, cherry_wall_hanging_sign, jungle_wall_hanging_sign, dark_oak_wall_hanging_sign, pale_oak_wall_hanging_sign, mangrove_wall_hanging_sign, poplar_wall_hanging_sign, crimson_wall_hanging_sign, warped_wall_hanging_sign, bamboo_wall_hanging_sign
 - [x] **WallSignBlock** (13, *block entity*) - `canSurvive`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `isPossibleToRespawnInThis`, `setPlacedBy`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
   oak_wall_sign, spruce_wall_sign, birch_wall_sign, acacia_wall_sign, cherry_wall_sign, jungle_wall_sign, dark_oak_wall_sign, pale_oak_wall_sign, mangrove_wall_sign, poplar_wall_sign, bamboo_wall_sign, crimson_wall_sign, warped_wall_sign
-- [ ] **SkullBlock** (5, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
+- [x] **SkullBlock** (5, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   skeleton_skull, zombie_head, creeper_head, dragon_head, piglin_head
 - [ ] **CopperGolemStatueBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `shouldChangedStateKeepBlockEntity`, `triggerEvent`, `updateShape`, `useItemOn`  
   waxed_copper_golem_statue, waxed_exposed_copper_golem_statue, waxed_weathered_copper_golem_statue, waxed_oxidized_copper_golem_statue
-- [ ] **WallSkullBlock** (4, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
+- [x] **WallSkullBlock** (4, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   skeleton_wall_skull, zombie_wall_head, creeper_wall_head, dragon_wall_head
 - [ ] **BeehiveBlock** (2, *block entity*) - `getAnalogOutputSignal`, `getCloneItemStack`, `getDrops`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onExplosionHit`, `playerDestroy`, `playerWillDestroy`, `triggerEvent`, `updateShape`, `useItemOn`  
   bee_nest, beehive
@@ -559,13 +559,13 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   creaking_heart
 - [ ] **EnchantingTableBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
   enchanting_table
-- [ ] **PiglinWallSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
+- [x] **PiglinWallSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   piglin_wall_head
 - [x] **PistonHeadBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getCloneItemStack`, `neighborChanged`, `playerWillDestroy`, `updateShape`  
   piston_head
-- [ ] **PlayerHeadBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
+- [x] **PlayerHeadBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   player_head
-- [ ] **PlayerWallHeadBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
+- [x] **PlayerWallHeadBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   player_wall_head
 - [ ] **PotentSulfurBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `onPlace`, `triggerEvent`, `updateShape`  
   potent_sulfur
@@ -579,9 +579,9 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   trial_spawner
 - [ ] **VaultBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `useItemOn`  
   vault
-- [ ] **WitherSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `setPlacedBy`, `triggerEvent`  
+- [x] **WitherSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `setPlacedBy`, `triggerEvent`  
   wither_skeleton_skull
-- [ ] **WitherWallSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `setPlacedBy`, `triggerEvent`  
+- [x] **WitherWallSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `setPlacedBy`, `triggerEvent`  
   wither_skeleton_wall_skull
 
 ## 11. Redstone (52 of 52 blocks)

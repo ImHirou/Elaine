@@ -643,8 +643,11 @@ class Game {
     void leave_still_grid(u32 slot);
     void move_in_still_grid(u32 slot, double x, double z);
 
-    // ---- what is not grown up (server/ageable.cpp): AgeableMob's age, of the one kind that can be a baby here
-    static bool can_be_baby(u32 type) { return type == proto::gen::entity_type::kChicken; }
+    // ---- what is not grown up (server/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
+    static bool can_be_baby(u32 type) {
+        return type == proto::gen::entity_type::kChicken || type == proto::gen::entity_type::kTurtle ||
+               type == proto::gen::entity_type::kSniffer;
+    }
     PoseSize size_of_ageable(u32 row) const;
     i32 age_of(u32 row) const;
     void set_age(u32 row, i32 age);
@@ -1152,8 +1155,43 @@ class Game {
     void container_changed(proto::BlockPos pos);
     u32 new_gadget(proto::BlockPos pos);
     static bool gadget_kind(u32 kind) {
-        return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector;
+        return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector ||
+               decor_kind(kind);
     }
+    // ---- heads and banners (server/heads.cpp): block entities that are what their item was. Each is a Gadget
+    // whose kept tag holds, beside its components, what its class saves - a head's `profile`, `note_block_sound`
+    // and `custom_name`, a banner's `patterns` and `CustomName` - as vanilla would write them.
+    static bool head_kind(u32 kind) {
+        return kind == proto::gen::block_kind::kSkull || kind == proto::gen::block_kind::kWallSkull;
+    }
+    static bool banner_kind(u32 kind) {
+        return kind == proto::gen::block_kind::kBanner || kind == proto::gen::block_kind::kWallBanner;
+    }
+    static bool decor_kind(u32 kind) { return head_kind(kind) || banner_kind(kind); }
+    static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
+    ItemStack banner_item(proto::BlockPos pos);
+    // What its class saves (saveAdditional), out of its kept tag: the entries, in vanilla's order.
+    void write_decor_entries(u32 kind, u32 keep, nbt::Writer& w) const;
+    void show_decor(proto::BlockPos pos);
+    void decor_changed(proto::BlockPos pos);
+    void decor_from_stack(proto::BlockPos pos, const ItemStack& stack);
+    // A component of the block entity at `pos` (BlockEntity.collectComponents), as a patch holds its value.
+    bool block_entity_component(proto::BlockPos pos, u32 type, base::ByteBuf& out) const;
+    void copy_block_entity_components(ItemStack& stack, proto::BlockPos pos, std::span<const u16> types);
+    world::BlockState decor_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block, u32 kind,
+                                          proto::BlockPos at, bool replacing_clicked) const;
+    bool decor_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState decor_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir) const;
+    void head_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool play_head_note(proto::BlockPos note_block);
+    // ---- eggs (server/eggs.cpp): a turtle's, a sniffer's, frogspawn
+    world::BlockState turtle_egg_for_placement(const world::BlockInfo& block, proto::BlockPos at) const;
+    void egg_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void tick_egg(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void tick_turtle_egg(world::BlockState state, proto::BlockPos pos);
+    void decrease_eggs(world::BlockState state, proto::BlockPos pos);
+    void trample_egg(u32 row, proto::BlockPos pos, u32 randomness);
+    bool frogspawn_survives(proto::BlockPos pos) const;
     // ---- what something on it, in it or beside it sets off (server/detectors.cpp)
     u32 count_entities(const world::Aabb& box, bool living_only);
     void entity_inside(u32 row, proto::BlockPos pos);
@@ -1412,6 +1450,7 @@ class Game {
     bool meal_tree(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- golems out of blocks (server/golems.cpp)
     void try_spawn_golem(proto::BlockPos pos);
+    void try_spawn_wither(proto::BlockPos pos);
     void recheck_chest(proto::BlockPos pos);
     world::BlockState chest_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
     bool copper_chest_may_weather(world::BlockState state, proto::BlockPos pos) const;

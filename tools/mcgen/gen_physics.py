@@ -47,6 +47,10 @@ PORTED_ENTITY_HOOKS = {
     ("getEntityInsideCollisionShape", "PowderSnowBlock"): None,
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
+    ("fallOn", "TurtleEggBlock"): None,                # an egg breaks, one time in three (Game::fall_on: kFallTurtleEgg), then Block's
+    ("stepOn", "TurtleEggBlock"): "kStepTold",         # an egg breaks, one time in a hundred (Body::stepped)
+    ("bounceOn", "ShelfMushroomBlock"): "kBounceTold", # it is heard (Game::fall_on)
+    ("entityInside", "FrogspawnBlock"): None,          # a falling block breaks it: not done (a falling block is told of no block)
     ("entityInside", "BubbleColumnBlock"): "kInsideBubblesUp",   # carried up, or down (Entity.onInsideBubbleColumn)
     ("entityInside", "WitherRoseBlock"): "kInsideWitherRose",    # what lives withers in it (Body::hurts: kInWitherRose)
     ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
@@ -63,20 +67,22 @@ PORTED_ENTITY_HOOKS = {
 # What hurts: read off these classes for every block, placeable or not - the world's generator
 # puts a cactus where no player can, and what lives is pricked by it all the same.
 #   Block.fallOn, the classes with their own (how far the fall counts, and what for):
-FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow", "kFallFarmland"]
+FALLS = ["kFallPlain", "kFallHay", "kFallHoney", "kFallSlime", "kFallStalagmite", "kFallPowderSnow", "kFallFarmland",
+         "kFallTurtleEgg"]
 FALL_ON = {"HayBlock": "kFallHay", "HoneyBlock": "kFallHoney", "SlimeBlock": "kFallSlime", "PowderSnowBlock": "kFallPowderSnow",
            "PointedDripstoneBlock": "kFallPlain",   # (but its tip, pointing up: STALAGMITE_TIP below)
            "FarmlandBlock": "kFallFarmland",    # (trampled first, by what is large enough: Game::trample - then Block's)
-           "TurtleEggBlock": "kFallPlain"}      # (trampled first - not here - then Block's)
+           "TurtleEggBlock": "kFallTurtleEgg"}  # (an egg may break under what is no zombie: Game::fall_on - then Block's)
 #   Block.stepOn: of what an entity's health or speed is concerned by
-STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold"}
-STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock", "TurtleEggBlock"}   # (they light up, hear, break)
+STEP_ON = {"SlimeBlock": "kStepSlime", "MagmaBlock": "kHotFloor", "RedStoneOreBlock": "kStepTold", "TurtleEggBlock": "kStepTold"}
+STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock"}   # (they light up, hear)
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
                 "WitherRoseBlock": "kInsideWitherRose"}   # (one that drags down: a state's, below)
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
+                            "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
                             "WallHangingSignBlock",    # (the plank it hangs from, by its axis)
                             "FenceGateBlock",          # (none while it is open, by its axis shut)
                             "CactusBlock",
@@ -105,7 +111,9 @@ MATERIAL_FLAGS = [
                               "(Entity.getBlockSpeedFactor)"),
     ("kHotFloor", 0x80, "MagmaBlock.stepOn: what lives and stands on it, not carefully, is burnt"),
     ("kAskedShape", 0x200, "ScaffoldingBlock.getCollisionShape: the shape the table has is what it is to who is above it"),
-    ("kStepTold", 0x100, "RedStoneOreBlock.stepOn: the block is told what walks on it, not carefully (Body::stepped)"),
+    ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock.stepOn: the block is told what walks on it, not carefully "
+                         "(Body::stepped)"),
+    ("kBounceTold", 0x400, "ShelfMushroomBlock.bounceOn: what lives and comes down on it is heard to bounce"),
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
 INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",

@@ -256,6 +256,44 @@ bool read_components(nbt::Tag given, base::ByteBuf& rest) {
     return true;
 }
 
+// SkullBlockEntity / BannerBlockEntity.loadAdditional, as a tag to keep: what the class reads of `tag` - each
+// entry by the codec of the item component it is (decor_entries), written as vanilla would write it back,
+// and one that is wrong left out as vanilla leaves it out - and after them its components: those of `tag`
+// (`with_components`), else `components` as they are. Nothing in `keep` for a tag that says none of it. False:
+// an entry, or a component, this server does not read.
+bool read_decor_tag(bool banner, nbt::Tag tag, bool with_components, nbt::Tag components, base::ByteBuf& keep) {
+    base::ByteBuf out, value, rest;
+    nbt::Writer w(out);
+    w.root(nbt::kCompound);
+    u32 n = 0;
+    for (const DecorEntry& e : decor_entries(banner)) {
+        const nbt::Tag t = tag.get(e.name);
+        if (!t) continue;
+        value.clear();
+        const item::Verdict v = item::value_from_nbt(e.component, t, value);
+        if (v == item::Verdict::kUnsupported) return false;
+        // ("if (!patterns.equals(BannerPatternLayers.EMPTY))": a banner of no patterns saves none)
+        if (v != item::Verdict::kOk || (e.component == item::component::kBannerPatterns && value.len == 1 && value.data[0] == 0))
+            continue;
+        item::value_to_nbt(e.component, {value.data, value.len}, w, e.name);
+        ++n;
+    }
+    nbt::Doc doc;
+    if (with_components) {
+        if (!read_components(tag.get("components"), rest)) return false;
+        components = rest.len && doc.parse({rest.data, rest.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone
+                         ? doc.root().get("components")
+                         : nbt::Tag{};
+    }
+    if (components.type == nbt::kCompound) {
+        w.put_raw("components", components.type, components.bytes());
+        ++n;
+    }
+    w.end_compound();
+    if (n) keep.append(out.data, out.len);
+    return true;
+}
+
 // SignBlockEntity.loadAdditional: allow_op_features, front_text, back_text, is_waxed. A text
 // that is wrong is an empty one (SignText.EMPTY); one this server does not read is refused.
 struct SignTag {
@@ -331,6 +369,12 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
     }
+    if (decor_kind(kind)) {
+        base::ByteBuf keep;
+        if (!read_decor_tag(banner_kind(kind), tag, true, {}, keep))
+            why = "Block entities with components this server does not read";
+        return why.empty();
+    }
     if (kind == gen::block_kind::kConduit || gadget_kind(kind)) {  // (a Target or none; an OutputSignal or none)
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
@@ -395,6 +439,22 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         }
         return Loaded::kOk;
     }
+    if (decor_kind(kind)) {  // SkullBlockEntity / BannerBlockEntity.loadAdditional
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf keep, before, after;
+        nbt::Doc old;
+        if (!read_decor_tag(banner_kind(kind), tag, with_components, kept_entry(g.keep, "components", old), keep)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        drop_kept(g.keep);
+        g.keep = keep_tag({keep.data, keep.len});
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) decor_changed(pos);
+        return Loaded::kOk;
+    }
     if (gadget_kind(kind)) {  // ComparatorBlockEntity.loadAdditional: "input.getIntOr("OutputSignal", 0)"
         base::ByteBuf rest;
         if (with_components && !read_components(tag.get("components"), rest)) {
@@ -451,6 +511,16 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         return false;
     nbt::Doc doc;
     if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return false;
+    if (decor_kind(info.kind)) {  // a head or a banner of a vanilla world - or of a structure - is whose, and what, it was
+        base::ByteBuf keep;
+        if (!read_decor_tag(banner_kind(info.kind), doc.root(), true, {}, keep)) return false;
+        const u32 data = new_gadget(pos);
+        gadgets_[data].keep = keep_tag({keep.data, keep.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_decor(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (gadget) {  // a comparator of a vanilla world gives what it gave
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
@@ -577,6 +647,7 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
     if (gadget_kind(kind)) {  // ComparatorBlockEntity.saveAdditional (a daylight detector saves nothing of its own)
         const Gadget& g = gadgets_[ref->data];
         if (kind == gen::block_kind::kComparator) w.put_int("OutputSignal", g.value);
+        if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
         nbt::Doc doc;
         if (const nbt::Tag components = kept_entry(g.keep, "components", doc)) {
             w.put_raw("components", components.type, components.bytes());

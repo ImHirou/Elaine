@@ -69,5 +69,8 @@ i32 sky_darken(i64 overworld_ticks);
 // EnvironmentAttributes.SUN_ANGLE in the overworld, in degrees: 0 at noon, on round the day (a daylight detector
 // reads the hour off it).
 float sun_angle(i64 overworld_ticks);
+// EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE in the overworld: how likely a random tick is to crack a
+// turtle's egg at this time of the overworld's clock - certain for a while before dawn, rare by day.
+float turtle_egg_hatch_chance(i64 overworld_ticks);
 
 }  // namespace server

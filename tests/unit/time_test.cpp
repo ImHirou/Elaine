@@ -149,6 +149,15 @@ TEST(Clock, MovesOnToATimeMarker) {
     EXPECT_EQ(c.total_ticks, 48000);
 }
 
+TEST(Clock, ATurtlesEggHatchesBeforeDawn) {
+    // The day's turtle_egg_hatch_chance track: 1 from tick 21062, 0.002 from 21905 - each held to the next
+    // keyframe (ease "constant") - and never less than the attribute's default, which is 0.002 too.
+    for (const i64 t : {0ll, 6000ll, 18000ll, 21061ll, 21905ll, 23999ll}) EXPECT_EQ(turtle_egg_hatch_chance(t), 0.002f) << t;
+    for (const i64 t : {21062ll, 21500ll, 21904ll}) EXPECT_EQ(turtle_egg_hatch_chance(t), 1.0f) << t;
+    EXPECT_EQ(turtle_egg_hatch_chance(24000 * 7 + 21100), 1.0f);  // every day is the same day
+    EXPECT_EQ(turtle_egg_hatch_chance(-1), 0.002f);
+}
+
 TEST(Clock, TheSkyDarkensByTheTimeOfDay) {
     // The day's sky_light_level track is a factor on 15: 1 from tick 133 to 11867, down to
     // 0.26666668 (4 / 15) by 13670, there until 22330, and up again to 1 at 133 of the next day.

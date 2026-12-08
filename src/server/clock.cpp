@@ -14,7 +14,8 @@ namespace tl = proto::gen::timeline;
 
 namespace {
 
-constexpr float kSkyLightDefault = 15.0f;  // EnvironmentAttributes.SKY_LIGHT_LEVEL: its default, and the top of its range
+constexpr float kTurtleEggHatchDefault = 0.002f;  // EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE: its default
+constexpr float kSkyLightDefault = 15.0f;         // EnvironmentAttributes.SKY_LIGHT_LEVEL: its default, and the top of its range
 
 u32 find(const std::string_view* names, u32 count, std::string_view name) {
     for (u32 i = 0; i < count; ++i)
@@ -172,6 +173,18 @@ float sun_angle(i64 overworld_ticks) {
     static const Bezier ease(tl::kSunAngleBezier);
     return sample(tl::kSunAngle, static_cast<u32>(std::size(tl::kSunAngle)), tl::kTimelines[tl::kSkyLightTimeline].period,
                   overworld_ticks, &ease);
+}
+
+// EnvironmentAttributeSystem.getValue(TURTLE_EGG_HATCH_CHANCE, pos): the attribute's default, or what the
+// day's track holds just now if that is more (FloatModifier.MAXIMUM; EasingType.CONSTANT: from a keyframe to
+// the next the value is the keyframe's).
+float turtle_egg_hatch_chance(i64 overworld_ticks) {
+    const i32 period = tl::kTimelines[tl::kSkyLightTimeline].period;
+    const i64 at = ((overworld_ticks % period) + period) % period;
+    const u32 n = static_cast<u32>(std::size(tl::kTurtleEggHatchChance));
+    float value = tl::kTurtleEggHatchChance[n - 1].value;  // (before the first keyframe: the last one's, a period back)
+    for (u32 i = 0; i < n && at >= tl::kTurtleEggHatchChance[i].ticks; ++i) value = tl::kTurtleEggHatchChance[i].value;
+    return std::max(kTurtleEggHatchDefault, value);
 }
 
 }  // namespace server

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What is not grown up: AgeableMob's age, for the one kind that can be a baby here - a chicken, which an egg
-// hatches. Ports of (26.3):
+// What is not grown up: AgeableMob's age, for the kinds that can be a baby here - a chicken, which an egg
+// hatches, and a turtle and a sniffer, which theirs do (server/eggs.cpp). Ports of (26.3):
 //   AgeableMob (setAge, aiStep's count towards nought, isBaby), Chicken (BABY_DIMENSIONS, its variant),
 //   Entity.fudgePositionAfterSizeChange, refreshDimensions, CollisionGetter.findFreePosition,
 //   ThrownEgg.onHit (the chicks)
@@ -11,7 +11,9 @@
 // tick grows up all the same.)
 //
 // What is NOT here: a baby of any other kind (its size is another body to the physics, which moves the others:
-// a tag that asks for one is refused), what is fed to grow sooner, what is kept from growing (AgeLocked is kept
+// a tag that asks for one is refused - a small sniffer is moved as a body half the size, which no recording of
+// a vanilla server holds it to), what a small one sounds like where its kind has other sounds for it (a
+// turtle), what is fed to grow sooner, what is kept from growing (AgeLocked is kept
 // and honoured, nothing sets it), breeding.
 #include <algorithm>
 
@@ -39,7 +41,12 @@ constexpr i32 kBabyAge = -24000;  // AgeableMob.BABY_START_AGE
 PoseSize Game::size_of_ageable(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
-    if (c && c->age < 0 && ents_.type[row] == entity_type::kChicken) return {kChickWidth, kChickHeight, 0.28125f};
+    if (c && c->age < 0) {
+        if (ents_.type[row] == entity_type::kChicken) return {kChickWidth, kChickHeight, 0.28125f};
+        // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; a sniffer's are LivingEntity's: getAgeScale, a half.
+        const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
+        return {info.width * scale, info.height * scale, info.eye_height * scale};
+    }
     return {info.width, info.height, info.eye_height};
 }
 

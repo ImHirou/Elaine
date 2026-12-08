@@ -206,7 +206,8 @@ u8* put_chunk(u8* p, const Chunk& c) {
         p = put_u8(p, be.xz);
         p = put_be16(p, static_cast<u16>(be.y));
         p = put_varint(p, be.type);
-        if (c.block_entity_tags && c.block_entity_tags[i].len)
+        // ("tag.isEmpty() ? null : tag": a compound of nothing - a head nobody named - is no tag either.)
+        if (c.block_entity_tags && c.block_entity_tags[i].len > 2)
             p = put_bytes(p, c.block_entity_tags[i].bytes, c.block_entity_tags[i].len);
         else
             p = put_u8(p, 0);

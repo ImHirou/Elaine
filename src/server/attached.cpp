@@ -98,6 +98,10 @@ bool Game::attached_survives(BlockState state, const BlockInfo& info, BlockPos p
             const u32 facing = world::kNorth + (state - info.first_state) / props::ladder::kFacingStride;
             return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
         }
+        case block_kind::kShelfMushroom: {  // ShelfMushroomBlock.canSurvive: the same, of its own facing
+            const u32 facing = world::kNorth + (state - info.first_state) % props::shelf_mushroom::kAgeStride;
+            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+        }
         case block_kind::kLilyPad:
             // LilyPadBlock.mayPlaceOn: on a source of water, or on ice - with nothing wet in its own place
             // ("fluidAbove.is(Fluids.EMPTY)": the block over the one it lies on).
@@ -142,6 +146,10 @@ BlockState Game::attached_update(BlockState state, const BlockInfo& info, BlockP
         }
         case block_kind::kLadder: {
             const u32 facing = world::kNorth + (state - info.first_state) / props::ladder::kFacingStride;
+            return world::opposite(dir) == facing && !can_survive(state, pos) ? world::kAir : state;
+        }
+        case block_kind::kShelfMushroom: {
+            const u32 facing = world::kNorth + (state - info.first_state) % props::shelf_mushroom::kAgeStride;
             return world::opposite(dir) == facing && !can_survive(state, pos) ? world::kAir : state;
         }
         case block_kind::kLilyPad: return can_survive(state, pos) ? state : world::kAir;  // (VegetationBlock.updateShape)
@@ -238,6 +246,17 @@ BlockState Game::attached_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
                 const BlockState s = static_cast<BlockState>(
                     block.first_state + (world::opposite(dir) - world::kNorth) * props::ladder::kFacingStride + 1);
                 if (can_survive(s, at)) return static_cast<BlockState>(s - (wet ? 1 : 0));
+            }
+            return world::Section::kNoState;
+        }
+        case block_flag::kPlaceShelfMushroom: {  // on the first wall its placer looks at that holds it, the smaller one
+            u32 dirs[6];
+            placement_directions(pi, u.direction, replacing_clicked, dirs);
+            for (const u32 dir : dirs) {
+                if (dir < world::kNorth) continue;
+                const BlockState s = static_cast<BlockState>(block.first_state + (world::opposite(dir) - world::kNorth) *
+                                                                                     props::shelf_mushroom::kFacingStride);
+                if (can_survive(s, at)) return s;
             }
             return world::Section::kNoState;
         }

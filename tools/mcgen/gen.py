@@ -500,6 +500,13 @@ BLOCK_FLAGS = [
     ("kPlaceRedstone", 51, "a block of redstone whose class says how it is placed: dust by what is around it, a repeater turned "
                            "to its placer, a lever on the face it is put on... (Game::redstone_for_placement, by the block's kind)"),
     ("kPlaceRedstoneTorch", 52, "the redstone torch's StandingAndWallBlockItem: as kPlaceTorch, of blocks that are lit or not"),
+    ("kPlaceHead", 53, "a head's StandingAndWallBlockItem: standing, turned as its placer looks, or against the first block its "
+                       "placer looks at that is in the way; powered under a signal; alt = the standing block's first state, the "
+                       "wall block's (props::skull, props::wall_skull)"),
+    ("kPlaceBanner", 54, "BannerItem: standing, turned to its placer, or on the first wall its placer looks at that holds it; "
+                         "alt = the standing block's first state, the wall block's"),
+    ("kPlaceShelfMushroom", 55, "ShelfMushroomBlock: on the first wall its placer looks at that holds it (props::shelf_mushroom)"),
+    ("kPlaceTurtleEgg", 56, "TurtleEggBlock: one more onto the eggs that are there, else one (props::turtle_egg)"),
     ("kInteractive", 0x80, "overrides useItemOn/useWithoutItem: a click may be consumed by the block"),
     ("kGameMaster", 0x100, "GameMasterBlock: only operators may break it"),
     ("kCustomReplace", 0x200, "overrides canBeReplaced(state, context): kReplaceable alone does not decide"),
@@ -673,7 +680,8 @@ def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) 
     kind = 0
     if how == "Block" and shape == "BlockBehaviour":
         kind = 1
-    elif how == "RotatedPillarBlock" and shape == "BlockBehaviour" and "axis_states" in block:
+    elif how in ("RotatedPillarBlock", "InfestedRotatedPillarBlock") and shape == "BlockBehaviour" and "axis_states" in block:
+        # (InfestedRotatedPillarBlock.getStateForPlacement is RotatedPillarBlock's, written again: the clicked face's axis.)
         kind = 2
     # A random tick nobody ported is a gap that has a name, never a silent one.
     if kind and not ported and not hook_default(block, "randomTick") and block["class"] not in gen_game.RANDOM_TICK_GAPS:
@@ -2060,13 +2068,13 @@ namespace proto::gen {
     # StandingAndWallBlockItem: the standing block and the wall block of one item, by either's name.
     torch_pairs: dict[str, tuple[str, str]] = {}
     for it in game["items"].values():
-        if it["class"][0] == "StandingAndWallBlockItem":
+        if it["class"][0] in ("StandingAndWallBlockItem", "PlayerHeadItem", "BannerItem"):
             standing, wall = it["fields"]["block"], it["fields"]["wallBlock"]
             pair_kind = (ported_of.get(standing) or (None,))[0]
-            if pair_kind not in ("kTorch", "kSign", "kCoral", "kRedstoneTorch"):
+            if pair_kind not in ("kTorch", "kSign", "kCoral", "kRedstoneTorch", "kSkull", "kBanner"):
                 continue
             want = {"kTorch": "kWallTorch", "kSign": "kWallSign", "kCoral": "kCoralWallFan",
-                    "kRedstoneTorch": "kRedstoneWallTorch"}[pair_kind]
+                    "kRedstoneTorch": "kRedstoneWallTorch", "kSkull": "kWallSkull", "kBanner": "kWallBanner"}[pair_kind]
             if it["fields"]["attachmentDirection"] != "DOWN" or (ported_of.get(wall) or (None,))[0] != want:
                 die(f"{it['name']}: a torch or sign item that hangs, or whose wall block is not the ported wall block")
             torch_pairs[standing] = torch_pairs[wall] = (standing, wall)
@@ -2129,6 +2137,11 @@ namespace proto::gen {
             if pair is None:
                 die(f"{name}: a torch or a sign that no StandingAndWallBlockItem places")
             alt = [default_of(pair[0]), first[pair[1]], 0]
+        elif kind in (bf["kPlaceHead"], bf["kPlaceBanner"]):
+            pair = torch_pairs.get(name)
+            if pair is None:
+                die(f"{name}: a head or a banner that no StandingAndWallBlockItem places")
+            alt = [first[pair[0]], first[pair[1]], 0]
         elif own_kind in ("kCoralBlock", "kCoral", "kCoralWallFan"):
             # A coral: alt = [the standing block's first state and the wall block's, of a fan (its item places either),
             # the first state of what it dies into - 0 for the dead]. A dead one has the properties of the living.
@@ -2397,8 +2410,14 @@ namespace proto::gen {
     meal_table.append("// What a lily pad lies on beside a source of water (#supports_lily_pad), what no layer of snow lies on\n"
                       "// (#cannot_support_snow_layer) and what one lies on whatever its shape (#support_override_snow_layer): block ids.\n"
                       "namespace attached {\n")
+    # FrogspawnBlock.mayPlaceOn: the same question of its own tags - of which the one of blocks has nothing in it.
+    if fluid_tags.get("minecraft:supports_frogspawn") != [fluid_ids["minecraft:water"]] or tagged("supports_frogspawn"):
+        die("#supports_frogspawn is not minecraft:water alone, of the fluids, and no block: read FrogspawnBlock.mayPlaceOn again")
     for cname, tag in (("kLilyPadBlocks", "supports_lily_pad"), ("kNoSnowLayer", "cannot_support_snow_layer"),
-                       ("kSnowLayerOverride", "support_override_snow_layer")):
+                       ("kSnowLayerOverride", "support_override_snow_layer"),
+                       # ...what a sniffer's egg hatches sooner on, what a turtle's egg hatches on, what a wither is built of
+                       ("kSnifferEggBoost", "sniffer_egg_hatch_boost"), ("kSand", "sand"),
+                       ("kWitherBase", "wither_summon_base_blocks")):
         members = sorted(by_id[i]["name"] for i in tagged(tag))
         meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
                           ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
@@ -2461,7 +2480,7 @@ namespace proto::gen {
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
         f = itf["kPlainBlockItem"] if it["class"] == "BlockItem" else 0
         f |= itf["kDoubleHigh"] if it["class"] == "DoubleHighBlockItem" else 0
-        f |= itf["kStandingAndWall"] if it["class"] in ("StandingAndWallBlockItem", "HangingSignItem") else 0
+        f |= itf["kStandingAndWall"] if it["class"] in ("StandingAndWallBlockItem", "HangingSignItem", "PlayerHeadItem", "BannerItem") else 0
         blk = block_ids[it["block"]] if "block" in it else 0xFFFF
         stack = comps.get("minecraft:max_stack_size", 1)
         if not 1 <= stack <= 99:
@@ -2832,6 +2851,26 @@ struct Keyframe {
                f"// (EasingType.CubicBezier: x1, y1, x2, y2).\n"
                f"inline constexpr float kSunAngleBezier[4] = {{{', '.join(repr(float(b)) + 'f' for b in bezier)}}};\n"
                f"inline constexpr Keyframe kSunAngle[{len(keys)}] = {{\n")
+    out.extend(f"    {{{k['ticks']}, {float(k['value'])!r}f}},\n" for k in keys)
+    out.append("};\n\n")
+    # gameplay/turtle_egg_hatch_chance in the overworld: what a turtle's egg asks at a random tick. A track of the
+    # same timeline that holds a value from one keyframe to the next (ease "constant") and can only raise the
+    # attribute's own default (modifier "maximum").
+    attribute = "minecraft:gameplay/turtle_egg_hatch_chance"
+    if attribute in overworld.get("attributes", {}):
+        die(f"the overworld sets {attribute} itself now: teach emit_timelines and server/clock.cpp")
+    if [n for n in in_overworld if attribute in read("timeline", n).get("tracks", {})] != having:
+        die(f"{attribute}: not a track of {having[0]} alone")
+    for path in vanilla.names:
+        if path.startswith("data/minecraft/worldgen/biome/") and b"turtle_egg_hatch_chance" in vanilla.zip.read(path):
+            die(f"{path} changes how a turtle's egg hatches: it is one chance for the whole overworld here (server/clock.cpp)")
+    track = read("timeline", having[0])["tracks"][attribute]
+    if track.get("modifier") != "maximum" or track.get("ease") != "constant" or len(track["keyframes"]) < 2:
+        die(f"{attribute} in {having[0]}: {track} - no longer a track of constant stretches that raises the default")
+    keys = track["keyframes"]
+    out.append(f"// {attribute} of {having[0]}: from each keyframe to the next the value is the keyframe's (ease\n"
+               f"// \"constant\"), and the attribute is that or its default, whichever is more (modifier \"maximum\").\n"
+               f"inline constexpr Keyframe kTurtleEggHatchChance[{len(keys)}] = {{\n")
     out.extend(f"    {{{k['ticks']}, {float(k['value'])!r}f}},\n" for k in keys)
     out.append("};\n\n}  // namespace proto::gen::timeline\n")
     return "".join(out)

@@ -201,6 +201,8 @@ u32 clockwise(u32 dir) {
 
 // ---------------------------------------------------------------------------- the block entity
 
+u32 Game::rotation_segment(float degrees) { return segment_of_degrees(degrees); }
+
 bool Game::sign_kind(u32 kind) { return kind >= block_kind::kSign && kind <= block_kind::kWallHangingSign; }
 
 u32 Game::new_sign(BlockPos pos) {

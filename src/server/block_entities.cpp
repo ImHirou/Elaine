@@ -854,9 +854,12 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         sign_changed(ref->data);
         return;
     }
+    // A head, a banner: what it is, is the stack's (server/heads.cpp).
+    if (decor_kind(kind)) return decor_from_stack(pos, stack);
     // (A conduit takes nothing of the stack itself - no applyImplicitComponents - and the components a stack of it
-    // carries besides, which a vanilla one keeps as they are, are not kept here.)
-    if (kind == block_kind::kConduit) return;
+    // carries besides, which a vanilla one keeps as they are, are not kept here; nor a comparator's or a daylight
+    // detector's.)
+    if (kind == block_kind::kConduit || gadget_kind(kind)) return;
     // ---- updateBlockEntityComponents: BlockEntity.applyComponents. What the block entity takes
     // for itself (applyImplicitComponents): its name, its lock, what it holds...
     ItemStack* const items = chest ? chests_[ref->data].items : furnaces_[ref->data].items;

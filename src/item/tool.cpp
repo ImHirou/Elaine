@@ -41,7 +41,8 @@ bool requires_tool(u32 block) {
 }
 
 static_assert(mining_hook::kNone == mining::hook::kNone && mining_hook::kIce == mining::hook::kIce &&
-              mining_hook::kInfested == mining::hook::kInfested && mining_hook::kExperience == mining::hook::kExperience);
+              mining_hook::kInfested == mining::hook::kInfested && mining_hook::kExperience == mining::hook::kExperience &&
+              mining_hook::kTurtleEgg == mining::hook::kTurtleEgg);
 
 u32 mining_hook_of(u32 block) {
     DCHECK(block < mining::kBlocks);

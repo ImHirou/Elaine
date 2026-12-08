@@ -34,7 +34,9 @@ maps does not ask. What a map shows is two functions with no game in them (`map_
 jar's (`world::map_color`). Held to a vanilla server in a world of the same seed by `tools/vanilla/map_probe.py <exe>` (`-k treasure`,
 `-k camp`): what the chest holds, the map's number, mark and first picture point for point, and - of what holding it draws - the points
 both servers drew. A block entity's part of a drop is asked before the
-block goes. A class with a hook that a player's breaking runs (`attack`, `playerWillDestroy`, `playerDestroy`,
+block goes: its name (`kCopyName`), or the components a table lists (`kCopyComponents`, of the lists in `gen_mining.READ_COPIES`) -
+each asked of `Game::block_entity_component`, which is where a block entity that comes to be read says what it has; a list of a
+block entity nobody reads stays in `UNREAD_COPIES`. A class with a hook that a player's breaking runs (`attack`, `playerWillDestroy`, `playerDestroy`,
 `spawnAfterBreak`) is entered in `MINING_HOOKS` with what the server does for it. Whatever wears a stack goes through
 `Game::hurt_and_break`; whatever changes what an entity holds or wears goes past `Game::equipment_changed` (it is where
 the enchantments' modifiers come and go). New behaviour gets its steps in the section `mine` of

@@ -298,6 +298,7 @@ struct Run {
                 }
                 case rows::func::kLimitCount: d.count = std::clamp(d.count, static_cast<i32>(f.a), static_cast<i32>(f.b)); break;
                 case rows::func::kCopyName: d.named = true; break;
+                case rows::func::kCopyComponents: d.copies = static_cast<u16>(f.a), d.copies_at = f.c; break;
                 case rows::func::kLootingBonus: {  // EnchantedCountIncreaseFunction: nothing, and no draw, without the
                                                    // enchantment
                     const i32 lv = static_cast<i32>(killers_level(static_cast<u32>(f.a)));
@@ -450,8 +451,8 @@ struct Run {
                     break;
                 }
                 // ApplyExplosionDecay: by a radius no drop here has. And what a block entity that
-                // is kept as its tag would give its stack - what a shulker box holds, a banner's
-                // patterns - is not read: such a block drops as a plain stack.
+                // is kept as its tag would give its stack - what a shulker box holds - is not read:
+                // such a block drops as a plain stack.
                 case rows::func::kExplosionDecay:
                 case rows::func::kCopyUnread:
                 default: break;
@@ -725,6 +726,8 @@ const u32 kCarvePumpkin = rows::kCarvePumpkin;
 const u32 kHarvestCaveVine = rows::kHarvestCaveVine, kHarvestSweetBerryBush = rows::kHarvestSweetBerryBush;
 u32 interact_table(u32 index) { return index < std::size(rows::kInteractTables) ? rows::kInteractTables[index] : 0; }
 
+std::span<const u16> copied_types(u32 at, u32 count) { return {rows::kRefs + at, count}; }
+
 u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]) {
     if (!table) return 0;
     Run run{ctx, out};
@@ -759,6 +762,7 @@ void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bo
         if (drops[i].count <= 0) continue;  // nothing of it (a mushroom block, most times)
         ItemStack stack(drops[i].item, 1);
         if (drops[i].named) name_after_block_entity(stack, pos);
+        if (drops[i].copies) copy_block_entity_components(stack, pos, loot::copied_types(drops[i].copies_at, drops[i].copies));
         // LootTable.createStackSplitter: more than a stack holds comes as several.
         const i32 most = static_cast<i32>(stack.max_stack());
         for (i32 left = drops[i].count; left > 0; left -= most)
@@ -769,25 +773,8 @@ void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bo
 // CopyComponentsFunction of a block entity's CUSTOM_NAME: what a chest, a barrel or a furnace was
 // named, onto the stack it drops as.
 void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
-    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
-    if (!ref || (ref->data & kOpaqueBlockEntity)) return;
-    const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
-    const u32 keep = chest_kind(kind)               ? chests_[ref->data].keep
-                     : kind == block_kind::kFurnace ? furnaces_[ref->data].keep
-                                                    : kNone;
-    nbt::Doc doc;
-    const nbt::Tag name = kept_entry(keep, "CustomName", doc);
-    if (!name) return;
-    // A component's value as a patch holds it: the tag in the network form, its type first.
-    base::ByteBuf value;
-    u8* p = value.reserve(1 + name.bytes().size());
-    *p++ = static_cast<u8>(name.type);
-    p = std::copy(name.bytes().begin(), name.bytes().end(), p);
-    value.commit(p);
-    item::PatchBuilder patch;
-    patch.set(item::component::kCustomName, {value.data, value.len});
-    item::PatchId id = 0;
-    if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
+    static constexpr u16 kName[] = {item::component::kCustomName};
+    copy_block_entity_components(stack, pos, kName);  // server/heads.cpp
 }
 
 // LivingEntity.dropAllDeathLoot, of a mob: what its type's loot table gives (dropFromLootTable),

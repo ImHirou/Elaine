@@ -13673,6 +13673,214 @@ def candles_are_lit_and_put_out(srv: Server):
 
 
 @test()
+def heads_and_banners(srv: Server):
+    """A head stands turned as its placer looks, or against the block it is put on, and is `powered` under a
+    signal; a banner stands on, or hangs against, what is solid. Each is what its tag - or its item - says: a
+    client is shown it, a note block under a head plays the sound the head names, and the block drops as an
+    item that has it all again (server/heads.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, BE = mc.BLOCK, mc.BLOCK_ENTITY
+    look(a, 0.0, 0.0)       # south
+    settle(a)
+
+    def shown(at: tuple, of: int):
+        """What the client was last told of the block entity there: its update tag."""
+        told = [tag for where, kind, tag in a.block_entity_data if where == at and kind == of]
+        assert told, f"nothing was told about {at}"
+        return told[-1]
+
+    def dropped(item: str) -> tuple:
+        (stack,) = [e.data[D_ITEM][1] for e in items_of(a, item)]
+        run_command(a, "kill @e[type=item]")
+        return stack
+
+    # ---- a head. Standing (`powered` true / false x 16, `rotation`): rotation 0 for who looks south.
+    hold(0, "kSkeletonSkull")
+    at = (8, -60, 11)
+    assert hit((8, -61, 11)).get(at) == B["kSkeletonSkull"]
+    assert shown(at, BE["kSkull"]) == {}
+    assert put((9, -60, 11), "redstone_block").get(at) == B["kSkeletonSkull"] - 16
+    assert put((9, -60, 11), "air").get(at) == B["kSkeletonSkull"]
+    # Against a block (`facing` north, south, west, east x 2, `powered`): it looks away from it.
+    put((8, -60, 13), "stone")
+    assert hit((8, -60, 13), face=2).get((8, -60, 12)) == B["kSkeletonWallSkull"]
+    # Whose it is, what it sounds like and its name are its tag's: shown, played, and dropped with it.
+    head = (11, -60, 11)
+    put(head, 'player_head{profile:{name:"Notch"},note_block_sound:"minecraft:entity.pig.ambient",custom_name:"Bob"}')
+    assert shown(head, BE["kSkull"]) == {"profile": {"name": "Notch"}, "note_block_sound": "minecraft:entity.pig.ambient",
+                                         "custom_name": "Bob"}, shown(head, BE["kSkull"])
+    put((11, -61, 11), "note_block")
+    a.sounds.clear()
+    put((11, -61, 12), "redstone_block")
+    until(a, lambda c: bool(a.sounds), ticks=10)
+    assert a.sounds == [("minecraft:entity.pig.ambient", 2, (11.5, -60.5, 11.5), 3.0, 1.0)], a.sounds
+    put((11, -61, 12), "air")
+    put(head, "air destroy")
+    until(a, lambda c: bool(items_of(a, "kPlayerHead")), ticks=10)
+    stack = dropped("kPlayerHead")
+    assert stack[2]["kNoteBlockSound"] == "minecraft:entity.pig.ambient" and plain_text(stack[2]["kCustomName"]) == "Bob", stack
+    assert stack[2]["kProfile"][0][0] == "Notch", stack
+    # ...and its item's: placed, it is the head it was.
+    give_stack(a, 36 + 1, "kPlayerHead", {"kNoteBlockSound": mc.mc_str("minecraft:entity.cow.ambient")})
+    hold(1)
+    settle(a)
+    assert hit((13, -61, 11)).get((13, -60, 11)) == B["kPlayerHead"]
+    assert shown((13, -60, 11), BE["kSkull"]) == {"note_block_sound": "minecraft:entity.cow.ambient"}
+
+    # ---- a banner. Standing it is turned to its placer (`rotation` 8), and goes with what it stands on.
+    hold(2, "kWhiteBanner", 16)
+    got = hit((8, -61, 5))
+    assert got.get((8, -60, 5)) == B["kWhiteBanner"], (got, B["kWhiteBanner"])
+    assert shown((8, -60, 5), BE["kBanner"]) == {"components": {}}
+    assert put((8, -61, 5), "air").get((8, -60, 5)) == AIR
+    put((8, -61, 5), "grass_block")
+    # On a wall (`facing`), and gone with it.
+    put((10, -60, 13), "stone")
+    assert hit((10, -60, 13), face=2).get((10, -60, 12)) == B["kWhiteWallBanner"]
+    assert put((10, -60, 13), "air").get((10, -60, 12)) == AIR
+    # Its patterns and its name: shown, picked with the block, dropped with it.
+    flag = (6, -60, 11)
+    put(flag, 'red_banner{patterns:[{pattern:"minecraft:creeper",color:"white"}],CustomName:"Flag"}')
+    tag = shown(flag, BE["kBanner"])
+    assert tag == {"patterns": [{"pattern": "minecraft:creeper", "color": "white"}], "CustomName": "Flag", "components": {}}, tag
+    hold(3)
+    a.send("pick_item_from_block", mc.pack_block_pos(*flag) + b"\x00")
+    settle(a, ticks=2)
+    picked = server_menu(a)[36 + 3]
+    assert picked[:2] == (I["kRedBanner"], 1) and plain_text(picked[2]["kCustomName"]) == "Flag", picked
+    assert len(picked[2]["kBannerPatterns"]) == 1 and picked[2]["kBannerPatterns"][0][1] == 0, picked   # (white: dye 0)
+    put(flag, "air destroy")
+    until(a, lambda c: bool(items_of(a, "kRedBanner")), ticks=10)
+    stack = dropped("kRedBanner")
+    assert stack[2]["kBannerPatterns"] == picked[2]["kBannerPatterns"] and plain_text(stack[2]["kCustomName"]) == "Flag", stack
+
+    # ---- the wither: the third skull, by a hand, on a T of soul sand. (A command places no skull "by" anybody.)
+    for x, y in ((4, -60), (3, -59), (4, -59), (5, -59)):
+        put((x, y, 4), "soul_sand")
+    put((3, -58, 4), "wither_skeleton_skull")
+    put((4, -58, 4), "wither_skeleton_skull")
+    assert put((5, -58, 4), "wither_skeleton_skull").get((4, -60, 4)) is None and not of_type(a, "kWither")
+    put((5, -58, 4), "air")
+    hold(4, "kWitherSkeletonSkull")
+    changes = hit((5, -59, 4))
+    assert all(changes.get(p) == AIR for p in ((4, -60, 4), (3, -59, 4), (4, -59, 4), (5, -59, 4), (3, -58, 4), (4, -58, 4),
+                                               (5, -58, 4))), changes
+    (wither,) = of_type(a, "kWither").values()
+    assert wither.pos == (4.5, -59.45, 4.5), wither.pos
+
+
+@test()
+def a_shelf_mushroom_and_infested_deepslate(srv: Server):
+    """The shelf mushroom hangs on the whole face behind it, is the larger one after bone meal, goes with its
+    wall - and what comes down on it is heard to bounce. Infested deepslate lies along the face it is put on."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    look(a, 0.0, 0.0)
+    settle(a)
+    put((8, -60, 13), "stone")
+    hold(0, "kShelfMushroom")
+    at = (8, -60, 12)
+    assert hit((8, -60, 13), face=2).get(at) == B["kShelfMushroom"]            # `age` 0, 1 (x 4), `facing` north
+    assert hit((8, -61, 5)).get((8, -60, 5), AIR) == AIR, "on no wall"
+    hold(1, "kBoneMeal")
+    assert hit(at).get(at) == B["kShelfMushroom"] + 4
+    assert hit(at).get(at, B["kShelfMushroom"] + 4) == B["kShelfMushroom"] + 4
+    a.sounds.clear()
+    run_command(a, "summon pig 8.5 -57.0 12.5 {NoAI:1b}")
+    until(a, lambda c: S["kBlockShelfMushroomBounce"] in [s[0] for s in a.sounds], ticks=40)
+    assert put((8, -60, 13), "air").get(at) == AIR
+    # Infested deepslate (`axis` x, y, z): the axis of the face that was clicked.
+    put((11, -60, 13), "stone")
+    hold(2, "kInfestedDeepslate")
+    assert hit((11, -60, 13), face=2).get((11, -60, 12)) == B["kInfestedDeepslate"] + 1
+    assert hit((11, -61, 5)).get((11, -60, 5)) == B["kInfestedDeepslate"]
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def turtle_eggs(srv: Server):
+    """Up to four of a turtle's eggs in a block; who mines them takes one. On sand, in the hour before dawn,
+    they crack twice and then each is a small turtle (server/eggs.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    egg = B["kTurtleEgg"]           # `eggs` 1..4 (x 3), `hatch` 0..2
+    hold(0, "kTurtleEgg")
+    at = (8, -60, 11)
+    for more in range(4):
+        assert hit((8, -61, 11)).get(at) == egg + 3 * more, more
+    assert hit((8, -61, 11)).get(at, egg + 9) == egg + 9, "a fifth egg"
+    assert not [e for e in a.level_events if e[0] == 2012], "on grass they do not settle"
+    # Mined: three are left where four were, and it is heard.
+    change_mode(a, "gamemode survival")
+    a.send("move_player_status_only", b"\x01")      # (on the ground: in the air a block takes five times as long)
+    hold(8)
+    collect(a)
+    a.sounds.clear()
+    dig(a, at, 100)
+    got = mine_for(a, at, 20)
+    dig(a, at, 101, STOP_DESTROY)
+    got.update(collect(a))
+    assert got.get(at) == egg + 6, (got, egg)
+    assert S["kEntityTurtleEggBreak"] in [s[0] for s in a.sounds], a.sounds
+    change_mode(a, "gamemode creative")
+    # On sand, before dawn: seen to settle as they are put there, and then they hatch.
+    run_command(a, "time set 21100")
+    put((12, -61, 11), "sand")
+    events = len(a.level_events)
+    a.sounds.clear()
+    # (At four thousand random ticks a section every tick is one: they are cracked, and out, in three.)
+    if put((12, -60, 11), "turtle_egg[eggs=3]").get((12, -60, 11)) != AIR:
+        until(a, lambda c: c.get((12, -60, 11)) == AIR, ticks=200)
+    # Seen to settle as they are put there and at each crack (onPlace), and each egg seen to break as it hatches.
+    seen = [e[:3] for e in a.level_events[events:]]
+    assert seen == [(2012, (12, -60, 11), 15)] * 3 + [(2001, (12, -60, 11), egg + 6 + 2)] * 3, seen
+    settle(a)
+    BABY = mc.AGEABLE_DATA["kBaby"]
+    turtles = of_type(a, "kTurtle")
+    assert len(turtles) == 3 and all(t.data[BABY] == (BOOL, True) for t in turtles.values()), turtles
+    at = sorted(t.pos for t in turtles.values())      # a fifth of a block apart, from three tenths in
+    assert [(round(x, 9), y, round(z, 9)) for x, y, z in at] == [(12.3, -60.0, 11.3), (12.5, -60.0, 11.3), (12.7, -60.0, 11.3)], at
+    heard = [s[0] for s in a.sounds]
+    assert heard.count(S["kEntityTurtleEggCrack"]) == 2 and heard.count(S["kEntityTurtleEggHatch"]) == 1, heard
+    got = said_one(a, "data get entity @e[type=turtle,limit=1] Age")
+    assert -24000 <= int(got["with"][-1]["extra"][0]["text"]) < -23000, got
+
+
+@test()
+def a_sniffer_egg_and_frogspawn(srv: Server):
+    """A sniffer's egg cracks twice and is a small sniffer at its third tick - in half the time on moss;
+    frogspawn lies on still water, goes with it, and is two to five tadpoles when its time has come."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    # Frogspawn goes on the water its holder looks at, and with it.
+    hold(8, "kFrogspawn")
+    put((8, -61, 5), "water")
+    use(a, 900, 180.0, 30.0)
+    assert collect(a).get((8, -60, 5)) == B["kFrogspawn"]
+    assert put((8, -61, 5), "stone").get((8, -60, 5)) == AIR
+    # The egg on moss: seen to be glad of it.
+    put((4, -61, 4), "moss_block")
+    events = len(a.level_events)
+    put((4, -60, 4), "sniffer_egg")
+    assert [e[:3] for e in a.level_events[events:] if e[0] == 3009] == [(3009, (4, -60, 4), 0)], a.level_events[events:]
+    put((12, -61, 4), "water")
+    put((12, -60, 4), "frogspawn")
+    # A third of 12000 ticks and up to 300 more a crack; frogspawn 3600 to 12000.
+    a.ignore |= {"sound"}
+    mark = len(srv.read_log())
+    srv.console("tick sprint 13000")
+    srv.wait_log("Sprint completed", timeout=120, since=mark)
+    a.mark_chat_read()
+    changes = collect(a, ticks=4)
+    a.mark_chat_read()
+    assert changes.get((4, -60, 4)) == AIR and changes.get((12, -60, 4)) == AIR, changes
+    (sniffer,) = of_type(a, "kSniffer").values()
+    assert sniffer.data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and abs(sniffer.pos[0] - 4.5) < 0.01 and abs(sniffer.pos[2] - 4.5) < 0.01, sniffer.pos
+    tadpoles = of_type(a, "kTadpole")
+    assert 2 <= len(tadpoles) <= 5, tadpoles
+    assert all(12.2 <= t.pos[0] <= 12.8 and t.pos[1] == -60.5 and 4.2 <= t.pos[2] <= 4.8 for t in tadpoles.values()), tadpoles
+
+
+@test()
 def blocks_that_answer_a_click(srv: Server):
     """The composter fills, is ready a second later and gives bone meal; redstone ore lights up; a respawn
     anchor takes glowstone and, in the overworld, blows up; the dragon's egg is somewhere else; the light block

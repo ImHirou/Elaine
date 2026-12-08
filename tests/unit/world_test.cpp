@@ -839,6 +839,16 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
             ASSERT_EQ(block_info_of(info.alt[0]).state_count, 2u) << block_name(b);
             ASSERT_EQ(block_info_of(info.alt[1]).state_count, 8u) << block_name(b);
             if (info.alt[2]) ASSERT_EQ(block_info_of(info.alt[2]).state_count, info.state_count) << block_name(b);
+        } else if (kind == block_flag::kPlaceHead || kind == block_flag::kPlaceBanner) {
+            // A head and its wall block share an item, and so do a banner's two: the standing block's first
+            // state and the wall block's - sixteen turns (a head's with and without a signal), four walls.
+            const ItemInfo& item = item_info(info.item);
+            ASSERT_TRUE(item.flags & item_flag::kStandingAndWall) << block_name(b);
+            ASSERT_EQ(info.alt[0], block_info(item.block).first_state) << block_name(b);
+            ASSERT_TRUE(block_of(info.alt[0]) == b || block_of(info.alt[1]) == b) << block_name(b);
+            const bool head = kind == block_flag::kPlaceHead;
+            ASSERT_EQ(block_info_of(info.alt[0]).state_count, head ? 32u : 16u) << block_name(b);
+            ASSERT_EQ(block_info_of(info.alt[1]).state_count, head ? 8u : 4u) << block_name(b);
         } else {
             // Placeable: its item is a plain block item that places exactly this block - or, of a block of
             // two halves, one that clears the block above first (DoubleHighBlockItem); powder snow's is its bucket
@@ -848,7 +858,7 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
                         (item_info(info.item).kind == proto::gen::item_kind::kSolidBucket &&
                          info.kind == proto::gen::block_kind::kPowderSnow) ||
                         (item_info(info.item).kind == proto::gen::item_kind::kPlaceOnWater &&
-                         info.kind == proto::gen::block_kind::kLilyPad) ||
+                         (info.kind == proto::gen::block_kind::kLilyPad || info.kind == proto::gen::block_kind::kFrogspawn)) ||
                         (item_info(info.item).kind == proto::gen::item_kind::kScaffolding &&
                          info.kind == proto::gen::block_kind::kScaffolding))
                 << block_name(b);
@@ -866,7 +876,8 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
                   info.kind == proto::gen::block_kind::kSlab || info.kind == proto::gen::block_kind::kSegmented ||
                       info.kind == proto::gen::block_kind::kVine || info.kind == proto::gen::block_kind::kSeaPickle ||
                       info.kind == proto::gen::block_kind::kCandle || info.kind == proto::gen::block_kind::kSnowLayer ||
-                      info.kind == proto::gen::block_kind::kMultiface || info.kind == proto::gen::block_kind::kScaffolding)
+                      info.kind == proto::gen::block_kind::kMultiface || info.kind == proto::gen::block_kind::kScaffolding ||
+                      info.kind == proto::gen::block_kind::kTurtleEgg)
             << block_name(b);
         // A plant names the one rule of what it stands on.
         if (info.kind == proto::gen::block_kind::kPlant || info.kind == proto::gen::block_kind::kSegmented) {

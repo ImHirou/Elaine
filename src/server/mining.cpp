@@ -417,6 +417,8 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&
         item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
         set_block(pos, static_cast<BlockState>(gen::block::kWater));
+    // TurtleEggBlock: the block is gone, and what it held less one egg is there again (decreaseEggs).
+    if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kTurtleEgg) decrease_eggs(state, pos);
 }
 
 }  // namespace server

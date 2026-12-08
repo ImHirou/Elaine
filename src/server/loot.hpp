@@ -4,6 +4,7 @@
 // the state, the tool, the place, the draws - so that it can be asked without a game.
 #pragma once
 
+#include <span>
 #include <string_view>
 
 #include "base/types.hpp"
@@ -56,9 +57,10 @@ struct Context {
 struct Drop {
     u32 item;
     i32 count;
-    bool named;           // CopyComponentsFunction: the block entity's CUSTOM_NAME goes onto it
-    u16 potion = 0xFFFF;  // SetPotionFunction: its POTION_CONTENTS are this potion
-    i16 amplifier = -1;   // SetOminousBottleAmplifierFunction
+    bool named;                     // CopyComponentsFunction: the block entity's CUSTOM_NAME goes onto it
+    u16 copies = 0, copies_at = 0;  // ...and of a head or a banner: so many of its components, their types from kRefs[copies_at]
+    u16 potion = 0xFFFF;            // SetPotionFunction: its POTION_CONTENTS are this potion
+    i16 amplifier = -1;             // SetOminousBottleAmplifierFunction
     // What else the functions of a container's table gave it - enchantments, wear, a name: one of
     // the item with those components. Empty: nothing.
     item::ItemStack shaped;
@@ -74,6 +76,8 @@ u32 block_loot(const Context& ctx, Drop out[kMaxDrops]);
 u32 entity_loot(const Context& ctx, Drop out[kMaxDrops]);
 // ...and a table by itself (a row of gen::loot::kTables): what a click on a block gives.
 u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]);
+// Drop::copies: the types of the components a drop takes from its block entity.
+std::span<const u16> copied_types(u32 at, u32 count);
 extern const u32 kCarvePumpkin;                             // BuiltInLootTables.CARVE_PUMPKIN: what shears take out of a pumpkin
 extern const u32 kHarvestCaveVine, kHarvestSweetBerryBush;  // ...HARVEST_*: the berries a hand picks
 u32 interact_table(u32 index);  // a block transform's own (gen::BlockTransform::loot), as what table_loot takes

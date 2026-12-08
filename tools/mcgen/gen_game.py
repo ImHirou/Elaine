@@ -83,6 +83,13 @@ _GROW_BODY = {"canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "getC
 _CORAL = {"canSurvive", "getFluidState", "getShape", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}
 _CORAL_WALL = _CORAL | {"mirror", "rotate"}
 _CORAL_ALIVE = {"onPlace", "tick"}
+# AbstractSkullBlock under SkullBlock / WallSkullBlock, AbstractBannerBlock under BannerBlock / WallBannerBlock.
+_SKULL = {"getCollisionShape", "getMenuProvider", "getShape", "isPathfindable", "mirror", "neighborChanged", "rotate",
+          "triggerEvent", "createBlockStateDefinition", "getStateForPlacement"}
+_WALL_SKULL = _SKULL - {"getCollisionShape"}
+_BANNER = {"canSurvive", "getCloneItemStack", "getMenuProvider", "getShape", "mirror", "rotate", "triggerEvent", "updateShape",
+           "createBlockStateDefinition", "getStateForPlacement", "isPossibleToRespawnInThis"}
+_HEAD_ITEMS = ("StandingAndWallBlockItem", "PlayerHeadItem")
 _LEAVES = {"getBlockSupportShape", "getFluidState", "getLightDampening", "isRandomlyTicking", "randomTick", "skipRendering",
            "tick", "updateShape", "animateTick", "createBlockStateDefinition", "getStateForPlacement"}
 PORTED_BLOCKS = {
@@ -589,6 +596,38 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "canSurvive", "createBlockStateDefinition", "entityInside", "getAnalogOutputSignal",
         "getDirectSignal", "getFluidState", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isSignalSource",
         "mirror", "neighborChanged", "onPlace", "ownSignal", "rotate", "tick", "updateShape"}),
+    # ---- heads and banners (server/heads.cpp): a block entity that is what its item was - whose head it is, what
+    # it sounds like on a note block, its name; a banner's patterns and name. A head is `powered` under a signal
+    # (a client moves a dragon's jaw by it) and stands anywhere; a banner stands on, or hangs against, what is
+    # solid. getMenuProvider and triggerEvent are BaseEntityBlock's, which ask the block entity: it has neither.
+    # PlayerHeadItem.getName is the item's (item/codec.cpp). WitherSkullBlock.setPlacedBy: the third skull on a T
+    # of soul sand is a wither (checkSpawn).
+    "SkullBlock": ("kSkull", "kPlaceHead", _SKULL, _HEAD_ITEMS),
+    "WallSkullBlock": ("kWallSkull", "kPlaceHead", _WALL_SKULL, _HEAD_ITEMS),
+    "PiglinWallSkullBlock": ("kWallSkull", "kPlaceHead", _WALL_SKULL, _HEAD_ITEMS),
+    "PlayerHeadBlock": ("kSkull", "kPlaceHead", _SKULL, _HEAD_ITEMS),
+    "PlayerWallHeadBlock": ("kWallSkull", "kPlaceHead", _WALL_SKULL, _HEAD_ITEMS),
+    "WitherSkullBlock": ("kSkull", "kPlaceHead", _SKULL | {"setPlacedBy"}, _HEAD_ITEMS),
+    "WitherWallSkullBlock": ("kWallSkull", "kPlaceHead", _WALL_SKULL | {"setPlacedBy"}, _HEAD_ITEMS),
+    "BannerBlock": ("kBanner", "kPlaceBanner", _BANNER, "BannerItem"),
+    "WallBannerBlock": ("kWallBanner", "kPlaceBanner", _BANNER, "BannerItem"),
+    # The shelf mushroom: on the whole face behind it; bone meal makes it the larger of its two. What comes down
+    # on it bounces (its setting, which the physics reads) and is heard to (bounceOn: gen_physics).
+    "ShelfMushroomBlock": ("kShelfMushroom", "kPlaceShelfMushroom", {
+        "bounceOn", "canSurvive", "createBlockStateDefinition", "getShape", "getStateForPlacement", "isPathfindable", "mirror",
+        "rotate", "updateShape"}),
+    # ---- eggs (server/eggs.cpp). A turtle's: up to four in a block, cracking on sand by random ticks - at night
+    # nearly always, by day one time in five hundred - until each is a small turtle; broken by what steps or falls
+    # on them, and one at a time by who mines them. A sniffer's cracks twice by its own ticks and is a small sniffer
+    # at the third, in half the time on moss. Frogspawn lies on still water with nothing wet over it and is two to
+    # five tadpoles when its tick comes. (entityInside: a falling block breaks it - gen_physics.)
+    "TurtleEggBlock": ("kTurtleEgg", "kPlaceTurtleEgg", {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "createBlockStateDefinition", "fallOn", "getShape",
+        "getStateForPlacement", "onPlace", "playerDestroy", "randomTick", "stepOn"}),
+    "SnifferEggBlock": ("kSnifferEgg", "kPlaceDefault", {
+        "createBlockStateDefinition", "getShape", "isPathfindable", "onPlace", "tick"}),
+    "FrogspawnBlock": ("kFrogspawn", "kPlaceDefault", {
+        "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape"}, "PlaceOnWaterBlockItem"),
     # A pulse of two ticks out of its back when the block before its face changes shape.
     "ObserverBlock": ("kObserver", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getDirectSignal", "getSignal", "getStateForPlacement",
@@ -670,14 +709,16 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kRedstoneOre", "kLight", "kCandle", "kCandleCake", "kWire", "kRedstoneTorch", "kRedstoneWallTorch",
                "kRepeater", "kComparator", "kLever", "kButton", "kObserver", "kPlate", "kWeightedPlate", "kTripwire",
                "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
-               "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter"]
+               "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
+               "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
-                     "kRedstoneOre"} | _GROWERS
-RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre"} | _GROWERS
+                     "kRedstoneOre", "kTurtleEgg"} | _GROWERS
+RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
+                      "kTurtleEgg"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -763,6 +804,9 @@ STATE_LAYOUTS = {
                                 ("powered", ["true", "false"])],
     "minecraft:target": [("power", [str(i) for i in range(16)])],
     "minecraft:daylight_detector": [("inverted", ["true", "false"]), ("power", [str(i) for i in range(16)])],
+    "minecraft:shelf_mushroom": [("age", ["0", "1"]), ("facing", ["north", "south", "west", "east"])],
+    "minecraft:turtle_egg": [("eggs", ["1", "2", "3", "4"]), ("hatch", ["0", "1", "2"])],
+    "minecraft:sniffer_egg": [("hatch", ["0", "1", "2"])],
     "minecraft:note_block": [("instrument", NOTE_INSTRUMENTS), ("note", [str(i) for i in range(25)]), ("powered", ["true", "false"])],
 }
 # The same for whole families: props::<name> has the strides (no kFirst: BlockInfo::first_state),
@@ -786,7 +830,12 @@ FAMILY_LAYOUTS = {
     "cross": ({"FenceBlock", "IronBarsBlock", "StainedGlassPaneBlock", "WeatheringCopperBarsBlock"},
               [("east", _BOOL), ("north", _BOOL), ("south", _BOOL), _WET, ("west", _BOOL)]),
     "wall": ({"WallBlock"}, [("east", _SIDE), ("north", _SIDE), ("south", _SIDE), ("up", _BOOL), _WET, ("west", _SIDE)]),
-    "horizontal": ({"GlazedTerracottaBlock", "CarvedPumpkinBlock", "AttachedStemBlock"}, [("facing", ["north", "south", "west", "east"])]),
+    "horizontal": ({"GlazedTerracottaBlock", "CarvedPumpkinBlock", "AttachedStemBlock", "WallBannerBlock"},
+                   [("facing", ["north", "south", "west", "east"])]),
+    "skull": ({"SkullBlock", "PlayerHeadBlock", "WitherSkullBlock"}, [("powered", _BOOL), ("rotation", _SIXTEEN)]),
+    "wall_skull": ({"WallSkullBlock", "PiglinWallSkullBlock", "PlayerWallHeadBlock", "WitherWallSkullBlock"},
+                   [("facing", _HORIZONTAL), ("powered", _BOOL)]),
+    "banner": ({"BannerBlock"}, [("rotation", _SIXTEEN)]),
     "chain": ({"ChainBlock", "WeatheringCopperChainBlock"}, [("axis", ["x", "y", "z"]), _WET]),
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
@@ -947,7 +996,10 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "entity.player.levelup", "entity.experience_orb.pickup",
           # (what flies: thrown, shot, where it hits; who a pearl takes with it)
           "entity.arrow.hit", "entity.arrow.shoot", "entity.snowball.throw", "entity.egg.throw", "entity.ender_pearl.throw",
-          "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime"]
+          "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
+          # (eggs, and what a shelf mushroom sounds like under what lands on it)
+          "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
+          "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 
@@ -1027,8 +1079,8 @@ PORTED_ITEMS = {
     # what is around (server/maps.cpp). useOn - a banner's mark - and onCraftedPostProcess - a map made
     # larger or locked at a table - are not done: nothing here crafts with a map or marks one.
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
-    # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad;
-    # frogspawn's block is not ported). useOn: nothing ("PASS"): it is not placed against a block.
+    # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad,
+    # frogspawn). useOn: nothing ("PASS"): it is not placed against a block.
     "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",
                                                 "useOn"}),
     # updatePlacementContext: used on scaffolding, the piece goes to the end of the row, the way its holder looks
@@ -1086,6 +1138,7 @@ MEALS = {
     "HangingMossBlock": "kHangingMoss",            # one more of it under its tip
     "MossyCarpetBlock": "kMossyCarpet",            # the carpet that hangs above its base, with every side it can have
     "GlowLichenBlock": "kLichen",                  # one more face of it, in the block or around the corner (MultifaceSpreader)
+    "ShelfMushroomBlock": "kShelfMushroom",        # the larger one
 }
 BONEMEAL |= set(MEALS)
 UNPORTED_BONEMEAL = {

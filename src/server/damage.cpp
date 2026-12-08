@@ -721,11 +721,25 @@ void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type)
 // Block.fallOn, of the block `state` and what lives: what the block makes of the fall.
 void Game::fall_on(u32 row, world::BlockState state, BlockPos at, double distance, bool carefully) {
     const gp::Material& on = gp::kMaterials[gp::kState[state] >> gp::kMaterialShift];
+    // ShelfMushroomBlock.bounceOn: what comes down on it and is thrown up again is heard to. (Vanilla tells the
+    // block where the fall is turned round, Entity.restituteMovementAfterCollisions: here it is told of the
+    // landing, which is the same moment for what lives and does not sneak.)
+    if (UNLIKELY(on.flags & gp::kBounceTold) && !carefully)
+        play_sound(gen::sound::kBlockShelfMushroomBounce, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5, 1.0f,
+                   1.0f);
     switch (on.fall) {
         case gp::kFallFarmland: {  // FarmlandBlock.fallOn: dirt again under what is large enough, then Block's
             const entity::Handle self = ents_.handle(row);
             trample(row, at, distance);
             if ((row = ents_.resolve(self)) == kNone) return;
+            cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
+            break;
+        }
+        case gp::kFallTurtleEgg: {  // TurtleEggBlock.fallOn: an egg may break under what is no zombie, then Block's
+            const u32 type = ents_.type[row];
+            const bool zombie = type == entity_type::kZombie || type == entity_type::kHusk || type == entity_type::kDrowned ||
+                                type == entity_type::kZombieVillager || type == entity_type::kZombifiedPiglin;
+            if (!zombie) trample_egg(row, at, 3);
             cause_fall_damage(row, distance * static_cast<double>(1.0f - on.fall_reduction), 1.0f, dmg::kFall);
             break;
         }
@@ -837,8 +851,15 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         fall_on(row, landed_on, landed_at, landed_distance, carefully);
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
-    // Block.stepOn of a block that is told who walks on it: redstone ore lights up (server/clicked.cpp).
-    if (UNLIKELY(stepped)) light_redstone_ore(state_for_client(stepped_at), stepped_at);
+    // Block.stepOn of a block that is told who walks on it: redstone ore lights up (server/clicked.cpp), a turtle's
+    // egg may break (server/eggs.cpp).
+    if (UNLIKELY(stepped)) {
+        const world::BlockState on = state_for_client(stepped_at);
+        if (world::block_info_of(on).kind == gen::block_kind::kTurtleEgg)
+            trample_egg(row, stepped_at, 100);
+        else
+            light_redstone_ore(on, stepped_at);
+    }
     if ((hurts & phys::kHurtHotFloor) && !strike(dmg::kHotFloor, 1.0f)) return false;
     if ((hurts & phys::kHurtCactus) && !strike(dmg::kCactus, 1.0f)) return false;
     if ((hurts & phys::kHurtBerries) && !strike(dmg::kSweetBerryBush, 1.0f)) return false;
