@@ -122,6 +122,13 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         if (yyjson_arr_size(spawn) == 3) {
             for (usize i = 0; i < 3; ++i) out.spawn[i] = static_cast<i32>(yyjson_get_sint(yyjson_arr_get(spawn, i)));
             out.has_spawn = true;
+            // The way one faces there: absent in a world from before /setworldspawn, which faces south.
+            yyjson_val* angle = yyjson_obj_get(root, "spawn_angle");
+            const double yaw = yyjson_get_num(yyjson_arr_get(angle, 0)), pitch = yyjson_get_num(yyjson_arr_get(angle, 1));
+            if (yyjson_arr_size(angle) == 2 && yaw >= -180.0 && yaw <= 180.0 && pitch >= -90.0 && pitch <= 90.0) {
+                out.spawn_yaw = static_cast<float>(yaw);
+                out.spawn_pitch = static_cast<float>(pitch);
+            }
         }
         out.imported = yyjson_get_bool(yyjson_obj_get(root, "imported"));
         // The time: absent in a world saved before there was any, which then begins at 0. A
@@ -214,6 +221,9 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
     if (info.has_spawn) {
         yyjson_mut_val* spawn = yyjson_mut_obj_add_arr(doc, root, "spawn");
         for (const i32 v : info.spawn) yyjson_mut_arr_add_int(doc, spawn, v);
+        yyjson_mut_val* angle = yyjson_mut_obj_add_arr(doc, root, "spawn_angle");
+        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(info.spawn_yaw));
+        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(info.spawn_pitch));
     }
     yyjson_mut_obj_add_bool(doc, root, "imported", info.imported);
     yyjson_mut_val* time = yyjson_mut_obj_add_obj(doc, root, "time");

@@ -68,6 +68,42 @@ void Game::find_spawn() {
     save_time();  // (world.json: the spawn is the world's from now on)
 }
 
+// Where players appear (PlayerSpawnFinder.findSpawn, with no radius around the spot: vanilla
+// draws one of the columns ten blocks around it): on top of what stands at the world's spawn -
+// its chunk is read for it, here and now, as /fill reads its own - or where the world says when
+// nothing stands there.
+void Game::place_spawn() {
+    const i32 sx = info_.has_spawn ? info_.spawn[0] : 8, sz = info_.has_spawn ? info_.spawn[2] : 8;
+    const world::Chunk& at_spawn = world_.load(sx >> 4, sz >> 4);
+    const u32 top = at_spawn.motion_blocking.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16);
+    spawn_[0] = sx + 0.5;
+    spawn_[1] = top ? world_.min_y() + static_cast<i32>(top) : info_.has_spawn ? info_.spawn[1] : generator_.spawn_height();
+    spawn_[2] = sz + 0.5;
+}
+
+// MinecraftServer.setRespawnData (/setworldspawn): a spawn that differs from what it was, in its
+// place or its angle (RespawnData.equals: Float.compare - so -0 is not 0), is the world's from
+// now on, everyone is told (it is what a compass points at), and newcomers appear there.
+// world.json has it with the next save, as level.dat does.
+void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
+    const cb::SetDefaultSpawnPosition was = spawn_position();
+    if (was.x == pos.x && was.y == pos.y && was.z == pos.z && std::bit_cast<u32>(was.yaw) == std::bit_cast<u32>(yaw) &&
+        std::bit_cast<u32>(was.pitch) == std::bit_cast<u32>(pitch))
+        return;
+    info_.has_spawn = true;
+    info_.spawn[0] = pos.x, info_.spawn[1] = pos.y, info_.spawn[2] = pos.z;
+    info_.spawn_yaw = yaw, info_.spawn_pitch = pitch;
+    broadcast(spawn_position());  // PlayerList.broadcastAll
+    place_spawn();
+}
+
+// LevelData.RespawnData as a client is told it: the world's spawn and how one faces there - or,
+// for a world that has none, where players appear.
+cb::SetDefaultSpawnPosition Game::spawn_position() const {
+    if (info_.has_spawn) return {kOverworld, info_.spawn[0], info_.spawn[1], info_.spawn[2], info_.spawn_yaw, info_.spawn_pitch};
+    return {kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0.0f, 0.0f};
+}
+
 Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, std::atomic<u32>& online, Console* console,
            WorldInfo& world, base::Workers& workers)
     : s_(s),
@@ -106,14 +142,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.keep_adopted(true);
     load_maps();
     if (!info_.has_spawn) find_spawn();
-    // Where players appear: on top of what stands at the world's spawn (the chunk is read for
-    // it, once, here), or where the world says when nothing stands there.
-    const i32 sx = info_.has_spawn ? info_.spawn[0] : 8, sz = info_.has_spawn ? info_.spawn[2] : 8;
-    const world::Chunk& at_spawn = world_.load(sx >> 4, sz >> 4);
-    const u32 top = at_spawn.motion_blocking.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16);
-    spawn_[0] = sx + 0.5;
-    spawn_[1] = top ? world_.min_y() + static_cast<i32>(top) : info_.has_spawn ? info_.spawn[1] : generator_.spawn_height();
-    spawn_[2] = sz + 0.5;
+    place_spawn();
     pump_chunks(0);  // (what the spawn chunk holds of the game's)
     pcx_.reserve(s.max_players);
     pcz_.reserve(s.max_players);
@@ -488,10 +517,10 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         p.mode = static_cast<GameType>(saved->mode);
         p.prev_mode = saved->prev_mode;
     }
-    const double spawn_y = spawn_[1];
-    // ServerPlayer.load: where it was and how it looked about, or the world's spawn.
-    const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_y, z = saved ? saved->z : spawn_[2];
-    const float yaw = saved ? saved->yaw : 0.0f, pitch = saved ? saved->pitch : 0.0f;
+    // ServerPlayer.load: where it was and how it looked about, or the world's spawn and the way
+    // one faces there (PrepareSpawnTask: "new Vec2(respawnData.yaw(), respawnData.pitch())").
+    const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_[1], z = saved ? saved->z : spawn_[2];
+    const float yaw = saved ? saved->yaw : info_.spawn_yaw, pitch = saved ? saved->pitch : info_.spawn_pitch;
     // The entity: a player's row in the entity table is its index here (the store keeps players
     // in front). Whoever is near is shown it by the tracker at the end of this tick, after the
     // tab-list entry below - a client drops an add_entity for a player it has no entry for.
@@ -640,8 +669,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     broadcast(cb::PlayerInfoAdd{{&self, 1}});
 
     send_clocks(pi);  // PlayerList.sendLevelInfo: every clock, then the spawn
-    send(pi,
-         cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_y), floor_int(spawn_[2]), 0, 0});
+    send(pi, spawn_position());
     send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
     // ServerTickRateManager.updateJoiningPlayer, at the end of sendLevelInfo: how fast the world
     // ticks, whether it stands still, and how many ticks it is still to step.
@@ -668,8 +696,9 @@ void Game::respawn(u32 pi) {
     // lay down in or the place a command said, if that is still one, else where a newcomer stands.
     // The blocks there are asked: a place whose chunks are not in the world waits for them
     // (vanilla loads them where it stands; here a worker does, and the player's tick asks again).
+    // (TeleportTransition.createDefault, missingRespawnBlock: turned as the world's spawn says.)
     double place[3] = {spawn_[0], spawn_[1], spawn_[2]};
-    float place_yaw = 0.0f, place_pitch = 0.0f;
+    float place_yaw = info_.spawn_yaw, place_pitch = info_.spawn_pitch;
     bool missing_respawn_block = false;
     if (players_[pi].respawn.set) {
         if (!respawn_chunks_ready(players_[pi].respawn.pos)) {
@@ -771,15 +800,13 @@ void Game::respawn(u32 pi) {
     ++p.teleport_id;  // connection.teleport
     p.awaiting_teleport = true;
     send(pi, cb::PlayerPosition{p.teleport_id, x, y, z, 0, 0, 0, place_yaw, place_pitch, 0});
-    send(pi,
-         cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
+    send(pi, spawn_position());
     send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
     send_experience(pi);            // (the new player's: none)
     p.sent_xp = Player::kXpUnsent;  // restoreFrom: "lastSentExp = -1" - its first tick tells it once more
     // (sendActivePlayerEffects: one that died has none. No post effects.)
     send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the level begins to load, how it ticks
-    send(pi,
-         cb::SetDefaultSpawnPosition{kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0, 0});
+    send(pi, spawn_position());
     send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
     send(pi, cb::TickingState{rate_.rate, rate_.frozen});
     send(pi, cb::TickingStep{static_cast<u32>(rate_.frozen_ticks_to_run)});

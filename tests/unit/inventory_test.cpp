@@ -542,6 +542,66 @@ TEST(Menu, CreativeSlotAndClose) {
     EXPECT_EQ(f.fx[2].slot, 2);
 }
 
+// Inventory.clearOrCountMatchingItems (/clear): the inventory's 43 slots in their order, then the
+// 2x2 grid, then the cursor. Counting changes nothing; a limit takes from the first stacks it
+// meets; a cell of the grid that is emptied tells the grid's result at once - of the player's
+// own menu, whichever is open.
+TEST(Menu, ClearOrCountMatchingItems) {
+    Fixture f;
+    Menu& m = f.m;
+    const Menu::Ctx cx{false, f.fx};
+    m.inv.items[0] = stone(10);
+    m.inv.items[5] = dirt(3);
+    m.inv.items[20] = stone(64);
+    m.inv.items[inv::kHead] = ItemStack(it::kIronHelmet, 1);
+    m.inv.items[inv::kOffhand] = stone(2);
+    m.craft[1] = stone(4);
+    m.craft[3] = dirt(1);
+    m.carried = stone(5);
+    const auto is_stone = [](const ItemStack& s) { return s.item() == it::kStone; };
+    const auto everything = [](const ItemStack&) { return true; };
+
+    EXPECT_EQ(m.clear_matching(is_stone, true, 0, cx), 10u + 64 + 2 + 4 + 5);
+    EXPECT_EQ(is(m.inv.items[0]), is(it::kStone, 10));
+    EXPECT_EQ(is(m.carried), is(it::kStone, 5));
+    EXPECT_TRUE(f.fx.empty());
+
+    EXPECT_EQ(m.clear_matching(is_stone, false, 12, cx), 12u);
+    EXPECT_EQ(is(m.inv.items[0]), kNothing);
+    EXPECT_EQ(is(m.inv.items[20]), is(it::kStone, 62));
+    EXPECT_EQ(is(m.inv.items[inv::kOffhand]), is(it::kStone, 2));
+    EXPECT_TRUE(f.fx.empty());
+
+    EXPECT_EQ(m.clear_matching(is_stone, false, -1, cx), 62u + 2 + 4 + 5);
+    EXPECT_EQ(is(m.inv.items[20]), kNothing);
+    EXPECT_EQ(is(m.inv.items[inv::kOffhand]), kNothing);
+    EXPECT_EQ(is(m.craft[1]), kNothing);
+    EXPECT_EQ(is(m.carried), kNothing);
+    EXPECT_EQ(is(m.inv.items[5]), is(it::kDirt, 3));
+    ASSERT_EQ(f.fx.size(), 1u);  // the one cell of the grid that was emptied
+    EXPECT_EQ(f.fx[0].kind, Effect::kSetSlot);
+    EXPECT_EQ(f.fx[0].slot, 0u);   // the player's own menu
+    EXPECT_EQ(f.fx[0].value, 1u);  // ...and its next state id
+    EXPECT_TRUE(f.fx[0].stack.empty());
+    f.fx.clear();
+
+    // With a chest open: the grid and the state id that count are still the player's own menu's.
+    m.open(Menu::Kind::kChest, 7, 3);
+    m.craft[0] = ItemStack(it::kOakLog, 2);
+    EXPECT_EQ(m.clear_matching(everything, false, 1, cx), 1u);  // one of the three dirt: the first stack it meets
+    EXPECT_EQ(is(m.inv.items[5]), is(it::kDirt, 2));
+    EXPECT_TRUE(f.fx.empty());
+    EXPECT_EQ(m.clear_matching(everything, false, -1, cx), 2u + 1 + 2 + 1);
+    EXPECT_EQ(is(m.inv.items[inv::kHead]), kNothing);
+    ASSERT_EQ(f.fx.size(), 2u);  // the log's cell, then the dirt's
+    for (const Effect& e : f.fx) EXPECT_EQ(e.slot, 0u);
+    EXPECT_EQ(f.fx[0].value, 2u);
+    EXPECT_EQ(f.fx[1].value, 3u);
+    EXPECT_EQ(m.state_id(), 0u);  // the chest's own count has not moved
+    f.fx.clear();
+    EXPECT_EQ(m.clear_matching(everything, true, 0, cx), 0u);
+}
+
 TEST(Menu, HandsAndPicking) {
     Fixture f;
     const Menu::Ctx cx{true, f.fx};

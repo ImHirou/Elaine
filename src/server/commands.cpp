@@ -10,8 +10,9 @@
 //   Entity / Player / ItemStack.getDisplayName, CommandResponseTracker,
 //   and net.minecraft.server.commands: StopCommand, SetBlockCommand, FillCommand,
 //   TeleportCommand, GiveCommand, PlaySoundCommand, StopSoundCommand, SummonCommand, KillCommand,
-//   ListPlayersCommand, KickCommand, OpCommand, DeOpCommands, HelpCommand, and the ones that
-//   talk: EmoteCommands, MsgCommand, SayCommand, TeamMsgCommand (MessageArgument); TimeCommand.
+//   ListPlayersCommand, KickCommand, OpCommand, DeOpCommands, HelpCommand, ClearInventoryCommands,
+//   SetSpawnCommand, SetWorldSpawnCommand, and the ones that talk: EmoteCommands, MsgCommand,
+//   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand.
 // What each says, and to whom, was compared with a vanilla 26.3 server
 // (tools/vanilla/command_probe.py).
 //
@@ -99,8 +100,8 @@ cmd::Source Game::source_of(u32 pi) const {
 cmd::Source Game::console_source() const {
     cmd::Source s;
     s.level = cmd::kOwners;
-    s.x = std::floor(spawn_[0]), s.y = std::floor(spawn_[1]),
-    s.z = std::floor(spawn_[2]);  // Vec3.atLowerCornerOf(the spawn block)
+    const cb::SetDefaultSpawnPosition at = spawn_position();
+    s.x = at.x, s.y = at.y, s.z = at.z;  // Vec3.atLowerCornerOf(getRespawnData().pos())
     s.name = "Server";
     return s;
 }
@@ -804,6 +805,28 @@ struct Game::Commands {
         g.world_.ticking(out.x >> 4, out.z >> 4);  // loaded, and now lit and open to changes
         return true;
     }
+    // BlockPosArgument.getSpawnablePos: any block a world may hold, loaded or not.
+    static bool spawnable_pos(Invocation& in, std::string_view name, BlockPos& out) {
+        double at[3];
+        position(in, in.value(name)->coords, at);
+        out = {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
+        if (!spawnable(out.x, out.y, out.z)) return in.fail(tr("argument.pos.outofbounds"));
+        return true;
+    }
+    // RotationArgument's Coordinates.getRotation - "~" against the source's own - as RespawnData.of
+    // keeps it: the yaw wrapped, the pitch within [-90, 90]. Without the argument, none at all
+    // (WorldCoordinates.ZERO_ROTATION: absolute zeros).
+    static void spawn_rotation(const Invocation& in, std::string_view name, float& yaw, float& pitch) {
+        yaw = 0.0f, pitch = 0.0f;
+        if (const cmd::Value* rotation = in.value(name)) {
+            const cmd::Coordinate& y = rotation->coords.c[0];
+            const cmd::Coordinate& x = rotation->coords.c[1];
+            yaw = static_cast<float>(y.relative ? y.value + static_cast<double>(in.source.yaw) : y.value);
+            pitch = static_cast<float>(x.relative ? x.value + static_cast<double>(in.source.pitch) : x.value);
+        }
+        yaw = wrap_degrees(yaw);
+        pitch = std::clamp(pitch, -90.0f, 90.0f);
+    }
     // What the world may hold (rule 9): the states of a block whose behaviour is implemented.
     static bool settable(Invocation& in, const cmd::BlockArg& block) {
         const world::BlockInfo& info = world::block_info(block.block);
@@ -1047,6 +1070,57 @@ struct Game::Commands {
         return feedback(in, n,
                         tr("commands.give.success.single").arg(count).arg(item_display_name(prototype)).arg(std::move(first)),
                         tr("commands.give.success.multiple").arg(count).arg(item_display_name(prototype)).arg(n));
+    }
+
+    // ---- /clear [<targets> [<item> [<maxCount>]]]
+    // ClearInventoryCommands: what the predicate takes (everything, without one) in each target's
+    // inventory, its crafting grid and on its cursor - counted, for a maxCount of 0, else taken
+    // away, so many at the most. What is told is CommandResponseTracker's: the number of items,
+    // with the one player that had any by name, else with how many had any (NON_ZERO); none at
+    // all is an error that names the player where there was only one target (ANY).
+    static i32 clear(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (in.has("targets")) {
+            if (!players(in, "targets", slots)) return 0;
+        } else {
+            slots.resize(1);
+            if (!self(in, slots[0], true)) return 0;
+        }
+        const cmd::Value* item = in.value("item");
+        const cmd::Value* max_count = in.value("maxCount");
+        const i32 limit = max_count ? max_count->integer : -1;
+        const bool counting = limit == 0;
+        const auto matches = [item](const ItemStack& s) { return !item || item->item.test(s.item()); };
+        i32 total = 0;
+        u32 found = 0;  // the players something was found on
+        Text only;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            Player& p = g.players_[pi];
+            const i32 n = static_cast<i32>(p.menu.clear_matching(matches, counting, limit, g.menu_ctx(pi)));
+            if (!counting) {
+                g.apply_effects(pi);                                           // (the grid's result, cell by cell)
+                p.menu.send_changes(g.out(pi), p.threshold, g.containers(p));  // containerMenu.broadcastChanges
+                p.menu.own_grid_changed(g.menu_ctx(pi));                       // inventoryMenu.slotsChanged
+                g.apply_effects(pi);
+                g.dirty_[pi] |= kEquipDirty;  // (whoever sees it is shown what it holds and wears with its tick)
+            }
+            total += n;
+            if (n != 0 && ++found == 1) only = g.display_name(pi);
+        }
+        if (total == 0)
+            return slots.size() == 1 ? in.fail(tr("clear.failed.single").arg(g.display_name(g.ents_.by_slot(slots[0]))))
+                                     : in.fail(tr("clear.failed.multiple").arg(static_cast<u32>(slots.size())));
+        Text message = tr(counting ? (found == 1 ? "commands.clear.test.single" : "commands.clear.test.multiple")
+                                   : (found == 1 ? "commands.clear.success.single" : "commands.clear.success.multiple"));
+        message.arg(total);
+        if (found == 1)
+            message.arg(std::move(only));
+        else
+            message.arg(found);
+        in.success(message);
+        return total;
     }
 
     // ---- /playsound <sound> [<source> [<targets> [<pos> [<volume> [<pitch> [<minVolume>]]]]]]
@@ -2014,21 +2088,9 @@ struct Game::Commands {
             if (!self(in, slots[0], true)) return 0;
         }
         BlockPos pos{floor_int(in.source.x), floor_int(in.source.y), floor_int(in.source.z)};
-        if (const cmd::Value* named = in.value("pos")) {  // BlockPosArgument.getSpawnablePos
-            double at[3];
-            position(in, named->coords, at);
-            pos = {floor_int(at[0]), floor_int(at[1]), floor_int(at[2])};
-            if (!spawnable(pos.x, pos.y, pos.z)) return in.fail(tr("argument.pos.outofbounds"));
-        }
-        float yaw = 0.0f, pitch = 0.0f;
-        if (const cmd::Value* rotation = in.value("rotation")) {  // Coordinates.getRotation: against the source's own
-            const cmd::Coordinate& y = rotation->coords.c[0];
-            const cmd::Coordinate& x = rotation->coords.c[1];
-            yaw = static_cast<float>(y.relative ? y.value + static_cast<double>(in.source.yaw) : y.value);
-            pitch = static_cast<float>(x.relative ? x.value + static_cast<double>(in.source.pitch) : x.value);
-        }
-        yaw = wrap_degrees(yaw);
-        pitch = std::clamp(pitch, -90.0f, 90.0f);
+        if (in.value("pos") && !spawnable_pos(in, "pos", pos)) return 0;
+        float yaw, pitch;
+        spawn_rotation(in, "rotation", yaw, pitch);
         const Text first = g.display_name(g.ents_.by_slot(slots[0]));
         for (const u32 slot : slots)
             if (const u32 row = g.ents_.by_slot(slot); row != kNone && row < g.players_.size())
@@ -2042,6 +2104,22 @@ struct Game::Commands {
         single.arg(first);
         multiple.arg(static_cast<u32>(slots.size()));
         return feedback(in, static_cast<u32>(slots.size()), std::move(single), std::move(multiple));
+    }
+
+    // ---- /setworldspawn [<pos> [<rotation>]]
+    // SetWorldSpawnCommand: the world's spawn is the block the source is in - asked of no bounds -
+    // or the one named, turned as the rotation says or not at all; the server tells everyone
+    // where it is another than it was (Game::set_world_spawn).
+    static i32 setworldspawn(Invocation& in) {
+        Game& g = in.game;
+        BlockPos pos{floor_int(in.source.x), floor_int(in.source.y), floor_int(in.source.z)};
+        if (in.value("pos") && !spawnable_pos(in, "pos", pos)) return 0;
+        float yaw, pitch;
+        spawn_rotation(in, "rotation", yaw, pitch);
+        g.set_world_spawn(pos, yaw, pitch);
+        in.success(
+            tr("commands.setworldspawn.success").arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg("minecraft:overworld"));
+        return 1;
     }
 
     // ---- /gamerule minecraft:players_sleeping_percentage [<value>]: an integer rule of the same command.
@@ -2177,6 +2255,7 @@ void Game::init_commands() {
     r.add(attribute + "modifier remove <id:attribute_modifier>", cmd::kGamemasters, &C::attribute_modifier_remove);
     r.add(attribute + "modifier value get <id:attribute_modifier> [<scale:double>]", cmd::kGamemasters,
           &C::attribute_modifier_value);
+    r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
     // DataCommands: of merge, get, modify and remove, the one that only reads. Its targets in
     // the order of ALL_PROVIDERS.
     for (const std::string_view target : {"entity <target:entity>", "block <target:block_pos>", "storage <target:storage>"})
@@ -2236,6 +2315,7 @@ void Game::init_commands() {
     r.add("seed", cmd::kGamemasters, &C::seed);  // (a dedicated server's: on a client's own world anyone may ask)
     r.add("setblock <pos:block_pos> <block:block_state> [(destroy|keep|replace|strict)]", cmd::kGamemasters, &C::setblock);
     r.add("spawnpoint [<targets:players> [<pos:block_pos> [<rotation:rotation>]]]", cmd::kGamemasters, &C::spawnpoint);
+    r.add("setworldspawn [<pos:block_pos> [<rotation:rotation>]]", cmd::kGamemasters, &C::setworldspawn);
     r.add("stopsound <targets:players> [* <sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("stopsound <targets:players> " + sources + " [<sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("summon <entity:summonable> [<pos:vec3> [<nbt:nbt_compound>]]", cmd::kGamemasters, &C::summon);

@@ -176,6 +176,16 @@ class Menu {
     // ServerGamePacketListenerImpl.tryPickItem: bring `stack` into the hand - by selecting or
     // moving the one already in the inventory, else (creative) by making it.
     void pick(const ItemStack& stack, bool creative);
+    // Inventory.clearOrCountMatchingItems(predicate, countingOnly, amountToRemove, inventoryMenu.getCraftSlots()):
+    // of the stacks `matches` takes - in the inventory's 43 slots in their order, in the 2x2 grid of the player's
+    // own menu, on the cursor of the menu that is open - how many items there are, or (unless `counting`) that
+    // many taken away, `limit` at the most (-1: all of them). A cell of the grid that this empties says so
+    // at once (TransientCraftingContainer.setItem): the grid's result goes out as fx.
+    template <class Matches>
+    u32 clear_matching(const Matches& matches, bool counting, i32 limit, const Ctx& cx);
+    // InventoryMenu.slotsChanged: what the player's own grid makes now, into its result slot and to the client at
+    // once - whichever menu is open.
+    void own_grid_changed(const Ctx& cx);
 
     // ---- what the client knows (ContainerSynchronizer, RemoteSlot), of the open menu
     // sendAllDataToRemote: container_set_content with everything, then the data values.
@@ -257,5 +267,29 @@ class Menu {
     Sync own_;                // of the player's own menu
     Sync open_;               // of the chest, furnace or crafting menu that is open
 };
+
+template <class Matches>
+u32 Menu::clear_matching(const Matches& matches, bool counting, i32 limit, const Ctx& cx) {
+    u32 count = 0;
+    // ContainerHelper.clearOrCountMatchingItems(stack, ...): all of a stack, or what is still to be taken
+    // ("amountToRemove - count": a limit of -1 stays below zero however many were taken). What it
+    // empties is EMPTY from then on (Container.setItem, setCarried).
+    const auto take = [&](ItemStack& s) -> u32 {
+        if (s.empty() || !matches(s)) return 0;
+        if (counting) return s.count();
+        const i64 left = static_cast<i64>(limit) - count;
+        const u32 n = left < 0 ? s.count() : static_cast<u32>(std::min<i64>(left, s.count()));
+        s.shrink(n);
+        if (s.empty()) s = {};
+        return n;
+    };
+    for (ItemStack& s : inv.items) count += take(s);
+    for (ItemStack& cell : craft) {
+        const u32 n = take(cell);
+        count += n;
+        if (n > 0 && cell.empty()) own_grid_changed(cx);
+    }
+    return count + take(carried);
+}
 
 }  // namespace server

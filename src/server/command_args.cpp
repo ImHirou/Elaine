@@ -925,36 +925,57 @@ bool item_components(Reader& r, item::PatchId& out, Error& err) {
 
 }  // namespace
 
+// A predicate is ItemPredicateArgument's grammar (ComponentPredicateParser): each of its terms
+// skips the whitespace in front of it, and a lookup that finds nothing throws with the reader
+// where it stopped - behind the name (ItemPredicateArgument.Context.forElementType). An item is
+// ItemParser's, which puts the cursor back in front of the name.
 bool parse_item(std::string_view line, u32& cursor, bool predicate, ItemArg& out, Error& err) {
     Reader r{line, cursor};
     out = {};
     std::string id;
+    if (predicate) r.skip_whitespace();
     const u32 start = r.at;
+    // The grammar's names are Identifier.readNonEmpty's: one of no characters at all is no name.
+    const auto name = [&] {
+        const u32 from = r.at;
+        if (!read_identifier(r, id, err)) return false;
+        if (predicate && r.at == from) {
+            err = at(from, tr("argument.id.invalid"));
+            return false;
+        }
+        return true;
+    };
     if (predicate && r.can_read() && r.peek() == '*') {
         ++r.at;
         out.any = true;
     } else if (predicate && r.can_read() && r.peek() == '#') {
         ++r.at;
-        if (!read_identifier(r, id, err)) return false;
+        r.skip_whitespace();
+        if (!name()) return false;
         out.is_tag = true;
         if (!tag_members("minecraft:item", id, out.tag_items)) {
-            err = at(start, tr("arguments.item.tag.unknown").arg(id));
+            err = here(r, tr("arguments.item.tag.unknown").arg(id));
             return false;
         }
     } else {
-        if (!read_identifier(r, id, err)) return false;
+        if (!name()) return false;
         out.item = world::find_item(id);
         if (out.item == world::kNoId) {
-            err = at(start, tr("argument.item.id.invalid").arg(id));
+            err = at(predicate ? r.at : start, tr("argument.item.id.invalid").arg(id));
             return false;
         }
     }
     item::PatchId patch = 0;
-    if (r.can_read() && r.peek() == '[') {
-        if (predicate) {
-            err = here(r, unsupported("Item predicates with components"));
+    if (predicate) {
+        // "type [ conditions ]" or the type alone: what follows the type is the next argument's,
+        // unless it is a '[' - after whitespace too.
+        Reader ahead = r;
+        ahead.skip_whitespace();
+        if (ahead.can_read() && ahead.peek() == '[') {
+            err = here(ahead, unsupported("Item predicates with components"));
             return false;
         }
+    } else if (r.can_read() && r.peek() == '[') {
         if (!item_components(r, patch, err)) return false;
     }
     if (!predicate) out.stack = item::ItemStack(out.item, out.item ? 1 : 0, item::sanitized(out.item, patch));

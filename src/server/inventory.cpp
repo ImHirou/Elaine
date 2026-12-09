@@ -319,6 +319,15 @@ void Menu::grid_changed(const Ctx& cx) {
     cx.fx.push_back(Effect::set_slot(container_id(), next_state_id(), std::move(made)));
 }
 
+// (The menu whose state id counts, and whose copy of the result is what the client now holds, is
+// the player's own, as in set_creative.)
+void Menu::own_grid_changed(const Ctx& cx) {
+    const Kind was = kind_;
+    kind_ = Kind::kInventory;
+    grid_changed(cx);
+    kind_ = was;
+}
+
 // Slot.onTake. Only a crafting result does anything (ResultSlot.onTake): one of every
 // ingredient is used up, and what an ingredient leaves behind (a bucket) takes its place - or
 // goes to the inventory when the cell still holds something else.

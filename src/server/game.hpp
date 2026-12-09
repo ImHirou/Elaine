@@ -921,6 +921,9 @@ class Game {
     proto::cb::SetTime::Clock clock_state(u32 clock) const;
     void save_time();
     void find_spawn();
+    void place_spawn();
+    void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
+    proto::cb::SetDefaultSpawnPosition spawn_position() const;
     void on_command_suggestion(u32 pi, const proto::sb::CommandSuggestion& c);
     void answer_suggestions();
     struct AskContext {  // who asks what a line could go on with
@@ -1751,7 +1754,7 @@ class Game {
     std::unique_ptr<LiveFeatures, LiveFeaturesFree> live_features_;  // what a tree grows with, once one has (server/trees.cpp)
     world::ChunkGenerator& generator_;
     world::Dimension world_;
-    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins
+    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as info_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;

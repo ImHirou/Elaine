@@ -19,7 +19,7 @@ is compared with a real vanilla server before it is called done.
 | ✅ Done                      | 🚧 In progress      | ⬜ Planned            |
 | --------------------------- | ------------------- | -------------------- |
 | Protocol 26.3               | Blocks (1192/1286)  | Mob AI               |
-| Encryption                  | Commands (33)       | Mob spawning         |
+| Encryption                  | Commands (35)       | Mob spawning         |
 | Chunks & light              | Block entities      | Nether               |
 | World saving                | Recipes (1235/1266) | The End              |
 | Anvil worldtype import      | Enchantments        | Weather              |

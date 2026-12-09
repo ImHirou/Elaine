@@ -51,9 +51,11 @@ struct WorldInfo {
     // None in a world from before there were any.
     u64 structures = 0;
     // Where players appear: a block position, and the middle of that block is where they stand.
-    // Without one it is (8, top of the generator's ground, 8).
+    // Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
+    // (LevelData.RespawnData: yaw within [-180, 180), pitch within [-90, 90]) - /setworldspawn's.
     bool has_spawn = false;
     i32 spawn[3] = {0, 0, 0};
+    float spawn_yaw = 0.0f, spawn_pitch = 0.0f;
     bool imported = false;  // made from a vanilla world
     // What time it was when the world was last saved: its count of ticks and its clocks.
     WorldTime time;

@@ -229,6 +229,13 @@ def accept_teleport(c: Client, tp: dict):
     c.send("accept_teleportation", varint(tp["id"]) + struct.pack(">dddff", *now))
 
 
+def spawn_told(r) -> tuple:
+    """set_default_spawn_position (LevelData.RespawnData): the dimension, the block, the yaw, the pitch."""
+    told = (r.str(), mc.unpack_block_pos(r.u64()), r.f32(), r.f32())
+    r.done()
+    return told
+
+
 def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 0) -> dict:
     """Login + configuration + the whole join burst. Returns everything observed.
 
@@ -267,8 +274,7 @@ def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 
                 out["tab"].append(entry)
             r.done()
         elif got == "set_default_spawn_position":
-            out["spawn"] = (r.str(), r.i64(), r.f32(), r.f32())
-            r.done()
+            out["spawn"] = spawn_told(r)
         elif got == "game_event":
             out["game_event"] = (r.u8(), r.f32())
             r.done()
@@ -6640,10 +6646,10 @@ def a_tick_waits_for_its_chunk():
 
 def run_command(c: Client, line: str, ticks: int = 3) -> dict:
     """Type a command and let `ticks` server ticks pass. What came of it: {"said": the system
-    messages (text components as values), "blocks": {pos: state}, "teleports": [...]}; a
-    teleport is accepted, the chunks of a new view are taken. Entities, sounds and menus go
-    into the client's model as always."""
-    out = {"said": [], "blocks": {}, "teleports": [], "looks": []}
+    messages (text components as values), "blocks": {pos: state}, "teleports": [...], "spawns":
+    what it was told of the world's spawn}; a teleport is accepted, the chunks of a new view are
+    taken. Entities, sounds and menus go into the client's model as always."""
+    out = {"said": [], "blocks": {}, "teleports": [], "looks": [], "spawns": []}
     mark = len(c.chat)
     c.send("chat_command", mc.mc_str(line))
     for i in range(ticks):
@@ -6671,6 +6677,8 @@ def run_command(c: Client, line: str, ticks: int = 3) -> dict:
                 out["blocks"][pos] = state
             elif name == "section_blocks_update":
                 out["blocks"].update(mc.parse_section_blocks_update(r))
+            elif name == "set_default_spawn_position":
+                out["spawns"].append(spawn_told(r))
             elif name == "keep_alive":
                 c.send("keep_alive", r.take(8))
             else:
@@ -6764,10 +6772,10 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "experience", "fill", "gamemode", "gamerule", "give",
-                            "help", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "playsound", "say", "seed", "setblock", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell", "tellraw", "tick", "time",
-                            "tm", "tp", "w", "xp"], sorted(tree)
+    assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "experience", "fill", "gamemode", "gamerule",
+                            "give", "help", "kick", "kill", "list", "locate", "me", "msg",
+                            "op", "playsound", "say", "seed", "setblock", "setworldspawn", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell",
+                            "tellraw", "tick", "time", "tm", "tp", "w", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -7410,6 +7418,141 @@ def things_fall(srv: Server):
     walk(b, jb, x - 0.3, 8.5, 10)
     settle(a, b, ticks=30)
     assert a.entities[eid].pos[0] > x + 0.3 and a.entities[eid].pos[1] == -60.0, (a.entities[eid].pos, x)
+
+
+@test()
+def setworldspawn_command(srv: Server):
+    """/setworldspawn (SetWorldSpawnCommand, MinecraftServer.setRespawnData): where the world begins
+    and the way one faces there. Everyone is told where it changed (a compass points at it); a
+    newcomer appears there turned so, and so does one that comes back from the dead with no place of
+    its own. What a vanilla server answers is compared by tools/vanilla/command_probe.py (section
+    spawn)."""
+    a, b = srv.client(), srv.client()
+    ja = join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    # A flat world has none of its own: what a client is told is where players appear, facing south.
+    assert ja["spawn"] == ("minecraft:overworld", (8, -60, 8), 0.0, 0.0), ja["spawn"]
+    make_op(srv, a, "Alice")
+
+    def told(line: str, x: int, y: int, z: int, yaw: float, pitch: float) -> list:
+        got = run_command(a, line)
+        assert got["said"] == [tr("commands.setworldspawn.success", x, y, z, mc.Float(yaw), mc.Float(pitch), "minecraft:overworld")], got["said"]
+        return got["spawns"]
+
+    # The yaw wrapped, the pitch held within [-90, 90] (RespawnData.of) - and Bob is told as well.
+    assert told("setworldspawn 20 -60 4 450 -100", 20, -60, 4, 90.0, -90.0) == [("minecraft:overworld", (20, -60, 4), 90.0, -90.0)]
+    assert spawn_told(b.expect("set_default_spawn_position")) == ("minecraft:overworld", (20, -60, 4), 90.0, -90.0)
+    assert told("setworldspawn 20 -60 4 90 -90", 20, -60, 4, 90.0, -90.0) == [], "the same again: nobody is told"
+    # Without a place: the block Alice is in, turned to no side whichever way she looks; "~" turns from where she looks.
+    look(a, 30.0, 15.0)
+    assert told("setworldspawn", 8, -60, 8, 0.0, 0.0) == [("minecraft:overworld", (8, -60, 8), 0.0, 0.0)]
+    b.expect("set_default_spawn_position")
+    assert told("setworldspawn ~12 ~ ~-4 ~60 ~", 20, -60, 4, 90.0, 15.0) == [("minecraft:overworld", (20, -60, 4), 90.0, 15.0)]
+    b.expect("set_default_spawn_position")
+    assert run_command(a, "setworldspawn 0 0 30000000")["said"] == [failure(tr("argument.pos.outofbounds"))]
+
+    # Bob dies, and comes back where the world begins now, turned as it says: he has no place of his own.
+    got = run_command(a, "kill Bob")["said"]
+    assert got[-1] == tr("commands.kill.success.single", player_name("Bob")), got
+    settle(a, b)
+    b.recv_pending_chat()
+    back = come_back(b)
+    assert back["teleport"]["pos"] == (20.5, -60.0, 4.5) and back["teleport"]["rot"] == (90.0, 15.0), back["teleport"]
+    settle(a, b)
+    # A newcomer appears there, turned so, and is told where the world begins.
+    c = srv.client()
+    jc = join(c, "Carol")
+    a.expect("player_info_update")
+    b.expect("player_info_update")
+    assert jc["teleport"]["pos"] == (20.5, -60.0, 4.5) and jc["teleport"]["rot"] == (90.0, 15.0), jc["teleport"]
+    assert jc["spawn"] == ("minecraft:overworld", (20, -60, 4), 90.0, 15.0), jc["spawn"]
+    # Far away, where no chunk is loaded: the spawn's column is read as it is set, and the next newcomer stands on it.
+    c.send("player_loaded")
+    assert told("setworldspawn 2000 -60 -3000", 2000, -60, -3000, 0.0, 0.0) == [("minecraft:overworld", (2000, -60, -3000), 0.0, 0.0)]
+    for cl in (b, c):
+        assert spawn_told(cl.expect("set_default_spawn_position")) == ("minecraft:overworld", (2000, -60, -3000), 0.0, 0.0)
+    d = srv.client()
+    jd = join(d, "Dave")
+    for cl in (a, b, c):
+        cl.expect("player_info_update")
+    assert jd["teleport"]["pos"] == (2000.5, -60.0, -2999.5) and jd["teleport"]["rot"] == (0.0, 0.0), jd["teleport"]
+
+
+@test()
+def clear_command(srv: Server):
+    """/clear (ClearInventoryCommands, Inventory.clearOrCountMatchingItems): what matches in a
+    player's inventory - its 43 slots in their order - its crafting grid and on its cursor, counted
+    or taken away, so many at the most. The slots that changed go out, then the grid's result
+    (inventoryMenu.slotsChanged), whether anything was found or not; a cell of the grid that is
+    emptied tells its result at once. What a vanilla server answers is compared by
+    tools/vanilla/command_probe.py (section clear)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    alice, bob = player_name("Alice"), player_name("Bob")
+    give(b, 36, I["kStone"], 10)  # the hotbar's first slot: the inventory's first
+    give(b, 9, I["kStone"], 64)
+    give(b, 10, I["kDirt"], 5)
+    give(b, 5, I["kIronHelmet"])  # the head
+    give(b, 45, I["kStone"], 2)   # the off hand
+    give(b, 1, I["kStone"], 3)    # a cell of the crafting grid, which makes a button of it
+    settle(a, b)
+    assert b.slots[0] == plain("kStoneButton"), b.slots[0]
+
+    def clear(line: str) -> tuple:
+        mark = len(b.menu_log)
+        said = run_command(a, line)["said"]
+        settle(b)
+        return said, b.menu_log[mark:]
+
+    def slot(n: int, item: str | None = None, count: int = 1) -> tuple:
+        return ("container_set_slot", n, plain(item, count) if item else None)
+
+    assert clear("clear Bob stone 0") == ([tr("commands.clear.test.single", 79, bob)], []), "counted: nothing changes"
+    assert clear("clear Bob stone 12") == ([tr("commands.clear.success.single", 12, bob)],
+                                           [slot(9, "kStone", 62), slot(36), slot(0, "kStoneButton")])
+    assert clear("clear Bob minecraft:stone") == ([tr("commands.clear.success.single", 67, bob)],
+                                                  [slot(0), slot(1), slot(9), slot(45), slot(0)])
+    assert clear("clear Bob #dirt 2") == ([tr("commands.clear.success.single", 2, bob)], [slot(10, "kDirt", 3), slot(0)])
+    # On the cursor too (Bob's own guess at the click is right: nothing is sent for it).
+    give(b, 9, I["kStone"], 5)
+    settle(b)
+    menu_click(b, 9, 0, PICKUP, changed={9: None}, carried=(I["kStone"], 5))
+    settle(b)
+    assert clear("clear Bob") == ([tr("commands.clear.success.single", 9, bob)],
+                                  [slot(5), slot(10), ("set_cursor_item", None), slot(0)])
+    # Nothing found: an error that names him where he was the only one - the result is sent all the same.
+    assert clear("clear Bob") == ([failure(tr("clear.failed.single", bob))], [slot(0)])
+    assert clear("clear @a") == ([failure(tr("clear.failed.multiple", 2))], [slot(0)])
+    assert clear("clear Bob  stone 0")[0] == [failure(tr("clear.failed.single", bob))], "whitespace before a predicate"
+    # Several: the one something was found on is named, more are counted.
+    give(a, 36, I["kDirt"], 4)
+    give(b, 36, I["kDirt"], 1)
+    settle(a, b)
+    assert clear("clear @a dirt 0")[0] == [tr("commands.clear.test.multiple", 5, 2)]
+    assert clear("clear @a coarse_dirt")[0] == [failure(tr("clear.failed.multiple", 2))]
+    assert clear("clear @a *")[0] == [tr("commands.clear.success.multiple", 5, 2)]
+    give(a, 36, I["kDirt"], 4)
+    settle(a)
+    assert clear("clear @a")[0] == [tr("commands.clear.success.single", 4, alice)]
+    # What a predicate cannot name: an item or a tag that is not there, behind the name (ItemPredicateArgument) - a
+    # name of no characters, in front of where it would be (Identifier.readNonEmpty).
+    for line, message, cursor in (("clear Bob nonsense", tr("argument.item.id.invalid", "minecraft:nonsense"), 18),
+                                  ("clear Bob #nonsense", tr("arguments.item.tag.unknown", "minecraft:nonsense"), 19),
+                                  ("clear Bob Stone", tr("argument.id.invalid"), 10), ("clear Bob #", tr("argument.id.invalid"), 11)):
+        assert run_command(a, line)["said"] == [failure(message), here(line, cursor)], line
+    # The console is nobody's inventory.
+    srv.console("clear")
+    srv.wait_log("A player is required to run this command here")
 
 
 @test()
@@ -12746,6 +12889,9 @@ def the_world_is_kept():
         ticks_before = a.game_time
         assert a.clocks[OVERWORLD] == (5000, 0.0, 0.0) and ticks_before > 30, (a.clocks, ticks_before)
         the_ends = a.time_log[0][1][THE_END][0] - a.time_log[0][0]
+        # ...and the way a newcomer faces where the world begins (its place stays where players appear).
+        srv.console("setworldspawn 8 -60 8 90 -20")
+        srv.wait_log("Set the world spawn point to 8, -60, 8")
         assert srv.stop() == 0, srv.read_log()
         assert "world saved" in srv.read_log()
         os.unlink(srv.log.name)
@@ -12758,6 +12904,7 @@ def the_world_is_kept():
         c = srv.client()
         jc = join(c, "Carol", view=3)
         assert jc["login"]["seed"] == hashed_seed(1772835215), jc["login"]
+        assert jc["spawn"] == ("minecraft:overworld", (8, -60, 8), 90.0, -20.0) and jc["teleport"]["rot"] == (90.0, -20.0), jc
         c.send("player_loaded")
         settle(c, ticks=6)
         after = frames(c)
@@ -12991,18 +13138,19 @@ def anvil_region(path: str, chunks: dict) -> None:
         f.write(header + body)
 
 
-def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None = None) -> dict:
+def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None = None, facing: tuple = (0.0, 0.0)) -> dict:
     """The world: nine chunks of a flat desert around the origin's north-east, with things in the
     first (and `extra`: more of them, {(x, y, z): state}; `fluid_ticks`: the ticks of its fluids
     that were scheduled when it was saved); one chunk in the region across the origin; one that
-    vanilla had not finished."""
+    vanilla had not finished. Its spawn is (4, -60, 4), `facing` the yaw and pitch one faces there."""
     import gzip
     version = mc.META["world_version"]
     os.makedirs(os.path.join(path, "data", "minecraft"))
     with open(os.path.join(path, "level.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"Data": {
             "DataVersion": version, "LevelName": "by hand", "version": 19133, "Time": mc.Long(123456),
-            "spawn": {"dimension": "minecraft:overworld", "pos": mc.IntArray([4, -60, 4]), "yaw": mc.Float(0), "pitch": mc.Float(0)}}})))
+            "spawn": {"dimension": "minecraft:overworld", "pos": mc.IntArray([4, -60, 4]), "yaw": mc.Float(facing[0]),
+                      "pitch": mc.Float(facing[1])}}})))
     # ServerClockManager's saved data: a ClockState by clock; what a state leaves out is its default.
     with open(os.path.join(path, "data", "minecraft", "world_clocks.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"DataVersion": version, "data": {
@@ -13067,7 +13215,7 @@ def a_vanilla_world_is_imported():
     world = tempfile.mkdtemp(prefix="world-anvil-")
     srv = None
     try:
-        made = anvil_world(world)
+        made = anvil_world(world, facing=(135.0, 5.0))
         vanilla = {}
         for root, _, names in os.walk(world):
             for name in names:
@@ -13084,8 +13232,9 @@ def a_vanilla_world_is_imported():
         j = join(c, "Alice", view=3)
         c.send("player_loaded")
         settle(c)
-        # The world's own spawn and its own generator: flat, sandstone, desert - and its own seed.
-        assert j["teleport"]["pos"] == (4.5, -60.0, 4.5), j["teleport"]["pos"]
+        # The world's own spawn - and the way one faces there - and its own generator: flat, sandstone, desert - and its own seed.
+        assert j["teleport"]["pos"] == (4.5, -60.0, 4.5) and j["teleport"]["rot"] == (135.0, 5.0), j["teleport"]
+        assert j["spawn"] == ("minecraft:overworld", (4, -60, 4), 135.0, 5.0), j["spawn"]
         assert j["login"]["is_flat"] is True
         assert j["login"]["seed"] == hashed_seed(42), j["login"]["seed"]
         # ...and its own time: the level's ticks go on from where they were, the end's clock with

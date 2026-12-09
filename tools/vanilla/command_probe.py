@@ -31,7 +31,10 @@ numbers read after each), how one that is full heals, how one with nothing starv
 difficulty, what a peaceful world gives back - and experience (section experience): every way of
 writing `/experience`, what a player is told of its own, an orb as `/data get` shows it tick by
 tick - lying still, and drawn to a player - what a player that takes one has then, and what one
-that dies leaves and comes back with. A player's ticks are its
+that dies leaves and comes back with - and /clear (section clear): what it counts and takes from the
+inventory, the crafting grid and the cursor, the slots that change and the grid's result after them -
+and the world's spawn (section spawn): /setworldspawn, who is told, where the dead come back and how
+they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after). A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
 `diff` lines two recordings up step by step.
@@ -74,7 +77,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import plat  # noqa: E402
 plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
-from inventory_probe import Actor  # noqa: E402
+from inventory_probe import PICKUP, Actor  # noqa: E402
 from pace import VIEW, Lockstep, console_of  # noqa: E402
 
 LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_state", "ticking_step", "command_suggestions", "block_update", "section_blocks_update", "player_position", "player_look_at", "sound", "stop_sound", "add_entity",
@@ -83,7 +86,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
           "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
-          "set_experience"}
+          "set_experience", "set_default_spawn_position", "set_cursor_item"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -132,8 +135,9 @@ class Prober(Actor):
                     b"\x7f" + mc.varint(1) + b"\x00\x01" + mc.varint(0))
 
 
-SECTIONS = ("basics", "locate", "blocks", "give", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking", "time",
-            "tick", "gamemode", "attribute", "damage", "death", "sleep", "difficulty", "food", "effect", "experience", "permissions")
+SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
+            "time", "tick", "gamemode", "attribute", "damage", "death", "sleep", "spawn", "difficulty", "food", "effect", "experience",
+            "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -474,6 +478,49 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("give @s stone[")
     run("give @s stone[!")
     run("give @s stone[damage=3]x")
+
+    # ---- /clear: what a predicate takes, in the inventory's slots in their order, the 2x2 grid and the cursor;
+    # counted, or taken so many at the most; the slots that changed and then the grid's result (inventoryMenu.
+    # slotsChanged), every time. B's things are put in place unrecorded: by the console, and as its own client would -
+    # a helmet worn, a stone in the off hand, three in the grid (a button is what they make), five on the cursor.
+    section("clear")
+    if wanted():
+        type_on_console("clear @a")
+        type_on_console(f"give {name_b} stone 10")   # the inventory's first slot
+        type_on_console(f"give {name_b} dirt 5")     # ...and its second
+        b.give(5, "kIronHelmet", 1)
+        b.give(45, "kStone", 2)
+        b.give(1, "kStone", 3)
+        b.give(20, "kStone", 5)
+        lock.step(2)
+        b.click(20, 0, PICKUP, changed={20: None}, carried=(mc.ITEM["kStone"], 5))
+        lock.step(2)
+    run(f"clear {name_b} stone 0")                    # counted: twenty, and nothing changes
+    run(f"clear {name_b} stone 12")                   # the first slot's ten, then the off hand's two
+    run(f"clear {name_b} #dirt 2")
+    run(f"clear {name_b}")                            # the rest: the grid's cell tells its result at once
+    run(f"clear {name_b}")                            # nothing: an error, and the result once more
+    run("clear @a")
+    run("clear @a stone 0")
+    run("clear")                                      # A's own
+    run("clear", b)                                   # not an operator's
+    if wanted():
+        type_on_console("give @a dirt 3")
+    run("clear @a dirt 0")
+    run("clear @a dirt 4")                            # so many of each player's
+    if wanted():
+        type_on_console(f"give {name_a} stone")
+    run("clear @a *")                                 # only A had any: named
+    run(f"clear {name_b}  stone 1")                   # (each term of a predicate's grammar skips whitespace)
+    run(f"clear {name_b} nonsense")
+    run(f"clear {name_b} #nonsense")
+    run(f"clear {name_b} Stone")
+    run(f"clear {name_b} #")
+    run(f"clear {name_b} stone -1")
+    run(f"clear {name_b} stone x")
+    run(f"clear {name_b} stone 1 more")
+    run("clear Nobody")
+    run("clear @e")
 
     # ---- moving
     section("moving")
@@ -1600,6 +1647,35 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("time set 6000")
     hurting(False)
 
+    # ---- the world's spawn: where it is said to be and how one faces there, who is told, where the dead come back.
+    # (A vanilla server puts the dead and the newcomers somewhere ten blocks around it: its rule respawn_radius,
+    # which ours has not, is 0 for this - and the spawn each world had is given back at the end.)
+    section("spawn")
+    if wanted():
+        was = next(spawn for name, spawn in reversed(a.log) if name == "set_default_spawn_position")
+        r_was = mc.Reader(bytes.fromhex(was))
+        world_spawn = (r_was.str(), mc.unpack_block_pos(r_was.u64()), r_was.f32(), r_was.f32())
+        type_on_console("gamerule minecraft:respawn_radius 0")
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run("tp @s ~ ~ ~ 30 15")
+    run(f"setworldspawn {ox + 6} {oy} {oz + 2} 450 -100")
+    run(f"setworldspawn {ox + 6} {oy} {oz + 2} 90 -90")   # the same: nobody is told
+    run("setworldspawn")                              # the block A is in, turned to no side
+    run("setworldspawn ~6 ~ ~2 ~15 ~-5")              # ...or as far as "~" turns from where A looks
+    run("setworldspawn 0 0 30000000")
+    run("setworldspawn ~ ~")
+    run("setworldspawn ~ ~ ~ 0")
+    run("setworldspawn ~ ~ ~ 0 0 more")
+    run("setworldspawn", b)                           # not an operator's
+    dies(f"kill {name_b}", near=True)                 # B comes back where the world begins, turned as it says
+    run(f"setworldspawn {ox + 6} {oy} {oz + 2} -135.5 30")
+    dies(f"kill {name_b}", near=True)
+    if wanted():
+        type_on_console("gamerule minecraft:respawn_radius 10")
+        dimension, (x, y, z), yaw, pitch = world_spawn
+        type_on_console(f"setworldspawn {x} {y} {z} {yaw!r} {pitch!r}")
+
     # ---- the difficulty, and the one game rule there is
     section("difficulty")
     run("difficulty")
@@ -2407,7 +2483,7 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
             return [], [(name, whose(eid))]
         return [], [(name, f"{kind} at {rel((r.f64(), r.f64(), r.f64()))}")]
     if name == "player_position" and "asks to come back" in st["step"]:
-        if st.get("section") == "sleep":    # ...to a place of its own, where it has one
+        if st.get("section") in ("sleep", "spawn"):    # ...to a place of its own, where it has one - or the world's, moved near
             r.varint()
             pos = rel((r.f64(), r.f64(), r.f64()))
             r.take(24)
@@ -2454,7 +2530,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") in ("damage", "death", "sleep", "food", "effect", "experience") and (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
+            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience") and \
+                    (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
                         rows.append(row)
@@ -2597,6 +2674,13 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     rows.append(("  (not compared)", f"C joins at {pos}"))
                     continue
                 rows.append((name, f"pos {pos} delta {delta} rot {rot} relative {flags:#x}"))
+            elif name == "set_default_spawn_position":
+                # Where the world begins is each world's own, until /setworldspawn puts it near the spot
+                # (section spawn); the way one faces there is compared everywhere.
+                dimension, pos, yaw, pitch = r.str(), mc.unpack_block_pos(r.u64()), r.f32(), r.f32()
+                r.done()
+                rel = tuple(p - o for p, o in zip(pos, origin))
+                rows.append((name, f"{dimension} {rel if max(abs(v) for v in rel) < 64 else 'the world its own'} yaw {yaw} pitch {pitch}"))
             elif name == "player_look_at":
                 anchor, pos = r.varint(), tuple(v - o for v, o in zip((r.f64(), r.f64(), r.f64()), origin))
                 # (Which entity is an id of each server's own.)
@@ -2663,9 +2747,11 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     pitch, yaw, head = r.i8(), r.i8(), r.i8()
                     kind = next(k for k, v in mc.ENTITY_TYPE.items() if v == etype)
                     appeared.append((name, f"{kind} at {pos} pitch {pitch} head {'the way it looks' if head == yaw else head}"))
-            elif name in ("set_held_slot", "container_set_slot") and st.get("section") == "eggs":
+            elif name in ("set_held_slot", "container_set_slot", "set_cursor_item") and st.get("section") in ("eggs", "clear"):
                 if name == "set_held_slot":
                     rows.append((name, f"slot {r.varint()}"))
+                elif name == "set_cursor_item":
+                    rows.append((name, _canonical(mc.read_item(r))))
                 else:
                     # (Compared as values: vanilla writes a patch's components, and a tag's entries,
                     # in the order of its maps; this server keeps one form of each - docs/architecture.md.)

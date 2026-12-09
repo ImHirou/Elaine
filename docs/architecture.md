@@ -3620,6 +3620,16 @@ asked once, when the game first runs a world of terrain that has no spawn, and k
 world.json. (The generator only says where to begin looking - `ChunkGenerator::spawn_origin`;
 the search needs chunks that are finished, and those are the dimension's to make.)
 
+From then on the spawn is what `/setworldspawn` makes it (`Game::set_world_spawn`:
+`MinecraftServer.setRespawnData`): a block and the way one faces there (`LevelData.RespawnData`),
+kept in world.json beside the rest, everyone told where it changed. Where a newcomer - or whoever
+comes back with no place of its own - stands is `Game::place_spawn`: on top of what stands in the
+spawn's column, turned as the spawn says. Vanilla's `PlayerSpawnFinder.findSpawn` draws one of the
+columns within `respawn_radius` (ten blocks) instead, in an order of a random draw of its own, and
+waits for their chunks; here the column is the spawn's alone, and its chunk is read when the spawn
+is set, the way `/fill` reads its own. (`command_probe.py`, section spawn, sets vanilla's radius to
+0 to compare where the dead come back.)
+
 ### Features: what a decoration is, before any is ported
 
 The `features` status (`ChunkGenerator.applyBiomeDecoration`) is next, and what was found out

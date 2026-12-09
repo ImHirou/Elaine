@@ -644,6 +644,12 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             u32 i = 0;
             for (const nbt::Tag v : pos.elements()) info.spawn[i++] = v.as_int();
             info.has_spawn = true;
+            // ...and how one faces there (Codec.floatRange(-180, 180) and (-90, 90): what is outside is no angle).
+            const nbt::Tag yaw = spawn.get("yaw"), pitch = spawn.get("pitch");
+            if (yaw.numeric() && pitch.numeric()) {
+                const float y = static_cast<float>(yaw.as_double()), p = static_cast<float>(pitch.as_double());
+                if (y >= -180.0f && y <= 180.0f && p >= -90.0f && p <= 90.0f) info.spawn_yaw = y, info.spawn_pitch = p;
+            }
         }
     }
     // What time it is: the level's count of ticks (LevelData "Time"), and its clocks
