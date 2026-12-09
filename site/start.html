@@ -30,12 +30,20 @@
     </header>
     <main>
         <h1>Get started</h1>
-        <p class="lead">Linux 6.0+ on x86-64 (AVX2, AES-NI). GCC 15+ or a recent Clang.</p>
+        <p class="lead">An x86-64 processor with AVX2 and AES-NI.</p>
+        <h2>Linux</h2>
+        <p>Linux 6.0+, GCC 15+ or a recent Clang.</p>
 <pre><span class="p">$</span> git clone https://github.com/ImHirou/elaine
 <span class="p">$</span> cd elaine
 <span class="p">$</span> ./install.sh                                <span class="c"># packages, Mojang's jar, generated tables, build</span>
 <span class="p">$</span> build/release/elaine --online-mode=false    <span class="c"># join localhost with a 26.3 client</span></pre>
-        <p class="note"><code>install.sh</code> downloads Mojang's server jar under
+        <h2>Windows</h2>
+        <p>Windows 10+. <code>install.ps1</code> installs MSYS2 and a JDK if they are missing.</p>
+<pre><span class="p">&gt;</span> git clone https://github.com/ImHirou/elaine
+<span class="p">&gt;</span> cd elaine
+<span class="p">&gt;</span> powershell -ExecutionPolicy Bypass -File install.ps1
+<span class="p">&gt;</span> build\release\elaine.exe --online-mode=false</pre>
+        <p class="note">Both scripts download Mojang's server jar under
             <a href="https://aka.ms/MinecraftEULA">Mojang's terms</a>. The protocol tables are generated from it and
             are not in the repository.</p>
         <h2>Good to know</h2>

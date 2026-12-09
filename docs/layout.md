@@ -168,12 +168,14 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               both servers where the nearest of every structure is; shot_probe.py, which has a bot throw, shoot a bow and
               watch a dispenser and the blocks an arrow hits; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
-              that make maps: where a map leads and what it shows;
+              that make maps: where a map leads and what it shows; site_numbers.py, which times both servers starting,
+              and generating a player's view in new land, and weighs them (the numbers of site/index.html);
               docs/architecture.md  the design in depth;
               docs/blocks-roadmap.md  every block, done or to do (generated)
 .claude/skills/  task playbooks (below)
 site/         the website, published as it is by .github/workflows/pages.yml: one page a tab, style.css, no build;
               fonts/ is Monocraft (SIL OFL, its licence beside it); roadmap.html repeats README.md's table by hand;
+              index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
               blocks.html and commands.html are lists drawn by app.js from data.js, which tools/mcgen/roadmap.py
               generates (every block and vanilla command, done or not) and checks.sh holds to it
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates

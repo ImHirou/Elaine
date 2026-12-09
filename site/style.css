@@ -284,6 +284,52 @@ li::before {
     color: var(--muted);
 }
 
+/* Home: our server beside vanilla, each number a bar against the larger of the two. */
+.nums {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+}
+
+.vs {
+    display: grid;
+    grid-template-columns: 8ch 1fr 7ch;
+    column-gap: 12px;
+    align-items: center;
+}
+
+.vs span:last-child {
+    text-align: right;
+    color: #fff;
+}
+
+.vs i {
+    display: block;
+    height: 8px;
+    min-width: 2px;
+    background: var(--c);
+}
+
+.vs.them span:first-child {
+    color: var(--muted);
+}
+
+.vs.them span:last-child {
+    color: var(--muted);
+}
+
+.vs.them i {
+    background: #6b7186;
+}
+
+.card .vs + p {
+    margin-top: 8px;
+}
+
+.fine {
+    color: var(--muted);
+    margin-top: 16px;
+    max-width: none;
+}
+
 /* Roadmap: how far a counted item is. */
 .bar {
     display: block;
