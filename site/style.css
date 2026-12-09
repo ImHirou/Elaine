@@ -574,11 +574,13 @@ footer p {
 }
 
 .parts .on::before,
+.items .on::before,
 .legend .on::before {
     background: var(--azure);
 }
 
 .parts .part::before,
+.items .part::before,
 .legend .part::before {
     background: linear-gradient(90deg, var(--azure) 50%, transparent 50%);
     border: 2px solid var(--azure);
@@ -613,30 +615,6 @@ footer p {
     top: 5px;
     width: 8px;
     height: 8px;
-}
-
-.mobs {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-    gap: 16px;
-    margin-top: 12px;
-}
-
-.mob {
-    --c: var(--azure);
-    padding: 12px 14px;
-}
-
-.mob .bar {
-    margin: 0 0 10px;
-}
-
-.mob .parts {
-    margin: 0;
-}
-
-.mob .parts li {
-    grid-template-columns: 1fr;
 }
 
 @media (max-width: 640px) {

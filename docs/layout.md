@@ -156,7 +156,7 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,
               the order of both; gen_trees.py: the tables of trees, and of block states' properties and updateShape rules; gen_caves.py: the tables of what
               grows in caves; gen_templates.py: structure templates, their processors, how a state turns; gen_structures.py: the structures and
-              structure sets of a world, and which of them are ported; roadmap.py, and site_areas.py: what the site's area pages say);  tools/vanilla/  probes that record what a server sends
+              structure sets of a world, and which of them are ported; roadmap.py, and site_areas.py: what the site's pages of the areas in progress say);  tools/vanilla/  probes that record what a server sends
               (ours or vanilla) and diff two recordings, compare.py, which runs such a probe on both servers at once, physics_probe.py, which records what vanilla computes, and world_probe.py, which
               has vanilla build a world and compares how the two servers send it, and block_probe.py, which runs both servers
               through what blocks do to each other, and terrain_probe.py, which holds the generator to the chunks a vanilla
@@ -178,9 +178,9 @@ site/         the website, published as it is by .github/workflows/pages.yml: on
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
               blocks.html, commands.html and recipes.html are lists drawn by app.js from data.js, which tools/mcgen/roadmap.py
               generates (every block, vanilla command and recipe, done or not) and checks.sh holds to it; area.html is the
-              page of every area of the roadmap (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py writes
-              from tools/mcgen/site_areas.py: read off the jar where the generator says what is done (enchantments, block
-              entities, mobs), written by hand from docs/status.md for the rest
+              page of an area in progress or of the mobs (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py
+              writes from tools/mcgen/site_areas.py: read off the jar where the generator says what is done (enchantments,
+              block entities, mobs), written by hand from docs/status.md for the projectiles
 install.sh    a fresh clone to a built server (install.ps1: the same on Windows);  tools/check.py  build + test, quietly;  tools/ci/checks.sh  what CI checks without building;  .github/  CI, templates
 cmake/mingw-w64.cmake + tools/cross/sysroot.py  a Windows build made on Linux (the windows-cross preset), and check_exe.py, which looks into
               what it made: docs/conventions/platforms.md

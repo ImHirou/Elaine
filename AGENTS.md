@@ -28,7 +28,7 @@ done and what is not - network, world and world generation, blocks, block update
 attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, chat, NBT - is
 `docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap table
 repeats it for people (and `site/roadmap.html` repeats that table): work that finishes or starts an area moves its
-cell there, counts included, and changes the area's page on the site (`tools/mcgen/site_areas.py`, then `roadmap.py`).
+cell there, counts included, and an area in progress has its page on the site changed (`tools/mcgen/site_areas.py`, then `roadmap.py`).
 The rest of README.md is the user's to edit.
 
 ## Commands

@@ -18,18 +18,18 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                 | 🚧 In progress          | ⬜ Planned            |
 | ---------------------- | ---------------------- | -------------------- |
-| Protocol 26.3          | Blocks (1192/1286)     | Nether               |
-| Encryption             | Recipes (1342/2042)    | The End              |
-| Chunks & light         | Commands (35)          | Weather              |
-| World saving           | Block entities (17/49) | Vehicles             |
-| Anvil worldtype import | Enchantments (32/43)   | Brewing & enchanting |
-| Physics                | Projectiles (5/14)     | Advancements         |
-| Entity tracking        | Mobs                   | Secure chat          |
-| Inventory              |                        | Lua plugins          |
-| Fluids                 |                        | Proxy support        |
-| Game modes             |                        | Whitelist & bans     |
-| Combat                 |                        | RCON                 |
-| Mob effects            |                        |                      |
+| Protocol 26.3          | Blocks (1192/1286)     | Mobs                 |
+| Encryption             | Recipes (1342/2042)    | Nether               |
+| Chunks & light         | Commands (35)          | The End              |
+| World saving           | Block entities (17/49) | Weather              |
+| Anvil worldtype import | Enchantments (32/43)   | Vehicles             |
+| Physics                | Projectiles (5/14)     | Brewing & enchanting |
+| Entity tracking        |                        | Advancements         |
+| Inventory              |                        | Secure chat          |
+| Fluids                 |                        | Lua plugins          |
+| Game modes             |                        | Proxy support        |
+| Combat                 |                        | Whitelist & bans     |
+| Mob effects            |                        | RCON                 |
 | Attributes             |                        |                      |
 | Day & night            |                        |                      |
 | Chat                   |                        |                      |
@@ -38,7 +38,7 @@ is compared with a real vanilla server before it is called done.
 | Redstone               |                        |                      |
 | Health & hunger        |                        |                      |
 
-Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). Area by area, with what is missing in each: the
+Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). The areas in progress, with what is missing in each: the
 [website's roadmap](https://imhirou.github.io/Elaine/roadmap.html).
 
 **Non-goals:** Bukkit/Paper plugins, Bedrock, client mods, several client versions at once,
