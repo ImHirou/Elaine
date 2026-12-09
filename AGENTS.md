@@ -28,7 +28,8 @@ done and what is not - network, world and world generation, blocks, block update
 attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, chat, NBT - is
 `docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap table
 repeats it for people (and `site/roadmap.html` repeats that table): work that finishes or starts an area moves its
-cell there, counts included. The rest of README.md is the user's to edit.
+cell there, counts included, and changes the area's page on the site (`tools/mcgen/site_areas.py`, then `roadmap.py`).
+The rest of README.md is the user's to edit.
 
 ## Commands
 
@@ -44,7 +45,7 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
 cmake --preset windows-cross && cmake --build --preset windows-cross --target server_exe unit_tests   # the Windows side still builds (platforms.md)
 python3 tools/mcgen/mcgen.py data blocks '^minecraft:oak_stairs$'   # a fact of the jar: the mc-reference skill
 python3 tools/vanilla/compare.py command_probe -k give     # a probe on both servers, diffed
-python3 tools/mcgen/roadmap.py                             # after porting a block class or adding a command: docs/blocks-roadmap.md, site/data.js
+python3 tools/mcgen/roadmap.py                             # after porting a block class or adding a command: docs/blocks-roadmap.md, site/data.js, site/areas.js
 ```
 
 The rest - presets, settings, what each takes - is `docs/commands.md`; how to build and test at the least cost is

@@ -543,3 +543,104 @@ footer p {
     background: none;
     border: 2px solid var(--edge-light);
 }
+
+/* Area pages (area.js): an area's parts, each done, done in part or not yet, with what is missing. */
+
+#area h2 {
+    font-size: 16px;
+    margin: 28px 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 2px solid var(--edge);
+}
+
+#area h2 small {
+    float: right;
+    font-size: 16px;
+    color: var(--muted);
+}
+
+.parts {
+    margin: 12px 0 0;
+}
+
+.parts li {
+    display: grid;
+    grid-template-columns: minmax(0, 28ch) 1fr;
+    column-gap: 20px;
+}
+
+.parts .why {
+    color: var(--muted);
+}
+
+.parts .on::before,
+.legend .on::before {
+    background: var(--azure);
+}
+
+.parts .part::before,
+.legend .part::before {
+    background: linear-gradient(90deg, var(--azure) 50%, transparent 50%);
+    border: 2px solid var(--azure);
+}
+
+.parts .off,
+.legend .off {
+    color: var(--muted);
+}
+
+.parts .off::before,
+.legend .off::before {
+    background: none;
+    border: 2px solid var(--edge-light);
+}
+
+.legend {
+    color: var(--muted);
+    margin: 4px 0 0;
+}
+
+.legend span {
+    position: relative;
+    padding-left: 20px;
+    margin-right: 20px;
+}
+
+.legend span::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 5px;
+    width: 8px;
+    height: 8px;
+}
+
+.mobs {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.mob {
+    --c: var(--azure);
+    padding: 12px 14px;
+}
+
+.mob .bar {
+    margin: 0 0 10px;
+}
+
+.mob .parts {
+    margin: 0;
+}
+
+.mob .parts li {
+    grid-template-columns: 1fr;
+}
+
+@media (max-width: 640px) {
+    .parts li {
+        grid-template-columns: 1fr;
+    }
+}

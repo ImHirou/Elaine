@@ -2,6 +2,8 @@
 
 What is there and what is not, by area. AGENTS.md points here; README.md's Roadmap table repeats it for people,
 and `site/roadmap.html` repeats that table: when a row changes here, move or add its cell in both, counts included.
+The site's page of each area (`area.html?a=<id>`) says what is done and what is missing in it: what the jar cannot tell
+is written in `tools/mcgen/site_areas.py` (`AREAS`, `ENCHANTMENTS`, `MOB_SPECIAL`) - change it with the row, then `roadmap.py`.
 
 | Area | State |
 |---|---|

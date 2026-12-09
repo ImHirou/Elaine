@@ -16,28 +16,30 @@ is compared with a real vanilla server before it is called done.
 
 ## Roadmap
 
-| ✅ Done                      | 🚧 In progress      | ⬜ Planned            |
-| --------------------------- | ------------------- | -------------------- |
-| Protocol 26.3               | Blocks (1192/1286)  | Mob AI               |
-| Encryption                  | Commands (35)       | Mob spawning         |
-| Chunks & light              | Block entities      | Nether               |
-| World saving                | Recipes (1235/1266) | The End              |
-| Anvil worldtype import      | Enchantments        | Weather              |
-| Physics                     | Projectiles         | Vehicles             |
-| Entity tracking             |                     | Brewing & enchanting |
-| Inventory                   |                     | Advancements         |
-| Fluids                      |                     | Secure chat          |
-| Game modes                  |                     | Lua plugins          |
-| Combat                      |                     | Proxy support        |
-| Mob effects                 |                     | Whitelist & bans     |
-| Attributes                  |                     | RCON                 |
-| Day & night                 |                     |                      |
-| Chat                        |                     |                      |
-| Terrain generation          |                     |                      |
-| Experience                  |                     |                      |
-| Redstone                    |                     |                      |
+| ✅ Done                 | 🚧 In progress          | ⬜ Planned            |
+| ---------------------- | ---------------------- | -------------------- |
+| Protocol 26.3          | Blocks (1192/1286)     | Nether               |
+| Encryption             | Recipes (1342/2042)    | The End              |
+| Chunks & light         | Commands (35)          | Weather              |
+| World saving           | Block entities (17/49) | Vehicles             |
+| Anvil worldtype import | Enchantments (32/43)   | Brewing & enchanting |
+| Physics                | Projectiles (5/14)     | Advancements         |
+| Entity tracking        | Mobs                   | Secure chat          |
+| Inventory              |                        | Lua plugins          |
+| Fluids                 |                        | Proxy support        |
+| Game modes             |                        | Whitelist & bans     |
+| Combat                 |                        | RCON                 |
+| Mob effects            |                        |                      |
+| Attributes             |                        |                      |
+| Day & night            |                        |                      |
+| Chat                   |                        |                      |
+| Terrain generation     |                        |                      |
+| Experience             |                        |                      |
+| Redstone               |                        |                      |
+| Health & hunger        |                        |                      |
 
-Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md).
+Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). Area by area, with what is missing in each: the
+[website's roadmap](https://imhirou.github.io/Elaine/roadmap.html).
 
 **Non-goals:** Bukkit/Paper plugins, Bedrock, client mods, several client versions at once,
 gameplay changes (that is a plugin's job).

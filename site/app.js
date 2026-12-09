@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Blocks and Commands pages: a list out of data.js, a search box and a filter over it.
+// The Blocks, Commands and Recipes pages: a list out of data.js, a search box and a filter over it.
 (() => {
     const list = document.getElementById("list");
     const count = document.getElementById("count");
     const search = document.getElementById("q");
     const filters = [...document.querySelectorAll("[data-f]")];
-    const blocks = list.dataset.list === "blocks";
+    const what = list.dataset.list;
 
     // One entry: what is shown, what the search looks in, whether it is done, its group.
-    const entries = blocks
+    const entries = what === "blocks"
         ? DATA.blocks.map(([name, done, milestone, cls]) => ({
               name, done, group: milestone, hay: name + " " + DATA.classes[cls].toLowerCase(), tip: DATA.classes[cls],
           }))
+        : what === "recipes"
+        ? DATA.recipes.map(([name, done, group]) => ({name, done, group, hay: name}))
         : DATA.commands.map(([name, done, level, other]) => ({
               name: "/" + name, done, group: 0, hay: [name, ...other].join(" "), other, level,
           }));
-    const titles = blocks ? DATA.milestones : [""];
+    const titles = what === "blocks" ? DATA.milestones : what === "recipes" ? DATA.recipe_groups : [""];
 
     const groups = titles.map((title) => {
         const section = document.createElement("section");
@@ -77,7 +79,6 @@
             g.section.hidden = !any;
         }
         empty.hidden = shown > 0;
-        const what = blocks ? "blocks" : "commands";
         count.textContent = `Minecraft ${DATA.version}: ${done} of ${total} ${what} done.` +
             (shown < total ? ` Showing ${shown}.` : "");
     }
