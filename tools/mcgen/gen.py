@@ -3175,6 +3175,11 @@ namespace serializer {
 
 # ----------------------------------------------------------------------------- driver
 
+# The byte order marks Clang knows and has no decoder for (its SourceManager.cpp, "InvalidBOM").
+CLANG_REFUSES = (b"\x00\x00\xfe\xff", b"\xff\xfe\x00\x00", b"\xfe\xff", b"\xff\xfe", b"\x2b\x2f\x76", b"\xf7\x64\x4c",
+                 b"\xdd\x73\x66\x73", b"\x0e\xfe\xff", b"\xfb\xee\x28", b"\x84\x31\x95\x33")
+
+
 def put(path: Path, content: str | bytes) -> bool:
     """Write a generated file unless it already holds exactly this; tells whether it wrote.
 
@@ -3182,6 +3187,11 @@ def put(path: Path, content: str | bytes) -> bool:
     rewritten with what it already had recompiles nearly everything, once per preset.
     """
     data = content.encode("utf-8") if isinstance(content, str) else content
+    # A table that is embedded (#embed) is read by Clang as a source file is: one that begins with the byte order
+    # mark of an encoding other than UTF-8 stops the build there ("UTF-16 (BE) byte order mark detected").
+    if isinstance(content, bytes) and data.startswith(CLANG_REFUSES):
+        die(f"mcgen: {path.name} begins with {data[:4].hex()}, which Clang takes for a byte order mark and will not "
+            f"embed: begin the table with a byte of nothing (worldgen_state_sets.bin does)")
     if path.is_file() and path.read_bytes() == data:
         return False
     path.write_bytes(data)

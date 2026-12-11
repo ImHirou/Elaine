@@ -12,7 +12,11 @@
 // starts on a byte boundary).
 #pragma once
 
+#if defined(__clang__)
+#include <immintrin.h>  // Clang's <x86gprintrin.h> is without BMI2, and its <bmi2intrin.h> refuses to be included alone
+#else
 #include <x86gprintrin.h>  // pdep/pext; <immintrin.h> is 0.7 s of every file that includes this one
+#endif
 
 #include "base/types.hpp"
 

@@ -1785,9 +1785,12 @@ inline constexpr u64 kBiomeFeatures[{len(t.biome_ids)}][kSteps][kStepWords] = {{
 // Sets of block states, a bit a state: set n is kStateSets[n * kStateSetBytes ..), state s its
 // bit s & 7 of byte s >> 3.
 inline constexpr u32 kStateSetCount = {len(t.sets.kept)}, kStateSetBytes = {width};
-inline constexpr unsigned char kStateSets[] = {{
+// (The file is a byte of nothing longer, at its start: the first set is every state but air - FE FF -
+// and Clang takes that at the start of a file for the byte order mark of UTF-16 and refuses to embed it.)
+inline constexpr unsigned char kStateSetsFile[] = {{
 #embed "worldgen_state_sets.bin"
 }};
+inline constexpr const unsigned char* kStateSets = kStateSetsFile + 1;
 // What each was made of: the predicate as the jar writes it, its keys in order (for whoever holds
 // the sets to vanilla's own predicates).
 inline constexpr std::string_view kStateSetSources[kStateSetCount] = {{
@@ -1820,7 +1823,7 @@ inline constexpr unsigned char kCorrections[] = {
     # For the golden script (WorldgenFeatures.decorations): which features of the biomes src/worldgen
     # places as the tables stand, so that vanilla's side of a whole decoration is made of the same.
     (vdir(version) / "worldgen" / "ported_features.txt").write_text("".join(f"{t.placed_names[at]}\n" for at in range(t.named) if t.placed[at][3]))
-    return {"worldgen_features.hpp": "".join(out), "worldgen_state_sets.bin": t.sets.bytes() or b"\0",
+    return {"worldgen_features.hpp": "".join(out), "worldgen_state_sets.bin": b"\0" + t.sets.bytes(),
             **t.blob.emit(hdr), "_template_ids": dict(t.blob.ids), **jigsaw.emit(hdr, t.blob.names),
             "worldgen_math.hpp": math_hpp, "worldgen_math.bin": math,
             "_stats": {"placed_features": len(t.placed), "placed_features_named": t.named, "placed_features_ported": ported, "placed_features_whose_placements_are": where,
