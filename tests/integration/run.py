@@ -4032,10 +4032,22 @@ def bone_meal_grows_a_tree(srv: Server):
     assert put(oak, "oak_sapling").get(oak) == B["kOakSapling"]
     tree = grow(oak)
     assert tree[oak] == B["kOakLog"], tree[oak]
+    # The leaves at a new tree's edge look at their neighbours again a tick later (LeavesBlock.updateShape, tick),
+    # and what one of them makes of itself its neighbours hear a tick after that. A big oak - one sapling in ten -
+    # is some ticks coming to rest, and a leaf of it may count seven from a log for a tick on the way: TreeFeature's
+    # updateLeaves leaves some further from a log than they are, and the one beside such a leaf believes it.
+    for _ in range(100):
+        more = collect(a, ticks=2)
+        if not more:
+            break
+        tree.update(more)
+    else:
+        raise AssertionError("the leaves of a new tree never came to rest")
     leaves = range(B["kOakLeaves"] - 27, B["kOakLeaves"] + 1)
     crown = [state for state in tree.values() if state in leaves]
     assert len(crown) > 20 and all((state - leaves[0]) % 4 == 3 for state in crown), len(crown)   # grown, dry
-    assert all((state - leaves[0]) // 4 < 6 for state in crown), "every leaf of a new tree is near its log"
+    far = sorted(pos for pos, state in tree.items() if state in leaves and (state - leaves[0]) // 4 >= 6)
+    assert not far, f"every leaf of a new tree is near its log: {far} are not"
     assert tree.get((8, -59, 8)) == B["kOakLog"]
     assert tree.get((8, -61, 8)) == B["kDirt"], "the grass under a trunk is dirt"
     # A sapling the ground goes from under is gone.
@@ -13555,10 +13567,14 @@ def experience_from_mobs_and_furnaces(srv: Server):
     # ...and one that a command killed: nobody's doing, and nothing of experience.
     assert killed("pig", by_hand=False) == [] and gather(a) == had
     # A zombie is five points (Monster's xpReward) - and one to three more for the sword it holds, unless it dropped it.
-    assert sum(killed("zombie")) == 5
+    # (Five are orbs of 3, 1 and 1, and one time in forty the second 1 is not an orb: the first counts for two -
+    # ExperienceOrb.tryMergeToExisting. So six are 3 and 3, or one 3; seven a 7; eight 7 and 1. What she gathers is
+    # all of it either way.)
+    five = ([1, 1, 3], [1, 3])
+    assert killed("zombie") in five
     assert gather(a) == had + 5
     had += 5
-    assert 5 <= sum(killed("zombie", ',equipment:{mainhand:{id:"minecraft:iron_sword"}}')) <= 8
+    assert killed("zombie", ',equipment:{mainhand:{id:"minecraft:iron_sword"}}') in (*five, [3, 3], [3], [7], [1, 7])
     assert had + 5 <= gather(a) <= had + 8, (a.xp, had)
     had = a.xp[1]
     said("kill @e[type=item]")
