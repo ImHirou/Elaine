@@ -51,7 +51,8 @@ bool can_merge(const ItemStack& a, const ItemStack& b) {
 
 // How many stacks the container of a block of this kind holds (Container.getContainerSize).
 u32 Game::container_size(u32 kind) {
-    return kind == block_kind::kHopper                                                                      ? kHopperSlots
+    return kind == block_kind::kShelf                                                                       ? kShelfSlots
+           : kind == block_kind::kHopper                                                                    ? kHopperSlots
            : kind == block_kind::kDropper || kind == block_kind::kDispenser || kind == block_kind::kCrafter ? kDispenserSlots
                                                                                                             : Chest::kSlots;
 }

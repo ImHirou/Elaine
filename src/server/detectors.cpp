@@ -362,6 +362,7 @@ void Game::detector_neighbor_changed(BlockState state, const BlockInfo& info, Bl
         case block_kind::kDropper:
         case block_kind::kDispenser: dispenser_neighbor_changed(state, info, pos); break;
         case block_kind::kCrafter: crafter_neighbor_changed(state, info, pos); break;
+        case block_kind::kShelf: shelf_neighbor_changed(state, info, pos); break;  // server/shelves.cpp
         case block_kind::kNoteBlock: {  // NoteBlock.neighborChanged: a signal that arrives plays it
             const bool signal = has_neighbour_signal(pos);
             const bool powered = (state - note::kFirst) % 2 == 0;
@@ -429,6 +430,7 @@ void Game::detector_placed(BlockState state, const BlockInfo& info, BlockPos pos
         case block_kind::kHopper:  // HopperBlock.onPlace
             if (!same_block) hopper_check_powered(state, pos);
             break;
+        case block_kind::kShelf: shelf_placed(state, info, pos, old); break;  // ShelfBlock.onPlace: of any change of its state
         case block_kind::kPiston:  // PistonBaseBlock.onPlace (a base that has just come back has a block entity still: not then)
             if (!same_block && !world_.block_entity(pos.x, pos.y, pos.z)) piston_check_if_extend(state, pos);
             break;
@@ -553,6 +555,7 @@ BlockState Game::detector_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kPoweredRail:
         case block_kind::kDetectorRail: return rail_for_placement(pi, block, at);  // server/rails.cpp
         case block_kind::kCrafter: return crafter_for_placement(pi, block, at);    // server/dispensers.cpp
+        case block_kind::kShelf: return shelf_for_placement(pi, block, at);        // server/shelves.cpp
         case block_kind::kLightningRod:  // LightningRodBlock: pointing out of the face that was clicked, wet in a source of water
             return static_cast<BlockState>(block.first_state + kSixOfFacing[u.direction] * rod::kFacingStride +
                                            rod::kPoweredStride + (world::holds_water_source(state_for_client(at)) ? 0 : 1));

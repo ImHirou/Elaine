@@ -83,8 +83,10 @@ struct ContainerTag {
 // tag is not half taken.
 // `components`: the entries of the block entity's components to keep when the tag is read
 // without them (loadCustomOnly), else none - then the tag's own are read.
-bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_components, nbt::Tag components, ContainerTag& out,
-                        std::string& why) {
+// `shelf`: a ShelfBlockEntity's tag - no BaseContainerBlockEntity, so no lock, no name and no loot table: its
+// stacks, and whether they lie at its bottom.
+bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool with_components, nbt::Tag components,
+                        ContainerTag& out, std::string& why) {
     if (tag.type != nbt::kCompound) return true;  // (nothing to read: everything is its default)
     nbt::Writer w(out.rest);
     bool any = false;
@@ -95,7 +97,7 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_compone
     };
     base::ByteBuf value;
     // ---- BaseContainerBlockEntity: lock (LockCode.fromTag), CustomName (parseCustomNameSafe)
-    if (const nbt::Tag lock = tag.get("lock"); lock.type == nbt::kCompound) {
+    if (const nbt::Tag lock = tag.get("lock"); !shelf && lock.type == nbt::kCompound) {
         // A field of the predicate that is wrong is left out, and the rest is the lock: vanilla
         // goes on with what the failed decode left it (an optional field, absent).
         base::ByteBuf fields;
@@ -126,7 +128,7 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_compone
         if (item::tag_component(item::component::kLock, kept.root(), value) == item::Verdict::kOk)
             entry("lock", {value.data, value.len});
     }
-    if (const nbt::Tag name = tag.get("CustomName")) {
+    if (const nbt::Tag name = tag.get("CustomName"); !shelf && name) {
         value.clear();
         const text::Result v = text::transcode(name, value);
         if (v == text::Result::kUnsupported) {
@@ -139,7 +141,7 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_compone
     // (RandomizableContainer.tryLoadLootTable: the table's key and a seed, 0 if there is none; what
     // the tag says it holds is not read then).
     bool loot = false;
-    if (!furnace) {
+    if (!furnace && !shelf) {
         const nbt::Tag table = tag.get("LootTable");
         proto::Identifier id;
         std::string name;
@@ -166,6 +168,12 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool with_compone
             }
             if (v == item::Verdict::kOk && at < slots) out.items[at] = std::move(stack);  // isValidInContainer
         }
+    }
+    // ShelfBlockEntity.loadAdditional: "input.getBooleanOr("align_items_to_bottom", false)" - kept where it is true.
+    if (const nbt::Tag align = tag.get("align_items_to_bottom"); shelf && align.numeric() && align.as_int() != 0) {
+        if (!any) w.root(nbt::kCompound);
+        any = true;
+        w.put_byte("align_items_to_bottom", 1);
     }
     if (furnace) {
         const auto number = [&](std::string_view name, i32 fallback) {  // getIntOr
@@ -383,7 +391,12 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
     if (!chest_kind(kind) && kind != gen::block_kind::kFurnace)
         return true;  // no block entity of this server's: nothing is loaded
     ContainerTag read;
-    return read_container_tag(tag, chest_kind(kind) ? Chest::kSlots : Furnace::kSlots, !chest_kind(kind), true, {}, read, why);
+    const bool shelf = kind == gen::block_kind::kShelf;
+    return read_container_tag(tag,
+                              shelf              ? kShelfSlots
+                              : chest_kind(kind) ? Chest::kSlots
+                                                 : Furnace::kSlots,
+                              !chest_kind(kind), shelf, true, {}, read, why);
 }
 
 Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_components, bool& changed, std::string& why) {
@@ -478,8 +491,13 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
     nbt::Doc kept;
     ContainerTag read;
-    if (!read_container_tag(tag, chest ? Chest::kSlots : Furnace::kSlots, !chest, with_components,
-                            with_components ? nbt::Tag{} : kept_entry(keep, "components", kept), read, why))
+    const bool shelf = kind == gen::block_kind::kShelf;
+    if (!read_container_tag(tag,
+                            shelf   ? kShelfSlots
+                            : chest ? Chest::kSlots
+                                    : Furnace::kSlots,
+                            !chest, shelf, with_components, with_components ? nbt::Tag{} : kept_entry(keep, "components", kept),
+                            read, why))
         return Loaded::kRefused;
     base::ByteBuf before, after;
     save_block_entity(pos.x, pos.y, pos.z, before);
@@ -498,6 +516,7 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     save_block_entity(pos.x, pos.y, pos.z, after);
     changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
     if (changed) world_.mark_dirty(pos.x, pos.z);
+    if (changed && shelf) container_changed(pos);  // (what it holds is seen: ShelfBlockEntity.setChanged)
     return Loaded::kOk;
 }
 
@@ -560,7 +579,13 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     }
     ContainerTag read;
     std::string why;
-    if (!read_container_tag(doc.root(), chest ? Chest::kSlots : Furnace::kSlots, !chest, true, {}, read, why)) return false;
+    const bool shelf = info.kind == gen::block_kind::kShelf;
+    if (!read_container_tag(doc.root(),
+                            shelf   ? kShelfSlots
+                            : chest ? Chest::kSlots
+                                    : Furnace::kSlots,
+                            !chest, shelf, true, {}, read, why))
+        return false;
     u32 data;
     if (chest) {
         data = new_chest(pos);
@@ -576,6 +601,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         f.keep = keep_tag({read.rest.data, read.rest.len});
     }
     world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+    if (shelf) show_shelf(pos);
     world_.mark_dirty(pos.x, pos.z);  // (it is written as a chest from now on)
     return true;
 }
@@ -702,9 +728,13 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         if (e) w.put_raw(name, e.type, e.bytes());
         return static_cast<bool>(e);
     };
-    kept_as_is("lock");  // BaseContainerBlockEntity.saveAdditional: lockKey.addToTag, CustomName
-    kept_as_is("CustomName");
-    if (chest_kind(kind)) {  // ChestBlockEntity.saveAdditional: "if (!trySaveLootTable(output)) saveAllItems"
+    if (kind ==
+        gen::block_kind::kShelf) {  // ShelfBlockEntity.saveAdditional: its stacks - a list, of none too - and how they lie
+        items(chests_[ref->data].items, kShelfSlots);
+        w.put_byte("align_items_to_bottom", kept.get("align_items_to_bottom") ? 1 : 0);
+    } else if (chest_kind(kind)) {  // ChestBlockEntity.saveAdditional: "if (!trySaveLootTable(output)) saveAllItems"
+        kept_as_is("lock");         // BaseContainerBlockEntity.saveAdditional: lockKey.addToTag, CustomName
+        kept_as_is("CustomName");
         const Chest& c = chests_[ref->data];
         if (c.crafter) w.put_int("crafting_ticks_remaining", c.crafting);  // CrafterBlockEntity.saveAdditional
         if (kept_as_is("LootTable"))
@@ -721,6 +751,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
             w.put_int("triggered", c.triggered ? 1 : 0);
         }
     } else {  // AbstractFurnaceBlockEntity.saveAdditional
+        kept_as_is("lock");
+        kept_as_is("CustomName");
         const Furnace& f = furnaces_[ref->data];
         w.put_int("cooking_time_spent", f.cook);
         w.put_int("cooking_total_time", f.cook_total);

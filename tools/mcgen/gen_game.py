@@ -632,6 +632,14 @@ PORTED_BLOCKS = {
     "ObserverBlock": ("kObserver", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getDirectSignal", "getSignal", "getStateForPlacement",
         "isSignalSource", "mirror", "onPlace", "ownSignal", "rotate", "shouldRedstoneWireConnectTo", "tick", "updateShape"}),
+    # ShelfBlock (server/shelves.cpp): three stacks that are seen, swapped with the hand that clicks one - and, under
+    # a signal, with the hotbar, three shelves in a row at most (SideChainPartBlock). Its stacks are a Chest's: a
+    # hopper fills and empties it. getMenuProvider and triggerEvent are BaseEntityBlock's (it has neither); its
+    # updateShape only asks for the tick of its water (NO_SHAPE_HOOK).
+    "ShelfBlock": ("kShelf", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getFluidState",
+        "getMenuProvider", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isPathfindable", "mirror",
+        "neighborChanged", "onPlace", "rotate", "triggerEvent", "updateShape", "useItemOn", "useShapeForLightOcclusion"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -710,7 +718,8 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kRepeater", "kComparator", "kLever", "kButton", "kObserver", "kPlate", "kWeightedPlate", "kTripwire",
                "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
-               "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn"]
+               "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
+               "kShelf"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -731,7 +740,7 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
 # (ticks.scheduleTick(pos, Fluids.WATER, ...), then super): their dry states carry no kHookShape,
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
-                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock"}
+                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -836,6 +845,8 @@ FAMILY_LAYOUTS = {
     "wall_skull": ({"WallSkullBlock", "PiglinWallSkullBlock", "PlayerWallHeadBlock", "WitherWallSkullBlock"},
                    [("facing", _HORIZONTAL), ("powered", _BOOL)]),
     "banner": ({"BannerBlock"}, [("rotation", _SIXTEEN)]),
+    "shelf": ({"ShelfBlock"}, [("facing", _HORIZONTAL), ("powered", _BOOL),
+                               ("side_chain", ["unconnected", "right", "center", "left"]), _WET]),
     "chain": ({"ChainBlock", "WeatheringCopperChainBlock"}, [("axis", ["x", "y", "z"]), _WET]),
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
@@ -957,6 +968,8 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.tripwire.detach", "block.copper_bulb.turn_on", "block.copper_bulb.turn_off",
           "block.stone_pressure_plate.click_on", "block.wooden_pressure_plate.click_off", "block.note_block.harp",
           "block.lever.click", "block.stone_button.click_on", "block.wooden_button.click_off",   # (a button's are its BlockInfo::alt)
+          "block.shelf.activate", "block.shelf.deactivate", "block.shelf.take_item", "block.shelf.single_swap",
+          "block.shelf.place_item", "block.shelf.multi_swap",
           "block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
           "block.cake.add_candle", "item.flintandsteel.use", "item.firecharge.use",
           "block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)

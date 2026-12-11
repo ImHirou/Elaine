@@ -191,6 +191,7 @@ set(MC_GAME_SOURCES
   src/server/wire.cpp
   src/server/diodes.cpp
   src/server/switches.cpp
+  src/server/shelves.cpp
   src/server/detectors.cpp
   src/server/pistons.cpp
   src/server/rails.cpp

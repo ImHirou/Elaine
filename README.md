@@ -18,10 +18,10 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                 | 🚧 In progress          | ⬜ Planned            |
 | ---------------------- | ---------------------- | -------------------- |
-| Protocol 26.3          | Blocks (1192/1286)     | Mobs                 |
+| Protocol 26.3          | Blocks (1205/1286)     | Mobs                 |
 | Encryption             | Recipes (1342/2042)    | Nether               |
 | Chunks & light         | Commands (35)          | The End              |
-| World saving           | Block entities (17/49) | Weather              |
+| World saving           | Block entities (18/49) | Weather              |
 | Anvil worldtype import | Enchantments (32/43)   | Vehicles             |
 | Physics                | Projectiles (5/14)     | Brewing & enchanting |
 | Entity tracking        |                        | Advancements         |

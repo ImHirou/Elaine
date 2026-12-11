@@ -46,7 +46,8 @@ standing and against a stone, a head under a signal, what a tag makes of each - 
 by a note block, dropped again - the shelf mushroom, infested deepslate, and a wither out of three skulls;
 then eggs: a turtle's on sand before dawn, a sniffer's on moss and frogspawn on water, each let run until
 it has hatched (what the bots are shown of block entities and which mobs appear is compared in those steps
-alone: `shown`). Last, TNT on five sides of a block of redstone.
+alone: `shown`); shelves: stacks put on one, taken and swapped, read by a comparator, brought by a hopper and spilled,
+a row of three under a signal that swaps with the hotbar and parts again. Last, TNT on five sides of a block of redstone.
 
 `vanilla` starts the reference server under the rules in AGENTS.md (from .cache/vanilla-server/,
 the cached jar, Java 25; gamemode=creative, level-type=flat, spawn-protection=0,
@@ -122,7 +123,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "hoppers", "rails", "crafter", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "hoppers", "rails", "crafter", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data"}
@@ -1679,6 +1680,71 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- shelves (server/shelves.cpp): three stacks that are seen - what the bots are shown of them is compared.
+    section("shelves")
+    if console and wanted():
+        at = place(64)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kOakShelf", "kDiamond", "kStick")
+        for slot in range(3, 9):
+            b.give(36 + slot, None)
+        b.give(36 + 1, "kDiamond", 5)      # (few enough to spill as one stack: Containers.dropItemStack draws how it splits more)
+        b.give(36 + 2, "kStick", 7)
+        b.give(36 + 8, "kApple", 2)
+        idle(3)
+        front = lambda pos, third: b.use(pos, face=NORTH, cursor=(0.9 - 0.4 * third, 0.5, 0.7))
+        shelf = at(0, 1, 3)
+        step("a comparator and dust behind where the shelf will be; B puts a shelf on the ground", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 5), "minecraft:redstone_wire"), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             lock.sync(), b.select(0), b.use(at(0, 0, 3))))
+        step("B puts diamonds on its left third", lambda: (b.select(1), front(shelf, 0)), ticks=6, shown=True)
+        step("...and sticks on its right one", lambda: (b.select(2), front(shelf, 2)), ticks=6, shown=True)
+        step("an empty hand takes the diamonds, and takes nothing off the middle", ticks=6, shown=True,
+             action=lambda: (b.select(3), front(shelf, 0), front(shelf, 1)))
+        step("the diamonds it holds now for the sticks: a swap", lambda: front(shelf, 2), ticks=6, shown=True)
+        step("a click on its top, and one of the off hand: nothing", ticks=4, shown=True,
+             action=lambda: (b.select(2), b.use(shelf, face=1, cursor=(0.5, 1.0, 0.7)),
+                             b.use(shelf, face=NORTH, hand=1, cursor=(0.5, 0.5, 0.7))))
+        step("a hopper over it with two apples: they come onto the shelf", ticks=20, shown=True,
+             action=lambda: setblock(at(0, 2, 3), 'minecraft:hopper{Items:[{Slot:0b,id:"minecraft:apple",count:2}]}'))
+        step("the hopper goes, and the shelf is destroyed: it spills", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 2, 3), "minecraft:air"), lock.sync(), console("kill @e[type=minecraft:item]"), lock.sync(),
+                             setblock(shelf, "minecraft:air destroy")))
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("the console clears the place", action=clear, ticks=6)
+        row = [at(-1, 1, 3), at(0, 1, 3), at(1, 1, 3)]
+        under = lambda pos: (pos[0], pos[1] - 1, pos[2])
+        step("four shelves in a row", lambda: fill(at(-2, 1, 3), at(1, 1, 3), "minecraft:oak_shelf"), ticks=3, shown=True)
+        step("a block of redstone under the second from the east: powered", ticks=3,
+             action=lambda: setblock(under(row[1]), "minecraft:redstone_block"))
+        step("...under the one east of it: the two are joined", lambda: setblock(under(row[2]), "minecraft:redstone_block"), ticks=3)
+        step("...under the one west of it: three", lambda: setblock(under(row[0]), "minecraft:redstone_block"), ticks=3)
+        step("...under the fourth: it stays by itself", lambda: setblock(at(-2, 0, 3), "minecraft:redstone_block"), ticks=3)
+        step("B clicks the middle of the three: the row for its hotbar", lambda: (b.select(4), front(row[1], 1)), ticks=4, shown=True)
+        step("...and the eastern one: the hotbar is back", lambda: front(row[2], 0), ticks=4, shown=True)
+        step("...and the fourth: its own three, for the last three of the hotbar", lambda: front(at(-2, 1, 3), 2), ticks=4,
+             shown=True)
+        step("the middle one loses its signal: no row", lambda: setblock(under(row[1]), "minecraft:stone"), ticks=3)
+        step("...has it again: the three, joined - not the fourth", lambda: setblock(under(row[1]), "minecraft:redstone_block"),
+             ticks=3)
+        step("the middle one is set to air: the two are by themselves, and it spilled nothing",
+             lambda: setblock(row[1], "minecraft:air"), ticks=3)
+        step("B puts a shelf where it was, by hand: powered as it is placed, and joined", ticks=4, shown=True,
+             action=lambda: (b.select(0), b.use(under(row[1]))))
+        step("one that faces the other way, powered, east of them: not joined", ticks=3, action=lambda: (
+            setblock(at(2, 1, 3), "minecraft:oak_shelf[facing=south]"), lock.sync(), setblock(at(2, 0, 3), "minecraft:redstone_block")))
+        step("the console clears the place", action=clear, ticks=6)
+        step("the console sets one with a tag: a stack in the middle, one beyond its three, lying at the bottom, a name",
+             ticks=3, shown=True, action=lambda: setblock(
+                 at(0, 1, 3), 'minecraft:spruce_shelf{Items:[{Slot:1b,id:"minecraft:apple",count:2},{Slot:5b,id:"minecraft:stone",'
+                              'count:1}],align_items_to_bottom:1b,CustomName:"no"}'))
+        step("B sets a shelf into water: waterlogged", ticks=4, shown=True,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:water"), lock.sync(), b.select(0), b.use(at(2, -1, 3))))
+        step("the console clears the place", action=clear, ticks=6)
         speed(rest_speed)
 
     # ---- redstone. Mostly by the console: a block a command sets is told nothing itself, its neighbours are - so

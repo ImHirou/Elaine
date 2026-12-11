@@ -55,11 +55,12 @@ namespace server {
 bool chat_allowed(std::string_view s);
 
 // The block kinds whose block entity is a Chest (Game::chests_): a chest of any kind, and a barrel.
-// ...and, since redstone, a hopper, a dropper and a dispenser: the same stacks behind a smaller menu.
+// ...and, since redstone, a hopper, a dropper and a dispenser: the same stacks behind a smaller menu. A shelf's
+// three have no menu at all (server/shelves.cpp).
 constexpr bool chest_kind(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
-           kind == k::kCrafter;
+           kind == k::kCrafter || kind == k::kShelf;
 }
 // #copper_chests, of a block of kind kChest: it weathers, or is one that would but for its wax
 // (BlockInfo::alt[2], see kPlaceChest).
@@ -1151,8 +1152,8 @@ class Game {
     u32 comparator_calculate_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     void comparator_refresh_output(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     i32 comparator_output(proto::BlockPos pos) const;
-    // BlockState.getAnalogOutputSignal: what a comparator reads off the block at `pos`.
-    u32 analog_output_signal(world::BlockState state, proto::BlockPos pos);
+    // BlockState.getAnalogOutputSignal: what a comparator reads off the block at `pos`, out of its side `direction`.
+    u32 analog_output_signal(world::BlockState state, proto::BlockPos pos, u32 direction);
     static u32 container_signal(const ItemStack* const* halves, u32 count, u32 slots);
     // BlockEntity.setChanged: what the container at `pos` holds is not what it was - the comparators that read it hear.
     void container_changed(proto::BlockPos pos);
@@ -1211,6 +1212,21 @@ class Game {
     world::BlockState note_with_instrument_at(world::BlockState state, proto::BlockPos pos) const;
     void play_note(world::BlockState state, proto::BlockPos pos);
     bool note_block_event(world::BlockState state, proto::BlockPos pos);
+    // ---- shelves (server/shelves.cpp): three stacks that are seen, and - under a signal - a row of up to three
+    // shelves that swaps with the hotbar. The stacks are a Chest's.
+    static constexpr u32 kShelfSlots = 3;  // ShelfBlockEntity.MAX_ITEMS
+    void shelf_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void shelf_placed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, world::BlockState old);
+    void shelf_removed(world::BlockState old, const world::BlockInfo& info, proto::BlockPos pos);
+    world::BlockState shelf_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    u32 shelf_output_signal(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 direction) const;
+    u32 shelf_connected(proto::BlockPos pos, proto::BlockPos out[5]) const;
+    void shelf_set_part(proto::BlockPos pos, u32 part);
+    bool shelf_swap_hotbar(u32 pi, proto::BlockPos pos);
+    Used use_shelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
+                   u32 hand);
+    // What a client is shown of one (ShelfBlockEntity.getUpdateTag), for its chunk's packet and a block's update.
+    void show_shelf(proto::BlockPos pos);
     void bulb_check_and_flip(world::BlockState state, proto::BlockPos pos);
     void update_daylight_detector(world::BlockState state, proto::BlockPos pos);
     void tick_daylight_detectors();

@@ -30,7 +30,8 @@ namespace server {
 
 using item::ItemStack;
 
-// A chest of any kind, and a barrel: 27 stacks and who has them open.
+// A chest of any kind, and a barrel: 27 stacks and who has them open. The containers of redstone and a shelf
+// hold fewer of them (Game::container_size).
 struct Chest {
     static constexpr u32 kSlots = 27;
     ItemStack items[kSlots];

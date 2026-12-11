@@ -12,7 +12,8 @@
 //                                      that filled it in), as nbt::Doc::write left it; n = 0 for one
 //                                      generation only knew to be there. Listed for clients, never opened
 //                      kind 1 chest:   27 stacks, then a kept tag (VarInt n + bytes, n = 0: none).
-//                                      A barrel's too: which it is, its block says
+//                                      A barrel's too: which it is, its block says - and a dropper's, a
+//                                      dispenser's and a shelf's (whose `align_items_to_bottom` is in the kept tag)
 //                      kind 2 furnace: 3 stacks, i32 lit remaining, lit total, cooking, cooking
 //                                      total, then a kept tag (version 1: its fuel's speed was 1)
 //                      kind 3 furnace: the same with a float after the four numbers: the speed
@@ -295,6 +296,7 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
         if (!tag.empty() && adopt_kept_block_entity(pos, state, type, tag)) continue;
         if (tag.empty() && chest_kind(info.kind)) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_chest(pos));
+            if (info.kind == block_kind::kShelf) show_shelf(pos);
         } else if (tag.empty() && info.kind == block_kind::kFurnace) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_furnace(pos, cooker_of(type)));
         } else if (tag.empty() && sign_kind(info.kind)) {
@@ -366,6 +368,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             }
             chests_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+            if (kind == block_kind::kShelf) show_shelf(pos);  // what it holds, for the chunk's packet
         } else if (record == kFurnace || record == kFurnaceV1) {
             Furnace f;
             stacks(f.items, Furnace::kSlots);

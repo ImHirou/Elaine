@@ -483,8 +483,9 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kComposter:
         case block_kind::kRespawnAnchor:
         case block_kind::kRedstoneOre:
-        case block_kind::kLight: return use_clicked(pi, pos, state, held, hand);  // server/clicked.cpp
-        case block_kind::kCraftingTable:                                          // CraftingTableBlock.useWithoutItem
+        case block_kind::kLight: return use_clicked(pi, pos, state, held, hand);                             // server/clicked.cpp
+        case block_kind::kShelf: return use_shelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/shelves.cpp
+        case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);
             p.open_pos = pos;
@@ -863,7 +864,10 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     // ---- updateBlockEntityComponents: BlockEntity.applyComponents. What the block entity takes
     // for itself (applyImplicitComponents): its name, its lock, what it holds...
     ItemStack* const items = chest ? chests_[ref->data].items : furnaces_[ref->data].items;
-    const u32 slots = chest ? Chest::kSlots : Furnace::kSlots;
+    // (A shelf is no BaseContainerBlockEntity: it takes the stacks alone - ShelfBlockEntity.applyImplicitComponents -
+    // and a name or a lock on its stack is one of its components.)
+    const bool shelf = kind == block_kind::kShelf;
+    const u32 slots = shelf ? kShelfSlots : chest ? Chest::kSlots : Furnace::kSlots;
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
     for (u32 i = 0; i < slots; ++i) items[i] = {};  // ItemContainerContents.copyInto: every slot, from the item or empty
     if (const item::Patches::Found held = item::effective(stack, comp::kContainer); held.state == State::kSet) {
@@ -883,9 +887,14 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         w.put_raw("RecipesUsed", used.type, used.bytes());
         ++entries;
     }
+    if (const nbt::Tag align = kept_entry(keep, "align_items_to_bottom", kept)) {  // (a shelf's: no component says it)
+        w.put_raw("align_items_to_bottom", align.type, align.bytes());
+        ++entries;
+    }
     // RandomizableContainerBlockEntity.applyImplicitComponents: the stack's CONTAINER_LOOT is the
     // table it is filled from - and without one, the table it had (of its tag) stays.
-    if (const item::Patches::Found loot = item::effective(stack, comp::kContainerLoot); chest && loot.state == State::kSet) {
+    if (const item::Patches::Found loot = item::effective(stack, comp::kContainerLoot);
+        chest && !shelf && loot.state == State::kSet) {
         nbt::Doc named;  // SeededContainerLoot, a tag: loot_table, and seed if it is not 0
         if (named.parse(loot.value, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
             const nbt::Tag table = named.root().get("loot_table"), seed = named.root().get("seed");
@@ -903,11 +912,11 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
             ++entries;
         }
     }
-    if (const item::Patches::Found name = item::effective(stack, comp::kCustomName); name.state == State::kSet) {
+    if (const item::Patches::Found name = item::effective(stack, comp::kCustomName); !shelf && name.state == State::kSet) {
         w.put_raw("CustomName", static_cast<nbt::Type>(name.value[0]), name.value.subspan(1));
         ++entries;
     }
-    if (const item::Patches::Found lock = item::effective(stack, comp::kLock); lock.state == State::kSet) {
+    if (const item::Patches::Found lock = item::effective(stack, comp::kLock); !shelf && lock.state == State::kSet) {
         w.put_raw("lock", static_cast<nbt::Type>(lock.value[0]), lock.value.subspan(1));
         ++entries;
     }
@@ -916,8 +925,9 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         nbt::Writer mw(map);
         u32 n = 0;
         for (const item::Patches::Entry& e : item::patches().entries(stack.patch())) {
-            const bool taken = e.type == comp::kBlockEntityData || e.type == comp::kBlockState || e.type == comp::kCustomName ||
-                               e.type == comp::kLock || e.type == comp::kContainer || (chest && e.type == comp::kContainerLoot);
+            const bool taken =
+                e.type == comp::kBlockEntityData || e.type == comp::kBlockState || e.type == comp::kContainer ||
+                (!shelf && (e.type == comp::kCustomName || e.type == comp::kLock || (chest && e.type == comp::kContainerLoot)));
             if (e.removed || taken || item::transient(e.type)) continue;
             item::value_to_nbt(e.type, item::patches().wire(stack.patch()).subspan(e.off, e.len), mw,
                                item::component_name(e.type));
@@ -933,6 +943,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     drop_kept(keep);
     if (entries) keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(pos.x, pos.z);
+    if (shelf) container_changed(pos);  // ("blockEntity.setChanged()": what it holds now is seen)
 }
 
 Containers Game::containers(const Player& p) {

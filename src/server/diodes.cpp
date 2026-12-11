@@ -195,11 +195,12 @@ u32 Game::comparator_input_signal(BlockState state, BlockPos pos) const {
     BlockState there = world_.block(target.x, target.y, target.z);
     // (Reading a container fills one that names a loot table, as vanilla's getItem does: not a const thing.)
     Game& game = const_cast<Game&>(*this);
-    if (st::kRedstone[there] & st::kAnalogOutput) return game.analog_output_signal(there, target);
+    // ("targetState.getAnalogOutputSignal(level, targetPos, direction.getOpposite())")
+    if (st::kRedstone[there] & st::kAnalogOutput) return game.analog_output_signal(there, target, world::opposite(facing));
     if (result < 15 && (st::kFlags[there] & st::kRedstoneConductor)) {
         target = step(target, facing);
         there = world_.block(target.x, target.y, target.z);
-        if (st::kRedstone[there] & st::kAnalogOutput) result = game.analog_output_signal(there, target);
+        if (st::kRedstone[there] & st::kAnalogOutput) result = game.analog_output_signal(there, target, world::opposite(facing));
     }
     return result;
 }
@@ -265,10 +266,11 @@ u32 Game::container_signal(const ItemStack* const* halves, u32 count, u32 slots)
 }
 
 // BlockState.getAnalogOutputSignal, of the classes that have one and are here.
-u32 Game::analog_output_signal(BlockState state, BlockPos pos) {
+u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
     const BlockInfo& info = world::block_info_of(state);
     const u32 off = state - info.first_state;
     switch (info.kind) {
+        case block_kind::kShelf: return shelf_output_signal(state, info, pos, direction);  // server/shelves.cpp
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
                                     // is blocked
             const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
@@ -330,6 +332,11 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos) {
 
 void Game::container_changed(BlockPos pos) {
     const BlockState state = world_.block(pos.x, pos.y, pos.z);
+    // ShelfBlockEntity.setChanged: "sendBlockUpdated" besides - what it holds is seen.
+    if (UNLIKELY(world::block_info_of(state).kind == block_kind::kShelf)) {
+        show_shelf(pos);
+        world_.block_changed(pos.x, pos.y, pos.z);
+    }
     if (!world::is_air(state)) update_neighbour_for_output_signal(pos, world::block_of(state));
 }
 

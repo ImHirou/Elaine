@@ -12842,6 +12842,8 @@ def the_world_is_kept():
         srv.console('setblock 44 -60 40 barrel{Items:[{Slot:0b,id:"minecraft:stone",count:64}]}')
         srv.console("setblock 44 -60 41 comparator[facing=north]")
         srv.console("setblock 44 -60 42 redstone_wire")
+        # A shelf: what it holds is in its chunk's packet.
+        srv.console('setblock 46 -60 40 oak_shelf{Items:[{Slot:2b,id:"minecraft:stone",count:3}]}')
         collect(a, ticks=6)
         # Bob comes to look: his chunks are the world as it is now.
         b = srv.client()
@@ -13819,6 +13821,133 @@ def candles_are_lit_and_put_out(srv: Server):
     # A candle cake goes with what it stands on.
     put((12, -60, 11), "candle_cake")
     assert put((12, -61, 11), "air").get((12, -60, 11)) == AIR
+
+
+@test()
+def shelves(srv: Server):
+    """A shelf holds three stacks that are seen: a click on its front swaps the third it hits with the main hand;
+    under a signal it is `powered`, joins the powered shelves beside it - three at most - and a click swaps the
+    row with the hotbar. A comparator behind it reads which thirds are full, a hopper fills it, and it spills
+    what it held (server/shelves.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, BE, S = mc.BLOCK, mc.BLOCK_ENTITY, mc.SOUND
+    look(a, 0.0, 0.0)       # south: what is placed faces north, its front is face 2
+    settle(a)
+    shelf = B["kOakShelf"]  # facing north, not powered, unconnected, dry; powered: - 8; right, center, left: + 2, 4, 6
+
+    def shown(at: tuple) -> dict:
+        told = [tag for where, kind, tag in a.block_entity_data if where == at and kind == BE["kShelf"]]
+        assert told, f"nothing was told about {at}"
+        return told[-1]
+
+    def front(at: tuple, third: int) -> dict:
+        """A click on the front of the shelf, on a third of it: 0 is the left one of who looks at it (east here)."""
+        a.sounds.clear()
+        return hit(at, face=2, cursor=(0.9 - 0.4 * third, 0.5, 0.7))
+
+    def hotbar() -> list:
+        return [s and s[:2] for s in server_menu(a)[36:45]]
+
+    # ---- placed with its back to its placer; a client is shown an empty one.
+    hold(0, "kOakShelf")
+    at = (8, -60, 11)
+    assert hit((8, -61, 11)).get(at) == shelf
+    assert shown(at) == {"Items": [], "align_items_to_bottom": 0}, shown(at)
+    # (What reads it stands first: a block a command sets is not told of what is beside it.)
+    put((8, -60, 13), "redstone_wire")
+    put((8, -60, 12), "comparator[facing=north]")
+
+    def reads(got: dict, power: int) -> None:
+        if got.get((8, -60, 13)) != line(power, "z"):
+            until(a, lambda c: c.get((8, -60, 13)) == line(power, "z"), ticks=10)
+
+    # A stack in the hand goes onto the third that was clicked (a creative player keeps what it put), and a
+    # comparator behind the shelf reads the thirds that are full, a bit each...
+    hold(1, "kDiamond", 5)
+    settle(a)
+    got = front(at, 0)
+    assert [s[0] for s in a.sounds] == [S["kBlockShelfPlaceItem"]], a.sounds
+    assert shown(at) == {"Items": [{"Slot": 0, "id": "minecraft:diamond", "count": 5}], "align_items_to_bottom": 0}, shown(at)
+    assert hotbar()[1] == (I["kDiamond"], 5)
+    reads(got, 1)
+    hold(3, "kStick", 7)
+    settle(a)
+    got = front(at, 2)
+    assert [i["Slot"] for i in shown(at)["Items"]] == [0, 2]
+    reads(got, 5)
+    # ...another face is not the shelf's click, nor is the off hand...
+    hit(at, face=1, cursor=(0.5, 1.0, 0.7))
+    hit(at, face=2, hand=1, cursor=(0.5, 0.5, 0.7))
+    assert len(shown(at)["Items"]) == 2
+    # ...and an empty hand takes what lies there.
+    hold(2)
+    settle(a)
+    front(at, 0)
+    assert [s[0] for s in a.sounds] == [S["kBlockShelfTakeItem"]], a.sounds
+    assert [i["Slot"] for i in shown(at)["Items"]] == [2] and hotbar()[2] == (I["kDiamond"], 5)
+    # A hand that holds something else swaps.
+    hold(1)
+    settle(a)
+    front(at, 2)
+    assert [s[0] for s in a.sounds] == [S["kBlockShelfSingleSwap"]], a.sounds
+    assert shown(at)["Items"] == [{"Slot": 2, "id": "minecraft:diamond", "count": 5}] and hotbar()[1] == (I["kStick"], 7)
+    # A hopper fills it, and it is seen to.
+    put((8, -59, 11), 'hopper{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}')
+    until(a, lambda c: len(shown(at)["Items"]) == 2, ticks=30)
+    assert shown(at)["Items"][0] == {"Slot": 0, "id": "minecraft:apple", "count": 1}, shown(at)
+    put((8, -59, 11), "air")
+    # It spills what it held.
+    run_command(a, "kill @e[type=item]")
+    put(at, "air destroy")
+    until(a, lambda c: bool(items_of(a, "kApple")) and bool(items_of(a, "kDiamond")) and bool(items_of(a, "kOakShelf")), ticks=10)
+    run_command(a, "kill @e[type=item]")
+
+    # ---- a row. Under a signal a shelf is powered, and joins the powered shelves beside it that face its way.
+    row = [(10, -60, 11), (11, -60, 11), (12, -60, 11)]        # its left end is the eastern one (facing north)
+    for pos in row + [(9, -60, 11)]:
+        assert put(pos, "oak_shelf").get(pos) == shelf
+    a.sounds.clear()
+    assert put((11, -61, 11), "redstone_block").get(row[1]) == shelf - 8
+    assert [s[0] for s in a.sounds] == [S["kBlockShelfActivate"]], a.sounds
+    got = put((12, -61, 11), "redstone_block")
+    assert (got.get(row[2]), got.get(row[1])) == (shelf - 8 + 6, shelf - 8 + 2), got
+    got = put((10, -61, 11), "redstone_block")
+    assert (got.get(row[0]), got.get(row[1])) == (shelf - 8 + 2, shelf - 8 + 4), got
+    # A fourth stays by itself: a row is three shelves.
+    got = put((9, -61, 11), "redstone_block")
+    assert got.get((9, -60, 11)) == shelf - 8 and row[0] not in got, got
+    # A click on any of the three swaps them with the hotbar, the right end of the row with the hotbar's.
+    give(a, 36 + 8, I["kApple"], 2)
+    hold(4)
+    settle(a)
+    before = hotbar()
+    assert before[0] == (I["kOakShelf"], 64) and before[8] == (I["kApple"], 2) and before[4] is None, before
+    front(row[1], 1)
+    assert [s[0] for s in a.sounds] == [S["kBlockShelfMultiSwap"]], a.sounds
+    assert hotbar() == [None] * 9
+    held = [[(i["Slot"], i["id"], i["count"]) for i in shown(pos)["Items"]] for pos in (row[2], row[1], row[0])]
+    assert held == [[(0, "minecraft:oak_shelf", 64), (1, "minecraft:stick", 7), (2, "minecraft:diamond", 5)],
+                    [(0, "minecraft:stick", 7)], [(2, "minecraft:apple", 2)]], held
+    front(row[0], 0)
+    assert hotbar() == before
+    # One that loses its signal leaves the row, and the row is no more.
+    a.sounds.clear()
+    got = put((11, -61, 11), "stone")
+    assert (got.get(row[0]), got.get(row[1]), got.get(row[2])) == (shelf - 8, shelf, shelf - 8), got
+    assert [s[0] for s in a.sounds] == [S["kBlockShelfDeactivate"]], a.sounds
+    # ...and when the middle one, joined again, goes.
+    got = put((11, -61, 11), "redstone_block")
+    assert (got.get(row[0]), got.get(row[1]), got.get(row[2])) == (shelf - 8 + 2, shelf - 8 + 4, shelf - 8 + 6), got
+    got = put(row[1], "air")
+    assert (got.get(row[0]), got.get(row[2])) == (shelf - 8, shelf - 8), got
+
+    # ---- its tag: what it holds, and how it lies.
+    tagged = (6, -60, 11)
+    put(tagged, 'oak_shelf{Items:[{Slot:1b,id:"minecraft:apple",count:2},{Slot:5b,id:"minecraft:stone",count:1}],'
+                'align_items_to_bottom:1b,CustomName:"no"}')
+    assert shown(tagged) == {"Items": [{"Slot": 1, "id": "minecraft:apple", "count": 2}], "align_items_to_bottom": 1}, shown(tagged)
+    said = run_command(a, "data get block 6 -60 11")["said"]
+    assert "CustomName" not in str(said) and "align_items_to_bottom" in str(said), said
 
 
 @test()

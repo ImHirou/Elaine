@@ -164,6 +164,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
         if (decor_kind(now.kind)) show_decor(pos);
+        if (now.kind == block_kind::kShelf) show_shelf(pos);  // (ShelfBlockEntity.getUpdateTag is never empty)
     }
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
     // may have made it something else, with a setBlock of its own (a TNT that went off).
@@ -298,6 +299,10 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kDispenser:
         case block_kind::kCrafter:
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
+        case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
+            update_neighbour_for_output_signal(pos, world::block_of(old));
+            shelf_removed(old, info, pos);
+            break;
         // (ChestBlock's the same - a trapped chest's too: what it powered hears of it when its neighbours do.)
         default: redstone_removed(old, info, pos, moved); break;  // server/redstone.cpp
     }
