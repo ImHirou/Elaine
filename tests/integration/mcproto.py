@@ -1105,7 +1105,10 @@ WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 
                 "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27,
                 "kAnvil": 3,        # (ItemCombinerMenu: its two slots and the result)
                 # StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, CartographyTableMenu: inputs and a result
-                "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3}
+                "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3,
+                "kBrewingStand": 5,     # (BrewingStandMenu: three bottles, the reagent, the fuel)
+                "kLectern": 1}          # (LecternMenu: the book - and no slots of the inventory: NO_INVENTORY)
+NO_INVENTORY = {"kLectern"}
 
 
 # ----------------------------------------------------------------------------- item stacks
@@ -1283,7 +1286,7 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
 
     def own_slot(slot: int, stack) -> None:
         self.slots[slot] = stack
-        if self.window and 9 <= slot < 45:
+        if self.window and 9 <= slot < 45 and self.window["type"] not in NO_INVENTORY:
             self.window["slots"][self.window["base"] + slot - 9] = stack
 
     if name == "container_set_content":
@@ -1334,7 +1337,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         # A new AbstractContainerMenu on the client: empty slots over the one inventory.
         # (CrafterMenu: a slot more, behind the inventory's - what its nine make.)
         self.window = {"id": cid, "type": types[kind], "title": title, "base": base, "data": {},
-                       "slots": [None] * base + self.slots[9:45] + [None] * (types[kind] == "kCrafter3x3")}
+                       "slots": [None] * base + self.slots[9:45] * (types[kind] not in NO_INVENTORY) +
+                       [None] * (types[kind] == "kCrafter3x3")}
         self.menu_log.append((name, cid, types[kind], title))
     elif name == "container_set_data":
         cid, index, value = r.varint(), r.i16(), r.i16()

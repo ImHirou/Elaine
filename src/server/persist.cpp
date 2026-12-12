@@ -95,6 +95,7 @@ u32 Game::new_chest(BlockPos pos) {
         chests_.emplace_back();
     }
     chests_[data].alive = true;
+    chests_[data].made = chests_made_++;
     chests_[data].x = pos.x, chests_[data].y = pos.y, chests_[data].z = pos.z;
     // A hopper's (its block stands already): it ticks, after the hoppers that were made before it.
     if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kHopper) {
@@ -111,10 +112,14 @@ u32 Game::new_chest(BlockPos pos) {
     // A chiseled bookshelf's: no slot was touched yet (DEFAULT_LAST_INTERACTED_SLOT). A jukebox's, a campfire's: it ticks.
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (kind == block_kind::kChiseledBookshelf) chests_[data].num[Chest::kLastSlot] = -1;
-    if (kind == block_kind::kJukebox || kind == block_kind::kCampfire) {
-        chests_[data].ticker = kind == block_kind::kJukebox ? Chest::kJukeboxTicker : Chest::kCampfireTicker;
+    if (kind == block_kind::kJukebox || kind == block_kind::kCampfire || kind == block_kind::kBrewingStand) {
+        chests_[data].ticker = kind == block_kind::kJukebox    ? Chest::kJukeboxTicker
+                               : kind == block_kind::kCampfire ? Chest::kCampfireTicker
+                                                               : Chest::kBrewingTicker;
         tickers_.push_back(data);
     }
+    // A brewing stand's: the speed of a fuel it has not lit yet is one (DEFAULT_SPEED_MULTIPLIER).
+    if (kind == block_kind::kBrewingStand) chests_[data].num[Chest::kBrewSpeed] = static_cast<i32>(std::bit_cast<u32>(1.0f));
     return data;
 }
 
@@ -408,6 +413,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                     chests_[data].num[Chest::kSong] = chests_[data].num[Chest::kSongTicks] = 0;
                     if (chest.num[Chest::kSong] != 0) jukebox_resume(data, std::max(chest.num[Chest::kSongTicks], 0));
                 }
+                // (A lectern's book says how many pages it has; the page is one of them.)
+                if (kind == block_kind::kLectern) lectern_set_book(data, chests_[data].items[0].take(), chest.num[Chest::kPage]);
             }
             chests_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);

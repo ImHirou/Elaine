@@ -273,6 +273,7 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         case block_kind::kShelf: return shelf_output_signal(state, info, pos, direction);  // server/shelves.cpp
         case block_kind::kChiseledBookshelf: return bookshelf_output_signal(pos);          // server/bookshelves.cpp
         case block_kind::kJukebox: return jukebox_output_signal(pos);                      // server/jukeboxes.cpp
+        case block_kind::kLectern: return lectern_output_signal(state, pos);               // server/lecterns.cpp
         case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/statues.cpp
         case block_kind::kCauldron: return cauldron_output_signal(state);                  // server/cauldrons.cpp
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
@@ -301,6 +302,7 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         }
         case block_kind::kBarrel:
         case block_kind::kShulkerBox:
+        case block_kind::kBrewingStand:
         case block_kind::kDecoratedPot:
         case block_kind::kHopper:
         case block_kind::kDropper:

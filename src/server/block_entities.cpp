@@ -137,6 +137,8 @@ void Game::init_titles() {
     title_crafter_ = translatable("container.crafter");
     title_shulker_box_ = translatable("container.shulkerBox");
     title_ender_chest_ = translatable("container.enderchest");  // EnderChestBlock.CONTAINER_TITLE
+    title_brewing_ = translatable("container.brewing");
+    title_lectern_ = translatable("container.lectern");
 }
 
 // ---------------------------------------------------------------------------- blocks changing
@@ -457,7 +459,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
         block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest && block_kind_now != block_kind::kHopper &&
         block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser &&
-        block_kind_now != block_kind::kShulkerBox && !station_kind(block_kind_now))
+        block_kind_now != block_kind::kShulkerBox && !station_kind(block_kind_now) &&
+        block_kind_now != block_kind::kBrewingStand && block_kind_now != block_kind::kLectern)
         return Used::kPass;
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
@@ -526,7 +529,29 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kChiseledBookshelf:
             return use_bookshelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/bookshelves.cpp
         case block_kind::kEnderChest: return use_ender_chest(pi, pos, hand);                // server/ender_chests.cpp
-        case block_kind::kJukebox: return use_jukebox(pi, pos, state, held, hand);          // server/jukeboxes.cpp
+        case block_kind::kLectern: return use_lectern(pi, pos, state, held, hand);          // server/lecterns.cpp
+        case block_kind::kBrewingStand: {  // BrewingStandBlock.useWithoutItem: its menu (server/brewing.cpp)
+            if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
+            const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
+            if (!be || (be->data & kOpaqueBlockEntity)) return Used::kSuccess;
+            const u32 id = be->data;
+            nbt::Doc kept;
+            base::ByteBuf named;
+            const nbt::Tag name = kept_entry(chests_[id].keep, "CustomName", kept);
+            const std::span<const u8> title = name ? nameless(name, named) : std::span<const u8>(title_brewing_);
+            // BaseContainerBlockEntity.createMenu: canOpen, or the rattle
+            if (!watching && !unlocks(chests_[id].keep, p.menu.inv.selected_item())) {
+                chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
+                             name ? text::Text::encoded(title) : text::Text::translatable("container.brewing"));
+                return Used::kSuccess;
+            }
+            open_menu(pi, Menu::Kind::kBrewing, gen::menu::kBrewingStand, title, 0);
+            p.open_pos = pos;
+            p.open_data[0] = id;
+            p.menu.send_all(out(pi), p.threshold, containers(p));
+            return Used::kSuccess;
+        }
+        case block_kind::kJukebox: return use_jukebox(pi, pos, state, held, hand);  // server/jukeboxes.cpp
         case block_kind::kCampfire:
             return use_campfire(pi, pos, state, world::block_info_of(state), held, hand);  // server/campfires.cpp
         case block_kind::kCraftingTable:                                                   // CraftingTableBlock.useWithoutItem
@@ -924,7 +949,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     // of the stack - no applyImplicitComponents - and what a jukebox's stack says of a disc is its setPlacedBy's.)
     const bool pot = kind == block_kind::kDecoratedPot;
     const bool shelf = bare_container(kind) || pot;
-    const bool takes_container = kind != block_kind::kJukebox && kind != block_kind::kEnderChest;
+    const bool takes_container = kind != block_kind::kJukebox && kind != block_kind::kEnderChest && kind != block_kind::kLectern;
     const u32 slots = chest ? container_size(kind) : Furnace::kSlots;
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
     if (kind == block_kind::kJukebox) jukebox_placed(pos);
@@ -965,7 +990,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     // RandomizableContainerBlockEntity.applyImplicitComponents: the stack's CONTAINER_LOOT is the
     // table it is filled from - and without one, the table it had (of its tag) stays.
     if (const item::Patches::Found loot = item::effective(stack, comp::kContainerLoot);
-        chest && !shelf && loot.state == State::kSet) {
+        chest && !shelf && kind != block_kind::kBrewingStand && loot.state == State::kSet) {
         nbt::Doc named;  // SeededContainerLoot, a tag: loot_table, and seed if it is not 0
         if (named.parse(loot.value, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
             const nbt::Tag table = named.root().get("loot_table"), seed = named.root().get("seed");
@@ -1030,6 +1055,9 @@ Containers Game::containers(const Player& p) {
         if (p.open_data[1] != kNone) c.chest[1] = chests_[p.open_data[1]].items;
     } else if (p.menu.kind() == Menu::Kind::kFurnace) {
         c.furnace = &furnaces_[p.open_data[0]];
+    } else if (p.menu.kind() == Menu::Kind::kBrewing || p.menu.kind() == Menu::Kind::kLectern) {
+        c.chest[0] = chests_[p.open_data[0]].items;
+        c.numbers = &chests_[p.open_data[0]];
     }
     return c;
 }
@@ -1079,6 +1107,10 @@ bool Game::menu_still_valid(u32 pi) {
                 if (c != kNone && !within_reach(pi, {chests_[c].x, chests_[c].y, chests_[c].z}, kMenuReach)) return false;
             return true;
         case Menu::Kind::kFurnace: return within_reach(pi, p.open_pos, kMenuReach);
+        case Menu::Kind::kBrewing:  // Container.stillValidBlockEntity
+            return chests_[p.open_data[0]].alive && within_reach(pi, p.open_pos, kMenuReach);
+        case Menu::Kind::kLectern:  // LecternBlockEntity's bookAccess: ...and it holds a book
+            return lectern_has_book(p.open_data[0]) && within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kCrafting:
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind ==
                        block_kind::kCraftingTable &&
@@ -1097,7 +1129,10 @@ bool Game::menu_still_valid(u32 pi) {
 // The block entity `data` (a chest or a furnace, by block kind) is gone: every menu on it says
 // what changed one last time (ServerPlayer.tick: broadcastChanges) and closes.
 void Game::close_menus_on(u32 kind, u32 data) {
-    const Menu::Kind menu = chest_kind(kind) ? Menu::Kind::kChest : Menu::Kind::kFurnace;
+    const Menu::Kind menu = kind == block_kind::kBrewingStand ? Menu::Kind::kBrewing
+                            : kind == block_kind::kLectern    ? Menu::Kind::kLectern
+                            : chest_kind(kind)                ? Menu::Kind::kChest
+                                                              : Menu::Kind::kFurnace;
     for (u32 pi = 0; pi < players_.size(); ++pi) {
         Player& p = players_[pi];
         if (p.menu.kind() != menu || (p.open_data[0] != data && p.open_data[1] != data)) continue;

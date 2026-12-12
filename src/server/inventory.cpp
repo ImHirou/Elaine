@@ -158,11 +158,14 @@ i32 Menu::inventory_base() const {
         case Kind::kCartography: return 3;
         case Kind::kLoom:
         case Kind::kSmithing: return 4;
-        default: return 10;  // CraftingMenu.INV_SLOT_START
+        case Kind::kBrewing: return 5;  // BrewingStandMenu.INV_SLOT_START
+        case Kind::kLectern: return 1;  // (LecternMenu has no inventory slots: slot_count)
+        default: return 10;             // CraftingMenu.INV_SLOT_START
     }
 }
 
 i32 Menu::slot_count() const {
+    if (kind_ == Kind::kLectern) return 1;
     return kind_ == Kind::kInventory ? menu_slot::kCount : inventory_base() + kInventorySlots + (crafter() ? 1 : 0);
 }
 
@@ -176,6 +179,8 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
     if (crafter() && slot == inventory_base() + kInventorySlots) return SlotKind::kShown;
     if (slot >= inventory_base() || kind_ == Kind::kChest) return SlotKind::kPlain;
     if (kind_ == Kind::kAnvil) return slot == 2 ? SlotKind::kCombined : SlotKind::kCombine;
+    if (kind_ == Kind::kBrewing) return slot < 3 ? SlotKind::kBottle : slot == 3 ? SlotKind::kReagent : SlotKind::kBrewFuel;
+    if (kind_ == Kind::kLectern) return SlotKind::kBook;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
@@ -202,6 +207,8 @@ ItemStack& Menu::at(i32 slot) {
         case Kind::kChest: return c_.chest[static_cast<u32>(slot) / Chest::kSlots][static_cast<u32>(slot) % Chest::kSlots];
         case Kind::kFurnace: return c_.furnace->items[slot];
         case Kind::kAnvil: return slot == 2 ? anvil_result_ : anvil_[slot];
+        case Kind::kBrewing:
+        case Kind::kLectern: return c_.chest[0][slot];
         case Kind::kCrafting: return slot == 0 ? table_result_ : table_[slot - 1];
         default: return slot == inventory_base() - 1 ? table_result_ : table_[slot];  // a station: its inputs, its result
     }
@@ -214,7 +221,11 @@ i32 Menu::slot_of(u32 index) {
     return index == inv::kOffhand ? menu_slot::kOffhand : -1;
 }
 
-u32 Menu::slot_limit(i32 slot) const { return kind_of(slot) == SlotKind::kArmor ? 1 : kContainerLimit; }
+// (ArmorSlot, and BrewingStandMenu.PotionSlot: one to a slot.)
+u32 Menu::slot_limit(i32 slot) const {
+    const SlotKind kind = kind_of(slot);
+    return kind == SlotKind::kArmor || kind == SlotKind::kBottle ? 1 : kContainerLimit;
+}
 
 u32 Menu::max_for(i32 slot, const ItemStack& s) const {
     // FurnaceFuelSlot: one empty bucket at a time (it is there to be filled by a wet sponge).
@@ -247,6 +258,9 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         // LivingEntity.isEquippableInSlot: the item's EQUIPPABLE names this slot and admits players.
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
+        case SlotKind::kBottle: return item::potion_input(s);         // PotionSlot: PotionIngredient.isPotionInput
+        case SlotKind::kReagent: return item::brewing_reagent(s);     // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
+        case SlotKind::kBrewFuel: return item::brewing_fuel(s) != 0;  // FuelSlot: "itemStack.has(BREWING_FUEL)"
         default: return true;
     }
 }
@@ -571,6 +585,31 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             else
                 moved = move_to(stack, base, hotbar, false, cx);
             break;
+        case Kind::kBrewing: {
+            // BrewingStandMenu.quickMoveStack: out of the stand into the inventory, from its far end; into the
+            // stand as fuel, as a reagent, as a bottle - by what the stack is, in that order - else to the other
+            // half of the inventory. What went into the fuel slot ends the move there ("return ItemStack.EMPTY").
+            bool fueled = false;
+            if (slot < base) {
+                moved = move_to(stack, base, end, true, cx);
+            } else if (item::brewing_fuel(clicked) != 0) {
+                fueled = move_to(stack, 4, 5, false, cx);
+                moved = fueled || !item::brewing_reagent(stack) || move_to(stack, 3, 4, false, cx);
+            } else if (item::brewing_reagent(stack)) {
+                moved = move_to(stack, 3, 4, false, cx);
+            } else if (item::potion_input(clicked)) {
+                moved = move_to(stack, 0, 3, false, cx);
+            } else if (slot < hotbar) {
+                moved = move_to(stack, hotbar, end, false, cx);
+            } else {
+                moved = move_to(stack, base, hotbar, false, cx);
+            }
+            if (fueled) {
+                if (at(slot).empty()) at(slot) = {};
+                return {};
+            }
+            break;
+        }
         case Kind::kAnvil:  // ItemCombinerMenu: the result and what is on the anvil into the inventory, the rest onto it
             if (slot == 2)
                 moved = move_to(stack, base, end, true, cx);
@@ -651,6 +690,10 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
 bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
     using C = sb::ContainerClick;
     c_ = cx.c;
+    // A lectern's one slot is no slot of its screen: no client that is vanilla's clicks it, and what a click
+    // would do there (Container.setItem of LecternBlockEntity's bookAccess does nothing: a stack put there is
+    // gone) is nothing anybody is owed. The book leaves by the button (Game::on_container_button).
+    if (kind_ == Kind::kLectern) return true;
     const i32 size = slot_count();
     DCHECK(slot < size);  // handleContainerClick: isValidSlotIndex
 
@@ -1010,8 +1053,9 @@ void Menu::close(const Ctx& cx) {
     }
     // inventoryMenu.transferState(containerMenu): both menus show the inventory's 36 slots, and
     // what the client holds there is what the closing menu knew.
+    // (A lectern's menu shows none of them: what the client holds of the inventory is what it held.)
     const i32 base = inventory_base();
-    for (i32 k = 0; k < kInventorySlots; ++k) {
+    for (i32 k = 0; k < kInventorySlots && kind_ != Kind::kLectern; ++k) {
         const i32 from = base + k, to = menu_slot::kInvFirst + k;
         const bool known = (open_.known[from >> 6] >> (from & 63)) & 1;
         own_.remote[to] = known ? open_.remote[from] : ItemStack();
@@ -1136,6 +1180,12 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
         open_.remote_data[0] = data_;
         write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(data_)});
     }
+    // (BrewingStandMenu's four numbers, LecternMenu's page.)
+    for (u32 i = 0; i < numbers_shown(); ++i) {
+        open_.remote_data[i] = c.numbers->num[i];
+        write_packet(out, threshold,
+                     cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(open_.remote_data[i])});
+    }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // sendInitialData: every data slot after the content
         open_.remote_data[i] = c.furnace->data(i);
@@ -1167,6 +1217,12 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
             s.remote_data[i] = now;
             write_packet(out, threshold, cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(now)});
         }
+    }
+    for (u32 i = 0; i < numbers_shown(); ++i) {
+        const i32 now = c.numbers->num[i];
+        if (now == s.remote_data[i]) continue;
+        s.remote_data[i] = now;
+        write_packet(out, threshold, cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(now)});
     }
     if (kind_ == Kind::kAnvil && anvil_cost_ != s.remote_data[0]) {
         s.remote_data[0] = anvil_cost_;

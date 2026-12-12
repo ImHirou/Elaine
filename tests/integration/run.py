@@ -13015,6 +13015,12 @@ def the_world_is_kept():
                     'CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,600,0]}')
         srv.console('setblock 52 -60 40 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_13",count:1},'
                     'ticks_since_song_started:100L}')
+        # ...a brewing stand in the middle of a brew that has nothing to finish it with (its reagent is none: the
+        # numbers stand), and a lectern open at its second page.
+        srv.console('setblock 54 -60 40 brewing_stand{BrewTime:0,Fuel:7,total_fuel:20,Items:[{Slot:4b,id:"minecraft:blaze_powder",'
+                    'count:2}]}')
+        srv.console('setblock 56 -60 40 lectern[has_book=true]{Book:{id:"minecraft:writable_book",components:{'
+                    '"minecraft:writable_book_content":{pages:["a","b","c"]}}},Page:1}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13100,6 +13106,8 @@ def the_world_is_kept():
         assert block_data(srv, (50, -60, 40), "CookingTotalTimes") == "[I; 0, 0, 600, 0]"
         beef = block_data(srv, (50, -60, 40), "Items")
         assert "Slot: 2b" in beef and 'id: "minecraft:beef"' in beef and beef.count("Slot") == 1, beef
+        assert block_data(srv, (54, -60, 40), "Fuel") == "7" and "minecraft:blaze_powder" in block_data(srv, (54, -60, 40), "Items")
+        assert block_data(srv, (56, -60, 40), "Page") == "1" and "minecraft:writable_book" in block_data(srv, (56, -60, 40), "Book")
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.
@@ -14543,6 +14551,135 @@ def campfire(srv: Server):
     assert put(out, "campfire[lit=false,waterlogged=true]").get(out) == wet
     hold(3)
     assert hit(out, face=2, cursor=(0.5, 0.2, 0.0)).get(out, wet) == wet
+
+
+@test()
+def brewing_stand(srv: Server):
+    """A brewing stand brews what its reagent makes of its bottles - four hundred ticks, a brew of its fuel - and is
+    heard when it is done; its menu shows the brew and the fuel, takes a bottle a place, reagents and fuel each
+    into its own slot, and its block says which bottles stand (server/brewing.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    stand = (8, -60, 11)
+    empty = B["kBrewingStand"]      # no bottle; has_bottle_0: - 4, has_bottle_1: - 2, has_bottle_2: - 1
+    water = 'id:"minecraft:potion",components:{"minecraft:potion_contents":{potion:"minecraft:water"}}'
+    # One that is ten ticks from done: its two bottles of water are awkward potions then, one wart is gone.
+    mark = len(a.level_events)
+    got = put(stand, 'brewing_stand{BrewTime:10,Fuel:3,Items:[{Slot:0b,%s},{Slot:2b,%s},{Slot:3b,id:"minecraft:nether_wart",'
+                     'count:2},{Slot:4b,id:"minecraft:blaze_powder",count:1}]}' % (water, water))
+    got |= until(a, lambda c: any(e[:2] == (1035, stand) for e in a.level_events[mark:]), ticks=30)
+    assert got.get(stand) == empty - 4 - 1, got
+    held = block_data(srv, stand, "Items")
+    assert held.count('"minecraft:awkward"') == 2 and "minecraft:water" not in held and "minecraft:nether_wart" in held, held
+    # Nether wart makes nothing of an awkward potion: it brews no more, and the fuel it had lit is as it was.
+    settle(a, ticks=5)
+    assert block_data(srv, stand, "BrewTime") == "0" and block_data(srv, stand, "Fuel") == "3"
+    # Its menu: five slots and four numbers - the brew, the fuel, how long a brew takes, how many a fuel is good for.
+    hit(stand)
+    assert a.window and a.window["type"] == "kBrewingStand" and a.window["title"] == {"translate": "container.brewing"}, a.window
+    assert a.window["data"] == {0: 0, 1: 3, 2: 400, 3: 20}, a.window["data"]
+    assert [s and s[0] for s in a.window["slots"][:5]] == [I["kPotion"], None, I["kPotion"], I["kNetherWart"], I["kBlazePowder"]]
+    # The wart out, blaze powder in its place: it makes strength of what is awkward, and the stand brews.
+    menu_click(a, 3, 0, QUICK_MOVE)
+    hold(0, "kBlazePowder", 4)
+    settle(a, ticks=2)
+    menu_click(a, 32, 0, PICKUP)
+    menu_click(a, 3, 0, PICKUP)
+    settle(a, ticks=6)
+    assert a.window["slots"][3] == plain("kBlazePowder", 4) and a.window["data"][1] == 2, (a.window["slots"][:5], a.window["data"])
+    assert 380 < a.window["data"][0] < 400, a.window["data"]
+    # What is none of the three goes into none of its slots; a bottle goes into a place that is free, one only.
+    hold(1, "kDirt", 3)
+    hold(2, "kGlassBottle", 5)
+    settle(a, ticks=2)
+    menu_click(a, 33, 0, QUICK_MOVE)
+    menu_click(a, 34, 0, QUICK_MOVE)
+    settle(a, ticks=2)
+    assert a.window["slots"][1] == plain("kGlassBottle", 1) and a.window["slots"][34] == plain("kGlassBottle", 4), a.window["slots"]
+    assert plain("kDirt", 3) in a.window["slots"][5:32]
+    close_window(a)
+    assert collect(a).get(stand, empty - 7) == empty - 7
+    # A name is its menu's title, and what it holds it spills.
+    put((10, -60, 11), 'brewing_stand{CustomName:"Still"}')
+    hit((10, -60, 11))
+    assert a.window and a.window["title"] == "Still", a.window
+    close_window(a)
+    run_command(a, "kill @e[type=item]")
+    put(stand, "air destroy")
+    until(a, lambda c: len(items_of(a, "kPotion")) == 2 and bool(items_of(a, "kBlazePowder")) and bool(items_of(a, "kGlassBottle")),
+          ticks=10)
+
+
+@test()
+def lectern(srv: Server):
+    """A lectern holds a book and shows it: a click lays one on it, its screen is the book and a page, whose buttons
+    turn the page - a signal for two ticks - and take the book; a comparator reads the page (server/lecterns.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    look(a, 0.0, 0.0)       # south: what is placed faces north
+    settle(a)
+    desk = (8, -60, 11)
+    bare = B["kLectern"]    # facing north, no book, no signal; a book: - 2; powered: - 1
+    hold(0, "kLectern")
+    assert hit((8, -61, 11)).get(desk) == bare
+    put((8, -60, 13), "redstone_wire")
+    put((8, -60, 12), "comparator[facing=north]")
+
+    def reads(got: dict, power: int) -> None:
+        if got.get((8, -60, 13)) != line(power, "z"):
+            until(a, lambda c: c.get((8, -60, 13)) == line(power, "z"), ticks=10)
+
+    # A book and quill of three pages goes onto it - what is no book does not - and is heard.
+    hold(1, "kStone")
+    settle(a)
+    assert hit(desk, face=2, cursor=(0.5, 0.5, 0.0)).get(desk, bare) == bare
+    pages = varint(3) + b"".join(mc.mc_str(text) + b"\x00" for text in ("one", "two", "three"))
+    a.send("set_creative_mode_slot", struct.pack(">h", 38) + mc.item_stack(I["kWritableBook"], 1, {"kWritableBookContent": pages}))
+    a.send("set_carried_item", struct.pack(">h", 2))
+    settle(a)
+    a.sounds.clear()
+    got = hit(desk, face=2, cursor=(0.5, 0.5, 0.0))
+    assert got.get(desk) == bare - 2 and [s[0] for s in a.sounds] == [S["kItemBookPut"]], (got, a.sounds)
+    reads(got, 1)
+    # Its screen: one slot, the book, and one number, the page.
+    hit(desk, face=2, cursor=(0.5, 0.5, 0.0))
+    assert a.window and a.window["type"] == "kLectern" and a.window["title"] == {"translate": "container.lectern"}, a.window
+    assert len(a.window["slots"]) == 1 and a.window["slots"][0][0] == I["kWritableBook"] and a.window["data"] == {0: 0}, a.window
+
+    def button(n: int) -> dict:
+        a.send("container_button_click", varint(a.window["id"]) + varint(n))
+        return collect(a)
+
+    # A page on: the lectern gives a signal for two ticks, the turn is heard, the comparator reads the page.
+    mark = len(a.level_events)
+    got = button(2)
+    assert a.window["data"] == {0: 1} and [e[:2] for e in a.level_events[mark:]] == [(1043, desk)], (a.window, a.level_events[mark:])
+    if got.get(desk) != bare - 2:
+        got |= until(a, lambda c: c.get(desk) == bare - 2, ticks=6)
+    reads(got, 8)
+    # ...to the last page, where a page on is none; a jump to the first.
+    button(2)
+    mark = len(a.level_events)
+    button(2)
+    assert a.window["data"] == {0: 2} and not a.level_events[mark:]
+    assert block_data(srv, desk, "Page") == "2"
+    got = button(100)
+    assert a.window["data"] == {0: 0}
+    reads(got, 1)
+    settle(a, ticks=4)
+    # The book is taken: into the inventory, and the screen closes.
+    got = button(3)
+    settle(a, ticks=3)
+    assert got.get(desk) == bare and a.window is None, (got, a.window)
+    assert any(s and s[0] == I["kWritableBook"] for s in server_menu(a)), server_menu(a)
+    reads(got, 0)
+    # One with a book is broken: the book lies on it.
+    put(desk, "lectern[has_book=true]{Book:{id:\"minecraft:writable_book\",components:{\"minecraft:writable_book_content\":"
+              "{pages:[\"a\",\"b\"]}}},Page:1}")
+    assert block_data(srv, desk, "Page") == "1"
+    run_command(a, "kill @e[type=item]")
+    put(desk, "air destroy")
+    until(a, lambda c: bool(items_of(a, "kWritableBook")) and bool(items_of(a, "kLectern")), ticks=10)
 
 
 @test()

@@ -34,6 +34,8 @@
 //     grindstone (39)   0, 1 the two to grind, 2 result, ...
 //     smithing (40)     0 template, 1 base, 2 addition, 3 result, ...
 //     cartography (39)  0 map, 1 paper / empty map / glass pane, 2 result, ...
+//     brewing (41)    0..2 the bottles, 3 the reagent, 4 the fuel, 5..31 inventory, 32..40 hotbar
+//     lectern (1)     0 the book
 //
 // Not here yet: what items do when clicked onto each other (bundles) - such a click is handled
 // like any other, and the slot packets that follow put the client right; the recipe book
@@ -139,6 +141,9 @@ struct Containers {
     ItemStack* chest[2] = {nullptr, nullptr};  // ChestMenu: 27 stacks each; [1] is the second half of a double chest
     Furnace* furnace = nullptr;                // FurnaceMenu
     Chest* crafter = nullptr;                  // CrafterMenu: the crafter whose nine stacks chest[0] is
+    // BrewingStandMenu, LecternMenu: the block entity whose stacks chest[0] is, for the numbers the menu shows
+    // (Chest::num: a brewing stand's four, a lectern's page).
+    Chest* numbers = nullptr;
 };
 
 // What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table.
@@ -161,6 +166,8 @@ class Menu {
         kFurnace,
         kCrafting,
         kAnvil,
+        kBrewing,
+        kLectern,  // (LecternMenu: one slot, the book, and no slots of the inventory at all)
         kStonecutter,
         kLoom,
         kGrindstone,
@@ -203,6 +210,8 @@ class Menu {
     // CrafterMenu: a ChestMenu of nine slots in all but a slot behind the inventory's that shows what the nine make,
     // slots that can be shut, and ten numbers (CrafterBlockEntity.containerData).
     bool crafter() const { return kind_ == Kind::kChest && crafter_; }
+    // How many of Containers::numbers' numbers the open menu shows (ContainerData.getCount).
+    u32 numbers_shown() const { return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern ? 1 : 0; }
     static constexpr u32 kCrafterData = 10;
     // ServerPlayer.doCloseContainer: AbstractContainerMenu.removed of the open menu - the cursor
     // (and a crafting grid) go back into the inventory, or out into the world - after which the
@@ -271,6 +280,7 @@ class Menu {
     // (kCombine, kCombined: an ItemCombinerMenu's input slots, whose every change makes the result anew, and its
     // result slot, which gives only what its taker can pay for.)
     // (kStationIn, kStationOut: what a station is given, and what it makes of that.)
+    // (kBottle, kReagent, kBrewFuel: BrewingStandMenu's PotionSlot, IngredientsSlot and FuelSlot. kBook: a lectern's.)
     enum class SlotKind : u8 {
         kResult,
         kCraft,
@@ -284,7 +294,11 @@ class Menu {
         kCombine,
         kCombined,
         kStationIn,
-        kStationOut
+        kStationOut,
+        kBottle,
+        kReagent,
+        kBrewFuel,
+        kBook
     };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a

@@ -289,9 +289,8 @@ void Game::run(const std::atomic<bool>& stop) {
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
             if (UNLIKELY(!spreads_.empty())) tick_catalysts();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
-            if (UNLIKELY(!hopper_order_.empty())) tick_hoppers();
+            if (UNLIKELY(!hopper_order_.empty() || !tickers_.empty())) tick_hoppers();  // (and what ticks between them)
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
-            if (UNLIKELY(!tickers_.empty())) tick_tickers();
             if (UNLIKELY(!lids_.empty())) tick_shulker_boxes();
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
             if (UNLIKELY(!editing_signs_.empty())) tick_signs();

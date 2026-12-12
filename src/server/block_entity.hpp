@@ -58,10 +58,33 @@ struct Chest {
     // lastInteractedSlot [kLastSlot]; a jukebox's ticksSinceSongStarted [kSongTicks] and the song that plays, + 1
     // [kSong: 0 while none does]; a campfire's cookingProgress [kCookProgress ..] and cookingTime [kCookTotal ..],
     // a number a stack.
-    enum : u32 { kLastSlot = 0, kSongTicks = 0, kSong = 1, kCookProgress = 0, kCookTotal = 4, kNumbers = 8 };
+    // A brewing stand's four numbers as its menu has them (BrewingStandBlockEntity.dataAccess: brewTime, fuel,
+    // totalBrewTime, totalFuel), then the reagent it brews with (`ingredient`: an item), which of its three bottle
+    // slots held something at its last tick (lastPotionCount, a bit each) and its speedMultiplier, a float's bits.
+    // A lectern's page [kPage] and how many its book has [kPageCount].
+    enum : u32 {
+        kLastSlot = 0,
+        kSongTicks = 0,
+        kSong = 1,
+        kCookProgress = 0,
+        kCookTotal = 4,
+        kBrewTime = 0,
+        kBrewFuel = 1,
+        kBrewTotal = 2,
+        kBrewFuelTotal = 3,
+        kBrewReagent = 4,
+        kBrewBottles = 5,
+        kBrewSpeed = 6,
+        kPage = 0,
+        kPageCount = 1,
+        kNumbers = 8
+    };
     i32 num[kNumbers] = {};
-    // An entry of Game::tickers_: a jukebox, a campfire - they tick in the order they were made.
-    enum : u8 { kNoTicker, kJukeboxTicker, kCampfireTicker };
+    // The count of chests made when this one was (Game::chests_made_): block entities tick in the order they were
+    // made, and a hopper and a brewing stand beside it are told apart by it (Game::tick_hoppers).
+    u32 made = 0;
+    // An entry of Game::tickers_: a jukebox, a campfire, a brewing stand - they tick in the order they were made.
+    enum : u8 { kNoTicker, kJukeboxTicker, kCampfireTicker, kBrewingTicker };
     u8 ticker = kNoTicker;
     // What else its tag says - CustomName, lock, components - as a tag: an entry of
     // Game::opaque_, ~0 for none.

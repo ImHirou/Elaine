@@ -207,6 +207,41 @@ Smelting cooking(Cooker type, u32 item) {
 
 std::string_view cooking_name(u32 recipe) { return rc::kCookingNames[recipe]; }
 
+namespace {
+
+template <usize N>
+bool listed(const unsigned short (&items)[N], u32 item) {
+    return std::binary_search(std::begin(items), std::end(items), item);
+}
+
+}  // namespace
+
+bool brewing(const ItemStack& bottle, const ItemStack& reagent, Brewed& out) {
+    if (bottle.empty() || reagent.empty()) return false;
+    // PotionContents.STREAM_CODEC: an optional potion first.
+    const Patches::Found contents = effective(bottle, component::kPotionContents);
+    if (contents.state != Patches::State::kSet) return false;
+    proto::Reader r(contents.value);
+    if (r.u8v() == 0) return false;
+    const u32 potion = r.varint();
+    if (!r.ok) return false;
+    const auto key = [](const rc::Brewing& b) {
+        return static_cast<u64>(b.reagent) << 32 | static_cast<u64>(b.input) << 16 | b.input_potion;
+    };
+    const u64 want = static_cast<u64>(reagent.item()) << 32 | static_cast<u64>(bottle.item()) << 16 | potion;
+    const rc::Brewing* at = std::lower_bound(std::begin(rc::kBrewing), std::end(rc::kBrewing), want,
+                                             [&](const rc::Brewing& b, u64 k) { return key(b) < k; });
+    if (at == std::end(rc::kBrewing) || key(*at) != want) return false;
+    out = {at->output, at->output_potion};
+    return true;
+}
+
+bool brewing_reagent(const ItemStack& stack) { return !stack.empty() && listed(rc::kBrewingReagents, stack.item()); }
+
+bool potion_input(const ItemStack& stack) {
+    return !stack.empty() && (listed(rc::kBrewingInputs, stack.item()) || listed(rc::kPotionInputs, stack.item()));
+}
+
 float cooking_experience(std::string_view name) {
     for (u32 i = 0; i < rc::kCookingCount; ++i)
         if (name == rc::kCookingNames[i]) return rc::kCooking[i].experience;

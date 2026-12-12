@@ -197,6 +197,8 @@ set(MC_GAME_SOURCES
   src/server/ender_chests.cpp
   src/server/jukeboxes.cpp
   src/server/campfires.cpp
+  src/server/brewing.cpp
+  src/server/lecterns.cpp
   src/server/shulker_boxes.cpp
   src/server/speleothems.cpp
   src/server/cauldrons.cpp

@@ -17,6 +17,7 @@
 //
 // Of an entity, what the server does not keep is written as the value vanilla gives a fresh one
 // (Fire, Air, PortalCooldown...).
+#include <bit>
 #include <cstring>
 
 #include "item/codec.hpp"
@@ -148,7 +149,7 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
     // (RandomizableContainer.tryLoadLootTable: the table's key and a seed, 0 if there is none; what
     // the tag says it holds is not read then).
     bool loot = false;
-    if (!furnace && !shelf) {
+    if (!furnace && !shelf && kind != gen::block_kind::kBrewingStand) {  // (a brewing stand is filled from no table)
         const nbt::Tag table = tag.get("LootTable");
         proto::Identifier id;
         std::string name;
@@ -218,6 +219,36 @@ bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool sh
         }
         if (const nbt::Tag ticks = tag.get("ticks_since_song_started"); ticks.numeric())
             out.resume = true, out.song_ticks = ticks.as_long();
+    }
+    // BrewingStandBlockEntity.loadAdditional: how far the brew is and how long it takes, the brews left in its fuel
+    // and how many that fuel was good for, and its speed.
+    if (kind == gen::block_kind::kBrewingStand) {
+        const auto number = [&](std::string_view name, i32 fallback) {  // getIntOr
+            const nbt::Tag t = tag.get(name);
+            return t.numeric() ? t.as_int() : fallback;
+        };
+        out.num[Chest::kBrewTime] = number("BrewTime", 0);
+        out.num[Chest::kBrewTotal] = number("total_brew_time", 400);
+        out.num[Chest::kBrewFuel] = number("Fuel", 0);
+        out.num[Chest::kBrewFuelTotal] = number("total_fuel", 20);
+        const nbt::Tag speed = tag.get("speed_multiplier");
+        out.num[Chest::kBrewSpeed] =
+            static_cast<i32>(std::bit_cast<u32>(speed.numeric() ? static_cast<float>(speed.as_double()) : 1.0f));
+        // ("if (this.brewTime > 0) this.ingredient = this.items.get(3).getItem()")
+        if (out.num[Chest::kBrewTime] > 0) out.num[Chest::kBrewReagent] = static_cast<i32>(out.items[3].item());
+    }
+    // LecternBlockEntity.loadAdditional: `Book`, a stack, and the page it is open at.
+    if (kind == gen::block_kind::kLectern) {
+        if (const nbt::Tag book = tag.get("Book"); book.type == nbt::kCompound) {
+            ItemStack stack;
+            const item::Verdict v = item::stack_from_nbt(book, stack, true);
+            if (v == item::Verdict::kUnsupported) {
+                why = "an item with components this server does not read";
+                return false;
+            }
+            if (v == item::Verdict::kOk) out.items[0] = std::move(stack);
+        }
+        if (const nbt::Tag page = tag.get("Page"); page.numeric()) out.num[Chest::kPage] = page.as_int();
     }
     // CampfireBlockEntity.loadAdditional: `CookingTimes` and `CookingTotalTimes`, int arrays - as many of each as
     // there are, four at most; none where the tag has no such array.
@@ -643,6 +674,12 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         machine_from_tag(c, tag);
         if (kind == gen::block_kind::kChiseledBookshelf || kind == gen::block_kind::kCampfire)
             for (u32 n = 0; n < Chest::kNumbers; ++n) c.num[n] = read.num[n];
+        if (kind == gen::block_kind::kBrewingStand) {  // (which bottles its block shows is the block entity's own to know)
+            const i32 bottles = c.num[Chest::kBrewBottles];
+            for (u32 n = 0; n < Chest::kNumbers; ++n) c.num[n] = read.num[n];
+            c.num[Chest::kBrewBottles] = bottles;
+        }
+        if (kind == gen::block_kind::kLectern) lectern_set_book(ref->data, c.items[0].take(), read.num[Chest::kPage]);
         if (kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(ref->data, read.song_ticks);
     } else {
         Furnace& f = furnaces_[ref->data];
@@ -745,8 +782,10 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         for (u32 i = 0; i < Chest::kSlots; ++i) chests_[data].items[i] = std::move(read.items[i]);
         chests_[data].keep = keep_tag({read.rest.data, read.rest.len});
         machine_from_tag(chests_[data], doc.root());
-        if (info.kind == gen::block_kind::kChiseledBookshelf || info.kind == gen::block_kind::kCampfire)
+        if (info.kind == gen::block_kind::kChiseledBookshelf || info.kind == gen::block_kind::kCampfire ||
+            info.kind == gen::block_kind::kBrewingStand)
             for (u32 n = 0; n < Chest::kNumbers; ++n) chests_[data].num[n] = read.num[n];
+        if (info.kind == gen::block_kind::kLectern) lectern_set_book(data, chests_[data].items[0].take(), read.num[Chest::kPage]);
         if (info.kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(data, read.song_ticks);
     } else {
         data = new_furnace(pos, cooker_of(type));
@@ -921,6 +960,26 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         if (c.num[Chest::kSong] != 0) w.put_long("ticks_since_song_started", c.num[Chest::kSongTicks]);
     } else if (kind == gen::block_kind::kEnderChest) {
         // (EnderChestBlockEntity saves nothing of its own.)
+    } else if (kind == gen::block_kind::kLectern) {
+        // LecternBlockEntity.saveAdditional: its book and the page it is open at - of one that has a book
+        const Chest& c = chests_[ref->data];
+        if (!c.items[0].empty()) {
+            w.begin_compound("Book");
+            item::stack_to_nbt(c.items[0], w);
+            w.end_compound();
+            w.put_int("Page", c.num[Chest::kPage]);
+        }
+    } else if (kind == gen::block_kind::kBrewingStand) {
+        // BrewingStandBlockEntity.saveAdditional, behind BaseContainerBlockEntity's lock and name
+        kept_as_is("lock");
+        kept_as_is("CustomName");
+        const Chest& c = chests_[ref->data];
+        w.put_int("BrewTime", c.num[Chest::kBrewTime]);
+        w.put_int("total_brew_time", c.num[Chest::kBrewTotal]);
+        items(c.items, kBrewingSlots);
+        w.put_int("Fuel", c.num[Chest::kBrewFuel]);
+        w.put_int("total_fuel", c.num[Chest::kBrewFuelTotal]);
+        w.put_float("speed_multiplier", std::bit_cast<float>(static_cast<u32>(c.num[Chest::kBrewSpeed])));
     } else if (kind == gen::block_kind::kDecoratedPot) {
         // DecoratedPotBlockEntity.saveAdditional: its sherds, if any, and - "if (!trySaveLootTable(output))" - its stack, if any
         kept_as_is("sherds");

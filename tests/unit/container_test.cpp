@@ -12,6 +12,7 @@
 
 #include "item/codec.hpp"
 #include "item/components.hpp"
+#include "item/food.hpp"
 #include "item/recipes.hpp"
 #include "item/stations.hpp"
 #include "proto/frame.hpp"
@@ -233,6 +234,102 @@ TEST(Furnace, BurnsFuelAndCooks) {
     EXPECT_TRUE(t.lit_changed);
     EXPECT_FALSE(t.lit);
     EXPECT_TRUE(f.idle());
+}
+
+// A stack of `item` that holds the potion `potion` (its id in minecraft:potion), as PotionContents is kept: the
+// potion, no colour, no effects of its own, no name.
+ItemStack bottle_of(u32 item, u8 potion) {
+    const u8 contents[] = {1, potion, 0, 0, 0};
+    item::PatchBuilder patch(0);
+    patch.set(proto::gen::component::kPotionContents, contents);
+    item::PatchId id = 0;
+    EXPECT_EQ(patch.build(id), item::Verdict::kOk);
+    return ItemStack(item, 1, id);
+}
+
+// BrewingRecipe, as the table the generator makes of data/minecraft/recipe/brewing: a reagent makes of a bottle
+// that holds one potion a bottle that holds another (the potions by their ids in minecraft:potion: water 0,
+// awkward 3, strength 34) - and of the bottle another kind of bottle, by gunpowder and dragon's breath.
+TEST(Recipes, Brewing) {
+    constexpr u8 kWater = 0, kAwkward = 3, kStrength = 34;
+    item::Brewed made;
+    ASSERT_TRUE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(it::kNetherWart, 1), made));
+    EXPECT_EQ(made.item, it::kPotion);
+    EXPECT_EQ(made.potion, kAwkward);
+    ASSERT_TRUE(item::brewing(bottle_of(it::kLingeringPotion, kAwkward), ItemStack(it::kBlazePowder, 3), made));
+    EXPECT_EQ(made.item, it::kLingeringPotion);
+    EXPECT_EQ(made.potion, kStrength);
+    ASSERT_TRUE(item::brewing(bottle_of(it::kPotion, kStrength), ItemStack(it::kGunpowder, 1), made));
+    EXPECT_EQ(made.item, it::kSplashPotion);
+    EXPECT_EQ(made.potion, kStrength);
+    // What no recipe names: an awkward potion and nether wart, a bottle without a potion, a reagent that is none,
+    // nothing.
+    EXPECT_FALSE(item::brewing(bottle_of(it::kPotion, kAwkward), ItemStack(it::kNetherWart, 1), made));
+    EXPECT_FALSE(item::brewing(ItemStack(it::kPotion, 1), ItemStack(it::kNetherWart, 1), made));
+    EXPECT_FALSE(item::brewing(ItemStack(it::kGlassBottle, 1), ItemStack(it::kNetherWart, 1), made));
+    // (Stone is a reagent in 26.x: it makes the mundane potion of water.)
+    ASSERT_TRUE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(it::kStone, 1), made));
+    EXPECT_EQ(made.potion, 1u);
+    EXPECT_FALSE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(it::kDirt, 1), made));
+    EXPECT_FALSE(item::brewing(bottle_of(it::kPotion, kWater), ItemStack(), made));
+    // The slots of its menu: what a bottle's place takes, what is a reagent, what is fuel and for how many brews.
+    EXPECT_TRUE(item::potion_input(ItemStack(it::kGlassBottle, 1)) && item::potion_input(ItemStack(it::kSplashPotion, 1)));
+    EXPECT_FALSE(item::potion_input(ItemStack(it::kNetherWart, 1)) || item::potion_input(ItemStack()));
+    EXPECT_TRUE(item::brewing_reagent(ItemStack(it::kNetherWart, 1)) && item::brewing_reagent(ItemStack(it::kBlazePowder, 1)));
+    EXPECT_FALSE(item::brewing_reagent(ItemStack(it::kDirt, 1)) || item::brewing_reagent(ItemStack(it::kPotion, 1)));
+    EXPECT_EQ(item::brewing_fuel(ItemStack(it::kBlazePowder, 2)), 20u);
+    EXPECT_EQ(item::brewing_fuel(ItemStack(it::kBlazeRod, 1)), 0u);
+}
+
+// BrewingStandMenu, over five stacks and four numbers: where a shift-click sends a stack, and what each slot takes.
+TEST(Menu, BrewingStand) {
+    Menu m;
+    Chest stand;
+    Effects fx;
+    Containers c;
+    c.chest[0] = stand.items;
+    c.numbers = &stand;
+    const Menu::Ctx cx{false, fx, c};
+    m.open(Menu::Kind::kBrewing, 3);
+    EXPECT_EQ(m.slot_count(), 41);  // 5 + 27 + 9
+    // The hotbar is slots 32 .. 40: blaze powder, nether wart, three bottles of water, stone.
+    m.inv.items[0] = ItemStack(it::kBlazePowder, 5);
+    m.inv.items[1] = ItemStack(it::kNetherWart, 4);
+    m.inv.items[2] = bottle_of(it::kPotion, 0);
+    m.inv.items[3] = bottle_of(it::kPotion, 0);
+    m.inv.items[4] = ItemStack(it::kGlassBottle, 3);
+    m.inv.items[5] = ItemStack(it::kDirt, 7);
+    using C = sb::ContainerClick;
+    ASSERT_TRUE(m.click(32, 0, C::kQuickMove, cx));  // fuel: all of it
+    EXPECT_EQ(stand.items[4].count(), 5u);
+    EXPECT_TRUE(m.inv.items[0].empty());
+    ASSERT_TRUE(m.click(33, 0, C::kQuickMove, cx));  // the reagent
+    EXPECT_EQ(stand.items[3].count(), 4u);
+    ASSERT_TRUE(m.click(34, 0, C::kQuickMove, cx));  // bottles: one a place
+    ASSERT_TRUE(m.click(35, 0, C::kQuickMove, cx));
+    ASSERT_TRUE(m.click(36, 0, C::kQuickMove, cx));
+    EXPECT_EQ(stand.items[0].item(), it::kPotion);
+    EXPECT_EQ(stand.items[1].item(), it::kPotion);
+    EXPECT_EQ(stand.items[2].item(), it::kGlassBottle);
+    EXPECT_EQ(stand.items[2].count(), 1u);
+    EXPECT_EQ(m.inv.items[4].count(), 2u);
+    ASSERT_TRUE(m.click(37, 0, C::kQuickMove, cx));  // dirt: into the inventory's other half
+    EXPECT_TRUE(m.inv.items[5].empty());
+    EXPECT_EQ(m.inv.items[9].item(), it::kDirt);
+    // A click with dirt on the cursor puts nothing into a bottle's place, the reagent's or the fuel's.
+    ASSERT_TRUE(m.click(5, 0, C::kPickup, cx));
+    ASSERT_EQ(m.carried.item(), it::kDirt);
+    for (const i32 slot : {0, 3, 4}) {
+        const ItemStack before = stand.items[slot];
+        ASSERT_TRUE(m.click(slot, 0, C::kPickup, cx));
+        EXPECT_TRUE(item::matches(stand.items[slot], before)) << "slot " << slot;
+    }
+    EXPECT_EQ(m.carried.item(), it::kDirt);
+    // Out of the stand a shift-click goes to the far end of the inventory.
+    ASSERT_TRUE(m.click(5, 0, C::kPickup, cx));
+    ASSERT_TRUE(m.click(3, 0, C::kQuickMove, cx));
+    EXPECT_TRUE(stand.items[3].empty());
+    EXPECT_EQ(m.inv.items[8].item(), it::kNetherWart);
 }
 
 TEST(Recipes, ThreeCookers) {

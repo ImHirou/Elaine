@@ -740,6 +740,18 @@ PORTED_BLOCKS = {
         "entityInside", "getFluidState", "getMenuProvider", "getShape", "isPathfindable", "mirror", "onProjectileHit",
         "rotate", "triggerEvent", "updateShape", "useItemOn", "animateTick", "createBlockStateDefinition",
         "getStateForPlacement"}),
+    # BrewingStandBlock (server/brewing.cpp): three bottles, a reagent and fuel behind a BrewingStandMenu; what the
+    # reagent makes of the bottles is recipes (gen_game.Recipes: `brewing`). Its state says which bottles stand.
+    "BrewingStandBlock": ("kBrewingStand", "kPlaceDefault", {
+        "affectNeighborsAfterRemoval", "animateTick", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
+        "getShape", "hasAnalogOutputSignal", "isPathfindable", "triggerEvent", "useWithoutItem"}),
+    # LecternBlock (server/lecterns.cpp): one book, read where it lies - a LecternMenu, whose buttons turn its page
+    # and take it; a page that turns is a signal for two ticks (tick), and a comparator reads the page.
+    "LecternBlock": ("kLectern", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getCollisionShape",
+        "getDirectSignal", "getMenuProvider", "getOcclusionShape", "getShape", "getStateForPlacement", "hasAnalogOutputSignal",
+        "isPathfindable", "isSignalSource", "mirror", "ownSignal", "rotate", "tick", "triggerEvent", "useItemOn",
+        "useShapeForLightOcclusion", "useWithoutItem"}),
     # ShulkerBoxBlock (server/shulker_boxes.cpp): a chest's 27 stacks that stay in it when it is broken (its item
     # carries them: gen_mining.READ_COPIES), behind a lid that takes ten ticks to open - its shape is its block
     # entity's (gen_physics.MOVING_SHAPE), what is in the lid's way is pushed, and while it is not shut only the
@@ -884,7 +896,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
-               "kEnderChest", "kJukebox", "kCampfire"]
+               "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1044,6 +1056,8 @@ FAMILY_LAYOUTS = {
                            [(f"slot_{i}_occupied", _BOOL) for i in range(6)]),
     "ender_chest": ({"EnderChestBlock"}, [("facing", _HORIZONTAL), _WET]),
     "jukebox": ({"JukeboxBlock"}, [("has_record", _BOOL)]),
+    "brewing_stand": ({"BrewingStandBlock"}, [(f"has_bottle_{i}", _BOOL) for i in range(3)]),
+    "lectern": ({"LecternBlock"}, [("facing", _HORIZONTAL), ("has_book", _BOOL), ("powered", _BOOL)]),
     "campfire": ({"CampfireBlock"}, [("facing", _HORIZONTAL), ("lit", _BOOL), ("signal_fire", _BOOL), _WET]),
     "chain": ({"ChainBlock", "WeatheringCopperChainBlock"}, [("axis", ["x", "y", "z"]), _WET]),
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
@@ -1154,6 +1168,8 @@ SIGNALS = {
     ("TrappedChestBlock", None, "TrappedChestBlock"): None,
     # JukeboxBlock: fifteen every way while its song plays (its block entity's).
     ("JukeboxBlock", None, None): None,
+    # LecternBlock: every way while a page turns, and strongly into the block under it.
+    ("LecternBlock", None, "LecternBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == "up"),
 }
 # ...and the classes whose answer is the code's though their hooks are a listed tuple's (ComparatorBlock.getOutputSignal).
 SIGNALS_DYNAMIC = {"ComparatorBlock"}
@@ -1228,7 +1244,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.sculk_catalyst.bloom", "block.sculk.spread", "block.sculk_sensor.place", "block.sculk_shrieker.place",
           # (the chiseled bookshelf, the ender chest's lid)
           "block.chiseled_bookshelf.insert", "block.chiseled_bookshelf.insert.enchanted", "block.chiseled_bookshelf.pickup",
-          "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close"]
+          "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close",
+          # (a book laid on a lectern)
+          "item.book.put"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note"]
 
@@ -1681,6 +1699,7 @@ class Recipes:
         self.slot_displays = {n: e["protocol_id"] for n, e in static_regs["minecraft:slot_display"]["entries"].items()}
         self.vanilla = vanilla
         self.item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
+        self.potion_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:potion"]["entries"].items()}
         self.effect_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
         self.item_tags = item_tags
         self.comp_ids = comp_ids
@@ -1748,6 +1767,7 @@ class Recipes:
         cooking = []    # (name, type, ingredient, result, count, ticks, experience)
         stonecutting = []  # (name, ingredient, the ingredient as the recipe writes it, result, count)
         smithing = []      # (name, kind, template, base, addition, result item or trim pattern, count)
+        brewing = {}    # (reagent, input, its potion) -> (output, its potion, name): the first by name, as everywhere
         skipped: dict[str, int] = {}
         sets: dict[str, set[int]] = {k: set() for k in (
             "smithing_base", "smithing_template", "smithing_addition", "furnace_input", "blast_furnace_input",
@@ -1841,15 +1861,38 @@ class Recipes:
                 if kind == "minecraft:brewing":
                     sets["brewing_input"].update(self.ingredient_items(r["input"]["item"], where))
                     sets["brewing_reagent"].update(self.ingredient_items(r["reagent"]["item"], where))
+                    # BrewingRecipe: `input` and `reagent` are PotionIngredients - an item, and for the input the one
+                    # potion its contents must be (PotionsPredicate.potions) - and `output` an ItemStackTemplate
+                    # whose one component is the potion it holds. Every recipe of the jar is of that shape, and
+                    # server/brewing.cpp knows no other.
+                    inp, reagent, output = r["input"], r["reagent"], r["output"]
+                    if (set(r) != {"type", "input", "reagent", "output"} or set(inp) != {"item", "potion_contents"} or
+                            set(inp["potion_contents"]) != {"potions"} or not isinstance(inp["potion_contents"]["potions"], str) or
+                            inp["potion_contents"]["potions"].startswith("#") or set(reagent) != {"item"} or
+                            set(output) != {"id", "components"} or set(output["components"]) != {"minecraft:potion_contents"} or
+                            set(output["components"]["minecraft:potion_contents"]) != {"potion"}):
+                        die(f"{where}: a brewing recipe that is more than a bottle of one potion, a reagent and a bottle of another")
+                    ins, reagents = self.ingredient_items(inp["item"], where), self.ingredient_items(reagent["item"], where)
+                    if len(ins) != 1 or len(reagents) != 1:
+                        die(f"{where}: a brewing recipe of several items")
+                    key = (reagents[0], ins[0], self.potion_ids[inp["potion_contents"]["potions"]])
+                    made = (self.item_ids[output["id"]], self.potion_ids[output["components"]["minecraft:potion_contents"]["potion"]])
+                    brewing.setdefault(key, made + (name,))
+                    continue
                 skipped[kind] = skipped.get(kind, 0) + 1
         if not crafting or {c[1] for c in cooking} != set(COOKING.values()):
             die("no crafting recipes in the jar, or none of one of the cooking kinds: the recipe directory moved")
+        if not brewing:
+            die("no brewing recipes in the jar: the recipe directory moved")
+        for tag in ("brewing_potion_inputs",):
+            if tag not in self.item_tags and "minecraft:" + tag not in self.item_tags:
+                die(f"the item tag #{tag} is gone: read PotionIngredient.isPotionInput again")
         if not stonecutting or {s[1] for s in smithing} != {"kSmithTransform", "kSmithTrim"}:
             die("no stonecutting recipes in the jar, or none of one of the smithing kinds: the recipe directory moved")
         # The three sets a smithing table's slots take (SmithingMenu.createInputSlotDefinitions), as ingredients.
         slots = {k: self.ingredient_set(sets[k]) for k in ("smithing_template", "smithing_base", "smithing_addition")}
         return {"crafting": crafting, "cooking": cooking, "skipped": skipped, "sets": sets, "stonecutting": stonecutting,
-                "smithing": smithing, "smithing_slots": slots}
+                "smithing": smithing, "smithing_slots": slots, "brewing": brewing}
 
     def ingredient_set(self, items) -> int:
         """A set of items as an ingredient of its own (or the one that already lists them)."""
@@ -1978,6 +2021,28 @@ struct Cooking {
         for name, *_ in b["cooking"]:
             o.append(f'    "{name if ":" in name else "minecraft:" + name}",\n')
         o.append("};\n\n")
+        # ---- brewing
+        rows = sorted(b["brewing"].items())
+        if any(v >= 0x10000 for key, made in rows for v in key + made[:2]):
+            die("a brewing recipe does not fit its row")
+        o.append("// BrewingRecipe (data/minecraft/recipe/brewing): the reagent makes of a bottle that holds one potion - an\n"
+                 "// item, and the potion its potion_contents names (minecraft:potion) - a bottle that holds another\n"
+                 "// (ItemStackTemplate.create: a new stack, with that potion and nothing else). Ascending by reagent, input\n"
+                 "// and its potion: a search finds the one recipe that matches.\n"
+                 "struct Brewing {\n    unsigned short reagent, input, input_potion, output, output_potion;\n};\n"
+                 f"inline constexpr unsigned kBrewingCount = {len(rows)};\n"
+                 f"inline constexpr Brewing kBrewing[kBrewingCount] = {{\n")
+        for (reagent, inp, potion), (out, out_potion, name) in rows:
+            o.append(f"    {{{reagent}, {inp}, {potion}, {out}, {out_potion}}},  // {name}\n")
+        o.append("};\n")
+        tagged = self.item_tags.get("brewing_potion_inputs", self.item_tags.get("minecraft:brewing_potion_inputs"))
+        for const, what, items in (
+                ("kBrewingReagents", "RecipePropertySet.BREWING_REAGENTS: the reagent of some brewing recipe", b["sets"]["brewing_reagent"]),
+                ("kBrewingInputs", "RecipePropertySet.BREWING_INPUTS: the input of some brewing recipe", b["sets"]["brewing_input"]),
+                ("kPotionInputs", "#brewing_potion_inputs: what else goes into a brewing stand's bottle slots", tagged)):
+            o.append(f"// {what}; ascending.\ninline constexpr unsigned short {const}[{len(items)}] = {{"
+                     f"{', '.join(map(str, sorted(items)))}}};\n")
+        o.append("\n")
         o.append("// StonecutterRecipe, in the order RecipeManager.finalizeRecipeLoading lists them (by id): the recipes of an\n"
                  "// input are the rows whose ingredient takes it, and a client's button names one by its place among those.\n"
                  "struct Stonecutting {\n    unsigned short ingredient, result;\n    unsigned char count;\n};\n"
@@ -2026,7 +2091,7 @@ struct Cooking {
                 body += _varint(len(ids) + 1) + b"".join(_varint(i) for i in ids)
             body += _varint(self.slot_displays["minecraft:item_stack"]) + _varint(item) + _varint(count) + _varint(0) + _varint(0)
         stats = {"crafting": len(b["crafting"]), "cooking": len(b["cooking"]), "recipes_skipped": sum(b["skipped"].values()),
-                 "stonecutting": len(b["stonecutting"]), "smithing": len(b["smithing"])}
+                 "stonecutting": len(b["stonecutting"]), "smithing": len(b["smithing"]), "brewing": len(b["brewing"])}
         return {"recipes.hpp": "".join(o), "update_recipes.bin": bytes(body), "_stats": stats}
 
 

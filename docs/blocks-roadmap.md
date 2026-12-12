@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1261 blocks today. This file is that list, block class by block class,
+of what is **done**: 1263 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -484,7 +484,7 @@ Needs: The menu classes and their recipes: `AnvilMenu`, `GrindstoneMenu`, `LoomM
 - [x] **StonecutterBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
   stonecutter
 
-## 9. Block entities: containers (47 of 49 blocks)
+## 9. Block entities: containers (49 of 49 blocks)
 
 Needs: The chest's machinery again - a block entity with stacks, a menu, what the client is told - plus each one's own tick or rule: hoppers move items, shulker boxes keep theirs when broken (stacks inside stacks).
 
@@ -500,7 +500,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   barrel
 - [x] **BlastFurnaceBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useWithoutItem`  
   blast_furnace
-- [ ] **BrewingStandBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `triggerEvent`, `useWithoutItem`  
+- [x] **BrewingStandBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `triggerEvent`, `useWithoutItem`  
   brewing_stand
 - [x] **ChiseledBookShelfBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   chiseled_bookshelf
@@ -516,7 +516,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   hopper
 - [x] **JukeboxBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   jukebox
-- [ ] **LecternBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
+- [x] **LecternBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   lectern
 - [x] **SmokerBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useWithoutItem`  
   smoker

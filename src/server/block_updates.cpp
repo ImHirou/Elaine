@@ -130,10 +130,13 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             // (ShulkerBoxBlockEntity.preRemoveSideEffects does nothing: what a shulker box holds goes with its item,
             // or with the block.)
             // (JukeboxBlockEntity.preRemoveSideEffects is popOutTheItem, and its setRemoved is heard: server/jukeboxes.cpp.)
-            const bool spills = spill && gone_kind != block_kind::kShulkerBox && gone_kind != block_kind::kJukebox;
+            // (LecternBlockEntity.preRemoveSideEffects lays its book on top of it: server/lecterns.cpp.)
+            const bool spills = spill && gone_kind != block_kind::kShulkerBox && gone_kind != block_kind::kJukebox &&
+                                gone_kind != block_kind::kLectern;
             if (spills) unpack_loot(gone, true, container_size(gone_kind));
             if (spills) drop_contents(pos, chests_[gone].items, container_size(gone_kind));
             if (gone_kind == block_kind::kJukebox) jukebox_removed(gone, spill);
+            if (gone_kind == block_kind::kLectern && spill) lectern_removed(gone, old, pos);
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
             if (spill) drop_contents(pos, furnaces_[gone].items, Furnace::kSlots);
@@ -315,8 +318,10 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kDecoratedPot:
         case block_kind::kChiseledBookshelf:
         case block_kind::kJukebox:
+        case block_kind::kBrewingStand:
         case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
+        case block_kind::kLectern: lectern_gone(old, pos); break;  // server/lecterns.cpp
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
             update_neighbour_for_output_signal(pos, world::block_of(old));
             shelf_removed(old, info, pos);
@@ -768,8 +773,9 @@ void Game::tick_block(BlockState state, BlockPos pos) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kChest:
         case block_kind::kEnderChest:
-        case block_kind::kBarrel: recheck_chest(pos); break;  // ChestBlock / BarrelBlock / EnderChestBlock: recheckOpen
-        case block_kind::kLamp:                               // RedstoneLampBlock
+        case block_kind::kBarrel: recheck_chest(pos); break;         // ChestBlock / BarrelBlock / EnderChestBlock: recheckOpen
+        case block_kind::kLectern: tick_lectern(state, pos); break;  // server/lecterns.cpp
+        case block_kind::kLamp:                                      // RedstoneLampBlock
             if (lamp_lit(state) && !has_neighbour_signal(pos)) set_block(pos, lamp_state(false), kUpdateClients);
             break;
         case block_kind::kFalling:

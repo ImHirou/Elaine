@@ -132,7 +132,7 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
             world_.mark_dirty(chests_[chest].x, chests_[chest].z);
             container_changed({chests_[chest].x, chests_[chest].y, chests_[chest].z});
         }
-    } else if (menu.kind() == Menu::Kind::kFurnace) {
+    } else if (menu.kind() == Menu::Kind::kFurnace || menu.kind() == Menu::Kind::kBrewing) {
         world_.mark_dirty(p.open_pos.x, p.open_pos.z);
         container_changed(p.open_pos);
     }

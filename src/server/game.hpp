@@ -61,19 +61,21 @@ constexpr bool chest_kind(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
            kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox || kind == k::kDecoratedPot ||
-           kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox || kind == k::kCampfire;
+           kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox || kind == k::kCampfire ||
+           kind == k::kBrewingStand || kind == k::kLectern;
 }
 // ...of those, the ones whose block entity is no BaseContainerBlockEntity: stacks that are seen, or none at all - no
 // name, no lock, no loot table.
 constexpr bool bare_container(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kShelf || kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox ||
-           kind == k::kCampfire;
+           kind == k::kCampfire || kind == k::kLectern;
 }
 // ...and the ones that keep numbers beside their stacks (Chest::num): a record of their own on disk.
 constexpr bool numbered(u32 kind) {
     namespace k = proto::gen::block_kind;
-    return kind == k::kChiseledBookshelf || kind == k::kJukebox || kind == k::kCampfire;
+    return kind == k::kChiseledBookshelf || kind == k::kJukebox || kind == k::kCampfire || kind == k::kBrewingStand ||
+           kind == k::kLectern;
 }
 // ItemStack.getHoverName: the stack's custom name, or its item's (server/commands.cpp). `custom_name`: it is the
 // stack's CUSTOM_NAME.
@@ -1295,10 +1297,30 @@ class Game {
     void campfire_takes_water(world::BlockState state, proto::BlockPos pos);
     void campfire_entity_inside(u32 row, world::BlockState state, const world::BlockInfo& info);
     void tick_campfire(u32 chest);
+    // ---- the brewing stand (server/brewing.cpp)
+    static constexpr u32 kBrewingSlots = 5;  // BrewingStandBlockEntity: three bottles, the reagent, the fuel
+    void tick_brewing_stand(u32 chest);
+    void brew(u32 chest);
+    // ---- the lectern (server/lecterns.cpp)
+    static constexpr u32 kLecternSlots = 1;  // LecternBlockEntity.NUM_SLOTS
+    world::BlockState lectern_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
+    Used use_lectern(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    void lectern_update_below(proto::BlockPos pos, world::BlockState state);
+    void lectern_reset(proto::BlockPos pos, world::BlockState state, bool has_book);
+    void lectern_set_book(u32 chest, ItemStack book, i32 page);
+    void lectern_set_page(u32 chest, i32 page);
+    void tick_lectern(world::BlockState state, proto::BlockPos pos);
+    void lectern_gone(world::BlockState old, proto::BlockPos pos);
+    void lectern_removed(u32 chest, world::BlockState old, proto::BlockPos pos);
+    u32 lectern_output_signal(world::BlockState state, proto::BlockPos pos) const;
+    bool lectern_has_book(u32 chest) const;
+    void lectern_button(u32 pi, i32 button);
     // What a client is shown of a block entity whose stacks are seen (getUpdateTag: "saveAllItems(output, items, true)").
     void show_items(proto::BlockPos pos);
-    // The block entities of chests_ that tick and are no hopper, crafter or lid: jukeboxes and campfires.
-    void tick_tickers();
+    // The block entities of chests_ that tick and are no hopper, crafter or lid: jukeboxes, campfires, brewing
+    // stands - those of them that were made before the chest numbered `before`, from where the last call stopped
+    // (tick_hoppers asks hopper by hopper, and for the rest at its end).
+    void tick_tickers(u32 before);
     // ---- the decorated pot (server/decorated_pots.cpp)
     static constexpr u32 kPotSlots = 1;  // ContainerSingleItem
     world::BlockState pot_for_placement(u32 pi, proto::BlockPos at) const;
@@ -2166,8 +2188,11 @@ class Game {
     std::vector<MovingPiston> moving_;
     std::vector<u32> moving_free_, moving_order_;
     std::vector<u32> crafter_order_;  // the crafters, likewise (CrafterBlockEntity.serverTick)
-    std::vector<u32> tickers_;        // ...and the jukeboxes and campfires (tick_tickers)
-    std::vector<u32> hopper_order_;   // the hoppers (entries of chests_) in the order they were made: the order they tick in
+    std::vector<u32> tickers_;        // ...and the jukeboxes, campfires and brewing stands (tick_tickers)
+    usize ticker_at_ = 0;             // how far into tickers_ this tick has come
+    bool ticker_holes_ = false;
+    u32 chests_made_ = 0;            // Chest::made of the next one
+    std::vector<u32> hopper_order_;  // the hoppers (entries of chests_) in the order they were made: the order they tick in
     std::vector<world::BlockState> piston_scratch_;
     std::vector<entity::Handle> piston_entities_;
     // PistonMovingBlockEntity.NOCLIP: the direction a piston is pushing an entity in just now (kNone: none is) -
@@ -2236,7 +2261,7 @@ class Game {
     std::vector<u8> title_stations_[kStationCount];
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_anvil_, title_barrel_,
         title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_,
-        title_ender_chest_;
+        title_ender_chest_, title_brewing_, title_lectern_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

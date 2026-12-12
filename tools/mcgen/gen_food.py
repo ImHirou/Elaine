@@ -236,10 +236,31 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:bookshelf_books" not in item_tags:
         die("gen_food: the item tag #bookshelf_books is gone: read ChiseledBookShelfBlock.useItemOn again")
     books = sorted(item_tags["minecraft:bookshelf_books"])
+    # ---- #lectern_books: what a lectern holds (LecternBlock.useItemOn).
+    if "minecraft:lectern_books" not in item_tags:
+        die("gen_food: the item tag #lectern_books is gone: read LecternBlock.useItemOn again")
+    lectern_books = sorted(item_tags["minecraft:lectern_books"])
     # ---- #douses_campfires: what puts a campfire out at a click (CampfireBlock.useItemOn).
     if "minecraft:douses_campfires" not in item_tags:
         die("gen_food: the item tag #douses_campfires is gone: read CampfireBlock.useItemOn again")
     dousers = sorted(item_tags["minecraft:douses_campfires"])
+    # ---- BrewingFuel: the items that have the component, and how many brews one of them is good for. Its two
+    # numbers name providers (context_int_provider, context_float_provider) that are plain numbers in the jar: the
+    # uses, and a speed of one - server/brewing.cpp brews at no other.
+    fuels = []
+    for name in sorted(item_ids, key=item_ids.get):
+        fuel = components_of(name).get("minecraft:brewing_fuel")
+        if fuel is None:
+            continue
+        if set(fuel) != {"uses", "speed_multiplier"}:
+            die(f"{name}: a brewing_fuel with {sorted(fuel)}")
+        uses = json.loads(vanilla.zip.read("data/minecraft/context_int_provider/" + fuel["uses"].split(":", 1)[1] + ".json"))
+        speed = json.loads(vanilla.zip.read("data/minecraft/context_float_provider/" + fuel["speed_multiplier"].split(":", 1)[1] + ".json"))
+        if not isinstance(uses, int) or isinstance(uses, bool) or not 0 < uses < 0x10000 or speed != 1.0:
+            die(f"{name}: brewing fuel of {uses!r} uses at a speed of {speed!r} - not the plain numbers server/brewing.cpp reads")
+        fuels.append((item_ids[name], uses, name))
+    if not fuels:
+        die("gen_food: no item is brewing fuel: read BrewingStandBlockEntity.serverTick again")
     # ---- JukeboxSong, by its id in minecraft:jukebox_song (a synchronized registry: its entries sorted by name).
     prefix = "data/minecraft/jukebox_song/"
     songs = []
@@ -321,8 +342,15 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr unsigned short kWashed[{len(washed)}] = {{{', '.join(map(str, washed))}}};\n"
              f"// The items of #bookshelf_books: what a chiseled bookshelf takes.\n"
              f"inline constexpr unsigned short kBookshelfBooks[{len(books)}] = {{{', '.join(map(str, books))}}};\n"
+             f"// The items of #lectern_books: what a lectern holds.\n"
+             f"inline constexpr unsigned short kLecternBooks[{len(lectern_books)}] = {{{', '.join(map(str, lectern_books))}}};\n"
              f"// The items of #douses_campfires: what puts a campfire out at a click.\n"
              f"inline constexpr unsigned short kDousers[{len(dousers)}] = {{{', '.join(map(str, dousers))}}};\n"
+             f"// BrewingFuel: an item that is fuel to a brewing stand, and the brews one of it is good for (at a\n"
+             f"// speed of one).\n"
+             f"struct BrewingFuel {{\n    unsigned short item, uses;\n}};\n"
+             f"inline constexpr BrewingFuel kBrewingFuels[{len(fuels)}] = {{"
+             f"{', '.join(f'{{{item}, {uses}}}' for item, uses, _ in fuels)}}};\n"
              f"// JukeboxSong, by its id in minecraft:jukebox_song: lengthInTicks() and comparatorOutput.\n"
              f"struct JukeboxSong {{\n    unsigned short ticks;\n    unsigned char comparator;\n}};\n"
              f"inline constexpr JukeboxSong kJukeboxSongs[{len(songs)}] = {{\n")

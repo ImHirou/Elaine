@@ -579,8 +579,9 @@ BlockState Game::detector_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
                                            (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
                                                props::ender_chest::kFacingStride +
                                            (world::holds_water_source(state_for_client(at)) ? 0 : 1));
-        case block_kind::kCampfire:
-            return campfire_for_placement(pi, block, at);  // server/campfires.cpp
+        case block_kind::kCampfire: return campfire_for_placement(pi, block, at);  // server/campfires.cpp
+        case block_kind::kLectern:
+            return lectern_for_placement(pi, u, block);  // server/lecterns.cpp
         // ShulkerBoxBlock.getStateForPlacement: its lid away from the face it is put on (north, east, south, west, up, down).
         case block_kind::kShulkerBox: {
             static constexpr u8 kIndex[6] = {5, 4, 0, 2, 3, 1};  // by world::Direction: down, up, north, south, west, east

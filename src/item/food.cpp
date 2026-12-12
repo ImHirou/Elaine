@@ -201,6 +201,21 @@ bool is_bookshelf_book(u32 item) {
     return false;
 }
 
+bool is_lectern_book(u32 item) {
+    for (const u16 book : gf::kLecternBooks)
+        if (book == item) return true;
+    return false;
+}
+
+u32 brewing_fuel(const ItemStack& stack) {
+    if (stack.empty()) return 0;
+    if (UNLIKELY(stack.has_patch()) && patches().find(stack.patch(), component::kBrewingFuel).state == Patches::State::kRemoved)
+        return 0;
+    for (const gf::BrewingFuel& fuel : gf::kBrewingFuels)
+        if (fuel.item == stack.item()) return fuel.uses;
+    return 0;
+}
+
 bool douses_campfires(u32 item) {
     for (const u16 douser : gf::kDousers)
         if (douser == item) return true;

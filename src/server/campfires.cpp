@@ -169,22 +169,30 @@ void Game::tick_campfire(u32 chest) {
     if (changed) world_.mark_dirty(pos.x, pos.z);
 }
 
-// What ticks among the block entities that are a Chest and neither hopper nor crafter: jukeboxes and campfires,
-// in the order they were made - where their chunks tick (Level.shouldTickBlocksAt).
-void Game::tick_tickers() {
-    const usize n = tickers_.size();
-    bool holes = false;
-    for (usize i = 0; i < n; ++i) {
-        const u32 id = tickers_[i];
+// What ticks among the block entities that are a Chest and neither hopper nor crafter: jukeboxes, campfires and
+// brewing stands - in the order they were made, where their chunks tick (Level.shouldTickBlocksAt). `before`: only
+// the ones made before that chest, from where the last call of this tick stopped; ~0: all that are left, which
+// ends the tick's walk.
+void Game::tick_tickers(u32 before) {
+    for (; ticker_at_ < tickers_.size(); ++ticker_at_) {
+        const u32 id = tickers_[ticker_at_];
         if (id == kNone) {
-            holes = true;
+            ticker_holes_ = true;
             continue;
         }
         const Chest& c = chests_[id];
+        if (c.made >= before) return;
         // One with nothing to do costs this test: a jukebox that is silent, a campfire nothing lies on and
         // nothing has cooked on.
         if (c.ticker == Chest::kJukeboxTicker) {
             if (LIKELY(c.num[Chest::kSong] == 0)) continue;
+        } else if (c.ticker == Chest::kBrewingTicker) {
+            // (A stand that neither brews nor could begin to, has fuel or none to take, and whose bottles are
+            // the ones its block shows.)
+            const i32 bottles = (c.items[0].empty() ? 0 : 1) | (c.items[1].empty() ? 0 : 2) | (c.items[2].empty() ? 0 : 4);
+            if (LIKELY(c.num[Chest::kBrewTime] <= 0 && c.items[3].empty() && bottles == c.num[Chest::kBrewBottles] &&
+                       (c.num[Chest::kBrewFuel] > 0 || c.items[4].empty())))
+                continue;
         } else {
             bool idle = true;
             for (u32 slot = 0; slot < kCampfireSlots; ++slot)
@@ -195,15 +203,21 @@ void Game::tick_tickers() {
         if (UNLIKELY(!chunk || !chunk->ticking)) continue;
         if (c.ticker == Chest::kJukeboxTicker)
             tick_jukebox(id);
+        else if (c.ticker == Chest::kBrewingTicker)
+            tick_brewing_stand(id);
         else
             tick_campfire(id);
     }
-    if (UNLIKELY(holes)) {
+    if (before != ~0u) return;
+    // (The last call of a tick: every one has had its turn.)
+    if (UNLIKELY(ticker_holes_)) {
         usize kept = 0;
         for (const u32 id : tickers_)
             if (id != kNone) tickers_[kept++] = id;
         tickers_.resize(kept);
     }
+    ticker_at_ = 0;
+    ticker_holes_ = false;
 }
 
 }  // namespace server

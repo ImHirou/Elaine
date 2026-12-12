@@ -87,7 +87,11 @@ bool is_note_block_top(u32 item);  // #noteblock_top_instruments
 bool is_axe(u32 item);             // #axes
 bool is_washed_of_dye(u32 item);   // #cauldron_can_remove_dye
 bool is_bookshelf_book(u32 item);  // #bookshelf_books
-bool douses_campfires(u32 item);   // #douses_campfires
+bool is_lectern_book(u32 item);    // #lectern_books
+// ItemStack.get(DataComponents.BREWING_FUEL): the brews one of it is good for (BrewingFuel.uses), 0 for what is no
+// fuel to a brewing stand. (Its speed is one: mcgen holds every fuel to that.)
+u32 brewing_fuel(const ItemStack& stack);
+bool douses_campfires(u32 item);  // #douses_campfires
 // JukeboxSong.fromStack: the song of the stack's jukebox_playable - its id in minecraft:jukebox_song - with how
 // long it is (lengthInTicks) and what a comparator reads of it; false: the stack has none.
 struct Song {

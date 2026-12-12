@@ -57,6 +57,21 @@ float cooking_experience(std::string_view name);
 inline bool cookable(Cooker type, const ItemStack& s) { return cooking(type, s.item()).result != 0; }
 inline bool smeltable(const ItemStack& s) { return cookable(Cooker::kSmelting, s); }
 
+// ---- brewing (BrewingRecipe, PotionIngredient, BrewingFuel)
+// RecipeManager.getRecipeFor(RecipeType.BREWING, new BrewingInput(bottle, reagent)): what the reagent makes of the
+// bottle - an item and the potion it holds - where a recipe's input is the bottle's item with the potion its
+// potion_contents names (PotionsPredicate: one that has no potion matches none) and its reagent the reagent's item.
+struct Brewed {
+    u16 item = 0, potion = 0;
+};
+bool brewing(const ItemStack& bottle, const ItemStack& reagent, Brewed& out);
+// RecipePropertySet.BREWING_REAGENTS: the reagent of some recipe.
+bool brewing_reagent(const ItemStack& stack);
+// PotionIngredient.isPotionInput: RecipePropertySet.BREWING_INPUTS, or #brewing_potion_inputs - what a brewing
+// stand's three bottle slots take.
+bool potion_input(const ItemStack& stack);
+// (What is fuel to a brewing stand: item::brewing_fuel, item/food.hpp.)
+
 // ItemStack.has(DataComponents.COOKING_FUEL), and AbstractFurnaceBlockEntity.getBurnDuration: 0
 // for what does not burn; `fast`: in a smoker or a blast furnace. (A patch cannot set the
 // component - it is not among those the server reads - only remove it.)

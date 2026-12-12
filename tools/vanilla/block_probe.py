@@ -130,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2783,6 +2783,89 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (setblock(at(-2, 0, 3), "minecraft:water"), lock.sync(), b.select(0), b.use(at(-2, -1, 3))))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (clear(), setblock(at(-2, 0, 3), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    section("brewing")
+    if console and wanted():
+        at = place(83)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kBrewingStand", "kStone")
+        for slot in range(2, 9):
+            b.give(36 + slot, None)
+        idle(3)
+        stand = at(0, 1, 3)
+        water = 'id:"minecraft:potion",components:{"minecraft:potion_contents":{potion:"minecraft:water"}}'
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("a comparator and dust behind where the stand will be; B puts a brewing stand on the ground", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 5), "minecraft:redstone_wire"), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             lock.sync(), b.select(0), b.use(at(0, 0, 3))))
+        step("a hopper over it with dirt and nether wart: the wart is its reagent", ticks=12, shown=True,
+             action=lambda: setblock(at(0, 2, 3), 'minecraft:hopper{Items:[{Slot:0b,id:"minecraft:dirt",count:1},'
+                                                  '{Slot:1b,id:"minecraft:nether_wart",count:1}]}'))
+        step("a hopper beside it with dirt, blaze powder and two bottles of water: fuel, and a bottle a place", ticks=40,
+             shown=True, action=lambda: setblock(
+                 at(1, 1, 3), 'minecraft:hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:dirt",count:1},{Slot:1b,'
+                              'id:"minecraft:blaze_powder",count:1},{Slot:2b,%s},{Slot:3b,%s}]}' % (water, water)))
+        step("a hopper under it takes the bottles, and leaves the wart", ticks=30, shown=True,
+             action=lambda: (setblock(at(0, 2, 3), "minecraft:air"), setblock(at(1, 1, 3), "minecraft:air"), lock.sync(),
+                             setblock(at(0, 0, 3), "minecraft:hopper")))
+        step("the console clears the place", action=clear, ticks=6)
+        step("one that is eight ticks from done, with a bottle the reagent makes nothing of: the stand is heard", ticks=14,
+             shown=True, action=lambda: (
+                 setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"), setblock(at(0, 1, 5), "minecraft:redstone_wire"),
+                 lock.sync(),
+                 setblock(stand, 'minecraft:brewing_stand{BrewTime:8,Fuel:2,Items:[{Slot:0b,%s},{Slot:1b,id:"minecraft:glass_bottle",'
+                                 'count:1},{Slot:3b,id:"minecraft:nether_wart",count:1},{Slot:4b,id:"minecraft:blaze_powder",'
+                                 'count:3}]}' % water)))
+        step("the console destroys it: itself is gone, what it held lies there", ticks=4, shown=True,
+             action=lambda: setblock(stand, "minecraft:air destroy"))
+        step("the console clears the place", action=clear, ticks=6)
+        speed(rest_speed)
+
+    section("lectern")
+    if console and wanted():
+        at = place(84)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kLectern", "kStone")
+        page = lambda text: mc.nbt(text) + b"\x00"
+        b.give(36 + 2, "kWrittenBook", 1, {"kWrittenBookContent": mc.mc_str("Title") + b"\x00" + mc.mc_str("Author") + mc.varint(0) +
+                                           mc.varint(3) + page("one") + page("two") + page("three") + b"\x00"})
+        for slot in range(3, 9):
+            b.give(36 + slot, None)
+        idle(3)
+        desk = at(0, 2, 3)
+        button = lambda n: (b.c.send("container_button_click", mc.varint(b.window) + mc.varint(n)), lock.sync())
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("a stone with a lamp beside it and one under it, a comparator and dust on stones behind; B puts a lectern on the stone",
+             ticks=4, shown=True,
+             action=lambda: (fill(at(0, 1, 3), at(0, 1, 5), "minecraft:stone"), setblock(at(1, 1, 3), "minecraft:redstone_lamp"),
+                             setblock(at(0, 0, 3), "minecraft:redstone_lamp"), setblock(at(0, 2, 5), "minecraft:redstone_wire"),
+                             setblock(at(0, 2, 4), "minecraft:comparator[facing=north]"), lock.sync(), b.select(0),
+                             b.use(at(0, 1, 3))))
+        step("B lays a book of three pages on it: the comparator reads one", lambda: (b.select(2), b.use(desk)), ticks=6, shown=True)
+        step("B opens it and turns a page: a signal for two ticks, into the stone under it; the comparator reads eight", ticks=8,
+             shown=True, action=lambda: (b.use(desk), lock.sync(), button(2)))
+        step("...the last page: fifteen", lambda: button(2), ticks=8, shown=True)
+        step("...two pages back at once, and on again in the same tick", lambda: (button(100), button(101)), ticks=8, shown=True)
+        step("B takes the book: no book, no signal", lambda: button(3), ticks=6, shown=True)
+        step("the console clears the place", action=clear, ticks=6)
+        tagged = ('minecraft:lectern[has_book=true]{Book:{id:"minecraft:writable_book",components:{"minecraft:writable_book_content":'
+                  '{pages:["a","b","c","d"]}}},Page:2}')
+        step("one with a tag: a book and quill of four pages, open at the third - and a comparator behind it", ticks=6, shown=True,
+             action=lambda: (setblock(at(0, 1, 3), tagged), lock.sync(), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             setblock(at(0, 1, 5), "minecraft:redstone_wire")))
+        step("one whose state says no book though its tag has one: a comparator reads nothing, a click opens nothing", ticks=6,
+             shown=True, action=lambda: (setblock(at(2, 1, 3), tagged.replace("[has_book=true]", "")), lock.sync(),
+                                         setblock(at(2, 1, 4), "minecraft:comparator[facing=north]"),
+                                         setblock(at(2, 1, 5), "minecraft:redstone_wire"), lock.sync(), b.select(8),
+                                         b.use(at(2, 1, 3))))
+        step("the console destroys both: the book of the one that says it has one lies on it", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:air destroy"), setblock(at(2, 1, 3), "minecraft:air destroy")))
+        step("the console clears the place", action=clear, ticks=6)
         speed(rest_speed)
 
     section("tnt")

@@ -114,7 +114,7 @@ ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 
 
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
-    """`only`: the parts to play, by a word of their names - "anvil" and "stations" are the ones there are; the rest
+    """`only`: the parts to play, by a word of their names - "anvil", "stations", "brewing", "lectern"; the rest
     is one script."""
     steps: list[dict] = []
     lock = Lockstep(console_of(console))    # the game stands still but for the ticks of a step (pace.py)
@@ -325,11 +325,73 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("B closes the anvil and is creative again", lambda: (b.close(), lock.console(f"gamemode creative {name_b}")))
         step("B breaks the anvil", lambda: b.dig(at(0, 1, 2)), ticks=10)
 
+    # ---- a brewing stand (as the anvil: before the TNT, or alone)
+    def brewing() -> None:
+        water = {"kPotionContents": b"\x01" + varint(0) + b"\x00\x00\x00"}     # Potions.WATER, the first of its registry
+        stand = at(0, 1, 2)
+        step("B empties its hotbar and takes a brewing stand", lambda: (
+            [b.give(slot, None) for slot in range(36, 45)], b.give(36, "kBrewingStand"),
+            b.give(37, "kPotion", 1, water), b.give(38, "kPotion", 1, water), b.give(39, "kNetherWart", 3),
+            b.give(40, "kBlazePowder", 2), b.give(41, "kDirt", 5), b.give(42, "kGlassBottle", 4),
+            b.give(43, "kSplashPotion", 1, water)))
+        step("B places the brewing stand", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the brewing stand", lambda: b.use(stand))
+        step("B shift-clicks two bottles of water: one a place", lambda: (b.wclick(33, 0, QUICK_MOVE), b.wclick(34, 0, QUICK_MOVE)))
+        step("...glass bottles: one into the third place, the rest stay", lambda: b.wclick(38, 0, QUICK_MOVE))
+        step("...dirt: to the other half of the inventory", lambda: b.wclick(37, 0, QUICK_MOVE))
+        step("...blaze powder: the fuel", lambda: b.wclick(36, 0, QUICK_MOVE), ticks=3)
+        step("...nether wart: the reagent, and it brews", lambda: b.wclick(35, 0, QUICK_MOVE), ticks=12)
+        step("B takes the nether wart off: the brew is over", lambda: b.wclick(3, 0, PICKUP), ticks=4)
+        step("B puts one back with the right button: it begins anew", lambda: b.wclick(3, 1, PICKUP), ticks=6)
+        step("A opens the brewing stand too", lambda: a.use(stand), ticks=4)
+        step("B takes the glass bottle out and puts the splash potion there", ticks=4,
+             action=lambda: (b.wclick(2, 0, QUICK_MOVE), b.wclick(39, 0, QUICK_MOVE)))
+        step("both close", lambda: (b.close(), a.close()))
+        step("the console sets one that is five ticks from done, and B opens it", ticks=3, action=lambda: (
+            lock.console("setblock {} {} {} minecraft:brewing_stand{{BrewTime:5,Fuel:7,Items:[{{Slot:0b,id:\"minecraft:potion\","
+                         "components:{{\"minecraft:potion_contents\":{{potion:\"minecraft:water\"}}}}}},{{Slot:2b,id:"
+                         "\"minecraft:lingering_potion\",components:{{\"minecraft:potion_contents\":{{potion:"
+                         "\"minecraft:awkward\"}}}}}},{{Slot:3b,id:\"minecraft:nether_wart\",count:2}}]}}".format(*at(2, 1, 2))),
+            lock.sync(), b.use(at(2, 1, 2))))
+        step("it is done: the water is awkward, the awkward potion is as it was, the stand is heard", ticks=10)
+        step("B takes the awkward potion and closes", lambda: (b.wclick(0, 0, PICKUP), b.wclick(5, 0, PICKUP), b.close()))
+        # (Set to air, not broken: who picks up what a stand spills is chance.)
+        step("the console takes both stands away", ticks=4, action=lambda: [
+            lock.console("setblock {} {} {} minecraft:air".format(*pos)) for pos in (stand, at(2, 1, 2))])
+
+    # ---- a lectern (likewise)
+    def lectern() -> None:
+        button = lambda bot, n: (bot.c.send("container_button_click", varint(bot.window) + varint(n)), lock.sync())
+        page = lambda text: mc.nbt(text) + b"\x00"
+        written = {"kWrittenBookContent": mc.mc_str("Title") + b"\x00" + mc.mc_str("Author") + varint(0) + varint(3) +
+                   page("one") + page("two") + page("three") + b"\x00"}
+        writable = {"kWritableBookContent": varint(2) + mc.mc_str("first") + b"\x00" + mc.mc_str("second") + b"\x00"}
+        desk = at(0, 1, 2)
+        step("B empties its hotbar and takes a lectern and books", lambda: (
+            [b.give(slot, None) for slot in range(36, 45)], b.give(36, "kLectern"), b.give(37, "kWrittenBook", 1, written),
+            b.give(38, "kWritableBook", 1, writable), b.give(39, "kBook", 1), b.give(40, "kStone", 5)))
+        step("B places the lectern", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B clicks it with a stone, with a plain book, with an empty hand: nothing", ticks=4,
+             action=lambda: (b.select(4), b.use(desk), lock.sync(), b.select(3), b.use(desk), lock.sync(), b.select(8), b.use(desk)))
+        step("B lays the written book on it", lambda: (b.select(1), b.use(desk)), ticks=4)
+        step("B opens it: the book, resolved now, at its first page", lambda: b.use(desk), ticks=3)
+        step("A opens it too", lambda: a.use(desk), ticks=3)
+        step("B turns a page", lambda: button(b, 2), ticks=5)
+        step("...and another, and one more: there is none", lambda: (button(b, 2), button(b, 2)), ticks=5)
+        step("...a page back", lambda: button(b, 1), ticks=5)
+        step("...to the third at once, then to a page far beyond the book", lambda: (button(b, 102), button(b, 190)), ticks=5)
+        # (A click on its one slot - which its screen does not show - is not played: vanilla takes the book for it.)
+        step("a button there is none of", lambda: button(b, 7), ticks=3)
+        step("B takes the book: both screens close", lambda: button(b, 3), ticks=5)
+        step("B lays the book and quill on it and opens it", lambda: (b.select(2), b.use(desk), lock.sync(), b.use(desk)), ticks=4)
+        step("B turns its page", lambda: button(b, 2), ticks=5)
+        step("A breaks the lectern under B's screen: the book lies on it", lambda: a.dig(desk), ticks=10)
+
+    parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern}
     if only:                    # the parts that are played by themselves, where the bots stand
-        if any("anvil" in word for word in only):
-            anvil()
-        if any("station" in word for word in only):
-            stations()
+        for word, part in parts.items():
+            if any(word in asked for asked in only):
+                part()
         return finish()
 
     # ---- a chest
@@ -482,6 +544,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("A breaks the first ender chest under B's screen", lambda: a.dig(at(0, 1, 2)), ticks=10)
     anvil()
     stations()
+    brewing()
+    lectern()
     step("B takes TNT again", lambda: ([b.give(slot, None) for slot in range(36, 45)], b.give(42, "kTnt", 2),
                                        b.give(43, "kFlintAndSteel")))
     walk(b, ox + 0.5, oz + 0.5)
