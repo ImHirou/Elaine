@@ -4,7 +4,7 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (9)
+//     u8      version (10)
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -40,6 +40,7 @@
 //             they leave with it and come back with it), each
 //               the entity's uuid, f64 x3 where it is, f64 x3 how it moves, f32 x2 how it is turned,
 //               u8 flags (1 clear of who threw it, 2 it has had a tick, 4 nothing pulls it down), the stack it is shown as
+//     27 x    a stack of its ender chest (Player.enderChestInventory), by slot, as the inventory's are  - not before version 10
 //
 // Big-endian, like everything else that is kept (server/persist.cpp). Ids are this data version's
 // (world.json says which). The cursor and the crafting grids are not here: a player who leaves
@@ -93,10 +94,12 @@ struct PlayerData {
         ItemStack item;
     };
     std::vector<Pearl> pearls;
+    // What its ender chest holds: nothing where the file says nothing of it (of a version before 10).
+    ItemStack ender[Chest::kSlots];
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 9;
+inline constexpr u8 kPlayerVersion = 10;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;

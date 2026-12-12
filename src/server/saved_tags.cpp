@@ -70,6 +70,10 @@ struct ContainerTag {
     ItemStack items[Chest::kSlots];
     i32 lit_remaining = 0, lit_total = 0, cook = 0, cook_total = 0;
     float speed = 1.0f;
+    // Chest::num of the kinds that have numbers; of a jukebox, `resume`: the tag says how long its song has played.
+    i32 num[Chest::kNumbers] = {};
+    bool resume = false;
+    i64 song_ticks = 0;
     // CustomName, lock, RecipesUsed, components - and LootTable with LootTableSeed, of a chest that is
     // still to be filled: a nameless compound; empty for none of them
     base::ByteBuf rest;
@@ -86,8 +90,10 @@ struct ContainerTag {
 // `shelf`: a ShelfBlockEntity's tag - no BaseContainerBlockEntity, so no lock, no name and no loot table: its
 // stacks, and whether they lie at its bottom. `pot`: a DecoratedPotBlockEntity's - none of those either, but a loot
 // table; its one stack is `item`, and its sherds are kept.
-bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool pot, bool with_components, nbt::Tag components,
-                        ContainerTag& out, std::string& why) {
+// `kind`: the block's - a chiseled bookshelf, a jukebox and a campfire read numbers of their own, a jukebox its disc.
+bool read_container_tag(nbt::Tag tag, u32 kind, u32 slots, bool furnace, bool shelf, bool pot, bool with_components,
+                        nbt::Tag components, ContainerTag& out, std::string& why) {
+    if (kind == gen::block_kind::kChiseledBookshelf) out.num[Chest::kLastSlot] = -1;  // DEFAULT_LAST_INTERACTED_SLOT
     if (tag.type != nbt::kCompound) return true;  // (nothing to read: everything is its default)
     nbt::Writer w(out.rest);
     bool any = false;
@@ -194,6 +200,39 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool 
             return false;
         }
         if (v == item::Verdict::kOk) out.items[0] = std::move(stack);
+    }
+    // ChiseledBookShelfBlockEntity.loadAdditional: "input.getIntOr("last_interacted_slot", -1)".
+    if (const nbt::Tag last = tag.get("last_interacted_slot"); kind == gen::block_kind::kChiseledBookshelf && last.numeric())
+        out.num[Chest::kLastSlot] = last.as_int();
+    // JukeboxBlockEntity.loadAdditional: `RecordItem`, a stack, and - where the tag says it - how long its song
+    // has played.
+    if (kind == gen::block_kind::kJukebox) {
+        if (const nbt::Tag disc = tag.get("RecordItem"); disc.type == nbt::kCompound) {
+            ItemStack stack;
+            const item::Verdict v = item::stack_from_nbt(disc, stack, true);
+            if (v == item::Verdict::kUnsupported) {
+                why = "an item with components this server does not read";
+                return false;
+            }
+            if (v == item::Verdict::kOk) out.items[0] = std::move(stack);
+        }
+        if (const nbt::Tag ticks = tag.get("ticks_since_song_started"); ticks.numeric())
+            out.resume = true, out.song_ticks = ticks.as_long();
+    }
+    // CampfireBlockEntity.loadAdditional: `CookingTimes` and `CookingTotalTimes`, int arrays - as many of each as
+    // there are, four at most; none where the tag has no such array.
+    if (kind == gen::block_kind::kCampfire) {
+        const auto ints = [&](std::string_view name, i32* to) {
+            const nbt::Tag array = tag.get(name);
+            if (array.type != nbt::kIntArray) return;
+            u32 i = 0;
+            for (const nbt::Tag v : array.elements()) {
+                if (i >= 4) break;
+                to[i++] = v.as_int();
+            }
+        };
+        ints("CookingTimes", out.num + Chest::kCookProgress);
+        ints("CookingTotalTimes", out.num + Chest::kCookTotal);
     }
     // ShelfBlockEntity.loadAdditional: "input.getBooleanOr("align_items_to_bottom", false)" - kept where it is true.
     if (const nbt::Tag align = tag.get("align_items_to_bottom"); shelf && align.numeric() && align.as_int() != 0) {
@@ -462,13 +501,9 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
     if (!chest_kind(kind) && kind != gen::block_kind::kFurnace)
         return true;  // no block entity of this server's: nothing is loaded
     ContainerTag read;
-    const bool shelf = kind == gen::block_kind::kShelf, pot = kind == gen::block_kind::kDecoratedPot;
-    return read_container_tag(tag,
-                              pot                ? kPotSlots
-                              : shelf            ? kShelfSlots
-                              : chest_kind(kind) ? Chest::kSlots
-                                                 : Furnace::kSlots,
-                              !chest_kind(kind), shelf, pot, true, {}, read, why);
+    const bool shelf = bare_container(kind), pot = kind == gen::block_kind::kDecoratedPot;
+    return read_container_tag(tag, kind, chest_kind(kind) ? container_size(kind) : Furnace::kSlots, !chest_kind(kind), shelf, pot,
+                              true, {}, read, why);
 }
 
 Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_components, bool& changed, std::string& why) {
@@ -592,21 +627,23 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
     nbt::Doc kept;
     ContainerTag read;
-    const bool shelf = kind == gen::block_kind::kShelf, pot = kind == gen::block_kind::kDecoratedPot;
-    if (!read_container_tag(tag,
-                            pot     ? kPotSlots
-                            : shelf ? kShelfSlots
-                            : chest ? Chest::kSlots
-                                    : Furnace::kSlots,
-                            !chest, shelf, pot, with_components,
+    const bool shelf = bare_container(kind), pot = kind == gen::block_kind::kDecoratedPot;
+    if (!read_container_tag(tag, kind, chest ? container_size(kind) : Furnace::kSlots, !chest, shelf, pot, with_components,
                             with_components ? nbt::Tag{} : kept_entry(keep, "components", kept), read, why))
         return Loaded::kRefused;
     base::ByteBuf before, after;
     save_block_entity(pos.x, pos.y, pos.z, before);
     if (chest) {
         Chest& c = chests_[ref->data];
+        // (JukeboxBlockEntity.loadAdditional: a song that played to another disc stops.)
+        if (kind == gen::block_kind::kJukebox && !c.items[0].empty() &&
+            !item::same_item_same_components(read.items[0], c.items[0]))
+            jukebox_stop(ref->data);
         for (u32 i = 0; i < Chest::kSlots; ++i) c.items[i] = std::move(read.items[i]);
         machine_from_tag(c, tag);
+        if (kind == gen::block_kind::kChiseledBookshelf || kind == gen::block_kind::kCampfire)
+            for (u32 n = 0; n < Chest::kNumbers; ++n) c.num[n] = read.num[n];
+        if (kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(ref->data, read.song_ticks);
     } else {
         Furnace& f = furnaces_[ref->data];
         for (u32 i = 0; i < Furnace::kSlots; ++i) f.items[i] = std::move(read.items[i]);
@@ -619,7 +656,8 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
     if (changed) world_.mark_dirty(pos.x, pos.z);
     if (changed && shelf) container_changed(pos);  // (what it holds is seen: ShelfBlockEntity.setChanged)
-    if (changed && pot) {                          // (what a command made of it is shown: its update tag, sendBlockUpdated)
+    // (what a command made of it is shown: its update tag, sendBlockUpdated)
+    if (changed && (pot || kind == gen::block_kind::kCampfire)) {
         container_changed(pos);
         world_.block_changed(pos.x, pos.y, pos.z);
     }
@@ -697,13 +735,9 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     }
     ContainerTag read;
     std::string why;
-    const bool shelf = info.kind == gen::block_kind::kShelf, pot = info.kind == gen::block_kind::kDecoratedPot;
-    if (!read_container_tag(doc.root(),
-                            pot     ? kPotSlots
-                            : shelf ? kShelfSlots
-                            : chest ? Chest::kSlots
-                                    : Furnace::kSlots,
-                            !chest, shelf, pot, true, {}, read, why))
+    const bool shelf = bare_container(info.kind), pot = info.kind == gen::block_kind::kDecoratedPot;
+    if (!read_container_tag(doc.root(), info.kind, chest ? container_size(info.kind) : Furnace::kSlots, !chest, shelf, pot, true,
+                            {}, read, why))
         return false;
     u32 data;
     if (chest) {
@@ -711,6 +745,9 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         for (u32 i = 0; i < Chest::kSlots; ++i) chests_[data].items[i] = std::move(read.items[i]);
         chests_[data].keep = keep_tag({read.rest.data, read.rest.len});
         machine_from_tag(chests_[data], doc.root());
+        if (info.kind == gen::block_kind::kChiseledBookshelf || info.kind == gen::block_kind::kCampfire)
+            for (u32 n = 0; n < Chest::kNumbers; ++n) chests_[data].num[n] = read.num[n];
+        if (info.kind == gen::block_kind::kJukebox && read.resume) jukebox_resume(data, read.song_ticks);
     } else {
         data = new_furnace(pos, cooker_of(type));
         Furnace& f = furnaces_[data];
@@ -720,7 +757,8 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         f.keep = keep_tag({read.rest.data, read.rest.len});
     }
     world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
-    if (shelf) show_shelf(pos);
+    if (info.kind == gen::block_kind::kShelf) show_shelf(pos);
+    if (info.kind == gen::block_kind::kCampfire) show_items(pos);
     if (pot) show_pot(pos);
     world_.mark_dirty(pos.x, pos.z);  // (it is written as a chest from now on)
     return true;
@@ -862,6 +900,27 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         gen::block_kind::kShelf) {  // ShelfBlockEntity.saveAdditional: its stacks - a list, of none too - and how they lie
         items(chests_[ref->data].items, kShelfSlots);
         w.put_byte("align_items_to_bottom", kept.get("align_items_to_bottom") ? 1 : 0);
+    } else if (kind == gen::block_kind::kChiseledBookshelf) {
+        // ChiseledBookShelfBlockEntity.saveAdditional: its books - a list, of none too - and the slot touched last
+        items(chests_[ref->data].items, kBookshelfSlots);
+        w.put_int("last_interacted_slot", chests_[ref->data].num[Chest::kLastSlot]);
+    } else if (kind == gen::block_kind::kCampfire) {
+        // CampfireBlockEntity.saveAdditional: what lies on it, how long each has cooked and how long it takes
+        const Chest& c = chests_[ref->data];
+        items(c.items, kCampfireSlots);
+        w.put_int_array("CookingTimes", {c.num + Chest::kCookProgress, 4});
+        w.put_int_array("CookingTotalTimes", {c.num + Chest::kCookTotal, 4});
+    } else if (kind == gen::block_kind::kJukebox) {
+        // JukeboxBlockEntity.saveAdditional: its disc, if it has one, and how long a song that plays has played
+        const Chest& c = chests_[ref->data];
+        if (!c.items[0].empty()) {
+            w.begin_compound("RecordItem");
+            item::stack_to_nbt(c.items[0], w);
+            w.end_compound();
+        }
+        if (c.num[Chest::kSong] != 0) w.put_long("ticks_since_song_started", c.num[Chest::kSongTicks]);
+    } else if (kind == gen::block_kind::kEnderChest) {
+        // (EnderChestBlockEntity saves nothing of its own.)
     } else if (kind == gen::block_kind::kDecoratedPot) {
         // DecoratedPotBlockEntity.saveAdditional: its sherds, if any, and - "if (!trySaveLootTable(output))" - its stack, if any
         kept_as_is("sherds");

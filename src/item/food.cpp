@@ -195,6 +195,31 @@ bool is_washed_of_dye(u32 item) {
     return false;
 }
 
+bool is_bookshelf_book(u32 item) {
+    for (const u16 book : gf::kBookshelfBooks)
+        if (book == item) return true;
+    return false;
+}
+
+bool douses_campfires(u32 item) {
+    for (const u16 douser : gf::kDousers)
+        if (douser == item) return true;
+    return false;
+}
+
+Song song_by_id(u32 id) { return {id, gf::kJukeboxSongs[id].ticks, gf::kJukeboxSongs[id].comparator}; }
+
+bool song_of(const ItemStack& stack, Song& out) {
+    if (stack.empty()) return false;
+    const Patches::Found playable = effective(stack, component::kJukeboxPlayable);
+    if (playable.state != Patches::State::kSet) return false;
+    proto::Reader r(playable.value);
+    const u32 holder = r.varint();  // (a Holder: the song's id + 1 - one that is written out is not read)
+    if (!r.ok || holder == 0 || holder > std::size(gf::kJukeboxSongs)) return false;
+    out = song_by_id(holder - 1);
+    return true;
+}
+
 bool is_note_block_top(u32 item) {
     for (const u16 head : gf::kNoteTops)
         if (head == item) return true;

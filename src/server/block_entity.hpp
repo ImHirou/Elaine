@@ -54,6 +54,15 @@ struct Chest {
     u8 lid = kLidClosed;
     bool lid_ticking = false;  // an entry of Game::lids_
     float progress = 0, progress_o = 0;
+    // Of the block entities that are a few stacks and a few numbers (Game::numbered): a chiseled bookshelf's
+    // lastInteractedSlot [kLastSlot]; a jukebox's ticksSinceSongStarted [kSongTicks] and the song that plays, + 1
+    // [kSong: 0 while none does]; a campfire's cookingProgress [kCookProgress ..] and cookingTime [kCookTotal ..],
+    // a number a stack.
+    enum : u32 { kLastSlot = 0, kSongTicks = 0, kSong = 1, kCookProgress = 0, kCookTotal = 4, kNumbers = 8 };
+    i32 num[kNumbers] = {};
+    // An entry of Game::tickers_: a jukebox, a campfire - they tick in the order they were made.
+    enum : u8 { kNoTicker, kJukeboxTicker, kCampfireTicker };
+    u8 ticker = kNoTicker;
     // What else its tag says - CustomName, lock, components - as a tag: an entry of
     // Game::opaque_, ~0 for none.
     u32 keep = ~0u;

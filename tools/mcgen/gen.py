@@ -1919,6 +1919,7 @@ struct BlockInfo {
                                 // kFarmland: [0] the block it is again when it cannot stay (dirt)
                                 // kBrushable: [0] the block it is once it is brushed out, [1] the sound of a brush on it,
                                 //   [2] of the last stroke (which nothing plays: BrushableBlock.getBrushCompletedSound)
+                                // kCampfire: [0] what a tick in it takes of what lives (fireDamage)
                                 // kBed: [0] its BedRule where it stands (bed_rule::*), [1] how high one lies in it, in
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
@@ -2275,6 +2276,12 @@ namespace proto::gen {
             if len(cakes) != 1 or b["id"] not in tagged("candles"):
                 die(f"{name}: a candle with {len(cakes)} cakes, or one that is not in #candles")
             alt = [default_of(cakes[0]), 0, 0]
+        elif own_kind == "kCampfire":
+            # CampfireBlock: alt = [fireDamage - what a tick in it takes of what lives]. isLitCampfire and canLight
+            # ask #campfires of what has `lit` and `waterlogged`: the class.
+            if b["id"] not in tagged("campfires") or not 0 < gb["fields"]["fireDamage"] < 0x10000:
+                die(f"{name}: a campfire that is not in #campfires, or whose fireDamage is none")
+            alt = [gb["fields"]["fireDamage"], 0, 0]
         elif own_kind == "kCandleCake":
             if b["id"] not in tagged("candle_cakes"):
                 die(f"{name}: a candle cake that is not in #candle_cakes")

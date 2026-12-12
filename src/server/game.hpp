@@ -60,7 +60,20 @@ bool chat_allowed(std::string_view s);
 constexpr bool chest_kind(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
-           kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox || kind == k::kDecoratedPot;
+           kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox || kind == k::kDecoratedPot ||
+           kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox || kind == k::kCampfire;
+}
+// ...of those, the ones whose block entity is no BaseContainerBlockEntity: stacks that are seen, or none at all - no
+// name, no lock, no loot table.
+constexpr bool bare_container(u32 kind) {
+    namespace k = proto::gen::block_kind;
+    return kind == k::kShelf || kind == k::kChiseledBookshelf || kind == k::kEnderChest || kind == k::kJukebox ||
+           kind == k::kCampfire;
+}
+// ...and the ones that keep numbers beside their stacks (Chest::num): a record of their own on disk.
+constexpr bool numbered(u32 kind) {
+    namespace k = proto::gen::block_kind;
+    return kind == k::kChiseledBookshelf || kind == k::kJukebox || kind == k::kCampfire;
 }
 // ItemStack.getHoverName: the stack's custom name, or its item's (server/commands.cpp). `custom_name`: it is the
 // stack's CUSTOM_NAME.
@@ -224,6 +237,10 @@ class Game {
         u32 open_data[2] = {kNone, kNone};
         u64 take_sound_tick = kNever;  // a station's lastSoundTime: the tick its menu last sounded a result taken
         bool open_counted = false;     // ...and whether they count it among their openers (startOpen: not a spectator)
+        // Player.enderChestInventory (PlayerEnderChestContainer): what an ender chest shows this player, whichever
+        // one it opens - and whether the menu that is open shows it (open_data[0] is then the chest whose lid is up).
+        ItemStack ender[Chest::kSlots];
+        bool open_ender = false;
         // What is on disk of this player (save_player): the tick it was last looked at for
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
@@ -1247,6 +1264,41 @@ class Game {
     bool brush_hit(u32 pi, world::ClipHit& hit);
     Used use_brush(u32 pi, u32 hand);
     void brush_tick(u32 pi, u32 hand, i32 remaining);
+    // ---- the chiseled bookshelf (server/bookshelves.cpp)
+    static constexpr u32 kBookshelfSlots = 6;  // ChiseledBookShelfBlockEntity.MAX_BOOKS_IN_STORAGE
+    Used use_bookshelf(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
+                       u32 hand);
+    void bookshelf_slot_changed(proto::BlockPos pos, u32 slot);
+    u32 bookshelf_output_signal(proto::BlockPos pos) const;
+    // ---- the ender chest (server/ender_chests.cpp)
+    Used use_ender_chest(u32 pi, proto::BlockPos pos, u32 hand);
+    // ---- the jukebox (server/jukeboxes.cpp)
+    static constexpr u32 kJukeboxSlots = 1;  // ContainerSingleItem
+    Used use_jukebox(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    void jukebox_set_item(u32 chest, ItemStack stack);
+    void jukebox_stop(u32 chest);
+    void jukebox_song_changed(u32 chest);
+    void jukebox_pop_out(u32 chest);
+    void jukebox_removed(u32 chest, bool spill);
+    void jukebox_resume(u32 chest, i64 ticks);
+    void jukebox_placed(proto::BlockPos pos);
+    void tick_jukebox(u32 chest);
+    bool jukebox_plays(proto::BlockPos pos) const;
+    u32 jukebox_output_signal(proto::BlockPos pos) const;
+    // ---- campfires (server/campfires.cpp)
+    static constexpr u32 kCampfireSlots = 4;  // CampfireBlockEntity.NUM_SLOTS
+    world::BlockState campfire_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    world::BlockState campfire_update_shape(world::BlockState state, u32 dir, world::BlockState neighbour) const;
+    Used use_campfire(u32 pi, proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, const ItemStack& held,
+                      u32 hand);
+    bool campfire_can_light(world::BlockState state) const;
+    void campfire_takes_water(world::BlockState state, proto::BlockPos pos);
+    void campfire_entity_inside(u32 row, world::BlockState state, const world::BlockInfo& info);
+    void tick_campfire(u32 chest);
+    // What a client is shown of a block entity whose stacks are seen (getUpdateTag: "saveAllItems(output, items, true)").
+    void show_items(proto::BlockPos pos);
+    // The block entities of chests_ that tick and are no hopper, crafter or lid: jukeboxes and campfires.
+    void tick_tickers();
     // ---- the decorated pot (server/decorated_pots.cpp)
     static constexpr u32 kPotSlots = 1;  // ContainerSingleItem
     world::BlockState pot_for_placement(u32 pi, proto::BlockPos at) const;
@@ -2114,6 +2166,7 @@ class Game {
     std::vector<MovingPiston> moving_;
     std::vector<u32> moving_free_, moving_order_;
     std::vector<u32> crafter_order_;  // the crafters, likewise (CrafterBlockEntity.serverTick)
+    std::vector<u32> tickers_;        // ...and the jukeboxes and campfires (tick_tickers)
     std::vector<u32> hopper_order_;   // the hoppers (entries of chests_) in the order they were made: the order they tick in
     std::vector<world::BlockState> piston_scratch_;
     std::vector<entity::Handle> piston_entities_;
@@ -2182,7 +2235,8 @@ class Game {
     // Menu titles, as the text components vanilla sends (text::transcode), and update_recipes.
     std::vector<u8> title_stations_[kStationCount];
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_anvil_, title_barrel_,
-        title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_;
+        title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_,
+        title_ender_chest_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

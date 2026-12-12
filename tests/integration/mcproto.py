@@ -1204,7 +1204,7 @@ COMPONENT_READERS = {
     "kSuspiciousStewEffects": lambda r: [(r.varint(), r.svarint()) for _ in range(r.varint())],
     "kFireworkExplosion": _firework_explosion,
     "kFireworks": lambda r: (r.varint(), [_firework_explosion(r) for _ in range(r.varint())]),
-    "kInstrument": _holder_reference, "kPaintingVariant": _holder_reference,
+    "kInstrument": _holder_reference, "kPaintingVariant": _holder_reference, "kJukeboxPlayable": _holder_reference,
     "kBannerPatterns": lambda r: [(_holder_reference(r), r.varint()) for _ in range(r.varint())],
     "kBlockState": lambda r: {r.str(): r.str() for _ in range(r.varint())},
     # Text and NBT: a text component is a tag (ComponentSerialization.STREAM_CODEC), read here as

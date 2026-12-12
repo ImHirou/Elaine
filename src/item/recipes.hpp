@@ -10,7 +10,7 @@
 // Not here: the recipe kinds that compute their result from components - dyed armour, banner
 // copies, book copies, fireworks, map extending, repairing, shield decoration, tipped arrows,
 // decorated pots (crafting_special_* and friends: 31 of the 1266 crafting recipes). A grid that
-// holds one of those makes nothing. And brewing, and what a campfire cooks. (Stonecutting and
+// holds one of those makes nothing. And brewing. (Stonecutting and
 // smithing are item/stations.hpp, with what the other menus without a block entity make.)
 //
 // Lookup cost is what matters: a grid is matched on every change of it (a click), a furnace asks
@@ -29,10 +29,11 @@ namespace item {
 // The RecipeType of an AbstractCookingRecipe, which is also what tells the three furnaces apart
 // (AbstractFurnaceBlockEntity's recipeType): a furnace smelts, a smoker smokes, a blast furnace
 // blasts. The values are the generated tables' (recipe::Cooker).
-enum class Cooker : u8 { kSmelting, kSmoking, kBlasting };
+// (kCampfire: CampfireCookingRecipe - what lies on a campfire; no furnace is of that kind.)
+enum class Cooker : u8 { kSmelting, kSmoking, kBlasting, kCampfire };
 // #fast_cooking (data/minecraft/predicate/block/fast_cooking): a smoker and a blast furnace burn
 // a fuel in half the time and cook twice as fast with it (mcgen holds every fuel to that).
-constexpr bool fast_cooking(Cooker c) { return c != Cooker::kSmelting; }
+constexpr bool fast_cooking(Cooker c) { return c == Cooker::kSmoking || c == Cooker::kBlasting; }
 
 // A cooking recipe (SmeltingRecipe, SmokingRecipe, BlastingRecipe): what one `item` turns into.
 struct Smelting {

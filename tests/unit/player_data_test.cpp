@@ -99,6 +99,12 @@ Bytes head9(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw,
     out[0] = 9;
     return out;
 }
+// Version 10: and behind those what its ender chest holds.
+Bytes head10(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes out = head2(flags, mode, prev, x, y, z, yaw, pitch, selected);
+    out[0] = 10;
+    return out;
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -203,17 +209,22 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     pearl.flags = 3;
     pearl.item = item::ItemStack(it::kEnderPearl, 1);
     d.pearls.push_back(pearl);
+    // Its ender chest: three stones in the sixth slot, a used spear in the last.
+    d.ender[5] = item::ItemStack(it::kStone, 3);
+    d.ender[26] = stack_of(kUsedSpear);
+    Bytes ender;
+    for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
                          f64(-9.75) + f64(0.5) + f64(-1.25) + f64(0.0) + f32(90.0f) + f32(-45.5f) + Bytes{3} +
                          plain(it::kEnderPearl, 1);
     const Bytes rest = Bytes{40, 3} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
-                       f32(0.25f) + be32(200) + be32(260) + pearls;
+                       f32(0.25f) + be32(200) + be32(260) + pearls + ender;
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head9(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head10(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -266,7 +277,26 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.pearls[0].pitch, -45.5f);
     EXPECT_EQ(back.pearls[0].flags, 3);
     EXPECT_TRUE(item::matches(back.pearls[0].item, pearl.item));
+    for (u32 i = 0; i < 27; ++i) EXPECT_TRUE(item::matches(back.ender[i], d.ender[i])) << "ender slot " << i;
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before the ender chest says nothing of one: it is empty. And what is no stack is no file.
+TEST(PlayerData, AnOlderFileHasNoEnderChest) {
+    PlayerData d;
+    d.ender[3] = item::ItemStack(it::kStone, 1);  // must not survive the read
+    const Bytes body = stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0) + f32(0.0f) +
+                       Bytes{0} + Bytes{0, 0} + be32(0) + f32(0.0f) + be32(0) + be32(0) + Bytes{0};
+    ASSERT_TRUE(read_player(head9(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d));
+    for (const item::ItemStack& s : d.ender) EXPECT_TRUE(s.empty());
+    Bytes chest;
+    for (u32 i = 0; i < 27; ++i) chest = chest + (i == 26 ? plain(it::kDirt, 7) : kEmpty);
+    ASSERT_TRUE(read_player(head10(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + chest, d));
+    EXPECT_TRUE(item::matches(d.ender[26], item::ItemStack(it::kDirt, 7)));
+    EXPECT_FALSE(read_player(head10(0, 0, 0, 0, 64, 0, 0, 0, 0) + body, d)) << "cut short";
+    EXPECT_FALSE(read_player(head10(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + chest + kEmpty, d)) << "something behind it";
+    chest.pop_back();
+    EXPECT_FALSE(read_player(head10(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + chest, d)) << "a stack cut short";
 }
 
 // A file of before anything flew says nothing of pearls: the player has none in the air. And what is no pearl is

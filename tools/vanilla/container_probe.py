@@ -67,7 +67,7 @@ from mcproto import ITEM, varint  # noqa: E402
 MENU = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "container_close",
         "container_set_data", "open_screen"}
 # What a chest of any kind and a barrel are heard as: at a pitch that is drawn.
-LID_SOUNDS = {v for k, v in mc.SOUND.items() if k.startswith(("kBlockChest", "kBlockCopperChest", "kBlockBarrel"))}
+LID_SOUNDS = {v for k, v in mc.SOUND.items() if k.startswith(("kBlockChest", "kBlockCopperChest", "kBlockBarrel", "kBlockEnderChest"))}
 WORLD = {"block_update", "section_blocks_update", "block_event", "sound", "explode", "block_entity_data", "level_event"}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "move_entity_pos", "move_entity_pos_rot", "entity_position_sync",
           "set_entity_motion", "swing_animation", "bundle_delimiter"}
@@ -465,6 +465,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B places a waxed oxidized copper chest again", lambda: (b.select(3), b.use(at(0, 0, 2))))
     step("B places a waxed new one beside the waxed", lambda: (b.select(5), b.use(at(1, 0, 2))))
     step("B breaks the waxed pair", lambda: (b.dig(at(0, 1, 2)), b.dig(at(1, 1, 2))))
+    # ---- ender chests: two blocks and one content - its opener's own
+    step("B takes ender chests and stone", lambda: ([b.give(slot, None) for slot in range(36, 45)], b.give(36, "kEnderChest", 2),
+                                                    b.give(37, "kStone", 20)))
+    step("B places an ender chest", lambda: (b.select(0), b.use(at(0, 0, 2))))
+    step("B opens the ender chest", lambda: b.use(at(0, 1, 2)))
+    step("B shift-clicks its stone into the ender chest", lambda: b.wclick(55, 0, QUICK_MOVE))
+    step("A opens the ender chest too: its own, which is empty", lambda: a.use(at(0, 1, 2)))
+    step("both keep the ender chest open for 12 ticks", ticks=12)
+    step("B closes the ender chest", b.close)
+    step("A closes the ender chest", a.close)
+    step("B places a second ender chest", lambda: b.use(at(1, 0, 2)))
+    step("B opens the second ender chest: its stone is in it", lambda: b.use(at(1, 1, 2)))
+    step("B takes half of the stone out of the second ender chest and closes", lambda: (b.wclick(0, 1, PICKUP), b.close()))
+    step("B breaks the second ender chest, and opens the first", lambda: (b.dig(at(1, 1, 2)), b.use(at(0, 1, 2))))
+    step("A breaks the first ender chest under B's screen", lambda: a.dig(at(0, 1, 2)), ticks=10)
     anvil()
     stations()
     step("B takes TNT again", lambda: ([b.give(slot, None) for slot in range(36, 45)], b.give(42, "kTnt", 2),

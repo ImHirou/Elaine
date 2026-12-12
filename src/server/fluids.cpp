@@ -211,6 +211,8 @@ bool Game::place_liquid(BlockPos pos, BlockState state, FluidState held) {
     if (!(st::kFluidFacts[state] & (st::kTakesWater | st::kCreativeOnly))) return false;
     if (info.kind == block_kind::kCandle)  // CandleBlock.placeLiquid: a lit one is put out by it
         candle_takes_water(state, pos);
+    else if (info.kind == block_kind::kCampfire)  // CampfireBlock.placeLiquid: the same, and heard (server/campfires.cpp)
+        campfire_takes_water(state, pos);
     else
         set_block(pos, static_cast<BlockState>(state - info.wet_stride));
     schedule_fluid_tick(pos, fluid::kWater, fluid_rules(fluid::kWaterFamily).tick_delay);

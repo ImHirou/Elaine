@@ -8,7 +8,6 @@
 //   CakeBlock (useItemOn: the candle; eat), FlintAndSteelItem.useOn, FireChargeItem.useOn
 //
 // What is NOT here:
-//   * a campfire (CampfireBlock.canLight): its class is not ported;
 //   * the smoke of a candle that is put out: Level.addParticle, which a server does not send.
 #include "server/game.hpp"
 #include "world/shapes.hpp"
@@ -122,13 +121,16 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
     const BlockState state = state_for_client(u.pos);
     const BlockInfo& info = world::block_info_of(state);
     const bool candle = info.kind == block_kind::kCandle && !world::fluid_of(state);
-    const bool lights = (candle || info.kind == block_kind::kCandleCake) && !candle_lit(state, info);
+    const bool campfire = campfire_can_light(state);  // (CampfireBlock.canLight: server/campfires.cpp)
+    const bool lights = campfire || ((candle || info.kind == block_kind::kCandleCake) && !candle_lit(state, info));
     // What is lit, where, and as what: the candle - or the fire, in the block the face looks into.
     const BlockPos at = lights ? u.pos
                                : BlockPos{u.pos.x + world::kStepX[u.direction], u.pos.y + world::kStepY[u.direction],
                                           u.pos.z + world::kStepZ[u.direction]};
     if (!lights && !fire_can_be_placed_at(at)) return Used::kPass;
-    const BlockState lit = lights ? with_lit(state, info, true) : fire_state(at);
+    const BlockState lit = campfire ? static_cast<BlockState>(state - props::campfire::kLitStride)
+                           : lights ? with_lit(state, info, true)
+                                    : fire_state(at);
     const double x = at.x + 0.5, y = at.y + 0.5, z = at.z + 0.5;
     if (held.info().kind == gen::item_kind::kFlintAndSteel) {
         // "level.playSound(player, pos, FLINTANDSTEEL_USE, BLOCKS, 1.0F, random.nextFloat() * 0.4F + 0.8F)": its own

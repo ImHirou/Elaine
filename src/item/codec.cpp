@@ -1037,11 +1037,13 @@ Verdict from(u32 type, Tag t, Out& out) {
             return kOk;
         }
         case component::kInstrument:
+        case component::kJukeboxPlayable:
         case component::kPaintingVariant: {  // a Holder: the entry's name - or the entry itself, which is not read
             if (t.type == nbt::kCompound) return kNotRead;
             u32 id;
-            const Names names =
-                type == component::kInstrument ? Names(reg::instrument::kNames) : Names(reg::painting_variant::kNames);
+            const Names names = type == component::kInstrument        ? Names(reg::instrument::kNames)
+                                : type == component::kJukeboxPlayable ? Names(reg::jukebox_song::kNames)
+                                                                      : Names(reg::painting_variant::kNames);
             if (!as_entry(t, names, id)) return kBad;
             out.varint(id + 1);
             return kOk;
@@ -1445,6 +1447,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         }
         case component::kInstrument: w.put_string(name, reg::instrument::kNames[in.varint() - 1]); break;
         case component::kPaintingVariant: w.put_string(name, reg::painting_variant::kNames[in.varint() - 1]); break;
+        case component::kJukeboxPlayable: w.put_string(name, reg::jukebox_song::kNames[in.varint() - 1]); break;
         case component::kBannerPatterns: {
             const u32 n = in.varint();
             w.begin_list(name, n ? nbt::kCompound : nbt::kEnd, n);

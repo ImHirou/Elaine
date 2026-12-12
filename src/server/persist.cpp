@@ -108,6 +108,13 @@ u32 Game::new_chest(BlockPos pos) {
         chests_[data].triggered = (state - world::block_info_of(state).first_state) % 2 == 0;
         crafter_order_.push_back(data);
     }
+    // A chiseled bookshelf's: no slot was touched yet (DEFAULT_LAST_INTERACTED_SLOT). A jukebox's, a campfire's: it ticks.
+    const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
+    if (kind == block_kind::kChiseledBookshelf) chests_[data].num[Chest::kLastSlot] = -1;
+    if (kind == block_kind::kJukebox || kind == block_kind::kCampfire) {
+        chests_[data].ticker = kind == block_kind::kJukebox ? Chest::kJukeboxTicker : Chest::kCampfireTicker;
+        tickers_.push_back(data);
+    }
     return data;
 }
 
@@ -151,6 +158,9 @@ void Game::free_block_entity(u32 kind, u32 data) {
                 if (entry == data) entry = kNone;
         if (chests_[data].lid_ticking)  // (a shulker box whose lid was moving)
             for (u32& entry : lids_)
+                if (entry == data) entry = kNone;
+        if (chests_[data].ticker != Chest::kNoTicker)
+            for (u32& entry : tickers_)
                 if (entry == data) entry = kNone;
         chests_[data] = {};
         chest_free_.push_back(data);
@@ -222,6 +232,7 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
         put_block_entity(out, be.xz, be.y, be.type,
                          opaque                                                        ? kKept
                          : kind == block_kind::kHopper || kind == block_kind::kCrafter ? kMachine
+                         : numbered(kind)                                              ? kNumbered
                          : chest_kind(kind)                                            ? kChest
                          : sign_kind(kind)                                             ? kSign
                          : kind == block_kind::kConduit                                ? kConduit
@@ -268,6 +279,11 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
                 p = put_u8(p, chest.crafting);
                 out.commit(put_u8(p, chest.triggered ? 1 : 0));
             }
+            if (numbered(kind)) {  // kNumbered
+                u8* p = out.reserve(4 * Chest::kNumbers);
+                for (const i32 v : chest.num) p = put_be32(p, static_cast<u32>(v));
+                out.commit(p);
+            }
             kept(chest.keep);
         } else {
             const Furnace& f = furnaces_[be.data];
@@ -308,6 +324,7 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
         if (!tag.empty() && adopt_kept_block_entity(pos, state, type, tag)) continue;
         if (tag.empty() && chest_kind(info.kind)) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_chest(pos));
+            if (info.kind == block_kind::kCampfire) show_items(pos);
             if (info.kind == block_kind::kShelf) show_shelf(pos);
             if (info.kind == block_kind::kDecoratedPot) show_pot(pos);
         } else if (tag.empty() && info.kind == block_kind::kFurnace) {
@@ -360,7 +377,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             // components) is made ours here, where the item codecs may be used - if it can be.
             if (r.ok && fits && !adopt_kept_block_entity(pos, state, type, tag))
                 world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
-        } else if (record == kChest || record == kMachine) {
+        } else if (record == kChest || record == kMachine || record == kNumbered) {
             Chest chest;
             stacks(chest.items, Chest::kSlots);
             if (record == kMachine) {
@@ -369,6 +386,8 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                 chest.crafting = r.u8v();
                 chest.triggered = r.u8v() != 0;
             }
+            if (record == kNumbered)
+                for (i32& v : chest.num) v = static_cast<i32>(r.be32());
             const std::span<const u8> tag = r.bytes(r.varint());
             if (!r.ok || !fits || !chest_kind(kind)) continue;
             const u32 data = new_chest(pos);
@@ -379,8 +398,20 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
                     chests_[data].disabled = chest.disabled & 0x1FF, chests_[data].crafting = chest.crafting,
                     chests_[data].triggered = chest.triggered;
             }
+            if (record == kNumbered && numbered(kind)) {
+                for (u32 n = 0; n < Chest::kNumbers; ++n) chests_[data].num[n] = chest.num[n];
+                // What no game leaves there is not taken: a slot that is none, a song no disc of it has, a time
+                // that is negative.
+                if (kind == block_kind::kChiseledBookshelf)
+                    chests_[data].num[Chest::kLastSlot] = std::clamp(chest.num[Chest::kLastSlot], -1, 5);
+                if (kind == block_kind::kJukebox) {
+                    chests_[data].num[Chest::kSong] = chests_[data].num[Chest::kSongTicks] = 0;
+                    if (chest.num[Chest::kSong] != 0) jukebox_resume(data, std::max(chest.num[Chest::kSongTicks], 0));
+                }
+            }
             chests_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+            if (kind == block_kind::kCampfire) show_items(pos);
             if (kind == block_kind::kShelf) show_shelf(pos);  // what it holds, for the chunk's packet
             if (kind == block_kind::kDecoratedPot) show_pot(pos);
         } else if (record == kFurnace || record == kFurnaceV1) {

@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1256 blocks today. This file is that list, block class by block class,
+of what is **done**: 1261 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -484,7 +484,7 @@ Needs: The menu classes and their recipes: `AnvilMenu`, `GrindstoneMenu`, `LoomM
 - [x] **StonecutterBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
   stonecutter
 
-## 9. Block entities: containers (42 of 49 blocks)
+## 9. Block entities: containers (47 of 49 blocks)
 
 Needs: The chest's machinery again - a block entity with stacks, a menu, what the client is told - plus each one's own tick or rule: hoppers move items, shulker boxes keep theirs when broken (stacks inside stacks).
 
@@ -494,7 +494,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   acacia_shelf, bamboo_shelf, birch_shelf, cherry_shelf, crimson_shelf, dark_oak_shelf, jungle_shelf, mangrove_shelf, oak_shelf, pale_oak_shelf, poplar_shelf, spruce_shelf, warped_shelf
 - [x] **CopperChestBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `shouldChangedStateKeepBlockEntity`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   waxed_copper_chest, waxed_exposed_copper_chest, waxed_weathered_copper_chest, waxed_oxidized_copper_chest
-- [ ] **CampfireBlock** (2, *block entity*) - `entityInside`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `onProjectileHit`, `triggerEvent`, `updateShape`, `useItemOn`  
+- [x] **CampfireBlock** (2, *block entity*) - `entityInside`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `onProjectileHit`, `triggerEvent`, `updateShape`, `useItemOn`  
   campfire, soul_campfire
 - [x] **BarrelBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `tick`, `triggerEvent`, `useWithoutItem`  
   barrel
@@ -502,7 +502,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   blast_furnace
 - [ ] **BrewingStandBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `triggerEvent`, `useWithoutItem`  
   brewing_stand
-- [ ] **ChiseledBookShelfBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
+- [x] **ChiseledBookShelfBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   chiseled_bookshelf
 - [x] **CrafterBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `setPlacedBy`, `tick`, `triggerEvent`, `useWithoutItem`  
   crafter
@@ -510,11 +510,11 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
   dispenser
 - [x] **DropperBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `tick`, `triggerEvent`, `useWithoutItem`  
   dropper
-- [ ] **EnderChestBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
+- [x] **EnderChestBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   ender_chest
 - [x] **HopperBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `entityInside`, `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`, `triggerEvent`, `useWithoutItem`  
   hopper
-- [ ] **JukeboxBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
+- [x] **JukeboxBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getMenuProvider`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   jukebox
 - [ ] **LecternBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `useItemOn`, `useWithoutItem`  
   lectern

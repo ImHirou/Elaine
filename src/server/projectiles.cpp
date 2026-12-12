@@ -752,6 +752,12 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
         case block_kind::kCandleCake:  // AbstractCandleBlock.onProjectileHit: "setLit(level, state, pos, true)"
             if (burns) light_candle(state, pos);
             break;
+        case block_kind::kCampfire:
+            // CampfireBlock.onProjectileHit: what burns lights one that is out and dry - "mayInteract": where its
+            // shooter may build.
+            if (burns && !adventurer && campfire_can_light(state))
+                set_block(pos, static_cast<BlockState>(state - gen::props::campfire::kLitStride));
+            break;
         case block_kind::kChorusFlower: {
             // ChorusFlowerBlock.onProjectileHit: "mayInteract && mayBreak" - Projectile.canBreakBlockInAdventureMode:
             // nobody's where the world is not an adventure, a player's who is no adventurer - "destroyBlock(pos, true)".

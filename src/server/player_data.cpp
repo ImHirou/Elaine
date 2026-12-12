@@ -75,6 +75,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         out.commit(proto::put_u8(p, pearl.flags));
         item::write_untrusted(out, pearl.item);
     }
+    for (const ItemStack& s : d.ender) item::write_untrusted(out, s);
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -223,6 +224,14 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             if (!whole) return false;
             if (v == item::Verdict::kOk && !pearl.item.empty())
                 out.pearls.push_back(std::move(pearl));  // (one that is nothing: left out)
+        }
+    }
+    for (ItemStack& s : out.ender) s = {};
+    if (version >= 10) {
+        for (ItemStack& s : out.ender) {
+            const item::Verdict v = item::read_untrusted(r, s);
+            if (!r.ok || v == item::Verdict::kMalformed) return false;
+            if (v == item::Verdict::kUnsupported) s = {};
         }
     }
     return r.done();

@@ -291,6 +291,7 @@ void Game::run(const std::atomic<bool>& stop) {
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty())) tick_hoppers();
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
+            if (UNLIKELY(!tickers_.empty())) tick_tickers();
             if (UNLIKELY(!lids_.empty())) tick_shulker_boxes();
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
             if (UNLIKELY(!editing_signs_.empty())) tick_signs();
@@ -565,6 +566,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         if (saved->on_ground) ents_.flags[pi] |= entity::flag::kOnGround;
         p.flying = saved->flying;
         for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved->items[i]);
+        for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved->ender[i]);
         p.menu.inv.selected = saved->selected;
         // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
         // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
@@ -947,6 +949,7 @@ void Game::save_player(u32 pi) {
     d.prev_mode = p.prev_mode;
     d.selected = p.menu.inv.selected;
     for (u32 i = 0; i < inv::kSize; ++i) d.items[i] = p.menu.inv.items[i];
+    for (u32 i = 0; i < Chest::kSlots; ++i) d.ender[i] = p.ender[i];
     player_scratch_.clear();
     ents_.attrs.save(ents_.slot[pi], player_scratch_);  // (borrowed for a moment: AttributeMap.pack)
     d.attributes.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);

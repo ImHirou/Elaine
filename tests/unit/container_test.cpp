@@ -243,6 +243,11 @@ TEST(Recipes, ThreeCookers) {
     EXPECT_EQ(item::cooking(Cooker::kBlasting, it::kIronOre).ticks, 200);
     EXPECT_EQ(item::cooking(Cooker::kBlasting, it::kCobblestone).result, 0u);
     EXPECT_EQ(item::cooking(Cooker::kBlasting, it::kBeef).result, 0u);
+    // A campfire cooks what a smoker does, in six hundred ticks - and no ore.
+    EXPECT_EQ(item::cooking(Cooker::kCampfire, it::kBeef).result, it::kCookedBeef);
+    EXPECT_EQ(item::cooking(Cooker::kCampfire, it::kBeef).ticks, 600);
+    EXPECT_EQ(item::cooking(Cooker::kCampfire, it::kIronOre).result, 0u);
+    EXPECT_FALSE(item::fast_cooking(Cooker::kCampfire));
     EXPECT_EQ(item::cooking(Cooker::kSmoking, it::kBeef).result, it::kCookedBeef);
     EXPECT_EQ(item::cooking(Cooker::kSmoking, it::kBeef).ticks, 200);
     EXPECT_EQ(item::cooking(Cooker::kSmoking, it::kIronOre).result, 0u);

@@ -195,7 +195,8 @@ bool transmute(const rc::Crafting& c, const Input& in, ItemStack* out) {
 }  // namespace
 
 static_assert(static_cast<u32>(Cooker::kSmelting) == rc::kSmelting && static_cast<u32>(Cooker::kSmoking) == rc::kSmoking &&
-              static_cast<u32>(Cooker::kBlasting) == rc::kBlasting && rc::kCookers == 3);
+              static_cast<u32>(Cooker::kBlasting) == rc::kBlasting && static_cast<u32>(Cooker::kCampfire) == rc::kCampfire &&
+              rc::kCookers == 4);
 
 Smelting cooking(Cooker type, u32 item) {
     const u16 at = index().cook[static_cast<u32>(type)][item];

@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "item/codec.hpp"
+#include "item/food.hpp"
 #include "item/stack.hpp"
 #include "nbt/snbt.hpp"
 #include "nbt_bytes.hpp"
@@ -462,6 +463,10 @@ TEST(Components, HoldersAreReferencesOnly) {
     EXPECT_EQ(read_value(comp::kInstrument, vi(reg::instrument::kCount + 1)), Verdict::kMalformed);
     EXPECT_EQ(read_value(comp::kInstrument, vi(0) + Bytes{1, 2, 3}), Verdict::kUnsupported);  // inline: not read yet
     expect_kept(comp::kPaintingVariant, vi(reg::painting_variant::kCount), vi(reg::painting_variant::kCount));
+    // jukebox_playable: JukeboxSong.STREAM_CODEC, a holder of minecraft:jukebox_song.
+    expect_kept(comp::kJukeboxPlayable, vi(reg::jukebox_song::kCount), vi(reg::jukebox_song::kCount));
+    EXPECT_EQ(read_value(comp::kJukeboxPlayable, vi(reg::jukebox_song::kCount + 1)), Verdict::kMalformed);
+    EXPECT_EQ(read_value(comp::kJukeboxPlayable, vi(0) + Bytes{1, 2, 3}), Verdict::kUnsupported);  // a song of its own
     EXPECT_EQ(read_value(comp::kPaintingVariant, vi(reg::painting_variant::kCount + 1)), Verdict::kMalformed);
     // banner_patterns: layers of (pattern, colour), in order.
     expect_kept(comp::kBannerPatterns, vi(2) + vi(5) + vi(14) + vi(1) + vi(99), vi(2) + vi(5) + vi(14) + vi(1) + vi(0));
@@ -1069,6 +1074,8 @@ TEST(ComponentCodec, Records) {
     EXPECT_EQ(through(comp::kSignTextFront, "{messages:[\"a\"]}"), "malformed");
     EXPECT_EQ(through(comp::kInstrument, "\"ponder_goat_horn\""), "\"minecraft:ponder_goat_horn\"");
     EXPECT_EQ(through(comp::kInstrument, "{sound_event:\"x\"}"), "unsupported");  // an instrument of its own
+    EXPECT_EQ(through(comp::kJukeboxPlayable, "\"pigstep\""), "\"minecraft:pigstep\"");
+    EXPECT_EQ(through(comp::kJukeboxPlayable, "\"minecraft:no_such_song\""), "malformed");
 }
 
 TEST(ComponentCodec, StacksAndPatches) {
@@ -1244,7 +1251,7 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 93u);
+        EXPECT_EQ(read, 94u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||
@@ -1304,6 +1311,27 @@ TEST(ComponentCodec, WhatAFailedDecodeLeavesAndStacksOutOfTemplates) {
     EXPECT_EQ(item::find_nested(inside[0].patch, comp::kDamage).state, item::Patches::State::kInherit);
     s = {};
     EXPECT_EQ(item::patches().live(), held + 1);  // the sword's
+}
+
+// JukeboxSong.fromStack: a disc's own jukebox_playable names its song - by its id in the registry a client is
+// sent, sorted by name - and the generated table has how long it is and what a comparator reads of it
+// (data/minecraft/jukebox_song/11.json: 71 seconds, 11).
+TEST(ComponentCodec, ADiscHasItsSong) {
+    item::Song song;
+    ASSERT_TRUE(item::song_of(item::ItemStack(it::kMusicDisc11, 1), song));
+    EXPECT_EQ(song.id, proto::reg::jukebox_song::k11);
+    EXPECT_EQ(song.ticks, 1420u);
+    EXPECT_EQ(song.comparator, 11u);
+    EXPECT_FALSE(song.finished(1439));  // (twenty ticks past its end)
+    EXPECT_TRUE(song.finished(1440));
+    ASSERT_TRUE(item::song_of(item::ItemStack(it::kMusicDiscPigstep, 1), song));
+    EXPECT_EQ(song.id, proto::reg::jukebox_song::kPigstep);
+    EXPECT_EQ(song.comparator, 13u);
+    EXPECT_FALSE(item::song_of(item::ItemStack(it::kStone, 1), song));
+    EXPECT_FALSE(item::song_of(item::ItemStack(), song));
+    EXPECT_TRUE(item::is_bookshelf_book(it::kEnchantedBook) && item::is_bookshelf_book(it::kWrittenBook));
+    EXPECT_FALSE(item::is_bookshelf_book(it::kPaper));
+    EXPECT_TRUE(item::douses_campfires(it::kWoodenShovel) && !item::douses_campfires(it::kWoodenHoe));
 }
 
 TEST(ComponentCodec, DefaultsAndWhatAPatchNeedNotSay) {

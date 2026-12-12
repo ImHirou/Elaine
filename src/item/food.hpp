@@ -86,6 +86,17 @@ bool is_candle(u32 item);
 bool is_note_block_top(u32 item);  // #noteblock_top_instruments
 bool is_axe(u32 item);             // #axes
 bool is_washed_of_dye(u32 item);   // #cauldron_can_remove_dye
+bool is_bookshelf_book(u32 item);  // #bookshelf_books
+bool douses_campfires(u32 item);   // #douses_campfires
+// JukeboxSong.fromStack: the song of the stack's jukebox_playable - its id in minecraft:jukebox_song - with how
+// long it is (lengthInTicks) and what a comparator reads of it; false: the stack has none.
+struct Song {
+    u32 id = 0, ticks = 0, comparator = 0;
+    // JukeboxSong.hasFinished: twenty ticks after its end (SONG_END_PADDING_TICKS).
+    bool finished(i64 elapsed) const { return elapsed >= static_cast<i64>(ticks) + 20; }
+};
+bool song_of(const ItemStack& stack, Song& out);
+Song song_by_id(u32 id);  // (of an id song_of gave)
 // "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what
 // a shulker box takes through no face.
 bool is_shulker_box(u32 item);

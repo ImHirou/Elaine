@@ -271,6 +271,8 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
     const u32 off = state - info.first_state;
     switch (info.kind) {
         case block_kind::kShelf: return shelf_output_signal(state, info, pos, direction);  // server/shelves.cpp
+        case block_kind::kChiseledBookshelf: return bookshelf_output_signal(pos);          // server/bookshelves.cpp
+        case block_kind::kJukebox: return jukebox_output_signal(pos);                      // server/jukeboxes.cpp
         case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/statues.cpp
         case block_kind::kCauldron: return cauldron_output_signal(state);                  // server/cauldrons.cpp
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
@@ -343,6 +345,7 @@ void Game::container_changed(BlockPos pos) {
     }
     // (A decorated pot's tag has its stack too - but nobody is told of a stack that went in or out: the chunk's.)
     if (UNLIKELY(world::block_info_of(state).kind == block_kind::kDecoratedPot)) show_pot(pos);
+    if (UNLIKELY(world::block_info_of(state).kind == block_kind::kCampfire)) show_items(pos);  // (the same)
     if (!world::is_air(state)) update_neighbour_for_output_signal(pos, world::block_of(state));
 }
 

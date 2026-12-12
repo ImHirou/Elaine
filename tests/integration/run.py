@@ -13007,6 +13007,14 @@ def the_world_is_kept():
         srv.console("setblock 44 -60 42 redstone_wire")
         # A shelf: what it holds is in its chunk's packet.
         srv.console('setblock 46 -60 40 oak_shelf{Items:[{Slot:2b,id:"minecraft:stone",count:3}]}')
+        # What is a few stacks and a few numbers: a chiseled bookshelf and the slot touched last, a campfire that is
+        # out and how far what lies on it had cooked, a jukebox in the middle of its song.
+        srv.console('setblock 48 -60 40 chiseled_bookshelf[slot_4_occupied=true]{Items:[{Slot:4b,id:"minecraft:book",count:1}],'
+                    'last_interacted_slot:4}')
+        srv.console('setblock 50 -60 40 campfire[lit=false]{Items:[{Slot:2b,id:"minecraft:beef",count:1}],'
+                    'CookingTimes:[I;0,0,0,0],CookingTotalTimes:[I;0,0,600,0]}')
+        srv.console('setblock 52 -60 40 jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_13",count:1},'
+                    'ticks_since_song_started:100L}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13086,6 +13094,14 @@ def the_world_is_kept():
         srv.wait_log("40, -60, 40 has the following block data: [I; 1, 7]")
         srv.console("data get block 44 -60 41 OutputSignal")
         srv.wait_log("44, -60, 41 has the following block data: 1")
+        assert block_data(srv, (48, -60, 40), "last_interacted_slot") == "4"
+        books = block_data(srv, (48, -60, 40), "Items")
+        assert "Slot: 4b" in books and 'id: "minecraft:book"' in books and books.count("Slot") == 1, books
+        assert block_data(srv, (50, -60, 40), "CookingTotalTimes") == "[I; 0, 0, 600, 0]"
+        beef = block_data(srv, (50, -60, 40), "Items")
+        assert "Slot: 2b" in beef and 'id: "minecraft:beef"' in beef and beef.count("Slot") == 1, beef
+        song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
+        assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.
         srv.console("data get block 34 -60 40 cursors")
         charges = re.search(r"34, -60, 40 has the following block data: (.*)", srv.wait_log("34, -60, 40 has the following block data")).group(1)
@@ -14276,6 +14292,257 @@ def a_sculk_catalyst_blooms_for_the_dead(srv: Server):
     assert [pos for pos, s in got.items() if s == B["kSculk"] and pos[1] == -61 and pos[2] == 16], got
     step_game(a, 10)
     assert not of_type(a, "kExperienceOrb"), "what a catalyst took is not left as orbs"
+
+
+def block_data(srv: Server, pos: tuple, path: str = "") -> str:
+    """`data get block` on the console: what it answers, behind the colon."""
+    since = len(srv.read_log())
+    srv.console(f"data get block {pos[0]} {pos[1]} {pos[2]} {path}".rstrip())
+    head = f"{pos[0]}, {pos[1]}, {pos[2]} has the following block data: "
+    return srv.wait_log(head, since=since)[since:].split(head, 1)[1].splitlines()[0]
+
+
+@test()
+def chiseled_bookshelf(srv: Server):
+    """Six books in a chiseled bookshelf: a click with a book puts it into the sixth of the front that was hit, an
+    empty hand takes it; the block says which sixths hold one, a comparator reads the one touched last, a hopper
+    fills it with books and nothing else (server/bookshelves.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    look(a, 0.0, 0.0)       # south: what is placed faces north, its front is face 2
+    settle(a)
+    empty = B["kChiseledBookshelf"]     # facing north, no slot occupied; slot n occupied: - (32 >> n)
+    at = (8, -60, 11)
+    hold(0, "kChiseledBookshelf")
+    assert hit((8, -61, 11)).get(at) == empty
+    put((8, -60, 13), "redstone_wire")
+    put((8, -60, 12), "comparator[facing=north]")
+
+    def sixth(column: int, row: int) -> dict:
+        a.sounds.clear()
+        return hit(at, face=2, cursor=(0.9 - 0.4 * column, 0.75 - 0.5 * row, 0.0))
+
+    def reads(got: dict, power: int) -> None:
+        if got.get((8, -60, 13)) != line(power, "z"):
+            until(a, lambda c: c.get((8, -60, 13)) == line(power, "z"), ticks=10)
+
+    # A book goes into the sixth that was hit; the comparator reads that slot, counted from one.
+    hold(1, "kBook")
+    settle(a)
+    got = sixth(1, 0)
+    assert got.get(at) == empty - 16 and [x[0] for x in a.sounds] == [S["kBlockChiseledBookshelfInsert"]], (got, a.sounds)
+    reads(got, 2)
+    hold(2, "kEnchantedBook", 1)
+    settle(a)
+    got = sixth(2, 1)
+    assert got.get(at) == empty - 16 - 1 and [x[0] for x in a.sounds] == [S["kBlockChiseledBookshelfInsertEnchanted"]], got
+    reads(got, 6)
+    # What is no book goes into no slot, another face is not its click, and an empty slot gives nothing.
+    hold(3, "kStone")
+    settle(a)
+    now = empty - 16 - 1
+    assert sixth(0, 0).get(at, now) == now and hit(at, face=4, cursor=(0.0, 0.5, 0.5)).get(at, now) == now
+    # Any hand takes the book of a slot that has one - into the inventory.
+    got = sixth(1, 0)
+    assert got.get(at) == empty - 1 and [x[0] for x in a.sounds] == [S["kBlockChiseledBookshelfPickup"]], (got, a.sounds)
+    reads(got, 2)
+    assert plain("kBook") in server_menu(a)
+    # A hopper gives it books, one a slot, and keeps the rest.
+    got = put((8, -59, 11), 'hopper{Items:[{Slot:0b,id:"minecraft:apple",count:1},{Slot:1b,id:"minecraft:book",count:1}]}')
+    if got.get(at) != empty - 32 - 1:
+        got |= until(a, lambda c: c.get(at) == empty - 32 - 1, ticks=30)
+    reads(got, 1)
+    put((8, -59, 11), "air")
+    # What it holds is in its tag, and falls out of it.
+    assert block_data(srv, at, "last_interacted_slot") == "0"
+    run_command(a, "kill @e[type=item]")
+    put(at, "air destroy")
+    until(a, lambda c: bool(items_of(a, "kBook")) and bool(items_of(a, "kEnchantedBook")), ticks=10)
+
+
+@test()
+def ender_chest(srv: Server):
+    """An ender chest shows its opener's own 27 stacks, whichever chest it is: what Alice puts into one she finds in
+    another, Bob finds nothing of it, and it is hers still when she comes back (server/ender_chests.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    S = mc.SOUND
+    first, second = (8, -60, 11), (10, -60, 11)
+    put(first, "ender_chest")
+    put(second, "ender_chest")
+    hold(0, "kStone", 20)
+    settle(a)
+    a.sounds.clear()
+    hit(first)
+    assert a.window and a.window["type"] == "kGeneric9x3" and a.window["title"] == {"translate": "container.enderchest"}, a.window
+    assert a.window["slots"][:27] == [None] * 27 and [x[0] for x in a.sounds] == [S["kBlockEnderChestOpen"]], a.sounds
+    menu_click(a, 54, 0, QUICK_MOVE)        # the first slot of the hotbar: 27 of the chest, 27 of the inventory
+    settle(a, ticks=2)
+    assert a.window["slots"][0] == plain("kStone", 20), a.window["slots"][:2]
+    close_window(a)
+    settle(a)
+    assert [x[0] for x in a.sounds] == [S["kBlockEnderChestOpen"], S["kBlockEnderChestClose"]], a.sounds
+    # The other chest shows the same stacks.
+    hit(second)
+    assert a.window and a.window["slots"][0] == plain("kStone", 20) and a.window["slots"][1:27] == [None] * 26
+    close_window(a)
+    settle(a)
+    # Under a block that is solid the lid has no room: the click is taken, and nothing opens.
+    put((10, -59, 11), "stone")
+    hit(second, face=2, cursor=(0.5, 0.5, 0.0))
+    assert a.window is None
+    # Bob's is his own, and empty.
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    click(b, first, 1, seq=1)
+    collect(b)
+    assert b.window and b.window["slots"][:27] == [None] * 27, b.window
+    close_window(b)
+    settle(a, b)
+    b.close()
+    a.expect("player_info_remove")
+    # The block holds nothing: a hopper finds no container in it, and it spills nothing - it breaks into obsidian.
+    put((8, -61, 11), "hopper")
+    settle(a, ticks=10)
+    assert block_data(srv, (8, -61, 11), "Items") == "[]"
+    put((8, -61, 11), "grass_block")
+    run_command(a, "kill @e[type=item]")
+    put(first, "air destroy")
+    until(a, lambda c: bool(items_of(a, "kObsidian")), ticks=10)
+    assert not items_of(a, "kStone") and [e.data[D_ITEM][1][1] for e in items_of(a, "kObsidian")] == [8]
+    # Alice leaves and comes back: her ender chest holds what it held.
+    a.close()
+    srv.wait_log("Alice left the game")
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    settle(c)
+    click(c, second, 2, seq=1, cursor=(0.5, 0.5, 0.0))
+    collect(c)
+    assert c.window is None                 # (the stone is still on it)
+    srv.console("setblock 10 -59 11 air")
+    collect(c)
+    click(c, second, 1, seq=2)
+    collect(c)
+    assert c.window and c.window["slots"][0] == plain("kStone", 20), c.window
+
+
+@test()
+def jukebox(srv: Server):
+    """A jukebox plays the disc that is put into it: every client near is told the song, the block gives a signal
+    while it plays and a comparator reads which song; a click throws the disc out and the song is over
+    (server/jukeboxes.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    box, lamp = (8, -60, 11), (9, -60, 11)
+    silent = B["kJukebox"]              # has_record false; with a disc: - 1
+    assert put(box, "jukebox").get(box) == silent
+    put(lamp, "redstone_lamp")
+    put((8, -60, 13), "redstone_wire")
+    put((8, -60, 12), "comparator[facing=north]")
+    hold(0, "kMusicDisc13", 1)
+    settle(a)
+    mark = len(a.level_events)
+    got = hit(box)
+    assert got.get(box) == silent - 1 and got.get(lamp) == B["kRedstoneLamp"] - 1, got
+    # (The song's id in minecraft:jukebox_song, whose entries a client is sent sorted: "11", "13", ...)
+    assert [e[:3] for e in a.level_events[mark:]] == [(1010, box, 1)], a.level_events[mark:]
+    if got.get((8, -60, 13)) != line(1, "z"):       # the comparator output of "13"
+        until(a, lambda c: c.get((8, -60, 13)) == line(1, "z"), ticks=10)
+    assert server_menu(a)[36] == plain("kMusicDisc13")      # (a creative player keeps what it put)
+    settle(a, ticks=30)
+    played = block_data(srv, box, "ticks_since_song_started")
+    assert played.endswith("L") and int(played[:-1]) >= 30, played
+    # Whatever the hand holds, a click throws the disc out: silence, and the signal is gone.
+    run_command(a, "kill @e[type=item]")
+    mark = len(a.level_events)
+    got = hit(box)
+    assert got.get(box) == silent and [e[:2] for e in a.level_events[mark:]] == [(1011, box)], (got, a.level_events[mark:])
+    until(a, lambda c: bool(items_of(a, "kMusicDisc13")) and (got | c).get(lamp) == B["kRedstoneLamp"], ticks=10)
+    # A song that is over stops by itself: twenty ticks after its end.
+    put(box, "air")
+    mark = len(a.level_events)
+    put(box, 'jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_11",count:1},ticks_since_song_started:1430L}')
+    until(a, lambda c: any(e[0] == 1011 for e in a.level_events[mark:]), ticks=30)
+    kept = block_data(srv, box)
+    assert "music_disc_11" in kept and "ticks_since_song_started" not in kept, kept
+
+
+@test()
+def campfire(srv: Server):
+    """A campfire cooks what lies on it, each thing for itself, and drops it when its time is up; what lives is
+    burnt in one that is lit - twice as much by a soul campfire; a shovel puts it out and what burns lights it
+    (server/campfires.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, BE = mc.BLOCK, mc.BLOCK_ENTITY
+    lit = B["kCampfire"]            # facing north, lit, no signal fire, dry; out: + 4; signal fire: - 2; wet: - 1
+    fire = (8, -60, 11)
+
+    def shown(at: tuple) -> list:
+        told = [tag for where, kind, tag in a.block_entity_data if where == at and kind == BE["kCampfire"]]
+        assert told, f"nothing was told about {at}"
+        return [(i["Slot"], i["id"]) for i in told[-1]["Items"]]
+
+    # Placed turned as its placer looks, lit; on a bale of hay its smoke is a signal.
+    look(a, 0.0, 0.0)
+    put((12, -60, 11), "hay_block")
+    hold(0, "kCampfire")
+    settle(a)
+    assert hit((8, -61, 11)).get(fire) == lit + 8 and hit((12, -60, 11)).get((12, -59, 11)) == lit + 8 - 2
+    assert put((12, -60, 11), "stone").get((12, -59, 11)) == lit + 8
+    assert shown(fire) == []
+    # What it cooks goes onto it, one a click, four in all - and what it does not cook does not.
+    hold(1, "kBeef")
+    settle(a)
+    for n in range(5):
+        hit(fire, face=2, cursor=(0.5, 0.2, 0.0))
+    assert shown(fire) == [(n, "minecraft:beef") for n in range(4)], shown(fire)
+    assert block_data(srv, fire, "CookingTotalTimes") == "[I; 600, 600, 600, 600]"
+    # A shovel puts it out - what lay on it cools - and flint and steel light it again.
+    hold(2, "kIronShovel", 1)
+    settle(a)
+    mark = len(a.level_events)
+    assert hit(fire, face=2, cursor=(0.5, 0.2, 0.0)).get(fire) == lit + 8 + 4
+    assert [e[:2] for e in a.level_events[mark:]] == [(1009, fire)], a.level_events[mark:]
+    settle(a, ticks=10)
+    assert block_data(srv, fire, "CookingTimes") == "[I; 0, 0, 0, 0]"
+    hold(3, "kFlintAndSteel", 1)
+    settle(a)
+    assert hit(fire, face=2, cursor=(0.5, 0.2, 0.0)).get(fire) == lit + 8
+    # One whose beef is nearly done: it drops as steak, and is seen to be gone.
+    done = (8, -60, 14)
+    put(done, 'campfire{Items:[{Slot:1b,id:"minecraft:beef",count:1}],CookingTimes:[I;0,592,0,0],CookingTotalTimes:[I;0,600,0,0]}')
+    assert shown(done) == [(1, "minecraft:beef")]
+    until(a, lambda c: bool(items_of(a, "kCookedBeef")), ticks=20)
+    assert shown(done) == []
+    # What lives is burnt: one point every half second by a campfire, two by a soul campfire.
+    put((12, -60, 14), "soul_campfire")
+    srv.console('summon pig 8.5 -59.5 14.5 {CustomName:"Warm"}')
+    srv.console('summon pig 12.5 -59.5 14.5 {CustomName:"Hot"}')
+    settle(a, ticks=25)
+    health = {}
+    for name in ("Warm", "Hot"):
+        srv.console(f"data get entity @e[name={name},limit=1] Health")
+        told = srv.wait_log(f"{name} has the following entity data: ")
+        health[name] = float(re.search(name + r" has the following entity data: ([\d.]+)f", told).group(1))
+    assert health["Hot"] < health["Warm"] < 10.0, health
+    # What burns as it flies lights one that is out; water puts one out for good.
+    out = (14, -60, 11)
+    put(out, "campfire[lit=false]")
+    srv.console("summon arrow 14.5 -57 11.5 {Fire:300s}")
+    until(a, lambda c: c.get(out) == lit, ticks=30)
+    # It spills what lay on it.
+    run_command(a, "kill @e[type=item]")
+    put(fire, "air destroy")
+    # (Four stacks of one - or fewer of more, where two that lie together have become one.)
+    until(a, lambda c: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kBeef")) == 4, ticks=10)
+    # One that is wet is not lit by anything.
+    wet = lit + 4 - 1
+    assert put(out, "campfire[lit=false,waterlogged=true]").get(out) == wet
+    hold(3)
+    assert hit(out, face=2, cursor=(0.5, 0.2, 0.0)).get(out, wet) == wet
 
 
 @test()

@@ -6,8 +6,8 @@
 // What a block gives is a table (state::kSignalRow -> kSignalRows: BlockState.getSignal and
 // getDirectSignal by direction, made by the generator from the classes' own rules,
 // gen_game.SIGNALS). Three blocks ask the level as well, and are answered here: dust (whether it
-// points that way), a comparator (what its block entity holds) and a trapped chest (how many
-// have it open).
+// points that way), a comparator (what its block entity holds), a trapped chest (how many
+// have it open) and a jukebox (whether its song plays).
 //
 //   SignalGetter: getSignal, getDirectSignal, getDirectSignalTo, hasNeighborSignal,
 //                 getBestNeighborSignal, getControlInputSignal
@@ -43,6 +43,8 @@ u32 Game::dynamic_signal(BlockState s, BlockPos pos, u32 dir, bool direct) const
             const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
             return ref && !(ref->data & kOpaqueBlockEntity) ? std::min<u32>(chests_[ref->data].open, 15) : 0;
         }
+        case block_kind::kJukebox:  // JukeboxBlock.ownSignal: fifteen every way while its song plays, straight into nothing
+            return !direct && jukebox_plays(pos) ? 15 : 0;
         default: return 0;
     }
 }

@@ -77,7 +77,11 @@ BlockState chest_block(const world::BlockInfo& block, const ChestState& c) {
     return static_cast<BlockState>(block.first_state + (c.facing - world::kNorth) * props::chest::kFacingStride +
                                    c.type * props::chest::kTypeStride + (c.waterlogged ? 0 : 1));
 }
-bool is_chest(BlockState s) { return world::block_info_of(s).kind == block_kind::kChest; }
+// (...or an ender chest: the lid that a block event moves - ChestBlockEntity / EnderChestBlockEntity.triggerEvent.)
+bool is_chest(BlockState s) {
+    const u32 kind = world::block_info_of(s).kind;
+    return kind == block_kind::kChest || kind == block_kind::kEnderChest;
+}
 // ChestBlock.chestCanConnectTo: a chest joins its own block - a copper chest any copper chest
 // (CopperChestBlock: #copper_chests).
 bool chest_connects(const world::BlockInfo& chest, BlockState to) {
@@ -132,6 +136,7 @@ void Game::init_titles() {
     title_dispenser_ = translatable("container.dispenser");
     title_crafter_ = translatable("container.crafter");
     title_shulker_box_ = translatable("container.shulkerBox");
+    title_ender_chest_ = translatable("container.enderchest");  // EnderChestBlock.CONTAINER_TITLE
 }
 
 // ---------------------------------------------------------------------------- blocks changing
@@ -518,7 +523,13 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kGrindstone:
         case block_kind::kSmithingTable:
         case block_kind::kCartographyTable: return use_station(pi, pos, block_kind_now, hand);  // server/stations.cpp
-        case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
+        case block_kind::kChiseledBookshelf:
+            return use_bookshelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/bookshelves.cpp
+        case block_kind::kEnderChest: return use_ender_chest(pi, pos, hand);                // server/ender_chests.cpp
+        case block_kind::kJukebox: return use_jukebox(pi, pos, state, held, hand);          // server/jukeboxes.cpp
+        case block_kind::kCampfire:
+            return use_campfire(pi, pos, state, world::block_info_of(state), held, hand);  // server/campfires.cpp
+        case block_kind::kCraftingTable:                                                   // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);
             p.open_pos = pos;
@@ -909,12 +920,18 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     // (A shelf is no BaseContainerBlockEntity: it takes the stacks alone - ShelfBlockEntity.applyImplicitComponents -
     // and a name or a lock on its stack is one of its components.)
     // (Nor is a decorated pot one: its stack - "ItemContainerContents.copyOne()" - and its sherds.)
+    // (Nor are a chiseled bookshelf and a campfire: their stacks alone. A jukebox and an ender chest take nothing
+    // of the stack - no applyImplicitComponents - and what a jukebox's stack says of a disc is its setPlacedBy's.)
     const bool pot = kind == block_kind::kDecoratedPot;
-    const bool shelf = kind == block_kind::kShelf || pot;
-    const u32 slots = pot ? kPotSlots : shelf ? kShelfSlots : chest ? Chest::kSlots : Furnace::kSlots;
+    const bool shelf = bare_container(kind) || pot;
+    const bool takes_container = kind != block_kind::kJukebox && kind != block_kind::kEnderChest;
+    const u32 slots = chest ? container_size(kind) : Furnace::kSlots;
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
-    for (u32 i = 0; i < slots; ++i) items[i] = {};  // ItemContainerContents.copyInto: every slot, from the item or empty
-    if (const item::Patches::Found held = item::effective(stack, comp::kContainer); held.state == State::kSet) {
+    if (kind == block_kind::kJukebox) jukebox_placed(pos);
+    // ItemContainerContents.copyInto: every slot, from the item or empty
+    for (u32 i = 0; takes_container && i < slots; ++i) items[i] = {};
+    if (const item::Patches::Found held = item::effective(stack, comp::kContainer);
+        takes_container && held.state == State::kSet) {
         std::vector<item::Contained> stacks;
         item::contained(comp::kContainer, held.value, stacks);
         for (const item::Contained& c : stacks)
@@ -980,8 +997,8 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         u32 n = 0;
         for (const item::Patches::Entry& e : item::patches().entries(stack.patch())) {
             const bool taken =
-                e.type == comp::kBlockEntityData || e.type == comp::kBlockState || e.type == comp::kContainer ||
-                (pot && e.type == comp::kPotDecorations) ||
+                e.type == comp::kBlockEntityData || e.type == comp::kBlockState ||
+                (takes_container && e.type == comp::kContainer) || (pot && e.type == comp::kPotDecorations) ||
                 (!shelf && (e.type == comp::kCustomName || e.type == comp::kLock || (chest && e.type == comp::kContainerLoot)));
             if (e.removed || taken || item::transient(e.type)) continue;
             item::value_to_nbt(e.type, item::patches().wire(stack.patch()).subspan(e.off, e.len), mw,
@@ -998,12 +1015,16 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     drop_kept(keep);
     if (entries) keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(pos.x, pos.z);
-    if (shelf) container_changed(pos);  // ("blockEntity.setChanged()": what it holds now is seen)
+    // ("blockEntity.setChanged()": what it holds now is seen. A chiseled bookshelf's state says nothing of the books
+    // its stack gave it - copyInto sets no state - until a slot is touched.)
+    if (shelf) container_changed(pos);
 }
 
 Containers Game::containers(const Player& p) {
     Containers c;
-    if (p.menu.kind() == Menu::Kind::kChest) {
+    if (p.menu.kind() == Menu::Kind::kChest && p.open_ender) {
+        c.chest[0] = const_cast<ItemStack*>(p.ender);  // PlayerEnderChestContainer: the player's own
+    } else if (p.menu.kind() == Menu::Kind::kChest) {
         c.chest[0] = chests_[p.open_data[0]].items;
         if (p.menu.crafter()) c.crafter = &chests_[p.open_data[0]];
         if (p.open_data[1] != kNone) c.chest[1] = chests_[p.open_data[1]].items;
@@ -1025,6 +1046,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
     p.open_data[0] = p.open_data[1] = kNone;
+    p.open_ender = false;
     if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
 }
@@ -1039,6 +1061,7 @@ void Game::close_menu(u32 pi, bool tell_client) {
     const u32 chests[2] = {p.open_data[0], p.open_data[1]};
     p.menu.close(menu_ctx(pi));
     p.open_data[0] = p.open_data[1] = kNone;
+    p.open_ender = false;
     apply_effects(pi);
     if (kind == Menu::Kind::kChest && p.open_counted) {  // ChestMenu.removed: container.stopOpen, each half for itself
         for (const u32 c : chests)
@@ -1104,6 +1127,11 @@ void Game::lid_moved(u32 chest, bool open) {
         set_block(pos, static_cast<BlockState>(state - off % props::barrel::kFacingStride + (open ? 0 : 1)));
         return;
     }
+    if (info.kind == block_kind::kEnderChest) {  // EnderChestBlockEntity's counter: its own two sounds, from its middle
+        play_sound(open ? gen::sound::kBlockEnderChestOpen : gen::sound::kBlockEnderChestClose, cb::Sound::kSourceBlocks,
+                   pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 0.5f, pitch);
+        return;
+    }
     if (info.kind != block_kind::kChest) return;  // (onOpen: the block is no chest any more)
     const ChestState s = chest_state(state);
     if (s.type == kLeft) return;
@@ -1159,7 +1187,8 @@ void Game::chest_closed(u32 chest) {
 void Game::recheck_chest(BlockPos pos) {
     const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
     const bool barrel = be && be->type == be_type::kBarrel;
-    if (!be || (be->type != be_type::kChest && !barrel) || (be->data & kOpaqueBlockEntity)) return;
+    if (!be || (be->type != be_type::kChest && be->type != be_type::kEnderChest && !barrel) || (be->data & kOpaqueBlockEntity))
+        return;
     const u32 chest = be->data;
     u32 open = 0;
     for (const Player& p : players_)

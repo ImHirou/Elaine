@@ -715,6 +715,31 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getFluidState",
         "getMenuProvider", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isPathfindable", "mirror",
         "neighborChanged", "onPlace", "rotate", "triggerEvent", "updateShape", "useItemOn", "useShapeForLightOcclusion"}),
+    # ---- what holds a few stacks and shows them (server/bookshelves.cpp, ender_chests.cpp, jukeboxes.cpp,
+    # campfires.cpp). Their stacks are a Chest's, like a shelf's; getMenuProvider and triggerEvent are
+    # BaseEntityBlock's, which ask a block entity that has neither.
+    # ChiseledBookShelfBlock: six books, each put into and taken out of the sixth of its front that is clicked -
+    # its state says which are there, a comparator which was touched last. A hopper fills and empties it.
+    "ChiseledBookShelfBlock": ("kChiseledBookshelf", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
+        "getStateForPlacement", "hasAnalogOutputSignal", "mirror", "rotate", "triggerEvent", "useItemOn", "useWithoutItem"}),
+    # EnderChestBlock: the 27 stacks are its opener's own (Player.enderChestInventory), the lid the block's - a
+    # chest's, counted and rechecked as a chest's is (tick). Its updateShape only asks for the tick of its water.
+    "EnderChestBlock": ("kEnderChest", "kPlaceRedstone", {
+        "animateTick", "createBlockStateDefinition", "getFluidState", "getMenuProvider", "getShape", "getStateForPlacement",
+        "isPathfindable", "mirror", "rotate", "tick", "triggerEvent", "updateShape", "useWithoutItem"}),
+    # JukeboxBlock: one disc, which plays as long as its song is (JukeboxSongPlayer) and gives a signal while it
+    # does; a comparator reads which song. setPlacedBy: an item that carries a disc places one that has it.
+    "JukeboxBlock": ("kJukebox", "kPlaceDefault", {
+        "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getMenuProvider",
+        "hasAnalogOutputSignal", "isSignalSource", "ownSignal", "setPlacedBy", "triggerEvent", "useItemOn", "useWithoutItem"}),
+    # CampfireBlock: four things cook on it, each for itself, while it is lit; what lives burns in it
+    # (gen_physics: kInsideTold); a shovel, water and a splash of it put it out, what burns lights it. Smoke
+    # rises higher over hay (signal_fire). BlockInfo::alt[0]: fireDamage.
+    "CampfireBlock": ("kCampfire", "kPlaceRedstone", {
+        "entityInside", "getFluidState", "getMenuProvider", "getShape", "isPathfindable", "mirror", "onProjectileHit",
+        "rotate", "triggerEvent", "updateShape", "useItemOn", "animateTick", "createBlockStateDefinition",
+        "getStateForPlacement"}),
     # ShulkerBoxBlock (server/shulker_boxes.cpp): a chest's 27 stacks that stay in it when it is broken (its item
     # carries them: gen_mining.READ_COPIES), behind a lid that takes ten ticks to open - its shape is its block
     # entity's (gen_physics.MOVING_SHAPE), what is in the lid's way is pushed, and while it is not shut only the
@@ -858,7 +883,8 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
-               "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable"]
+               "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
+               "kEnderChest", "kJukebox", "kCampfire"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -880,7 +906,7 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
                  "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock",
-                 "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock"}
+                 "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock", "EnderChestBlock"}
 # Classes whose getSoundType says which sounds by the state, and whose placing is heard as the block's own all the
 # same: a decorated pot is cracked only as it breaks, which its client hears of the state it is shown.
 SOUND_BY_STATE = {"DecoratedPotBlock"}
@@ -895,8 +921,9 @@ SOUND_BY_STATE = {"DecoratedPotBlock"}
 #   PowderSnowBlock     taken whole, into a bucket of its own, and seen to break
 #   CandleBlock         a lit one is put out by the water it takes (placeLiquid)
 #   DriedGhastBlock     is heard to take it (placeLiquid)
+#   CampfireBlock       a lit one is put out by the water it takes, and heard to go out (placeLiquid)
 LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock", "PowderSnowBlock", "CandleBlock",
-                    "DriedGhastBlock"}
+                    "DriedGhastBlock", "CampfireBlock"}
 # SpeleothemBlock, by class: getMaxGrowthLength() - how long a column that hangs grows - and
 # getStalactiteLandingSound(), the level event of one that broke where it fell. BlockInfo::alt of a kSpeleothem:
 # [0] the block it grows under (its field blockToGrowOn), [1] the length, [2] the event.
@@ -1013,6 +1040,11 @@ FAMILY_LAYOUTS = {
     "shulker_box": ({"ShulkerBoxBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
     "shelf": ({"ShelfBlock"}, [("facing", _HORIZONTAL), ("powered", _BOOL),
                                ("side_chain", ["unconnected", "right", "center", "left"]), _WET]),
+    "chiseled_bookshelf": ({"ChiseledBookShelfBlock"}, [("facing", _HORIZONTAL)] +
+                           [(f"slot_{i}_occupied", _BOOL) for i in range(6)]),
+    "ender_chest": ({"EnderChestBlock"}, [("facing", _HORIZONTAL), _WET]),
+    "jukebox": ({"JukeboxBlock"}, [("has_record", _BOOL)]),
+    "campfire": ({"CampfireBlock"}, [("facing", _HORIZONTAL), ("lit", _BOOL), ("signal_fire", _BOOL), _WET]),
     "chain": ({"ChainBlock", "WeatheringCopperChainBlock"}, [("axis", ["x", "y", "z"]), _WET]),
     "lantern": ({"LanternBlock", "WeatheringLanternBlock"}, [("hanging", _BOOL), _WET]),
     "end_rod": ({"EndRodBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
@@ -1120,6 +1152,8 @@ SIGNALS = {
     ("DetectorRailBlock", None, "DetectorRailBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == "up"),
     # TrappedChestBlock: by how many have it open (its block entity's) - upwards strongly too.
     ("TrappedChestBlock", None, "TrappedChestBlock"): None,
+    # JukeboxBlock: fifteen every way while its song plays (its block entity's).
+    ("JukeboxBlock", None, None): None,
 }
 # ...and the classes whose answer is the code's though their hooks are a listed tuple's (ComparatorBlock.getOutputSignal).
 SIGNALS_DYNAMIC = {"ComparatorBlock"}
@@ -1191,9 +1225,12 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "entity.copper_golem_become_statue", "entity.copper_golem.spawn", "block.dried_ghast.transition",
           "block.dried_ghast.place", "block.dried_ghast.place_in_water", "entity.ghastling.spawn",
           # (the sculk catalyst and what spreads from it; what grows there sounds as its block is placed)
-          "block.sculk_catalyst.bloom", "block.sculk.spread", "block.sculk_sensor.place", "block.sculk_shrieker.place"]
+          "block.sculk_catalyst.bloom", "block.sculk.spread", "block.sculk_sensor.place", "block.sculk_shrieker.place",
+          # (the chiseled bookshelf, the ender chest's lid)
+          "block.chiseled_bookshelf.insert", "block.chiseled_bookshelf.insert.enchanted", "block.chiseled_bookshelf.pickup",
+          "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
-             "gust_emitter_large", "sculk_soul"]
+             "gust_emitter_large", "sculk_soul", "note"]
 
 
 def load_gamedata(d) -> dict:
@@ -1631,7 +1668,8 @@ def shrink(pattern: list[str]) -> list[str]:
 
 
 # The cooking recipes the server has a block for, by recipe type -> recipe::Cooker.
-COOKING = {"minecraft:smelting": "kSmelting", "minecraft:smoking": "kSmoking", "minecraft:blasting": "kBlasting"}
+COOKING = {"minecraft:smelting": "kSmelting", "minecraft:smoking": "kSmoking", "minecraft:blasting": "kBlasting",
+           "minecraft:campfire_cooking": "kCampfire"}
 
 
 class Recipes:
@@ -1893,7 +1931,7 @@ struct Crafting {
     unsigned char patch;       // the result's components: index into kPatchFirst + 1, 0 = none
 };
 // RecipeType of an AbstractCookingRecipe: what a furnace, a smoker and a blast furnace cook.
-enum Cooker : unsigned char { kSmelting, kSmoking, kBlasting, kCookers };
+enum Cooker : unsigned char { kSmelting, kSmoking, kBlasting, kCampfire, kCookers };
 struct Cooking {
     unsigned short ingredient, result;
     unsigned short ticks;      // cookingtime

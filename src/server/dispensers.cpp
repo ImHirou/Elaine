@@ -185,7 +185,9 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
             set_block(front, fire_state(front));
         } else if (const u32 kind = world::block_info_of(target).kind;
                    kind == block_kind::kCandle || kind == block_kind::kCandleCake) {
-            light_candle(target, front);  // (CandleBlock.canLight is its own to ask)
+            light_candle(target, front);          // (CandleBlock.canLight is its own to ask)
+        } else if (campfire_can_light(target)) {  // CampfireBlock.canLight: "setBlockAndUpdate(.., LIT, true)"
+            set_block(front, static_cast<BlockState>(target - props::campfire::kLitStride));
         } else if (kind == block_kind::kTnt) {
             prime_tnt(front, 80, true);
             remove_block(front);

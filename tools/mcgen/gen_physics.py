@@ -64,6 +64,7 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "BasePressurePlateBlock"): "kInsideTold",   # the block is told what is in it (Body::told)
     ("entityInside", "TripWireBlock"): "kInsideTold",
     ("entityInside", "HopperBlock"): "kInsideTold",    # an item in its bowl is taken in (HopperBlockEntity.entityInside)
+    ("entityInside", "CampfireBlock"): "kInsideTold",  # what lives is burnt by one that is lit (Game::entity_inside)
     ("entityInside", "DetectorRailBlock"): None,       # a minecart presses it - and nothing rides here: not done
     # A cauldron with something in it: what burns in its water or snow is put out - and takes a level of it
     # (Body::melted) - and its lava is lava. Only to what meets the cauldron's own shape with what it holds, as

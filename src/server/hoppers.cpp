@@ -15,9 +15,10 @@
 // next one waits eight ticks or seven).
 //
 // What is NOT here:
-//   * the composter as a container (WorldlyContainerHolder), a brewing stand, a shulker box, a
-//     chiseled bookshelf, a crafter - blocks whose class is not ported are no container to a hopper;
+//   * the composter as a container (WorldlyContainerHolder), a brewing stand - blocks whose class is not
+//     ported are no container to a hopper;
 //   * minecarts and boats with a chest (HopperBlockEntity.getEntityContainer): there are none.
+#include "item/food.hpp"
 #include "server/game.hpp"
 #include "server/redstone.hpp"
 
@@ -52,6 +53,10 @@ bool can_merge(const ItemStack& a, const ItemStack& b) {
 // How many stacks the container of a block of this kind holds (Container.getContainerSize).
 u32 Game::container_size(u32 kind) {
     return kind == block_kind::kDecoratedPot                                                                ? kPotSlots
+           : kind == block_kind::kEnderChest                                                                ? 0
+           : kind == block_kind::kJukebox                                                                   ? kJukeboxSlots
+           : kind == block_kind::kCampfire                                                                  ? kCampfireSlots
+           : kind == block_kind::kChiseledBookshelf                                                         ? kBookshelfSlots
            : kind == block_kind::kShelf                                                                     ? kShelfSlots
            : kind == block_kind::kHopper                                                                    ? kHopperSlots
            : kind == block_kind::kDropper || kind == block_kind::kDispenser || kind == block_kind::kCrafter ? kDispenserSlots
@@ -77,6 +82,8 @@ bool Game::container_at(BlockPos pos, ContainerView& out) {
         return true;
     }
     if (!chest_kind(info.kind)) return false;
+    // (An ender chest's block entity holds nothing, and a campfire's is no Container.)
+    if (info.kind == block_kind::kEnderChest || info.kind == block_kind::kCampfire) return false;
     if (has_loot_table(ref->data) && !unpack_loot(ref->data)) return false;
     out.chest[0] = ref->data;
     out.count = 1, out.size = container_size(info.kind);
@@ -140,6 +147,13 @@ bool can_place(ContainerView& c, u32 slot, const ItemStack& stack) {
     }
     // ShulkerBoxBlockEntity.canPlaceItemThroughFace: no shulker box into a shulker box.
     if (c.kind == block_kind::kShulkerBox) return !item::is_shulker_box(stack.item());
+    // ListBackedContainer.canPlaceItem, of a chiseled bookshelf: a book (acceptsItemType), into a slot that is empty
+    // (it holds one: getMaxStackSize). JukeboxBlockEntity.canPlaceItem: a disc, into one that is empty.
+    if (c.kind == block_kind::kChiseledBookshelf) return item::is_bookshelf_book(stack.item()) && c.part[0][slot].empty();
+    if (c.kind == block_kind::kJukebox) {
+        item::Song song;
+        return item::song_of(stack, song) && c.part[0][slot].empty();
+    }
     if (!c.furnace) return true;
     if (slot == Furnace::kResult) return false;
     if (slot != Furnace::kFuel) return true;
@@ -147,7 +161,18 @@ bool can_place(ContainerView& c, u32 slot, const ItemStack& stack) {
            (stack.item() == proto::gen::item::kBucket && c.furnace->items[Furnace::kFuel].item() != proto::gen::item::kBucket);
 }
 // WorldlyContainer.canTakeItemThroughFace: out of a furnace's bottom its fuel slot gives only buckets.
-bool can_take(ContainerView& c, u32 slot, const ItemStack& stack, u32 face) {
+// Container.canTakeItem(into, ...), of the two that mind who takes: a jukebox gives its disc to what has an empty
+// slot, a chiseled bookshelf a book to what has one - or a stack of the same that has room for it.
+bool can_take(ContainerView& c, u32 slot, const ItemStack& stack, u32 face, const ItemStack* into, u32 into_slots) {
+    if (c.kind == block_kind::kJukebox || c.kind == block_kind::kChiseledBookshelf) {
+        for (u32 i = 0; i < into_slots; ++i) {
+            if (into[i].empty()) return true;
+            if (c.kind == block_kind::kChiseledBookshelf && same_item_same_components(stack, into[i]) &&
+                into[i].count() + stack.count() <= std::min<u32>(99, into[i].max_stack()))
+                return true;
+        }
+        return false;
+    }
     if (!c.furnace || face != world::kDown || slot != Furnace::kFuel) return true;
     return stack.item() == proto::gen::item::kWaterBucket || stack.item() == proto::gen::item::kBucket;
 }
@@ -164,9 +189,13 @@ bool Game::try_move_in_item(u32 from_hopper, ContainerView& c, ItemStack& stack,
     if (current.empty()) {
         if (c.furnace)
             c.furnace->set_item(slot, stack);  // (another input begins to cook from nothing)
+        else if (c.kind == block_kind::kJukebox)
+            jukebox_set_item(c.chest[0], stack);  // JukeboxBlockEntity.setTheItem: it plays
         else
             current = stack;
         stack = {};
+        // ChiseledBookShelfBlockEntity.setItem: its state says the slot holds a book, and was the last touched.
+        if (c.kind == block_kind::kChiseledBookshelf) bookshelf_slot_changed(c.pos[0], slot);
         success = true;
     } else if (can_merge(current, stack)) {
         const i32 space = static_cast<i32>(stack.max_stack()) - static_cast<i32>(current.count());
@@ -249,7 +278,7 @@ bool Game::hopper_suck(u32 id, BlockPos pos) {
         bool have_self = false;
         const auto take = [&](u32 slot) {
             ItemStack& stack = slot_of(from, slot);
-            if (stack.empty() || !can_take(from, slot, stack, world::kDown)) return false;
+            if (stack.empty() || !can_take(from, slot, stack, world::kDown, chests_[id].items, kHopperSlots)) return false;
             if (!have_self) {
                 if (!container_at(pos, self)) return false;
                 have_self = true;
@@ -260,6 +289,9 @@ bool Game::hopper_suck(u32 id, BlockPos pos) {
             ItemStack& again = slot_of(from, slot);
             again.shrink(1);
             if (again.empty()) again = {};
+            // (Container.removeItem, of the two whose stack is seen: the shelf's state follows, the song ends.)
+            if (from.kind == block_kind::kChiseledBookshelf) bookshelf_slot_changed(from.pos[0], slot);
+            if (from.kind == block_kind::kJukebox) jukebox_set_item(from.chest[0], {});
             container_view_changed(from);
             return true;
         };

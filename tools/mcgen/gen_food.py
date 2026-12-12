@@ -22,6 +22,7 @@ effect of a type that is new needs a column and a case there, and the generator 
 from __future__ import annotations
 
 import json
+import math
 import struct
 
 from mcgen import die
@@ -231,6 +232,28 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:cauldron_can_remove_dye" not in item_tags:
         die("gen_food: the item tag #cauldron_can_remove_dye is gone: read CauldronInteractions.bootStrap again")
     washed = sorted(item_tags["minecraft:cauldron_can_remove_dye"])
+    # ---- #bookshelf_books: what a chiseled bookshelf takes (ChiseledBookShelfBlockEntity.acceptsItemType).
+    if "minecraft:bookshelf_books" not in item_tags:
+        die("gen_food: the item tag #bookshelf_books is gone: read ChiseledBookShelfBlock.useItemOn again")
+    books = sorted(item_tags["minecraft:bookshelf_books"])
+    # ---- #douses_campfires: what puts a campfire out at a click (CampfireBlock.useItemOn).
+    if "minecraft:douses_campfires" not in item_tags:
+        die("gen_food: the item tag #douses_campfires is gone: read CampfireBlock.useItemOn again")
+    dousers = sorted(item_tags["minecraft:douses_campfires"])
+    # ---- JukeboxSong, by its id in minecraft:jukebox_song (a synchronized registry: its entries sorted by name).
+    prefix = "data/minecraft/jukebox_song/"
+    songs = []
+    for path in sorted(n for n in vanilla.names if n.startswith(prefix) and n.endswith(".json")):
+        song = json.loads(vanilla.zip.read(path))
+        if set(song) != {"comparator_output", "description", "length_in_seconds", "sound_event"}:
+            die(f"{path}: a jukebox song with {sorted(song)}")
+        # lengthInTicks(): "Mth.ceil(lengthInSeconds * 20.0F)", in floats.
+        ticks = math.ceil(f32(f32(song["length_in_seconds"]) * 20.0))
+        if not (0 < ticks < 0x10000 and 0 <= song["comparator_output"] <= 15):
+            die(f"{path}: {ticks} ticks, a comparator output of {song['comparator_output']}")
+        songs.append((ticks, song["comparator_output"], path[len(prefix):-5]))
+    if not songs:
+        die("gen_food: no jukebox songs in the jar: the directory moved")
 
     o = [hdr, f"""
 #include "effects.hpp"
@@ -295,7 +318,17 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"// The items of #axes: what a copper golem's statue takes no pose from.\n"
              f"inline constexpr unsigned short kAxes[{len(axes)}] = {{{', '.join(map(str, axes))}}};\n"
              f"// The items of #cauldron_can_remove_dye: what a cauldron of water washes the dye off.\n"
-             f"inline constexpr unsigned short kWashed[{len(washed)}] = {{{', '.join(map(str, washed))}}};\n")
+             f"inline constexpr unsigned short kWashed[{len(washed)}] = {{{', '.join(map(str, washed))}}};\n"
+             f"// The items of #bookshelf_books: what a chiseled bookshelf takes.\n"
+             f"inline constexpr unsigned short kBookshelfBooks[{len(books)}] = {{{', '.join(map(str, books))}}};\n"
+             f"// The items of #douses_campfires: what puts a campfire out at a click.\n"
+             f"inline constexpr unsigned short kDousers[{len(dousers)}] = {{{', '.join(map(str, dousers))}}};\n"
+             f"// JukeboxSong, by its id in minecraft:jukebox_song: lengthInTicks() and comparatorOutput.\n"
+             f"struct JukeboxSong {{\n    unsigned short ticks;\n    unsigned char comparator;\n}};\n"
+             f"inline constexpr JukeboxSong kJukeboxSongs[{len(songs)}] = {{\n")
+    for ticks, comparator, name in songs:
+        o.append(f"    {{{ticks}, {comparator}}},  // {name}\n")
+    o.append("};\n")
     o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
     for i, kind in enumerate(CONSUME_KINDS):
         o.append(f"inline constexpr unsigned char {kind} = {i};\n")

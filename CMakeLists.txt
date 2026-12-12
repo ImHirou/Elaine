@@ -193,6 +193,10 @@ set(MC_GAME_SOURCES
   src/server/switches.cpp
   src/server/shelves.cpp
   src/server/stations.cpp
+  src/server/bookshelves.cpp
+  src/server/ender_chests.cpp
+  src/server/jukeboxes.cpp
+  src/server/campfires.cpp
   src/server/shulker_boxes.cpp
   src/server/speleothems.cpp
   src/server/cauldrons.cpp

@@ -129,9 +129,11 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             // (Containers.dropContents asks the chest for each stack: one that is still to be filled is filled first)
             // (ShulkerBoxBlockEntity.preRemoveSideEffects does nothing: what a shulker box holds goes with its item,
             // or with the block.)
-            const bool spills = spill && gone_kind != block_kind::kShulkerBox;
+            // (JukeboxBlockEntity.preRemoveSideEffects is popOutTheItem, and its setRemoved is heard: server/jukeboxes.cpp.)
+            const bool spills = spill && gone_kind != block_kind::kShulkerBox && gone_kind != block_kind::kJukebox;
             if (spills) unpack_loot(gone, true, container_size(gone_kind));
             if (spills) drop_contents(pos, chests_[gone].items, container_size(gone_kind));
+            if (gone_kind == block_kind::kJukebox) jukebox_removed(gone, spill);
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
             if (spill) drop_contents(pos, furnaces_[gone].items, Furnace::kSlots);
@@ -172,6 +174,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
         if (shown_gadget(now.kind)) show_decor(pos);
         if (now.kind == block_kind::kShelf) show_shelf(pos);       // (ShelfBlockEntity.getUpdateTag is never empty)
+        if (now.kind == block_kind::kCampfire) show_items(pos);    // (nor is CampfireBlockEntity's)
         if (now.kind == block_kind::kDecoratedPot) show_pot(pos);  // (an empty tag, which goes out all the same)
     }
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
@@ -310,6 +313,8 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kDispenser:
         case block_kind::kCrafter:
         case block_kind::kDecoratedPot:
+        case block_kind::kChiseledBookshelf:
+        case block_kind::kJukebox:
         case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
@@ -482,6 +487,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kNoteBlock:
             return redstone_update(state, info, pos, dir, neighbour_pos, neighbour);  // server/diodes.cpp
         case block_kind::kChest: return chest_update_shape(state, dir, neighbour);
+        case block_kind::kCampfire: return campfire_update_shape(state, dir, neighbour);  // server/campfires.cpp
         case block_kind::kSnowy:
         case block_kind::kSpreading:  // SnowyBlock: snowy while what lies on it is snow
             return dir == world::kUp ? info.alt[(world::block_info_of(neighbour).flags & block_flag::kSnowTag) ? 1 : 0] : state;
@@ -761,7 +767,8 @@ void Game::tick_block(BlockState state, BlockPos pos) {
     if (!(st::kHooks[state] & st::kHookTick)) return;
     switch (world::block_info_of(state).kind) {
         case block_kind::kChest:
-        case block_kind::kBarrel: recheck_chest(pos); break;  // ChestBlock / BarrelBlock: recheckOpen
+        case block_kind::kEnderChest:
+        case block_kind::kBarrel: recheck_chest(pos); break;  // ChestBlock / BarrelBlock / EnderChestBlock: recheckOpen
         case block_kind::kLamp:                               // RedstoneLampBlock
             if (lamp_lit(state) && !has_neighbour_signal(pos)) set_block(pos, lamp_state(false), kUpdateClients);
             break;

@@ -898,6 +898,7 @@ Verdict transcode(u32 type, Reader& in, Out& out) {
         case component::kFireworks: return t_fireworks(in, out);
         case component::kInstrument: return t_holder_reference(in, out, reg::instrument::kCount);
         case component::kPaintingVariant: return t_holder_reference(in, out, reg::painting_variant::kCount);
+        case component::kJukeboxPlayable: return t_holder_reference(in, out, reg::jukebox_song::kCount);
         case component::kBannerPatterns: return t_banner_patterns(in, out);
         case component::kBlockState: return t_block_state(in, out);
         // ---- stacks in stacks

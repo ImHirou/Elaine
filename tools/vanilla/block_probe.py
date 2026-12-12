@@ -109,6 +109,7 @@ import json
 import math
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -129,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2639,6 +2640,149 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the brushed place", ticks=6, loose=True,
              action=lambda: (b.action(6), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+    section("bookshelf")
+    if console and wanted():
+        at = place(80)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kChiseledBookshelf", "kBook", "kStone", "kStone")
+        b.give(36 + 2, "kEnchantedBook", 1)
+        for slot in range(4, 9):
+            b.give(36 + slot, None)
+        idle(3)
+        # The sixth of the front that is clicked: columns from the left of who looks at it, the upper row first.
+        sixth = lambda pos, column, row: b.use(pos, face=NORTH, cursor=(0.9 - 0.4 * column, 0.75 - 0.5 * row, 0.0))
+        shelf = at(0, 1, 3)
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("a comparator and dust behind where the bookshelf will be; B puts one on the ground", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 5), "minecraft:redstone_wire"), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             lock.sync(), b.select(0), b.use(at(0, 0, 3))))
+        step("B puts a book into its upper left sixth", lambda: (b.select(1), sixth(shelf, 0, 0)), ticks=6, shown=True)
+        step("...an enchanted one into the lower right", lambda: (b.select(2), sixth(shelf, 2, 1)), ticks=6, shown=True)
+        step("a stone on the empty middle: nothing; a book onto the first book takes it out", ticks=6, shown=True,
+             action=lambda: (b.select(3), sixth(shelf, 1, 0), lock.sync(), b.select(1), sixth(shelf, 0, 0)))
+        step("an empty hand takes the enchanted one; a click on its top, and one of the off hand: nothing", ticks=6, shown=True,
+             action=lambda: (b.select(8), sixth(shelf, 2, 1), lock.sync(), b.use(shelf, face=1, cursor=(0.5, 1.0, 0.5)),
+                             b.use(shelf, face=NORTH, hand=1, cursor=(0.5, 0.75, 0.0))))
+        step("a hopper over it with two books and an apple: the books come into it, one a slot", ticks=30, shown=True,
+             action=lambda: setblock(at(0, 2, 3), 'minecraft:hopper{Items:[{Slot:0b,id:"minecraft:apple",count:1},'
+                                                  '{Slot:1b,id:"minecraft:book",count:2}]}'))
+        step("a hopper under it takes them out again", ticks=30, shown=True,
+             action=lambda: (setblock(at(0, 2, 3), "minecraft:air"), lock.sync(), setblock(at(0, 0, 3), "minecraft:hopper")))
+        step("the console clears the place", action=clear, ticks=6)
+        step("one with a tag: three books, the fourth slot touched last - and a comparator behind it", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 3), 'minecraft:chiseled_bookshelf[slot_1_occupied=true]{Items:[{Slot:1b,id:"minecraft:book",'
+                                                   'count:1},{Slot:4b,id:"minecraft:written_book",count:1},{Slot:9b,id:"minecraft:book",count:1},'
+                                                   '{Slot:2b,id:"minecraft:stone",count:1}],last_interacted_slot:3}'),
+                             lock.sync(), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             setblock(at(0, 1, 5), "minecraft:redstone_wire")))
+        step("B takes the book its state does not show: nothing; the one it shows: taken", ticks=6, shown=True,
+             action=lambda: (b.select(8), sixth(at(0, 1, 3), 1, 1), lock.sync(), sixth(at(0, 1, 3), 1, 0)))
+        step("the console destroys it: itself is gone, what it held lies there", ticks=4, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), lock.sync(), setblock(at(0, 1, 3), "minecraft:air destroy")))
+        step("the console clears the place", action=clear, ticks=6)
+        speed(rest_speed)
+
+    section("jukebox")
+    if console and wanted():
+        at = place(81)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kJukebox", "kStone", "kStone", "kStone")
+        b.give(36 + 1, "kMusicDisc13", 1)       # (one to a stack: a stack of more is none)
+        b.give(36 + 2, "kMusicDiscCat", 1)
+        for slot in range(4, 9):
+            b.give(36 + slot, None)
+        idle(3)
+        box = at(0, 1, 3)
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("a comparator and dust behind where the jukebox will be, a lamp beside it; B puts one on the ground", ticks=4, shown=True,
+             action=lambda: (setblock(at(0, 1, 5), "minecraft:redstone_wire"), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             setblock(at(1, 1, 3), "minecraft:redstone_lamp"), lock.sync(), b.select(0), b.use(at(0, 0, 3))))
+        step("a stone on it: nothing but the stone on top of it", lambda: (b.select(3), b.use(box)), ticks=4, shown=True)
+        step("B puts a disc into it: it plays, the lamp is lit, the comparator reads the song", ticks=8, shown=True,
+             action=lambda: (b.dig(at(0, 2, 3)), lock.sync(), b.select(1), b.use(box)))
+        step("another disc on it: the first flies out, and the song is over", lambda: (b.select(2), b.use(box)), ticks=8, shown=True)
+        step("...and goes in at the next click", lambda: b.use(box), ticks=8, shown=True)
+        step("an empty hand throws it out", lambda: (b.select(8), b.use(box)), ticks=8, shown=True)
+        # (A jukebox that plays holds the hoppers beside it: its signal. One over it gives it a disc and is held.)
+        step("a hopper over it with a stone and a disc: the disc goes in and plays, and the hopper is held", ticks=20, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             setblock(at(0, 2, 3), 'minecraft:hopper{Items:[{Slot:0b,id:"minecraft:stone",count:1},'
+                                                   '{Slot:1b,id:"minecraft:music_disc_13",count:1}]}')))
+        step("the console clears the place", action=clear, ticks=6)
+        tagged = 'minecraft:jukebox{RecordItem:{id:"minecraft:music_disc_cat",count:1}}'
+        step("one that a tag gives a disc: its state says none, a comparator reads the song", ticks=6, shown=True,
+             action=lambda: (setblock(at(0, 1, 3), tagged), lock.sync(), setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"),
+                             setblock(at(0, 1, 5), "minecraft:redstone_wire")))
+        step("a hopper under it takes the disc, and the comparator reads nothing", ticks=14, shown=True,
+             action=lambda: setblock(at(0, 0, 3), "minecraft:hopper"))
+        step("the hopper goes, and the jukebox is set anew", ticks=6, shown=True,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:grass_block"), lock.sync(), setblock(at(0, 1, 3), "minecraft:air"),
+                             lock.sync(), setblock(at(0, 1, 3), tagged)))
+        step("B clicks it: nothing; the console destroys it: the disc lies there", ticks=6, shown=True,
+             action=lambda: (b.select(8), b.use(box), lock.sync(), setblock(box, "minecraft:air destroy")))
+        step("one whose song has twenty-five ticks left, a lamp beside it: lit, then dark", ticks=40, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(1, 1, 3), "minecraft:redstone_lamp"), lock.sync(),
+                             setblock(box, 'minecraft:jukebox[has_record=true]{RecordItem:{id:"minecraft:music_disc_11",count:1},'
+                                           'ticks_since_song_started:1415L}')))
+        step("the console sets air where it stood: no disc, and the song is told to stop", ticks=4, shown=True,
+             action=lambda: setblock(box, "minecraft:air"))
+        step("the console clears the place", action=clear, ticks=6)
+        speed(rest_speed)
+
+    section("campfire")
+    if console and wanted():
+        at = place(82)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kCampfire", "kSoulCampfire", "kBeef", "kStone", "kStone", "kStone", "kStone", "kFireCharge")
+        for slot, tool in ((3, "kIronShovel"), (4, "kFlintAndSteel"), (5, "kWaterBucket")):   # (one to a stack)
+            b.give(36 + slot, tool, 1)
+        b.give(36 + 8, None)
+        idle(3)
+        fire = at(0, 1, 3)
+        clear = lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                         fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block"))
+        step("B puts a campfire on the ground, and a soul campfire on a bale of hay", ticks=4, shown=True,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:hay_block"), lock.sync(), b.select(0), b.use(at(0, 0, 3)),
+                             b.select(1), b.use(at(2, 1, 3))))
+        step("B lays beef on it, five times: four lie there", ticks=6, shown=True,
+             action=lambda: (b.select(2), [(b.use(fire), lock.sync()) for _ in range(5)]))
+        step("a stone on it is a stone on it; an empty hand does nothing", ticks=4, shown=True,
+             action=lambda: (b.select(6), b.use(fire), lock.sync(), b.select(8), b.use(fire)))
+        step("a shovel puts it out; a second click of it does nothing", ticks=4, shown=True,
+             action=lambda: (b.dig(at(0, 2, 3)), lock.sync(), b.select(3), b.use(fire), lock.sync(), b.use(fire)))
+        step("flint and steel light it again", lambda: (b.select(4), b.use(fire)), ticks=4, shown=True)
+        step("the shovel, then a fire charge", lambda: (b.select(3), b.use(fire), lock.sync(), b.select(7), b.use(fire)), ticks=4,
+             shown=True)
+        # (A bucket is emptied where its holder looks: down at the fire, three blocks south.)
+        def pour() -> None:
+            b.seq = getattr(b, "seq", 0) + 1
+            b.c.send("use_item", mc.varint(0) + mc.varint(b.seq) + struct.pack(">ff", 0.0, 25.0))
+        step("a bucket of water: wet, and out", lambda: (b.select(5), pour()), ticks=8, shown=True)
+        step("flint and steel on the wet one: nothing", lambda: (b.select(4), b.use(fire, face=NORTH, cursor=(0.5, 0.2, 0.0))),
+             ticks=4, shown=True)
+        step("the hay under the soul campfire goes, and comes back", ticks=4, shown=True,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:stone"), lock.sync(), setblock(at(2, 1, 3), "minecraft:hay_block")))
+        step("the console clears the place", action=clear, ticks=6)
+        cooking = ('minecraft:campfire{Items:[{Slot:0b,id:"minecraft:beef",count:1},{Slot:2b,id:"minecraft:stone",count:1}],'
+                   'CookingTimes:[I;592,0,5,0],CookingTotalTimes:[I;600,600,8,600]}')
+        step("one whose beef is nearly done, and a stone on it that nothing cooks: both drop when their time is up", ticks=14,
+             shown=True, action=lambda: setblock(fire, cooking))
+        step("one that is out, with beef: a dispenser's flint and steel lights it", ticks=8, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             setblock(at(2, 1, 3), 'minecraft:campfire[lit=false]{Items:[{Slot:1b,id:"minecraft:beef",count:1}]}'),
+                             setblock(at(2, 1, 2), 'minecraft:dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}'),
+                             lock.sync(), setblock(at(2, 2, 2), "minecraft:redstone_block")))
+        step("the console destroys it: itself is gone - charcoal - and the beef lies there", ticks=4, shown=True, chance=True,
+             action=lambda: setblock(at(2, 1, 3), "minecraft:air destroy"))
+        step("B sets a campfire into water: wet, and out", ticks=4, shown=True,
+             action=lambda: (setblock(at(-2, 0, 3), "minecraft:water"), lock.sync(), b.select(0), b.use(at(-2, -1, 3))))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (clear(), setblock(at(-2, 0, 3), "minecraft:grass_block")))
         speed(rest_speed)
 
     section("tnt")

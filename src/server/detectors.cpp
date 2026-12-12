@@ -137,6 +137,7 @@ void Game::entity_inside(u32 row, BlockPos pos) {
         }
         case block_kind::kHopper: hopper_entity_inside(row, pos); break;
         case block_kind::kBigDripleaf: dripleaf_entity_inside(row, state, pos); break;  // server/dripleaf.cpp
+        case block_kind::kCampfire: campfire_entity_inside(row, state, info); break;    // server/campfires.cpp
         case block_kind::kButton:  // ButtonBlock.entityInside: a wooden one that is out looks for an arrow in it
             if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
             break;
@@ -566,6 +567,20 @@ BlockState Game::detector_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kCrafter: return crafter_for_placement(pi, block, at);    // server/dispensers.cpp
         case block_kind::kShelf:
             return shelf_for_placement(pi, block, at);  // server/shelves.cpp
+        // ChiseledBookShelfBlock.getStateForPlacement: its front to its placer, no slot occupied.
+        case block_kind::kChiseledBookshelf:
+            return static_cast<BlockState>(block.first_state +
+                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                               props::chiseled_bookshelf::kFacingStride +
+                                           props::chiseled_bookshelf::kFacingStride - 1);
+        // EnderChestBlock.getStateForPlacement: its front to its placer, wet in water.
+        case block_kind::kEnderChest:
+            return static_cast<BlockState>(block.first_state +
+                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                               props::ender_chest::kFacingStride +
+                                           (world::holds_water_source(state_for_client(at)) ? 0 : 1));
+        case block_kind::kCampfire:
+            return campfire_for_placement(pi, block, at);  // server/campfires.cpp
         // ShulkerBoxBlock.getStateForPlacement: its lid away from the face it is put on (north, east, south, west, up, down).
         case block_kind::kShulkerBox: {
             static constexpr u8 kIndex[6] = {5, 4, 0, 2, 3, 1};  // by world::Direction: down, up, north, south, west, east
