@@ -4618,7 +4618,6 @@ def fences_panes_and_walls(srv: Server):
     assert shows(collect(a), {(9, -60, 10): stone, (9, -60, 11): fence("en"), (8, -60, 10): cobble(east="low", west="low", up=False)})
 
 
-
 def gate(block: str, facing: str = "north", in_wall: bool = False, open: bool = False, powered: bool = False) -> int:
     """facing x in_wall x open x powered; the default is north, shut."""
     return (mc.BLOCK[block] - 7 + FACING4.index(facing) * 8 + (0 if in_wall else 4) + (0 if open else 2) +
@@ -14980,7 +14979,6 @@ def observer_pulses(srv: Server):
     assert step_game(a, 6) == {}
 
 
-
 def comparator(facing: str, subtract: bool = False, powered: bool = False) -> int:
     """comparator: facing (4), mode (2; compare, subtract), powered (1). The default: north, comparing, off."""
     return mc.BLOCK["kComparator"] - 1 + _FACING[facing] * 4 + (2 if subtract else 0) + (0 if powered else 1)
@@ -15167,7 +15165,6 @@ def daylight_detector_follows_the_sky(srv: Server):
     click(a, at, 1, seq=1)
     got = until(a, lambda ch: at in ch, ticks=5)            # turned over: fifteen less the four the night leaves
     assert got[at] == first + 11, (got, first)
-
 
 
 def piston(block: str, facing: str, extended: bool = False) -> int:
@@ -16201,6 +16198,134 @@ def dripstone_drips(srv: Server):
         until(a, grew, ticks=3000)
     states = range(B["kPointedDripstone"] - 5, B["kPointedDripstone"] + 15)
     assert all(v in states for v in grown.values()), grown
+
+
+@test()
+def a_big_dripleaf_tilts(srv: Server):
+    """The big dripleaf is turned to its placer - or as what it is put on - and a leaf under a leaf is a stem; bone
+    meal makes it a block higher. What stands on a leaf, a player as anything else, tilts it: unstable, ten ticks on
+    partly down, ten more wholly, and a hundred more up again. A signal brings it up, what flies takes it down at
+    once, and a column breaks from the bottom up when what it stands on goes."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    leaf, stem = B["kBigDripleaf"], B["kBigDripleafStem"]       # north, up, dry (`facing` x 8, `tilt` x 2); north, dry (x 2)
+    full = leaf + 6
+    for x in (8, 10, 12, 14, 16):
+        put((x, -61, 11), "clay")
+    hold(0, "kBigDripleaf")
+    look(a, 0.0, 0.0)       # south: the leaf is turned north
+    settle(a)
+    assert hit((8, -61, 11)).get((8, -60, 11)) == leaf
+    got = hit((8, -60, 11))
+    assert got.get((8, -59, 11)) == leaf and got.get((8, -60, 11)) == stem, got
+    look(a, -90.0, 0.0)     # east: turned west - and what is put on it too, however its placer looks
+    settle(a)
+    assert hit((10, -61, 11)).get((10, -60, 11)) == leaf + 16
+    look(a, 0.0, 0.0)
+    settle(a)
+    got = hit((10, -60, 11))
+    assert got.get((10, -59, 11)) == leaf + 16 and got.get((10, -60, 11)) == stem + 4, got
+    put((6, -61, 11), "stone")
+    assert hit((6, -61, 11)).get((6, -60, 11), AIR) == AIR      # (no leaf on stone)
+    # Bone meal on the leaf, then on the stem under it: a block higher each time.
+    hold(1, "kBoneMeal")
+    got = hit((8, -59, 11))
+    assert got.get((8, -59, 11)) == stem and got.get((8, -58, 11)) == leaf, got
+    got = hit((8, -60, 11))
+    assert got.get((8, -58, 11)) == stem and got.get((8, -57, 11)) == leaf, got
+    # An armor stand comes down on a leaf.
+    at = (12, -60, 11)
+    put(at, "big_dripleaf")
+    a.sounds.clear()
+    seen = []
+    changes = {}
+    run_command(a, "summon armor_stand 12.5 -59.0 11.5", ticks=0)
+    for _ in range(60):
+        now = collect(a, ticks=1)
+        if at in now:
+            seen.append(now[at])
+        if seen[-1:] == [full]:
+            break
+    assert seen == [leaf + 2, leaf + 4, full], seen
+    assert [s[0] for s in a.sounds].count(S["kBlockBigDripleafTiltDown"]) == 2, a.sounds
+    assert after(a, [], lambda ch: ch.get(at) == leaf, ticks=110)
+    assert S["kBlockBigDripleafTiltUp"] in [s[0] for s in a.sounds], a.sounds
+    assert collect(a, ticks=30) == {}       # (the stand is on the clay now, under the leaf's top)
+    # Alice stands on one.
+    at = (14, -60, 11)
+    put(at, "big_dripleaf")
+    run_command(a, "tp @s 14.5 -59.0625 11.5")
+    a.send("move_player_pos", struct.pack(">dddB", 14.5, -59.0625, 11.5, 1))
+    assert after(a, [], lambda ch: ch.get(at) == full, ticks=40)
+    run_command(a, "tp @s 8.5 -60 8.5")
+    a.send("move_player_pos", struct.pack(">dddB", 8.5, -60.0, 8.5, 1))
+    # A signal brings one that leans up, and holds it; a snowball takes it down all the same, until its tick.
+    at = (16, -60, 11)
+    put(at, "big_dripleaf[tilt=partial]")
+    a.sounds.clear()
+    assert put((17, -60, 11), "redstone_block").get(at) == leaf
+    assert S["kBlockBigDripleafTiltUp"] in [s[0] for s in a.sounds], a.sounds
+    run_command(a, "summon armor_stand 16.5 -59.0 11.5")
+    assert collect(a, ticks=30) == {}
+    run_command(a, "kill @e[type=armor_stand]")
+    assert after(a, "summon snowball 16.5 -58.0 11.5 {Motion:[0.0d,-0.5d,0.0d]}", lambda ch: ch.get(at) == full, ticks=20)
+    assert after(a, [], lambda ch: ch.get(at) == leaf, ticks=110)
+    # The clay goes from under the column of four.
+    got = after(a, "setblock 8 -61 11 air", lambda ch: ch.get((8, -57, 11)) == AIR, ticks=12)
+    assert all(got.get((8, y, 11)) == AIR for y in (-60, -59, -58)), got
+
+
+@test()
+def bone_meal_makes_a_small_dripleaf_big(srv: Server):
+    """Bone meal on either half of a small dripleaf: a big one in its place, turned as it was, two to five blocks
+    high - or as high as there is room."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    leaf, stem = B["kBigDripleaf"], B["kBigDripleafStem"]
+    hold(0, "kBoneMeal")
+    put((8, -61, 11), "clay")
+    put((8, -60, 11), "small_dripleaf[half=lower,facing=east]")
+    put((8, -59, 11), "small_dripleaf[half=upper,facing=east]")
+    put((8, -58, 11), "stone")
+    got = hit((8, -59, 11))     # (the upper half hands it down)
+    assert got.get((8, -60, 11)) == stem + 6 and got.get((8, -59, 11)) == leaf + 24, got
+    # In the open: a column of stems under one leaf, in water a wet stem.
+    put((10, -61, 11), "clay")
+    put((10, -60, 11), "small_dripleaf[half=lower,waterlogged=true]")
+    put((10, -59, 11), "small_dripleaf[half=upper]")
+    got = hit((10, -60, 11))
+    column = [got.get((10, y, 11)) for y in range(-60, -55)]
+    height = len([s for s in column if s is not None])
+    assert 2 <= height <= 5 and column[0] == stem - 1, column
+    assert column[:height] == [stem - 1] + [stem] * (height - 2) + [leaf], column
+
+
+@test()
+def eyeblossoms_follow_each_other(srv: Server):
+    """An eyeblossom opens at night and shuts by day, at a random tick, heard at length - and the ones around it
+    follow at ticks it asks for, heard shortly (unless a random tick of their own is sooner)."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    run_command(a, "gamerule minecraft:random_tick_speed 0")
+    run_command(a, "time set 1000")
+    flowers = [(8, -60, 11), (9, -60, 11), (11, -60, 12), (6, -60, 13)]
+    hold(0, "kClosedEyeblossom")
+    assert hit((8, -61, 11)).get(flowers[0]) == B["kClosedEyeblossom"]
+    for at in flowers[1:]:
+        put(at, "closed_eyeblossom")
+    assert collect(a, ticks=10) == {}
+    for hour, to, long, short in ((14000, "kOpenEyeblossom", "kBlockEyeblossomOpenLong", "kBlockEyeblossomOpen"),
+                                  (1000, "kClosedEyeblossom", "kBlockEyeblossomCloseLong", "kBlockEyeblossomClose")):
+        run_command(a, f"time set {hour}")
+        assert collect(a, ticks=10) == {}       # (nothing turns by itself)
+        a.sounds.clear()
+        got = after(a, "gamerule minecraft:random_tick_speed 32", lambda ch: all(ch.get(at) == B[to] for at in flowers), ticks=1500)
+        run_command(a, "gamerule minecraft:random_tick_speed 0")
+        heard = [s[0] for s in a.sounds if s[0] in (S[long], S[short])]
+        assert len(heard) == 4 and S[long] in heard, a.sounds
+        assert got
+    # It goes with what it stands on.
+    assert after(a, "setblock 8 -61 11 air", lambda ch: ch.get(flowers[0]) == AIR, ticks=5)
 
 
 def main() -> int:

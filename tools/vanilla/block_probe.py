@@ -129,7 +129,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2493,6 +2493,56 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(5, 6, 8), "minecraft:air"),
                              fill(at(-6, 0, 1), at(5, 0, 8), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- the big dripleaf and the eyeblossom (server/dripleaf.cpp)
+    section("dripleaf")
+    if console and wanted():
+        at = place(75)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kBigDripleaf", "kBoneMeal")
+        step("clay", ticks=4, action=lambda: fill(at(-4, 0, 3), at(4, 0, 3), "minecraft:clay"))
+        step("B places a big dripleaf on clay, and one on it: the lower one is a stem", ticks=4,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), lock.sync(), b.use(at(0, 1, 3))))
+        step("bone meal on the leaf, and on the stem: two higher", ticks=4,
+             action=lambda: (b.select(1), b.use(at(0, 2, 3)), lock.sync(), b.use(at(0, 1, 3))))
+        step("bone meal on a small dripleaf under a stone: a big one, as high as there is room", ticks=4,
+             action=lambda: (setblock(at(4, 3, 3), "minecraft:stone"), setblock(at(4, 1, 3), "minecraft:small_dripleaf[half=lower]"),
+                             setblock(at(4, 2, 3), "minecraft:small_dripleaf[half=upper]"), lock.sync(), b.use(at(4, 1, 3))))
+        step("an armor stand on a leaf: it leans, lets go, and is up again", ticks=135,
+             action=lambda: (setblock(at(2, 1, 3), "minecraft:big_dripleaf"), lock.sync(),
+                             console("summon armor_stand {} {} {}".format(at(2, 0, 0)[0] + 0.5, at(0, 2, 0)[1], at(0, 0, 3)[2] + 0.5))))
+        step("a signal beside one that leans: up; and what stands on it then does not tilt it", ticks=30,
+             action=lambda: (console("tp @e[type=minecraft:armor_stand] ~ -200 ~"), setblock(at(-2, 1, 3), "minecraft:big_dripleaf[tilt=partial]"),
+                             lock.sync(), setblock(at(-3, 1, 3), "minecraft:redstone_block"), lock.sync(),
+                             console("summon armor_stand {} {} {}".format(at(-2, 0, 0)[0] + 0.5, at(0, 2, 0)[1], at(0, 0, 3)[2] + 0.5))))
+        step("a snowball from above: down at once, signal or not, and up a hundred ticks on", ticks=125,
+             action=lambda: (console("tp @e[type=minecraft:armor_stand] ~ -200 ~"),
+                             setblock(at(-2, 4, 3), 'minecraft:dispenser[facing=down]{Items:[{Slot:0b,id:"minecraft:snowball",count:1}]}'),
+                             lock.sync(), setblock(at(-2, 5, 3), "minecraft:redstone_block")))
+        step("the clay under the column goes: stem by stem it breaks", ticks=12, action=lambda: setblock(at(0, 0, 3), "minecraft:air"))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("tp @e[type=minecraft:armor_stand] ~ -200 ~"), console("kill @e[type=minecraft:item]"),
+                             fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    section("eyeblossom")
+    if console and wanted():
+        at = place(76)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kClosedEyeblossom")
+        # (One alone: which of several a random tick finds first is chance, and the rest follow it at ticks that
+        # are drawn - the scenario eyeblossoms_follow_each_other has them.)
+        flower = at(0, 1, 3)
+        step("B places an eyeblossom by day", ticks=4, action=lambda: (console("time set 1000"), b.select(0), b.use(at(0, 0, 3))))
+        step("night, with random ticks: it opens, heard at length", ticks=1200, about=[flower],
+             until=lambda blocks: blocks.get(flower) == mc.BLOCK["kOpenEyeblossom"], action=lambda: (console("time set 14000"), speed(64)))
+        step("...and by day it shuts", ticks=1200, about=[flower], until=lambda blocks: blocks.get(flower) == mc.BLOCK["kClosedEyeblossom"],
+             action=lambda: console("time set 1000"))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), console("time set 6000"), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air")))
         speed(rest_speed)
 
     section("tnt")

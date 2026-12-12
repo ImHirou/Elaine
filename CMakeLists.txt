@@ -198,6 +198,7 @@ set(MC_GAME_SOURCES
   src/server/statues.cpp
   src/server/fire.cpp
   src/server/sculk.cpp
+  src/server/dripleaf.cpp
   src/server/detectors.cpp
   src/server/pistons.cpp
   src/server/rails.cpp

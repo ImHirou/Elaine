@@ -492,6 +492,21 @@ PORTED_BLOCKS = {
     "StrawBedBlock": ("kBed", "kPlaceBed", _BED | {"spawnDestroyParticles"}),
     # The wither rose: a flower on what #supports_wither_rose has, and what lives withers in it (entityInside).
     "WitherRoseBlock": ("kPlant", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside"}),
+    # The eyeblossom (server/dripleaf.cpp): a flower that is open while gameplay/eyeblossom_open says so where it
+    # stands - at a random tick, heard at length; and the ones around it follow, each at a tick it is asked for,
+    # heard shortly. entityInside poisons a bee: no bee flies here. animateTick is the client's.
+    "EyeblossomBlock": ("kEyeblossom", "kPlaceDefault", _PLANT | {"getShape", "animateTick", "entityInside", "randomTick", "tick"}),
+    # The big dripleaf and its stem (server/dripleaf.cpp): a leaf on a column of stems on what #supports_big_dripleaf
+    # has, turned as what it is put on or to its placer, wet in a source of water. What stands on the leaf tilts it
+    # (entityInside: the block is told, gen_physics), tick by tick until it holds nothing (getCollisionShape, by its
+    # tilt: gen_physics), and it comes up again; what flies tilts it at once; a signal holds it up. A leaf with a
+    # leaf put on it is a stem. A stem that lost what is under or over it breaks a tick on. Bone meal: one higher.
+    "BigDripleafBlock": ("kBigDripleaf", "kPlaceRedstone", {
+        "canSurvive", "entityInside", "getCollisionShape", "getFluidState", "getShape", "mirror", "neighborChanged",
+        "onProjectileHit", "rotate", "tick", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
+    "BigDripleafStemBlock": ("kBigDripleafStem", None, {
+        "canSurvive", "getCloneItemStack", "getFluidState", "getShape", "mirror", "rotate", "tick", "updateShape",
+        "createBlockStateDefinition"}),
     # ---- redstone (docs/conventions/redstone.md). What a state gives of a signal is a table (SIGNALS below),
     # and what the class does when it hears of a change is server/wire.cpp, diodes.cpp, switches.cpp.
     # Dust: its sides by what stands around it, its power by what arrives (RedstoneWireBlock + DefaultRedstoneWireEvaluator).
@@ -746,7 +761,8 @@ EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "Abstrac
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
                    "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock", "BubbleColumnBlock",
-                   "FrostedIceBlock", "CandleCakeBlock", "PistonHeadBlock", "MovingPistonBlock", "FireBlock", "SoulFireBlock"}
+                   "FrostedIceBlock", "CandleCakeBlock", "PistonHeadBlock", "MovingPistonBlock", "FireBlock", "SoulFireBlock",
+                   "BigDripleafStemBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -782,8 +798,13 @@ PLANT_SUPPORT = {
     "MangrovePropaguleBlock": "#supports_mangrove_propagule",
     "SeagrassBlock": "seagrass",   # (SeagrassBlock.mayPlaceOn: TallSeagrassBlock's)
     "WitherRoseBlock": "#supports_wither_rose",
+    "EyeblossomBlock": "#supports_vegetation",   # (a FlowerBlock)
+    # BigDripleafBlock / BigDripleafStemBlock.canSurvive: the tag - or more of itself, which the code asks.
+    "BigDripleafBlock": "#supports_big_dripleaf",
+    "BigDripleafStemBlock": "#supports_big_dripleaf",
 }
-PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush", "kSapling", "kPropagule", "kSeagrass")
+PLANT_KINDS = ("kPlant", "kSegmented", "kDoublePlant", "kTallSeagrass", "kSmallDripleaf", "kBerryBush", "kSapling", "kPropagule", "kSeagrass",
+               "kEyeblossom", "kBigDripleaf", "kBigDripleafStem")
 BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPowered", "kSnowy", "kSpreading", "kNylium",
                "kBuddingAmethyst", "kAmethystCluster", "kTorch", "kWallTorch", "kLamp", "kFalling", "kConcretePowder",
                "kSlab", "kStairs", "kFence", "kBars", "kWall", "kLantern", "kMushroom", "kBarrel", "kPlant", "kSegmented",
@@ -801,15 +822,15 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
-               "kSoulFire", "kSculkCatalyst"]
+               "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
-                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid"} | _GROWERS
+                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
-                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid"} | _GROWERS
+                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid", "kEyeblossom"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -859,6 +880,9 @@ NOTE_BASE_INSTRUMENTS = 20
 _CLUSTER = [("facing", ["north", "east", "south", "west", "up", "down"]), ("waterlogged", ["true", "false"])]
 _WALL_TORCH = [("facing", ["north", "south", "west", "east"])]
 STATE_LAYOUTS = {
+    "minecraft:big_dripleaf": [("facing", ["north", "south", "west", "east"]), ("tilt", ["none", "unstable", "partial", "full"]),
+                               ("waterlogged", ["true", "false"])],
+    "minecraft:big_dripleaf_stem": [("facing", ["north", "south", "west", "east"]), ("waterlogged", ["true", "false"])],
     "minecraft:barrel": [("facing", ["north", "east", "south", "west", "up", "down"]), ("open", ["true", "false"])],
     "minecraft:tnt": [("unstable", ["true", "false"])],
     "minecraft:redstone_lamp": [("lit", ["true", "false"])],
@@ -1076,6 +1100,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.shelf.place_item", "block.shelf.multi_swap",
           "block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
           "block.cake.add_candle", "item.flintandsteel.use", "item.firecharge.use",
+          "block.eyeblossom.open", "block.eyeblossom.close", "block.big_dripleaf.tilt_down", "block.big_dripleaf.tilt_up",
           "block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
           "entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
           "block.chest.open", "block.chest.close", "entity.tnt.primed", "entity.generic.explode", "entity.item.pickup",
@@ -1261,11 +1286,12 @@ MEALS = {
     "MossyCarpetBlock": "kMossyCarpet",            # the carpet that hangs above its base, with every side it can have
     "GlowLichenBlock": "kLichen",                  # one more face of it, in the block or around the corner (MultifaceSpreader)
     "ShelfMushroomBlock": "kShelfMushroom",        # the larger one
+    "SmallDripleafBlock": "kSmallDripleaf",        # a big one in its place, two to five blocks high
+    "BigDripleafBlock": "kBigDripleaf",            # a stem, and the leaf one higher
+    "BigDripleafStemBlock": "kBigDripleafStem",    # the same, of the leaf at its top
 }
 BONEMEAL |= set(MEALS)
-UNPORTED_BONEMEAL = {
-    "SmallDripleafBlock": "grows into a big dripleaf: a class that is not ported",
-}
+UNPORTED_BONEMEAL = {}
 
 # Item.useOn of an item with a BLOCK_TRANSFORMER component (26.x: an axe is no class any more, it
 # is this component naming data/minecraft/block_transformer/axe.json): the transformers whose

@@ -133,6 +133,7 @@ void Game::entity_inside(u32 row, BlockPos pos) {
             break;
         }
         case block_kind::kHopper: hopper_entity_inside(row, pos); break;
+        case block_kind::kBigDripleaf: dripleaf_entity_inside(row, state, pos); break;  // server/dripleaf.cpp
         case block_kind::kButton:  // ButtonBlock.entityInside: a wooden one that is out looks for an arrow in it
             if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
             break;

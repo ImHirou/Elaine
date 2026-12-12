@@ -41,13 +41,12 @@ Game::Used Game::use_pot(u32 pi, BlockPos pos, BlockState state, const ItemStack
     return Used::kSuccess;
 }
 
-// randomTick: an eyeblossom in a pot is open while the attribute gameplay/eyeblossom_open says so where it stands -
-// the timeline "day": from 12600 of the day to 23401 - and is heard to turn.
+// randomTick: an eyeblossom in a pot is open while the attribute gameplay/eyeblossom_open says so where it stands,
+// and is heard to turn.
 void Game::tick_pot(BlockState, const BlockInfo& info, BlockPos pos) {
     if (!info.alt[1]) return;
     const bool open = info.alt[2] != 0;
-    const i64 day = clocks_[reg::world_clock::kOverworld].total_ticks % 24000;
-    const bool should = day >= 12600 && day < 23401;
+    const bool should = eyeblossoms_open();  // server/dripleaf.cpp
     if (open == should) return;
     set_block(pos, static_cast<BlockState>(info.alt[1]));
     // (EyeblossomBlock.Type.fromBoolean(isOpen).transform(): the kind it is now.)

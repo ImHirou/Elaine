@@ -2267,6 +2267,13 @@ namespace proto::gen {
         elif own_kind == "kCandleCake":
             if b["id"] not in tagged("candle_cakes"):
                 die(f"{name}: a candle cake that is not in #candle_cakes")
+        elif own_kind == "kEyeblossom":
+            # EyeblossomBlock.Type: alt = [what it stands on, the other one (transform()), 1 where this one is open].
+            eye_kinds = {x["fields"]["type"]: x["name"] for x in game["blocks"].values() if x["class"][0] == "EyeblossomBlock"}
+            if sorted(eye_kinds) != ["CLOSED", "OPEN"]:
+                die(f"{name}: the eyeblossoms are not one that is open and one that is closed")
+            is_open = gb["fields"]["type"] == "OPEN"
+            alt = [support_of[name][0], default_of(eye_kinds["CLOSED" if is_open else "OPEN"]), 1 if is_open else 0]
         elif own_kind in gen_game.PLANT_KINDS:
             alt = (support_of[name] + [0, 0])[:3]
         elif own_kind == "kFlowerPot":
@@ -2350,6 +2357,9 @@ namespace proto::gen {
                       "kRootedDirt": lambda: default_of("minecraft:hanging_roots"),
                       "kSeagrass": lambda: default_of("minecraft:tall_seagrass"),
                       "kFungus": lambda: default_of(gb["fields"]["requiredBlock"]),
+                      "kSmallDripleaf": lambda: default_of("minecraft:big_dripleaf"),
+                      "kBigDripleaf": lambda: default_of("minecraft:big_dripleaf_stem"),
+                      "kBigDripleafStem": lambda: default_of("minecraft:big_dripleaf"),
                       "kBush": lambda: b["default_state"]}.get(how, lambda: 0)()
                 meals.append((first[name], how, to, name))
         # BoneMealItem.growCrop asks the block: one that can be in the world is either ported for it, or named.
@@ -2366,8 +2376,9 @@ namespace proto::gen {
         f |= bf["kCustomReplace"] if not hook_default(b, "canBeReplaced") else 0
         f |= bf["kCustomClone"] if b["class"] in custom_clone else 0
         f |= bf["kWindProof"] if b["id"] in wind_proof else 0
-        # A ported class without an item: nothing places it, a command may set it.
-        if ported and b["item"] == "minecraft:air":
+        # A ported class without an item - or one whose item places another block (a stem: its leaf) - is placed
+        # by nothing; a command may set it.
+        if ported and (b["item"] == "minecraft:air" or (not kind and gb["class"][0] in gen_game.ITEMLESS_PORTED)):
             if gb["class"][0] not in gen_game.ITEMLESS_PORTED or b["game_master"]:
                 die(f"{name}: its class is ported and it has no item - is it to be set by commands? (gen_game.ITEMLESS_PORTED)")
             f |= bf["kSettable"]

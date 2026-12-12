@@ -229,7 +229,7 @@ def build() -> tuple[str, str, str]:
         # without an item (a fluid's block) is done though nothing places it: a command sets it.
         ported = gen_game.ported_block(gb)
         done = (gen.placement_kind(b, item, ported) != 0 or gb["class"][0] == "AirBlock" or
-                (ported is not None and item is None and gb["class"][0] in gen_game.ITEMLESS_PORTED))
+                (ported is not None and gb["class"][0] in gen_game.ITEMLESS_PORTED))
         classes.setdefault(gb["class"][0], []).append((b["name"].split(":", 1)[1], done, gb))
         placeable[b["name"]] = done
 

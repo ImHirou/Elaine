@@ -1191,6 +1191,20 @@ class Game {
     world::BlockState dried_ghast_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
     void dried_ghast_placed_by(proto::BlockPos pos, world::BlockState state);
     void random_tick_dried_ghast(world::BlockState state, proto::BlockPos pos);
+    // ---- the big dripleaf, its stem, the eyeblossom (server/dripleaf.cpp)
+    world::BlockState big_dripleaf_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    bool dripleaf_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState dripleaf_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                      world::BlockState neighbour);
+    void dripleaf_set_tilt(world::BlockState state, proto::BlockPos pos, u32 tilt, u32 sound);
+    void dripleaf_tilt(world::BlockState state, proto::BlockPos pos, u32 tilt, u32 sound);
+    void dripleaf_reset_tilt(world::BlockState state, proto::BlockPos pos);
+    void tick_dripleaf(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void dripleaf_entity_inside(u32 row, world::BlockState state, proto::BlockPos pos);
+    void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
+    bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool eyeblossoms_open() const;
+    void tick_eyeblossom(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, bool random);
     void tick_dried_ghast(world::BlockState state, proto::BlockPos pos);
     // A sound that is an entity's (ClientboundSoundEntityPacket): sent once the tracker has shown the entity.
     struct EntitySound {

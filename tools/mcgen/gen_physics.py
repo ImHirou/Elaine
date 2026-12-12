@@ -55,6 +55,8 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "FrogspawnBlock"): None,          # a falling block breaks it: not done (a falling block is told of no block)
     ("entityInside", "BubbleColumnBlock"): "kInsideBubblesUp",   # carried up, or down (Entity.onInsideBubbleColumn)
     ("entityInside", "WitherRoseBlock"): "kInsideWitherRose",    # what lives withers in it (Body::hurts: kInWitherRose)
+    ("entityInside", "EyeblossomBlock"): None,         # a bee is poisoned in it - and no bee flies here: not done
+    ("entityInside", "BigDripleafBlock"): "kInsideTold",   # what stands on the leaf tilts it (Game::entity_inside)
     ("entityInside", "LilyPadBlock"): None,            # a boat breaks it - and there are no boats
     ("stepOn", "RedStoneOreBlock"): "kStepTold",       # it lights up (Body::stepped)
     ("entityInside", "CropBlock"): None,               # a ravager breaks it - and no mob walks here: not done
@@ -104,7 +106,8 @@ CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCol
                             "SnowLayerBlock",          # (a layer lower than its outline, by its layers)
                             "MossyCarpetBlock",        # (the base's, or none without one)
                             "ComposterBlock",          # (the empty one's, however full)
-                            "PitcherCropBlock"}        # (the lower half's bulb, larger from its first age; none of the upper)
+                            "PitcherCropBlock",        # (the lower half's bulb, larger from its first age; none of the upper)
+                            "BigDripleafBlock"}        # (the leaf alone, lower the more it tilts, and none at the last)
 # ...and the ones whose getCollisionShape is one shape moved by where the block stands ("SHAPE.move(state.getOffset(pos))";
 # they are `dynamicShape`): the collision query moves it (world::block_collisions, by physics::kMovedShape).
 MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}

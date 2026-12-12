@@ -438,6 +438,9 @@ void Game::neighbor_changed(BlockState state, BlockPos pos, u32 source_block) {
         case block_kind::kWire: wire_neighbor_changed(state, pos); break;                    // server/wire.cpp
         case block_kind::kSkull:
         case block_kind::kWallSkull: head_neighbor_changed(state, world::block_info_of(state), pos); break;  // server/heads.cpp
+        case block_kind::kBigDripleaf:  // BigDripleafBlock: a signal brings it up again
+            if (has_neighbour_signal(pos)) dripleaf_reset_tilt(state, pos);
+            break;
         default: redstone_neighbor_changed(state, world::block_info_of(state), pos, source_block); break;  // server/redstone.cpp
     }
 }
@@ -494,7 +497,10 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kHangingSign: return dir == world::kUp && !can_survive(state, pos) ? world::kAir : state;
         case block_kind::kAmethystCluster:
             return dir == world::opposite(cluster_facing(state, info)) && !can_survive(state, pos) ? world::kAir : state;
+        case block_kind::kBigDripleaf:
+        case block_kind::kBigDripleafStem: return dripleaf_update(state, info, pos, dir, neighbour);  // server/dripleaf.cpp
         case block_kind::kPlant:
+        case block_kind::kEyeblossom:
         case block_kind::kSegmented:  // VegetationBlock: whatever changes beside it, it looks at what it stands on
         case block_kind::kBerryBush:
         case block_kind::kSmallMushroom:
@@ -645,7 +651,10 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         }
         // VegetationBlock.mayPlaceOn of the block below, and LeafLitterBlock.canSurvive: what the
         // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
+        case block_kind::kBigDripleaf:
+        case block_kind::kBigDripleafStem: return dripleaf_survives(info, pos);  // server/dripleaf.cpp
         case block_kind::kPlant:
+        case block_kind::kEyeblossom:
         case block_kind::kBerryBush:
         case block_kind::kSapling:
         case block_kind::kSeagrass:  // (SeagrassBlock.mayPlaceOn)
@@ -787,8 +796,11 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kScaffolding: tick_attached(state, world::block_info_of(state), pos); break;  // server/attached.cpp
         case block_kind::kCoralBlock:
         case block_kind::kCoral:
-        case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;     // dead, out of water
-        case block_kind::kDriedGhast: tick_dried_ghast(state, pos); break;                              // server/statues.cpp
+        case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;  // dead, out of water
+        case block_kind::kDriedGhast: tick_dried_ghast(state, pos); break;                           // server/statues.cpp
+        case block_kind::kBigDripleaf:
+        case block_kind::kBigDripleafStem: tick_dripleaf(state, world::block_info_of(state), pos); break;  // server/dripleaf.cpp
+        case block_kind::kEyeblossom: tick_eyeblossom(state, world::block_info_of(state), pos, false); break;
         case block_kind::kSpeleothem: tick_speleothem(state, world::block_info_of(state), pos); break;  // server/speleothems.cpp
         case block_kind::kCauldron: tick_cauldron(state, pos); break;                                   // server/cauldrons.cpp
         case block_kind::kFire: tick_fire(state, pos); break;                                           // server/fire.cpp
@@ -853,6 +865,7 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kStem: tick_stem(state, pos); break;
         case block_kind::kPitcherCrop: tick_pitcher_crop(state, pos); break;
         case block_kind::kDriedGhast: random_tick_dried_ghast(state, pos); break;       // server/statues.cpp
+        case block_kind::kEyeblossom: tick_eyeblossom(state, info, pos, true); break;   // server/dripleaf.cpp
         case block_kind::kSpeleothem: random_tick_speleothem(state, info, pos); break;  // server/speleothems.cpp
         case block_kind::kNetherWart:  // NetherWartBlock: one tick in ten it is a stage older (no light asked)
             if (random_int(10) == 0) set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);

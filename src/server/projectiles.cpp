@@ -762,6 +762,7 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
         }
         case block_kind::kBuddingAmethyst:
         case block_kind::kAmethystCluster: amethyst_chimes(pos); break;
+        case block_kind::kBigDripleaf: dripleaf_shot(state, pos); break;  // server/dripleaf.cpp
         default:
             if (state == gen::block::kAmethystBlock) amethyst_chimes(pos);
             break;
