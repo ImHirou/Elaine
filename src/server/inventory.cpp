@@ -3,6 +3,7 @@
 
 #include <bit>
 
+#include "item/food.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
@@ -215,6 +216,8 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         case SlotKind::kShown:
         case SlotKind::kOutput: return false;
         case SlotKind::kPlain:  // CrafterSlot.mayPlace: not into a slot that is shut
+            // ShulkerBoxSlot.mayPlace: Item.canFitInsideContainerItems - which only a shulker box's item denies.
+            if (shulker_ && kind_ == Kind::kChest && slot < inventory_base() && item::is_shulker_box(s.item())) return false;
             return !(crafter() && slot < inventory_base() && (c_.crafter->disabled >> slot & 1));
         // LivingEntity.isEquippableInSlot: the item's EQUIPPABLE names this slot and admits players.
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
@@ -699,8 +702,9 @@ void Menu::set_creative(i32 slot, ItemStack stack, const Ctx& cx) {
     kind_ = was;
 }
 
-void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter) {
+void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, bool shulker) {
     crafter_ = crafter;
+    shulker_ = shulker;
     shown_ = {};
     DCHECK(kind_ == Kind::kInventory && kind != Kind::kInventory);
     own_carried_ = std::move(carried);  // each menu has a cursor of its own

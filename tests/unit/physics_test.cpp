@@ -1463,6 +1463,64 @@ TEST(Collide, BambooStandsWhereItsPlacePutsIt) {
     EXPECT_TRUE(no_collision(dim, entity_box(x + 0.5, -59.5, 8.5 + off[2], 0.0625f, 0.25f)));
 }
 
+TEST(Collide, AShapeThatIsItsBlockEntitysIsAskedFor) {
+    // A shulker box and what a piston is moving: the shape is their block entity's (Dimension::moving_shape).
+    // With nobody to answer - or the answer "the table's" - a shulker box is a whole block and a block on its
+    // way is nothing; with one, the boxes it gives are what a query meets - from the cell above too, and, of the
+    // moving piston alone, from a cell on the edge of the query's range.
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    const world::BlockState box = state_of("minecraft:shulker_box"), moving = state_of("minecraft:moving_piston");
+    ASSERT_TRUE(dim.set_block(8, -60, 8, box));
+    ASSERT_TRUE(dim.set_block(12, -60, 8, moving));
+    EXPECT_TRUE(dim.has_large_shapes());
+    CollideScratch scratch;
+    const double fall[3] = {0.0, -1.0, 0.0};
+    double out[3];
+    collide(dim, entity_box(8.5, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -0.75);  // shut: onto the block
+    collide(dim, entity_box(12.5, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -1.0);  // through what is on its way, as far as the ground under it lets it
+
+    struct Shapes {
+        i32 asked = 0;
+        bool lid_up = true;
+    } shapes;
+    dim.set_moving_shapes(
+        [](const void* user, i32 x, i32 y, i32 z, world::BlockState s, double boxes[][6]) -> i32 {
+            Shapes& me = *const_cast<Shapes*>(static_cast<const Shapes*>(user));
+            ++me.asked;
+            const bool shulker = s == state_of("minecraft:shulker_box");
+            if (shulker && !me.lid_up) return Dimension::kTableShape;
+            // The box with its lid half a block up; the block on its way half a block east of its place.
+            const double lo[3] = {x + (shulker ? 0.0 : 0.5), static_cast<double>(y), static_cast<double>(z)};
+            for (u32 a = 0; a < 3; ++a) boxes[0][a] = lo[a], boxes[0][3 + a] = lo[a] + 1.0;
+            if (shulker) boxes[0][4] += 0.5;
+            return 1;
+        },
+        &shapes);
+    collide(dim, entity_box(8.5, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -0.25);  // the lid, met from the cell above the box's
+    EXPECT_FALSE(no_collision(dim, entity_box(8.5, -58.75, 8.5, 0.25f, 0.25f)));
+    collide(dim, entity_box(13.25, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -0.75);  // the half of the block that is in the next cell
+    collide(dim, entity_box(12.25, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -1.0);  // ...and where it was, nothing
+    EXPECT_GT(shapes.asked, 0);
+    // A query whose range has the block on an edge - one cell north and one cell up of the box - still asks
+    // for the moving piston, and for nothing else there.
+    shapes.asked = 0;
+    EXPECT_TRUE(no_collision(dim, entity_box(12.5, -58.5, 9.5, 0.25f, 0.25f)));
+    EXPECT_EQ(shapes.asked, 1);
+    shapes.asked = 0;
+    EXPECT_TRUE(no_collision(dim, entity_box(8.5, -58.5, 9.5, 0.25f, 0.25f)));
+    EXPECT_EQ(shapes.asked, 0);
+    shapes.lid_up = false;
+    collide(dim, entity_box(8.5, -58.25, 8.5, 0.25f, 0.25f), fall, 0.0f, false, out, scratch);
+    EXPECT_EQ(out[1], -0.75);
+}
+
 TEST(Collide, AnEggsMobComesToRestOnWhatIsUnderIt) {
     // EntityType.getYOffset: put at the middle of a cell one block up, it comes down on what that
     // cell holds - and, when it was put on top of the block that was clicked, on that block -

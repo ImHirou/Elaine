@@ -288,9 +288,10 @@ void convert_block_entity(nbt::Doc& doc, nbt::Tag tag, const world::Chunk& c, co
     const u32 kind = world::block_info_of(state).kind;
     const u8 xz = static_cast<u8>(lx << 4 | lz);
 
-    // A block entity of the type its block has: a chest of any kind, a barrel; a furnace, a smoker, a blast furnace.
+    // A block entity of the type its block has: a chest of any kind, a barrel, a shulker box; a furnace, a smoker, a blast
+    // furnace.
     const bool own_type = type == world::block_info_of(state).block_entity;
-    const bool chest = (kind == block_kind::kChest || kind == block_kind::kBarrel) && own_type;
+    const bool chest = (kind == block_kind::kChest || kind == block_kind::kBarrel || kind == block_kind::kShulkerBox) && own_type;
     const bool furnace = kind == block_kind::kFurnace && own_type;
     PlainStack stacks[27];
     i32 timers[4] = {0, 0, 0, 0};  // lit remaining, lit total, cooking, cooking total: AbstractFurnaceBlockEntity.dataAccess

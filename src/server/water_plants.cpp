@@ -65,9 +65,9 @@ void Game::coral_die_tick(BlockState state, BlockPos pos) {
 bool Game::coral_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
     if (info.kind == block_kind::kCoralWallFan) {
         const u32 facing = wall_fan_facing(state, info);
-        return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+        return face_sturdy_at(step(pos, world::opposite(facing)), facing);
     }
-    return world::face_sturdy(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
+    return face_sturdy_at({pos.x, pos.y - 1, pos.z}, world::kUp);
 }
 
 // updateShape of the seven classes: gone with what holds it; and the living look for water (alt[2]: what it

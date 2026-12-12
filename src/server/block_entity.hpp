@@ -30,8 +30,8 @@ namespace server {
 
 using item::ItemStack;
 
-// A chest of any kind, and a barrel: 27 stacks and who has them open. The containers of redstone and a shelf
-// hold fewer of them (Game::container_size).
+// A chest of any kind, a barrel and a shulker box: 27 stacks and who has them open. The containers of redstone
+// and a shelf hold fewer of them (Game::container_size).
 struct Chest {
     static constexpr u32 kSlots = 27;
     ItemStack items[kSlots];
@@ -48,6 +48,12 @@ struct Chest {
     bool triggered = false;
     u8 crafting = 0;
     u16 disabled = 0;
+    // Of a shulker box (ShulkerBoxBlockEntity): its animationStatus, and how far up its lid is - progress and
+    // progressOld, a tenth a tick. (`open` is its openCount.)
+    enum : u8 { kLidClosed, kLidOpening, kLidOpened, kLidClosing };
+    u8 lid = kLidClosed;
+    bool lid_ticking = false;  // an entry of Game::lids_
+    float progress = 0, progress_o = 0;
     // What else its tag says - CustomName, lock, components - as a tag: an entry of
     // Game::opaque_, ~0 for none.
     u32 keep = ~0u;

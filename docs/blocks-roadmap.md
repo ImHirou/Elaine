@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1205 blocks today. This file is that list, block class by block class,
+of what is **done**: 1222 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -484,11 +484,11 @@ Needs: The menu classes and their recipes: `AnvilMenu`, `GrindstoneMenu`, `LoomM
 - [ ] **StonecutterBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
   stonecutter
 
-## 9. Block entities: containers (25 of 49 blocks)
+## 9. Block entities: containers (42 of 49 blocks)
 
 Needs: The chest's machinery again - a block entity with stacks, a menu, what the client is told - plus each one's own tick or rule: hoppers move items, shulker boxes keep theirs when broken (stacks inside stacks).
 
-- [ ] **ShulkerBoxBlock** (17, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDrops`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `playerWillDestroy`, `triggerEvent`, `useWithoutItem`  
+- [x] **ShulkerBoxBlock** (17, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDrops`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `playerWillDestroy`, `triggerEvent`, `useWithoutItem`  
   shulker_box, white_shulker_box, orange_shulker_box, magenta_shulker_box, light_blue_shulker_box, yellow_shulker_box, lime_shulker_box, pink_shulker_box, gray_shulker_box, light_gray_shulker_box, cyan_shulker_box, purple_shulker_box, blue_shulker_box, brown_shulker_box, green_shulker_box, red_shulker_box, black_shulker_box
 - [x] **ShelfBlock** (13, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `onPlace`, `triggerEvent`, `updateShape`, `useItemOn`  
   acacia_shelf, bamboo_shelf, birch_shelf, cherry_shelf, crimson_shelf, dark_oak_shelf, jungle_shelf, mangrove_shelf, oak_shelf, pale_oak_shelf, poplar_shelf, spruce_shelf, warped_shelf

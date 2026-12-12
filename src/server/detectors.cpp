@@ -111,6 +111,7 @@ bool Game::trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kNoteBlock: return note_block_event(state, pos);
         case block_kind::kPiston: return piston_trigger_event(state, pos, b0, b1);
+        case block_kind::kShulkerBox: return shulker_trigger_event(pos, b0, b1);  // server/shulker_boxes.cpp
         default: return false;
     }
 }
@@ -397,7 +398,10 @@ BlockState Game::detector_update(BlockState state, const BlockInfo& info, BlockP
     switch (info.kind) {
         case block_kind::kPlate:
         case block_kind::kWeightedPlate:  // BasePressurePlateBlock.updateShape: gone with what it lies on
-            return dir == world::kDown && !sturdy_top_or_center(neighbour) ? world::kAir : state;
+            // (canSurvive: by where it lies, not by the state alone - a shulker box under it may have its lid up.)
+            return dir == world::kDown && !sturdy_top_or_center(neighbour) ? world::kAir
+                   : dir == world::kDown && !can_survive(state, pos)       ? world::kAir
+                                                                           : state;
         case block_kind::kTripwire:  // TripWireBlock.updateShape: an arm to string, and to a hook that faces it
             return dir >= world::kNorth ? trip_with(state, trip_side_stride(dir), string_joins(neighbour, dir)) : state;
         case block_kind::kTripwireHook:  // gone with the block it hangs on
@@ -471,10 +475,11 @@ void Game::detector_removed(BlockState old, const BlockInfo& info, BlockPos pos,
 bool Game::detector_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
     switch (info.kind) {
         case block_kind::kPlate:
-        case block_kind::kWeightedPlate: return sturdy_top_or_center(state_for_client({pos.x, pos.y - 1, pos.z}));
+        case block_kind::kWeightedPlate:
+            return supports_rigid({pos.x, pos.y - 1, pos.z}) || face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
         case block_kind::kTripwireHook: {  // on a whole face behind it
             const u32 facing = hook_facing(state);
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         case block_kind::kPistonHead: return piston_head_survives(state, pos);
         case block_kind::kRail:
@@ -555,7 +560,13 @@ BlockState Game::detector_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kPoweredRail:
         case block_kind::kDetectorRail: return rail_for_placement(pi, block, at);  // server/rails.cpp
         case block_kind::kCrafter: return crafter_for_placement(pi, block, at);    // server/dispensers.cpp
-        case block_kind::kShelf: return shelf_for_placement(pi, block, at);        // server/shelves.cpp
+        case block_kind::kShelf:
+            return shelf_for_placement(pi, block, at);  // server/shelves.cpp
+        // ShulkerBoxBlock.getStateForPlacement: its lid away from the face it is put on (north, east, south, west, up, down).
+        case block_kind::kShulkerBox: {
+            static constexpr u8 kIndex[6] = {5, 4, 0, 2, 3, 1};  // by world::Direction: down, up, north, south, west, east
+            return static_cast<BlockState>(block.first_state + kIndex[u.direction]);
+        }
         case block_kind::kLightningRod:  // LightningRodBlock: pointing out of the face that was clicked, wet in a source of water
             return static_cast<BlockState>(block.first_state + kSixOfFacing[u.direction] * rod::kFacingStride +
                                            rod::kPoweredStride + (world::holds_water_source(state_for_client(at)) ? 0 : 1));

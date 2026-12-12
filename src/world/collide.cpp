@@ -310,6 +310,37 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                 // ScaffoldingBlock.SHAPE_UNSTABLE_BOTTOM: Block.column(16, 0, 2).
                 static constexpr double kScaffoldFloor[6] = {0.0, 1.0, 0.0, 0.125, 0.0, 1.0};
                 const double* own_box = nullptr;
+                // A shape that is its block entity's (kMovingShape: only such a block is "large" with no shape, or
+                // as a whole block): what a piston is moving, wherever on the faces and edges of the range it is
+                // ("if (boundaryCount == 2 && !state.is(Blocks.MOVING_PISTON)) continue"), and a shulker box whose
+                // lid is not down. Each box of it is a shape of one cell - the grid Shapes.or would leave of a
+                // moved block's boxes, or of a head and its base, is not made: the boxes stop what the grid stops.
+                static_assert(physics::kShapeNone == 0 && physics::kShapeCube == 1 && physics::kLarge == 4);
+                if (UNLIKELY((p & 6) == physics::kLarge) &&  // (large, and no shape or a whole block: one test)
+                    (physics::kMaterials[p >> physics::kMaterialShift].flags & physics::kMovingShape)) {
+                    if (type == 2 && kind != physics::kShapeNone) continue;
+                    double boxes[Dimension::kMovingBoxes][6];
+                    const i32 count = w.moving_shape(x, y, z, s, boxes);
+                    if (count != Dimension::kTableShape || kind == physics::kShapeNone) {
+                        if (count <= 0) continue;
+                        if (!entity.made) make_box_shape(box, entity);
+                        if (entity.empty) continue;
+                        static constexpr unsigned long long kOneCell = 1;
+                        for (i32 i = 0; i < count; ++i) {
+                            const double* b = boxes[i];
+                            const double coords[6] = {b[0], b[3], b[1], b[4], b[2], b[5]};
+                            const Voxels own{{coords, coords + 2, coords + 4}, {0.0, 0.0, 0.0}, {1, 1, 1}, &kOneCell};
+                            if (!join_is_not_empty(own, entity.v)) continue;
+                            Collider c;
+                            c.x = x, c.y = y, c.z = z;
+                            c.box = {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}};
+                            c.shape = 0;
+                            if (f(c)) return true;
+                        }
+                        continue;
+                    }
+                    if (type == 2) continue;
+                }
                 if (kind == physics::kShapeNone) {
                     // Powder snow, to somebody it is something to (PowderSnowBlock.getCollisionShape: see Who).
                     if (LIKELY(who.snow == Who::kSnowNone) ||

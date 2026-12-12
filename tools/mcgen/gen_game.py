@@ -640,6 +640,14 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "createBlockStateDefinition", "getAnalogOutputSignal", "getFluidState",
         "getMenuProvider", "getShape", "getStateForPlacement", "hasAnalogOutputSignal", "isPathfindable", "mirror",
         "neighborChanged", "onPlace", "rotate", "triggerEvent", "updateShape", "useItemOn", "useShapeForLightOcclusion"}),
+    # ShulkerBoxBlock (server/shulker_boxes.cpp): a chest's 27 stacks that stay in it when it is broken (its item
+    # carries them: gen_mining.READ_COPIES), behind a lid that takes ten ticks to open - its shape is its block
+    # entity's (gen_physics.MOVING_SHAPE), what is in the lid's way is pushed, and while it is not shut only the
+    # face opposite the lid holds anything (Game::face_sturdy). On the clicked face.
+    "ShulkerBoxBlock": ("kShulkerBox", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getBlockSupportShape", "getDrops", "getMenuProvider",
+        "getShape", "hasAnalogOutputSignal", "mirror", "propagatesSkylightDown", "rotate", "triggerEvent",
+        "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -719,7 +727,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
-               "kShelf"]
+               "kShelf", "kShulkerBox"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -845,6 +853,7 @@ FAMILY_LAYOUTS = {
     "wall_skull": ({"WallSkullBlock", "PiglinWallSkullBlock", "PlayerWallHeadBlock", "WitherWallSkullBlock"},
                    [("facing", _HORIZONTAL), ("powered", _BOOL)]),
     "banner": ({"BannerBlock"}, [("rotation", _SIXTEEN)]),
+    "shulker_box": ({"ShulkerBoxBlock"}, [("facing", ["north", "east", "south", "west", "up", "down"])]),
     "shelf": ({"ShelfBlock"}, [("facing", _HORIZONTAL), ("powered", _BOOL),
                                ("side_chain", ["unconnected", "right", "center", "left"]), _WET]),
     "chain": ({"ChainBlock", "WeatheringCopperChainBlock"}, [("axis", ["x", "y", "z"]), _WET]),
@@ -968,6 +977,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.tripwire.detach", "block.copper_bulb.turn_on", "block.copper_bulb.turn_off",
           "block.stone_pressure_plate.click_on", "block.wooden_pressure_plate.click_off", "block.note_block.harp",
           "block.lever.click", "block.stone_button.click_on", "block.wooden_button.click_off",   # (a button's are its BlockInfo::alt)
+          "block.shulker_box.open", "block.shulker_box.close",
           "block.shelf.activate", "block.shelf.deactivate", "block.shelf.take_item", "block.shelf.single_swap",
           "block.shelf.place_item", "block.shelf.multi_swap",
           "block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",

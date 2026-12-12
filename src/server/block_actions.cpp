@@ -837,7 +837,11 @@ void Game::broadcast_changes() {
                     const i32 x = c->x * 16 + (pos >> 8), y = sy * 16 + (pos & 15), z = c->z * 16 + ((pos >> 4) & 15);
                     const std::span<const u8> tag = world_.block_entity_tag(x, y, z);
                     if (tag.empty()) return;
-                    write_packet(scratch_, threshold, cb::BlockEntityData{x, y, z, world_.block_entity(x, y, z)->type, tag});
+                    // (A block on its way has a tag for the chunk's packet - getUpdateTag - and no packet of its own:
+                    // PistonMovingBlockEntity.getUpdatePacket is BlockEntity's, null.)
+                    const u32 type = world_.block_entity(x, y, z)->type;
+                    if (type == gen::block_entity_type::kPiston) return;
+                    write_packet(scratch_, threshold, cb::BlockEntityData{x, y, z, type, tag});
                 };
                 if (k - j == 1) {
                     const u16 pos = changes[j].pos;

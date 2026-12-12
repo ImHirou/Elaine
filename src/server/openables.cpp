@@ -155,7 +155,8 @@ BlockState Game::openable_update(BlockState state, const BlockInfo& info, BlockP
 // DoorBlock.canSurvive: the lower half on a whole face, the upper half on its own block.
 bool Game::door_can_survive(BlockState state, const BlockInfo& info, BlockPos pos) const {
     const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
-    return door_lower(state, info) ? world::face_sturdy(below, world::kUp) : world::block_of(below) == world::block_of(state);
+    return door_lower(state, info) ? face_sturdy_at({pos.x, pos.y - 1, pos.z}, world::kUp)
+                                   : world::block_of(below) == world::block_of(state);
 }
 
 // WeatheringCopperDoorBlock.randomTick: the lower half weathers, and the upper one is what it is.

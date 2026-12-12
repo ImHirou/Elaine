@@ -449,12 +449,13 @@ enchantments are in `command_probe.py`, section `attribute`. What differs, or is
   later there, and stays in the air here. A real client says where it is whenever it moves.
 - The statistics (`BLOCK_MINED`, `ITEM_USED`, `ITEM_BROKEN`): there are none. (The experience of
   ores, sculk and spawners - `DropExperienceBlock.spawnAfterBreak` and its like - is in "Experience".)
-- **A block whose class is not ported** - a shulker box,
-  redstone ore; they are in imported and generated worlds - is mined by `Block`'s own rules: its
+- **A block whose class is not ported** - a beehive,
+  a decorated pot; they are in imported and generated worlds - is mined by `Block`'s own rules: its
   class's `attack`, `playerWillDestroy` and `playerDestroy` are not run, and it drops what its
   table gives. What a block entity that is kept as a tag would add
-  to its stack is not read (`gen_mining.UNREAD_COPIES`): a shulker box drops empty, a banner
-  plain, a cracked pot nothing (its sherds are `DynamicLoot`).
+  to its stack is not read (`gen_mining.UNREAD_COPIES`): a nest drops without its bees, a
+  cracked pot nothing (its sherds are `DynamicLoot`). (A shulker box, a head and a banner are read:
+  `READ_COPIES`, `Game::block_entity_component`.)
 - **A TOOL component of a stack's own** is refused as before (`item/components.cpp`); one that a
   patch takes away (`!tool`) is gone.
 - **`can_break`** is not read, so an adventurer mines nothing.
@@ -1586,7 +1587,7 @@ block above:
   `TEST_SHAPE_POST`, which mcgen reads from the class and works out per state from the
   shape's boxes); `#wall_post_override`; a wall with a post.
 
-So a fence beside a block of an unported class - a gate, a shulker box of an imported world -
+So a fence beside a block of an unported class - a brewing stand of an imported world -
 still joins it as vanilla does: the tables are made for every state there is.
 
 A class whose `updateShape` does nothing but ask for the tick of the water in it (slabs,
@@ -2424,7 +2425,9 @@ latter, and one cache miss an item was two thirds of the pass.
 - With several neighbours at once, `pushEntities` adds their pushes in the order of our grid's
   cells, vanilla in the order of its entity sections: the sum may differ in its last bit.
 - A living entity that bounces is sent as one step of its path, not two.
-- Entities that collide with each other (boats, shulkers), the world border, pistons, climbing.
+- Entities that collide with each other (boats, shulkers), the world border, climbing. (What a
+  piston moves and a shulker box's lid are shapes that are asked for - `Dimension::moving_shape` - and
+  what they push is pushed by `Game::move_entity`: "Redstone", docs/conventions/redstone.md.)
   Pointed dripstone, whose shape is offset by where it stands, has none.
 - Powder snow is a block to who it is one to (`world::Who`, which every collision query of an
   entity is handed: `PowderSnowBlock.getCollisionShape` over `CollisionContext.of(entity)`): the

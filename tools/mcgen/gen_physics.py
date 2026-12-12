@@ -97,8 +97,13 @@ MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}
 # a piece that hangs to who is in it, else nothing (MATERIAL_FLAGS: kAskedShape; world::block_collisions).
 ASKED_COLLISION_SHAPE = {"PowderSnowBlock", "ScaffoldingBlock",
                          # ...and what a piston is moving: its block entity's (where the block is on its way) - nothing in
-                         # the table, world::block_collisions asks the level's list of them (kMovingShape).
+                         # the table, world::block_collisions asks the dimension (kMovingShape, Dimension::moving_shape).
                          "MovingPistonBlock"}
+# ...and the classes whose shape is their block entity's and changes while it stands: what a piston is moving, and
+# a shulker box (ShulkerBoxBlock.getShape: the box with its lid as far up as it is; the table has it shut, a whole
+# block). Their material says so (kMovingShape), and a collision query that meets one asks the dimension for the
+# shape it has just now - none there: the table's.
+MOVING_SHAPE = {"MovingPistonBlock", "ShulkerBoxBlock"}
 
 MATERIAL_FLAGS = [
     ("kFence", 0x1, "#fences: an entity on it stands on it even 0.2 blocks down (Entity.getOnPos)"),
@@ -114,6 +119,8 @@ MATERIAL_FLAGS = [
     ("kStepTold", 0x100, "RedStoneOreBlock / TurtleEggBlock.stepOn: the block is told what walks on it, not carefully "
                          "(Body::stepped)"),
     ("kBounceTold", 0x400, "ShelfMushroomBlock.bounceOn: what lives and comes down on it is heard to bounce"),
+    ("kMovingShape", 0x800, "MovingPistonBlock, ShulkerBoxBlock: its collision shape is its block entity's, which the "
+                            "dimension knows while it is not the table's (Dimension::moving_shape)"),
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
 INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",
@@ -342,6 +349,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         f |= flag["kFallResetting"] if bid in fall_reset else 0
         f |= flag["kOwnSpeedFactor"] if name in OWN_SPEED_FACTOR else 0
         f |= flag["kAskedShape"] if gb["hooks"].get("getCollisionShape") == "ScaffoldingBlock" else 0
+        f |= flag["kMovingShape"] if gb["class"][0] in MOVING_SHAPE else 0
         # Entity.checkInsideBlocks takes an entity for inside a block when it meets the shape the
         # block has for that - the whole cell, but for a few classes. The port asks none: it
         # tells every block the entity's box passes, and the fluid in it. That is the same thing
@@ -375,7 +383,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
                 elif what in flag:
                     f |= flag[what]
             moved = gb["hooks"].get("getCollisionShape") in MOVED_COLLISION_SHAPE
-            asked = gb["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE
+            asked = gb["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE or gb["class"][0] in MOVING_SHAPE
             if "getCollisionShape" in gb["hooks"] and gb["hooks"]["getCollisionShape"] not in CONSTANT_COLLISION_SHAPE and not moved and not asked:
                 die(f"{name}: a placeable block whose collision shape {gb['hooks']['getCollisionShape']} computes")
             if s["dynamicShape"] and not moved and not asked:
@@ -425,7 +433,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         is_large = sid >= 0 and any(c < 0.0 or c > 1.0 for b in shapes[sid] for c in b)
         # (A block with a dynamic shape has no cache, and "cache == null || cache.largeCollisionShape": it counts
         # as one that reaches out, whatever its shape - the cells on the faces of a query are read for it.)
-        if game["blocks"][name]["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE:
+        if game["blocks"][name]["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE or game["blocks"][name]["class"][0] in MOVING_SHAPE:
             is_large = bool(large_col[i])
         if sid >= 0 and bool(large_col[i]) != is_large:
             die(f"state {i} ({name}): hasLargeCollisionShape disagrees between gamedata and the boxes")

@@ -86,7 +86,13 @@ u32 wire_memo_slot(BlockPos p) {
 
 }  // namespace
 
-bool Game::wire_survives(BlockPos pos) const { return survives_on(world_.block(pos.x, pos.y - 1, pos.z)); }
+bool Game::wire_survives(BlockPos pos) const {
+    const BlockState below = world_.block(pos.x, pos.y - 1, pos.z);
+    // (A shulker box whose lid is not down holds nothing on its top, unless that is its bottom.)
+    if (UNLIKELY(world::block_info_of(below).kind == block_kind::kShulkerBox))
+        return face_sturdy_at({pos.x, pos.y - 1, pos.z}, world::kUp);
+    return survives_on(below);
+}
 
 // RedstoneWireBlock.getConnectingSide(level, pos, direction, canConnectUp): up a block's side to the dust on
 // it, to the side to what takes a wire, down a step to the dust below - or nowhere.
@@ -122,7 +128,7 @@ BlockState Game::wire_connection_state(BlockState state, BlockPos pos) const {
 
 // RedstoneWireBlock.updateShape
 BlockState Game::wire_update_shape(BlockState state, BlockPos pos, u32 dir, BlockState neighbour) const {
-    if (dir == world::kDown) return survives_on(neighbour) ? state : world::kAir;
+    if (dir == world::kDown) return survives_on(neighbour) && wire_survives(pos) ? state : world::kAir;
     if (dir == world::kUp) return wire_connection_state(state, pos);
     const u32 side = wire_connecting_side(pos, dir, !conducts(world_.block(pos.x, pos.y + 1, pos.z)));
     if ((side != kSideNone) == connected(state, dir) && !is_cross(state)) return with_side(state, dir, side);

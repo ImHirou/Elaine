@@ -149,6 +149,13 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         take_one();
         level_event(kEventLaunch, pos, 0);
         level_event(kEventSmoke, pos, static_cast<i32>(facing));
+    } else if (item::is_shulker_box(item)) {
+        // ShulkerBoxDispenseBehavior, an OptionalDispenseItemBehavior: the box is placed before it, or it clicks.
+        // (The box it places is a block entity of the store the dispenser's stacks are in: by a copy.)
+        ItemStack boxes = chests_[id].items[slot];
+        const bool placed = dispense_shulker_box(pos, facing, boxes);
+        chests_[id].items[slot] = std::move(boxes);
+        dispensed(placed);
     } else if (item == it::kBucket) {  // the fluid before it is taken up; the full bucket stays in it, or falls out
         const BlockState target = world_.block(front.x, front.y, front.z);
         const u32 filled = pickup_block(front, target, false);

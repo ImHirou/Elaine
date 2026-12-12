@@ -14989,6 +14989,165 @@ def a_dispenser_shoots_and_blocks_answer(srv: Server):
     assert wire in got and got[wire] != slack, got
 
 
+@test()
+def shulker_boxes(srv: Server):
+    """A shulker box: its lid goes the way of the face it is put on; opened, it tells of its lid by a block
+    event and takes ten ticks to raise it - what hangs on its side goes, what stands on it is lifted - and it
+    does not open with a block before its lid. It takes no shulker box, by hand or from a hopper. Broken, it
+    spills nothing: it drops as an item that holds what it held - for a creative player too - and a dispenser
+    that places such an item gives the block what the item held. (Compared with vanilla: block_probe's shulkers.)"""
+    a = wet_start(srv)
+    y = -60
+    box, torch = (8, y, 12), (9, y, 12)
+    UP = mc.BLOCK["kShulkerBox"]            # its states: facing north, east, south, west, up, down - the default is up
+    give(a, 36, I["kShulkerBox"])
+    give(a, 37, I["kStone"], 20)
+    give(a, 38, I["kRedShulkerBox"])
+    click(a, (8, y - 1, 12), 1, seq=1)
+    assert collect(a)[box] == UP
+    setblock(a, (12, y, 12), "stone")       # against the east side of a stone: its lid goes east
+    a.send("set_carried_item", struct.pack(">h", 2))
+    click(a, (12, y, 12), 5, seq=2, cursor=(1.0, 0.5, 0.5))
+    assert collect(a)[(13, y, 12)] == mc.BLOCK["kRedShulkerBox"] - 3
+    give(a, 38, I["kRedShulkerBox"])
+    assert shows(setblock(a, torch, "wall_torch[facing=east]"), {torch: mc.BLOCK["kWallTorch"] + 3})
+    run_command(a, f"summon armor_stand 8.5 {y + 1} 12.5")
+    (standing,) = of_type(a, "kArmorStand").values()
+    assert standing.pos == (8.5, y + 1.0, 12.5)
+
+    # A block before its lid: it stays shut.
+    setblock(a, (8, y + 1, 12), "glass")
+    click(a, box, 2, seq=3, cursor=(0.5, 0.5, 0.0))
+    collect(a)
+    assert a.window is None and not a.block_events
+    setblock(a, (8, y + 1, 12), "air")
+
+    click(a, box, 2, seq=4, cursor=(0.5, 0.5, 0.0))
+    collect(a)
+    w = a.window
+    assert w and (w["type"], w["title"]) == ("kShulkerBox", {"translate": "container.shulkerBox"}) and len(w["slots"]) == 63, w
+    assert a.sounds[-1][:4] == (mc.SOUND["kBlockShulkerBoxOpen"], 4, (8.5, y + 0.5, 12.5), 0.5), a.sounds[-1]
+    # The tick that runs the event raises the lid a tenth: the torch on its side has nothing to hang on.
+    assert step_game(a, 1) == {torch: AIR}
+    assert a.block_events[-1][:3] == (box, 1, 1), a.block_events
+    assert len(items_of(a, "kTorch")) == 1
+    step_game(a, 16)
+    settle(a)
+    assert standing.pos == (8.5, y + 1.5, 12.5), standing.pos     # on the lid, half a block up
+    # Stone goes in, a shulker box does not.
+    a.send("set_carried_item", struct.pack(">h", 1))
+    menu_click(a, 55, 0, QUICK_MOVE)
+    menu_click(a, 56, 0, QUICK_MOVE)
+    settle(a)
+    assert w["slots"][0] == plain("kStone", 20) and w["slots"][1] is None and w["slots"][56] == plain("kRedShulkerBox")
+    close_window(a)
+    assert step_game(a, 1) == {}
+    assert a.block_events[-1][:3] == (box, 1, 0)
+    assert a.sounds[-1][:4] == (mc.SOUND["kBlockShulkerBoxClose"], 4, (8.5, y + 0.5, 12.5), 0.5), a.sounds[-1]
+    step_game(a, 16)
+    settle(a)
+    assert standing.pos == (8.5, y + 1.0, 12.5), standing.pos
+    assert "minecraft:stone" in tag_of(a, box, "Items[0].id")
+    run_command(a, "kill @e[type=armor_stand]")
+    # A hopper over it gives it an apple, and keeps the shulker box it holds; a comparator reads what is in it.
+    setblock(a, (7, y, 12), "comparator[facing=east]")
+    assert shows(setblock(a, (8, y + 1, 12), 'hopper{Items:[{Slot:0b,id:"minecraft:pink_shulker_box",count:1},'
+                                             '{Slot:1b,id:"minecraft:apple",count:1}]}'), {(8, y + 1, 12): mc.BLOCK["kHopper"]})
+    step_game(a, 20)
+    assert "minecraft:apple" in tag_of(a, box, "Items[1].id")
+    left = tag_of(a, (8, y + 1, 12), "Items")
+    assert "pink_shulker_box" in left and "apple" not in left, left
+    setblock(a, (8, y + 1, 12), "air")
+    setblock(a, (7, y, 12), "air")
+    run_command(a, "kill @e[type=item]")
+
+    # A creative player breaks it: nothing spills, and the box lies there with the stone in it.
+    dig(a, box, seq=5)
+    assert collect(a)[box] == AIR
+    settle(a)
+    assert not items_of(a, "kStone")
+    (dropped,) = items_of(a, "kShulkerBox")
+    held = dropped.data[D_ITEM][1]
+    assert held[:2] == (I["kShulkerBox"], 1) and list(held[2]) == ["kContainer"], held
+    assert held[2]["kContainer"][:2] == [(I["kStone"], 20, {}), (I["kApple"], 1, {})], held
+    run_command(a, "kill @e[type=item]")
+    # One that breaks by itself drops the same - with its name; an empty one drops plain.
+    setblock(a, box, 'shulker_box{Items:[{Slot:3b,id:"minecraft:apple",count:2}],CustomName:"Box"}')
+    setblock(a, (8, y, 14), "blue_shulker_box")
+    run_command(a, f"setblock 8 {y} 12 minecraft:air destroy")
+    run_command(a, f"setblock 8 {y} 14 minecraft:air destroy")
+    settle(a)
+    assert not items_of(a, "kApple")
+    (dropped,) = items_of(a, "kShulkerBox")
+    assert sorted(dropped.data[D_ITEM][1][2]) == ["kContainer", "kCustomName"], dropped.data
+    (empty,) = items_of(a, "kBlueShulkerBox")
+    assert empty.data[D_ITEM][1] == plain("kBlueShulkerBox")
+    run_command(a, "kill @e[type=item]")
+
+    # A dispenser places the box it holds, with what is in it; and a piston breaks a shulker box.
+    gun, front = (8, y, 16), (9, y, 16)
+    setblock(a, gun, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:lime_shulker_box",count:1,components:{'
+                     '"minecraft:container":[{slot:5,item:{id:"minecraft:apple",count:3}}]}}]}')
+    setblock(a, (8, y, 17), "redstone_block")
+    assert shows(step_game(a, 5), {front: mc.BLOCK["kLimeShulkerBox"]})     # (something under it: its lid goes up)
+    assert "minecraft:apple" in tag_of(a, front, "Items[0].id") and "5" in tag_of(a, front, "Items[0].Slot")
+    assert "[]" in tag_of(a, gun, "Items") or "Items" not in tag_of(a, gun, "Items")
+    setblock(a, (9, y, 15), "piston[facing=south]")
+    setblock(a, (9, y + 1, 15), "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    (dropped,) = items_of(a, "kLimeShulkerBox")
+    assert list(dropped.data[D_ITEM][1][2]) == ["kContainer"] and not items_of(a, "kApple")
+
+
+@test()
+def pistons_and_lids_move_what_is_in_the_way(srv: Server):
+    """What a piston pushes a block into is pushed ahead of it - an item, and a player, whose place is the
+    server's until its client says another - and what lies on a block that goes up stands on it all the way.
+    A shulker box's lid moves who stands in its way. (Compared with vanilla: block_probe's pushed and shulkers.)"""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    make_op(srv, b, "Bob")      # (to go where it is to stand by itself: a client answers the teleport it asked for)
+    y = -60
+    # An item on a stone that a piston lifts: on the stone when it has arrived.
+    setblock(a, (8, y, 12), "piston[facing=up]")
+    setblock(a, (8, y + 1, 12), "stone")
+    run_command(a, f'summon item 8.5 {y + 2} 12.5 {{Item:{{id:"minecraft:diamond",count:1}},PickupDelay:32767s}}')
+    (lifted,) = items_of(a, "kDiamond")
+    setblock(a, (9, y, 12), "redstone_block")
+    # (Half a block and a hundredth a tick, ahead of the stone, and onto it when it has arrived. An item's moves are
+    # told when its tracker's turn comes: where it is in the end is what is asked.)
+    step_game(a, 30)
+    settle(a)
+    assert lifted.pos == (8.5, y + 3.0, 12.5), lifted.pos
+    # A player before a piston's face: out of the head's way, by what the head came into it and a hundredth each tick.
+    collect(b)
+    run_command(b, f"tp 9.5 {y} 16.5")
+    collect(a)
+    bob = next(e for e in of_type(a, "kPlayer").values() if e.pos == (9.5, float(y), 16.5))
+    setblock(a, (8, y, 16), "piston[facing=east]")
+    setblock(a, (8, y + 1, 16), "redstone_block")
+    step_game(a, 4)
+    settle(a)
+    assert abs(bob.pos[0] - 10.31) < 1e-3 and bob.pos[1:] == (float(y), 16.5), bob.pos
+    # ...and on a shulker box that opens: lifted by its lid, a tenth and a hundredth a tick while it is in its way.
+    setblock(a, (12, y, 16), "shulker_box")
+    collect(b)
+    run_command(b, f"tp 12.5 {y + 1} 16.5")
+    collect(a)
+    click(b, (12, y, 16), 1, seq=1)     # (the box it stands on)
+    collect(b)
+    assert b.window
+    # (A tenth and a hundredth a tick for ten ticks: a player's body does not come down by itself, its client's does.)
+    step_game(a, 14)
+    settle(a)
+    assert abs(bob.pos[1] - (y + 2.1)) < 1e-3 and bob.pos[0] == 12.5 and bob.pos[2] == 16.5, bob.pos
+
+
 def rail(shape: str, block: str = "kRail", powered: bool | None = None) -> int:
     """The state of a dry rail, from its default (north_south, not powered): RailShape's order, two states a shape; of
     one that carries a signal twelve a `powered`."""

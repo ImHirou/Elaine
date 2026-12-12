@@ -84,5 +84,8 @@ bool teleports_onto(u32 block);
 // ItemStack.is(ItemTags.CANDLES), of an item: what CakeBlock.useItemOn puts on a whole cake.
 bool is_candle(u32 item);
 bool is_note_block_top(u32 item);  // #noteblock_top_instruments
+// "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what
+// a shulker box takes through no face.
+bool is_shulker_box(u32 item);
 
 }  // namespace item

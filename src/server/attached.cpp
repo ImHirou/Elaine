@@ -96,11 +96,11 @@ bool Game::attached_survives(BlockState state, const BlockInfo& info, BlockPos p
             return world::block_of(below) == world::block_of(state) && moss_base(below, info);
         case block_kind::kLadder: {  // LadderBlock.canAttachTo: the block behind it has a whole face towards it
             const u32 facing = world::kNorth + (state - info.first_state) / props::ladder::kFacingStride;
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         case block_kind::kShelfMushroom: {  // ShelfMushroomBlock.canSurvive: the same, of its own facing
             const u32 facing = world::kNorth + (state - info.first_state) % props::shelf_mushroom::kAgeStride;
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         case block_kind::kLilyPad:
             // LilyPadBlock.mayPlaceOn: on a source of water, or on ice - with nothing wet in its own place

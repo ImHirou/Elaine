@@ -137,6 +137,8 @@ bool can_place(ContainerView& c, u32 slot, const ItemStack& stack) {
         }
         return true;
     }
+    // ShulkerBoxBlockEntity.canPlaceItemThroughFace: no shulker box into a shulker box.
+    if (c.kind == block_kind::kShulkerBox) return !item::is_shulker_box(stack.item());
     if (!c.furnace) return true;
     if (slot == Furnace::kResult) return false;
     if (slot != Furnace::kFuel) return true;

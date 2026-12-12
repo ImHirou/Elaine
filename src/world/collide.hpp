@@ -24,9 +24,9 @@
 // every block is (air, a full cube, one box), and `slow::` - vanilla's algorithms written out
 // the long way, cell by cell. The unit tests hold the two against each other.
 //
-// Not here: entity colliders (boats, shulkers, happy ghasts), the world border, and two of the
-// shapes that depends on who asks (a moving piston) - that counts as empty, and cannot be
-// placed. Powder snow's and scaffolding's are here: `Who`.
+// Not here: entity colliders (boats, shulkers, happy ghasts) and the world border. The shapes that depend on
+// who asks are: powder snow's and scaffolding's (`Who`). The ones that are a block entity's - what a piston is
+// moving, a shulker box with its lid up - are asked of the dimension (Dimension::moving_shape), box by box.
 #pragma once
 
 #include <span>

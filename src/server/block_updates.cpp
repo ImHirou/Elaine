@@ -123,8 +123,11 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         } else if (chest_kind(gone_kind)) {
             chests_[gone].alive = false;  // ChestBlockEntity.stopOpen does nothing for a removed chest
             // (Containers.dropContents asks the chest for each stack: one that is still to be filled is filled first)
-            if (spill) unpack_loot(gone, true);
-            if (spill) drop_contents(pos, chests_[gone].items, container_size(gone_kind));
+            // (ShulkerBoxBlockEntity.preRemoveSideEffects does nothing: what a shulker box holds goes with its item,
+            // or with the block.)
+            const bool spills = spill && gone_kind != block_kind::kShulkerBox;
+            if (spills) unpack_loot(gone, true);
+            if (spills) drop_contents(pos, chests_[gone].items, container_size(gone_kind));
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
             if (spill) drop_contents(pos, furnaces_[gone].items, Furnace::kSlots);
@@ -294,6 +297,7 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
     switch (info.kind) {
         case block_kind::kChest:
         case block_kind::kBarrel:
+        case block_kind::kShulkerBox:
         case block_kind::kHopper:
         case block_kind::kDropper:
         case block_kind::kDispenser:
@@ -611,21 +615,20 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
     const world::BlockInfo& info = world::block_info_of(state);
     switch (info.kind) {
         case block_kind::kTorch:  // Block.canSupportCenter(level, below, UP)
-            return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
+            return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
         case block_kind::kWallTorch: {  // the block behind it has a whole face towards it
             const u32 facing = wall_torch_facing(state, info);
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         // StandingSignBlock / WallSignBlock: on, or against, a block that is solid (isSolid).
         case block_kind::kSign: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
         case block_kind::kCake: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));  // CakeBlock.canSurvive
         case block_kind::kWallSign: return world::is_solid(state_for_client(step(pos, world::opposite(sign_facing(state)))));
         // CeilingHangingSignBlock: under a block whose middle holds something (SupportType.CENTER).
-        case block_kind::kHangingSign:
-            return world::face_sturdy_center(state_for_client({pos.x, pos.y + 1, pos.z}), world::kDown);
+        case block_kind::kHangingSign: return face_sturdy_center_at({pos.x, pos.y + 1, pos.z}, world::kDown);
         case block_kind::kAmethystCluster: {
             const u32 facing = cluster_facing(state, info);
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         // VegetationBlock.mayPlaceOn of the block below, and LeafLitterBlock.canSurvive: what the
         // plant's class asks is a bit of that state, and the plant says which (state::kSupport).
@@ -638,7 +641,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kCoralWallFan: return coral_survives(state, info, pos);
         case block_kind::kSeaPickle: return sea_pickle_survives(pos);
         case block_kind::kCandle:  // CandleBlock.canSurvive: Block.canSupportCenter(level, below, UP)
-            return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
+            return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
         case block_kind::kCandleCake: return world::is_solid(state_for_client({pos.x, pos.y - 1, pos.z}));
         case block_kind::kCarpet:
         case block_kind::kMossyCarpet:
@@ -657,7 +660,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kBubbleColumn: return bubbles_survive(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
-            return world::face_sturdy(state_for_client({pos.x, pos.y + 1, pos.z}), world::kDown);
+            return face_sturdy_at({pos.x, pos.y + 1, pos.z}, world::kDown);
         case block_kind::kNetherWart:  // NetherWartBlock.mayPlaceOn
             return (st::kGrow[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kSupportsNetherWart) != 0;
         case block_kind::kCrop: return crop_survives(info, pos);
@@ -683,7 +686,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kTripwireHook: return redstone_survives(state, info, pos);  // server/switches.cpp
         case block_kind::kLantern: {  // LanternBlock: Block.canSupportCenter of what it hangs from or stands on
             if ((state - info.first_state) / props::lantern::kHangingStride != 0)  // (hanging: true, false)
-                return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
+                return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
             const BlockState above = state_for_client({pos.x, pos.y + 1, pos.z});
             return !(st::kConnect[above] & st::kUnstableBottomCenter) && world::face_sturdy_center(above, world::kDown);
         }

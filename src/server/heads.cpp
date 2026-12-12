@@ -165,6 +165,46 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
         }
     }
     if (container && type == comp::kCustomName) return read(kept_entry(keep, "CustomName", doc));
+    // BaseContainerBlockEntity.collectImplicitComponents besides: its lock, if it has one ("lockKey.equals(NO_LOCK)":
+    // none), and what it holds - ItemContainerContents.fromItems: up to the last stack that is one, the slots
+    // before it as they are, and a container of nothing all the same.
+    if (container && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
+    if (container && type == comp::kContainer) {
+        const ItemStack* items = chest_kind(kind) ? chests_[ref->data].items : furnaces_[ref->data].items;
+        u32 slots = chest_kind(kind) ? container_size(kind) : Furnace::kSlots;
+        while (slots > 0 && items[slots - 1].empty()) --slots;
+        u32 held = 0;
+        for (u32 i = 0; i < slots; ++i) held += !items[i].empty();
+        base::ByteBuf raw;
+        nbt::Writer w(raw);
+        w.root(nbt::kList);
+        w.begin_list(held ? nbt::kCompound : nbt::kEnd, held);
+        for (u32 i = 0; i < slots; ++i) {
+            if (items[i].empty()) continue;
+            w.begin_compound();
+            w.put_int("slot", static_cast<i32>(i));
+            w.begin_compound("item");
+            item::stack_to_nbt(items[i], w);
+            w.end_compound();
+            w.end_compound();
+        }
+        nbt::Doc list;
+        return list.parse({raw.data, raw.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && read(list.root());
+    }
+    // RandomizableContainerBlockEntity.collectImplicitComponents: the table it is still to be filled from.
+    if (chest_kind(kind) && type == comp::kContainerLoot) {
+        const nbt::Tag table = kept_entry(keep, "LootTable", doc);
+        if (table.type != nbt::kString) return false;
+        const nbt::Tag seed = doc.root().get("LootTableSeed");
+        base::ByteBuf raw;
+        nbt::Writer w(raw);
+        w.root(nbt::kCompound);
+        w.put_raw("loot_table", table.type, table.bytes());
+        if (seed.numeric() && seed.as_long() != 0) w.put_long("seed", seed.as_long());
+        w.end_compound();
+        nbt::Doc loot;
+        return loot.parse({raw.data, raw.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && read(loot.root());
+    }
     const nbt::Tag components = kept_entry(keep, "components", doc);
     return components.type == nbt::kCompound && read(components.get(item::component_name(type)));
 }

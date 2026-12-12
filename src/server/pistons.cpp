@@ -17,10 +17,15 @@
 // cleared, and their neighbours' shapes asked, in the order a java.util.HashMap<BlockPos, ...>
 // hands its keys out (redstone::java_hash_bucket) - twelve entries at most, so sixteen buckets.
 //
+// What a block on its way is to an entity is its block entity's to say (getCollisionShape: the moved block's
+// shape, as far along as it is - and nothing to what the piston itself is pushing that way, NOCLIP); the
+// dimension asks for it where a collision query meets one (Game::moving_shape_of). A player is pushed as any
+// entity is: its client does the same by itself, and the place it then reports is the place it has here.
+//
 // What is NOT here:
 //   * game events, the world border (a piston pushes no further than the build height);
-//   * a player on a moving block is moved by its own client alone - its body is not the server's
-//     (docs/architecture.md, "Health and damage") - and so is one a piston pushes.
+//   * the shape of a block on its way is its boxes, each for itself, not the grid Shapes.or makes of them
+//     (world::block_collisions).
 #include <algorithm>
 #include <cmath>
 
@@ -242,7 +247,11 @@ MovingPiston* Game::moving_piston_at(BlockPos pos) {
 // VoxelShape.getFaceShape cuts just under the top of the cell.
 bool Game::supports_rigid(BlockPos pos) const {
     const BlockState s = world_.block(pos.x, pos.y, pos.z);
-    if (LIKELY(!is_moving(s))) return (st::kRedstone[s] & st::kRigidTop) != 0;
+    if (LIKELY(!is_moving(s))) {
+        // (A shulker box that is not shut holds what is under its lid alone: ShulkerBoxBlock.getBlockSupportShape.)
+        if (UNLIKELY(world::block_info_of(s).kind == block_kind::kShulkerBox)) return shulker_holds(pos, s, world::kUp);
+        return (st::kRedstone[s] & st::kRigidTop) != 0;
+    }
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity) || ref->type != be_type::kPiston) return false;  // (no shape at all)
     const MovingPiston& m = moving_[ref->data];
@@ -503,7 +512,7 @@ bool Game::piston_move_blocks(BlockPos piston_pos, u32 direction, bool extending
 // ---------------------------------------------------------------------------- what is in the way
 
 // PistonMovingBlockEntity.moveCollidedEntities: what the block runs into on this half of its way is pushed ahead
-// of it. (A player is its own client's to move.)
+// of it.
 void Game::move_collided_entities(u32 data, float new_progress) {
     const MovingPiston m = moving_[data];
     const BlockPos pos{m.x, m.y, m.z};
@@ -551,16 +560,16 @@ void Game::move_collided_entities(u32 data, float new_progress) {
     if (piston_entities_.empty()) return;
     const bool bounce = world::block_of(m.moved) == world::block_of(gen::block::kSlimeBlock);
     for (usize e = 0; e < piston_entities_.size(); ++e) {
-        const u32 row = ents_.resolve(piston_entities_[e]);
-        if (row == kNone || row < players_.size()) continue;
-        if (bounce) {  // a block of slime throws what it pushes: its speed along the way is one
+        u32 row = ents_.resolve(piston_entities_[e]);
+        if (row == kNone) continue;
+        // (A player's velocity is its client's: the same block throws it there.)
+        if (bounce && row >= players_.size()) {  // a block of slime throws what it pushes: its speed along the way is one
             if (movement == world::kWest || movement == world::kEast)
                 ents_.vx[row] = world::kStepX[movement];
             else if (movement < world::kNorth)
                 ents_.vy[row] = world::kStepY[movement];
             else
                 ents_.vz[row] = world::kStepZ[movement];
-            ents_.flags[row] |= entity::flag::kNeedsSync;
         }
         const world::Aabb entity = box_of(row);
         double delta = 0;
@@ -582,8 +591,39 @@ void Game::move_collided_entities(u32 data, float new_progress) {
         }
         if (delta <= 0) continue;
         delta = std::min(delta, delta_progress) + 0.01;
-        move_entity_by_piston(row, movement, delta);
+        move_entity_by_piston(row, movement, movement, delta);
+        // "if (!self.extending && self.isSourcePiston) fixEntityWithinPistonBase(pos, entity, movement, deltaProgress)"
+        if (!m.extending && m.source && (row = ents_.resolve(piston_entities_[e])) != kNone)
+            fix_entity_within_piston_base(pos, row, movement, delta_progress);
     }
+}
+
+// PistonMovingBlockEntity.fixEntityWithinPistonBase: what the head pushed back into the base it is drawn into
+// is put out of the base again, the way it came - if it is in it no deeper than it reaches into it.
+void Game::fix_entity_within_piston_base(BlockPos pos, u32 row, u32 direction, double delta_progress) {
+    const world::Aabb entity = box_of(row);
+    const world::Aabb box{{static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)},
+                          {pos.x + 1.0, pos.y + 1.0, pos.z + 1.0}};
+    if (!world::intersects(entity, box)) return;
+    const u32 opposite = world::opposite(direction);
+    world::Aabb both;  // AABB.intersect
+    for (u32 k = 0; k < 3; ++k)
+        both.min[k] = std::max(entity.min[k], box.min[k]), both.max[k] = std::min(entity.max[k], box.max[k]);
+    const auto movement = [&](const world::Aabb& of) {  // getMovement(box, opposite, of)
+        switch (opposite) {
+            case world::kEast: return box.max[0] - of.min[0];
+            case world::kWest: return of.max[0] - box.min[0];
+            case world::kUp: return box.max[1] - of.min[1];
+            case world::kDown: return of.max[1] - box.min[1];
+            case world::kSouth: return box.max[2] - of.min[2];
+            default: return of.max[2] - box.min[2];
+        }
+    };
+    double delta = movement(entity) + 0.01;
+    const double delta_intersected = movement(both) + 0.01;
+    if (!(std::fabs(delta - delta_intersected) < 0.01)) return;
+    delta = std::min(delta, delta_progress) + 0.01;
+    move_entity_by_piston(row, direction, opposite, delta);
 }
 
 // PistonMovingBlockEntity.moveStuckEntities: what stands on a block of honey that moves sideways goes with it.
@@ -605,12 +645,12 @@ void Game::move_stuck_entities(u32 data, float new_progress) {
     collect_entities(area, piston_entities_);
     for (usize e = 0; e < piston_entities_.size(); ++e) {
         const u32 row = ents_.resolve(piston_entities_[e]);
-        if (row == kNone || row < players_.size()) continue;
+        if (row == kNone) continue;
         // matchesStickyCritera: on the ground, and on this block or within it from above
         if (!(ents_.flags[row] & entity::flag::kOnGround)) continue;
         if (ents_.x[row] < area.min[0] || ents_.x[row] > area.max[0] || ents_.z[row] < area.min[2] || ents_.z[row] > area.max[2])
             continue;
-        move_entity_by_piston(row, movement, delta);
+        move_entity_by_piston(row, movement, movement, delta);
     }
 }
 
@@ -620,11 +660,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
     const auto take = [&](u32 row) {
         if (world::intersects(box_of(row), box)) out.push_back(ents_.handle(row));
     };
-    if (push_grid_.size() > np) {
+    if (push_grid_.size() != 0) {
         const double wide = static_cast<double>(push_half_width_);
         push_grid_.for_each(push_cell_of(box.min[0] - wide), push_cell_of(box.min[2] - wide), push_cell_of(box.max[0] + wide),
                             push_cell_of(box.max[2] + wide), [&](u32 slot) {
-                                if (const u32 row = ents_.by_slot(slot); row >= np) take(row);
+                                const u32 row = ents_.by_slot(slot);
+                                if (row >= np || !players_[row].spectator()) take(row);  // (EntitySelector.NO_SPECTATORS)
                             });
     }
     const auto in_grid = [&](const ItemGrid& grid, u32 type) {
@@ -639,13 +680,12 @@ void Game::collect_entities(const world::Aabb& box, std::vector<entity::Handle>&
 }
 
 // PistonMovingBlockEntity.moveEntityByPiston: Entity.move(MoverType.PISTON, ...) - no more than 0.51 a tick along
-// each axis (Entity.limitPistonMovement) - and the blocks it is in then are told.
-void Game::move_entity_by_piston(u32 row, u32 movement, double delta) {
+// each axis (Entity.limitPistonMovement) - with the blocks that go the piston's way out of its way (`noclip`), and
+// the blocks it is in then are told.
+void Game::move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta) {
     const u32 slot = ents_.slot[row];
     if (slot >= movers_.size()) return;
     Mover& mv = movers_[slot];
-    namespace gp = proto::gen::physics;
-    if (mv.kind == gp::kMoverNone) return;
     double d[3] = {delta * world::kStepX[movement], delta * world::kStepY[movement], delta * world::kStepZ[movement]};
     // Entity.limitPistonMovement: what pistons have moved it this tick, a signed sum an axis, stops at 0.51.
     if (mv.piston_tick != time_) mv.piston_tick = time_, mv.piston_delta[0] = mv.piston_delta[1] = mv.piston_delta[2] = 0;
@@ -657,6 +697,45 @@ void Game::move_entity_by_piston(u32 row, u32 movement, double delta) {
         if (std::fabs(d[a]) <= 9.999999747378752e-6) d[a] = 0;
     }
     if (d[0] == 0 && d[1] == 0 && d[2] == 0) return;
+    piston_noclip_ = noclip;
+    move_entity(row, d[0], d[1], d[2], true);
+    piston_noclip_ = kNone;
+}
+
+// Entity.move(mover, delta) from outside the entity's own tick - a piston's push, a shulker box's lid - and, of a
+// piston's (`effects`), Entity.applyEffectsFromBlocks for where that took it.
+//
+// A player's body is moved the same way: where it is, is the server's to say between two of its client's reports,
+// and the client - which moves itself by the same block - reports the same place next. Nothing else of the body
+// is touched: what it stands on and how far it fell is asked when that report comes (phys::player_moved).
+void Game::move_entity(u32 row, double dx, double dy, double dz, bool effects) {
+    const u32 slot = ents_.slot[row];
+    if (slot >= movers_.size()) return;
+    Mover& mv = movers_[slot];
+    namespace gp = proto::gen::physics;
+    if (row < players_.size()) {
+        phys::Body body = mv.body;
+        body.no_physics = players_[row].spectator();
+        phys::Motion m = motion_of(row);
+        phys::World w = phys_world();
+        phys::move(w, player_kind(row), m, body, dx, dy, dz);
+        ents_.x[row] = m.pos[0], ents_.y[row] = m.pos[1], ents_.z[row] = m.pos[2];
+        ents_.flags[row] |= entity::flag::kMoved;
+        // "if (movedVertically || isLocalInstanceAuthoritative()) setOnGroundWithMovement(verticalCollisionBelow, ...)":
+        // what is pushed up or down is on the ground if that stopped it, and in the air if not - until its client
+        // says (which is why being lifted is no jump: handleMovePlayer asks whether it was on the ground).
+        if (dy != 0) {
+            if (body.on_ground)
+                ents_.flags[row] |= entity::flag::kOnGround;
+            else
+                ents_.flags[row] &= static_cast<u16>(~entity::flag::kOnGround);
+        }
+        move_in_push_grid(slot, m.pos[0], m.pos[2]);
+        const i32 cx = chunk_of(m.pos[0]), cz = chunk_of(m.pos[2]);
+        if (UNLIKELY(cx != pcx_[row] || cz != pcz_[row])) apply_view(row, cx, cz, pview_[row]);
+        return;
+    }
+    if (mv.kind == gp::kMoverNone) return;
     wake(slot);
     phys::Kind own;
     const bool living = mv.kind == gp::kMoverLiving || mv.kind == gp::kMoverArmorStand;
@@ -670,16 +749,57 @@ void Game::move_entity_by_piston(u32 row, u32 movement, double delta) {
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
-    phys::move(w, kind, m, mv.body, d[0], d[1], d[2]);
-    phys::apply_effects_from_blocks(w, kind, m, mv.body, before);
+    phys::move(w, kind, m, mv.body, dx, dy, dz);
+    if (effects) phys::apply_effects_from_blocks(w, kind, m, mv.body, before);
+    // (Entity.move sets no hasImpulse: who watches hears of it when the tracker next looks, as of any move.)
     store_motion(row, m, mv.body);
-    ents_.flags[row] |= entity::flag::kNeedsSync;
     if (mv.kind == gp::kMoverItem)
         move_item_cell(slot, before[0], before[2]);
     else if (mv.kind == gp::kMoverOrb)
         move_orb_cell(slot, before[0], before[2]);
     else if (living)
         move_in_push_grid(slot, m.pos[0], m.pos[2]);
+}
+
+// ---------------------------------------------------------------------------- what it is to an entity
+
+// Dimension::moving_shape: the collision shape of a block whose shape is its block entity's.
+i32 Game::moving_shape_of(const void* game, i32 x, i32 y, i32 z, BlockState s, double out[][6]) {
+    const Game& g = *static_cast<const Game*>(game);
+    if (world::block_info_of(s).kind == block_kind::kShulkerBox) return g.shulker_shape({x, y, z}, s, out);
+    return g.moving_piston_shape({x, y, z}, out);
+}
+
+// PistonMovingBlockEntity.getCollisionShape, moved to its block: the moved block's shape where it is on its way
+// (a piston's own piece: the head, short for the last quarter of its way in or the first of its way out) - and,
+// of a base that draws its head in, the base's shape besides. To what a piston pushes its own way just now
+// (piston_noclip_) only that base is there. As boxes, each for itself.
+i32 Game::moving_piston_shape(BlockPos pos, double out[][6]) const {
+    const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+    if (!ref || (ref->data & kOpaqueBlockEntity) || ref->type != be_type::kPiston) return 0;
+    const MovingPiston& m = moving_[ref->data];
+    u32 n = 0;
+    const auto add = [&](BlockState state, double dx, double dy, double dz) {
+        bool dynamic = false;
+        for (const world::Box& b : world::collision_boxes(state, dynamic)) {
+            if (n == world::Dimension::kMovingBoxes) return;
+            // VoxelShape.move twice - by how far along it is, then to its block: (coordinate + offset) + block.
+            double* o = out[n++];
+            o[0] = b.min[0] + dx + pos.x, o[1] = b.min[1] + dy + pos.y, o[2] = b.min[2] + dz + pos.z;
+            o[3] = b.max[0] + dx + pos.x, o[4] = b.max[1] + dy + pos.y, o[5] = b.max[2] + dz + pos.z;
+        }
+    };
+    const bool base = !m.extending && m.source && is_piston_base(m.moved);
+    if (base) add(piston_with_extended(m.moved, world::block_info_of(m.moved), true), 0.0, 0.0, 0.0);
+    const u32 movement = m.extending ? m.direction : world::opposite(m.direction);
+    if (static_cast<double>(m.progress) < 1.0 && piston_noclip_ == movement) return static_cast<i32>(n);
+    const BlockState state =
+        m.source ? piston_head_state(m.direction, m.extending != (1.0f - m.progress < 0.25f), false) : m.moved;
+    const float extended = m.extending ? m.progress - 1.0f : 1.0f - m.progress;  // getExtendedProgress
+    add(state, static_cast<double>(static_cast<float>(world::kStepX[m.direction]) * extended),
+        static_cast<double>(static_cast<float>(world::kStepY[m.direction]) * extended),
+        static_cast<double>(static_cast<float>(world::kStepZ[m.direction]) * extended));
+    return static_cast<i32>(n);
 }
 
 // ---------------------------------------------------------------------------- the hooks of the three blocks

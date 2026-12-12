@@ -1011,6 +1011,15 @@ def build_block_tables(v: dict, blocks: dict, data: dict, static_regs: dict, van
             data["collision_grids"].append({"x": lines[0], "y": lines[1], "z": lines[2], "cells": cells})
         for i in asked:
             st["collision_shape"][i] = len(shapes) - 1
+    # A shulker box's shape is its block entity's (ShulkerBoxBlock.getShape), so blockdata.json has none for it
+    # either; the tables get the one it has shut - a whole block, as gamedata found it with no block entity there.
+    # What it is while its lid is up is world::block_collisions' to ask (gen_physics.MOVING_SHAPE).
+    stone_shape = st["collision_shape"][next(b["default_state"] for b in ext_blocks if b["name"] == "minecraft:stone")]
+    for i in range(n):
+        if game["blocks"][ext_blocks[st["block"][i]]["name"]]["class"][0] == "ShulkerBoxBlock" and st["collision_shape"][i] < 0:
+            if game["states"]["shapes"][cols["collision_shape"][i]] != [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]] or shapes[stone_shape] != [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]:
+                die("a shulker box that is shut is no whole block to gamedata")
+            st["collision_shape"][i] = stone_shape
     coll = [0xFFFF if c < 0 else c for c in st["collision_shape"]]
     # Block.isFaceFull(collision shape, DOWN): do the boxes that reach the bottom cover it? (A
     # shape is on a grid of sixteenths, a few on thirty-seconds: sampled at sixty-fourths.)
@@ -2112,6 +2121,9 @@ namespace proto::gen {
             # same as its own setting - checked below.)
             overridden = [h for h in drop_hooks if h in gb["hooks"] and (h, gb["hooks"][h]) != ("getExplosionResistance", "StairBlock")]
             overridden = [h for h in overridden if (h, gb["hooks"][h] in gen_game.EXPLOSION_HIT_PORTED) != ("onExplosionHit", True)]
+            # (ShulkerBoxBlock.getDrops offers its stacks as the dynamic drop "contents", which no table of the jar
+            # asks for: its tables copy the block entity's components - gen_mining.READ_COPIES, which stops at another.)
+            overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "ShulkerBoxBlock")]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
             # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)

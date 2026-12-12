@@ -47,7 +47,12 @@ by a note block, dropped again - the shelf mushroom, infested deepslate, and a w
 then eggs: a turtle's on sand before dawn, a sniffer's on moss and frogspawn on water, each let run until
 it has hatched (what the bots are shown of block entities and which mobs appear is compared in those steps
 alone: `shown`); shelves: stacks put on one, taken and swapped, read by a comparator, brought by a hopper and spilled,
-a row of three under a signal that swaps with the hotbar and parts again. Last, TNT on five sides of a block of redstone.
+a row of three under a signal that swaps with the hotbar and parts again. Shulker boxes: placed by the face that is
+clicked, opened and shut - the event of its lid, what hangs on its side and lies on its top, an item and a player on
+it - broken by a hand, by a command, by a piston, placed by a dispenser: what it drops as, with what it holds; and what
+pistons push: an item on a block that goes up, before one that goes sideways, on honey and on slime, under an arm
+that is drawn in, and a player before a piston's face and on its block (a bot stands where the server has it: its
+moves, as the other is told them, are the server's own). Last, TNT on five sides of a block of redstone.
 
 `vanilla` starts the reference server under the rules in AGENTS.md (from .cache/vanilla-server/,
 the cached jar, Java 25; gamemode=creative, level-type=flat, spawn-protection=0,
@@ -117,16 +122,18 @@ import plat  # noqa: E402
 plat.utf8_mode()  # (before mcproto reads the generated headers)
 import mcproto as mc  # noqa: E402
 from container_probe import Prober  # noqa: E402
+from inventory_probe import QUICK_MOVE  # noqa: E402
 from world_probe import PORT, SERVER_DIR, Vanilla  # noqa: E402
 from pace import Lockstep  # noqa: E402
 
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "hoppers", "rails", "crafter", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
-WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data"}
+WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
+         "block_event"}
 # The mobs a block makes of itself (a step with `shown`): how many of each kind appeared, and in which cell.
 MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole")}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "bundle_delimiter", "move_entity_pos", "move_entity_pos_rot",
@@ -135,7 +142,8 @@ TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.
 
 
 class Watcher(Prober):
-    logged = WORLD | ENTITY | {"disconnect", "system_chat"}
+    # (open_screen, container_close: read by the bot itself, to know the menu it has open - compared by nobody)
+    logged = WORLD | ENTITY | {"disconnect", "system_chat", "open_screen", "container_close"}
 
     def __init__(self, port: int, name: str):
         super().__init__(port, name)
@@ -157,6 +165,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
     tick speed the server is left at by a section that sets the rule itself (ours has it, and runs at its setting)."""
     steps: list[dict] = []
     current = ["setup"]
+    ended = [0, 0]      # how much of each bot's log the steps so far have taken
 
     def section(name: str) -> None:
         assert name in SECTIONS
@@ -177,13 +186,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step satisfy it. `about`: the places a step about random ticks is about - what becomes
         of them is what is compared, not when: its ticks pass twenty at a time. `loose`: a step
         of explosions - they are counted. `follow`: a step about where its items go - every move
-        of them the bots are told is compared, tick by tick. `chance`: what drops in this step is drawn
+        of them the bots are told is compared, tick by tick; "ends": only where each lies when the step is over - and
+        where it has taken whatever else is there, the other bot or an armor stand (a tracker tells of what is pushed
+        when its turn comes, and its turns are counted from whenever it began). `chance`: what drops in this step is drawn
         (a loot table with a chance in it) - the items on the ground are not compared. `shown`: a step about what a
         block entity is and what a block hatches - what the bots are shown of block entities is compared, the
         stacks on the ground with all they carry, a sound that is named, and the mobs that appeared."""
         if not wanted():
             return
         mark_a, mark_b = len(a.log), len(b.log)
+        # What the bots were told of where an entity is between the last step and this - while they walked to
+        # another place: no step's, but where the other bot stands is counted from it (`spots`, in the diff).
+        between = [[(n, d) for n, d in bot.log[since:mark] if n in ("move_entity_pos", "move_entity_pos_rot", "entity_position_sync", "add_entity")]
+                   for bot, since, mark in ((a, ended[0], mark_a), (b, ended[1], mark_b))]
         for bot in (a, b):
             bot.tick = 0
         if action:
@@ -206,7 +221,9 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                 ran += now
             if until and not until(_blocks(b.log[mark_b:])):
                 print(f"!! {name}: it did not happen within {ticks} ticks")
+        ended[0], ended[1] = len(a.log), len(b.log)
         steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown,
+                      "A before": between[0], "B before": between[1],
                       "A": [(n, d, t) for (n, d), t in zip(a.log[mark_a:], a.stamps[mark_a:])],
                       "B": [(n, d, t) for (n, d), t in zip(b.log[mark_b:], b.stamps[mark_b:])]})
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
@@ -1924,6 +1941,127 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-7, 1, 1), at(10, 5, 10), "minecraft:air")))
 
+        section("shulkers")
+        at = place(65)
+        if wanted():      # (one to a stack: a creative client may not make more of them)
+            for slot, (item, count) in enumerate((("kShulkerBox", 1), ("kStone", 20), ("kRedShulkerBox", 1))):
+                b.give(36 + slot, item, count)
+            for slot in range(3, 9):
+                b.give(36 + slot, None)
+            idle(3)
+
+        def item_at(x: float, y: float, z: float, stack: str = "minecraft:diamond") -> None:
+            console(f'summon minecraft:item {x} {y} {z} {{Item:{{id:"{stack}",count:1}},PickupDelay:32767s}}')
+
+        box = at(0, 1, 3)
+        lid = lambda pos: b.use(pos, face=NORTH, cursor=(0.5, 0.5, 0.0))
+        step("B puts a shulker box on the ground, and one against the north side of a stone", ticks=4, shown=True,
+             action=lambda: (sets((at(2, 1, 4), "stone")), lock.sync(), b.select(0), b.use(at(0, 0, 3)),
+                             b.select(2), against(at(2, 1, 4), NORTH)))
+        step("a torch on its side, dust on its top, a rail on the other's", ticks=4,
+             action=lambda: sets((at(1, 1, 3), "wall_torch[facing=east]"), (at(0, 2, 3), "redstone_wire"), (at(2, 2, 3), "rail")))
+        step("a block before its lid, and B clicks it: shut", ticks=4, shown=True,
+             action=lambda: (sets((at(0, 2, 3), "glass")), lock.sync(), lid(box)))
+        step("the block goes, dust lies there again, and B opens it", ticks=14, shown=True,
+             action=lambda: (sets((at(0, 2, 3), "redstone_wire")), lock.sync(), lid(box)))
+        step("B shift-clicks its stone into it, and a shulker box - which does not go", ticks=3,
+             action=lambda: (b.wclick(55, 0, QUICK_MOVE), b.wclick(56, 0, QUICK_MOVE)))
+        step("B closes it", b.close, ticks=14, shown=True)
+        step("B opens the one that lies on its side: the rail stays", lambda: b.use(at(2, 1, 3), face=1), ticks=14, shown=True)
+        step("...and closes that", b.close, ticks=14, shown=True)
+        stand = lambda x, y, z: console(f"summon minecraft:armor_stand {x} {y} {z}")
+        step("an armor stand on the first, and B opens it: lifted", ticks=20, follow=True,
+             action=lambda: (stand(box[0] + 0.5, box[1] + 1, box[2] + 0.5), lock.step(2), lid(box)))
+        step("...and closes it: it comes down", b.close, ticks=20, follow=True)
+        step("an armor stand before the lid of the other, and B opens it: pushed", ticks=20, follow=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), lock.sync(), stand(box[0] + 2.5, box[1], box[2] - 0.25),
+                             lock.step(2), b.use(at(2, 1, 3), face=1)))
+        step("...and closes it again", b.close, ticks=20, follow=True)
+        # (An item on the lid is lifted until the lid outruns it, and then is in the box's shape: thrown out of
+        # it sideways, as far as is drawn - ItemEntity.tick, moveTowardsClosestSpace. That it is, is all there is to say.)
+        step("an item on the first, and B opens it: thrown off, somewhere", ticks=24, chance=True,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), lock.sync(),
+                             item_at(box[0] + 0.5, box[1] + 1, box[2] + 0.5), lock.sync(), lid(box)))
+        step("...and closes it under the item", b.close, ticks=14, chance=True)
+        step("the console takes B onto the first box", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"), console(f"tp {name_b} {box[0] + 0.5} {box[1] + 1} {box[2] + 0.5}")))
+        step("B opens the box it stands on: lifted", lambda: b.use(box, face=1), ticks=16, follow=True)
+        step("...and closes it under itself", b.close, ticks=16, follow=True)
+        step("the console takes B back", lambda: console(f"tp {name_b} {at(0, 0, 0)[0] + 0.5} {box[1]} {at(0, 0, 0)[2] + 0.5}"), ticks=4)
+        step("a comparator behind the box", lambda: sets((at(-1, 1, 3), "comparator[facing=east]")), ticks=4)
+        step("a hopper over it that holds a shulker box and 40 apples: the apples go in", ticks=340,
+             action=lambda: sets((at(0, 2, 3), 'hopper{Items:[{Slot:0b,id:"minecraft:pink_shulker_box",count:1},'
+                                               '{Slot:1b,id:"minecraft:apple",count:40}]}')))
+        step("the hopper is destroyed: the shulker box it kept spills", lambda: setblock(at(0, 2, 3), "minecraft:air destroy"),
+             ticks=6, shown=True)
+        step("B breaks the box: it lies there with the stone and the apples in it",
+             lambda: (console("kill @e[type=minecraft:item]"), lock.sync(), b.dig(box)), ticks=6, shown=True)
+        step("...and the other, which is empty: nothing", lambda: b.dig(at(2, 1, 3)), ticks=6, shown=True)
+        step("the console sets one with a tag and a name, and an empty one, and destroys both", ticks=6, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             sets((box, 'cyan_shulker_box[facing=east]{Items:[{Slot:3b,id:"minecraft:apple",count:2}],CustomName:"Box"}'),
+                                  (at(2, 1, 3), "blue_shulker_box")),
+                             lock.sync(), setblock(box, "minecraft:air destroy"), setblock(at(2, 1, 3), "minecraft:air destroy")))
+        step("a piston pushes a block into one", ticks=8, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             sets((at(-3, 1, 5), "piston[facing=east]"), (at(-2, 1, 5), "stone"),
+                                  (at(-1, 1, 5), 'shulker_box{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'),
+                                  (at(-3, 1, 6), "redstone_block"))))
+        step("a dispenser with a box that holds apples, one over a hole, and one before a stone", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             sets((at(2, 1, 5), 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:lime_shulker_box",count:1,'
+                                                'components:{"minecraft:container":[{slot:5,item:{id:"minecraft:apple",count:3}}]}}]}'),
+                                  (at(2, 3, 5), 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:pink_shulker_box",count:1}]}'),
+                                  (at(2, 1, 7), 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:gray_shulker_box",count:1}]}'),
+                                  (at(3, 1, 7), "stone"))))
+        step("a signal to the three", ticks=8, shown=True,
+             action=lambda: sets((at(2, 2, 5), "redstone_block"), (at(2, 1, 8), "redstone_block")))
+        step("the placed ones are destroyed", ticks=6, shown=True,
+             action=lambda: (setblock(at(3, 1, 5), "minecraft:air destroy"), setblock(at(3, 3, 5), "minecraft:air destroy")))
+        step("the console clears the shulker boxes away", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), console("kill @e[type=minecraft:armor_stand]"),
+                             fill(at(-5, 1, 1), at(5, 4, 9), "minecraft:air")))
+
+        section("pushed")
+        at = place(66)
+        corner = at(0, 0, 0)
+        take = lambda x, y, z: console(f"tp {name_b} {corner[0] + x} {corner[1] + y} {corner[2] + z}")
+        step("a piston under a stone and an item on the stone; a signal", ticks=30, follow="ends",
+             action=lambda: (sets((at(-3, 1, 3), "piston[facing=up]"), (at(-3, 2, 3), "stone")), lock.sync(),
+                             item_at(at(-3, 0, 0)[0] + 0.5, corner[1] + 3, corner[2] + 3.5), lock.sync(),
+                             sets((at(-4, 1, 3), "redstone_block"))))
+        step("...and away: the item stays on the stone", lambda: sets((at(-4, 1, 3), "air")), ticks=30, follow="ends")
+        step("an item before a stone that a piston pushes at it", ticks=30, follow="ends",
+             action=lambda: (console("kill @e[type=minecraft:item]"), sets((at(-3, 1, 6), "piston[facing=east]"), (at(-2, 1, 6), "stone")),
+                             lock.sync(), item_at(corner[0] - 0.8, corner[1] + 1, corner[2] + 6.5), lock.sync(),
+                             sets((at(-3, 1, 7), "redstone_block"))))
+        # (An item that a head leaves in a block is thrown out of it as far as is drawn: an armor stand is not.)
+        step("an armor stand in the way of that piston's arm, and the signal goes: out of the base again", ticks=10, follow=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), sets((at(-1, 1, 6), "air")), lock.sync(),
+                             console(f"summon minecraft:armor_stand {corner[0] - 1.5} {corner[1] + 1} {corner[2] + 6.5}"), lock.step(2),
+                             sets((at(-3, 1, 7), "air"))))
+        step("honey before a sticky piston that is out, slime on a piston", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"),
+                             sets((at(2, 2, 3), "sticky_piston[facing=east,extended=true]"), (at(3, 2, 3), "piston_head[facing=east,type=sticky]"),
+                                  (at(4, 2, 3), "honey_block"), (at(2, 1, 3), "stone"), (at(2, 2, 4), "redstone_block"),
+                                  (at(2, 1, 7), "piston[facing=up]"), (at(2, 2, 7), "slime_block"))))
+        step("an armor stand on the honey, and the sticky one loses its signal: drawn along", ticks=10, follow=True,
+             action=lambda: (console(f"summon minecraft:armor_stand {corner[0] + 4.5} {corner[1] + 3} {corner[2] + 3.5}"), lock.step(2),
+                             sets((at(2, 2, 4), "air"))))
+        step("an item on the slime, and its piston gets a signal: thrown up", ticks=200, follow="ends",
+             action=lambda: (item_at(corner[0] + 2.5, corner[1] + 3, corner[2] + 7.5), lock.sync(), sets((at(3, 1, 7), "redstone_block"))))
+        step("the console takes B before the face of a piston", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"), console("kill @e[type=minecraft:armor_stand]"),
+                             fill(at(-5, 1, 1), at(5, 4, 9), "minecraft:air"),
+                             sets((at(-3, 1, 3), "piston[facing=east]")), lock.sync(), take(-1.5, 1, 3.5)))
+        step("a signal: B is pushed", lambda: sets((at(-3, 1, 4), "redstone_block")), ticks=8, follow=True)
+        step("...and away: B stays", lambda: sets((at(-3, 1, 4), "air")), ticks=8, follow=True)
+        step("the console takes B onto a stone on a piston", ticks=4,
+             action=lambda: (sets((at(2, 1, 3), "piston[facing=up]"), (at(2, 2, 3), "stone")), lock.sync(), take(2.5, 3, 3.5)))
+        step("a signal: B is lifted", lambda: sets((at(3, 1, 3), "redstone_block")), ticks=8, follow=True)
+        step("the console takes B back and clears the place", ticks=6,
+             action=lambda: (take(0.5, 1, 0.5), fill(at(-5, 1, 1), at(5, 5, 9), "minecraft:air")))
+
         section("hoppers")
         at = place(59)
         step("a chest of three stones over a hopper over a barrel, a comparator on the barrel", ticks=4,
@@ -2075,6 +2213,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     kinds: dict[int, str] = {}     # entity id -> "tnt1", "falling2"
     counts = {"tnt": 0, "item": 0, "falling": 0}
     dropped: dict[int, tuple] = {}  # item entity -> the stack it was dropped as
+    spots: dict[int, list] = {}     # every other entity a bot was shown - the other bot, an armor stand - and where it is
+    loose: set = set()              # ...and the items of a step that asks only where they end (follow="ends")
     out = {}
     for st in rec["steps"]:
         rows = []
@@ -2106,6 +2246,24 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             kind = kinds.get(eid, "")
             return kind if kind.startswith("falling") else afloat.get(eid)
 
+        taken: set = set()      # the others (see `spots`) that were moved in this step
+
+        def other(eid: int, to=None, by=None) -> bool:
+            """An entity that is none of the kinds above - the other bot, an armor stand: where it is now. True if
+            it is one."""
+            if eid in kinds and eid not in loose:
+                return False
+            if to is not None:
+                # (Told where it is, out of turn: a move only if that is somewhere else than it was known to be.)
+                if eid in spots and [round(v, 3) for v in spots[eid]] != [round(v, 3) for v in to]:
+                    taken.add(eid)
+                spots[eid] = list(to)
+            elif by != (0, 0, 0):
+                taken.add(eid)
+                if eid in spots:
+                    spots[eid] = [v + d / 4096 for v, d in zip(spots[eid], by)]
+            return True
+
         def when(eid: int, ms: int) -> int | None:
             """Of a falling block, the tick a move came with. Of an item that is followed, none:
             it is told every tick, so its moves in their order are its ticks - and the tick a
@@ -2113,6 +2271,23 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             the tracker shows of a tick, it shows in the loop after: pace.py)."""
             return None if eid in afloat else ms
 
+        for name, hexdata in st.get(who + " before", ()):
+            r = mc.Reader(bytes.fromhex(hexdata))
+            eid = r.varint()
+            if name == "add_entity":    # (the other bot, come into sight again)
+                r.take(16)
+                if r.varint() not in (TNT, ITEM_ENTITY, FALLING):
+                    kinds.pop(eid, None)
+                    spots[eid] = [r.f64(), r.f64(), r.f64()]
+            elif name == "entity_position_sync":
+                if r.u8():
+                    r.u8()
+                other(eid, to=(r.f64(), r.f64(), r.f64()))
+            else:
+                if r.u8() & 2:
+                    r.varint()
+                other(eid, by=(r.i16(), r.i16(), r.i16()))
+        taken.clear()
         if st.get("loose"):
             out[st["step"]] = [("explosions", str(sum(name == "explode" for name, _, _ in st[who])))]
             continue
@@ -2132,6 +2307,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 where = mc.unpack_block_pos(r.u64())
                 if about is None or tuple(where) in about:
                     row(name, f"{kind} at {_rel(where, origin)} data {r.i32()} global {r.bool()}")
+            elif name == "block_event":
+                if st.get("shown"):     # (the lid of a shulker box: sent as its tick runs it, which is when it happens)
+                    where = _rel(mc.unpack_block_pos(r.u64()), origin)
+                    rows.append((name, f"lid at {where}: {r.u8()} {r.u8()} of block {r.varint()}"))
             elif name == "add_transient_block":
                 pos = _rel(mc.unpack_block_pos(r.u64()), origin)
                 row(name, f"{pos} = {r.varint()}", ms)
@@ -2169,6 +2348,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 velocity = tuple(round(v, 4) for v in mc.read_lp_vec3(r))
                 r.take(3)
                 data = r.varint()
+                if etype not in (TNT, ITEM_ENTITY, FALLING):
+                    kinds.pop(eid, None)
+                    spots[eid] = list(pos)
                 if etype in MOBS and st.get("shown"):
                     cell = _rel(tuple(math.floor(v) for v in pos), origin)
                     mobs[(MOBS[etype], cell)] = mobs.get((MOBS[etype], cell), 0) + 1
@@ -2177,7 +2359,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     counts[kind] += 1
                     kinds[eid] = f"{kind}{counts[kind]}"
                     dropped.pop(eid, None)      # (an id is used again, by this server soon)
-                    if etype == ITEM_ENTITY and follow:
+                    if etype == ITEM_ENTITY and st.get("follow") == "ends":
+                        loose.add(eid)
+                        spots[eid] = list(pos)
+                    elif etype == ITEM_ENTITY and follow:
                         afloat[eid] = f"afloat{len(afloat) + 1}"
                         rows.append(("add_entity", f"an item at {_rel(pos, origin)} velocity {velocity}"))
                     if etype == FALLING:
@@ -2205,23 +2390,33 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                         rows.append(("set_entity_data", f"{kinds[eid]} began at {_rel(start[1], origin)}"))
             elif name in ("move_entity_pos", "move_entity_pos_rot"):
                 eid = r.varint()
-                if moving(eid):
+                if moving(eid) or eid not in kinds or eid in loose:
                     props = r.u8()
                     if props & 2:
                         r.varint()
                     dx, dy, dz = r.i16(), r.i16(), r.i16()
+                    if other(eid, by=(dx, dy, dz)):
+                        continue
                     row(name, f"{moving(eid)} by ({dx}, {dy}, {dz}) ground {props & 1}", when(eid, ms))
             elif name == "entity_position_sync":
                 eid = r.varint()
-                if moving(eid):
+                if moving(eid) or eid not in kinds or eid in loose:
                     if r.u8():      # (as container_probe.py reads it)
                         r.u8()
-                    pos = _rel((r.f64(), r.f64(), r.f64()), origin)
+                    there = (r.f64(), r.f64(), r.f64())
+                    if other(eid, to=there):
+                        continue
+                    pos = _rel(there, origin)
                     row(name, f"{moving(eid)} at {pos} {r.d[r.i:].hex()}", when(eid, ms))
             elif name == "set_entity_motion":
                 eid = r.varint()
                 if moving(eid):
-                    row(name, f"{moving(eid)} velocity {tuple(round(v, 4) for v in mc.read_lp_vec3(r))}", when(eid, ms))
+                    velocity = tuple(round(v, 4) for v in mc.read_lp_vec3(r))
+                    # An item that lies still is given its weight every tick and moved every fourth, by its id
+                    # (ItemEntity.tick: "(tickCount + getId()) % 4 == 0"): which of the two a tracker's look falls on
+                    # is nobody's rule.
+                    if velocity != (0.0, -0.04, 0.0):
+                        row(name, f"{moving(eid)} velocity {velocity}", when(eid, ms))
             elif name == "teleport_entity":
                 eid = r.varint()
                 if moving(eid):
@@ -2234,6 +2429,15 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 rows.append((name, hexdata))
         if final:
             rows.append(("blocks in the end", str(sorted(final.items()))))
+        # The others that a step which follows what it moves has taken somewhere: where each is in the end - not move
+        # by move, which is a tracker's turn (every second tick for a player, every third for an armor stand, from
+        # whenever it began to count).
+        if follow:
+            ends = sorted(tuple(round(v, 3) for v in _rel(spots[eid], origin)) for eid in taken if eid in spots)
+            for end in ends:
+                rows.append(("others", f"one ends at {end}"))
+            if len(ends) != len(taken):
+                rows.append(("others", f"{len(taken) - len(ends)} moved from where nobody said"))
         for (kind, cell), count in sorted(mobs.items()):    # (how many tadpoles is drawn)
             rows.append(("mobs", f"{'some' if kind == 'tadpole' else count} {kind} in {cell}"))
         if items and not st.get("chance"):

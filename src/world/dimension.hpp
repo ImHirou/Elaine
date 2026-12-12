@@ -93,6 +93,18 @@ class Dimension {
     // ...and whether a block that does something to an entity inside it or on it (a cobweb,
     // honey, slime) may be anywhere: only then are the blocks an entity passes through looked at.
     bool has_entity_blocks() const { return entity_blocks_; }
+    // A block whose collision shape is its block entity's and changes while it stands (physics::kMovingShape: what
+    // a piston is moving, a shulker box whose lid is not down): the shape it has just now, as boxes in the world's
+    // coordinates - each a shape of one cell - into `out`, and how many; kTableShape: the one the tables have for
+    // its state. Whoever keeps the block entities answers (the game: one indirect call a block of these that a
+    // query meets, and there are few); nobody: the table's, always.
+    static constexpr u32 kMovingBoxes = 24;
+    static constexpr i32 kTableShape = -1;
+    using MovingShape = i32 (*)(const void* user, i32 x, i32 y, i32 z, BlockState s, double out[][6]);  // x0 y0 z0 x1 y1 z1
+    void set_moving_shapes(MovingShape fn, const void* user) { moving_shape_ = fn, moving_user_ = user; }
+    i32 moving_shape(i32 x, i32 y, i32 z, BlockState s, double out[][6]) const {
+        return moving_shape_ ? moving_shape_(moving_user_, x, y, z, s, out) : kTableShape;
+    }
     // The same, asked of the sections that the cells [x0, x1] x [y0, y1] x [z0, z1] lie in: do
     // they hold anything but air (kBlocks), a shape that reaches out of its cell (kLarge), a
     // block that acts on an entity (kEntityBlocks), one that breaks a fall (kFallBlocks), a
@@ -312,6 +324,8 @@ class Dimension {
     bool fast_lava_, water_evaporates_;
     Layout layout_;
     bool large_shapes_ = false, entity_blocks_ = false;
+    MovingShape moving_shape_ = nullptr;
+    const void* moving_user_ = nullptr;
     bool keep_adopted_ = false;
 
     ChunkMap map_;

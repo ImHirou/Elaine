@@ -112,7 +112,6 @@ def enchantments(vanilla) -> list:
 # What being placeable does not say of a block entity type: (state, or None for the computed one; what is missing).
 BLOCK_ENTITY_NOTES = {
     "dispenser": ("part", "Shoots arrows, snowballs and eggs, primes TNT, fills an empty bucket; other special items fail with a click."),
-    "shulker_box": (None, "Cannot be placed yet; one from an imported world drops empty."),
 }
 
 

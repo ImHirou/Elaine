@@ -178,6 +178,11 @@ bool is_candle(u32 item) {
     return false;
 }
 
+bool is_shulker_box(u32 item) {
+    const u32 block = world::item_info(item).block;
+    return block != proto::gen::kNoBlock && world::block_info(block).kind == proto::gen::block_kind::kShulkerBox;
+}
+
 bool is_note_block_top(u32 item) {
     for (const u16 head : gf::kNoteTops)
         if (head == item) return true;

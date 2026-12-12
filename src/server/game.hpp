@@ -60,7 +60,7 @@ bool chat_allowed(std::string_view s);
 constexpr bool chest_kind(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
-           kind == k::kCrafter || kind == k::kShelf;
+           kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox;
 }
 // #copper_chests, of a block of kind kChest: it weathers, or is one that would but for its wax
 // (BlockInfo::alt[2], see kPlaceChest).
@@ -1291,7 +1291,29 @@ class Game {
     void move_collided_entities(u32 data, float new_progress);
     void move_stuck_entities(u32 data, float new_progress);
     void collect_entities(const world::Aabb& box, std::vector<entity::Handle>& out);
-    void move_entity_by_piston(u32 row, u32 movement, double delta);
+    void move_entity_by_piston(u32 row, u32 noclip, u32 movement, double delta);
+    void fix_entity_within_piston_base(proto::BlockPos pos, u32 row, u32 direction, double delta_progress);
+    // Entity.move(mover, delta) from outside its own tick, for a row of any kind - a player's too.
+    void move_entity(u32 row, double dx, double dy, double dz, bool effects);
+    // Dimension::moving_shape, answered: PistonMovingBlockEntity.getCollisionShape, ShulkerBoxBlock.getShape.
+    static i32 moving_shape_of(const void* game, i32 x, i32 y, i32 z, world::BlockState s, double out[][6]);
+    i32 moving_piston_shape(proto::BlockPos pos, double out[][6]) const;
+    // ---- shulker boxes (server/shulker_boxes.cpp)
+    i32 shulker_shape(proto::BlockPos pos, world::BlockState state, double out[][6]) const;
+    bool shulker_can_open(world::BlockState state, proto::BlockPos pos, const Chest& box) const;
+    void shulker_opened(u32 chest);
+    void shulker_closed(u32 chest);
+    bool shulker_trigger_event(proto::BlockPos pos, u8 b0, u8 b1);
+    void tick_shulker_boxes();
+    void shulker_move_collided(const Chest& box, world::BlockState state);
+    void shulker_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
+    bool dispense_shulker_box(proto::BlockPos pos, u32 facing, ItemStack& stack);
+    // BlockState.isFaceSturdy(level, pos, direction, SupportType.FULL / CENTER) of the block at `pos`: its state's
+    // (world::face_sturdy) - but of a shulker box that is not shut, whose one whole face is the one under its lid
+    // (ShulkerBoxBlock.getBlockSupportShape).
+    bool face_sturdy_at(proto::BlockPos pos, u32 dir) const;
+    bool face_sturdy_center_at(proto::BlockPos pos, u32 dir) const;
+    bool shulker_holds(proto::BlockPos pos, world::BlockState state, u32 dir) const;
     void piston_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 source_block);
     bool piston_head_survives(world::BlockState state, proto::BlockPos pos) const;
     static bool piston_head_fits(world::BlockState head, world::BlockState base);
@@ -1599,7 +1621,7 @@ class Game {
                                          proto::BlockPos at, bool replacing_clicked) const;
     world::BlockState chest_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at, u32 face) const;
     void open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots = 0,
-                   bool crafter = false);
+                   bool crafter = false, bool shulker = false);
     void close_menu(u32 pi, bool tell_client);
     bool menu_still_valid(u32 pi);
     void close_menus_on(u32 kind, u32 data);
@@ -1895,6 +1917,12 @@ class Game {
     std::vector<u32> hopper_order_;   // the hoppers (entries of chests_) in the order they were made: the order they tick in
     std::vector<world::BlockState> piston_scratch_;
     std::vector<entity::Handle> piston_entities_;
+    // PistonMovingBlockEntity.NOCLIP: the direction a piston is pushing an entity in just now (kNone: none is) -
+    // the blocks that go that way are no obstacle to it.
+    u32 piston_noclip_ = kNone;
+    // The shulker boxes whose lids are moving (entries of chests_; kNone: one that went in this pass), in the
+    // order they began to: the ones ShulkerBoxBlockEntity.tick has anything to do for.
+    std::vector<u32> lids_;
     // Dust that was asked and had nothing to do (server/wire.cpp, "asked again"): where, as what, and at which count
     // of everything a signal is read from - a block that changed, a comparator's output - since the updates that run
     // began. A piece of dust that is asked again before that count moved has the same answer, and is not asked.
@@ -1949,7 +1977,7 @@ class Game {
     std::vector<u32> falling_slots_;  // the falling blocks there are: what a block being placed, or an explosion, looks through
     // Menu titles, as the text components vanilla sends (text::transcode), and update_recipes.
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_barrel_, title_smoker_,
-        title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_;
+        title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

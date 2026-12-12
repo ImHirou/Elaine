@@ -62,6 +62,9 @@ MINING_HOOKS = {
     # it first (Game::player_will_destroy).
     ("attack", "NoteBlock"): "kNone",
     ("playerWillDestroy", "TripWireBlock"): "kNone",
+    # ShulkerBoxBlock.playerWillDestroy: who gets no drop is left the box as an item all the same, if it holds
+    # anything - else it is filled from its loot table, for the drop to carry (Game::player_will_destroy).
+    ("playerWillDestroy", "ShulkerBoxBlock"): "kNone",
     # PistonHeadBlock.playerWillDestroy: who gets no drop takes the base with the head, without one; MovingPistonBlock.
     # destroy: the base behind a block on its way goes with it (Game::player_will_destroy, Game::destroy_block).
     ("playerWillDestroy", "PistonHeadBlock"): "kNone",
@@ -413,11 +416,10 @@ namespace proto::gen::mining {
 
 # LootItemFunctions that copy what a block entity holds onto the stack it drops as. The game's own block
 # entities have a name to give (CopyComponentsFunction with minecraft:custom_name alone: every container that
-# is ported); these are of block entities the game keeps as a tag it does not read - a shulker box with what
-# is in it - and a block of theirs drops as a plain stack (docs/architecture.md, "Mining"). A set that is not
+# is ported); these are of block entities the game keeps as a tag it does not read - a nest with its bees -
+# and a block of theirs drops as a plain stack (docs/architecture.md, "Mining"). A set that is not
 # here stops the generator.
 UNREAD_COPIES = [
-    ["minecraft:custom_name", "minecraft:container", "minecraft:lock", "minecraft:container_loot"],   # shulker boxes
     ["minecraft:bees"],                                                                                # bee nests, beehives
     ["minecraft:pot_decorations"],                                                                     # the decorated pot
 ]
@@ -426,6 +428,7 @@ UNREAD_COPIES = [
 READ_COPIES = [
     ["minecraft:custom_name", "minecraft:item_name", "minecraft:tooltip_display", "minecraft:banner_patterns",
      "minecraft:rarity"],                                                                              # banners
+    ["minecraft:custom_name", "minecraft:container", "minecraft:lock", "minecraft:container_loot"],   # shulker boxes
     ["minecraft:profile", "minecraft:note_block_sound", "minecraft:custom_name"],                      # the player head
 ]
 # ...and CopyBlockState, which writes properties of the block into the stack's BLOCK_STATE: of blocks whose

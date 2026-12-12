@@ -129,6 +129,7 @@ void Game::init_titles() {
     title_dropper_ = translatable("container.dropper");
     title_dispenser_ = translatable("container.dispenser");
     title_crafter_ = translatable("container.crafter");
+    title_shulker_box_ = translatable("container.shulkerBox");
 }
 
 // ---------------------------------------------------------------------------- blocks changing
@@ -428,7 +429,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     const u32 block_kind_now = world::block_info_of(state).kind;
     if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
         block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest && block_kind_now != block_kind::kHopper &&
-        block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser)
+        block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser &&
+        block_kind_now != block_kind::kShulkerBox)
         return Used::kPass;
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
@@ -569,20 +571,26 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             p.menu.send_all(out(pi), p.threshold, containers(p));
             return Used::kSuccess;
         }
-        case block_kind::kBarrel: {  // BarrelBlock.useWithoutItem: a ChestMenu of three rows, whatever is on top of it
+        case block_kind::kShulkerBox:  // ShulkerBoxBlock.useWithoutItem: a ShulkerBoxMenu, where its lid has room to go up
+        case block_kind::kBarrel: {    // BarrelBlock.useWithoutItem: a ChestMenu of three rows, whatever is on top of it
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             const world::BlockEntityRef* be = world_.block_entity(pos.x, pos.y, pos.z);
             if (!be) return Used::kSuccess;
             if (be->data & kOpaqueBlockEntity) return Used::kSuccess;
             const u32 barrel = be->data;
+            const bool shulker = block_kind_now == block_kind::kShulkerBox;
+            // (A spectator's click is the game mode's, which asks the block for its menu and not whether it opens.)
+            if (shulker && !watching && !shulker_can_open(state, pos, chests_[barrel])) return Used::kSuccess;
             nbt::Doc kept;
             base::ByteBuf named;
             const nbt::Tag name = kept_entry(chests_[barrel].keep, "CustomName", kept);
-            const std::span<const u8> title = name ? nameless(name, named) : std::span<const u8>(title_barrel_);
+            const std::span<const u8> title =
+                name ? nameless(name, named) : std::span<const u8>(shulker ? title_shulker_box_ : title_barrel_);
             if (watching && has_loot_table(barrel)) return cannot_watch(pi);
             if (!watching && !unlocks(chests_[barrel].keep, p.menu.inv.selected_item())) {
                 chest_locked(pi, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
-                             name ? text::Text::encoded(title) : text::Text::translatable("container.barrel"));
+                             name ? text::Text::encoded(title)
+                                  : text::Text::translatable(shulker ? "container.shulkerBox" : "container.barrel"));
                 return Used::kSuccess;
             }
             // RandomizableContainerBlockEntity.createMenu: unpackLootTable - and a barrel whose map is
@@ -594,7 +602,9 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
             if (!watching) chest_opened(barrel);  // Container.startOpen comes before the screen opens
             p.open_counted = !watching;
-            open_menu(pi, Menu::Kind::kChest, gen::menu::kGeneric9x3, title, 3);
+            // (ShulkerBoxMenu: a ChestMenu of three rows in all but its type and what its slots take - no shulker box.)
+            open_menu(pi, Menu::Kind::kChest, shulker ? gen::menu::kShulkerBox : gen::menu::kGeneric9x3, title, 3, 0, false,
+                      shulker);
             p.open_pos = pos;
             p.open_data[0] = barrel;
             p.menu.send_all(out(pi), p.threshold, containers(p));
@@ -962,12 +972,13 @@ Containers Game::containers(const Player& p) {
 // new menu becomes the player's. A menu with a container behind it sends its contents once the
 // caller has said which (initMenu -> sendAllDataToRemote); the crafting menu, which has none,
 // does it here.
-void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots, bool crafter) {
+void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8> title, u32 rows, u32 slots, bool crafter,
+                     bool shulker) {
     Player& p = players_[pi];
     if (p.menu.kind() != Menu::Kind::kInventory) close_menu(pi, true);
     p.container_counter = p.container_counter % 100 + 1;  // nextContainerCounter
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
-    p.menu.open(kind, p.container_counter, rows, slots, crafter);
+    p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
     p.open_data[0] = p.open_data[1] = kNone;
     if (kind == Menu::Kind::kCrafting) p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
@@ -1058,6 +1069,8 @@ void Game::lid_moved(u32 chest, bool open) {
 // a barrel's openerCountChanged does nothing).
 void Game::chest_opened(u32 chest) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
+    // (A shulker box counts for itself, and nothing recounts: ShulkerBoxBlockEntity.startOpen.)
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kShulkerBox) return shulker_opened(chest);
     if (chests_[chest].open++ == 0) {
         lid_moved(chest, true);
         // ContainerOpenersCounter.scheduleRecheck: a tick of the block (one per chest at a time).
@@ -1080,6 +1093,7 @@ void Game::trapped_chest_count_changed(BlockPos pos) {
 // ContainerOpenersCounter.decrementOpeners
 void Game::chest_closed(u32 chest) {
     const BlockPos pos{chests_[chest].x, chests_[chest].y, chests_[chest].z};
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == block_kind::kShulkerBox) return shulker_closed(chest);
     const u32 before = chests_[chest].open;
     if (chests_[chest].open > 0 && --chests_[chest].open == 0) lid_moved(chest, false);
     if (is_chest(world_.block(pos.x, pos.y, pos.z)))

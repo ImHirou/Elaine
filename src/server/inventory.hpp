@@ -147,7 +147,8 @@ class Menu {
     // ServerPlayer.openMenu's new menu: a ChestMenu of `rows` rows, a FurnaceMenu, a
     // CraftingMenu. The player's own menu must be the one open (close() first).
     // (`slots`: of a ChestMenu's kin whose container is no rows of nine - a hopper's five.)
-    void open(Kind kind, u32 container_id, u32 rows = 0, u32 slots = 0, bool crafter = false);
+    // (`shulker`: a ShulkerBoxMenu - ShulkerBoxSlot.mayPlace: no shulker box goes into its 27.)
+    void open(Kind kind, u32 container_id, u32 rows = 0, u32 slots = 0, bool crafter = false, bool shulker = false);
     // CrafterMenu: a ChestMenu of nine slots in all but a slot behind the inventory's that shows what the nine make,
     // slots that can be shut, and ten numbers (CrafterBlockEntity.containerData).
     bool crafter() const { return kind_ == Kind::kChest && crafter_; }
@@ -258,6 +259,7 @@ class Menu {
     u8 rows_ = 0;   // ChestMenu.containerRows
     u8 slots_ = 0;  // ...and how many slots its container has: rows of nine, or a hopper's five
     bool crafter_ = false;
+    bool shulker_ = false;
     ItemStack shown_;         // the last slot of a CrafterMenu
     Containers c_;            // of the operation in progress, or of the last one
     ItemStack result_;        // slot 0 of the player's own menu

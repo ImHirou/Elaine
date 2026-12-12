@@ -32,8 +32,12 @@ scenario or a probe sets what reads a signal before what gives it.
 **Block events** (`Game::block_event` / `run_block_events`) carry their block and run in a loop until none is left,
 as `ServerLevel.runBlockEvents` does; `trigger_event` is the block's answer (a piston moves there). A block on its
 way is a block entity of its own (`MovingPiston`, ticked in the order they were made); its shape is where it is, which
-`Game::supports_rigid` knows - ask that, not `state::kRigidTop`, for what a rail or a diode lies on. Players are
-moved by their clients; what a moving block is to an entity's collision is not there yet (they are pushed, not stood on).
+`Game::supports_rigid` knows - ask that, not `state::kRigidTop`, for what a rail or a diode lies on. What is in a
+moving block's way is pushed by one function whoever it is (`Game::move_entity_by_piston`: an item, a mob, a player -
+whose place is the server's until its client reports another); what the block is to an entity's collision is its
+block entity's to say (`Game::moving_piston_shape`, which `world::block_collisions` asks through
+`Dimension::moving_shape` - as it asks for a shulker box's lid), and `piston_noclip_` is vanilla's `NOCLIP`: set
+around a push and nowhere else. A move from outside an entity's tick sets no sync flag: the tracker tells of it in its turn.
 
 **Containers of redstone** are `Chest` entries (`chest_kind`): a hopper's five stacks, a dropper's nine, a crafter's
 nine and its shut slots. One container seen from outside is a `ContainerView` (`Game::container_at`:
@@ -45,7 +49,8 @@ ported - never a drop where vanilla would use the item.
 
 **Tests and probes.** Scenarios freeze the game and count ticks (`step_game`, `after`; run.py "redstone"). New
 behaviour gets its steps in the section of `tools/vanilla/block_probe.py` it belongs to - `wire`, `diodes`,
-`comparator`, `switches`, `detectors`, `pistons`, `hoppers`, `rails`, `crafter` - and is compared before it is called
+`comparator`, `switches`, `detectors`, `pistons`, `pushed` (what pistons do to entities: compared by where each ends,
+`follow="ends"`), `hoppers`, `rails`, `crafter` - and is compared before it is called
 done (`compare.py block_probe -k wire -k pistons`): tick by tick, the same blocks on both servers, because the order
 is by place. What is drawn (where a dropped item flies) is `chance=True`; what waits for the game's clock (a daylight
 detector) is `about=`. A claim of speed is `tools/vanilla/redstone_perf.py`: the same contraptions on both servers

@@ -146,6 +146,9 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (chests_[data].crafter)
             for (u32& entry : crafter_order_)
                 if (entry == data) entry = kNone;
+        if (chests_[data].lid_ticking)  // (a shulker box whose lid was moving)
+            for (u32& entry : lids_)
+                if (entry == data) entry = kNone;
         chests_[data] = {};
         chest_free_.push_back(data);
     } else if (kind == block_kind::kFurnace) {

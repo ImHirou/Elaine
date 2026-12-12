@@ -296,6 +296,7 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
             return container_signal(halves, count, Chest::kSlots);
         }
         case block_kind::kBarrel:
+        case block_kind::kShulkerBox:
         case block_kind::kHopper:
         case block_kind::kDropper:
         case block_kind::kDispenser: {  // getRedstoneSignalFromBlockEntity: of as many stacks as it holds

@@ -92,10 +92,10 @@ void Game::button_check_pressed(BlockState state, const BlockInfo& info, BlockPo
 bool Game::redstone_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
     switch (info.kind) {
         case block_kind::kRedstoneTorch:  // BaseTorchBlock: Block.canSupportCenter(level, below, UP)
-            return world::face_sturdy_center(state_for_client({pos.x, pos.y - 1, pos.z}), world::kUp);
+            return face_sturdy_center_at({pos.x, pos.y - 1, pos.z}, world::kUp);
         case block_kind::kRedstoneWallTorch: {  // WallTorchBlock.canSurvive: the block behind it has a whole face towards it
             const u32 facing = wall_torch_facing(state, info);
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(facing))), facing);
+            return face_sturdy_at(step(pos, world::opposite(facing)), facing);
         }
         case block_kind::kRepeater:
         case block_kind::kComparator:  // DiodeBlock.canSurviveOn: isFaceSturdy(UP, SupportType.RIGID)
@@ -103,7 +103,7 @@ bool Game::redstone_survives(BlockState state, const BlockInfo& info, BlockPos p
         case block_kind::kLever:
         case block_kind::kButton: {  // FaceAttachedHorizontalDirectionalBlock.canAttach
             const u32 out = attached_direction(state, info);
-            return world::face_sturdy(state_for_client(step(pos, world::opposite(out))), out);
+            return face_sturdy_at(step(pos, world::opposite(out)), out);
         }
         default: return detector_survives(state, info, pos);  // server/detectors.cpp
     }

@@ -124,6 +124,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       rng_(base::now_ns() | 1),
       console_(console) {
     rate_.set_rate(s.tick_rate);
+    world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
     default_mode_ = s.gamemode;
     difficulty_ = s.difficulty;
     natural_regeneration_ = s.natural_health_regeneration;
@@ -279,6 +280,7 @@ void Game::run(const std::atomic<bool>& stop) {
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty())) tick_hoppers();
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
+            if (UNLIKELY(!lids_.empty())) tick_shulker_boxes();
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
             if (UNLIKELY(!editing_signs_.empty())) tick_signs();
         }
