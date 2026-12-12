@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the website says about each area of the game: the Recipes page (its rows go into site/data.js) and
-the pages of the areas in progress and of the mobs (site/areas.js, drawn by site/area.js). Called by roadmap.py, which writes both files.
+"""What the website says about each area of the game: the Recipes and Items pages (their rows go into site/data.js)
+and the pages of the areas in progress and of the mobs (site/areas.js, drawn by site/area.js). Called by roadmap.py,
+which writes both files.
 
 What can be read off the jar and the generator is read, not kept by hand:
   recipes         every recipe of the jar, by where it is made; done when the generator emits its kind
                   (gen_game: crafting_shaped / shapeless / transmute, COOKING)
+  items           every item that is not a block, by the creative inventory's tabs; done by what its class, its
+                  components, its block and the block it is made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR)
   block entities  every block entity type; done when every block that has it can be placed (roadmap.py's rule)
   enchantments    every enchantment of the jar, each with a row below (a new one stops the script)
   mobs            every entity type that is a Mob; done when entered in MOBS_DONE
@@ -16,6 +19,7 @@ from __future__ import annotations
 import json
 import re
 
+import gen
 import gen_game
 from mcgen import die
 
@@ -159,6 +163,255 @@ def mobs(game: dict) -> list:
         if rows:
             groups.append([gtitle, rows])
     return groups
+
+
+# ---------------------------------------------------------------------------------------------------- items
+
+# The Items page: every item the Blocks page does not name (an item that is no block of its own name), each in the
+# first tab of the creative inventory that shows it, in the order the tab shows them. An item is done when everything
+# vanilla does with it is done here: what its class does (the hooks of Item it overrides: use, useOn,
+# interactLivingEntity...), what its own components do (food, tool, weapon, equippable...), the block it places, and
+# the block it is made for. What is crafted of it is the Recipes page's; what a mob or a dispenser makes of it, the
+# mob's and the dispenser's.
+
+# Hooks of Item that only a client runs: what a stack is called, its glint, its tooltip, its bar.
+QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInstance", "getName", "getTooltipImage",
+               "isBarVisible", "isFoil", "shouldPrintOpWarning", "toString"}
+
+# Item classes the server does not run whole: (state, what is missing). One that is ported (gen_game.PORTED_ITEMS) is
+# here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
+ITEM_CLASSES = {
+    "SpawnEggItem": ("part", "Sets no spawner yet."),  # a spawner's block entity is the tag it came with
+    "MapItem": ("part", "Marks no banner, and is not enlarged or locked yet."),
+    "FlintAndSteelItem": ("part", "Lights candles and TNT; no fire yet."),
+    "FireChargeItem": ("part", "Lights candles and TNT; no fire yet."),
+    "EnderpearlItem": ("part", "A flying pearl keeps no chunk loaded."),
+    "BoatItem": ("todo", "No vehicles yet."),
+    "MinecartItem": ("todo", "No vehicles yet."),
+    "FoodOnAStickItem": ("todo", "Nothing is ridden yet."),
+    "BundleItem": ("todo", "Nothing goes in or out yet."),
+    "CushionItem": ("todo", "Places no cushion yet."),
+    "DyeItem": ("part", "Dyes a sign, not a sheep yet."),
+    "MobBucketItem": ("todo", "Is not emptied yet."),
+    "ItemFrameItem": ("todo", "No item frames yet."),
+    "HangingEntityItem": ("todo", "No paintings yet."),
+    "ArmorStandItem": ("todo", "Places no armor stand yet."),
+    "EndCrystalItem": ("todo", "No end crystals yet."),
+    "CompassItem": ("part", "No lodestone binds it yet."),
+    "SpyglassItem": ("part", "The others do not see it raised."),
+    "ShearsItem": ("part", "Stops no growing plant yet."),
+    "BottleItem": ("todo", "Is not filled yet."),
+    "PotionItem": ("part", "Makes no mud yet."),
+    "SplashPotionItem": ("todo", "Is not thrown yet."),
+    "LingeringPotionItem": ("todo", "Is not thrown yet."),
+    "ExperienceBottleItem": ("todo", "Is not thrown yet."),
+    "WindChargeItem": ("todo", "Is not thrown yet."),
+    "EnderEyeItem": ("todo", "Is neither thrown nor set yet."),
+    "TridentItem": ("part", "Is not thrown yet."),
+    "CrossbowItem": ("todo", "No crossbow yet."),
+    "FireworkRocketItem": ("todo", "No fireworks yet."),
+    "FishingRodItem": ("todo", "No fishing yet."),
+    "WritableBookItem": ("todo", "Is not written in yet."),
+    "WrittenBookItem": ("todo", "Does not open yet."),
+    "EmptyMapItem": ("todo", "Makes no map yet."),
+    "LeadItem": ("todo", "Leashes nothing yet."),
+    "NameTagItem": ("todo", "Names nothing yet."),
+    "KnowledgeBookItem": ("todo", "No recipe book yet."),
+    "DebugStickItem": ("todo", "Changes no block yet."),
+    "InstrumentItem": ("todo", "Is not played yet."),
+    "BrushItem": ("todo", "No archaeology yet."),
+}
+
+# Components an item has of its own (reports/item_components) that only a client reads, or that another thing runs:
+# a block's menu (fuel, compost, brewing, trims, enchanting, repairing), a mob (villager food, what a mob sees), or
+# the class, which ITEM_CLASSES speaks for (a bundle's contents, an egg's mob, a map's marks...).
+QUIET_COMPONENTS = {
+    "attack_animation", "attribute_modifiers", "break_sound", "enchantments", "interact_animation", "item_model",
+    "item_name", "lore", "max_stack_size", "rarity", "repair_cost", "tooltip_display", "use_effects",
+    "enchantment_glint_override", "enchantable", "repairable", "cooking_fuel", "compostable", "brewing_fuel",
+    "provides_trim_material", "villager_food", "mob_visibility", "potion_contents", "potion_duration_scale", "dye",
+    "bundle_contents", "container", "map_decorations", "chicken/variant", "entity_data", "bucket_entity_data",
+    "charged_projectiles", "debug_stick_state", "fireworks", "instrument", "recipes", "writable_book_content",
+    "cushion/color", "banner_patterns",
+}
+# ...and the components that are the item's to run: what each leaves it at. (equippable and block_transformer are
+# decided in item_state; what is made for a block, by MADE_FOR.)
+ITEM_COMPONENTS = {
+    # eaten and drunk (server/eating.cpp, gen_food.py)
+    "food": ("done", ""), "consumable": ("done", ""), "use_remainder": ("done", ""), "use_cooldown": ("done", ""),
+    "suspicious_stew_effects": ("done", ""), "ominous_bottle_amplifier": ("done", ""),
+    # mining, and what wears (server/mining.cpp)
+    "tool": ("done", ""), "damage": ("done", ""), "max_damage": ("done", ""),
+    # a hit and what keeps it off (server/combat.cpp, gen_combat.py)
+    "weapon": ("done", ""), "damage_type": ("done", ""), "attack_range": ("done", ""), "kinetic_weapon": ("done", ""),
+    "piercing_weapon": ("done", ""), "minimum_attack_charge": ("done", ""), "blocks_attacks": ("done", ""),
+    "death_protection": ("done", ""),   # a totem (server/effects.cpp)
+    "damage_resistant": ("done", ""),   # what does not burn, or survives an explosion, as an item on the ground
+    "glider": ("part", "Nobody glides with it yet."),  # handlePlayerCommand: no fall flying
+}
+# What an item is made for and nothing else: the block, and what is missing while it cannot be placed. By component,
+# by class or by item.
+MADE_FOR = {
+    "jukebox_playable": ("minecraft:jukebox", "Needs a jukebox."),
+    "provides_banner_patterns": ("minecraft:loom", "Needs a loom."),
+    "provides_pottery_pattern": ("minecraft:decorated_pot", "Needs a decorated pot."),
+    "stored_enchantments": ("minecraft:anvil", "Needs an anvil."),
+    "SmithingTemplateItem": ("minecraft:smithing_table", "Needs a smithing table."),
+    "trial_key": ("minecraft:vault", "Needs a vault."),
+    "ominous_trial_key": ("minecraft:vault", "Needs a vault."),
+}
+
+
+def creative_tabs(version: str, lang: dict, items: set[str], colors: list[str]) -> list[tuple[str, list[str]]]:
+    """The creative inventory's tabs, each with the items it shows in its order: CreativeModeTabs.bootstrap and what
+    it hands each tab to fill it, read off the bytecode (static: nothing of the jar runs). A ColorCollection
+    (Items.DYE, Items.HARNESS...) is its sixteen items, in the order the tab walks it."""
+    bodies: dict[str, list[str]] = {}
+    method = None
+    for line in gen.pseudo_of(version, ["net.minecraft.world.item.CreativeModeTabs"], None).splitlines():
+        head = re.match(r"  \S.*?([\w$]+)\(.*\) \{$", line)
+        if head:
+            method = head.group(1)
+            bodies[method] = []
+        elif line == "  }":
+            method = None
+        elif method:
+            bodies[method].append(line)
+    if "bootstrap" not in bodies:
+        die("CreativeModeTabs has no bootstrap method any more: read the class again (site_areas.creative_tabs)")
+    bootstrap = "\n".join(bodies["bootstrap"])
+    gameplay = [c.lower() for c in re.findall(r"new DyeColor\[16\]\[\d+\] = DyeColor\.(\w+);", bootstrap)]
+    if sorted(gameplay) != sorted(colors):
+        die(f"CreativeModeTabs: the gameplay colour order is not the sixteen dye colours: {gameplay}")
+
+    def of(field: str, ordered: list[str]) -> list[str]:
+        name = "minecraft:" + field.lower()
+        if name in items:
+            return [name]
+        base = field.lower().removeprefix("dyed_")
+        group = [f"minecraft:{c}_{base}" for c in ordered]
+        # (What is neither an item nor sixteen of them is a family of copper blocks: no item of this page.)
+        return group if all(g in items for g in group) else []
+
+    token = re.compile(r"Items\.([A-Z0-9_]+)|&CreativeModeTabs\.([\w$]+)|(?<![\w.$&])([a-z][\w$]*)\(|"
+                       r"(EnchantmentHelper\.createBook)\(")
+
+    def walk(name: str, out: list[str], seen: set[str]) -> None:
+        if name in seen or name not in bodies:
+            return
+        seen.add(name)
+        for line in bodies[name]:
+            ordered = gameplay if "registerColoredItems(" in line else colors
+            for m in token.finditer(line):
+                if m.group(1):
+                    out.extend(of(m.group(1), ordered))
+                elif m.group(4):
+                    out.append("minecraft:enchanted_book")  # the books of every enchantment
+                else:
+                    walk(m.group(2) or m.group(3), out, seen)  # a lambda, or a helper of the class's own
+
+    tabs = []
+    for line in bodies["bootstrap"]:
+        title = re.search(r'\.title\(Component\.translatable\("([^"]+)"\)\)', line)
+        fill = re.search(r"\.displayItems\(&CreativeModeTabs\.([\w$]+)", line)
+        if not title or not fill or "CreativeModeTab$Type.SEARCH" in line:
+            continue
+        shown: list[str] = []
+        walk(fill.group(1), shown, set())
+        name = lang[title.group(1)]
+        tabs.append((name[:1] + name[1:].lower(), list(dict.fromkeys(shown))))
+    if len(tabs) < 8:
+        die(f"CreativeModeTabs: {len(tabs)} tabs read, where there are eleven: read the class again")
+    return tabs
+
+
+def item_state(name: str, item: dict, comps: dict, placeable: dict[str, bool]) -> tuple[int, str]:
+    """What an item is here, and what it is missing: the least of what its class, components and blocks leave it."""
+    parts: list[tuple[int, str]] = []
+    cls = item["class"][0]
+    if "block" in item:
+        # BlockItem and its kin: placed as the Blocks page has its block, the item's class checked with it (gen.py).
+        if not placeable[item["block"]]:
+            parts.append((TODO, f"Needs {item['block'].split(':', 1)[1]}."))
+    else:
+        if cls in gen_game.PORTED_ITEMS:
+            gen_game.ported_item(item)  # (stops where the class overrides other hooks than its port was written for)
+        if cls in ITEM_CLASSES:
+            state, note = ITEM_CLASSES[cls]
+            parts.append((STATES[state], note))
+        elif cls not in gen_game.PORTED_ITEMS and set(item["hooks"]) - QUIET_HOOKS:
+            die(f"{name}: its class {cls} overrides {sorted(set(item['hooks']) - QUIET_HOOKS)}, and neither "
+                "gen_game.PORTED_ITEMS nor site_areas.ITEM_CLASSES says what of it the server does")
+        if cls == "BoneMealItem" and gen_game.UNPORTED_BONEMEAL:
+            what = [re.sub(r"(?<!^)(?=[A-Z])", " ", c.removesuffix("Block")).lower() for c in gen_game.UNPORTED_BONEMEAL]
+            parts.append((PART, f"Grows no {', '.join(what)} yet."))  # (SmallDripleafBlock: "small dripleaf")
+    for key, value in comps.items():
+        c = key.split(":", 1)[1]
+        if c in QUIET_COMPONENTS or c in MADE_FOR:
+            continue
+        if c == "equippable":
+            # What lists who may wear it lists no player (gen.py checks: kEquipRestricted); a body and a saddle are
+            # an animal's. A player's goes on by a click, and a mob takes nothing yet.
+            if value.get("allowed_entities") or value["slot"] in ("body", "saddle"):
+                parts.append((TODO, "No mob wears it yet."))
+        elif c == "block_transformer":
+            if value not in gen_game.PORTED_TRANSFORMERS:
+                parts.append((TODO, "Transforms no block yet."))
+        elif c in ITEM_COMPONENTS:
+            state, note = ITEM_COMPONENTS[c]
+            if note:
+                parts.append((STATES[state], note))
+        else:
+            die(f"{name}: its component {c} is in neither site_areas.QUIET_COMPONENTS nor ITEM_COMPONENTS")
+    for key in [k.split(":", 1)[1] for k in comps] + [cls, name.split(":", 1)[1]]:
+        if key in MADE_FOR and not placeable[MADE_FOR[key][0]]:
+            parts.append((TODO, MADE_FOR[key][1]))
+    if not parts:
+        return DONE, ""
+    return min(s for s, _ in parts), " ".join(dict.fromkeys(n for _, n in parts))
+
+
+def items(version: str, vanilla, game: dict, placeable: dict[str, bool],
+          components) -> tuple[list[str], list[str], list]:
+    """Group titles, notes (the first is none), and a row per item: [name, state, group, note, English name]."""
+    lang = json.loads(vanilla.zip.read("assets/minecraft/lang/en_us.json"))
+    colors = [c["serialized"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]]
+    shown = [n for n in game["items"] if n not in game["blocks"]]  # (air is a block)
+    own = {}
+    for n in shown:
+        path = components / (n.split(":", 1)[1] + ".json")
+        if not path.exists():
+            die(f"no default components for {n} - run: mcgen.py reports")
+        own[n] = json.loads(path.read_text())["components"]
+    classes = {c for i in game["items"].values() for c in i["class"]}
+    gone = sorted(set(ITEM_CLASSES) - classes)
+    if gone:
+        die(f"site_areas.ITEM_CLASSES names what is no item class of the jar: {gone}")
+    known = classes | {k.split(":", 1)[1] for c in own.values() for k in c} | {n.split(":", 1)[1] for n in shown}
+    gone = sorted(k for k, (block, _) in MADE_FOR.items() if k not in known or block not in placeable)
+    if gone:
+        die(f"site_areas.MADE_FOR names what is no component, item class or item of the jar, or no block: {gone}")
+    tabs = creative_tabs(version, lang, set(game["items"]), colors)
+    first: dict[str, tuple[int, int]] = {}
+    for t, (_, names) in enumerate(tabs):
+        for i, n in enumerate(names):
+            first.setdefault(n, (t, i))
+    titles = [title for title, _ in tabs] + ["Not in the creative inventory"]
+    rows, notes = [], {"": 0}
+    for n in shown:
+        comps = own[n]
+        state, note = item_state(n, game["items"][n], comps, placeable)
+        group, at = first.get(n, (len(tabs), 0))
+        name = lang.get(comps["minecraft:item_name"].get("translate", ""), "")
+        note = notes.setdefault(note, len(notes))
+        rows.append(((group, at, game["items"][n]["id"]), [n.split(":", 1)[1], state, group, note, name]))
+    used = sorted({g for (g, _, _), _ in rows})
+    renumber = {g: i for i, g in enumerate(used)}
+    out = []
+    for _, row in sorted(rows, key=lambda r: r[0]):
+        row[2] = renumber[row[2]]
+        out.append(row)
+    return [titles[g] for g in used], list(notes), out
 
 
 # ---------------------------------------------------------------------------------------------------- the areas
