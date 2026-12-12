@@ -16328,6 +16328,86 @@ def eyeblossoms_follow_each_other(srv: Server):
     assert after(a, "setblock 8 -61 11 air", lambda ch: ch.get(flowers[0]) == AIR, ticks=5)
 
 
+@test()
+def a_decorated_pot(srv: Server):
+    """A decorated pot is turned as its placer looks and has its item's sherds - four bricks, of a plain one. A click
+    puts one of the hand's item in, and the pot wobbles, heard; an empty hand makes it wobble the other way. Broken
+    by hand it drops as itself, with its sherds; by a tool, or hit by what flies, as its sherds alone; what it held
+    lies there either way (server/decorated_pots.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, BE, S = mc.BLOCK, mc.BLOCK_ENTITY, mc.SOUND
+    look(a, 0.0, 0.0)       # south
+    settle(a)
+    pot = B["kDecoratedPot"]        # whole, north, dry (`cracked` x 8, `facing` x 2, `waterlogged`)
+
+    def shown(at: tuple) -> dict:
+        told = [tag for where, kind, tag in a.block_entity_data if where == at and kind == BE["kDecoratedPot"]]
+        assert told, f"nothing was told about {at}"
+        return told[-1]
+
+    def lying(item: str) -> list:
+        return [e.data[D_ITEM][1] for e in items_of(a, item)]
+
+    def broken(at: tuple) -> None:
+        hit.seq += 1
+        dig(a, at, hit.seq)
+        assert collect(a, ticks=4).get(at) == AIR
+
+    hold(0, "kDecoratedPot")
+    at = (8, -60, 11)
+    assert hit((8, -61, 11)).get(at) == pot + 2
+    brick = {"id": "minecraft:brick"}
+    assert shown(at) == {"sherds": {"back": brick, "left": brick, "right": brick, "front": brick}}, shown(at)
+    # Three stones, one a click; then an empty hand.
+    hold(1, "kStone")
+    a.sounds.clear()
+    before = len(a.block_events)
+    for _ in range(3):
+        hit(at)
+    heard = [s[0] for s in a.sounds]
+    assert heard.count(S["kBlockDecoratedPotInsert"]) == 3 and S["kBlockDecoratedPotInsertFail"] not in heard, a.sounds
+    assert [e[:3] for e in a.block_events[before:]] == [(at, 1, 0)] * 3, a.block_events[before:]
+    a.send("set_carried_item", struct.pack(">h", 8))
+    hit(at)
+    assert S["kBlockDecoratedPotInsertFail"] in [s[0] for s in a.sounds] and a.block_events[-1][:3] == (at, 1, 1)
+    # A comparator behind it reads the three of sixty-four.
+    put((8, -60, 13), "redstone_wire")
+    assert after(a, "setblock 8 -60 12 comparator[facing=north]", lambda ch: (8, -60, 13) in ch, ticks=8)
+    # Broken by an empty hand, in survival: itself with its sherds, and the stones beside it.
+    change_mode(a, "gamemode survival")
+    broken(at)
+    (stack,) = lying("kDecoratedPot")
+    assert "kPotDecorations" not in stack[2], stack     # (four bricks: what its item has anyway)
+    assert sum(st[1] for st in lying("kStone")) == 3
+    run_command(a, "kill @e[type=item]")
+    # ...one with sherds of its own: back, left, right, front.
+    sherds = 'decorated_pot{sherds:{front:"minecraft:angler_pottery_sherd",back:{id:"minecraft:brick"}}}'
+    at = (8, -60, 11)
+    put(at, sherds)
+    assert shown(at) == {"sherds": {"back": brick, "front": {"id": "minecraft:angler_pottery_sherd"}}}, shown(at)
+    broken(at)
+    (stack,) = lying("kDecoratedPot")
+    assert [side and side[0] for side in stack[2]["kPotDecorations"]] == [I["kBrick"], None, None, I["kAnglerPotterySherd"]], stack
+    run_command(a, "kill @e[type=item]")
+    # By a pickaxe: its sherds, and no pot.
+    at = (10, -60, 11)
+    put(at, sherds)
+    change_mode(a, "gamemode creative")
+    hold(2, "kIronPickaxe", 1)
+    change_mode(a, "gamemode survival")
+    settle(a)
+    broken(at)
+    assert not lying("kDecoratedPot") and len(lying("kAnglerPotterySherd")) == 1 and len(lying("kBrick")) == 1
+    run_command(a, "kill @e[type=item]")
+    # Hit by a snowball: the same - of one without sherds, nothing but what it held.
+    at = (12, -60, 11)
+    put(at, 'decorated_pot{item:{id:"minecraft:stone",count:1}}')
+    assert shown(at) == {"item": {"id": "minecraft:stone", "count": 1}}, shown(at)
+    assert after(a, "summon snowball 12.5 -58.0 11.5 {Motion:[0.0d,-0.5d,0.0d]}", lambda ch: ch.get(at) == AIR, ticks=20)
+    settle(a)
+    assert not lying("kDecoratedPot") and not lying("kBrick") and [st[1] for st in lying("kStone")] == [1]
+
+
 def main() -> int:
     global EXE
     ap = argparse.ArgumentParser()

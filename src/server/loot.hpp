@@ -62,6 +62,7 @@ struct Drop {
     u8 state_property = 0;          // CopyBlockState: the block's property of this index + 1 goes into its BLOCK_STATE
     u16 potion = 0xFFFF;            // SetPotionFunction: its POTION_CONTENTS are this potion
     i16 amplifier = -1;             // SetOminousBottleAmplifierFunction
+    bool dynamic = false;           // DynamicLoot: no item - what the block entity makes (a pot's sherds: Game::block_drops)
     // What else the functions of a container's table gave it - enchantments, wear, a name: one of
     // the item with those components. Empty: nothing.
     item::ItemStack shaped;

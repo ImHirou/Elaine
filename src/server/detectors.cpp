@@ -111,7 +111,10 @@ bool Game::trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
     switch (world::block_info_of(state).kind) {
         case block_kind::kNoteBlock: return note_block_event(state, pos);
         case block_kind::kPiston: return piston_trigger_event(state, pos, b0, b1);
-        case block_kind::kShulkerBox: return shulker_trigger_event(pos, b0, b1);  // server/shulker_boxes.cpp
+        case block_kind::kShulkerBox:
+            return shulker_trigger_event(pos, b0, b1);  // server/shulker_boxes.cpp
+        // DecoratedPotBlockEntity.triggerEvent: EVENT_POT_WOBBLES with one of the two WobbleStyles - the client's to show.
+        case block_kind::kDecoratedPot: return b0 == 1 && b1 < 2;
         default: return false;
     }
 }

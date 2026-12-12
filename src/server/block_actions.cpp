@@ -509,7 +509,9 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     if (!set_block(at, state)) return false;                            // above or below the build height
     // What the stack carries for the block and its block entity: its components, a tag.
     const world::BlockInfo& placed = world::block_info_of(world_.block(at.x, at.y, at.z));
-    if (held.has_patch() && world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
+    // (A stack without a patch has its item's components all the same: a decorated pot's four bricks.)
+    if ((held.has_patch() || placed.kind == gen::block_kind::kDecoratedPot) &&
+        world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
         apply_item_to_block(at, held);
     if (world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state)) {  // setPlacedBy
         if (sign_kind(placed.kind)) sign_placed(pi, at);
@@ -738,6 +740,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kCandleCake) return pick_item(pi, ItemStack(gen::item::kCake, 1));
     // AbstractBannerBlock.getCloneItemStack: the banner with its patterns and its name (server/heads.cpp).
     if (banner_kind(block.kind)) return pick_item(pi, banner_item(pos));
+    // DecoratedPotBlock.getCloneItemStack: the pot with its sherds (server/decorated_pots.cpp).
+    if (block.kind == gen::block_kind::kDecoratedPot) return pick_item(pi, pot_item(pos));
     // CopperGolemStatueBlock.getCloneItemStack: the statue with what its block entity has, in its pose (server/statues.cpp).
     if (block.kind == gen::block_kind::kGolemStatue) return pick_item(pi, statue_item(pos, world_.block(pos.x, pos.y, pos.z)));
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&

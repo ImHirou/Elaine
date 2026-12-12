@@ -2126,6 +2126,9 @@ namespace proto::gen {
             # (ShulkerBoxBlock.getDrops offers its stacks as the dynamic drop "contents", which no table of the jar
             # asks for: its tables copy the block entity's components - gen_mining.READ_COPIES, which stops at another.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "ShulkerBoxBlock")]
+            # (DecoratedPotBlock.getDrops offers its sherds as the dynamic drop "sherds", which its table asks for of a
+            # cracked one: gen_mining.READ_DYNAMIC, loot::Drop::dynamic.)
+            overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "DecoratedPotBlock")]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
             # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)
@@ -2367,7 +2370,7 @@ namespace proto::gen {
                 c in gen_game.BONEMEAL or c in gen_game.UNPORTED_BONEMEAL for c in gb["class"]):
             no_bone_meal.add(gb["class"][0])
         # BlockItem.place plays getSoundType(state).getPlaceSound(): one sound a block here.
-        if kind and "getSoundType" in gb["hooks"]:
+        if kind and "getSoundType" in gb["hooks"] and gb["hooks"]["getSoundType"] not in gen_game.SOUND_BY_STATE:
             die(f"{name}: placeable, and {gb['hooks']['getSoundType']}.getSoundType says which sound by more than the block")
         f = kind
         f |= bf["kSnowTag"] if b["id"] in snow else 0

@@ -146,6 +146,7 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kGolemStatue: return statue_for_placement(pi, block, at);  // server/statues.cpp
         case block_kind::kDriedGhast: return dried_ghast_for_placement(pi, block, at);
         case block_kind::kBigDripleaf: return big_dripleaf_for_placement(pi, block, at);  // server/dripleaf.cpp
+        case block_kind::kDecoratedPot: return pot_for_placement(pi, at);                 // server/decorated_pots.cpp
         case block_kind::kSpeleothem: return speleothem_for_placement(pi, block, at);     // server/speleothems.cpp
         default: return detector_for_placement(pi, u, block, at, replacing_clicked);      // server/detectors.cpp
     }

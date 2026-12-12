@@ -194,7 +194,7 @@ Game::Used Game::cannot_watch(u32 pi) {
 // A table that makes a map has to know where the map leads, and that is a search (server/maps.cpp):
 // which maps the table makes is found by running it dry, the searches go to a worker, and the chest
 // is filled when they are back - this answers false until then.
-bool Game::unpack_loot(u32 chest, bool spilling) {
+bool Game::unpack_loot(u32 chest, bool spilling, u32 slots) {
     Chest& c = chests_[chest];
     if (c.keep == kNone) return true;
     nbt::Doc doc;
@@ -236,7 +236,9 @@ bool Game::unpack_loot(u32 chest, bool spilling) {
     drop_kept(c.keep);
     if (entries) c.keep = keep_tag({rest.data, rest.len});
     world_.mark_dirty(c.x, c.z);
-    fill_loot(name, seed, pos, c.items, work, nullptr);
+    // (LootTable.fill takes the container's own slots: a decorated pot has one, a dispenser nine.)
+    if (slots == 0) slots = container_size(world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind);
+    fill_loot(name, seed, pos, c.items, work, nullptr, slots);
     if (work) erase_map_work(work);
     // (LootTable.fill -> Container.setItem -> setChanged: what reads it hears - unless it is on its way out.)
     if (!spilling) container_changed(pos);
@@ -244,8 +246,8 @@ bool Game::unpack_loot(u32 chest, bool spilling) {
 }
 
 // LootTable.fill, with ORIGIN the middle of the block.
-void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work,
-                     std::vector<u32>* dry) {
+void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
+                     u32 size) {
     const i32 table = loot::chest_table(name);
     if (table < 0) return;
     static const ItemStack kNoTool;
@@ -300,7 +302,7 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
         }
         return r.work ? r.game->loot_map(stack, map, asked, *r.work) : stack;
     };
-    loot::fill(ctx, static_cast<u32>(table), slots, Chest::kSlots);
+    loot::fill(ctx, static_cast<u32>(table), slots, size);
     if (kept_sequence) kept_sequence->lo = run.sequence.lo, kept_sequence->hi = run.sequence.hi;
 }
 
@@ -497,7 +499,8 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kRedstoneOre:
         case block_kind::kLight: return use_clicked(pi, pos, state, held, hand);                             // server/clicked.cpp
         case block_kind::kShelf: return use_shelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/shelves.cpp
-        case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
+        case block_kind::kDecoratedPot: return use_decorated_pot(pi, pos, held, hand);  // server/decorated_pots.cpp
+        case block_kind::kCraftingTable:                                                // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);
             p.open_pos = pos;
@@ -887,8 +890,10 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     ItemStack* const items = chest ? chests_[ref->data].items : furnaces_[ref->data].items;
     // (A shelf is no BaseContainerBlockEntity: it takes the stacks alone - ShelfBlockEntity.applyImplicitComponents -
     // and a name or a lock on its stack is one of its components.)
-    const bool shelf = kind == block_kind::kShelf;
-    const u32 slots = shelf ? kShelfSlots : chest ? Chest::kSlots : Furnace::kSlots;
+    // (Nor is a decorated pot one: its stack - "ItemContainerContents.copyOne()" - and its sherds.)
+    const bool pot = kind == block_kind::kDecoratedPot;
+    const bool shelf = kind == block_kind::kShelf || pot;
+    const u32 slots = pot ? kPotSlots : shelf ? kShelfSlots : chest ? Chest::kSlots : Furnace::kSlots;
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
     for (u32 i = 0; i < slots; ++i) items[i] = {};  // ItemContainerContents.copyInto: every slot, from the item or empty
     if (const item::Patches::Found held = item::effective(stack, comp::kContainer); held.state == State::kSet) {
@@ -907,6 +912,16 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     if (const nbt::Tag used = kept_entry(keep, "RecipesUsed", kept)) {
         w.put_raw("RecipesUsed", used.type, used.bytes());
         ++entries;
+    }
+    // DecoratedPotBlockEntity.applyImplicitComponents: "components.getOrDefault(POT_DECORATIONS, EMPTY)" - the entry
+    // `sherds` of its tag, which is left out of one that has none.
+    if (const item::Patches::Found sherds = item::effective(stack, comp::kPotDecorations); pot && sherds.state == State::kSet) {
+        // (PotDecorations.EMPTY on the wire: four sides that are not there, a byte each.)
+        const bool none = sherds.value.size() == 4 && !(sherds.value[0] | sherds.value[1] | sherds.value[2] | sherds.value[3]);
+        if (!none) {
+            item::value_to_nbt(comp::kPotDecorations, sherds.value, w, "sherds");
+            ++entries;
+        }
     }
     if (const nbt::Tag align = kept_entry(keep, "align_items_to_bottom", kept)) {  // (a shelf's: no component says it)
         w.put_raw("align_items_to_bottom", align.type, align.bytes());
@@ -948,6 +963,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         for (const item::Patches::Entry& e : item::patches().entries(stack.patch())) {
             const bool taken =
                 e.type == comp::kBlockEntityData || e.type == comp::kBlockState || e.type == comp::kContainer ||
+                (pot && e.type == comp::kPotDecorations) ||
                 (!shelf && (e.type == comp::kCustomName || e.type == comp::kLock || (chest && e.type == comp::kContainerLoot)));
             if (e.removed || taken || item::transient(e.type)) continue;
             item::value_to_nbt(e.type, item::patches().wire(stack.patch()).subspan(e.off, e.len), mw,

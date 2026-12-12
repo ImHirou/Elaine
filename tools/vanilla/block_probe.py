@@ -129,7 +129,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2543,6 +2543,39 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: console("time set 1000"))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (speed(0), console("time set 6000"), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air")))
+        speed(rest_speed)
+
+    # ---- the decorated pot (server/decorated_pots.cpp)
+    section("decorated")
+    if console and wanted():
+        at = place(77)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kDecoratedPot", "kStone")
+        b.give(36 + 2, "kIronPickaxe", 1)
+        b.give(36 + 8, None)
+        sherds = '{sherds:{front:"minecraft:angler_pottery_sherd",back:{id:"minecraft:brick"}},item:{id:"minecraft:stone",count:64}}'
+        step("B places a pot", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=4, shown=True)
+        step("...puts three stones into it, one a click, and clicks it with an empty hand: it refuses", ticks=6, shown=True,
+             action=lambda: (b.select(1), [(b.use(at(0, 1, 3)), lock.sync()) for _ in range(3)], b.select(8), b.use(at(0, 1, 3))))
+        step("...and breaks it with a pickaxe: cracked as it goes, and what it held lies there", ticks=6, shown=True,
+             action=lambda: (b.select(2), b.dig(at(0, 1, 3))))
+        step("one with sherds and a full stack, a comparator behind it: fifteen", ticks=6, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(2, 1, 3), "minecraft:decorated_pot" + sherds),
+                             setblock(at(2, 1, 4), "minecraft:comparator[facing=north]"), setblock(at(2, 1, 5), "minecraft:redstone_wire")))
+        step("a hopper under it takes the stones, one every eight ticks", ticks=40,
+             action=lambda: setblock(at(2, 0, 3), "minecraft:hopper"))
+        # (What a pot held is spilled in stacks of a size that is drawn: one alone, to be compared.)
+        one = sherds.replace("count:64", "count:1")
+        step("another, destroyed by the console: itself, with its sherds - and the stone it held", ticks=6, shown=True,
+             action=lambda: (setblock(at(4, 1, 3), "minecraft:decorated_pot" + one), lock.sync(), setblock(at(4, 1, 3), "minecraft:air destroy")))
+        step("a snowball from above on another: its sherds, and what it held", ticks=20, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(-2, 1, 3), "minecraft:decorated_pot" + one),
+                             setblock(at(-2, 4, 3), 'minecraft:dispenser[facing=down]{Items:[{Slot:0b,id:"minecraft:snowball",count:1}]}'),
+                             lock.sync(), setblock(at(-2, 5, 3), "minecraft:redstone_block")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
     section("tnt")

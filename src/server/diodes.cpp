@@ -299,6 +299,7 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         }
         case block_kind::kBarrel:
         case block_kind::kShulkerBox:
+        case block_kind::kDecoratedPot:
         case block_kind::kHopper:
         case block_kind::kDropper:
         case block_kind::kDispenser: {  // getRedstoneSignalFromBlockEntity: of as many stacks as it holds
@@ -340,6 +341,8 @@ void Game::container_changed(BlockPos pos) {
         show_shelf(pos);
         world_.block_changed(pos.x, pos.y, pos.z);
     }
+    // (A decorated pot's tag has its stack too - but nobody is told of a stack that went in or out: the chunk's.)
+    if (UNLIKELY(world::block_info_of(state).kind == block_kind::kDecoratedPot)) show_pot(pos);
     if (!world::is_air(state)) update_neighbour_for_output_signal(pos, world::block_of(state));
 }
 

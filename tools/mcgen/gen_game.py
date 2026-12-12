@@ -507,6 +507,17 @@ PORTED_BLOCKS = {
     "BigDripleafStemBlock": ("kBigDripleafStem", None, {
         "canSurvive", "getCloneItemStack", "getFluidState", "getShape", "mirror", "rotate", "tick", "updateShape",
         "createBlockStateDefinition"}),
+    # The decorated pot (server/decorated_pots.cpp): turned as its placer looks, wet in water; a block entity that
+    # holds one stack - a click puts one more of the hand's item in, and the pot wobbles; a hopper fills and empties
+    # it, a comparator reads it - and the four sherds its item had (POT_DECORATIONS). Broken by what #breaks_decorated_pots
+    # has, or hit by what flies, it is cracked first and drops its sherds (loot: DynamicLoot), else itself with them.
+    # getSoundType: a cracked one sounds otherwise as it breaks - the client's, of the state (SOUND_BY_STATE).
+    # getMenuProvider and triggerEvent are BaseEntityBlock's; its updateShape only asks for the tick of its water.
+    "DecoratedPotBlock": ("kDecoratedPot", "kPlaceRedstone", {
+        "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getCloneItemStack", "getDrops", "getFluidState",
+        "getMenuProvider", "getShape", "getSoundType", "hasAnalogOutputSignal", "isPathfindable", "mirror", "onProjectileHit",
+        "rotate", "triggerEvent", "updateShape", "useItemOn", "useWithoutItem", "createBlockStateDefinition",
+        "getStateForPlacement", "playerWillDestroy"}),
     # ---- redstone (docs/conventions/redstone.md). What a state gives of a signal is a table (SIGNALS below),
     # and what the class does when it hears of a change is server/wire.cpp, diodes.cpp, switches.cpp.
     # Dust: its sides by what stands around it, its power by what arrives (RedstoneWireBlock + DefaultRedstoneWireEvaluator).
@@ -822,7 +833,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
-               "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem"]
+               "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -844,7 +855,10 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
                  "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock",
-                 "CopperGolemStatueBlock", "DriedGhastBlock"}
+                 "CopperGolemStatueBlock", "DriedGhastBlock", "DecoratedPotBlock"}
+# Classes whose getSoundType says which sounds by the state, and whose placing is heard as the block's own all the
+# same: a decorated pot is cracked only as it breaks, which its client hears of the state it is shown.
+SOUND_BY_STATE = {"DecoratedPotBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -883,6 +897,8 @@ STATE_LAYOUTS = {
     "minecraft:big_dripleaf": [("facing", ["north", "south", "west", "east"]), ("tilt", ["none", "unstable", "partial", "full"]),
                                ("waterlogged", ["true", "false"])],
     "minecraft:big_dripleaf_stem": [("facing", ["north", "south", "west", "east"]), ("waterlogged", ["true", "false"])],
+    "minecraft:decorated_pot": [("cracked", ["true", "false"]), ("facing", ["north", "south", "west", "east"]),
+                                ("waterlogged", ["true", "false"])],
     "minecraft:barrel": [("facing", ["north", "east", "south", "west", "up", "down"]), ("open", ["true", "false"])],
     "minecraft:tnt": [("unstable", ["true", "false"])],
     "minecraft:redstone_lamp": [("lit", ["true", "false"])],
@@ -1100,6 +1116,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.shelf.place_item", "block.shelf.multi_swap",
           "block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
           "block.cake.add_candle", "item.flintandsteel.use", "item.firecharge.use",
+          "block.decorated_pot.insert", "block.decorated_pot.insert_fail",
           "block.eyeblossom.open", "block.eyeblossom.close", "block.big_dripleaf.tilt_down", "block.big_dripleaf.tilt_up",
           "block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
           "entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
@@ -1147,7 +1164,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.dried_ghast.place", "block.dried_ghast.place_in_water", "entity.ghastling.spawn",
           # (the sculk catalyst and what spreads from it; what grows there sounds as its block is placed)
           "block.sculk_catalyst.bloom", "block.sculk.spread", "block.sculk_sensor.place", "block.sculk_shrieker.place"]
-PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
+PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul"]
 
 

@@ -294,6 +294,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
     if (world::block_info_of(state).kind == block_kind::kShulkerBox) shulker_will_be_destroyed(pi, pos, state);
+    if (world::block_info_of(state).kind == block_kind::kDecoratedPot) state = pot_will_be_destroyed(pi, pos, state);
     // PistonHeadBlock.playerWillDestroy: who gets no drop takes the base with the head, without one.
     if (world::block_info_of(state).kind == block_kind::kPistonHead && players_[pi].instabuild()) {
         const u32 facing = redstone::head_facing(state);

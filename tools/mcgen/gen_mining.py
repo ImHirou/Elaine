@@ -65,6 +65,9 @@ MINING_HOOKS = {
     # ShulkerBoxBlock.playerWillDestroy: who gets no drop is left the box as an item all the same, if it holds
     # anything - else it is filled from its loot table, for the drop to carry (Game::player_will_destroy).
     ("playerWillDestroy", "ShulkerBoxBlock"): "kNone",
+    # DecoratedPotBlock.playerWillDestroy: what #breaks_decorated_pots has in the hand cracks it first - unless an
+    # enchantment of #prevents_decorated_pot_shattering is on it - and it drops as a cracked one (Game::player_will_destroy).
+    ("playerWillDestroy", "DecoratedPotBlock"): "kNone",
     # PistonHeadBlock.playerWillDestroy: who gets no drop takes the base with the head, without one; MovingPistonBlock.
     # destroy: the base behind a block on its way goes with it (Game::player_will_destroy, Game::destroy_block).
     ("playerWillDestroy", "PistonHeadBlock"): "kNone",
@@ -238,6 +241,11 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, placea
     # RemoveBinomial - so many of the points of wear are let off, each at a chance by level - for the items its
     # requirement names, or for all but those.
     item_tags = flatten_tags(vanilla.tags("item"), item_ids, "minecraft:item")
+    # ---- DecoratedPotBlock.playerWillDestroy: #breaks_decorated_pots in the hand, less #prevents_decorated_pot_shattering on it.
+    if "minecraft:breaks_decorated_pots" not in item_tags or "minecraft:prevents_decorated_pot_shattering" not in enchantment_tags:
+        die("gen_mining: #breaks_decorated_pots or #prevents_decorated_pot_shattering is gone: read DecoratedPotBlock.playerWillDestroy")
+    pot_breakers = sorted(item_tags["minecraft:breaks_decorated_pots"])
+    pot_keepers = sorted(enchantment_tags["minecraft:prevents_decorated_pot_shattering"])
     wear, wear_items = [], []
     for name in enchantments:
         e = json.loads(vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[1]}.json"))
@@ -323,6 +331,10 @@ namespace proto::gen::mining {
         o.append("    " + ", ".join(cfloat32(x) for x in times[k:k + 12]) + ",\n")
     o.append("};\n// requiresCorrectToolForDrops, a bit a block.\n"
              f"inline constexpr unsigned long long kRequiresTool[kBlockWords] = {_bits(tool_only, words)};\n\n"
+             "// The items of #breaks_decorated_pots: in the hand that breaks a decorated pot they crack it - but under an\n"
+             "// enchantment of #prevents_decorated_pot_shattering.\n"
+             f"inline constexpr unsigned short kPotBreakers[{len(pot_breakers)}] = {{{', '.join(map(str, pot_breakers))}}};\n"
+             f"inline constexpr unsigned short kPotKeepers[{len(pot_keepers)}] = {{{', '.join(map(str, pot_keepers))}}};\n\n"
              "// What a player's breaking a block runs of its class (gen_mining.MINING_HOOKS).\nnamespace hook {\n")
     for i, kind in enumerate(HOOK_KINDS):
         o.append(f"inline constexpr unsigned char {kind} = {i};\n")
@@ -424,11 +436,11 @@ namespace proto::gen::mining {
 # here stops the generator.
 UNREAD_COPIES = [
     ["minecraft:bees"],                                                                                # bee nests, beehives
-    ["minecraft:pot_decorations"],                                                                     # the decorated pot
 ]
 # ...and the sets of block entities the game reads (Game::block_entity_component): the components named go onto
 # the stack, each that the block entity has (kCopyComponents).
 READ_COPIES = [
+    ["minecraft:pot_decorations"],                                                                     # the decorated pot
     ["minecraft:custom_name", "minecraft:item_name", "minecraft:tooltip_display", "minecraft:banner_patterns",
      "minecraft:rarity"],                                                                              # banners
     ["minecraft:custom_name", "minecraft:container", "minecraft:lock", "minecraft:container_loot"],   # shulker boxes
@@ -439,8 +451,9 @@ READ_COPIES = [
 UNREAD_STATES = {"honey_level"}
 # ...and of the ones that are: the property goes into the stack's BLOCK_STATE as the state has it (kCopyState).
 READ_STATES = {"copper_golem_pose"}
-# LootPoolEntries that are made by the block entity (DynamicLoot): the sherds of a decorated pot.
-UNREAD_DYNAMIC = {"minecraft:sherds"}
+# LootPoolEntries that are made by the block entity (DynamicLoot): the sherds of a decorated pot - a drop that is
+# marked (loot::Drop::dynamic), which Game::block_drops makes of the pot (server/decorated_pots.cpp).
+READ_DYNAMIC = {"minecraft:sherds"}
 
 COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBlock", "kMatchTool", "kTableBonus",
               "kRandomChance", "kLocationCheck", "kEntity",
@@ -989,8 +1002,8 @@ class LootCompiler:
             return self.intern(self.entries, ("kAlternatives", len(children), cond, 0, self.run(self.refs, children), weight))
         if kind == "minecraft:dynamic":
             self.keys(e, {"type", "name", "condition"}, kind)
-            if e["name"] not in UNREAD_DYNAMIC:
-                die(f"{self.where}: dynamic loot {e['name']} (UNREAD_DYNAMIC)")
+            if e["name"] not in READ_DYNAMIC:
+                die(f"{self.where}: dynamic loot {e['name']} (READ_DYNAMIC)")
             return self.intern(self.entries, ("kDynamic", 0, cond, 0, 0, weight))
         if kind == "minecraft:empty":
             self.keys(e, {"type", "weight", "condition"}, kind)

@@ -84,8 +84,9 @@ struct ContainerTag {
 // `components`: the entries of the block entity's components to keep when the tag is read
 // without them (loadCustomOnly), else none - then the tag's own are read.
 // `shelf`: a ShelfBlockEntity's tag - no BaseContainerBlockEntity, so no lock, no name and no loot table: its
-// stacks, and whether they lie at its bottom.
-bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool with_components, nbt::Tag components,
+// stacks, and whether they lie at its bottom. `pot`: a DecoratedPotBlockEntity's - none of those either, but a loot
+// table; its one stack is `item`, and its sherds are kept.
+bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool pot, bool with_components, nbt::Tag components,
                         ContainerTag& out, std::string& why) {
     if (tag.type != nbt::kCompound) return true;  // (nothing to read: everything is its default)
     nbt::Writer w(out.rest);
@@ -97,7 +98,7 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool 
     };
     base::ByteBuf value;
     // ---- BaseContainerBlockEntity: lock (LockCode.fromTag), CustomName (parseCustomNameSafe)
-    if (const nbt::Tag lock = tag.get("lock"); !shelf && lock.type == nbt::kCompound) {
+    if (const nbt::Tag lock = tag.get("lock"); !shelf && !pot && lock.type == nbt::kCompound) {
         // A field of the predicate that is wrong is left out, and the rest is the lock: vanilla
         // goes on with what the failed decode left it (an optional field, absent).
         base::ByteBuf fields;
@@ -128,7 +129,7 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool 
         if (item::tag_component(item::component::kLock, kept.root(), value) == item::Verdict::kOk)
             entry("lock", {value.data, value.len});
     }
-    if (const nbt::Tag name = tag.get("CustomName"); !shelf && name) {
+    if (const nbt::Tag name = tag.get("CustomName"); !shelf && !pot && name) {
         value.clear();
         const text::Result v = text::transcode(name, value);
         if (v == text::Result::kUnsupported) {
@@ -168,6 +169,31 @@ bool read_container_tag(nbt::Tag tag, u32 slots, bool furnace, bool shelf, bool 
             }
             if (v == item::Verdict::kOk && at < slots) out.items[at] = std::move(stack);  // isValidInContainer
         }
+    }
+    // DecoratedPotBlockEntity.loadAdditional: `sherds`, a PotDecorations - one that is wrong is none - and, of a pot
+    // without a loot table, `item`, a stack.
+    if (const nbt::Tag sherds = tag.get("sherds"); pot && sherds) {
+        value.clear();
+        const item::Verdict v = item::value_from_nbt(item::component::kPotDecorations, sherds, value);
+        if (v == item::Verdict::kUnsupported) {
+            why = "sherds with components this server does not read";
+            return false;
+        }
+        const bool none = value.len == 4 && !(value.data[0] | value.data[1] | value.data[2] | value.data[3]);
+        if (v == item::Verdict::kOk && !none) {
+            if (!any) w.root(nbt::kCompound);
+            any = true;
+            item::value_to_nbt(item::component::kPotDecorations, {value.data, value.len}, w, "sherds");
+        }
+    }
+    if (const nbt::Tag held = tag.get("item"); pot && !loot && held.type == nbt::kCompound) {
+        ItemStack stack;
+        const item::Verdict v = item::stack_from_nbt(held, stack, true);
+        if (v == item::Verdict::kUnsupported) {
+            why = "an item with components this server does not read";
+            return false;
+        }
+        if (v == item::Verdict::kOk) out.items[0] = std::move(stack);
     }
     // ShelfBlockEntity.loadAdditional: "input.getBooleanOr("align_items_to_bottom", false)" - kept where it is true.
     if (const nbt::Tag align = tag.get("align_items_to_bottom"); shelf && align.numeric() && align.as_int() != 0) {
@@ -391,12 +417,13 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
     if (!chest_kind(kind) && kind != gen::block_kind::kFurnace)
         return true;  // no block entity of this server's: nothing is loaded
     ContainerTag read;
-    const bool shelf = kind == gen::block_kind::kShelf;
+    const bool shelf = kind == gen::block_kind::kShelf, pot = kind == gen::block_kind::kDecoratedPot;
     return read_container_tag(tag,
-                              shelf              ? kShelfSlots
+                              pot                ? kPotSlots
+                              : shelf            ? kShelfSlots
                               : chest_kind(kind) ? Chest::kSlots
                                                  : Furnace::kSlots,
-                              !chest_kind(kind), shelf, true, {}, read, why);
+                              !chest_kind(kind), shelf, pot, true, {}, read, why);
 }
 
 Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_components, bool& changed, std::string& why) {
@@ -504,13 +531,14 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     u32& keep = chest ? chests_[ref->data].keep : furnaces_[ref->data].keep;
     nbt::Doc kept;
     ContainerTag read;
-    const bool shelf = kind == gen::block_kind::kShelf;
+    const bool shelf = kind == gen::block_kind::kShelf, pot = kind == gen::block_kind::kDecoratedPot;
     if (!read_container_tag(tag,
-                            shelf   ? kShelfSlots
+                            pot     ? kPotSlots
+                            : shelf ? kShelfSlots
                             : chest ? Chest::kSlots
                                     : Furnace::kSlots,
-                            !chest, shelf, with_components, with_components ? nbt::Tag{} : kept_entry(keep, "components", kept),
-                            read, why))
+                            !chest, shelf, pot, with_components,
+                            with_components ? nbt::Tag{} : kept_entry(keep, "components", kept), read, why))
         return Loaded::kRefused;
     base::ByteBuf before, after;
     save_block_entity(pos.x, pos.y, pos.z, before);
@@ -530,6 +558,10 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
     changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
     if (changed) world_.mark_dirty(pos.x, pos.z);
     if (changed && shelf) container_changed(pos);  // (what it holds is seen: ShelfBlockEntity.setChanged)
+    if (changed && pot) {                          // (what a command made of it is shown: its update tag, sendBlockUpdated)
+        container_changed(pos);
+        world_.block_changed(pos.x, pos.y, pos.z);
+    }
     return Loaded::kOk;
 }
 
@@ -594,12 +626,13 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     }
     ContainerTag read;
     std::string why;
-    const bool shelf = info.kind == gen::block_kind::kShelf;
+    const bool shelf = info.kind == gen::block_kind::kShelf, pot = info.kind == gen::block_kind::kDecoratedPot;
     if (!read_container_tag(doc.root(),
-                            shelf   ? kShelfSlots
+                            pot     ? kPotSlots
+                            : shelf ? kShelfSlots
                             : chest ? Chest::kSlots
                                     : Furnace::kSlots,
-                            !chest, shelf, true, {}, read, why))
+                            !chest, shelf, pot, true, {}, read, why))
         return false;
     u32 data;
     if (chest) {
@@ -617,6 +650,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     }
     world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
     if (shelf) show_shelf(pos);
+    if (pot) show_pot(pos);
     world_.mark_dirty(pos.x, pos.z);  // (it is written as a chest from now on)
     return true;
 }
@@ -748,6 +782,16 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         gen::block_kind::kShelf) {  // ShelfBlockEntity.saveAdditional: its stacks - a list, of none too - and how they lie
         items(chests_[ref->data].items, kShelfSlots);
         w.put_byte("align_items_to_bottom", kept.get("align_items_to_bottom") ? 1 : 0);
+    } else if (kind == gen::block_kind::kDecoratedPot) {
+        // DecoratedPotBlockEntity.saveAdditional: its sherds, if any, and - "if (!trySaveLootTable(output))" - its stack, if any
+        kept_as_is("sherds");
+        if (kept_as_is("LootTable")) {
+            kept_as_is("LootTableSeed");
+        } else if (const ItemStack& held = chests_[ref->data].items[0]; !held.empty()) {
+            w.begin_compound("item");
+            item::stack_to_nbt(held, w);
+            w.end_compound();
+        }
     } else if (chest_kind(kind)) {  // ChestBlockEntity.saveAdditional: "if (!trySaveLootTable(output)) saveAllItems"
         kept_as_is("lock");         // BaseContainerBlockEntity.saveAdditional: lockKey.addToTag, CustomName
         kept_as_is("CustomName");

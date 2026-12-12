@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1245 blocks today. This file is that list, block class by block class,
+of what is **done**: 1246 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -174,7 +174,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
 - [x] **SnowyBlock** (1) - `getStateForPlacement`, `updateShape`  
   podzol
 
-## 3. Support: blocks that need something to stand on or hang from (80 of 81 blocks)
+## 3. Support: blocks that need something to stand on or hang from (81 of 81 blocks)
 
 Needs: `canSurvive` and the break-and-drop when the support goes are there (`Game::can_survive`, `break_block`: torches, amethyst); each class is its own rule of placement and its own drops. Survival drops need loot tables with a tool.
 
@@ -214,7 +214,7 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
   cactus_flower
 - [x] **CarpetBlock** (1) - `canSurvive`, `updateShape`  
   moss_carpet
-- [ ] **DecoratedPotBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getDrops`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onProjectileHit`, `playerWillDestroy`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
+- [x] **DecoratedPotBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getDrops`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onProjectileHit`, `playerWillDestroy`, `triggerEvent`, `updateShape`, `useItemOn`, `useWithoutItem`  
   decorated_pot
 - [x] **DryVegetationBlock** (1) - `canSurvive`, `updateShape`  
   dead_bush

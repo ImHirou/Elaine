@@ -588,8 +588,13 @@ struct Run {
                 run(rows::kTables[e.a]);
                 --depth;
                 break;
-            // (kEmpty: nothing. kDynamic is its block entity's to make - the sherds of a pot: nothing here.)
-            default: break;
+            case rows::entry::kDynamic: {  // DynamicLoot: its block entity's to make - the sherds of a pot
+                Drop d{0, 1, false};
+                d.dynamic = true;
+                if (made < cap) out[made++] = std::move(d);
+                break;
+            }
+            default: break;  // (kEmpty: nothing)
         }
     }
     // LootPool.addRandomItem
@@ -761,6 +766,10 @@ void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bo
     const u32 n = interact ? loot::table_loot(ctx, interact, drops) : loot::block_loot(ctx, drops);
     for (u32 i = 0; i < n; ++i) {
         if (drops[i].count <= 0) continue;  // nothing of it (a mushroom block, most times)
+        if (drops[i].dynamic) {             // DecoratedPotBlock.getDrops: the sherds of the pot that stands there
+            pot_sherds(pos, out);
+            continue;
+        }
         ItemStack stack(drops[i].item, 1);
         if (drops[i].named) name_after_block_entity(stack, pos);
         if (drops[i].copies) copy_block_entity_components(stack, pos, loot::copied_types(drops[i].copies_at, drops[i].copies));

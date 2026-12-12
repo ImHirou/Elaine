@@ -130,7 +130,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
             // (ShulkerBoxBlockEntity.preRemoveSideEffects does nothing: what a shulker box holds goes with its item,
             // or with the block.)
             const bool spills = spill && gone_kind != block_kind::kShulkerBox;
-            if (spills) unpack_loot(gone, true);
+            if (spills) unpack_loot(gone, true, container_size(gone_kind));
             if (spills) drop_contents(pos, chests_[gone].items, container_size(gone_kind));
         } else if (gone_kind == block_kind::kFurnace) {
             furnaces_[gone].alive = false;
@@ -171,7 +171,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
         world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
         if (shown_gadget(now.kind)) show_decor(pos);
-        if (now.kind == block_kind::kShelf) show_shelf(pos);  // (ShelfBlockEntity.getUpdateTag is never empty)
+        if (now.kind == block_kind::kShelf) show_shelf(pos);       // (ShelfBlockEntity.getUpdateTag is never empty)
+        if (now.kind == block_kind::kDecoratedPot) show_pot(pos);  // (an empty tag, which goes out all the same)
     }
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
     // may have made it something else, with a setBlock of its own (a TNT that went off).
@@ -308,6 +309,7 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kDropper:
         case block_kind::kDispenser:
         case block_kind::kCrafter:
+        case block_kind::kDecoratedPot:
         case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it

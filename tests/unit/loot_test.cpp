@@ -216,9 +216,10 @@ TEST(Loot, WhatAStateSaysAndWhatIsAround) {
     EXPECT_TRUE(chest.named);
     EXPECT_FALSE(loot("minecraft:stone", hand).named);
     // What a block entity the game does not read would add is left out, and the block drops plain:
-    // a shulker box. A cracked pot would drop its sherds, which are its block entity's to make.
+    // a shulker box. A cracked pot drops its sherds, which are its block entity's to make: a drop of no item,
+    // marked (Drop::dynamic).
     EXPECT_EQ(loot("minecraft:shulker_box", hand), (Drops{{it::kShulkerBox, 1}}));
-    EXPECT_EQ(loot("minecraft:decorated_pot[cracked=true]", hand), Drops{});
+    EXPECT_EQ(loot("minecraft:decorated_pot[cracked=true]", hand), (Drops{{0, 1}}));
     EXPECT_EQ(loot("minecraft:decorated_pot[cracked=false]", hand), (Drops{{it::kDecoratedPot, 1}}));
 }
 

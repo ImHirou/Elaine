@@ -308,6 +308,7 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
         if (tag.empty() && chest_kind(info.kind)) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_chest(pos));
             if (info.kind == block_kind::kShelf) show_shelf(pos);
+            if (info.kind == block_kind::kDecoratedPot) show_pot(pos);
         } else if (tag.empty() && info.kind == block_kind::kFurnace) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_furnace(pos, cooker_of(type)));
         } else if (tag.empty() && sign_kind(info.kind)) {
@@ -380,6 +381,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             chests_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (kind == block_kind::kShelf) show_shelf(pos);  // what it holds, for the chunk's packet
+            if (kind == block_kind::kDecoratedPot) show_pot(pos);
         } else if (record == kFurnace || record == kFurnaceV1) {
             Furnace f;
             stacks(f.items, Furnace::kSlots);

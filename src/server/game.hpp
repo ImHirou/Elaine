@@ -56,11 +56,11 @@ bool chat_allowed(std::string_view s);
 
 // The block kinds whose block entity is a Chest (Game::chests_): a chest of any kind, and a barrel.
 // ...and, since redstone, a hopper, a dropper and a dispenser: the same stacks behind a smaller menu. A shelf's
-// three have no menu at all (server/shelves.cpp).
+// three have no menu at all (server/shelves.cpp), nor has a decorated pot's one (server/decorated_pots.cpp).
 constexpr bool chest_kind(u32 kind) {
     namespace k = proto::gen::block_kind;
     return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
-           kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox;
+           kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox || kind == k::kDecoratedPot;
 }
 // #copper_chests, of a block of kind kChest: it weathers, or is one that would but for its wax
 // (BlockInfo::alt[2], see kPlaceChest).
@@ -1204,6 +1204,15 @@ class Game {
     void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
     bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool eyeblossoms_open() const;
+    // ---- the decorated pot (server/decorated_pots.cpp)
+    static constexpr u32 kPotSlots = 1;  // ContainerSingleItem
+    world::BlockState pot_for_placement(u32 pi, proto::BlockPos at) const;
+    void show_pot(proto::BlockPos pos);
+    Used use_decorated_pot(u32 pi, proto::BlockPos pos, const ItemStack& held, u32 hand);
+    world::BlockState pot_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
+    void pot_shot(world::BlockState state, proto::BlockPos pos, bool may);
+    void pot_sherds(proto::BlockPos pos, std::vector<ItemStack>& out) const;
+    ItemStack pot_item(proto::BlockPos pos);
     void tick_eyeblossom(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, bool random);
     void tick_dried_ghast(world::BlockState state, proto::BlockPos pos);
     // A sound that is an entity's (ClientboundSoundEntityPacket): sent once the tracker has shown the entity.
@@ -1773,7 +1782,8 @@ class Game {
     bool has_loot_table(u32 chest) const;
     // False: its table makes a map, and where the map leads is still being found - the chest is
     // filled when that is known (`spilling`: and what it holds then falls out where it stood).
-    bool unpack_loot(u32 chest, bool spilling = false);
+    // `slots`: how many of its stacks the container has (Game::container_size) - 0: as the block that stands there says.
+    bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0);
     Used cannot_watch(u32 pi);
     WorldInfo::Sequence& random_sequence(std::string_view name);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
@@ -1802,7 +1812,8 @@ class Game {
     // LootTable.fill of the table by its name into a container's slots at `pos`, by the seed or the
     // world's sequence. `work`: where the table's maps lead. `dry`: nothing is filled or drawn for
     // good - the maps the table would make are listed (rows of gen::loot::kMaps, in its order).
-    void fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry);
+    void fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
+                   u32 size = Chest::kSlots);
     ItemStack loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work);
     i32 map_id_of(const ItemStack& stack) const;
     u32 new_map(i32 x, i32 z, u32 scale);
