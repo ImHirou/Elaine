@@ -432,8 +432,7 @@ void Game::tick_shot(u32 slot, u32 row) {
 void Game::shot_took_fire(u32 slot, const double began[3]) {
     const u32 row = ents_.by_slot(slot);
     phys::Body& body = movers_[slot].body;
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.burned || burnt.lava != 0))
-        ents_.flags[row] |= flag::kSyncVelocity;
+    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any())) ents_.flags[row] |= flag::kSyncVelocity;
     // PowderSnowBlock.entityInside: what burns in it melts it - "entity.mayInteract(level, pos)", which is the
     // game rule mob_griefing's to say for what a mob shot, and that rule is as it is made here.
     if (UNLIKELY(body.melted)) {

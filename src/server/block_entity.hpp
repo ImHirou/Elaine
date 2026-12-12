@@ -61,11 +61,27 @@ struct Chest {
 
 // A block entity that holds one number, or nothing: a comparator (ComparatorBlockEntity.output), a daylight
 // detector (which only ticks).
+// (A sculk catalyst's number is its entry of Game::spreads_ and one, 0 while nothing spreads from it.)
 struct Gadget {
     i32 x = 0, y = 0, z = 0;
     i32 value = 0;
     bool alive = false;
     u32 keep = ~0u;  // its components, as a tag: an entry of Game::opaque_
+};
+
+// SculkSpreader.ChargeCursor: a charge on its way through the sculk around a catalyst.
+struct SculkCursor {
+    i32 x = 0, y = 0, z = 0;
+    i32 charge = 0;        // 0 .. 1000
+    i32 update_delay = 0;  // the ticks until it moves again
+    u8 decay_delay = 1;    // how often it may still stand on what is no sculk without being lost (0 .. 1)
+    i8 facings = -1;       // the faces of the vein it came by, a bit a Direction; -1: none yet (null)
+};
+// SculkSpreader, of one catalyst (createLevelSpreader): its cursors, thirty-two at most.
+struct SculkSpread {
+    static constexpr u32 kMaxCursors = 32;
+    u32 gadget = ~0u;  // whose it is (Game::gadgets_); ~0: its catalyst is gone
+    std::vector<SculkCursor> cursors;
 };
 
 struct Furnace {

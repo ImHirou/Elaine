@@ -109,6 +109,7 @@ class Game {
 
   private:
     struct Commands;  // the server's own commands (server/commands.cpp)
+    struct Sculk;     // a charge of sculk as it spreads (server/sculk.cpp)
     friend struct cmd::Invocation;
 
     static constexpr u32 kNone = ~0u;
@@ -143,6 +144,7 @@ class Game {
                          kRelDeltaZ = 128;
     static constexpr u32 kRelAll = 255;
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
+    static constexpr u32 kLevelEventExtinguishFire = 1009;    // LevelEvent.SOUND_EXTINGUISH_FIRE: a fire is put out
     static constexpr u32 kLevelEventWaterEvaporating = 2009;  // LevelEvent.PARTICLES_WATER_EVAPORATING: a cloud where water went
 
     struct Player {
@@ -724,6 +726,10 @@ class Game {
     struct Burnt {
         bool burned;  // a tick of burning took a point (Entity.baseTick)
         u32 lava;     // Entity.lavaHurt: once for each cell of lava it was in
+        u32 fire;     // BaseFireBlock.entityInside: once for each block of fire it was in - a point each...
+        u32 soul;     // ...or two, where the bit of that one is set here (soul fire)
+        bool any() const { return burned || lava != 0 || fire != 0; }
+        float fire_damage(u32 i) const { return (soul >> i & 1) ? 2.0f : 1.0f; }  // BaseFireBlock.fireDamage
     };
     Burnt took_fire(u32 row, phys::Body& b, const double before[3], bool living);
     i32 fire_of(u32 row) const;
@@ -934,6 +940,7 @@ class Game {
     }
     bool raining() const { return is_raining(rain_level_); }                        // Level.isRaining
     bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
+    bool raining_at(proto::BlockPos pos) const;                                     // Level.isRainingAt
     void find_spawn();
     void place_spawn();
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
@@ -1174,7 +1181,7 @@ class Game {
     u32 new_gadget(proto::BlockPos pos);
     static bool gadget_kind(u32 kind) {
         return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector ||
-               kind == proto::gen::block_kind::kGolemStatue || decor_kind(kind);
+               kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kSculkCatalyst || decor_kind(kind);
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1531,6 +1538,35 @@ class Game {
     void light_candle(world::BlockState state, proto::BlockPos pos);
     void candle_takes_water(world::BlockState state, proto::BlockPos pos);
     void candle_blown(world::BlockState state, proto::BlockPos pos);
+    // ---- fire and soul fire (server/fire.cpp)
+    world::BlockState fire_state(proto::BlockPos pos) const;              // BaseFireBlock.getState
+    world::BlockState fire_with_age(proto::BlockPos pos, u32 age) const;  // FireBlock.getStateWithAge
+    bool fire_valid_location(proto::BlockPos pos) const;                  // FireBlock.isValidFireLocation
+    bool fire_survives(world::BlockState state, proto::BlockPos pos) const;
+    world::BlockState fire_update_shape(world::BlockState state, proto::BlockPos pos) const;
+    void fire_placed(world::BlockState state, proto::BlockPos pos, world::BlockState old);
+    void tick_fire(world::BlockState state, proto::BlockPos pos);
+    void fire_check_burn_out(proto::BlockPos pos, u32 chance, u32 age);
+    u32 fire_ignite_odds_at(proto::BlockPos pos) const;
+    bool fire_near_rain(proto::BlockPos pos) const;
+    bool fire_can_be_placed_at(proto::BlockPos pos) const;   // BaseFireBlock.canBePlacedAt
+    bool can_spread_fire_around(proto::BlockPos pos) const;  // ServerLevel.canSpreadFireAround
+    void lava_random_tick(proto::BlockPos pos);              // LavaFluid.randomTick
+    void explosion_fire();                                   // ServerExplosion.createFire, of blown_
+    // ---- the sculk catalyst (server/sculk.cpp)
+    bool catalyst_hears_death(u32 row);  // GameEvent.ENTITY_DIE: true - a catalyst took what it would have left
+    i32 death_experience(u32 row);       // LivingEntity.getExperienceReward
+    bool should_drop_experience(u32 row) const;
+    void add_sculk_cursors(u32 gadget, proto::BlockPos at, i32 charge);
+    void tick_catalyst(world::BlockState state, proto::BlockPos pos);
+    void tick_catalysts();
+    void catalyst_freed(u32 gadget);
+    void write_sculk_cursors(const Gadget& g, base::ByteBuf& out) const;
+    void save_sculk_cursors(const Gadget& g, nbt::Writer& w) const;
+    void load_sculk_cursors(u32 gadget, nbt::Tag cursors);
+    std::vector<SculkSpread> spreads_;  // the catalysts something spreads from: walked every tick
+    std::vector<u32> catalysts_;        // every sculk catalyst that is in the world, as its Gadget: who hears a death
+    std::vector<SculkCursor> cursor_scratch_;
     // ---- trees in the live world (server/trees.cpp)
     bool live_begin(proto::BlockPos around);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
@@ -1727,6 +1763,8 @@ class Game {
     Used cannot_watch(u32 pi);
     WorldInfo::Sequence& random_sequence(std::string_view name);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
+    u16 noise_biome_at(i32 x, i32 y, i32 z) const;
+    u16 biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const;
     // ---- maps (server/maps.cpp)
     // A container's filling that waits for where its maps lead: ExplorationMapFunction's searches,
     // one after the other on a worker, and then LootTable.fill with what they found.
@@ -1782,6 +1820,7 @@ class Game {
         u32 small_particle, large_particle, sound;
         u32 damage_type = kNone;     // the damage type it hurts with, where that is not `explosion`
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
+        bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached
     };
     static Blast tnt_blast();
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);
@@ -1813,6 +1852,7 @@ class Game {
     world::BlockState player_will_destroy(u32 pi, proto::BlockPos pos, world::BlockState state);
     void mine_block(u32 pi, world::BlockState state);
     void hurt_and_break(u32 pi, u32 hand, i32 amount);
+    void wear_stack(ItemStack& stack, i32 amount);
     const ItemStack& equipment(u32 row, u32 slot) const;
     void wear(u32 row, u32 slot, i32 amount);
     void set_damage(u32 row, u32 slot, i32 value);
@@ -1854,7 +1894,10 @@ class Game {
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
-    i32 random_tick_speed_ = 3;    // the game rule random_tick_speed: the setting, until a command says otherwise
+    i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
+    // The game rule fire_spread_radius_around_player: how near a player must be for a fire to burn on and for
+    // lava to light one - -1: everywhere, 0: nowhere (/gamerule).
+    i32 fire_spread_radius_ = 128;
     bool advance_weather_ = true;  // the game rule advance_weather: the setting, /gamerule
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)

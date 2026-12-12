@@ -438,7 +438,7 @@ AREAS: list = [
          ("Bottle o' enchanting and fishing rod", "todo", "Neither is there yet."),
      ])]),
     ("weather", "Weather",
-     "Rain and thunder come and go as on a vanilla server, and every client sees the sky change with them; of what they do to the world, cauldrons fill.",
+     "Rain and thunder come and go as on a vanilla server, and every client sees the sky change with them. Rain fills cauldrons and puts out fires and what burns; the rest of what it does to the world is not there yet.",
      [("", [
          ("The cycle of rain and thunder", "done", ""),
          ("/weather", "done", ""),
@@ -447,12 +447,14 @@ AREAS: list = [
          ("A night slept through ends the rain", "done", ""),
          ("The advance_weather game rule", "done", ""),
          ("Kept with the world", "done", ""),
-         ("Rain or snow by biome and height", "todo", "Only a cauldron is told yet whether rain or snow falls into it."),
+         ("Rain or snow by biome and height", "done", ""),
+         ("Rain puts out fire", "done", ""),
+         ("Rain puts out what burns", "done", ""),
          ("Snow layers and ice", "todo", "Snow does not settle, and water does not freeze."),
          ("Lightning", "todo", "Nothing is struck yet."),
          ("Cauldrons filling", "done", ""),
-         ("Fire and farmland in the rain", "todo", "Fire is not there yet; rain does not wet farmland."),
-         ("Mobs and items in the rain", "todo", "Burning arrows are not put out, a trident's riptide does not work, endermen are not hurt."),
+         ("Farmland in the rain", "todo", "Rain does not wet farmland."),
+         ("Riptide and endermen in the rain", "todo", "A trident's riptide does not work, and endermen are not hurt."),
      ])]),
 ]
 

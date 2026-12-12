@@ -258,6 +258,7 @@ phys::Kind Game::player_kind(u32 pi) const {
     k.pushed_by_fluid = false;
     k.eye_height = size.eyes;
     k.carefully = players_[pi].shift;  // Entity.isSteppingCarefully: isShiftKeyDown
+    k.player = true;
     k.burning_time = ents_.attrs.value(slot, entity::attr::kBurningTime);
     return k;
 }

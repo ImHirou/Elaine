@@ -18,7 +18,8 @@
 //     only thrown;
 //   * a player's own velocity is not kept, so its knock-back is the client's alone;
 //   * blocks that give experience when blown up by a player's TNT give none (who lit a TNT is not kept);
-//   * fire (Explosion.fire) and the wind charge's block triggers: no explosion here makes them.
+//   * the wind charge's block triggers beyond what opens: a button, a bell.
+// (Its fire - Explosion.fire: a respawn anchor's - is server/fire.cpp's, explosion_fire.)
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -372,6 +373,7 @@ void Game::explode(double x, double y, double z, float radius, u32 source, const
         spawn_item(std::move(c.stack), px, py, pz, kPopPickupDelay);
     }
     collected_.clear();
+    if (kind.fire) explosion_fire();  // createFire (server/fire.cpp)
 
     // ---- ServerLevel.explode: the packet, to everyone within 64 blocks.
     static constexpr cb::ExplosionParticle kBlockParticles[] = {

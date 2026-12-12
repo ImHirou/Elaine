@@ -92,6 +92,9 @@ constexpr unsigned char kSnowVectors[] = {
 constexpr unsigned char kCauldronVectors[] = {
 #embed "data/physics_cauldrons.bin"
 };
+constexpr unsigned char kFireVectors[] = {
+#embed "data/physics_fire.bin"
+};
 constexpr unsigned char kOrbVectors[] = {
 #embed "data/physics_orbs.bin"
 };
@@ -521,25 +524,29 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
             // What a tick tells of fire and lava is the game's to act on. An item has five points
             // of health (ItemEntity.hurtServer): a tick of burning takes one, every cell of lava it
             // is in four, and it is gone when none is left.
+            // (A block of fire it lies in takes one, of soul fire two - of what burns at all.)
+            const auto fire_damage = [&](u32 i) { return (l.b.soul_fire >> i & 1) ? 2 : 1; };
             if (l.sc->kind == Kind::kItem) {
                 l.health -= l.b.burned ? 1 : 0;
+                for (u32 i = 0; i < l.b.fire_hurts && !l.b.fire_immune; ++i) l.health -= fire_damage(i);
                 l.health -= 4 * static_cast<i32>(l.b.lava_hurts);
                 if (l.health <= 0) fate = phys::Fate::kGone;
             }
             // ...and so has an orb (ExperienceOrb.hurtServer; Game::tick_orb).
             if (l.sc->kind == Kind::kOrb) {
                 l.health -= l.b.burned ? 1 : 0;
+                for (u32 i = 0; i < l.b.fire_hurts; ++i) l.health -= fire_damage(i);
                 for (u32 i = 0; i < l.b.lava_hurts && l.health > 0; ++i) l.health -= 4;
                 if (l.health <= 0) fate = phys::Fate::kGone;
             }
             // (Game::tick_living: what a tick hurt, what counts a hit down, what holds its breath or has lost some, does not
             // rest.)
             const bool hurting =
-                l.sc->lives &&
-                (l.b.burned || l.b.lava_hurts || (l.b.hurts & ~phys::kEyesInWater) || l.b.landed || !l.vitals.at_rest() ||
-                 l.b.freezes || l.frozen > 0 || l.air != static_cast<i32>(proto::gen::damage::kEntity[l.sc->type].max_air) ||
-                 ((l.b.hurts & phys::kEyesInWater) &&
-                  !(proto::gen::damage::kEntity[l.sc->type].flags & proto::gen::damage::kBreathesWater)));
+                l.sc->lives && (l.b.burned || l.b.lava_hurts || l.b.fire_hurts || (l.b.hurts & ~phys::kEyesInWater) ||
+                                l.b.landed || !l.vitals.at_rest() || l.b.freezes || l.frozen > 0 ||
+                                l.air != static_cast<i32>(proto::gen::damage::kEntity[l.sc->type].max_air) ||
+                                ((l.b.hurts & phys::kEyesInWater) &&
+                                 !(proto::gen::damage::kEntity[l.sc->type].flags & proto::gen::damage::kBreathesWater)));
             if (l.sc->lives && fate == phys::Fate::kStays) {
                 // Game::tick_health, of the health alone: the tick's hurts in the order vanilla's tick
                 // deals them out - Entity.baseTick (the fire it is on, the void), LivingEntity's (a
@@ -596,6 +603,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                 if (l.b.hurts & phys::kHurtHotFloor) hurt(dmg::kHotFloor, 1.0f);
                 if (l.b.hurts & phys::kHurtCactus) hurt(dmg::kCactus, 1.0f);
                 if (l.b.hurts & phys::kHurtBerries) hurt(dmg::kSweetBerryBush, 1.0f);
+                for (u32 i = 0; i < l.b.fire_hurts; ++i) hurt(dmg::kInFire, static_cast<float>(fire_damage(i)));
                 for (u32 i = 0; i < l.b.lava_hurts; ++i) hurt(dmg::kLava, 4.0f);
                 // Game::tick_frost: a tick of frost for each step in powder snow, two off out of it, and a
                 // point every fortieth tick of the life of what is frozen through (a recording begins
@@ -624,6 +632,7 @@ void replay(const std::vector<Scenario>& scenarios, const Ticking& ticking, std:
                     l.effects.erase(l.effects.begin() + static_cast<std::ptrdiff_t>(i));
             }
             l.b.burned = l.b.extinguished = false, l.b.splashed = 0, l.b.splash_volume = 0, l.b.lava_hurts = 0;
+            l.b.fire_hurts = 0, l.b.soul_fire = 0;
             l.b.hurts = 0, l.b.landed = false;
             l.b.freezes = 0, l.b.ignited = l.b.melted = false;
             l.gone = fate == phys::Fate::kGone;
@@ -897,6 +906,33 @@ TEST(Physics, ReplaysThePowderSnowAVanillaServerRecorded) {
             ++failed;
             ADD_FAILURE() << scenarios[i].name << (lazily ? " (what may rest resting): " : ": ") << diffs[i];
         }
+        std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+    }
+}
+
+// A block of fire, of what has no life (BaseFireBlock.entityInside; physics_probe.py: the scenarios named
+// block_fire_): an item loses a point of its five for every block of fire it lies in - two for soul fire - and burns
+// on behind a fire it fell through; one that no fire hurts lies there; primed TNT. (An armor stand breaks in one:
+// the game's, run.py.) Ticked in full, and with what may rest resting: an item that lies in a fire does not.
+TEST(Physics, ReplaysTheFireAVanillaServerRecorded) {
+    for (const bool lazily : {false, true}) {
+        Ticking ticking;
+        const std::vector<Scenario> scenarios = load_vectors(ticking, kFireVectors);
+        ASSERT_GE(scenarios.size(), 9u);
+        std::vector<std::string> diffs;
+        u64 rested = 0;
+        replay(scenarios, ticking, diffs, lazily, &rested);
+        u32 states = 0, failed = 0, burned = 0;
+        for (usize i = 0; i < scenarios.size(); ++i) {
+            for (const Entity& e : scenarios[i].entities) {
+                states += static_cast<u32>(e.states.size());
+                burned += e.states.back().gone;
+            }
+            if (diffs[i].empty()) continue;
+            ++failed;
+            ADD_FAILURE() << scenarios[i].name << (lazily ? " (what may rest resting): " : ": ") << diffs[i];
+        }
+        EXPECT_GE(burned, 4u) << "no item burned up: the recording is of something else";
         std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
     }
 }
@@ -1340,8 +1376,10 @@ TEST(Physics, AtRestOrNotItIsTheSameTick) {
                 << t.lazy.vel[2] << ")";
             t.full_body.needs_sync = t.lazy_body.needs_sync = false;  // (whoever tells the viewers takes it)
             t.full_body.sync_position = t.lazy_body.sync_position = false;
-            for (phys::Body* b : {&t.full_body, &t.lazy_body})  // (...and whoever keeps its health)
+            for (phys::Body* b : {&t.full_body, &t.lazy_body}) {  // (...and whoever keeps its health)
                 b->burned = b->extinguished = false, b->splashed = 0, b->splash_volume = 0, b->lava_hurts = 0;
+                b->fire_hurts = 0, b->soul_fire = 0;
+            }
         }
     }
     EXPECT_GT(rested, 50000u);

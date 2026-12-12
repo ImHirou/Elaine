@@ -306,6 +306,12 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
         players_[pi].menu.inv.selected_item().item() == gen::item::kShears &&
         (state - props::tripwire::kFirst) / props::tripwire::kDisarmedStride % 2 != 0)  // (disarmed: true, false)
         set_block(pos, static_cast<BlockState>(state - props::tripwire::kDisarmedStride), kUpdateAged);
+    // BaseFireBlock.playerWillDestroy: a fire that is put out is heard to go out, by its player too
+    // ("levelEvent(null, 1009, pos, 0)") - and is not seen to break (its spawnDestroyByEntityParticles is empty).
+    if (const u32 kind = world::block_info_of(state).kind; kind == block_kind::kFire || kind == block_kind::kSoulFire) {
+        level_event(kLevelEventExtinguishFire, pos, 0);
+        return state;
+    }
     // (Block.spawnDestroyParticles(level, player, pos, state): this event whatever the class - a
     // StrawBedBlock's own is the one of a block that breaks by itself, Game::break_block.)
     level_event(kLevelEventDestroyBlock, pos, static_cast<i32>(state), pi);
@@ -370,6 +376,26 @@ void Game::wear(u32 row, u32 slot, i32 amount) {
     } else {
         set_damage(row, slot, now);
     }
+}
+
+// ItemStack.hurtAndBreak(amount, level, null, onBreak): a stack that nobody holds - a dispenser's - is `amount`
+// nearer to its end, less what its enchantments let it off, and gone at it.
+void Game::wear_stack(ItemStack& stack, i32 amount) {
+    if (stack.empty() || !stack.damageable()) return;
+    if (amount > 0) amount = item::wear_after_enchantments(stack, amount, &Game::random_float_of, this);
+    if (amount == 0) return;
+    const i32 most = item::max_damage(stack);
+    const i32 now = std::clamp(item::damage_value(stack) + amount, 0, most);
+    if (now >= most) {
+        stack.shrink(1);
+        if (stack.empty()) stack = {};
+        return;
+    }
+    u8 bytes[8];  // (put_varint stores eight bytes, whatever the number's length)
+    item::PatchBuilder patch(stack.patch());
+    patch.set(item::component::kDamage, {bytes, static_cast<usize>(put_varint(bytes, static_cast<u32>(now)) - bytes)});
+    item::PatchId id = 0;
+    if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), id);
 }
 
 // ItemStack.setDamageValue of the stack an entity has in an EquipmentSlot: "Mth.clamp(value, 0, getMaxDamage())".

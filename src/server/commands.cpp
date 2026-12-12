@@ -2197,6 +2197,24 @@ struct Game::Commands {
         return g.random_tick_speed_;
     }
 
+    // ---- /gamerule minecraft:fire_spread_radius_around_player [<value>]: how near somebody must be for a fire to
+    // burn on and for lava to light one (ServerLevel.canSpreadFireAround) - everywhere at -1, nowhere at 0.
+    static i32 gamerule_fire_spread(Invocation& in) {
+        Game& g = in.game;
+        static constexpr std::string_view kRule = "fire_spread_radius_around_player";
+        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
+        if (in.value("value")) {
+            const i32 now = in.integer("value");
+            if (g.fire_spread_radius_ == now)
+                return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
+            g.fire_spread_radius_ = now;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
+            return now;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.fire_spread_radius_)));
+        return g.fire_spread_radius_;
+    }
+
     // ---- /op <targets>, /deop <targets>
     struct Profile {
         Uuid uuid;
@@ -2339,6 +2357,7 @@ void Game::init_commands() {
     r.add("gamerule minecraft:natural_health_regeneration [<value:bool>]", cmd::kGamemasters, &C::gamerule_regeneration);
     r.add("gamerule minecraft:random_tick_speed [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_random_ticks);
     r.add("gamerule minecraft:advance_weather [<value:bool>]", cmd::kGamemasters, &C::gamerule_weather);
+    r.add("gamerule minecraft:fire_spread_radius_around_player [<value:int(-1)>]", cmd::kGamemasters, &C::gamerule_fire_spread);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);

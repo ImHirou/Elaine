@@ -23,7 +23,8 @@ entities and their state after every tick, doubles as their eight bytes. The uni
 server's physics and compares bits.
 
 The scenarios are in lots, each a recording of its own (`--only '^hurt_'`, then `emit` into its
-file): the plain ones (physics_vectors.bin), falling blocks, what is in a fluid or on fire, what
+file): the plain ones (physics_vectors.bin), falling blocks, what is in a fluid or on fire, what has
+no life in a block of fire (`--only '^block_fire_'` into physics_fire.bin), what
 has attributes of its own, experience orbs (`--only '^orb_'` into physics_orbs.bin: the bot stands
 where a recording's orbs are drawn to it, and one it takes is cut off the recording a little before
 that), and - physics_hurt.bin - what a tick takes of something that has
@@ -465,7 +466,6 @@ def scenarios() -> list[Sc]:
     fl("item_lava_first_tick", "item", (0.5, 0.5, 0.5), blocks=pool(1, 2, L), ticks=20)
     fl("item_fire", "item", (0.5, 2.0, 0.5), nbt="Fire:50s", ticks=80)
     fl("item_fire_dies", "item", (0.5, 2.0, 0.5), nbt="Fire:130s", ticks=120)
-    fl("item_fire_into_water", "item", (0.5, 3.0, 0.5), nbt="Fire:200s", blocks=pool(1, 2), ticks=80)
     fl("netherite_lava_pool", "item", (0.5, 2.5, 0.5), blocks=pool(1, 2, L), ticks=120, **netherite)
     fl("netherite_lava_channel", "item", (-1.5, 0.3, 0.5), blocks=channel(L), ticks=160, **netherite)
     fl("netherite_fire", "item", (0.5, 2.0, 0.5), nbt="Fire:50s", ticks=30, **netherite)
@@ -648,6 +648,18 @@ def scenarios() -> list[Sc]:
     hu("lava_piglin", "zombified_piglin", (0.5, 3.5, 0.5), blocks=pool(1, 2, L, walls=5), ticks=60)     # (immune to fire)
     hu("fire_giant", "giant", (0.5, 0.0, 0.5), nbt="Fire:100s", on_ground=True, ticks=130)
     hu("fire_pig", "pig", (0.5, 0.0, 0.5), nbt="Fire:230s", on_ground=True, ticks=260)
+    # a block of fire (BaseFireBlock.entityInside): a point whenever a hit counts - two of soul fire - and lit for
+    # eight seconds, which go on when the fire is gone; nothing of what no fire hurts; and a pig that stands in two
+    fire, soul_fire = "minecraft:fire", "minecraft:soul_fire"
+    hu("fire_block_pig", "pig", (0.5, 0.0, 0.5), on_ground=True, ticks=70, blocks=((0, 0, 0, fire),))
+    hu("fire_block_goes", "pig", (0.5, 0.0, 0.5), on_ground=True, ticks=230, blocks=((0, 0, 0, fire),),
+       events=((15, 0, 0, 0, "minecraft:air"),))
+    hu("fire_block_soul", "pig", (0.5, 0.0, 0.5), floor="minecraft:soul_soil", on_ground=True, ticks=50,
+       blocks=((0, 0, 0, soul_fire),))
+    hu("fire_block_both", "giant", (0.5, 0.0, 0.5), floor="minecraft:soul_soil", on_ground=True, ticks=50,
+       blocks=((-1, -1, 0, stone), (-1, 0, 0, fire), (1, 0, 0, soul_fire)))
+    hu("fire_block_piglin", "zombified_piglin", (0.5, 0.0, 0.5), on_ground=True, ticks=30, blocks=((0, 0, 0, fire),))
+    hu("fire_block_drop", "pig", (0.5, 4.0, 0.5), ticks=60, blocks=((0, 0, 0, fire),))
     # its breath: gone, it is hurt every twentieth tick; one that breathes water keeps what it has
     hu("drown_giant", "giant", (0.5, 0.0, 0.5), blocks=pool(2, 12), nbt="Air:30s", on_ground=True, ticks=130)
     hu("drown_out", "giant", (0.5, 0.0, 0.5), blocks=pool(2, 12), nbt="Air:5s", on_ground=True, ticks=120,
@@ -839,6 +851,25 @@ def scenarios() -> list[Sc]:
     ca("tnt_lava", "tnt", (0.5, 2.0, 0.5), "lava_cauldron", nbt=tnt, ticks=60)
     ca("giant_lava", "giant", (0.5, 2.0, 0.5), "lava_cauldron", nbt="PersistenceRequired:1b", ticks=60)   # (it stands on it)
 
+    # ------------------------------------------------------------------ fire
+    # (`--only '^block_fire_'` into physics_fire.bin.) BaseFireBlock.entityInside, of what has no life: an item
+    # loses a point of its five for every block of fire it lies in, two for soul fire, and burns on behind one it
+    # fell through; one that no fire hurts lies there; primed TNT does not mind. (What lives: the lot `hurt_`;
+    # an orb, an arrow: theirs. The fires stand as they are set: `record` puts the rule that spreads them to 0.)
+    def fi(name, kind, pos, motion=(0.0, 0.0, 0.0), **kw):
+        S.append(Sc("block_fire_" + name, kind, pos, motion, **kw))
+
+    fi("item", "item", (0.5, 2.0, 0.5), blocks=((0, 0, 0, fire),), ticks=40)
+    fi("item_at_rest", "item", (0.5, 0.0, 0.5), blocks=((0, 0, 0, fire),), on_ground=True, ticks=40)
+    fi("item_soul", "item", (0.5, 2.0, 0.5), floor="minecraft:soul_soil", blocks=((0, 0, 0, soul_fire),), ticks=40)
+    fi("item_edge", "item", (1.0, 2.0, 0.5), blocks=((0, 0, 0, fire), (1, 0, 0, fire)), ticks=40)
+    fi("item_through", "item", (0.5, 6.0, 0.5), ticks=140,
+       blocks=((1, 2, 0, "minecraft:oak_planks"), (0, 2, 0, "minecraft:fire[east=true]")))
+    fi("item_thrown_through", "item", (-2.5, 0.4, 0.5), (0.5, 0.2, 0.0), blocks=((0, 0, 0, fire),), ticks=140)
+    fi("netherite", "item", (0.5, 2.0, 0.5), blocks=((0, 0, 0, fire),), ticks=60, **netherite)
+    fi("netherite_at_rest", "item", (0.5, 0.0, 0.5), blocks=((0, 0, 0, fire),), on_ground=True, ticks=60, **netherite)
+    fi("tnt", "tnt", (0.5, 2.0, 0.5), blocks=((0, 0, 0, fire),), nbt=tnt, ticks=60)
+
     # ------------------------------------------------------------------ experience orbs
     # (`--only '^orb_'` into physics_orbs.bin.) ExperienceOrb.tick: gravity of 0.03 unless it is in a block, a bounce
     # off the ground, the way up under water, the pull of a player within eight blocks. Each of another value, and
@@ -886,6 +917,8 @@ def scenarios() -> list[Sc]:
     xp("fire", (0.5, 2.0, 0.5), nbt="Fire:50s", ticks=80)
     xp("fire_dies", (0.5, 2.0, 0.5), nbt="Fire:130s", ticks=130)
     xp("fluid_fire_into_water", (0.5, 3.0, 0.5), nbt="Fire:200s", blocks=pool(1, 2), ticks=80)
+    # ...and in a block of fire: a point a tick
+    xp("fluid_fire_block", (0.5, 2.0, 0.5), blocks=((0, 0, 0, "minecraft:fire"),), ticks=40)
     # (No lava: an orb whose feet are in a block of it is thrown about by chance every tick - before it is deep enough
     # to be hurt, where it came from above: recorded, it hopped out of the pool unharmed.)
     # ...and is drawn to a player within eight blocks - the bot, on the world's own ground - for as long as it stays
@@ -962,6 +995,9 @@ def scenarios() -> list[Sc]:
     sh("arrow_fluid_in_wall", arrow, (-2.2, 0.6, 0.4), (0.9, 0.0, 0.05), blocks=channel(), ticks=40)   # it begins in the channel's end
     sh("arrow_fluid_channel", arrow, (-1.5, 1.5, 0.5), blocks=channel(), ticks=120)            # a current carries what flies
     sh("arrow_fluid_fire_out", arrow, (0.5, 5.0, 0.5), blocks=pool(1, 3), nbt="Fire:200s", ticks=120)
+    # (a block of fire lights what flies through it, and what sticks in the ground under it)
+    sh("arrow_fluid_fire_block", arrow, (-2.5, 0.6, 0.5), (0.5, 0.1, 0.0), blocks=((0, 0, 0, "minecraft:fire"),), ticks=60)
+    sh("arrow_fluid_fire_block_into", arrow, (0.5, 4.0, 0.5), blocks=((0, 0, 0, "minecraft:fire"),), ticks=60)
     sh("arrow_fluid_lava", arrow, (0.5, 4.0, 0.5), blocks=pool(1, 2, L), ticks=120)
     sh("arrow_fluid_bubbles_up", arrow, (0.5, 5.0, 0.5), blocks=pool(1, 3, up), floor=sand, ticks=160)
     sh("arrow_fluid_bubbles_down", arrow, (0.4, 5.0, 0.6), blocks=pool(1, 3, down), floor=hot, ticks=100)
@@ -1169,6 +1205,9 @@ def record(out_path: str, only: str | None) -> None:
         v.until(r"Done \(", 180)
         v.cmd("tick freeze")
         v.until(r"^The game is frozen", 20)
+        # A fire of a fixture stands as it was set: no fire burns on, ages or goes out while nobody is "near
+        # enough" (the rule is put back with the fixtures).
+        v.cmd("gamerule minecraft:fire_spread_radius_around_player 0")
         # A monster is not summoned where the game is peaceful (the giant, what is undead): the
         # world's difficulty is put up for the length of the recording, and back after it.
         v.cmd("difficulty")
@@ -1388,6 +1427,7 @@ def record(out_path: str, only: str | None) -> None:
                     v.cmd(f"fill {ox - 3} {oy - 6} {oz - 3} {ox + 3} {oy + 12} {oz + 3} minecraft:air")
             if difficulty:
                 v.cmd(f"difficulty {difficulty}")
+            v.cmd("gamerule minecraft:fire_spread_radius_around_player 128")
             v.cmd("tick unfreeze")
             time.sleep(1.6)     # mobs die
             v.cmd("forceload remove all", "say CLEAN")

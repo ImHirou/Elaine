@@ -161,8 +161,11 @@ void Game::tick_item(u32 slot, u32 row) {
     // does not reach it. Lava that hurts is heard (ItemEntity.shouldPlayLavaHurtSound: as it
     // burns up, and every tenth tick of its life).
     const double began[3] = {ox, oy, oz};
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.burned || burnt.lava != 0)) {
+    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any())) {
         i32 health = item_health_[k] - (burnt.burned ? 1 : 0);
+        // BaseFireBlock.entityInside: a point for each block of fire it lies in, two for one of soul fire - of
+        // what burns at all ("health = (int) (health - damage)").
+        for (u32 i = 0; i < burnt.fire && !body.fire_immune; ++i) health -= static_cast<i32>(burnt.fire_damage(i));
         const entity::Cold* cold = ents_.cold(row);
         const bool silent = cold && (cold->bits & entity::cold::kSilent);
         for (u32 i = 0; i < burnt.lava && health > 0; ++i) {

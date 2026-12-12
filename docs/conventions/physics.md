@@ -13,4 +13,4 @@ vanilla server with its speed set to nothing: a mob with a `FloatGoal` only wher
 that cannot be recorded at all is not moved (`OWN_MOVEMENT` in gen_physics.py), never moved by guess. How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
 declares a fluid method it has no word for. `phys` says what a tick did to an entity's fire and what lava and fire
-took of it; whose health that is, is the game's business (`Game::took_fire`: an item's).
+took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).

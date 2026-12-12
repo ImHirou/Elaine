@@ -219,6 +219,8 @@ bool Game::break_block(BlockPos pos, bool drop, i32 limit) {
 // that breaks by itself - by the event of its class (StrawBedBlock has its own).
 void Game::spawn_destroy_particles(BlockPos pos, BlockState state) {
     const world::BlockInfo& info = world::block_info_of(state);
+    // (BaseFireBlock.spawnDestroyByEntityParticles is empty: a fire that goes is not seen to break.)
+    if (info.kind == block_kind::kFire || info.kind == block_kind::kSoulFire) return;
     level_event(info.kind == block_kind::kBed ? info.alt[2] : kLevelEventDestroyBlock, pos, static_cast<i32>(state));
 }
 
@@ -567,7 +569,9 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kWallBanner: return decor_update(state, info, pos, dir);           // server/heads.cpp
         case block_kind::kFrogspawn: return frogspawn_survives(pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
         case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/speleothems.cpp
-        default: return shaped_update(state, info, pos, dir, neighbour);                    // server/block_shapes.cpp
+        case block_kind::kFire:
+        case block_kind::kSoulFire: return fire_update_shape(state, pos);  // server/fire.cpp
+        default: return shaped_update(state, info, pos, dir, neighbour);   // server/block_shapes.cpp
     }
 }
 
@@ -613,7 +617,9 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kTurtleEgg:
         case block_kind::kSnifferEgg:
         case block_kind::kFrogspawn: egg_placed(state, world::block_info_of(state), pos); break;  // server/eggs.cpp
-        default: redstone_placed(state, world::block_info_of(state), pos, old); break;            // server/redstone.cpp
+        case block_kind::kFire:
+        case block_kind::kSoulFire: fire_placed(state, pos, old); break;                // server/fire.cpp
+        default: redstone_placed(state, world::block_info_of(state), pos, old); break;  // server/redstone.cpp
     }
 }
 
@@ -665,6 +671,8 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kWallBanner: return decor_survives(state, info, pos);  // server/heads.cpp
         case block_kind::kFrogspawn: return frogspawn_survives(pos);
         case block_kind::kSpeleothem: return speleothem_survives(state, info, pos);
+        case block_kind::kFire:
+        case block_kind::kSoulFire: return fire_survives(state, pos);  // server/fire.cpp
         case block_kind::kBubbleColumn: return bubbles_survive(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
@@ -783,6 +791,8 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kDriedGhast: tick_dried_ghast(state, pos); break;                              // server/statues.cpp
         case block_kind::kSpeleothem: tick_speleothem(state, world::block_info_of(state), pos); break;  // server/speleothems.cpp
         case block_kind::kCauldron: tick_cauldron(state, pos); break;                                   // server/cauldrons.cpp
+        case block_kind::kFire: tick_fire(state, pos); break;                                           // server/fire.cpp
+        case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;                              // server/sculk.cpp
         default: tick_redstone(state, world::block_info_of(state), pos); break;                         // server/redstone.cpp
     }
 }
@@ -855,6 +865,13 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kTurtleEgg: tick_turtle_egg(state, pos); break;  // server/eggs.cpp
         case block_kind::kRedstoneOre:                                    // RedStoneOreBlock.randomTick: a lit one is dark again
             set_block(pos, static_cast<BlockState>(state + props::redstone_ore::kLitStride));
+            break;
+        case block_kind::kLiquid:
+            // Lava (the one fluid whose isRandomlyTicking is true): ServerLevel.tickChunk runs the block's
+            // random tick - LiquidBlock.randomTick, which is its fluid's - and then the fluid's own. Two
+            // goes at setting something alight for every cell that is picked.
+            lava_random_tick(pos);
+            lava_random_tick(pos);
             break;
         default: tick_grower(state, pos); break;  // server/growers.cpp
     }

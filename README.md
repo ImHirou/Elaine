@@ -18,14 +18,14 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                 | 🚧 In progress          | ⬜ Planned            |
 | ---------------------- | ---------------------- | -------------------- |
-| Protocol 26.3          | Blocks (1238/1286)     | Mobs                 |
+| Protocol 26.3          | Blocks (1241/1286)     | Mobs                 |
 | Encryption             | Items (198/529)        | Nether               |
 | Chunks & light         | Recipes (1342/2042)    | The End              |
 | World saving           | Commands (36)          | Vehicles             |
-| Anvil worldtype import | Block entities (19/49) | Brewing & enchanting |
+| Anvil worldtype import | Block entities (21/49) | Brewing & enchanting |
 | Physics                | Enchantments (32/43)   | Advancements         |
 | Entity tracking        | Projectiles (5/14)     | Secure chat          |
-| Inventory              | Weather (7/13)         | Lua plugins          |
+| Inventory              | Weather (11/15)        | Lua plugins          |
 | Fluids                 |                        | Proxy support        |
 | Game modes             |                        | Whitelist & bans     |
 | Combat                 |                        | RCON                 |

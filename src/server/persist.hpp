@@ -14,7 +14,8 @@ namespace server::record {
 // fuel), version 3 one more than that (a sign), version 4 another (a conduit); otherwise they are
 // the same. A furnace is written as the newer kind.
 // Version 5 knows a comparator and a daylight detector (kGadget), and a block a piston is moving (kMoving).
-inline constexpr u8 kVersion = 5;
+// Version 6 knows a sculk catalyst with the charges that spread from it (kCatalyst).
+inline constexpr u8 kVersion = 6;
 enum : u8 {
     kKept = 0,
     kChest = 1,
@@ -24,7 +25,8 @@ enum : u8 {
     kConduit = 5,
     kGadget = 6,
     kMoving = 7,
-    kMachine = 8
+    kMachine = 8,
+    kCatalyst = 9
 };
 inline constexpr u8 kSignWaxed = 1, kSignAllowsOp = 2;  // a sign's flags
 // entities. Version 2 knows one kind more than version 1 (a falling block); version 3 has a tag

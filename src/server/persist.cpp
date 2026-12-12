@@ -5,8 +5,8 @@
 //
 // Written with the wire's own primitives (big-endian, VarInts) and read with proto::Reader:
 //
-//   block entities   u8 version (5, which has kinds 6 to 8; each older one is the same without its last kind), VarInt count, then
-//   per block entity
+//   block entities   u8 version (6, which has kind 9; 5 has kinds 6 to 8; each older one is the same without its last kind),
+//   VarInt count, then per block entity
 //                      u8 xz (x << 4 | z in the chunk), i16 y, VarInt block_entity_type, u8 kind
 //                      kind 0 kept:    VarInt n + n bytes - the tag it came with (an import, a feature
 //                                      that filled it in), as nbt::Doc::write left it; n = 0 for one
@@ -29,6 +29,9 @@
 //                                      shut, u8 the ticks its crafting still shows, u8 held by a signal; then a kept tag
 //                      kind 7 moving:  VarInt the block state a piston is moving, u8 the piston's direction,
 //                                      u8 flags (1 extending, 2 the piston's own part), float progress
+//                      kind 9 catalyst: a kept tag, then u8 n and the n charges that spread from a sculk catalyst
+//                                      (SculkSpreader.ChargeCursor): i32 x, y, z, u16 charge, u8 decay delay,
+//                                      i32 update delay, u8 the faces it came by (a bit a Direction; 0xFF: none yet)
 //   entities         u8 version (6; 5 has no kind 6, 4 no kind 5, 3 no attributes, 2 no tag behind a record either,
 //                      1 no kind 4), then until the end
 //                      u8 kind, VarInt entity type, uuid, 3 doubles position, 3 doubles velocity,
@@ -164,6 +167,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         conduits_[data] = {};
         conduit_free_.push_back(data);
     } else if (gadget_kind(kind)) {
+        if (kind == block_kind::kSculkCatalyst) catalyst_freed(data);  // (who hears for it, what spread from it)
         free_kept(gadgets_[data].keep);
         gadgets_[data] = {};
         gadget_free_.push_back(data);
@@ -220,6 +224,7 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
                          : chest_kind(kind)                                            ? kChest
                          : sign_kind(kind)                                             ? kSign
                          : kind == block_kind::kConduit                                ? kConduit
+                         : kind == block_kind::kSculkCatalyst                          ? kCatalyst
                          : gadget_kind(kind)                                           ? kGadget
                          : kind == block_kind::kMovingPiston                           ? kMoving
                                                                                        : kFurnace);
@@ -232,6 +237,9 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
             if (conduit.hunting) p = put_uuid(p, conduit.target);
             out.commit(p);
             kept(conduit.keep);
+        } else if (kind == block_kind::kSculkCatalyst) {  // (SculkCatalystBlockEntity.saveAdditional: the spreader's cursors)
+            kept(gadgets_[be.data].keep);
+            write_sculk_cursors(gadgets_[be.data], out);
         } else if (gadget_kind(kind)) {
             out.commit(put_be32(out.reserve(4), static_cast<u32>(gadgets_[be.data].value)));
             kept(gadgets_[be.data].keep);
@@ -313,7 +321,7 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
             world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         }
     }
-    if (any) world_.mark_dirty(c.x, c.z);
+    if (any) c.dirty = true;
 }
 
 void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
@@ -439,6 +447,31 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             gadgets_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
             if (shown_gadget(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
+        } else if (record == kCatalyst) {
+            const std::span<const u8> tag = r.bytes(r.varint());
+            const u32 cursors = r.u8v();
+            const bool adopt = r.ok && fits && kind == block_kind::kSculkCatalyst && cursors <= SculkSpread::kMaxCursors;
+            u32 data = kNone;
+            if (adopt) {
+                data = new_gadget(pos);
+                gadgets_[data].keep = keep(tag);
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+                if (cursors != 0) {
+                    spreads_.push_back({data, {}});
+                    gadgets_[data].value = static_cast<i32>(spreads_.size());
+                }
+            }
+            for (u32 n = 0; n < cursors && r.ok; ++n) {
+                SculkCursor cursor;
+                cursor.x = static_cast<i32>(r.be32()), cursor.y = static_cast<i32>(r.be32()),
+                cursor.z = static_cast<i32>(r.be32());
+                cursor.charge = std::min<i32>(r.be16(), 1000);
+                cursor.decay_delay = std::min<u8>(r.u8v(), 1);
+                cursor.update_delay = std::max(0, static_cast<i32>(r.be32()));
+                const u8 faces = r.u8v();
+                cursor.facings = faces < 64 ? static_cast<i8>(faces) : i8{-1};
+                if (r.ok && adopt) spreads_.back().cursors.push_back(cursor);
+            }
         } else {
             r.ok = false;
         }

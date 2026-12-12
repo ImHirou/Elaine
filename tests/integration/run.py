@@ -11763,6 +11763,21 @@ def the_world_hurts_a_player(srv: Server):
     run_command(a, "kill @e[type=!player]")
     calm()
 
+    # ---- a block of fire it stands in (BaseFireBlock.entityInside): burnt from its first tick there, a point
+    # whenever a hit counts - and alight only when the fire has counted the twenty ticks of a player's immunity up
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+    burns = hits("minecraft:in_fire")
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} fire")
+    until(lambda: hits("minecraft:in_fire") > burns)
+    alight = lambda: b.own_data.get(D_FLAGS, (0, 0))[1] & 0x01
+    assert not alight(), "burnt, and not alight yet"
+    until(alight)
+    assert hits("minecraft:in_fire") >= burns + 2, "twenty ticks in the fire are two hits before it burns"
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} water")
+    until(lambda: not b.own_data[D_FLAGS][1] & 0x01)
+    run_command(a, f"setblock {int(bx)} {int(by)} {int(bz)} air")
+    calm()
+
     # ---- the void: four points whenever a hit counts, to the end - and what everyone reads of it
     at(-140.0, False)
     until(lambda: b.death_message is not None)
@@ -12991,6 +13006,9 @@ def the_world_is_kept():
         srv.console("setblock 44 -60 42 redstone_wire")
         # A shelf: what it holds is in its chunk's packet.
         srv.console('setblock 46 -60 40 oak_shelf{Items:[{Slot:2b,id:"minecraft:stone",count:3}]}')
+        # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
+        srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
+                    'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
         collect(a, ticks=6)
         # Bob comes to look: his chunks are the world as it is now.
         b = srv.client()
@@ -13067,6 +13085,11 @@ def the_world_is_kept():
         srv.wait_log("40, -60, 40 has the following block data: [I; 1, 7]")
         srv.console("data get block 44 -60 41 OutputSignal")
         srv.wait_log("44, -60, 41 has the following block data: 1")
+        # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.
+        srv.console("data get block 34 -60 40 cursors")
+        charges = re.search(r"34, -60, 40 has the following block data: (.*)", srv.wait_log("34, -60, 40 has the following block data")).group(1)
+        assert re.fullmatch(r'\[\{charge: 30, pos: \[I; 34, -59, 44\], update_delay: 999\d\d\d, facings: \["down", "north"\]\}, '
+                            r'\{charge: 1000, pos: \[I; 36, -60, 44\], decay_delay: 0, update_delay: 999\d\d\d\}\]', charges), charges
         back = the_stone(c)
         assert near(back.pos, where), (back.pos, where)
         open_and_check_chest(c, made["chest"], 1)
@@ -13975,6 +13998,286 @@ def candles_are_lit_and_put_out(srv: Server):
 
 
 @test()
+def fire_is_lit_and_put_out(srv: Server):
+    """BaseFireBlock: flint and steel and a fire charge light a fire in the block the clicked face looks into, if
+    one can be there - soul fire on soul sand, fire with a side towards what burns where nothing holds it from
+    below - and nowhere else; it goes with what held it; a punch puts it out, which is heard and not seen. Where
+    nobody is near enough (the game rule) a fire stands as it is (server/fire.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    fire = B["kFire"]       # age (x 32), then east, north, south, up, west - true, false: the default has no side
+    assert said_one(a, "gamerule minecraft:fire_spread_radius_around_player") == tr(
+        "commands.gamerule.query", "fire_spread_radius_around_player", "128")
+    assert said_one(a, "gamerule minecraft:fire_spread_radius_around_player 0") == tr(
+        "commands.gamerule.set", "fire_spread_radius_around_player", "0")
+    hold(0, "kFlintAndSteel", 1)
+    assert hit((8, -61, 11)).get((8, -60, 11)) == fire
+    put((10, -61, 11), "soul_sand")
+    assert hit((10, -61, 11)).get((10, -60, 11)) == B["kSoulFire"]
+    # Beside what burns, with nothing under it: a side towards that (east here).
+    put((13, -59, 11), "white_wool")
+    assert hit((13, -59, 11), face=4).get((12, -59, 11)) == fire - 16
+    # ...and beside what does not: no fire. Nor where something stands already.
+    put((16, -59, 11), "stone")
+    assert hit((16, -59, 11), face=4).get((15, -59, 11), AIR) == AIR
+    assert hit((8, -61, 11)).get((8, -60, 11)) == fire, "a fire is not lit again"
+    # A fire charge does the same, is heard by everybody, and is used up - a creative player's too.
+    hold(1, "kFireCharge", 2)
+    a.sounds.clear()
+    assert hit((6, -61, 11)).get((6, -60, 11)) == fire
+    assert [s[0] for s in a.sounds] == [S["kItemFirechargeUse"]], a.sounds
+    assert server_menu(a)[37][:2] == (I["kFireCharge"], 1)
+    # What stood for forty ticks with nobody near enough is what it was: no age, nothing gone.
+    assert not collect(a, ticks=45)
+    # It goes with what held it - the wool, the ground, the soul sand (which no fire stands in for).
+    assert put((13, -59, 11), "air").get((12, -59, 11)) == AIR
+    assert put((6, -61, 11), "air").get((6, -60, 11)) == AIR
+    assert put((10, -61, 11), "stone").get((10, -60, 11)) == AIR
+    # A punch puts it out: heard (level event 1009), by the one who did it too - and not seen to break (no 2001).
+    a.level_events.clear()
+    dig(a, (8, -60, 11), 900)
+    assert collect(a).get((8, -60, 11)) == AIR
+    assert [(e[0], e[1]) for e in a.level_events] == [(1009, (8, -60, 11))], a.level_events
+    # A command sets one, and soul fire: neither has an item.
+    assert put((8, -60, 11), "fire").get((8, -60, 11)) == fire
+    assert put((10, -60, 13), "soul_fire").get((10, -60, 13), AIR) == AIR, "soul fire on stone goes at once"
+
+
+def is_fire(state) -> bool:
+    return state is not None and mc.BLOCK["kFire"] - 31 <= state <= mc.BLOCK["kFire"] + 480      # its 512 states
+
+
+@test()
+def fire_burns_what_burns_and_dies(srv: Server):
+    """FireBlock.tick: a fire beside wool burns it away - into more fire, or into nothing - and with nothing left
+    to burn every fire that came of it goes out; TNT beside a fire goes off. All of it is chance: the scenario
+    waits for what has to come of it sooner or later."""
+    a, put, hit, hold = block_start(srv)
+    wool, first = (8, -60, 12), (8, -60, 11)
+    put(wool, "white_wool")
+    assert put(first, "fire")[first] == mc.BLOCK["kFire"]
+    # The wool burns (one tick of the fire in five, a tick every 30 to 39 of the game's)...
+    seen = until(a, lambda c: wool in c, ticks=6000)
+    assert seen[wool] == AIR or is_fire(seen[wool]), seen
+    # ...and then nothing does: every fire there is, or comes to be, goes out.
+    seen.setdefault(first, mc.BLOCK["kFire"])
+    seen |= until(a, lambda c: not any(is_fire(s) for s in (seen | c).values()), ticks=12000)
+    assert seen[first] == AIR and seen[wool] == AIR, seen
+    assert all(s == AIR for s in seen.values()), f"a fire leaves nothing but air where it burned: {seen}"
+    # TNT: what burns it primes it (TntBlock.prime: the fuse of a TNT that is lit).
+    put((14, -60, 16), "tnt")
+    put((14, -60, 17), "fire")
+    a.sounds.clear()
+    until(a, lambda c: bool(of_type(a, "kTnt")), ticks=6000)
+    assert mc.SOUND["kEntityTntPrimed"] in [s[0] for s in a.sounds], a.sounds
+
+
+@test()
+def fire_goes_out_in_the_rain(srv: Server):
+    """Level.isRainingAt, as a fire asks it and as what burns does: under an open sky, in the rain, a fire's tick
+    puts it out one time in five and more, and a burning pig is out at once; under a roof both burn on - and so
+    does a fire on netherrack, rain or not. Thirty fires of each sort: in their first hundred ticks a fire on
+    grass dies of nothing but rain (FireBlock.tick: on what does not burn, not before its fifth tick)."""
+    a, put, hit, hold = block_start(srv)
+    fire = mc.BLOCK["kFire"]
+    assert said_one(a, "weather rain") == tr("commands.weather.set.rain")
+    collect(a, ticks=30)                                    # "it rains" from the twentieth step of the level up
+    assert a.rain_level > 0.2, a.rain_level
+    run_command(a, "fill -7 -58 15 24 -58 17 stone")        # a roof, wide enough that no rain falls beside a fire either
+    run_command(a, "fill -6 -61 23 23 -61 23 netherrack")
+    run_command(a, "fill -6 -60 16 23 -60 16 fire")
+    run_command(a, "fill -6 -60 20 23 -60 20 fire")
+    run_command(a, "fill -6 -60 23 23 -60 23 fire")
+    # What burns and stands in the rain is put out; under the roof it burns on.
+    before = set(of_type(a, "kPig"))
+    run_command(a, "summon pig 8.5 -60 20.5 {Fire:2000s,NoAI:1b,Invulnerable:1b}")
+    (wet,) = set(of_type(a, "kPig")) - before
+    run_command(a, "summon pig 8.5 -60 16.5 {Fire:2000s,NoAI:1b,Invulnerable:1b}")
+    (dry,) = set(of_type(a, "kPig")) - before - {wet}
+    changes = collect(a, ticks=80)
+    assert not a.entities[wet].data[D_FLAGS][1] & 0x01 and a.entities[dry].data[D_FLAGS][1] & 0x01
+    row = range(-6, 24)
+    assert all(changes.get((x, -60, 16), fire) != AIR for x in row), "a fire under a roof went out"
+    assert all(changes.get((x, -60, 23), fire) != AIR for x in row), "a fire on netherrack went out"
+    out = sum(changes.get((x, -60, 20)) == AIR for x in row)
+    assert out >= 1, "thirty fires in the rain, and all of them burn on"
+
+
+@test()
+def lava_sets_fire_to_what_burns(srv: Server):
+    """LavaFluid.randomTick: the air over lava, beside something that lava lights, catches fire - where somebody
+    is near enough (the game rule), and nowhere else."""
+    a, put, hit, hold = block_start(srv)
+    run_command(a, "fill 7 -61 15 9 -61 17 stone")
+    put((8, -61, 16), "lava")
+    put((9, -60, 16), "oak_planks")
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+    run_command(a, "gamerule minecraft:random_tick_speed 400")
+    assert not any(is_fire(s) for s in collect(a, ticks=300).values()), "lava lit a fire with nobody near enough"
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 128")
+    lit = until(a, lambda c: any(is_fire(s) for s in c.values()), ticks=3000)
+    run_command(a, "gamerule minecraft:random_tick_speed 0")
+    assert all(pos[1] >= -60 for pos, s in lit.items() if is_fire(s)), lit
+
+
+@test()
+def what_is_in_a_fire_burns(srv: Server):
+    """BaseFireBlock.entityInside, in ticks of the game: what lives is lit for eight seconds and burnt by a point -
+    by two in soul fire - as often as the cooldown of a hit lets it be; an item has five points to lose, and one
+    that no fire hurts lies there. (The same ticks on a vanilla server: tests/unit/data/physics_hurt.bin.)"""
+    a = wet_start(srv)
+    T = mc.DAMAGE_TYPE
+    run_command(a, "gamerule minecraft:fire_spread_radius_around_player 0")
+
+    def health(tag: str) -> float:
+        return float(said_one(a, f"data get entity @e[tag={tag},limit=1] Health")["with"][-1]["extra"][0]["text"])
+
+    def pig(tag: str, x: int) -> int:
+        before = set(of_type(a, "kPig"))
+        assert said_one(a, f'summon pig {x}.5 -60 20.5 {{Tags:["{tag}"]}}')["translate"] == "commands.summon.success"
+        settle(a)
+        (eid,) = set(of_type(a, "kPig")) - before
+        return eid
+
+    run_command(a, "setblock 12 -60 20 fire")
+    eid = pig("fire", 12)
+    step_game(a, 2)
+    assert health("fire") == 9.0 and a.damage_events[-1][:2] == (eid, T["minecraft:in_fire"]), a.damage_events[-1]
+    assert a.entities[eid].data[D_FLAGS][1] & 0x01, "it burns, and is seen to"
+    step_game(a, 9)         # the cooldown of a hit lets the next through ten ticks on: the block again, before the fire it burns with
+    assert health("fire") == 8.0 and a.damage_events[-1][:2] == (eid, T["minecraft:in_fire"]), a.damage_events[-1]
+    run_command(a, "setblock 12 -60 20 air")
+    run_command(a, "kill @e[tag=fire]")
+    # Soul fire: two points.
+    run_command(a, "setblock 16 -61 20 soul_sand")
+    run_command(a, "setblock 16 -60 20 soul_fire")
+    eid = pig("soul", 16)
+    step_game(a, 2)
+    assert health("soul") == 8.0 and a.damage_events[-1][:2] == (eid, T["minecraft:in_fire"]), a.damage_events[-1]
+    run_command(a, "kill @e[tag=soul]")
+    # An item: a point a tick of its five - and none of one that fire does not hurt.
+    run_command(a, "setblock 20 -60 20 fire")
+    run_command(a, 'summon item 20.5 -60 20.5 {Item:{id:"minecraft:stick",count:1}}')
+    run_command(a, 'summon item 20.5 -60 20.5 {Item:{id:"minecraft:netherite_ingot",count:1}}')
+    settle(a)
+    assert items_of(a, "kStick") and items_of(a, "kNetheriteIngot")
+    step_game(a, 8)
+    assert not items_of(a, "kStick") and items_of(a, "kNetheriteIngot")
+    # An armor stand: a fire lights it, and one that burns loses all it has in six ticks (ArmorStand.hurtServer:
+    # #ignites_armor_stands, #burns_armor_stands - no cooldown between its hits).
+    run_command(a, "setblock 24 -60 20 fire")
+    run_command(a, "summon armor_stand 24.5 -60 20.5")
+    settle(a)
+    assert of_type(a, "kArmorStand")
+    step_game(a, 5)
+    assert of_type(a, "kArmorStand")
+    step_game(a, 2)
+    assert not of_type(a, "kArmorStand")
+
+
+@test()
+def a_dispenser_lights_a_fire(srv: Server):
+    """FlintAndSteelDispenseItemBehavior: a fire in the block before the dispenser, and the flint and steel worn
+    by one - and by one more where there was nothing to light: that is no failure either (a vanilla server says
+    so: block_probe.py, section fire)."""
+    a = wet_start(srv)
+    at, front = (8, -60, 14), (9, -60, 14)
+    setblock(a, at, 'dispenser[facing=east]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}')
+    setblock(a, (8, -59, 14), "redstone_block")
+    a.level_events.clear()
+    assert step_game(a, 5).get(front) == mc.BLOCK["kFire"]
+    assert [e[0] for e in a.level_events] == [1000, 2000], a.level_events
+    assert "minecraft:damage" in tag_of(a, at, "Items[0].components") and "1" in tag_of(a, at, "Items[0].components")
+    # Again, with the fire there: nothing to light - and it is worn once more.
+    setblock(a, (8, -59, 14), "air")
+    step_game(a, 2)
+    setblock(a, (8, -59, 14), "redstone_block")
+    a.level_events.clear()
+    assert step_game(a, 5) == {}
+    assert [e[0] for e in a.level_events] == [1000, 2000], a.level_events
+    assert "2" in tag_of(a, at, "Items[0].components")
+
+
+def cursors_of(c: Client, pos: tuple) -> str:
+    """What /data get says of a sculk catalyst's cursors, as the text it is."""
+    return shown(run_command(c, f"data get block {pos[0]} {pos[1]} {pos[2]} cursors")["said"][0]["with"][-1])
+
+
+@test()
+def a_sculk_catalyst_spreads_a_charge(srv: Server):
+    """SculkSpreader, a charge at a time (a tag puts them there): one of a single point over grass grows a vein
+    under itself, turns the grass into sculk, has that spread veins onto the ground around it, and is spent -
+    the vein it stood in gone with it. A larger one, in time, grows something on the sculk it made."""
+    a = wet_start(srv)
+    B = mc.BLOCK
+    catalyst, at = (8, -60, 14), (8, -60, 20)
+    assert setblock(a, catalyst, "sculk_catalyst")[catalyst] == B["kSculkCatalyst"]
+    assert cursors_of(a, catalyst) == "[]"
+    setblock(a, catalyst, "air")
+    setblock(a, catalyst, f"sculk_catalyst{{cursors:[{{pos:[I;{at[0]},{at[1]},{at[2]}],charge:1}}]}}")
+    assert cursors_of(a, catalyst) == "[{charge: 1, pos: [I; 8, -60, 20]}]", cursors_of(a, catalyst)
+    a.sounds.clear()
+    a.level_events.clear()
+    changes = step_game(a, 1)
+    vein = B["kSculkVein"] - 64         # a vein that lies on the block under it (down: true), and on nothing else
+    assert changes == {(8, -61, 20): B["kSculk"], at: AIR, (7, -60, 20): vein, (9, -60, 20): vein, (8, -60, 19): vein,
+                       (8, -60, 21): vein}, changes
+    assert [s[0] for s in a.sounds] == [mc.SOUND["kBlockSculkSpread"]] * 2, a.sounds
+    assert [(e[0], e[1]) for e in a.level_events] == [(3006, at)], a.level_events
+    assert cursors_of(a, catalyst) == "[]"
+    # A charge of a thousand, far enough from the catalyst for something to grow (four blocks): sooner or later a
+    # sensor stands on the sculk - or a shrieker, one time in eleven.
+    far = (8, -60, 26)
+    setblock(a, catalyst, "air")
+    setblock(a, catalyst, f"sculk_catalyst{{cursors:[{{pos:[I;{far[0]},{far[1]},{far[2]}],charge:1000}}]}}")
+    assert run_command(a, "tick unfreeze")["said"]
+    grown = (B["kSculkSensor"], B["kSculkShrieker"])
+    seen = until(a, lambda c: any(s in grown for s in c.values()), ticks=6000)
+    (where,) = [pos for pos, s in seen.items() if s in grown][:1]
+    assert seen.get((where[0], where[1] - 1, where[2])) == B["kSculk"], "what grows stands on sculk"
+
+
+@test()
+def a_sculk_catalyst_blooms_for_the_dead(srv: Server):
+    """CatalystListener: something that dies within eight blocks of a catalyst makes it bloom - lit for eight
+    ticks, heard, a pair of souls over it - and what it would have left of experience spreads from where it
+    lay; it leaves no orbs. Further off, nothing. A player's death feeds it seven points a level."""
+    a, b, _, _ = hurt_start(srv)
+    B = mc.BLOCK
+    catalyst = (8, -60, 14)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    assert setblock(a, catalyst, "sculk_catalyst")[catalyst] == B["kSculkCatalyst"]
+    # Out of earshot: nine blocks.
+    run_command(a, 'summon pig 8.5 -60 23.5 {Tags:["far"]}')
+    run_command(a, "kill @e[tag=far]")
+    assert catalyst not in step_game(a, 3)
+    # Within it: the catalyst blooms, and the ground the pig died on turns.
+    run_command(a, 'summon pig 8.5 -60 18.5 {Tags:["near"]}')
+    a.sounds.clear()
+    a.particles.clear()
+    got = run_command(a, "kill @e[tag=near]", ticks=1)["blocks"]
+    got |= step_game(a, 2)
+    assert got.get(catalyst) == B["kSculkCatalyst"] - 1, got
+    assert got.get((8, -61, 18)) == B["kSculk"], got
+    assert mc.SOUND["kBlockSculkCatalystBloom"] in [s[0] for s in a.sounds], a.sounds
+    assert [p[0] for p in a.particles if p[0] == mc.PARTICLE["kSculkSoul"]], a.particles
+    assert step_game(a, 8).get(catalyst) == B["kSculkCatalyst"], "the bloom is over eight ticks on"
+    assert not of_type(a, "kExperienceOrb")
+    # Bob, with three levels to his name, dies beside it: twenty-one points go into the ground, none onto it.
+    # (The game stands still: a player dies by its own tick all the same, and the charge waits for the game's.)
+    run_command(a, "gamemode survival Bob")
+    run_command(a, "experience set Bob 3 levels")
+    b.send("move_player_pos", struct.pack(">dddB", 10.5, -60.0, 16.5, 1))
+    collect(a, ticks=4)
+    got = run_command(a, "kill Bob", ticks=4)["blocks"]
+    assert got == {catalyst: B["kSculkCatalyst"] - 1}, got
+    got = step_game(a, 3)
+    assert [pos for pos, s in got.items() if s == B["kSculk"] and pos[1] == -61 and pos[2] == 16], got
+    step_game(a, 10)
+    assert not of_type(a, "kExperienceOrb"), "what a catalyst took is not left as orbs"
+
+
+@test()
 def shelves(srv: Server):
     """A shelf holds three stacks that are seen: a click on its front swaps the third it hits with the main hand;
     under a signal it is `powered`, joins the powered shelves beside it - three at most - and a click swaps the
@@ -14360,8 +14663,11 @@ def blocks_that_answer_a_click(srv: Server):
     assert [s[0] for s in a.sounds] == [S["kBlockRespawnAnchorCharge"]], a.sounds
     hold(1)
     boom = len(a.explosions)
-    assert hit(anchor).get(anchor) == AIR
+    got = hit(anchor)
+    assert got.get(anchor) == AIR or is_fire(got.get(anchor)), got.get(anchor)
     assert len(a.explosions) == boom + 1
+    # ...and leaves fire behind (Explosion.fire): on a third of the air it reached that has something whole under it.
+    assert any(is_fire(s) for s in got.values())
 
 
 @test()

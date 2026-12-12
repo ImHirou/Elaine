@@ -12,7 +12,7 @@
 //   * the composter as a container (WorldlyContainerHolder): it waits for hoppers - as its signal for a
 //     comparator does, and the anchor's, and the portal frame's;
 //   * an anchor that works (EnvironmentAttributes.RESPAWN_ANCHOR_WORKS): the overworld is the one dimension,
-//     and there an anchor blows up (mcgen stops if that changes). The fire of its explosion is not made;
+//     and there an anchor blows up (mcgen stops if that changes);
 //   * experience of a redstone ore that is mined; statistics.
 #include "server/game.hpp"
 #include "world/shapes.hpp"
@@ -146,6 +146,7 @@ Game::Used Game::use_clicked(u32 pi, BlockPos pos, BlockState state, const ItemS
             Blast blast = tnt_blast();
             blast.damage_type = gen::damage::kBadRespawnPoint;
             blast.spares_blocks = in_water;
+            blast.fire = true;  // "level.explode(null, source, calculator, pos, 5.0F, true, BLOCK)"
             explode(pos.x + 0.5, pos.y + 0.5, pos.z + 0.5, 5.0f, kNone, &blast);
             return Used::kSuccessServer;
         }

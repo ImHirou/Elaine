@@ -287,6 +287,7 @@ void Game::run(const std::atomic<bool>& stop) {
         if (LIKELY(runs)) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
+            if (UNLIKELY(!spreads_.empty())) tick_catalysts();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty())) tick_hoppers();
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();

@@ -567,15 +567,40 @@ struct FluidEffects {
     bool cauldron = false;
     i32 cauldron_at[3] = {0, 0, 0};
     bool thaw = false;
+    // BaseFireBlock.entityInside: CLEAR_FREEZE, FIRE_IGNITE, and a hurt behind that for every block of
+    // fire in this step - how many (Body::kMaxFireHurts at most), and which of them are soul fire.
+    i32 fire_ignite = 0;  // how long a fire lights it for (igniteForSeconds(8))
+    u8 fire = 0;
+    u16 soul = 0;
 };
-// A step's effects, in the order of InsideBlockEffectType: FREEZE, CLEAR_FREEZE, LAVA_IGNITE (with the hurt
-// after it), EXTINGUISH (with what powder snow and a cauldron do before it).
-ALWAYS_INLINE void flush(FluidEffects& fx, Body& b) {
+// A step's effects, in the order of InsideBlockEffectType: FREEZE, CLEAR_FREEZE, FIRE_IGNITE (with
+// the fire's hurts after it), LAVA_IGNITE (with the lava's after it), EXTINGUISH (with what powder
+// snow and a cauldron do before it).
+ALWAYS_INLINE void flush(const World& w, const Kind& k, FluidEffects& fx, Body& b) {
     if (fx.snow) {
         b.in_powder_snow = true;  // setIsInPowderSnow(true); the tick of frost is its keeper's to count
         if (b.freezes != 0xFF) ++b.freezes;
     }
     if (fx.thaw) b.ignited = true;  // (clearFreeze, whatever it is immune to)
+    if (UNLIKELY(fx.fire)) {
+        b.ignited = true;  // Entity.clearFreeze - of what no fire lights, too
+        if (!b.fire_immune) {
+            // BaseFireBlock.fireIgnite: a fire that is still counting up to nought (a player's twenty ticks)
+            // counts one more; one that a player burns with already is fed, a tick or two
+            // ("level.getRandom().nextInt(1, 3)"); and from nought on it is lit for eight seconds.
+            if (b.fire_ticks < 0)
+                b.fire_ticks = b.fire_ticks + 1;
+            else if (k.player)
+                b.fire_ticks = b.fire_ticks + 1 + static_cast<i32>(w.random_int ? w.random_int(w.level, 2) : 0);
+            if (b.fire_ticks >= 0 && b.fire_ticks < fx.fire_ignite) b.fire_ticks = fx.fire_ignite;  // igniteForTicks
+        }
+        // "runAfter(FIRE_IGNITE, e -> e.hurt(inFire, fireDamage))", once a block: its keeper's to deal.
+        for (u32 i = 0; i < fx.fire && b.fire_hurts < Body::kMaxFireHurts; ++i) {
+            b.soul_fire = static_cast<u16>(b.soul_fire | ((fx.soul >> i & 1u) << b.fire_hurts));
+            ++b.fire_hurts;
+        }
+        fx.fire = 0, fx.soul = 0;
+    }
     if (fx.lava && !b.fire_immune) {
         if (b.fire_ticks < fx.ignite) b.fire_ticks = fx.ignite;  // igniteForTicks
         b.ignited = true;                                        // ...which ends with clearFreeze()
@@ -590,10 +615,10 @@ ALWAYS_INLINE void flush(FluidEffects& fx, Body& b) {
     if (fx.water || fx.snow || fx.cauldron) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
     fx.lava = 0, fx.water = fx.snow = fx.cauldron = fx.thaw = false;
 }
-ALWAYS_INLINE void advance_step(FluidEffects& fx, Body& b, i32 step) {
+ALWAYS_INLINE void advance_step(const World& w, const Kind& k, FluidEffects& fx, Body& b, i32 step) {
     if (fx.last_step == step) return;
     fx.last_step = step;
-    flush(fx, b);
+    flush(w, k, fx, b);
 }
 
 // Entity.collidedWithFluid: does the entity's box, on its way from `from` to `to`, meet the
@@ -684,7 +709,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                 inside == gp::kInsideLavaCauldron ? 15 : 9 + 3 * static_cast<i32>(s - world::block_info_of(s).first_state)))
             return true;
         if (!told.add(x, y, z)) return true;
-        if (fx.counting) advance_step(fx, b, iteration);
+        if (fx.counting) advance_step(w, k, fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
             b.fall_distance = 0;
             if (UNLIKELY(b.weaving))
@@ -722,6 +747,13 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
             // LavaCauldronBlock.entityInside: CLEAR_FREEZE, LAVA_IGNITE, and Entity.lavaHurt after it - a cell of lava.
             fx.thaw = true;
             ++fx.lava;
+        } else if (inside == gp::kInsideFire) {
+            // BaseFireBlock.entityInside: no frost, a fire, and a burn behind it - the step's effects (flush).
+            // (Soul fire, which burns by two: one material with fire, told by its state.)
+            if (fx.fire < Body::kMaxFireHurts) {
+                fx.soul = static_cast<u16>(fx.soul | (s == gp::kSoulFire ? 1u << fx.fire : 0u));
+                ++fx.fire;
+            }
         } else if (inside == gp::kInsideWitherRose) {  // WitherRoseBlock.entityInside: what lives withers
             if (k.living) b.hurts |= kInWitherRose;
         } else if (inside == gp::kInsideTold) {  // a plate, a tripwire: the block does something about it (Game::entity_inside)
@@ -755,10 +787,10 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
     return last + 1;
 }
 
-// Entity.applyEffectsFromBlocks(List<Movement>)
+// Entity.applyEffectsFromBlocks(List<Movement>), what of it the blocks do: the one it stands on, the ones it passed.
 // `old_pos`: Entity.oldPosition(), where it was when its tick began.
-void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
-    if (b.no_physics) return;  // isAffectedByBlocks
+void apply_block_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count,
+                         const double old_pos[3]) {
     // No block in the dimension does anything to an entity in or on it, and there is no fluid
     // about? (What is left of the method then - a fire that is out is counted as out - changes
     // nothing: nothing here counts a fire below nothing.)
@@ -804,6 +836,7 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
     // LivingEntity's igniteForTicks is Mth.ceil((double) ticks * BURNING_TIME) of them.
     // (Steps are counted where a fluid is about, or a block that does something: powder snow's are effects of a step.)
     FluidEffects fx{(found & (world::Dimension::kFluids | world::Dimension::kEntityBlocks)) != 0, ceil_i(300.0 * k.burning_time)};
+    fx.fire_ignite = ceil_i(160.0 * k.burning_time);  // BaseFireBlock.fireIgnite: igniteForSeconds(8.0f), likewise
     for (u32 i = 0; i < count; ++i) {
         const Movement& mv = movements[i];
         const double delta[3] = {mv.to[0] - mv.from[0], mv.to[1] - mv.from[1], mv.to[2] - mv.from[2]};
@@ -824,12 +857,31 @@ void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* 
         if (left <= 0) check_inside_leg(w, k, m, b, mv.to, mv.to, 1, told, fx, old_pos);
     }
     if (!fx.counting) return;
-    flush(fx, b);  // insideEffectCollector.applyAndClear
-    // (No rain.) A fire that went out here hisses; and one that is out, and was not lit in this
-    // tick, is counted as out (Entity.getFireImmuneTicks is nothing, but for a player).
+    flush(w, k, fx, b);  // insideEffectCollector.applyAndClear
+    // A fire that went out here hisses; and one that is out, and was not lit - or counted up - in
+    // this tick, is counted as out: "setRemainingFireTicks(-getFireImmuneTicks())", which is nothing
+    // but for a player (Player.getFireImmuneTicks: twenty).
     const bool on_fire = !b.fire_immune && b.fire_ticks > 0;
     if (was_on_fire && !on_fire) b.extinguished = true;
-    if (!on_fire && !(b.fire_ticks > fire_before)) b.fire_ticks = 0;
+    if (!on_fire && !(b.fire_ticks > fire_before)) b.fire_ticks = k.player ? -20 : 0;
+}
+
+// Entity.isInRain: rain falls where its feet are, or where the top of its box is.
+bool in_rain(const World& w, const Kind& k, const Motion& m) {
+    const i32 x = floor_i(m.pos[0]), z = floor_i(m.pos[2]);
+    return w.rains_at(w.level, x, floor_i(m.pos[1]), z) || w.rains_at(w.level, x, floor_i(box_of(k, m.pos).max[1]), z);
+}
+
+// Entity.applyEffectsFromBlocks(List<Movement>): what the blocks did, and then the rain - "if (isInRain())
+// clearFire()", which is heard where it put a fire out that burned when the tick came here.
+void apply_effects(World& w, const Kind& k, Motion& m, Body& b, const Movement* movements, u32 count, const double old_pos[3]) {
+    if (b.no_physics) return;  // isAffectedByBlocks
+    const bool was_on_fire = !b.fire_immune && b.fire_ticks > 0;
+    apply_block_effects(w, k, m, b, movements, count, old_pos);
+    if (UNLIKELY(w.rains_at != nullptr) && b.fire_ticks > 0 && in_rain(w, k, m)) {
+        b.fire_ticks = 0;
+        if (was_on_fire) b.extinguished = true;
+    }
 }
 
 // Entity.moveTowardsClosestSpace: an item inside a block is shot out through the nearest side
@@ -1490,10 +1542,12 @@ void player_tick(World& w, const Kind& k, Motion& m, Body& b, const Movement* le
         m.vel[0] = known[0], m.vel[1] = (known[1] - k.gravity) * static_cast<double>(0.98f), m.vel[2] = known[2];
         // SweetBerryBushBlock.entityInside asks a player's known movement, not where it was.
         const double was[3] = {m.pos[0] + known[0], m.pos[1] + known[1], m.pos[2] + known[2]};
+        const i32 fire_before = b.fire_ticks;
         apply_effects(w, k, m, b, all, n, was);
         // "if (!isOnFire() && !wasIgnitedThisTick) setRemainingFireTicks(-getFireImmuneTicks())": a
-        // player's are twenty (Player.getFireImmuneTicks).
-        if (b.fire_ticks <= 0) b.fire_ticks = -20;
+        // player's are twenty (Player.getFireImmuneTicks) - which a fire it stands in counts up, one a tick.
+        // (Here too, for the ticks in which no block is asked anything.)
+        if (b.fire_ticks <= 0 && !(b.fire_ticks > fire_before)) b.fire_ticks = -20;
         b.stuck[0] = b.stuck[1] = b.stuck[2] = 0;  // (its client's own to slow down by)
     }
     m.vel[0] = vel[0], m.vel[1] = vel[1], m.vel[2] = vel[2];
@@ -1583,7 +1637,8 @@ bool same_state(const Motion& a, const Body& x, const Motion& b, const Body& y) 
     if (x.in_water != y.in_water || x.first_tick != y.first_tick || x.splashed != y.splashed ||
         x.splash_volume != y.splash_volume || !same_bits(x.water_height, y.water_height) ||
         !same_bits(x.lava_height, y.lava_height) || x.fire_ticks != y.fire_ticks || x.fire_immune != y.fire_immune ||
-        x.shows_fire != y.shows_fire || x.burned != y.burned || x.extinguished != y.extinguished || x.lava_hurts != y.lava_hurts)
+        x.shows_fire != y.shows_fire || x.burned != y.burned || x.extinguished != y.extinguished ||
+        x.lava_hurts != y.lava_hurts || x.fire_hurts != y.fire_hurts || x.soul_fire != y.soul_fire)
         return false;
     // (Its eyes in water are a state it may rest in - whether it holds its breath there is its keeper's to say.)
     if (((x.hurts ^ y.hurts) & ~kEyesInWater) != 0 || x.landed != y.landed || x.eyes_in_water != y.eyes_in_water ||

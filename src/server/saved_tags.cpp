@@ -474,6 +474,19 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             why = "Block entities with components this server does not read";
             return Loaded::kRefused;
         }
+        if (kind == gen::block_kind::kSculkCatalyst) {  // SculkCatalystBlockEntity.loadAdditional: the spreader's cursors
+            base::ByteBuf was, now;
+            save_block_entity(pos.x, pos.y, pos.z, was);
+            load_sculk_cursors(ref->data, tag.get("cursors"));
+            if (with_components) {
+                drop_kept(gadgets_[ref->data].keep);
+                gadgets_[ref->data].keep = keep_tag({rest.data, rest.len});
+            }
+            save_block_entity(pos.x, pos.y, pos.z, now);
+            changed = was.len != now.len || std::memcmp(was.data, now.data, was.len) != 0;
+            if (changed) world_.mark_dirty(pos.x, pos.z);
+            return Loaded::kOk;
+        }
         Gadget& g = gadgets_[ref->data];
         const i32 before = g.value;
         if (const nbt::Tag output = tag.get("OutputSignal"); kind == gen::block_kind::kComparator)
@@ -547,6 +560,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         if (const nbt::Tag output = doc.root().get("OutputSignal"); info.kind == gen::block_kind::kComparator && output.numeric())
             gadgets_[data].value = output.as_int();
         gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        if (info.kind == gen::block_kind::kSculkCatalyst) load_sculk_cursors(data, doc.root().get("cursors"));
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
         if (shown_gadget(info.kind)) show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
@@ -674,6 +688,7 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
     if (gadget_kind(kind)) {  // ComparatorBlockEntity.saveAdditional (a daylight detector saves nothing of its own)
         const Gadget& g = gadgets_[ref->data];
         if (kind == gen::block_kind::kComparator) w.put_int("OutputSignal", g.value);
+        if (kind == gen::block_kind::kSculkCatalyst) save_sculk_cursors(g, w);  // SculkCatalystBlockEntity.saveAdditional
         if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
         nbt::Doc doc;
         if (const nbt::Tag components = kept_entry(g.keep, "components", doc)) {

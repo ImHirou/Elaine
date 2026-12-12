@@ -205,8 +205,9 @@ PORTED_BLOCKS = {
     "LeafLitterBlock": ("kSegmented", "kPlaceSegment", _SEGMENTS),
     # ---- fluids: the block a fluid is by itself (server/fluids.cpp; the flow is world/fluid.*). No
     # item places it - a bucket empties the fluid, /setblock sets the block (ITEMLESS_PORTED).
-    # Its block tick is the bubble column's (BubbleColumnBlock below); its random tick is lava's
-    # (RANDOM_TICK_GAPS); its collision shape is empty for whatever cannot stand on a fluid.
+    # Its block tick is the bubble column's (BubbleColumnBlock below); its random tick is lava's, which sets
+    # fire to what burns around it (server/fire.cpp); its collision shape is empty for whatever cannot stand
+    # on a fluid.
     "LiquidBlock": ("kLiquid", None, {
         "getCollisionShape", "getDrops", "getFluidState", "getRenderShape", "getShape", "isPathfindable", "isRandomlyTicking",
         "neighborChanged", "onPlace", "randomTick", "tick", "updateShape", "propagatesSkylightDown", "skipRendering",
@@ -404,8 +405,7 @@ PORTED_BLOCKS = {
         "getCollisionShape", "getShadeBrightness", "getShape", "getStateForPlacement", "getVisualShape", "isPathfindable",
         "randomTick", "updateShape", "useShapeForLightOcclusion"}),
     # A MultifaceBlock: a face on every side that holds one, one more onto the block of it that is there. The
-    # lichen spreads by bone meal (MultifaceSpreader); the sculk vein's spreading is the catalyst's, which is not
-    # ported: a vein is placed and stays.
+    # lichen spreads by bone meal (MultifaceSpreader); the sculk vein by the charge of a catalyst (server/sculk.cpp).
     "MultifaceBlock": ("kMultiface", "kPlaceMultiface", {
         "canBeReplaced(BlockState,BlockPlaceContext)", "canSurvive", "createBlockStateDefinition", "getFluidState", "getShape",
         "getStateForPlacement", "mirror", "rotate", "updateShape"}),
@@ -702,6 +702,25 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getBlockSupportShape", "getDrops", "getMenuProvider",
         "getShape", "hasAnalogOutputSignal", "mirror", "propagatesSkylightDown", "rotate", "triggerEvent",
         "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy"}),
+    # ---- fire (server/fire.cpp). Neither has an item (ITEMLESS_PORTED): flint and steel, a fire charge, lava, an
+    # explosion and a command set it - as soul fire on what is of #soul_fire_base_blocks, as fire anywhere else
+    # (BaseFireBlock.getState). Fire ages at a tick it asks for itself, burns what burns around it (the two maps
+    # FireBlock.bootStrap fills: gen.py's fire::kOdds), spreads, and goes out - in the rain too; soul fire only
+    # stands. What either does to who is in it is physics' (gen_physics.HURTS_INSIDE); playerWillDestroy is heard
+    # (level event 1009: gen_mining.MINING_HOOKS). onPlace would light a portal in a frame of obsidian: there is
+    # no nether. animateTick and spawnDestroyByEntityParticles (which does nothing) are the client's.
+    "FireBlock": ("kFire", None, {
+        "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape", "animateTick",
+        "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "spawnDestroyByEntityParticles"}),
+    "SoulFireBlock": ("kSoulFire", None, {
+        "canSurvive", "entityInside", "getShape", "onPlace", "updateShape", "animateTick", "getStateForPlacement",
+        "playerWillDestroy", "spawnDestroyByEntityParticles"}),
+    # ---- the sculk catalyst (server/sculk.cpp): it blooms where something dies within eight blocks of it that
+    # would have left experience, and what that was worth spreads from there as sculk (SculkSpreader, in its block
+    # entity: the cursors a Gadget keeps). Its tick ends the bloom. getMenuProvider and triggerEvent are
+    # BaseEntityBlock's (it has neither); spawnAfterBreak: experience (gen_mining.MINING_HOOKS).
+    "SculkCatalystBlock": ("kSculkCatalyst", "kPlaceDefault", {
+        "getMenuProvider", "spawnAfterBreak", "tick", "triggerEvent", "createBlockStateDefinition"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -727,7 +746,7 @@ EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "Abstrac
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
                    "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock", "BubbleColumnBlock",
-                   "FrostedIceBlock", "CandleCakeBlock", "PistonHeadBlock", "MovingPistonBlock"}
+                   "FrostedIceBlock", "CandleCakeBlock", "PistonHeadBlock", "MovingPistonBlock", "FireBlock", "SoulFireBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -781,15 +800,16 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
-               "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron"]
+               "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
+               "kSoulFire", "kSculkCatalyst"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
-                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem"} | _GROWERS
+                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
-                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem"} | _GROWERS
+                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem", "kLiquid"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -825,8 +845,7 @@ SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
 # here so that a new one stops the generator.
-RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice",
-                    "LiquidBlock": "lava sets fire to what burns around it: it waits for fire"}
+RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice"}
 
 # NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
 # is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
@@ -851,6 +870,9 @@ STATE_LAYOUTS = {
     "minecraft:large_amethyst_bud": _CLUSTER,
     "minecraft:amethyst_cluster": _CLUSTER,
     "minecraft:bubble_column": [("drag", ["true", "false"])],
+    "minecraft:fire": [("age", [str(i) for i in range(16)]), ("east", ["true", "false"]), ("north", ["true", "false"]),
+                       ("south", ["true", "false"]), ("up", ["true", "false"]), ("west", ["true", "false"])],
+    "minecraft:sculk_catalyst": [("bloom", ["true", "false"])],
     "minecraft:frosted_ice": [("age", ["0", "1", "2", "3"])],
     "minecraft:snow": [("layers", ["1", "2", "3", "4", "5", "6", "7", "8"])],
     # (LivingEntity.trapdoorUsableAsLadder: an open trapdoor over a ladder that hangs as it does)
@@ -1097,9 +1119,11 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
           # (the copper golem's statue, the dried ghast)
           "entity.copper_golem_become_statue", "entity.copper_golem.spawn", "block.dried_ghast.transition",
-          "block.dried_ghast.place", "block.dried_ghast.place_in_water", "entity.ghastling.spawn"]
+          "block.dried_ghast.place", "block.dried_ghast.place_in_water", "entity.ghastling.spawn",
+          # (the sculk catalyst and what spreads from it; what grows there sounds as its block is placed)
+          "block.sculk_catalyst.bloom", "block.sculk.spread", "block.sculk_sensor.place", "block.sculk_shrieker.place"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
-             "gust_emitter_large"]
+             "gust_emitter_large", "sculk_soul"]
 
 
 def load_gamedata(d) -> dict:

@@ -78,6 +78,9 @@ struct Kind {
     float eye_height = 0.0f;        // EntityDimensions.eyeHeight: where its eyes are over its feet
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
     bool carefully = false;         // Entity.isSteppingCarefully / isSuppressingBounce: it sneaks (a player's alone)
+    // A ServerPlayer: a fire has to count its twenty ticks of immunity up before it lights it
+    // (Player.getFireImmuneTicks), and adds to one that burns already (BaseFireBlock.fireIgnite).
+    bool player = false;
     // ---- who it is to powder snow (PowderSnowBlock.getCollisionShape)
     bool eyes = false;           // its tick asks whether its eyes are in water without its being alive (an orb's)
     bool falling_block = false;  // a FallingBlockEntity: the snow is a block to it
@@ -208,6 +211,12 @@ struct Body {
     bool burned = false;        // set here, as the next two: a tick of burning that hurts by one (Entity.baseTick)
     bool extinguished = false;  // its fire went out in a block (the hiss: playEntityOnFireExtinguishedSound)
     u16 lava_hurts = 0;         // Entity.lavaHurt: once for each cell of lava it was found in this tick
+    // BaseFireBlock.entityInside: it was in so many blocks of fire this tick, each of which burns it behind
+    // lighting it - by a point, or by two where the bit of soul_fire is set (soul fire). In the order
+    // they were met; the first sixteen.
+    static constexpr u32 kMaxFireHurts = 16;
+    u8 fire_hurts = 0;
+    u16 soul_fire = 0;
     // ---- what else a tick does to what has health (a living entity's), said likewise.
     u8 hurts = 0;                 // kHurt*
     bool eyes_in_water = false;   // EntityFluidInteraction: its eyes were in water when it last looked
@@ -265,6 +274,13 @@ struct World {
     // Entity.updateFluidInteraction: how hard a current of lava pulls - the dimension's
     // (EnvironmentAttributes.FAST_LAVA: 0.007 there).
     double lava_flow_scale = 0.0023333333333333335;
+    // What the level says, where a tick asks it (`level`: whose answers these are). Level.isRainingAt -
+    // null while no rain falls anywhere: what burns under an open sky in the rain goes out
+    // (Entity.isInRain). And the level's RandomSource.nextInt(bound), which a fire draws from for a
+    // player that burns already (BaseFireBlock.fireIgnite) - null: it draws nought.
+    bool (*rains_at)(void* level, i32 x, i32 y, i32 z) = nullptr;
+    u32 (*random_int)(void* level, u32 bound) = nullptr;
+    void* level = nullptr;
 };
 
 // Entity.move(MoverType.SELF, delta).

@@ -317,7 +317,15 @@ WorldInfo::Sequence& Game::random_sequence(std::string_view name) {
 // world's seed as clients know it - of the chunk that cell is in. (A chunk that is not here answers
 // in vanilla by its generator; here the block's own chunk does, with the cell brought into it.)
 u16 Game::biome_at(i32 x, i32 y, i32 z) const {
-    worldgen::QuartCell cell = worldgen::zoom_cell(worldgen::obfuscate_seed(info_.seed), x, y, z);
+    return biome_of_cell(worldgen::zoom_cell(worldgen::obfuscate_seed(info_.seed), x, y, z), x, z);
+}
+
+// BiomeManager.getNoiseBiomeAtPosition: the cell of four blocks the block is in, as it is - what an
+// environment attribute that is not blended between biomes asks (EnvironmentAttributeSystem).
+u16 Game::noise_biome_at(i32 x, i32 y, i32 z) const { return biome_of_cell({x >> 2, y >> 2, z >> 2}, x, z); }
+
+// The biome of a cell, for a block at (x, z).
+u16 Game::biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const {
     const world::Chunk* chunk = world_.find(cell.x >> 2, cell.z >> 2);
     if (!chunk) {
         chunk = world_.find(x >> 4, z >> 4);

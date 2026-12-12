@@ -74,6 +74,11 @@ void Game::start_ticking(u32 slot, u8 mover) {
 phys::World Game::phys_world() {
     phys::World w{world_, phys_scratch_};
     if (UNLIKELY(world_.fast_lava())) w.lava_flow_scale = 0.007;  // Entity.updateFluidInteraction: LAVA_FAST_FLOW_SCALE
+    w.level = this;
+    w.random_int = [](void* game, u32 bound) { return static_cast<Game*>(game)->random_int(bound); };
+    // Level.isRainingAt answers no everywhere while it does not rain: then nobody is asked.
+    if (UNLIKELY(raining()))
+        w.rains_at = [](void* game, i32 x, i32 y, i32 z) { return static_cast<const Game*>(game)->raining_at({x, y, z}); };
     return w;
 }
 
@@ -87,7 +92,7 @@ phys::World Game::phys_world() {
 // The order is the tick's: what lives looks at the fluids again inside its move, before the
 // blocks' effects, an item after them.
 Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool living) {
-    const Burnt burnt{b.burned, b.lava_hurts};
+    const Burnt burnt{b.burned, b.lava_hurts, b.fire_hurts, b.soul_fire};
     if (UNLIKELY(b.splashed || b.extinguished)) {
         static constexpr u32 kSplash[] = {gen::sound::kEntityGenericSplash, gen::sound::kEntityHostileSplash,
                                           gen::sound::kEntityAxolotlSplash};
@@ -109,6 +114,7 @@ Game::Burnt Game::took_fire(u32 row, phys::Body& b, const double before[3], bool
         if (b.splashed == phys::kSplashedAfter && !living) splash(now);
     }
     b.burned = b.extinguished = false, b.splashed = 0, b.splash_volume = 0, b.lava_hurts = 0;
+    b.fire_hurts = 0, b.soul_fire = 0;
     ents_.set_shared_flag(row, entity::shared_flag::kOnFire, b.shows_fire);
     return burnt;
 }
@@ -364,11 +370,11 @@ void Game::tick_living(u32 slot, u32 row) {
     // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
     bool hurting = false;
-    if (UNLIKELY(burnt.burned || burnt.lava || mv.body.hurts || mv.body.landed || mv.body.freezes || mv.body.melted ||
-                 mv.body.stepped || !mv.vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
+    if (UNLIKELY(burnt.any() || mv.body.hurts || mv.body.landed || mv.body.freezes || mv.body.melted || mv.body.stepped ||
+                 !mv.vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
         const bool holds_breath =
             (mv.body.hurts & phys::kEyesInWater) && !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
-        hurting = burnt.burned || burnt.lava || (mv.body.hurts & ~phys::kEyesInWater) || mv.body.landed || !mv.vitals.at_rest() ||
+        hurting = burnt.any() || (mv.body.hurts & ~phys::kEyesInWater) || mv.body.landed || !mv.vitals.at_rest() ||
                   holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mv.body.freezes ||
                   mv.body.melted || mv.body.stepped || ents_.frozen(row) > 0 || ents_.effects.any(slot);
         if (hurting && !tick_health(row, mv.body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;

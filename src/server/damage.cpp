@@ -628,9 +628,13 @@ void Game::die(u32 row, const DamageSource& source) {
     // dropAllDeathLoot: what its table gives, what it wore - and, last, its experience. (All of
     // them entities: the row is found again after each.)
     const entity::Handle self = ents_.handle(row);
+    // "gameEvent(GameEvent.ENTITY_DIE)", before any of it: a sculk catalyst that hears it takes the
+    // experience (LivingEntity.skipDropExperience; server/sculk.cpp).
+    const bool consumed = catalyst_hears_death(row);
+    if ((row = ents_.resolve(self)) == kNone) return;
     drop_death_loot(row, source);
     if ((row = ents_.resolve(self)) == kNone) return;
-    drop_experience(row);
+    if (!consumed) drop_experience(row);
     if ((row = ents_.resolve(self)) == kNone) return;
     entity_event(row, cb::EntityEvent::kDeath);
     ents_.set_pose(row, pose::kDying);
@@ -870,6 +874,12 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
         add_effect(row, entity::Effect{40, static_cast<u8>(fx::kWither), 0});
         if ((row = ents_.resolve(self)) == kNone) return false;
     }
+    // BaseFireBlock.entityInside: burnt behind being lit, once a block of fire - by one point, by two in soul
+    // fire. (Before the lava of the same step, as InsideBlockEffectType has them; a step that came after one
+    // with lava in it is dealt before that all the same - which hit of the two the cooldown lets through is
+    // the same either way, the larger.)
+    for (u32 i = 0; i < burnt.fire; ++i)
+        if (!strike(dmg::kInFire, burnt.fire_damage(i))) return false;
     for (u32 i = 0; i < burnt.lava; ++i) {  // Entity.lavaHurt, once a cell: a hit that lands is heard
         if (!hurt(row, entity::damage_of(dmg::kLava), 4.0f)) continue;
         if ((row = ents_.resolve(self)) == kNone) return false;
@@ -1069,6 +1079,9 @@ Text Game::death_message(u32 pi) {
 // that, what it carried lies where it fell, it is seen to fall over - and from here on it waits
 // for its client to ask for it back (on_client_command).
 void Game::player_dies(u32 pi, const DamageSource&) {
+    // ServerPlayer.die begins with "gameEvent(GameEvent.ENTITY_DIE)": a sculk catalyst that hears it takes the
+    // experience the player would have left (server/sculk.cpp).
+    const bool consumed = catalyst_hears_death(pi);
     const Text message = death_message(pi);
     text_scratch_.clear();
     message.encode(text_scratch_);
@@ -1080,7 +1093,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
         // ...and dropExperience: a player always leaves some (isAlwaysExperienceDropper) - seven points a
         // level, a hundred at most (Player.getBaseExperienceReward; the rule keep_inventory as it is made).
         // What it had stays its own until it comes back as a new player (Game::respawn).
-        award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
+        if (!consumed) award_experience(ents_.x[pi], ents_.y[pi], ents_.z[pi], xp_death_reward(players_[pi].xp.level));
     }
     entity_event(pi, cb::EntityEvent::kDeath);
     Player& p = players_[pi];
@@ -1258,7 +1271,7 @@ void Game::tick_player_body(u32 pi) {
     const bool told = body.told != 0;
     const Burnt burnt = took_fire(pi, body, m.pos, true);
     // Nothing took anything of it, nothing counts down, it has all its breath: nearly always.
-    if (LIKELY(!burnt.burned && !burnt.lava && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
+    if (LIKELY(!burnt.any() && !body.hurts && !body.stepped && movers_[slot].vitals.at_rest() &&
                ents_.air(pi) == ents_.max_air(pi) && !dead_or_dying(pi) && !body.freezes && !body.melted &&
                ents_.frozen(pi) == 0 && !ents_.effects.any(slot))) {
         if (UNLIKELY(told)) entities_told(slot);

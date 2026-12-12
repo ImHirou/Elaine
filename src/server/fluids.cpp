@@ -39,8 +39,6 @@
 // What is NOT here:
 //   * a block of an imported world that holds water and whose class is not ported (a trapdoor,
 //     leaves): it takes no water and gives none, as it does nothing else;
-//   * lava's random tick (LavaFluid.randomTick: it sets fire to what burns around it): there is
-//     no fire;
 //   * what a block that is not placeable would drop when water washes it away: such a block of
 //     an imported world goes without a drop (BlockInfo::drop is there for placeable blocks).
 #include "server/game.hpp"

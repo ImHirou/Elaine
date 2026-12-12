@@ -4,8 +4,9 @@
 //   DropperBlock.dispenseFrom, DispenserBlockEntity (getRandomSlot, insertItem)
 //   DefaultDispenseItemBehavior (dispense, execute, spawnItem, consumeWithRemainder,
 //   addToInventoryOrDispense), OptionalDispenseItemBehavior.playSound
-//   and, of DispenseItemBehavior.bootStrap, what a dispenser does with: TNT (a primed one before it) and an
-//   empty bucket (the fluid before it is taken up)
+//   and, of DispenseItemBehavior.bootStrap, what a dispenser does with: TNT (a primed one before it), an
+//   empty bucket (the fluid before it is taken up) and flint and steel (FlintAndSteelDispenseItemBehavior: a
+//   fire before it, a candle lit, TNT set off - not the sulfur cube it would set off: no such entity)
 //
 // Their nine stacks are a Chest's (Game::chests_); a signal that arrives - at the block, or at the one
 // over it - sets them off four ticks later (a scheduled tick), and they stay `triggered` until it leaves.
@@ -16,7 +17,7 @@
 // What is NOT here - a dispenser keeps the stack and clicks (level event 1001), where vanilla would use it:
 //   * what else flies (potions, fire charges, wind charges, fireworks, bottles o' enchanting), boats and
 //     minecarts: there are no such entities. (A pearl is no ProjectileItem: it is dropped, as in vanilla.)
-//   * a full bucket, bone meal, flint and steel, a spawn egg, an armor stand, armor put on who stands before
+//   * a full bucket, bone meal, a spawn egg, an armor stand, armor put on who stands before
 //     it, shears, a carved pumpkin, a head, a shulker box, glowstone, a glass bottle, a brush, honeycomb, a
 //     potion of water: each is a behaviour of its own that is not ported yet. Which items have one is the
 //     jar's (DispenserBlock.DISPENSER_REGISTRY, as a table: gen::dispenser::kSpecial).
@@ -173,6 +174,23 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
                 level_event(kEventSmoke, pos, static_cast<i32>(facing));
             }
         }
+        dispensed(true);
+    } else if (item == it::kFlintAndSteel) {
+        // FlintAndSteelDispenseItemBehavior: a fire in the block before it, where one can be; else what stands
+        // there is lit - a candle, a cake's - or goes off (TNT). It wears by one whatever came of it: with
+        // nothing to light it has still "succeeded" (its one failure is a TNT that may not go off, a game rule
+        // that is as it is made here).
+        const BlockState target = state_for_client(front);
+        if (fire_can_be_placed_at(front)) {
+            set_block(front, fire_state(front));
+        } else if (const u32 kind = world::block_info_of(target).kind;
+                   kind == block_kind::kCandle || kind == block_kind::kCandleCake) {
+            light_candle(target, front);  // (CandleBlock.canLight is its own to ask)
+        } else if (kind == block_kind::kTnt) {
+            prime_tnt(front, 80, true);
+            remove_block(front);
+        }
+        wear_stack(chests_[id].items[slot], 1);
         dispensed(true);
     } else if (!std::binary_search(std::begin(gen::dispenser::kSpecial), std::end(gen::dispenser::kSpecial),
                                    static_cast<u16>(item)) &&

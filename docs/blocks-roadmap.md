@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1238 blocks today. This file is that list, block class by block class,
+of what is **done**: 1241 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (125 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (128 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -391,7 +391,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   dried_ghast
 - [x] **FarmlandBlock** (1) - `canSurvive`, `fallOn`, `getStateForPlacement`, `randomTick`, `tick`, `updateShape`  
   farmland
-- [ ] **FireBlock** (1) - `canSurvive`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `spawnDestroyByEntityParticles`, `tick`, `updateShape`  
+- [x] **FireBlock** (1) - `canSurvive`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `spawnDestroyByEntityParticles`, `tick`, `updateShape`  
   fire
 - [x] **GrassBlock** (1) - `getStateForPlacement`, `randomTick`, `updateShape`  
   grass_block
@@ -411,11 +411,11 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   pumpkin
 - [x] **SculkBlock** (1) - `spawnAfterBreak`  
   sculk
-- [ ] **SculkCatalystBlock** (1, *block entity*) - `getMenuProvider`, `spawnAfterBreak`, `tick`, `triggerEvent`  
+- [x] **SculkCatalystBlock** (1, *block entity*) - `getMenuProvider`, `spawnAfterBreak`, `tick`, `triggerEvent`  
   sculk_catalyst
 - [x] **SnifferEggBlock** (1) - `onPlace`, `tick`  
   sniffer_egg
-- [ ] **SoulFireBlock** (1) - `canSurvive`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `spawnDestroyByEntityParticles`, `updateShape`  
+- [x] **SoulFireBlock** (1) - `canSurvive`, `entityInside`, `getStateForPlacement`, `onPlace`, `playerWillDestroy`, `spawnDestroyByEntityParticles`, `updateShape`  
   soul_fire
 - [x] **SugarCaneBlock** (1) - `canSurvive`, `randomTick`, `tick`, `updateShape`  
   sugar_cane

@@ -355,6 +355,9 @@ u32 Game::new_gadget(BlockPos pos) {
     gadgets_[data] = {};
     gadgets_[data].alive = true;
     gadgets_[data].x = pos.x, gadgets_[data].y = pos.y, gadgets_[data].z = pos.z;
+    // A sculk catalyst's is one of those that hear a death (server/sculk.cpp; free_block_entity takes it out).
+    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == gen::block_kind::kSculkCatalyst)
+        catalysts_.push_back(data);
     return data;
 }
 

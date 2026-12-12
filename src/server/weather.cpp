@@ -13,16 +13,37 @@
 // draws the sky from them. When "it rains" (above a fifth) begins or ends it is told that too - at
 // which it puts its rain at none, or at all of it - and so both numbers once more.
 //
-// What is NOT here, and waits for the blocks and entities it is about: what falls where
-// (Level.isRainingAt: the biome, the height, the open sky), snow and ice (tickPrecipitation - of
-// which what a cauldron is told is server/cauldrons.cpp), lightning (tickThunder), and
-// everything that asks whether it is in the rain - fire, farmland, arrows that burn, a trident's
+// Where rain falls is Level.isRainingAt (raining_at): fire asks it (server/fire.cpp), and whatever
+// burns and stands in the rain (Entity.isInRain, through phys::World).
+//
+// What is NOT here, and waits for the blocks and entities it is about: snow and ice
+// (tickPrecipitation - of which what a cauldron is told is server/cauldrons.cpp), lightning
+// (tickThunder), and the others that ask whether they are in the rain - farmland, a trident's
 // riptide, an enderman.
 #include "server/game.hpp"
+#include "worldgen/material.hpp"
 
 namespace server {
 
 using namespace proto;
+
+// Level.isRainingAt(pos) - precipitationAt(pos) is RAIN: it rains; the sky is open over the block
+// (canSeeSky: the sky's light there is whole); nothing that stops what moves stands at its height
+// or above (the heightmap MOTION_BLOCKING); and its biome is one that has rain, warm enough at that
+// height for it not to be snow.
+bool Game::raining_at(BlockPos pos) const {
+    if (!raining() || !world_.has_skylight()) return false;
+    if (world_.light().light(world::LightEngine::kSky, pos.x, pos.y, pos.z) < 15) return false;
+    // Level.getHeight: the first free block of the column - the lowest of the world, of a chunk that is not here.
+    const world::Chunk* chunk = world_.find(pos.x >> 4, pos.z >> 4);
+    const i32 top =
+        world_.min_y() +
+        (chunk ? static_cast<i32>(chunk->motion_blocking.get(static_cast<u32>(pos.x & 15) + static_cast<u32>(pos.z & 15) * 16))
+               : 0);
+    if (top > pos.y) return false;
+    const u16 biome = biome_at(pos.x, pos.y, pos.z);
+    return worldgen::has_precipitation(biome) && worldgen::warm_enough_to_rain(biome, pos.x, pos.y, pos.z);
+}
 
 // ServerLevel.advanceWeatherCycle, in a game that runs: the cycle if the rule lets it go, the two
 // levels a step on, and whoever is here told of what moved - then, when "it rains" changed, of

@@ -71,6 +71,9 @@ PORTED_ENTITY_HOOKS = {
     ("getEntityInsideCollisionShape", "LayeredCauldronBlock"): None,
     ("entityInside", "LavaCauldronBlock"): "kInsideLavaCauldron",
     ("getEntityInsideCollisionShape", "LavaCauldronBlock"): None,
+    # A fire: lit, and burnt by a point - by two in soul fire, which phys tells by the state (kSoulFire below: a
+    # kind of its own would be one material more than kState has bits for).
+    ("entityInside", "BaseFireBlock"): "kInsideFire",
     # ...which asks again by its own shape (TripWireBlock.checkPressed: the entities in its bounds) - Game::entity_inside.
     ("getEntityInsideCollisionShape", "TripWireBlock"): None,
 }
@@ -90,7 +93,8 @@ STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock"}   # (they light up,
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
                 "WitherRoseBlock": "kInsideWitherRose",   # (one that drags down: a state's, below)
-                "LayeredCauldronBlock": "kInsideCauldron", "LavaCauldronBlock": "kInsideLavaCauldron"}
+                "LayeredCauldronBlock": "kInsideCauldron", "LavaCauldronBlock": "kInsideLavaCauldron",
+                "BaseFireBlock": "kInsideFire"}           # (fire and soul fire: phys tells them apart by the state)
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
@@ -145,7 +149,7 @@ MATERIAL_FLAGS = [
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
 INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",
           "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose", "kInsideTold",
-          "kInsideCauldron", "kInsideLavaCauldron"]
+          "kInsideCauldron", "kInsideLavaCauldron", "kInsideFire"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",
@@ -535,6 +539,13 @@ struct Material {
         o.append(f"inline constexpr unsigned short {name} = 0x{value:X};  // {why}\n")
     for i, name in enumerate(INSIDE):
         o.append(f"inline constexpr unsigned char {name} = {i};\n")
+    # BaseFireBlock.fireDamage: two points in soul fire, one in fire (gen.py checks the two numbers) - the one
+    # state of soul fire, for phys to tell the two apart by.
+    soul_fire = report["minecraft:soul_fire"]["states"]
+    if len(soul_fire) != 1:
+        die("soul fire has more states than one: phys tells it from fire by its state")
+    o.append(f"inline constexpr unsigned short kSoulFire = {soul_fire[0]['id']};  // the state of soul fire: "
+             "kInsideFire burns by two points there\n")
     o.append(f"inline constexpr Material kMaterials[{len(materials)}] = {{\n")
     for old in order:
         fr, sp, ju, bo, f, inside, fall, reduction = materials[old]

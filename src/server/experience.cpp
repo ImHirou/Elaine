@@ -338,11 +338,15 @@ void Game::tick_orb(u32 slot, u32 row) {
     // ExperienceOrb.hurtServer, for what the tick says of fire: a tick of burning takes one point of
     // its five (Entity.baseTick), each cell of lava it was in four (Entity.lavaHurt, which is heard) -
     // and with none left it is gone, as it would be in the middle of vanilla's tick.
-    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.burned || burnt.lava != 0)) {
+    if (const Burnt burnt = took_fire(row, body, began, false); UNLIKELY(burnt.any())) {
         namespace dmg = gen::damage;
         i32 health = o.health;
         bool hurt = false;
         if (burnt.burned && !invulnerable_to_base(row, entity::damage_of(dmg::kOnFire))) --health, hurt = true;
+        // BaseFireBlock.entityInside: a point for each block of fire it is in, two for one of soul fire
+        // ("health = (int) ((float) health - damage)").
+        for (u32 i = 0; i < burnt.fire && !invulnerable_to_base(row, entity::damage_of(dmg::kInFire)); ++i)
+            health -= static_cast<i32>(burnt.fire_damage(i)), hurt = true;
         const entity::Cold* cold = ents_.cold(row);
         const bool silent = cold && (cold->bits & entity::cold::kSilent);
         for (u32 i = 0; i < burnt.lava && health > 0 && !invulnerable_to_base(row, entity::damage_of(dmg::kLava)); ++i) {
@@ -487,11 +491,12 @@ i32 Game::experience_reward(u32 row) {
 }
 
 // LivingEntity.dropExperience, of a mob: if a player's hit is remembered ("lastHurtByPlayerMemoryTime
-// > 0") it leaves what its kind does, where it died. (shouldDropExperience - nothing here is a baby -
-// and the rule mob_drops as it is made; no enchantment changes a mob's experience. A player's own
-// is Game::player_dies's: isAlwaysExperienceDropper.)
+// > 0") it leaves what its kind does, where it died - not a baby (shouldDropExperience). (The rule
+// mob_drops as it is made; no enchantment changes a mob's experience. A player's own is
+// Game::player_dies's: isAlwaysExperienceDropper. One that a sculk catalyst heard die leaves none:
+// Game::die.)
 void Game::drop_experience(u32 row) {
-    if (row < players_.size() || !(vitals_of(row).by_player_time > 0)) return;
+    if (row < players_.size() || !(vitals_of(row).by_player_time > 0) || !should_drop_experience(row)) return;
     const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
     award_experience(x, y, z, experience_reward(row));
 }

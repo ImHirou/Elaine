@@ -129,7 +129,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2399,6 +2399,102 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 0), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
+    # ---- fire and soul fire (server/fire.cpp). The steps that are tick by tick stand under a rule that says nobody
+    # is near enough for a fire to burn on (fire_spread_radius_around_player 0: it neither ages nor spreads nor goes
+    # out); what a fire does by itself is chance, and compared by what comes of it.
+    section("fire")
+    if console and wanted():
+        at = place(73)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        near = lambda n: (console(f"gamerule minecraft:fire_spread_radius_around_player {n}"), idle(3))
+        speed(0)
+        near(0)
+        hotbar("kFlintAndSteel", "kFireCharge")
+        b.give(36 + 8, None)                                    # (an empty hand)
+        step("flint and steel on the ground: a fire; and again: nothing", ticks=4,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), lock.sync(), b.use(at(0, 0, 3))))
+        step("on soul sand: soul fire", ticks=4,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:soul_sand"), lock.sync(), b.use(at(2, 0, 3))))
+        step("on the side of wool in the air: a fire with a side; on the side of stone: none", ticks=4,
+             action=lambda: (setblock(at(-2, 2, 3), "minecraft:white_wool"), setblock(at(-4, 2, 3), "minecraft:stone"), lock.sync(),
+                             b.use(at(-2, 2, 3), face=NORTH, cursor=(0.5, 0.5, 0.0)), lock.sync(),
+                             b.use(at(-4, 2, 3), face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("a fire charge lights one, and lights soul fire", ticks=4,
+             action=lambda: (setblock(at(4, 0, 3), "minecraft:soul_soil"), lock.sync(), b.select(1), b.use(at(4, 0, 3)), lock.sync(),
+                             b.use(at(1, 0, 3))))
+        step("B punches the first fire out", lambda: b.dig(at(0, 1, 3)), ticks=4)
+        step("the wool goes: its fire with it; the soul sand turns to stone: so does that", ticks=4,
+             action=lambda: (setblock(at(-2, 2, 3), "minecraft:air"), lock.sync(), setblock(at(2, 0, 3), "minecraft:stone")))
+        step("the ground goes from under a fire", lambda: setblock(at(1, 0, 3), "minecraft:air"), ticks=4)
+        step("the console sets fire in the air, soul fire on grass, and fire on soul soil", ticks=4,
+             action=lambda: (setblock(at(1, 0, 3), "minecraft:grass_block"), setblock(at(-1, 3, 5), "minecraft:fire"), lock.sync(),
+                             setblock(at(0, 1, 5), "minecraft:soul_fire"), lock.sync(),
+                             setblock(at(3, 0, 5), "minecraft:soul_soil"), setblock(at(3, 1, 5), "minecraft:fire")))
+        step("water flows over a fire: gone, without a sound", ticks=12,
+             action=lambda: (setblock(at(-3, 1, 5), "minecraft:fire"), lock.sync(), setblock(at(-4, 1, 5), "minecraft:water")))
+        step("the console takes the water away", ticks=4, loose=True,
+             action=lambda: (setblock(at(-4, 1, 5), "minecraft:air"), fill(at(-5, 1, 4), at(-2, 1, 6), "minecraft:air")))
+        step("a dispenser with flint and steel, and a signal: a fire before it", ticks=8,
+             action=lambda: (setblock(at(1, 1, 5), 'minecraft:dispenser[facing=south]{Items:[{Slot:0b,id:"minecraft:flint_and_steel",count:1}]}'),
+                             lock.sync(), setblock(at(1, 2, 5), "minecraft:redstone_block")))
+        step("...and again, with the fire there: a click", ticks=8,
+             action=lambda: (setblock(at(1, 2, 5), "minecraft:air"), lock.sync(), setblock(at(1, 2, 5), "minecraft:redstone_block")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        # What a fire does when somebody is near: it burns the wool beside it away, and with nothing left to burn
+        # every fire that came of it goes out.
+        step("with somebody near: a fire burns the wool beside it away, and goes out", ticks=6000,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 1, 4), "minecraft:white_wool"),
+                             setblock(at(0, 1, 3), "minecraft:fire"), near(128)),
+             until=lambda blocks: blocks.get(at(0, 1, 4)) == 0 and blocks.get(at(0, 1, 3)) == 0, about=[at(0, 1, 4), at(0, 1, 3)])
+        # ...and lava: the air over it, beside planks, catches fire.
+        step("lava under air beside planks: a fire", ticks=3000,
+             action=lambda: (near(0), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"), fill(at(3, 0, 2), at(5, 0, 4), "minecraft:stone"),
+                             setblock(at(4, 0, 3), "minecraft:lava"), setblock(at(5, 1, 3), "minecraft:stone"),
+                             setblock(at(3, 1, 3), "minecraft:stone"), setblock(at(4, 1, 2), "minecraft:stone"),
+                             setblock(at(4, 1, 4), "minecraft:oak_planks"), setblock(at(4, 2, 3), "minecraft:stone"),
+                             # (...and the planks walled in: the air over the lava is the one place a fire can come to be)
+                             setblock(at(3, 1, 4), "minecraft:stone"), setblock(at(5, 1, 4), "minecraft:stone"),
+                             setblock(at(4, 1, 5), "minecraft:stone"), setblock(at(4, 2, 4), "minecraft:stone"), lock.sync(),
+                             near(128), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(4, 1, 3), 0) != 0, about=[at(4, 1, 3)])
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), near(0), console("kill @e[type=minecraft:item]"), fill(at(-5, 0, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        near(128)
+        speed(rest_speed)
+
+    # ---- the sculk catalyst (server/sculk.cpp). A charge of one point is told step by step: it takes no draw that
+    # shows. What a death leaves is drawn (a pig's experience), and where a larger charge goes is chance.
+    section("sculk")
+    if console and wanted():
+        at = place(74)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kSculkCatalyst")
+        cursors = lambda *each: "minecraft:sculk_catalyst{cursors:[" + ",".join(
+            f"{{pos:[I;{p[0]},{p[1]},{p[2]}],charge:{charge}}}" for p, charge in each) + "]}"
+        step("B sets a sculk catalyst", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=4, shown=True)
+        step("a catalyst with a charge of one over the grass: a vein, sculk under it, veins around, and it is spent", ticks=6,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), cursors((at(0, 1, 6), 1)))))
+        step("...of one in the air, with nothing to cling to: lost", ticks=6,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), cursors((at(-3, 4, 6), 1)))))
+        step("a pig dies nine blocks from it: nothing", ticks=6,
+             action=lambda: (setblock(at(0, 1, 3), "minecraft:air"), lock.sync(), setblock(at(0, 1, 3), "minecraft:sculk_catalyst"), lock.sync(),
+                             console(f"summon minecraft:pig {at(0, 0, 0)[0]}.5 {at(0, 1, 0)[1]} {at(0, 0, 12)[2]}.5 {{NoAI:1b,Silent:1b,Tags:[\"far\"]}}"),
+                             lock.sync(), console("kill @e[tag=far]")),
+             chance=True)
+        step("a pig dies four blocks from it: it blooms for eight ticks, and the grass the pig lay on is sculk", ticks=40,
+             action=lambda: (console(f"summon minecraft:pig {at(-4, 0, 0)[0]}.5 {at(0, 1, 0)[1]} {at(0, 0, 3)[2]}.5 {{NoAI:1b,Silent:1b,Tags:[\"near\"]}}"),
+                             lock.sync(), console("kill @e[tag=near]")),
+             until=lambda blocks: blocks.get(at(0, 1, 3)) == mc.BLOCK["kSculkCatalyst"] and blocks.get(at(-4, 0, 3)) == mc.BLOCK["kSculk"],
+             about=[at(0, 1, 3), at(-4, 0, 3)], chance=True)
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-6, 1, 1), at(5, 6, 8), "minecraft:air"),
+                             fill(at(-6, 0, 1), at(5, 0, 8), "minecraft:grass_block")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -2569,6 +2665,10 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 # meets water is no rule.
                 # ...and not a conduit's hum: every eightieth tick of the game, and now and then by chance.
                 if sound in (mc.SOUND["kBlockConduitAmbient"], mc.SOUND["kBlockConduitAmbientShort"]):
+                    continue
+                # ...nor, in a step that says what it is about, sculk as it spreads: how much charge a death left
+                # is drawn, and so is where it goes from its second step on.
+                if about is not None and sound == mc.SOUND["kBlockSculkSpread"]:
                     continue
                 if sound in mc.SOUND.values() and (source == 4 or follow):
                     row(name, f"{sound} source {source} at {pos}")

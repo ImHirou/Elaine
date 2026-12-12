@@ -9,12 +9,12 @@
 //   CarpetBlock, MossyCarpetBlock (getUpdatedState, createTopperWithSideChance, setPlacedBy, its bone meal)
 //   LadderBlock, LilyPadBlock.mayPlaceOn, SnowLayerBlock, SporeBlossomBlock, PathBlock
 //   MultifaceBlock (canAttachTo, getStateForPlacement, isValidStateForPlacement, updateShape, canBeReplaced)
-//   MultifaceSpreader, its DefaultSpreaderConfig and its three SpreadTypes (the lichen's bone meal)
+//   MultifaceSpreader, its DefaultSpreaderConfig and its three SpreadTypes (the lichen's bone meal; the sculk
+//   vein's spreading is its catalyst's charge: server/sculk.cpp)
 //   HangingMossBlock (canStayAtPosition, getTip, its bone meal)
 //   ScaffoldingBlock (getDistance, isBottom, tick), ScaffoldingBlockItem.updatePlacementContext
 //
 // What is NOT here:
-//   * the sculk vein's spreading (SculkBehaviour: the catalyst's charge) - a vein is placed, and stays;
 //   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): there are no boats;
 //   * snow that falls (ServerLevel.tickPrecipitation): rain falls on no block yet. A layer melts by a light all the same;
 //   * the "build limit" message of a row of scaffolding that leaves the world.

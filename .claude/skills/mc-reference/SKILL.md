@@ -191,6 +191,15 @@ pseudo-code did not). Where a counter's first value matters, read the `dup_x1` i
   reads of another entity's attributes is in the client jar (`LivingEntityRenderer`, `Camera`, `BrushItem`,
   `Wolf`, `IronGolem`). What a codec makes of a wrong `attributes` tag (DataFixerUpper keeps what of a list it could
   read; a base of the wrong type is 0) is not in the bytecode: `tools/vanilla/command_probe.py -k attribute` asks.
+- **Fire** (26.3) does not tick at random: `FireBlock.onPlace` asks for a tick 30 to 39 ticks on and every tick asks for
+  the next. The game rule is `fire_spread_radius_around_player` (128; -1 everywhere, 0 nowhere - a fire then neither
+  ages nor goes out), asked by `ServerLevel.canSpreadFireAround`, which lava's random tick asks too - and that one runs
+  twice for a cell that is picked (`ServerLevel.tickChunk`: the block's `randomTick`, which is its fluid's, then the
+  fluid's own). What a block does to who is in it is collected by step and applied in the order of
+  `InsideBlockEffectType` (FREEZE, CLEAR_FREEZE, FIRE_IGNITE, LAVA_IGNITE, EXTINGUISH), with the hurts `runAfter` their
+  effect: a player in a fire is burnt at once and alight only when the fire has counted its twenty ticks of immunity up.
+  `FlintAndSteelDispenseItemBehavior` "succeeds" - and wears - with nothing to light: `pseudo` shows the jump past
+  `setSuccess(false)`, a vanilla server the event 1000.
 - **Collision shapes** are `VoxelShape`s: coordinates per axis and a bit a cell. `mcgen.py blockdata` writes both the
   boxes and that grid (`collision_grids`); most joined shapes have exactly the lines their boxes' faces cut, 42 of
   330 have more (a piston's head, a straw bed). `getFaceShape(direction)` is the layer of cells at 1e-7 inside

@@ -678,9 +678,34 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     EXPECT_EQ(hooks(blk::kLever), st::kHookShape | st::kHookRemoved);
     // A class that is not ported has none, whatever vanilla's does (a bell).
     EXPECT_EQ(hooks(blk::kBell), 0);
-    // Lava ticks at random in vanilla - it sets fire to what burns - and that tick is not ported.
+    // Lava ticks at random - it sets fire to what burns - whatever stands around it; water does not. Fire and soul
+    // fire: placed, shaped by what is beside them, and of the two only fire has a tick (it asks for it itself).
     EXPECT_TRUE(flags_of(blk::kLava) & st::kRandomTicks);
-    EXPECT_EQ(st::kRandom[blk::kLava] & st::kRandomTick, 0);
+    EXPECT_EQ(st::kRandom[blk::kLava] & (st::kRandomTick | st::kRandomAlways), st::kRandomTick | st::kRandomAlways);
+    EXPECT_EQ(st::kRandom[blk::kWater] & st::kRandomTick, 0);
+    EXPECT_EQ(hooks(blk::kFire), st::kHookShape | st::kHookPlace | st::kHookTick);
+    EXPECT_EQ(hooks(blk::kSoulFire), st::kHookShape | st::kHookPlace);
+    EXPECT_EQ(hooks(blk::kSculkCatalyst), st::kHookTick);
+    // What a block is to a fire: FireBlock.bootStrap's two numbers - how readily fire takes beside it, how readily
+    // it burns away - whether lava lights it, and the tags a fire asks of what it stands on. By hand, from the jar.
+    namespace fire = proto::gen::fire;
+    const auto burns = [](u32 s) { return fire::kOdds[world::block_of(static_cast<BlockState>(s))]; };
+    EXPECT_EQ(burns(blk::kOakPlanks).ignite, 5);
+    EXPECT_EQ(burns(blk::kOakPlanks).burn, 20);
+    EXPECT_EQ(burns(blk::kWhiteWool).ignite, 30);
+    EXPECT_EQ(burns(blk::kWhiteWool).burn, 60);
+    EXPECT_EQ(burns(blk::kTnt).ignite, 15);
+    EXPECT_EQ(burns(blk::kTnt).burn, 100);
+    EXPECT_EQ(burns(blk::kCoalBlock).burn, 5);
+    EXPECT_EQ(burns(blk::kStone).ignite + burns(blk::kStone).burn, 0);
+    EXPECT_TRUE(burns(blk::kOakPlanks).flags & fire::kIgnitedByLava);
+    EXPECT_FALSE(burns(blk::kStone).flags & fire::kIgnitedByLava);
+    EXPECT_TRUE(burns(blk::kSoulSand).flags & burns(blk::kSoulSoil).flags & fire::kSoulBase);
+    EXPECT_FALSE(burns(blk::kNetherrack).flags & fire::kSoulBase);
+    EXPECT_TRUE(burns(blk::kNetherrack).flags & burns(blk::kMagmaBlock).flags & fire::kInfiniburn);
+    EXPECT_FALSE(burns(blk::kStone).flags & fire::kInfiniburn);
+    EXPECT_TRUE(burns(blk::kStone).flags & fire::kStopsLavaFire);  // (#blocks_motion)
+    EXPECT_FALSE(burns(blk::kFire).flags & fire::kStopsLavaFire);
     // FallingBlock.isFree: air, a liquid, fire, what can be replaced.
     EXPECT_TRUE(st::kHooks[kAir] & st::kFallThrough);
     EXPECT_TRUE(st::kHooks[blk::kWater] & st::kFallThrough);

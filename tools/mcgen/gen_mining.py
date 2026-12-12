@@ -70,6 +70,9 @@ MINING_HOOKS = {
     ("playerWillDestroy", "PistonHeadBlock"): "kNone",
     ("destroy", "MovingPistonBlock"): "kNone",
     ("attack", "DragonEggBlock"): "kNone",
+    # BaseFireBlock.playerWillDestroy: a fire that is put out is heard (level event 1009), then Block's
+    # (Game::player_will_destroy, by the block's kind).
+    ("playerWillDestroy", "BaseFireBlock"): "kNone",
     # TurtleEggBlock.playerDestroy: Block's, then one egg fewer where the eggs were (decreaseEggs).
     ("playerDestroy", "TurtleEggBlock"): "kTurtleEgg",
 }

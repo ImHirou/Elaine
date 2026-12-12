@@ -2451,6 +2451,74 @@ namespace proto::gen {
                       f"inline constexpr unsigned short kFrame[{len(frame)}] = {{" +
                       ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in frame) +
                       "};  // " + ", ".join(m.split(":", 1)[1] for m in frame) + "\n}  // namespace conduit\n\n")
+    # FireBlock: the two maps its bootStrap fills (setFlammable puts a block into both), and what else a block is
+    # to a fire - by block id. getIgniteOdds / getBurnOdds answer nothing for a state that is waterlogged: of the
+    # blocks that burn that is "it holds a fluid", which server/fire.cpp asks (checked here).
+    fire_block = game["blocks"]["minecraft:fire"]
+    ignite, burn = fire_block["fields"]["igniteOdds"], fire_block["fields"]["burnOdds"]
+    if set(ignite) != set(burn) or not ignite or any(not 0 < v <= 255 for v in list(ignite.values()) + list(burn.values())):
+        die("FireBlock: igniteOdds and burnOdds are not two maps of the same blocks, each a byte - read FireBlock.bootStrap")
+    if tagged("fire") != {block_ids["minecraft:fire"], block_ids["minecraft:soul_fire"]} or \
+            game["blocks"]["minecraft:soul_fire"]["fields"]["fireDamage"] != 2.0 or fire_block["fields"]["fireDamage"] != 1.0:
+        die("#fire is not fire and soul fire, or they hurt by other than one and two points: read BaseFireBlock")
+    for name in ignite:
+        for s in blocks[name]["states"]:
+            if (s.get("properties", {}).get("waterlogged") == "true") != (cols["fluid_state"][s["id"]] != 0):
+                die(f"{name}: burns, and a state of it holds a fluid without being waterlogged (FireBlock.getBurnOdds)")
+    infiniburn = json.loads(vanilla.zip.read("data/minecraft/dimension_type/overworld.json")).get("infiniburn", "")
+    if not infiniburn.startswith("#minecraft:") or overworld_attributes.get("minecraft:gameplay/increased_fire_burnout") is not None:
+        die("the overworld's infiniburn is no tag, or the dimension itself has increased_fire_burnout: read FireBlock.tick")
+    fire_tags = (("kIgnitedByLava", None, "BlockBehaviour.Properties.ignitedByLava: lava sets fire to it (LavaFluid.isFlammable)"),
+                 ("kSoulBase", tagged("soul_fire_base_blocks"), "#soul_fire_base_blocks: a fire on it is soul fire"),
+                 ("kInfiniburn", tagged(infiniburn[11:]), f"{infiniburn}, the dimension type's: a fire on it does not go out"),
+                 ("kStopsLavaFire", tagged("blocks_lava_fire_spread"), "#blocks_lava_fire_spread: lava under it sets fire to nothing above"))
+    meal_table.append("// What a block is to a fire (server/fire.cpp): FireBlock's igniteOdds and burnOdds - how readily fire takes to a\n"
+                      "// place beside it, how readily it burns away - and the tags and settings a fire or lava asks, by block id.\n"
+                      "namespace fire {\nstruct Odds {\n    unsigned char ignite, burn, flags;\n};\n")
+    for i, (cname, _, why) in enumerate(fire_tags):
+        meal_table.append(f"inline constexpr unsigned char {cname} = {1 << i};  // {why}\n")
+    meal_table.append(f"inline constexpr Odds kOdds[{len(ext_blocks)}] = {{\n")
+    for b in ext_blocks:
+        f = sum(1 << i for i, (_, members, _) in enumerate(fire_tags)
+                if (b["id"] in members if members is not None else game["blocks"][b["name"]]["settings"]["ignitedByLava"]))
+        meal_table.append(f"    {{{ignite.get(b['name'], 0)}, {burn.get(b['name'], 0)}, {f}}},  // {b['name'].split(':', 1)[1]}\n")
+    # EnvironmentAttributes.INCREASED_FIRE_BURNOUT: a biome's (asked of the cell of four blocks the fire is in).
+    burnout = []
+    for i, biome in enumerate(biome_names):
+        attributes = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{biome.split(':', 1)[-1]}.json")).get("attributes", {})
+        value = attributes.get("minecraft:gameplay/increased_fire_burnout", False)
+        if not isinstance(value, bool):
+            die(f"biome {biome}: increased_fire_burnout is {value!r}, not a plain boolean")
+        if value:
+            burnout.append(i)
+    if not burnout:
+        die("no biome has gameplay/increased_fire_burnout: read FireBlock.tick again")
+    meal_table.append("};\n// The biomes whose gameplay/increased_fire_burnout is true: a fire there burns out sooner and spreads less.\n"
+                      f"inline constexpr unsigned short kBurnoutBiomes[{len(burnout)}] = {{" + ", ".join(map(str, burnout)) +
+                      "};\n}  // namespace fire\n\n")
+    # SculkSpreader, SculkBlock, SculkVeinBlock (server/sculk.cpp): the tags a charge asks, as block ids, and what
+    # grows on sculk - a sensor, a shrieker that summons nothing - dry and in water.
+    grown = {}
+    for cname, name in (("kSensor", "minecraft:sculk_sensor"), ("kShrieker", "minecraft:sculk_shrieker")):
+        default = next(s for s in blocks[name]["states"] if s["id"] == default_of(name))["properties"]
+        if default.get("waterlogged") != "false" or default.get("can_summon", "false") != "false":
+            die(f"{name}: its default state is waterlogged, or summons - read SculkBlock.getRandomGrowthState")
+        wet = [s["id"] for s in blocks[name]["states"] if s["properties"] == {**default, "waterlogged": "true"}]
+        if len(wet) != 1:
+            die(f"{name}: no one state that is its default with water in it")
+        grown[cname] = (default_of(name), wet[0])
+    meal_table.append("// What a charge of sculk asks of the blocks around it (server/sculk.cpp), by block id: #sculk_replaceable -\n"
+                      "// what a vein turns into sculk - and #sculk_growth_inhibitors, which keep sensors from growing near them.\n"
+                      "// And what grows on sculk, as SculkBlock.getRandomGrowthState makes it: dry, and with water in it.\n"
+                      "namespace sculk {\n")
+    for cname, tag in (("kReplaceable", "sculk_replaceable"), ("kGrowthInhibitors", "sculk_growth_inhibitors")):
+        members = sorted(tagged(tag))
+        if not members:
+            die(f"#{tag} is empty: read SculkVeinBlock.attemptPlaceSculk and SculkBlock.canPlaceGrowth again")
+        meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" + ", ".join(map(str, members)) + "};\n")
+    for cname, (dry, wet) in grown.items():
+        meal_table.append(f"inline constexpr unsigned short {cname} = {dry}, {cname}Wet = {wet};\n")
+    meal_table.append("}  // namespace sculk\n\n")
     if sum(1 for x in ext_blocks if (ported_of[x["name"]] or (None,))[0] == "kCoralBlock") != len(tagged("coral_blocks")):
         die("#coral_blocks holds a block that is no CoralBlock: a sea pickle reads the tag off the kind")
     if no_bone_meal:

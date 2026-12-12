@@ -13,6 +13,6 @@ as a pure function that is handed its draws); the game changes it through `Game:
 `reset_weather_cycle` only, and the two levels move in `Game::tick_weather` and nowhere else - a client is told
 each step there. "Does it rain" is `Game::raining()` / `thundering()` (the levels, as `Level.isRaining` asks them),
 never the flags of `Weather`. What rain takes from the sky's light is `sky_darken`'s (`clock.cpp`), brought up to
-date once a tick (`update_sky_brightness`). What rain does to a block or an entity is not written yet: it begins
-with one `Level.isRainingAt` for all who ask. New behaviour gets its steps in `command_probe.py`, section
+date once a tick (`update_sky_brightness`). Where rain falls is `Game::raining_at` (`Level.isRainingAt`),
+for all who ask: a fire's tick (`server/fire.cpp`), and - through `phys::World::rains_at`, set only while it rains - whatever burns (`Entity.isInRain`). The rest of what rain does to a block or an entity is not written yet, and begins there. New behaviour gets its steps in `command_probe.py`, section
 `weather` - with durations said, or fewer ticks watched than the least that is drawn (12000).

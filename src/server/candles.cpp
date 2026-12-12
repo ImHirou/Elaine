@@ -8,8 +8,6 @@
 //   CakeBlock (useItemOn: the candle; eat), FlintAndSteelItem.useOn, FireChargeItem.useOn
 //
 // What is NOT here:
-//   * fire. Flint and steel and a fire charge light a candle, and where vanilla would set fire to the block
-//     that was clicked they do nothing: FireBlock is not ported (it goes out in the rain, which falls on no block yet);
 //   * a campfire (CampfireBlock.canLight): its class is not ported;
 //   * the smoke of a candle that is put out: Level.addParticle, which a server does not send.
 #include "server/game.hpp"
@@ -117,25 +115,32 @@ bool Game::candle_on_cake(u32 pi, BlockPos pos, const ItemStack& held, u32 hand)
     return true;
 }
 
-// FlintAndSteelItem.useOn / FireChargeItem.useOn, as far as they light a candle (CandleBlock.canLight: not lit,
-// not wet; CandleCakeBlock.canLight: not lit).
+// FlintAndSteelItem.useOn / FireChargeItem.useOn: a candle that can be lit is (CandleBlock.canLight: not lit,
+// not wet; CandleCakeBlock.canLight: not lit); else a fire where the clicked face looks, if one can be there
+// (BaseFireBlock.canBePlacedAt, getState: server/fire.cpp); else nothing - FAIL, which swings no arm.
 Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& held) {
     const BlockState state = state_for_client(u.pos);
     const BlockInfo& info = world::block_info_of(state);
     const bool candle = info.kind == block_kind::kCandle && !world::fluid_of(state);
-    if (!(candle || info.kind == block_kind::kCandleCake) || candle_lit(state, info)) return Used::kPass;
-    const double x = u.pos.x + 0.5, y = u.pos.y + 0.5, z = u.pos.z + 0.5;
+    const bool lights = (candle || info.kind == block_kind::kCandleCake) && !candle_lit(state, info);
+    // What is lit, where, and as what: the candle - or the fire, in the block the face looks into.
+    const BlockPos at = lights ? u.pos
+                               : BlockPos{u.pos.x + world::kStepX[u.direction], u.pos.y + world::kStepY[u.direction],
+                                          u.pos.z + world::kStepZ[u.direction]};
+    if (!lights && !fire_can_be_placed_at(at)) return Used::kPass;
+    const BlockState lit = lights ? with_lit(state, info, true) : fire_state(at);
+    const double x = at.x + 0.5, y = at.y + 0.5, z = at.z + 0.5;
     if (held.info().kind == gen::item_kind::kFlintAndSteel) {
         // "level.playSound(player, pos, FLINTANDSTEEL_USE, BLOCKS, 1.0F, random.nextFloat() * 0.4F + 0.8F)": its own
         // client made the sound.
         play_sound(gen::sound::kItemFlintandsteelUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f, random_float() * 0.4f + 0.8f, pi);
-        set_block(u.pos, with_lit(state, info, true));
+        set_block(at, lit);
         hurt_and_break(pi, u.hand, 1);
     } else {
         // FireChargeItem.playSound: to everybody; "itemStack.shrink(1)" - a creative player's too.
         play_sound(gen::sound::kItemFirechargeUse, cb::Sound::kSourceBlocks, x, y, z, 1.0f,
                    (random_float() - random_float()) * 0.2f + 1.0f);
-        set_block(u.pos, with_lit(state, info, true));
+        set_block(at, lit);
         ItemStack& in_hand = u.hand == 0 ? players_[pi].menu.inv.selected_item() : players_[pi].menu.inv.items[inv::kOffhand];
         in_hand.shrink(1);
         touch_inventory(pi);
