@@ -89,6 +89,9 @@ constexpr unsigned char kBubbleVectors[] = {
 constexpr unsigned char kSnowVectors[] = {
 #embed "data/physics_snow.bin"
 };
+constexpr unsigned char kCauldronVectors[] = {
+#embed "data/physics_cauldrons.bin"
+};
 constexpr unsigned char kOrbVectors[] = {
 #embed "data/physics_orbs.bin"
 };
@@ -894,6 +897,32 @@ TEST(Physics, ReplaysThePowderSnowAVanillaServerRecorded) {
             ++failed;
             ADD_FAILURE() << scenarios[i].name << (lazily ? " (what may rest resting): " : ": ") << diffs[i];
         }
+        std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
+    }
+}
+
+// Cauldrons, to what is in them (physics_probe.py: the scenarios named block_cauldron_): water and snow put a fire
+// out - what is in the cauldron's shape with what it holds, at the first level too - lava lights one and burns an
+// item up, and what lies or stands on the rim is in none of it.
+TEST(Physics, ReplaysTheCauldronsAVanillaServerRecorded) {
+    for (const bool lazily : {false, true}) {
+        Ticking ticking;
+        const std::vector<Scenario> scenarios = load_vectors(ticking, kCauldronVectors);
+        ASSERT_GE(scenarios.size(), 14u);
+        std::vector<std::string> diffs;
+        u64 rested = 0;
+        replay(scenarios, ticking, diffs, lazily, &rested);
+        u32 states = 0, failed = 0, gone = 0;
+        for (usize i = 0; i < scenarios.size(); ++i) {
+            for (const Entity& e : scenarios[i].entities) {
+                states += static_cast<u32>(e.states.size());
+                gone += e.states.back().gone;
+            }
+            if (diffs[i].empty()) continue;
+            ++failed;
+            ADD_FAILURE() << scenarios[i].name << (lazily ? " (what may rest resting): " : ": ") << diffs[i];
+        }
+        EXPECT_GE(gone, 1u) << "no item burned up in a cauldron of lava: the recording is of something else";
         std::printf("            %zu scenarios, %u recorded states, %u scenarios differ\n", scenarios.size(), states, failed);
     }
 }

@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1233 blocks today. This file is that list, block class by block class,
+of what is **done**: 1238 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -119,7 +119,7 @@ Needs: Menus over containers, recipes, a furnace's tick, primed TNT and explosio
 - [x] **TntBlock** (1) - `dropFromExplosion`, `neighborChanged`, `onPlace`, `onProjectileHit`, `playerWillDestroy`, `useItemOn`, `wasExploded`  
   tnt
 
-## 2. Shapes: a state from how the block is placed and what stands beside it (306 of 307 blocks)
+## 2. Shapes: a state from how the block is placed and what stands beside it (307 of 307 blocks)
 
 Needs: BlockPlaceContext - the clicked face and where on it, the player's look, a block replaced by more of itself - and `updateShape` for every neighbour change are there (`server/block_shapes.cpp`: slabs, stairs, fences, panes, walls, lanterns, chains). What is left has a rule of its own: a path that turns to dirt, a pumpkin that makes a golem, what grows on the faces of other blocks.
 
@@ -167,7 +167,7 @@ Needs: BlockPlaceContext - the clicked face and where on it, the player's look, 
   resin_clump
 - [x] **PathBlock** (1) - `canSurvive`, `getStateForPlacement`, `tick`, `updateShape`  
   dirt_path
-- [ ] **PointedDripstoneBlock** (1) - `canSurvive`, `fallOn`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
+- [x] **PointedDripstoneBlock** (1) - `canSurvive`, `fallOn`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
   pointed_dripstone
 - [x] **SculkVeinBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `updateShape`  
   sculk_vein
@@ -266,7 +266,7 @@ Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: 
 - [x] **ScaffoldingBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   scaffolding
 
-## 5. Fluids (49 of 53 blocks)
+## 5. Fluids (53 of 53 blocks)
 
 Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidState`, `SimpleWaterloggedBlock`), buckets.
 
@@ -284,13 +284,13 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   tube_coral, brain_coral, bubble_coral, fire_coral, horn_coral
 - [x] **CoralWallFanBlock** (5) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   tube_coral_wall_fan, brain_coral_wall_fan, bubble_coral_wall_fan, fire_coral_wall_fan, horn_coral_wall_fan
-- [ ] **LayeredCauldronBlock** (2) - `entityInside`, `getAnalogOutputSignal`, `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
+- [x] **LayeredCauldronBlock** (2) - `entityInside`, `getAnalogOutputSignal`, `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   water_cauldron, powder_snow_cauldron
 - [x] **LiquidBlock** (2) - `getDrops`, `getFluidState`, `isRandomlyTicking`, `neighborChanged`, `onPlace`, `randomTick`, `tick`, `updateShape`  
   water, lava
 - [x] **BubbleColumnBlock** (1) - `canSurvive`, `entityInside`, `getFluidState`, `tick`, `updateShape`  
   bubble_column
-- [ ] **CauldronBlock** (1) - `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
+- [x] **CauldronBlock** (1) - `handlePrecipitation`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   cauldron
 - [x] **ConduitBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `updateShape`  
   conduit
@@ -300,7 +300,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
   kelp
 - [x] **KelpPlantBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `getCloneItemStack`, `getFluidState`, `getStateForPlacement`, `tick`, `updateShape`  
   kelp_plant
-- [ ] **LavaCauldronBlock** (1) - `entityInside`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
+- [x] **LavaCauldronBlock** (1) - `entityInside`, `getAnalogOutputSignal`, `hasAnalogOutputSignal`, `tick`, `useItemOn`  
   lava_cauldron
 - [x] **MangrovePropaguleBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `randomTick`, `updateShape`  
   mangrove_propagule

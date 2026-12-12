@@ -103,6 +103,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     const u32 old_block = world::block_of(old), new_block = world::block_of(state);
     const world::BlockInfo& was = world::block_info(old_block);
     const world::BlockInfo& now = world::block_info(new_block);
+    if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron)) note_cauldron(pos.x >> 4, pos.z >> 4);
     // A block entity that went with the old block: its entry stays (dead, and empty) until the
     // menus that are open on it have been closed.
     u32 gone_kind = block_kind::kPlain, gone = 0;
@@ -781,6 +782,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;     // dead, out of water
         case block_kind::kDriedGhast: tick_dried_ghast(state, pos); break;                              // server/statues.cpp
         case block_kind::kSpeleothem: tick_speleothem(state, world::block_info_of(state), pos); break;  // server/speleothems.cpp
+        case block_kind::kCauldron: tick_cauldron(state, pos); break;                                   // server/cauldrons.cpp
         default: tick_redstone(state, world::block_info_of(state), pos); break;                         // server/redstone.cpp
     }
 }

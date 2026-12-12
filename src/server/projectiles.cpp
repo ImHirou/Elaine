@@ -439,7 +439,7 @@ void Game::shot_took_fire(u32 slot, const double began[3]) {
     if (UNLIKELY(body.melted)) {
         const BlockPos at{body.melt_at[0], body.melt_at[1], body.melt_at[2]};
         body.melted = false;
-        break_block(at, false);
+        melt(at);
     }
     movers_[slot].body.freezes = 0, movers_[slot].body.ignited = false;
 }

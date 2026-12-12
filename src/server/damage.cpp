@@ -820,8 +820,8 @@ bool Game::tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, boo
     const double landed_distance = body.landed_distance;
     const u32 freezes = body.freezes;
     const bool in_powder_snow = body.in_powder_snow, ignited = body.ignited;
-    if (UNLIKELY(body.melted))  // PowderSnowBlock: what burns in it melts it ("level.destroyBlock(pos, false)")
-        break_block({body.melt_at[0], body.melt_at[1], body.melt_at[2]}, false);
+    if (UNLIKELY(body.melted))  // powder snow, a cauldron: what burns in it melts it, takes a level of it
+        melt({body.melt_at[0], body.melt_at[1], body.melt_at[2]});
     const bool stepped = body.stepped;
     const BlockPos stepped_at{body.stepped_at[0], body.stepped_at[1], body.stepped_at[2]};
     body.stepped = false;

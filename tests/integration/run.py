@@ -15640,6 +15640,263 @@ def a_sulfur_spike_grows(srv: Server):
     assert not [p for p in seen if p[0] == 12 and p[2] == 11], seen
 
 
+def cauldron_start(srv: Server) -> tuple:
+    """Alice, an operator, and what she does with a cauldron: sets blocks by command, takes things into her
+    hotbar - emptied first, each into the next slot - and clicks with what is in a slot of it."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    seq = [0]
+
+    def put(pos: tuple, line: str) -> dict:
+        return run_command(a, f"setblock {pos[0]} {pos[1]} {pos[2]} {line}")["blocks"]
+
+    def take(*things: str) -> None:
+        run_command(a, "clear Alice")
+        for thing in things:
+            run_command(a, f"give Alice {thing}")
+        hold(a, 0)
+        collect(a, ticks=2)
+
+    def hit(pos: tuple, slot: int = 0) -> dict:
+        seq[0] += 1
+        hold(a, slot)
+        a.sounds.clear()
+        click(a, pos, 1, seq[0])
+        return collect(a)
+    return a, put, take, hit
+
+
+@test(gamemode="survival")
+def cauldrons(srv: Server):
+    """What is used on a cauldron (CauldronInteractions): a bucket of water, of lava, of powder snow fills it and an
+    empty one takes it back - a whole cauldron only; a bottle of water is a level, a glass bottle takes one; water
+    washes the dye off leather, the last pattern off a banner and the colour off a shulker box, a level each;
+    lava and snow go into no cauldron that is under water. A comparator reads the level."""
+    a, put, take, hit = cauldron_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    at = (8, -60, 11)
+    empty, water, lava, snow = B["kCauldron"], B["kWaterCauldron"], B["kLavaCauldron"], B["kPowderSnowCauldron"]   # (level 1)
+    heard = lambda: [x[0] for x in a.sounds]
+    put(at, "cauldron")
+    # The three buckets: in, and - with the bucket that is left - out again.
+    for name, bucket, full, poured, filled in (
+            ("water_bucket", "kWaterBucket", water + 2, "kItemBucketEmpty", "kItemBucketFill"),
+            ("lava_bucket", "kLavaBucket", lava, "kItemBucketEmptyLava", "kItemBucketFillLava"),
+            ("powder_snow_bucket", "kPowderSnowBucket", snow + 2, "kItemBucketEmptyPowderSnow", "kItemBucketFillPowderSnow")):
+        take(name)
+        assert hit(at).get(at) == full and a.slots[36] == plain("kBucket") and heard() == [S[poured]], (bucket, a.slots[36], heard())
+        assert hit(at).get(at) == empty and a.slots[36] == plain(bucket) and heard() == [S[filled]], (bucket, a.slots[36], heard())
+    # An empty bucket takes a whole cauldron of water or snow, never a part of one; a cauldron of lava is always whole.
+    take("bucket")
+    for part in ("water_cauldron[level=2]", "powder_snow_cauldron[level=1]"):
+        was = put(at, part)[at]
+        assert hit(at).get(at, was) == was and a.slots[36] == plain("kBucket"), part
+    # A glass bottle takes a level - a bottle of water - and such a bottle is a level: three of each.
+    put(at, "water_cauldron[level=3]")
+    take("glass_bottle 3")
+    assert hit(at).get(at) == water + 1 and heard() == [S["kItemBottleFill"]], heard()
+    assert a.slots[36] == plain("kGlassBottle", 2) and a.slots[37][0] == I["kPotion"] and "kPotionContents" in a.slots[37][2], a.slots[36:39]
+    assert hit(at).get(at) == water and hit(at).get(at) == empty
+    assert [x[0] if x else None for x in a.slots[36:39]] == [I["kPotion"]] * 3, a.slots[36:40]
+    assert hit(at).get(at) == water and a.slots[36] == plain("kGlassBottle") and heard() == [S["kItemBottleEmpty"]], heard()
+    assert hit(at, 1).get(at) == water + 1 and hit(at, 2).get(at) == water + 2
+    assert a.slots[36:39] == [plain("kGlassBottle")] * 3, a.slots[36:39]      # (each where its bottle of water was)
+    # Leather is washed of its dye, a banner of its last pattern, a shulker box of its colour: a level each.
+    take("leather_boots[dyed_color=255]", 'white_banner[banner_patterns=[{pattern:"minecraft:creeper",color:"red"},{pattern:"minecraft:skull",color:"blue"}]] 2',
+         'red_shulker_box[container=[{slot:0,item:{id:"minecraft:stone"}}]]')
+    assert a.slots[36][2].get("kDyedColor") == 255 and len(a.slots[37][2]["kBannerPatterns"]) == 2, a.slots[36:39]
+    assert hit(at, 0).get(at) == water + 1 and a.slots[36] == plain("kLeatherBoots"), a.slots[36]
+    assert hit(at, 1).get(at) == water, a.slots[36:40]
+    assert a.slots[37][1] == 1 and len(a.slots[37][2]["kBannerPatterns"]) == 2, a.slots[37]
+    assert a.slots[39][:2] == (I["kWhiteBanner"], 1) and len(a.slots[39][2]["kBannerPatterns"]) == 1, a.slots[39]
+    assert hit(at, 2).get(at) == empty, a.slots[36:40]
+    assert a.slots[38][:2] == (I["kShulkerBox"], 1) and "kContainer" in a.slots[38][2], a.slots[38]
+    # Under water: lava and snow stay in their buckets ("CONSUME"), water goes in.
+    over = (at[0], at[1] + 1, at[2])
+    for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1)):       # (a basin: the water stays where it is put)
+        put((over[0] + dx, over[1], over[2] + dz), "glass")
+    put(over, "water")
+    take("lava_bucket", "powder_snow_bucket", "water_bucket")
+    assert hit(at, 0).get(at, empty) == empty and hit(at, 1).get(at, empty) == empty, "lava or snow went into a cauldron under water"
+    assert a.slots[36:38] == [plain("kLavaBucket"), plain("kPowderSnowBucket")], a.slots[36:39]
+    assert hit(at, 2).get(at) == water + 2
+    run_command(a, f"fill {over[0] - 1} {over[1]} {over[2] - 1} {over[0] + 1} {over[1]} {over[2] + 1} air")
+    # A comparator: the level of water or snow, three for lava, nothing for an empty one.
+    run_command(a, "kill @e[type=item]")
+    put((at[0] + 1, at[1], at[2]), "comparator[facing=west]")
+    seen = put((at[0] + 2, at[1], at[2]), "redstone_wire")
+    wire = (at[0] + 2, at[1], at[2])
+    for block, power in (("water_cauldron[level=3]", 3), ("lava_cauldron", 3), ("powder_snow_cauldron[level=2]", 2), ("water_cauldron[level=1]", 1),
+                         ("cauldron", 0)):
+        seen.update(put(at, block))
+        seen.update(collect(a, ticks=4))
+        assert seen.get(wire) == line(power), (block, seen.get(wire), line(power))
+
+
+@test()
+def what_burns_in_a_cauldron(srv: Server):
+    """What is on fire in a cauldron of water is put out and takes a level of it; in one of powder snow it leaves
+    water, a level lower; a cauldron of lava burns what is in it - and none of it does anything to what stands on
+    its rim (LayeredCauldronBlock / LavaCauldronBlock.entityInside, by the shape of what the cauldron holds)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    water, snow, empty = B["kWaterCauldron"], B["kPowderSnowCauldron"], B["kCauldron"]
+    burning = "{Fire:400s,NoGravity:0b}"
+    # (An armor stand is half a block wide: it stands on the cauldron's floor, a quarter of a block up.)
+    for x, block, left in ((6, "water_cauldron[level=3]", water + 1), (8, "water_cauldron[level=1]", empty),
+                           (10, "powder_snow_cauldron[level=3]", water + 1), (12, "powder_snow_cauldron[level=1]", empty)):
+        put((x, -60, 11), block)
+        seen = run_command(a, f"summon armor_stand {x}.5 -59.7 11.5 {burning}")["blocks"]
+        if seen.get((x, -60, 11)) != left:
+            until(a, lambda ch: ch.get((x, -60, 11)) == left, ticks=20)
+    # ...and that was all: each is out, and takes no more of it.
+    assert collect(a, ticks=10) == {}
+    FLAGS = 0
+    assert all(not (e.data.get(FLAGS, (0, 0))[1] & 1) for e in of_type(a, "kArmorStand").values()), "one still burns"
+    run_command(a, "kill @e[type=armor_stand]")
+    # Lava: a stone thrown in burns up; one that lies on the rim does not.
+    put((6, -60, 6), "lava_cauldron")
+    put((10, -60, 6), "lava_cauldron")
+    # ...and an item that burns takes a level of water as anything does.
+    put((8, -60, 6), "water_cauldron[level=2]")
+    seen = run_command(a, 'summon item 8.5 -59.5 6.5 {Fire:200s,Item:{id:"minecraft:gravel",count:1}}')["blocks"]
+    if seen.get((8, -60, 6)) != water:
+        until(a, lambda ch: ch.get((8, -60, 6)) == water, ticks=20)
+    run_command(a, 'summon item 6.5 -59.5 6.5 {Item:{id:"minecraft:stone",count:1}}')
+    run_command(a, 'summon item 10.5 -58.9 6.1 {Item:{id:"minecraft:dirt",count:1}}')
+    if items_of(a, "kStone"):
+        until(a, lambda ch: not items_of(a, "kStone"), ticks=60)
+    collect(a, ticks=40)
+    assert len(items_of(a, "kDirt")) == 1, "what lies on the rim of a cauldron of lava burnt"
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def rain_fills_a_cauldron(srv: Server):
+    """In the rain a cauldron under the open sky fills, level by level, to the brim (ServerLevel.tickPrecipitation,
+    CauldronBlock / LayeredCauldronBlock.handlePrecipitation); one with a roof over it stays empty, and so does
+    one of lava."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    water = B["kWaterCauldron"]
+    open_, roofed, hot = (8, -60, 11), (10, -60, 11), (12, -60, 11)
+    seen = put(open_, "cauldron")
+    put(roofed, "cauldron")
+    put((roofed[0], roofed[1] + 3, roofed[2]), "stone")
+    put(hot, "lava_cauldron")
+    # No rain: nothing.
+    assert collect(a, ticks=60) == {}
+    run_command(a, "weather rain")
+
+    def filled(ch: dict) -> bool:
+        assert not {roofed, hot} & set(ch), ch
+        seen.update(ch)
+        return seen.get(open_) == water + 2
+
+    until(a, filled, ticks=6000)
+    assert collect(a, ticks=100) == {}, "a full cauldron in the rain"
+
+
+@test()
+def pointed_dripstone(srv: Server):
+    """Pointed dripstone is a speleothem as the sulfur spike is - as thick as its place in its column says, and it
+    falls when what it hangs from goes - and its tip, standing, hurts what falls onto it the more
+    (PointedDripstoneBlock.fallOn: two and a half blocks further, twice over)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    stone = B["kPointedDripstone"]            # a tip that points up, dry (`thickness` x 4, `vertical_direction` x 2, `waterlogged`)
+    MERGE, TIP, FRUSTUM, MIDDLE, BASE = range(5)
+
+    def is_(thickness: int, down: bool = False) -> int:
+        return stone + 4 * (thickness - 1) + (2 if down else 0)
+
+    hold(0, "kPointedDripstone")
+    look(a, 0.0, 30.0)
+    settle(a)
+    seen = {}
+    for y in (-61, -60, -59, -58):
+        seen.update(hit((8, y, 11)))
+    assert [seen.get((8, y, 11)) for y in (-60, -59, -58, -57)] == [is_(BASE), is_(MIDDLE), is_(FRUSTUM), is_(TIP)], seen
+    # One that hangs falls with what held it, and is heard to break where it lands (LevelEvent 1045).
+    put((12, -55, 11), "stone")
+    put((12, -56, 11), "pointed_dripstone[vertical_direction=down]")
+    events = len(a.level_events)
+    put((12, -55, 11), "air")
+    until(a, lambda ch: bool(items_of(a, "kPointedDripstone")), ticks=40)
+    assert [e[0] for e in a.level_events[events:] if e[0] in (1045, 1052)] == [1045], a.level_events[events:]
+    # A pig that comes down three blocks onto a tip: (3 + 2.5) x 2 - 3 points, and a sting it is.
+    put((4, -60, 11), "pointed_dripstone")
+    hits = len(a.damage_events)
+    run_command(a, "summon pig 4.5 -56 11.5 {NoAI:1b}")
+    if len(a.damage_events) == hits:
+        until(a, lambda ch: len(a.damage_events) > hits, ticks=40)
+    (pig,) = of_type(a, "kPig")
+    assert a.damage_events[hits][:2] == (pig, mc.DAMAGE_TYPE["minecraft:stalagmite"]), a.damage_events[hits:]
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def dripstone_drips(srv: Server):
+    """A stalactite of pointed dripstone drips what is over the block it hangs from: water fills a cauldron under
+    its tip, level by level, and lava an empty one; mud up there dries to clay; nothing drips through a block in
+    the way, and nothing from under a dry block. Under dripstone with water over it, it grows."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    water, lava, empty = B["kWaterCauldron"], B["kLavaCauldron"], B["kCauldron"]
+    drip = "pointed_dripstone[vertical_direction=down]"
+    seen = {}
+
+    def set_(pos: tuple, block: str) -> None:       # (at this speed things happen while a command is answered)
+        seen.update(put(pos, block))
+
+    def hang(x: int, over: str, root: str = "stone", length: int = 2) -> None:
+        """A stalactite at (x, 11), under a block of `root` with `over` on it - kept in by a ring of stone."""
+        seen.update(run_command(a, f"fill {x - 1} -52 10 {x + 1} -52 12 stone")["blocks"])
+        set_((x, -53, 11), root)
+        set_((x, -52, 11), over)
+        for k in range(length):
+            set_((x, -54 - k, 11), drip)
+
+    # (Blocks apart by four: a chunk is sixteen wide, and the spawn's is the one that ticks for sure.)
+    hang(2, "water")
+    hang(6, "lava")
+    hang(10, "water")
+    hang(14, "air")
+    events = len(a.level_events)
+    for x in (2, 6, 10, 14):
+        set_((x, -60, 11), "cauldron")
+    set_((10, -58, 11), "stone")             # in the way
+    set_((6, -52, 7), "mud")
+    set_((6, -53, 7), "stone")
+    set_((6, -54, 7), drip)
+
+    def done(ch: dict) -> bool:
+        seen.update(ch)
+        assert seen.get((10, -60, 11), empty) == empty and seen.get((14, -60, 11), empty) == empty, seen
+        return seen.get((2, -60, 11)) == water + 2 and seen.get((6, -60, 11)) == lava and seen.get((6, -52, 7)) == B["kClay"]
+
+    if not done({}):
+        until(a, done, ticks=3000)
+    kinds = {e[0] for e in a.level_events[events:]}
+    assert {1504, 1046, 1047} <= kinds, kinds
+    assert (1504, (2, -55, 11), 0, False) in a.level_events[events:], "the drop is seen at the tip"
+    # Growth: under a block of dripstone with water over it - itself, or the one that stands under it.
+    run_command(a, "fill 0 -60 4 15 -50 12 air")
+    seen.clear()
+    hang(8, "water", root="dripstone_block", length=1)
+    grown = {}
+
+    def grew(ch: dict) -> bool:
+        grown.update({p: v for p, v in (seen | ch).items() if p[0] == 8 and p[2] == 11 and p[1] < -54})
+        return bool(grown)
+
+    if not grew({}):
+        until(a, grew, ticks=3000)
+    states = range(B["kPointedDripstone"] - 5, B["kPointedDripstone"] + 15)
+    assert all(v in states for v in grown.values()), grown
+
+
 def main() -> int:
     global EXE
     ap = argparse.ArgumentParser()

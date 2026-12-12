@@ -129,7 +129,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2288,6 +2288,115 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (speed(0), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 8, 6), "minecraft:air"),
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- cauldrons (server/cauldrons.cpp): what is used on one, what burns in one, what a comparator reads, the rain
+    section("cauldrons")
+    if console and wanted():
+        at = place(71)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        for slot, item in enumerate(("kCauldron", "kWaterBucket", "kLavaBucket", "kPowderSnowBucket", "kBucket", "kGlassBottle")):
+            b.give(36 + slot, item, 1)
+        for slot in (6, 7, 8):
+            b.give(36 + slot, None)
+        idle(3)
+        console(f'give {name_b} potion[potion_contents={{potion:"minecraft:water"}}]')
+        console(f"give {name_b} leather_boots[dyed_color=255]")
+        console(f'give {name_b} white_banner[banner_patterns=[{{pattern:"minecraft:creeper",color:"red"}}]]')
+        idle(3)
+        pot = at(0, 1, 3)
+        C = {k: mc.BLOCK[k] for k in ("kCauldron", "kWaterCauldron", "kLavaCauldron", "kPowderSnowCauldron")}
+        step("B sets a cauldron and empties a bucket of water into it", ticks=4,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), lock.sync(), b.select(1), b.use(pot)))
+        step("...and takes it back with an empty one", lambda: (b.select(4), b.use(pot)), ticks=4)
+        step("lava in, and out", lambda: (b.select(2), b.use(pot), lock.sync(), b.select(4), b.use(pot)), ticks=4)
+        step("powder snow in, and out", lambda: (b.select(3), b.use(pot), lock.sync(), b.select(4), b.use(pot)), ticks=4)
+        step("a bottle of water, three times: a level each", ticks=4,
+             action=lambda: (b.select(6), [(b.use(pot), lock.sync()) for _ in range(3)]))
+        step("a glass bottle, three times: empty", lambda: (b.select(5), [(b.use(pot), lock.sync()) for _ in range(3)]), ticks=4)
+        step("an empty bucket at a cauldron that is not full: nothing", ticks=4,
+             action=lambda: (setblock(pot, "minecraft:water_cauldron[level=2]"), lock.sync(), b.select(4), b.use(pot)))
+        step("dyed boots and a banner with a pattern are washed in it: empty", ticks=4,
+             action=lambda: (b.select(7), b.use(pot), lock.sync(), b.select(8), b.use(pot)))
+        step("a red shulker box is washed in a full one: a level less", ticks=4,
+             action=lambda: (b.give(36 + 6, None), lock.sync(), console(f"give {name_b} red_shulker_box"), lock.sync(),
+                             setblock(pot, "minecraft:water_cauldron[level=3]"), lock.sync(), b.select(6), b.use(pot)))
+        step("water over an empty one: lava and snow stay in their buckets, water goes in", ticks=4,
+             action=lambda: (setblock(pot, "minecraft:cauldron"), [setblock(at(dx, 2, 3 + dz), "minecraft:glass")
+                                                                   for dx, dz in ((-1, 0), (1, 0), (0, -1), (0, 1))],
+                             setblock(at(0, 2, 3), "minecraft:water"), lock.sync(), b.select(2), b.use(pot), lock.sync(), b.select(3),
+                             b.use(pot), lock.sync(), b.select(1), b.use(pot)))
+        step("a comparator behind each kind of cauldron", ticks=8,
+             action=lambda: (fill(at(-1, 2, 2), at(1, 2, 4), "minecraft:air"), setblock(pot, "minecraft:air"),
+                             [(setblock(at(-4 + 2 * k, 1, 5), what), setblock(at(-4 + 2 * k, 1, 4), "minecraft:comparator[facing=south]"),
+                               setblock(at(-4 + 2 * k, 1, 3), "minecraft:redstone_wire"))
+                              for k, what in enumerate(("minecraft:cauldron", "minecraft:water_cauldron[level=1]",
+                                                        "minecraft:water_cauldron[level=3]", "minecraft:lava_cauldron",
+                                                        "minecraft:powder_snow_cauldron[level=2]"))]))
+        step("what burns in a cauldron of water, and in one of snow, is put out and takes a level", ticks=12,
+             action=lambda: (fill(at(-5, 1, 1), at(5, 3, 6), "minecraft:air"), setblock(at(-2, 1, 4), "minecraft:water_cauldron[level=3]"),
+                             setblock(at(0, 1, 4), "minecraft:water_cauldron[level=1]"),
+                             setblock(at(2, 1, 4), "minecraft:powder_snow_cauldron[level=3]"), lock.sync(),
+                             [console("summon minecraft:armor_stand {} {} {} {{Fire:400s}}".format(x + 0.5, at(0, 1, 4)[1] + 0.3, at(0, 1, 4)[2] + 0.5))
+                              for x in (at(-2, 1, 4)[0], at(0, 1, 4)[0], at(2, 1, 4)[0])]))
+        step("in the rain a cauldron under the sky fills to the brim; one under a roof does not, nor one of lava", ticks=6000,
+             action=lambda: (console("kill @e[type=minecraft:armor_stand]"), fill(at(-5, 1, 1), at(5, 3, 6), "minecraft:air"),
+                             setblock(at(-2, 1, 4), "minecraft:cauldron"), setblock(at(0, 1, 4), "minecraft:cauldron"),
+                             setblock(at(0, 4, 4), "minecraft:stone"), setblock(at(2, 1, 4), "minecraft:lava_cauldron"),
+                             console("weather rain"), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(-2, 1, 4)) == C["kWaterCauldron"] + 2, about=[at(-2, 1, 4), at(0, 1, 4), at(2, 1, 4)])
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), console("weather clear"), console("kill @e[type=minecraft:item]"),
+                             fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air")))
+        speed(rest_speed)
+
+    # ---- the pointed dripstone (server/speleothems.cpp): a speleothem as the sulfur spike is, and what it drips
+    section("dripstone")
+    if console and wanted():
+        at = place(72)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kPointedDripstone")
+        tip = mc.BLOCK["kPointedDripstone"]
+        down = "minecraft:pointed_dripstone[vertical_direction=down]"
+
+        def hang(x: int, z: int, over: str, root: str = "minecraft:stone", length: int = 2) -> None:
+            """A stalactite under a block of `root`, six blocks up, with `over` on that - kept in by a ring of stone."""
+            fill(at(x - 1, 8, z - 1), at(x + 1, 8, z + 1), "minecraft:stone")
+            setblock(at(x, 7, z), root)
+            setblock(at(x, 8, z), over)
+            for k in range(length):
+                setblock(at(x, 6 - k, z), down)
+
+        step("B, looking down, sets four one on another: base, middle, frustum, tip", ticks=4,
+             action=lambda: (b.look(0.0, 60.0), b.select(0), [(b.use(at(0, y, 3)), lock.sync()) for y in range(4)]))
+        step("the console takes the ground from under them: they break from the bottom up", ticks=10,
+             action=lambda: setblock(at(0, 0, 3), "minecraft:air"))
+        step("one that hangs falls with what held it, and breaks on the ground", ticks=30,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 0, 3), "minecraft:grass_block"),
+                             setblock(at(2, 5, 3), "minecraft:stone"), setblock(at(2, 4, 3), down), lock.sync(),
+                             setblock(at(2, 5, 3), "minecraft:air")))
+        # (One fluid a step: which of two cauldrons has its drop first is chance.)
+        step("with random ticks: water over the block it hangs from fills a cauldron under it, and mud is clay; nothing "
+             "through a stone in the way", ticks=4000,
+             action=lambda: (console("kill @e[type=minecraft:item]"), hang(-3, 4, "minecraft:water"), hang(3, 4, "minecraft:water"),
+                             hang(-3, 1, "minecraft:mud", length=1), [setblock(at(x, 1, 4), "minecraft:cauldron") for x in (-3, 3)],
+                             setblock(at(3, 3, 4), "minecraft:stone"), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: (blocks.get(at(-3, 1, 4)) == mc.BLOCK["kWaterCauldron"] + 2 and
+                                   blocks.get(at(-3, 8, 1)) == mc.BLOCK["kClay"]),
+             about=[at(-3, 1, 4), at(3, 1, 4), at(-3, 8, 1)])
+        step("...and lava an empty one", ticks=4000,
+             action=lambda: (speed(0), hang(0, 4, "minecraft:lava"), setblock(at(0, 1, 4), "minecraft:cauldron"), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 1, 4)) == mc.BLOCK["kLavaCauldron"], about=[at(0, 1, 4)])
+        step("under dripstone with water over it, and over water: it grows a block, and no further", ticks=4000,
+             action=lambda: (speed(0), fill(at(-5, 1, 0), at(5, 9, 6), "minecraft:air"), setblock(at(0, 0, 5), "minecraft:water"),
+                             fill(at(-1, 4, 4), at(1, 4, 6), "minecraft:stone"), setblock(at(0, 4, 5), "minecraft:water"),
+                             setblock(at(0, 3, 5), "minecraft:dripstone_block"), setblock(at(0, 2, 5), down), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 1, 5)) == tip + 2, about=[at(0, 2, 5), at(0, 1, 5)])
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 0), at(5, 9, 6), "minecraft:air"),
+                             fill(at(-5, 0, 0), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
     section("tnt")

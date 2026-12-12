@@ -85,6 +85,7 @@ bool teleports_onto(u32 block);
 bool is_candle(u32 item);
 bool is_note_block_top(u32 item);  // #noteblock_top_instruments
 bool is_axe(u32 item);             // #axes
+bool is_washed_of_dye(u32 item);   // #cauldron_can_remove_dye
 // "Block.byItem(item) instanceof ShulkerBoxBlock": what BlockItem.canFitInsideContainerItems says no for, and what
 // a shulker box takes through no face.
 bool is_shulker_box(u32 item);

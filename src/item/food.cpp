@@ -189,6 +189,12 @@ bool is_axe(u32 item) {
     return false;
 }
 
+bool is_washed_of_dye(u32 item) {
+    for (const u16 washed : gf::kWashed)
+        if (washed == item) return true;
+    return false;
+}
+
 bool is_note_block_top(u32 item) {
     for (const u16 head : gf::kNoteTops)
         if (head == item) return true;

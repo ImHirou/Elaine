@@ -227,6 +227,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:axes" not in item_tags:
         die("gen_food: the item tag #axes is gone: read CopperGolemStatueBlock.useItemOn again")
     axes = sorted(item_tags["minecraft:axes"])
+    # ---- #cauldron_can_remove_dye: what a cauldron of water washes the dye off (CauldronInteractions.WATER).
+    if "minecraft:cauldron_can_remove_dye" not in item_tags:
+        die("gen_food: the item tag #cauldron_can_remove_dye is gone: read CauldronInteractions.bootStrap again")
+    washed = sorted(item_tags["minecraft:cauldron_can_remove_dye"])
 
     o = [hdr, f"""
 #include "effects.hpp"
@@ -289,7 +293,9 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"// The items of #noteblock_top_instruments: heads, which a note block's top does not take the click of.\n"
              f"inline constexpr unsigned short kNoteTops[{len(heads)}] = {{{', '.join(map(str, heads))}}};\n"
              f"// The items of #axes: what a copper golem's statue takes no pose from.\n"
-             f"inline constexpr unsigned short kAxes[{len(axes)}] = {{{', '.join(map(str, axes))}}};\n")
+             f"inline constexpr unsigned short kAxes[{len(axes)}] = {{{', '.join(map(str, axes))}}};\n"
+             f"// The items of #cauldron_can_remove_dye: what a cauldron of water washes the dye off.\n"
+             f"inline constexpr unsigned short kWashed[{len(washed)}] = {{{', '.join(map(str, washed))}}};\n")
     o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
     for i, kind in enumerate(CONSUME_KINDS):
         o.append(f"inline constexpr unsigned char {kind} = {i};\n")

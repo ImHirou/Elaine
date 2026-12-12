@@ -243,6 +243,7 @@ void Game::run(const std::atomic<bool>& stop) {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
         }
         block_ns += base::now_ns() - t_blocks;

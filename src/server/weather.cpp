@@ -14,9 +14,10 @@
 // which it puts its rain at none, or at all of it - and so both numbers once more.
 //
 // What is NOT here, and waits for the blocks and entities it is about: what falls where
-// (Level.isRainingAt, precipitationAt: the biome, the height, the open sky), snow and ice
-// (tickPrecipitation), lightning (tickThunder), and everything that asks whether it is in the
-// rain - fire, farmland, cauldrons, arrows that burn, a trident's riptide, an enderman.
+// (Level.isRainingAt: the biome, the height, the open sky), snow and ice (tickPrecipitation - of
+// which what a cauldron is told is server/cauldrons.cpp), lightning (tickThunder), and
+// everything that asks whether it is in the rain - fire, farmland, arrows that burn, a trident's
+// riptide, an enderman.
 #include "server/game.hpp"
 
 namespace server {

@@ -61,10 +61,16 @@ world::ClipHit Game::pov_hit(u32 pi, world::ClipFluid fluid_mode) const {
 // ItemUtils.createFilledResult(the stack in the hand, player, `made`): one of the stack is used up
 // and `made` takes its place - in the hand if that was the last, else in the inventory, or on the
 // ground. A creative player keeps what it held, and gets `made` if it has none like it.
-void Game::filled_result(u32 pi, u32 hand, ItemStack made) {
+// (`limit_creative` false - a banner, a shulker box washed in a cauldron: a creative player gets `made` whatever it has.)
+void Game::filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative) {
     Player& p = players_[pi];
     Inventory& inv = p.menu.inv;
     ItemStack& stack = hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+    touch_inventory(pi);
+    if (p.instabuild() && !limit_creative) {  // (ItemStack.consume takes nothing of it)
+        inv.add(-1, made, true);
+        return;
+    }
     if (p.instabuild()) {
         bool has = false;  // Inventory.contains
         for (const ItemStack& s : inv.items) has = has || (!s.empty() && item::same_item_same_components(s, made));

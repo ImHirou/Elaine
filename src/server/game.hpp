@@ -1194,7 +1194,28 @@ class Game {
     std::vector<EntitySound> entity_sounds_;
     void entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch);
     void send_entity_sounds();
-    // ---- speleothems: the sulfur spike (server/speleothems.cpp)
+    // ---- cauldrons (server/cauldrons.cpp)
+    Used use_cauldron(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    void lower_cauldron(world::BlockState state, proto::BlockPos pos);
+    void melt(proto::BlockPos pos);  // what burns in powder snow or in a cauldron (phys::Body::melted)
+    void tick_cauldron(world::BlockState state, proto::BlockPos pos);
+    bool cauldron_takes_drip(world::BlockState state, u32 dripped) const;
+    u32 cauldron_output_signal(world::BlockState state) const;
+    // The chunks that may hold a cauldron: the ones the rain is asked about (tick_precipitation).
+    struct ChunkXz {
+        i32 x, z;
+    };
+    std::vector<ChunkXz> rained_chunks_;
+    void note_cauldron(i32 cx, i32 cz);
+    void find_cauldrons(const world::Chunk& c);
+    void tick_precipitation();
+    void handle_precipitation(world::BlockState state, proto::BlockPos pos, bool snow);
+    // ---- speleothems: the sulfur spike and the pointed dripstone (server/speleothems.cpp)
+    bool speleothem_tip(world::BlockState state, proto::BlockPos pos, i32 max, proto::BlockPos& tip) const;
+    bool drips_through(proto::BlockPos pos, world::BlockState state) const;
+    void transfer_fluid(world::BlockState state, proto::BlockPos pos, float chance);
+    bool stalactite_over_cauldron(proto::BlockPos cauldron, proto::BlockPos& tip) const;
+    u32 stalactite_fluid(proto::BlockPos tip, proto::BlockPos* source) const;
     bool speleothem_holds(const world::BlockInfo& block, proto::BlockPos pos, u32 dir) const;
     u32 speleothem_thickness(const world::BlockInfo& block, proto::BlockPos pos, u32 dir, bool merge) const;
     world::BlockState speleothem_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1426,6 +1447,7 @@ class Game {
     bool near_water(proto::BlockPos pos) const;
     void tick_farmland(world::BlockState state, proto::BlockPos pos);
     void turn_to_base_block(world::BlockState state, proto::BlockPos pos);
+    void push_entities_up(proto::BlockPos pos, double from);
     void trample(u32 row, proto::BlockPos pos, double distance);
     float growth_speed(u32 block, proto::BlockPos pos) const;
     bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
@@ -1641,7 +1663,7 @@ class Game {
     bool can_be_replaced(u32 pi, world::BlockState s, const ItemStack& held, const proto::sb::UseItemOn& u, bool clicked) const;
     bool gives_way(world::BlockState s) const;
     Used use_equippable(u32 pi, const ItemStack& held, u32 hand);
-    void filled_result(u32 pi, u32 hand, ItemStack made);
+    void filled_result(u32 pi, u32 hand, ItemStack made, bool limit_creative = true);
     world::ClipHit pov_hit(u32 pi, world::ClipFluid fluid_mode) const;
     bool empty_bucket(u32 pi, u32 content, proto::BlockPos pos, const world::ClipHit* hit);
     // ---- a block made another by an item: wax, an axe (server/transformers.cpp)

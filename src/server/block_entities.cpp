@@ -448,6 +448,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kGrowBody: return use_grower(pi, pos, state, held, hand);     // berries, picked (server/growers.cpp)
         case block_kind::kFlowerPot: return use_pot(pi, pos, state, held, hand);       // server/pots.cpp
         case block_kind::kGolemStatue: return use_statue(pi, pos, state, held, hand);  // server/statues.cpp
+        case block_kind::kCauldron: return use_cauldron(pi, pos, state, held, hand);   // server/cauldrons.cpp
         case block_kind::kPumpkin: {                                                   // PumpkinBlock.useItemOn: shears carve it
             if (held.item() != gen::item::kShears) return Used::kPass;
             // The face that was clicked gets the eyes - or, of the top and the bottom, the side its carver stands on.

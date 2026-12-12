@@ -853,6 +853,12 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
             // Placeable: its item is a plain block item that places exactly this block - or, of a block of
             // two halves, one that clears the block above first (DoubleHighBlockItem); powder snow's is its bucket
             // (SolidBucketItem).
+            // (A cauldron with something in it has the empty one's item - Items.CAULDRON is registered for the four -
+            // which places the empty one: a command sets the others.)
+            if (info.kind == proto::gen::block_kind::kCauldron && item_info(info.item).block != b) {
+                ASSERT_EQ(block_info(item_info(info.item).block).kind, proto::gen::block_kind::kCauldron) << block_name(b);
+                continue;
+            }
             ASSERT_EQ(item_info(info.item).block, b) << block_name(b);
             ASSERT_TRUE((item_info(info.item).flags & (item_flag::kPlainBlockItem | item_flag::kDoubleHigh)) ||
                         (item_info(info.item).kind == proto::gen::item_kind::kSolidBucket &&

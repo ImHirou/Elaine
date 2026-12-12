@@ -47,6 +47,7 @@ PORTED_ENTITY_HOOKS = {
     # ...to what has fallen far it is the nine tenths of the block that hold that up (phys::check_inside_leg)
     ("getEntityInsideCollisionShape", "PowderSnowBlock"): None,
     ("entityInside", "SweetBerryBushBlock"): "kInsideBerryBush",
+    ("fallOn", "PointedDripstoneBlock"): None,         # a tip that stands hurts the more (a state's: kFallStalagmite, below)
     ("fallOn", "FarmlandBlock"): None,                 # trampled into dirt (Game::fall_on: kFallFarmland), then Block's
     ("fallOn", "TurtleEggBlock"): None,                # an egg breaks, one time in three (Game::fall_on: kFallTurtleEgg), then Block's
     ("stepOn", "TurtleEggBlock"): "kStepTold",         # an egg breaks, one time in a hundred (Body::stepped)
@@ -62,6 +63,14 @@ PORTED_ENTITY_HOOKS = {
     ("entityInside", "TripWireBlock"): "kInsideTold",
     ("entityInside", "HopperBlock"): "kInsideTold",    # an item in its bowl is taken in (HopperBlockEntity.entityInside)
     ("entityInside", "DetectorRailBlock"): None,       # a minecart presses it - and nothing rides here: not done
+    # A cauldron with something in it: what burns in its water or snow is put out - and takes a level of it
+    # (Body::melted) - and its lava is lava. Only to what meets the cauldron's own shape with what it holds, as
+    # high as that stands (getEntityInsideCollisionShape: phys::check_inside_leg has the boxes, and reads the
+    # level off the state - a kind a level would be more materials than kState has bits for).
+    ("entityInside", "LayeredCauldronBlock"): "kInsideCauldron",
+    ("getEntityInsideCollisionShape", "LayeredCauldronBlock"): None,
+    ("entityInside", "LavaCauldronBlock"): "kInsideLavaCauldron",
+    ("getEntityInsideCollisionShape", "LavaCauldronBlock"): None,
     # ...which asks again by its own shape (TripWireBlock.checkPressed: the entities in its bounds) - Game::entity_inside.
     ("getEntityInsideCollisionShape", "TripWireBlock"): None,
 }
@@ -80,7 +89,8 @@ STEP_ON_NOTHING = {"SculkSensorBlock", "SculkShriekerBlock"}   # (they light up,
 #   BlockBehaviour.entityInside
 HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideBerryBush", "PowderSnowBlock": "kInsidePowderSnow",
                 "BubbleColumnBlock": "kInsideBubblesUp",
-                "WitherRoseBlock": "kInsideWitherRose"}   # (one that drags down: a state's, below)
+                "WitherRoseBlock": "kInsideWitherRose",   # (one that drags down: a state's, below)
+                "LayeredCauldronBlock": "kInsideCauldron", "LavaCauldronBlock": "kInsideLavaCauldron"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
@@ -134,7 +144,8 @@ MATERIAL_FLAGS = [
 ]
 OWN_SPEED_FACTOR = ("minecraft:water", "minecraft:bubble_column")
 INSIDE = ["kInsideNone", "kInsideWeb", "kInsideHoney", "kInsideCactus", "kInsideBerryBush", "kInsideBerries", "kInsidePowderSnow",
-          "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose", "kInsideTold"]
+          "kInsideBubblesUp", "kInsideBubblesDown", "kInsideWitherRose", "kInsideTold",
+          "kInsideCauldron", "kInsideLavaCauldron"]
 
 # How an entity type moves. Everything is read off its class chain (gamedata/entities.json):
 MOVERS = ["kMoverNone", "kMoverItem", "kMoverTnt", "kMoverLiving", "kMoverArmorStand", "kMoverFallingBlock", "kMoverOrb",

@@ -75,8 +75,15 @@ void Game::tick_farmland(BlockState state, BlockPos pos) {
 // FarmlandBlock.turnToBaseBlock: Block.pushEntitiesUp - whatever stands in the sixteenth of a block
 // that dirt has more than farmland is put on top of it - then the dirt.
 void Game::turn_to_base_block(BlockState state, BlockPos pos) {
+    push_entities_up(pos, 0.9375);
+    set_block(pos, world::block_info_of(state).alt[0]);
+}
+
+// Block.pushEntitiesUp, of a block that is whole from now and was so up to `from` of its height: whatever stands
+// in what it gained is put on top of it.
+void Game::push_entities_up(BlockPos pos, double from) {
     const world::Aabb gained{
-        {static_cast<double>(pos.x), static_cast<double>(pos.y) + 0.9375, static_cast<double>(pos.z)},
+        {static_cast<double>(pos.x), static_cast<double>(pos.y) + from, static_cast<double>(pos.z)},
         {static_cast<double>(pos.x) + 1.0, static_cast<double>(pos.y) + 1.0, static_cast<double>(pos.z) + 1.0}};
     item_scratch_.clear();
     const auto meets = [&](u32 row, float width, float height) {
@@ -104,7 +111,6 @@ void Game::turn_to_base_block(BlockState state, BlockPos pos) {
         const double up = 1.0 + (std::abs(down) < 1.0e-7 ? 0.0 : down);
         if (up != 0.0) teleport(row, ents_.x[row], feet + up, ents_.z[row], kRelAll, ents_.yaw[row], ents_.pitch[row], false);
     }
-    set_block(pos, world::block_info_of(state).alt[0]);
 }
 
 // FarmlandBlock.fallOn, before Block's: the further the fall the likelier, what lives and is

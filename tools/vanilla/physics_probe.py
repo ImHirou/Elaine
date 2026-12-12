@@ -637,8 +637,8 @@ def scenarios() -> list[Sc]:
     hu("fall_slime", "pig", (0.5, 10.0, 0.5), floor=slime, ticks=160)
     hu("fall_bed", "pig", (0.5, 13.0, 0.5), ticks=120,
        blocks=((0, 0, -1, "minecraft:white_bed[part=head,facing=north] strict"), (0, 0, 0, "minecraft:white_bed[part=foot,facing=north] strict")))
-    # (No stalagmite: pointed dripstone stands a little off the middle of its block, by where the block is - an offset
-    # the collision code here has no word for, so nothing lands on one. PointedDripstoneBlock.fallOn is in the tables.)
+    # (No stalagmite here: PointedDripstoneBlock.fallOn is in the tables, and a pig that comes down on a tip is a
+    # scenario of the integration tests - pointed_dripstone.)
     hu("fall_water", "giant", (0.5, 20.0, 0.5), blocks=pool(2, 2), ticks=100)
     # lava: four points whenever a hit counts, and the fire it lights goes on when the lava is gone
     hu("lava_giant", "giant", (0.5, 1.0, 0.5), blocks=pool(2, 1, L), ticks=80)
@@ -814,6 +814,30 @@ def scenarios() -> list[Sc]:
     # (One that is in the snow climbs out of it - ClimbOnTopOfPowderSnowGoal, a brain's: not recorded.)
     sn("endermite_on_top", "endermite", (0.5, 1.6, 0.5), blocks=drift(1), nbt=still, ticks=60)
     sn("giant_far", "giant", (0.5, 5.0, 0.5), blocks=drift(3), nbt="PersistenceRequired:1b", ticks=80)
+
+    # ------------------------------------------------------------------ cauldrons, to what is in them
+    # (`--only '^block_cauldron_'` into physics_cauldrons.bin.) LayeredCauldronBlock / LavaCauldronBlock.entityInside,
+    # of what meets the cauldron's shape with what it holds (getEntityInsideCollisionShape): water and snow put a fire
+    # out - at the first level too, and not an empty one - lava lights one and burns; and what lies on the rim, or
+    # stands on it, is in none of it. (The cauldron loses a level to what it puts out: a block's business.)
+    def ca(name, kind, pos, block, motion=(0.0, 0.0, 0.0), **kw):
+        S.append(Sc("block_cauldron_" + name, kind, pos, motion, blocks=((0, 0, 0, "minecraft:" + block),), **kw))
+
+    burns = safe + ",Fire:300s"
+    ca("stand_water_3", "armor_stand", (0.5, 2.0, 0.5), "water_cauldron[level=3]", nbt=burns, ticks=60)
+    ca("stand_water_1", "armor_stand", (0.5, 2.0, 0.5), "water_cauldron[level=1]", nbt=burns, ticks=60)
+    ca("stand_snow_2", "armor_stand", (0.5, 2.0, 0.5), "powder_snow_cauldron[level=2]", nbt=burns, ticks=60)
+    ca("stand_empty", "armor_stand", (0.5, 2.0, 0.5), "cauldron", nbt=burns, ticks=60)
+    ca("stand_rim_water", "armor_stand", (0.5, 2.0, 0.0), "water_cauldron[level=3]", nbt=burns, ticks=60)
+    ca("stand_lava", "armor_stand", (0.5, 2.0, 0.5), "lava_cauldron", nbt=safe, ticks=80)
+    ca("stand_rim_lava", "armor_stand", (0.5, 2.0, 0.0), "lava_cauldron", nbt=safe, ticks=60)
+    ca("item_lava", "item", (0.5, 2.0, 0.5), "lava_cauldron", ticks=60)
+    ca("item_thrown_lava", "item", (-1.5, 1.2, 0.5), "lava_cauldron", motion=(0.25, 0.25, 0.0), ticks=80)
+    ca("item_rim_lava", "item", (0.5, 2.0, 0.06), "lava_cauldron", ticks=60)
+    ca("item_water", "item", (0.4, 2.0, 0.6), "water_cauldron[level=2]", nbt="Fire:200s", ticks=60)
+    ca("netherite_lava", "item", (0.5, 2.0, 0.5), "lava_cauldron", ticks=80, **netherite)
+    ca("tnt_lava", "tnt", (0.5, 2.0, 0.5), "lava_cauldron", nbt=tnt, ticks=60)
+    ca("giant_lava", "giant", (0.5, 2.0, 0.5), "lava_cauldron", nbt="PersistenceRequired:1b", ticks=60)   # (it stands on it)
 
     # ------------------------------------------------------------------ experience orbs
     # (`--only '^orb_'` into physics_orbs.bin.) ExperienceOrb.tick: gravity of 0.03 unless it is in a block, a bounce

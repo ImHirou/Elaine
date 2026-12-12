@@ -216,8 +216,10 @@ struct Body {
         false;  // set by its keeper: it wears leather boots, and walks on powder snow (canEntityWalkOnPowderSnow)
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
     u8 freezes = 0;        // InsideBlockEffectType.FREEZE, so many times this tick: a tick of frost each, if it can freeze
-    bool ignited = false;  // Entity.igniteForTicks ran: clearFreeze()
-    bool melted = false;   // PowderSnowBlock.entityInside: it was on fire in one - the block at melt_at is to go
+    bool ignited = false;  // Entity.igniteForTicks ran, or it was in a cauldron of lava: clearFreeze()
+    // PowderSnowBlock.entityInside: it was on fire in one - the block at melt_at is to go; LayeredCauldronBlock's:
+    // on fire in a cauldron of water or snow - the one at melt_at loses a level (Game::melt)
+    bool melted = false;
     i32 melt_at[3] = {0, 0, 0};
     bool stepped = false;  // Block.stepOn of a block that is told (redstone ore): it stands on the one at stepped_at
     i32 stepped_at[3] = {0, 0, 0};

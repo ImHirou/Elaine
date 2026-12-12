@@ -298,6 +298,7 @@ void Game::pump_chunks(u64 tick_start_ns) {
         read_made_block_entities(*a.chunk, a.from->parts.made_block_entities);
         read_entities(*a.chunk, a.from->parts.entities);
         a.chunk->dirty = dirty;  // what it came with is what is on disk
+        find_cauldrons(*a.chunk);
         simulate_adopted(*a.chunk);
     }
     world_.release_adopted();

@@ -562,26 +562,33 @@ struct FluidEffects {
     // of it in this step, and which (the first).
     bool snow = false;
     i32 snow_at[3] = {0, 0, 0};
+    // LayeredCauldronBlock.entityInside: EXTINGUISH, with something to do before it as well - a cauldron of water
+    // or snow in this step, and which (the first). LavaCauldronBlock's is a cell of lava, and CLEAR_FREEZE.
+    bool cauldron = false;
+    i32 cauldron_at[3] = {0, 0, 0};
+    bool thaw = false;
 };
-// A step's effects, in the order of InsideBlockEffectType: FREEZE, LAVA_IGNITE (with the hurt
-// after it), EXTINGUISH (with what powder snow does before it).
+// A step's effects, in the order of InsideBlockEffectType: FREEZE, CLEAR_FREEZE, LAVA_IGNITE (with the hurt
+// after it), EXTINGUISH (with what powder snow and a cauldron do before it).
 ALWAYS_INLINE void flush(FluidEffects& fx, Body& b) {
     if (fx.snow) {
         b.in_powder_snow = true;  // setIsInPowderSnow(true); the tick of frost is its keeper's to count
         if (b.freezes != 0xFF) ++b.freezes;
     }
+    if (fx.thaw) b.ignited = true;  // (clearFreeze, whatever it is immune to)
     if (fx.lava && !b.fire_immune) {
         if (b.fire_ticks < fx.ignite) b.fire_ticks = fx.ignite;  // igniteForTicks
         b.ignited = true;                                        // ...which ends with clearFreeze()
         b.lava_hurts = static_cast<u16>(std::min<u32>(b.lava_hurts + fx.lava, 0xFFFF));
     }
-    if (fx.snow && !b.fire_immune && b.fire_ticks > 0 &&
-        !b.melted) {  // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)"
+    if ((fx.snow || fx.cauldron) && !b.fire_immune && b.fire_ticks > 0 && !b.melted) {
+        // "if (e.isOnFire() && ...) level.destroyBlock(pos, false)"; a cauldron's "handleEntityOnFireInside"
+        const i32* at = fx.snow ? fx.snow_at : fx.cauldron_at;
         b.melted = true;
-        b.melt_at[0] = fx.snow_at[0], b.melt_at[1] = fx.snow_at[1], b.melt_at[2] = fx.snow_at[2];
+        b.melt_at[0] = at[0], b.melt_at[1] = at[1], b.melt_at[2] = at[2];
     }
-    if (fx.water || fx.snow) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
-    fx.lava = 0, fx.water = fx.snow = false;
+    if (fx.water || fx.snow || fx.cauldron) b.fire_ticks = std::min(0, b.fire_ticks);  // Entity.clearFire
+    fx.lava = 0, fx.water = fx.snow = fx.cauldron = fx.thaw = false;
 }
 ALWAYS_INLINE void advance_step(FluidEffects& fx, Body& b, i32 step) {
     if (fx.last_step == step) return;
@@ -592,12 +599,11 @@ ALWAYS_INLINE void advance_step(FluidEffects& fx, Body& b, i32 step) {
 // Entity.collidedWithFluid: does the entity's box, on its way from `from` to `to`, meet the
 // fluid of the cell (x, y, z), which stands `height` high in it? AABB.collidedAlongVector: the
 // way of the box's centre against the fluid's box grown by half the entity's size, less 1e-7.
-// (Entity.collidedWithShapeMovingFrom, of a box that is the cell (x, y, z) up to `top`.)
-bool collided_with_cell(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z, double top) {
+// (Entity.collidedWithShapeMovingFrom, of one box of the shape.)
+bool collided_with_box(const Kind& k, const double from[3], const double to[3], const double cell_lo[3],
+                       const double cell_hi[3]) {
     const Aabb at_from = box_of(k, from);
     double centre[3], end[3], lo[3], hi[3];
-    const double cell_lo[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
-    const double cell_hi[3] = {static_cast<double>(x) + 1.0, top, static_cast<double>(z) + 1.0};
     for (u32 a = 0; a < 3; ++a) {
         centre[a] = at_from.min[a] + 0.5 * (at_from.max[a] - at_from.min[a]);  // Mth.lerp(0.5, min, max)
         end[a] = centre[a] + (to[a] - from[a]);
@@ -610,6 +616,31 @@ bool collided_with_cell(const Kind& k, const double from[3], const double to[3],
     if (contains(end) || contains(centre)) return true;
     double hit[3];
     return clip_box(lo, hi, centre, end, hit);
+}
+// ...of a box that is the cell (x, y, z) up to `top`.
+bool collided_with_cell(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z, double top) {
+    const double cell_lo[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
+    const double cell_hi[3] = {static_cast<double>(x) + 1.0, top, static_cast<double>(z) + 1.0};
+    return collided_with_box(k, from, to, cell_lo, cell_hi);
+}
+// ...of a cauldron with something in it (LayeredCauldronBlock.FILLED_SHAPES, LavaCauldronBlock.FILLED_SHAPE:
+// AbstractCauldronBlock.SHAPE or'ed with what it holds, a column twelve wide from its floor at four to `top`), in
+// sixteenths: the floor and what stands on it as one slab, the four walls over that, the two boxes of each leg.
+bool collided_with_cauldron(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z, i32 top) {
+    static constexpr u8 kBoxes[12][6] = {{0, 4, 0, 2, 16, 16},   {14, 4, 0, 16, 16, 16}, {0, 4, 0, 16, 16, 2},
+                                         {0, 4, 14, 16, 16, 16}, {0, 0, 0, 4, 3, 2},     {0, 0, 0, 2, 3, 4},
+                                         {12, 0, 0, 16, 3, 2},   {14, 0, 0, 16, 3, 4},   {0, 0, 14, 4, 3, 16},
+                                         {0, 0, 12, 2, 3, 16},   {12, 0, 14, 16, 3, 16}, {14, 0, 12, 16, 3, 16}};
+    const double cell[3] = {static_cast<double>(x), static_cast<double>(y), static_cast<double>(z)};
+    const auto meets = [&](i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) {
+        const double lo[3] = {cell[0] + x0 / 16.0, cell[1] + y0 / 16.0, cell[2] + z0 / 16.0};
+        const double hi[3] = {cell[0] + x1 / 16.0, cell[1] + y1 / 16.0, cell[2] + z1 / 16.0};
+        return collided_with_box(k, from, to, lo, hi);
+    };
+    if (meets(0, 3, 0, 16, top, 16)) return true;
+    for (const auto& box : kBoxes)
+        if (meets(box[0], box[1], box[2], box[3], box[4], box[5])) return true;
+    return false;
 }
 ALWAYS_INLINE bool collided_with_fluid(const Kind& k, const double from[3], const double to[3], i32 x, i32 y, i32 z,
                                        float height) {
@@ -644,6 +675,14 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         if (UNLIKELY(inside == gp::kInsidePowderSnow) && b.fall_distance > 2.5 &&
             !collided_with_cell(k, from, to, x, y, z, static_cast<double>(y) + 0.8999999761581421))
             return true;
+        // ...and a cauldron's: itself and what it holds, as high as that stands - nine sixteenths at the first
+        // level, three more a level; lava fifteen. (LayeredCauldronBlock's one property is its level.)
+        const bool cauldron = inside == gp::kInsideCauldron || inside == gp::kInsideLavaCauldron;
+        if (UNLIKELY(cauldron) &&
+            !collided_with_cauldron(
+                k, from, to, x, y, z,
+                inside == gp::kInsideLavaCauldron ? 15 : 9 + 3 * static_cast<i32>(s - world::block_info_of(s).first_state)))
+            return true;
         if (!told.add(x, y, z)) return true;
         if (fx.counting) advance_step(fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
@@ -676,6 +715,13 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                               at_target.max[1] > y && at_target.min[2] < z + 1.0 && at_target.max[2] > z)) {
                 bubble_column(k, m, b, inside == gp::kInsideBubblesDown, w.blocks.block(x, y + 1, z));
             }
+        } else if (inside == gp::kInsideCauldron) {
+            // LayeredCauldronBlock.entityInside: EXTINGUISH - and what burns takes a level of it first (flush).
+            if (!fx.cauldron) fx.cauldron = true, fx.cauldron_at[0] = x, fx.cauldron_at[1] = y, fx.cauldron_at[2] = z;
+        } else if (inside == gp::kInsideLavaCauldron) {
+            // LavaCauldronBlock.entityInside: CLEAR_FREEZE, LAVA_IGNITE, and Entity.lavaHurt after it - a cell of lava.
+            fx.thaw = true;
+            ++fx.lava;
         } else if (inside == gp::kInsideWitherRose) {  // WitherRoseBlock.entityInside: what lives withers
             if (k.living) b.hurts |= kInWitherRose;
         } else if (inside == gp::kInsideTold) {  // a plate, a tripwire: the block does something about it (Game::entity_inside)

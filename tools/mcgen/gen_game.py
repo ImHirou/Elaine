@@ -440,6 +440,20 @@ PORTED_BLOCKS = {
     "ComposterBlock": ("kComposter", "kPlaceDefault", {
         "createBlockStateDefinition", "getAnalogOutputSignal", "getCollisionShape", "getInteractionShape", "getShape",
         "hasAnalogOutputSignal", "isPathfindable", "onPlace", "tick", "useItemOn", "useWithoutItem"}),
+    # ---- cauldrons (server/cauldrons.cpp): what is used on one fills it, empties it or is washed in it
+    # (CauldronInteractions, a table by what it holds); rain and snow fill one under the sky, a stalactite one
+    # under its tip (tick: PointedDripstoneBlock asks for it); what burns in one is put out, and lava burns
+    # (gen_physics: kInsideCauldron, kInsideLavaCauldron); a comparator reads how full it is. The four have one
+    # item (Items.CAULDRON is registered for all of them), which places the empty one: the others are what it
+    # becomes, and what a command sets.
+    "CauldronBlock": ("kCauldron", "kPlaceDefault", {
+        "getInteractionShape", "getShape", "hasAnalogOutputSignal", "isPathfindable", "tick", "useItemOn", "handlePrecipitation"}),
+    "LayeredCauldronBlock": ("kCauldron", "kPlaceDefault", {
+        "entityInside", "getAnalogOutputSignal", "getEntityInsideCollisionShape", "getInteractionShape", "getShape",
+        "hasAnalogOutputSignal", "isPathfindable", "tick", "useItemOn", "createBlockStateDefinition", "handlePrecipitation"}),
+    "LavaCauldronBlock": ("kCauldron", "kPlaceDefault", {
+        "entityInside", "getAnalogOutputSignal", "getEntityInsideCollisionShape", "getInteractionShape", "getShape",
+        "hasAnalogOutputSignal", "isPathfindable", "tick", "useItemOn"}),
     # The frame of the end's portal: turned to who places it, without an eye. (The eye is its item's to put in:
     # EnderEyeItem, which is not ported.)
     "EndPortalFrameBlock": ("kEndPortalFrame", "kPlaceEndPortalFrame", {
@@ -672,10 +686,18 @@ PORTED_BLOCKS = {
     # or down, each block as thick as its place in the column says; one that hangs falls when what holds it
     # goes, and hurts what it lands on; one that hangs under its block of sulfur grows, and grows the one under
     # it. onProjectileHit: a trident breaks it - nothing here throws one. Its shape is moved by where it stands
-    # (gen_physics.MOVED_SHAPE). The pointed dripstone, the other one, is not ported: it drips.
+    # (gen_physics.MOVED_SHAPE).
     "SulfurSpikeBlock": ("kSpeleothem", "kPlaceRedstone", {
         "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
         "onProjectileHit", "randomTick", "tick", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
+    # The pointed dripstone, the other one: it grows only with water over the block it hangs from, to seven
+    # blocks; it drips - what is over that block fills a cauldron under its tip, and mud there is clay
+    # (randomTick); what falls onto a tip that stands is hurt the more (fallOn: gen_physics, kFallStalagmite).
+    # animateTick - the drops - is the client's.
+    "PointedDripstoneBlock": ("kSpeleothem", "kPlaceRedstone", {
+        "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
+        "onProjectileHit", "randomTick", "tick", "updateShape", "animateTick", "createBlockStateDefinition", "fallOn",
+        "getStateForPlacement"}),
     "ShulkerBoxBlock": ("kShulkerBox", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getBlockSupportShape", "getDrops", "getMenuProvider",
         "getShape", "hasAnalogOutputSignal", "mirror", "propagatesSkylightDown", "rotate", "triggerEvent",
@@ -759,7 +781,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
-               "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem"]
+               "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -798,7 +820,7 @@ LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlo
 # SpeleothemBlock, by class: getMaxGrowthLength() - how long a column that hangs grows - and
 # getStalactiteLandingSound(), the level event of one that broke where it fell. BlockInfo::alt of a kSpeleothem:
 # [0] the block it grows under (its field blockToGrowOn), [1] the length, [2] the event.
-SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052)}
+SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -917,6 +939,7 @@ FAMILY_LAYOUTS = {
     "hanging_moss": ({"HangingMossBlock"}, [("tip", _BOOL)]),
     "scaffolding": ({"ScaffoldingBlock"}, [("bottom", _BOOL), ("distance", [str(i) for i in range(8)]), _WET]),
     "composter": ({"ComposterBlock"}, [("level", [str(i) for i in range(9)])]),
+    "layered_cauldron": ({"LayeredCauldronBlock"}, [("level", ["1", "2", "3"])]),
     "end_portal_frame": ({"EndPortalFrameBlock"}, [("eye", _BOOL), ("facing", _HORIZONTAL)]),
     "respawn_anchor": ({"RespawnAnchorBlock"}, [("charges", [str(i) for i in range(5)])]),
     "redstone_ore": ({"RedStoneOreBlock"}, [("lit", _BOOL)]),
@@ -1047,7 +1070,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "item.axe.strip", "item.axe.scrape", "item.axe.wax_off", "block.sign.waxed_interact_fail",
           "entity.generic.splash", "entity.hostile.splash", "entity.axolotl.splash", "entity.generic.extinguish_fire",
           "entity.generic.burn", "item.bucket.fill", "item.bucket.empty", "item.bucket.fill_lava", "item.bucket.empty_lava",
-          "item.bucket.fill_powder_snow", "item.bucket.empty_powder_snow",
+          "item.bucket.fill_powder_snow", "item.bucket.empty_powder_snow", "item.bottle.fill", "item.bottle.empty",
           "block.conduit.activate", "block.conduit.deactivate", "block.conduit.ambient", "block.conduit.ambient.short",
           "block.conduit.attack.target",
           "block.fire.extinguish",
