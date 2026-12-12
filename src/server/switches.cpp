@@ -143,7 +143,10 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
             nearest_looking_directions(pi, dirs);
             return static_cast<BlockState>(block.first_state + kSixOfFacing[dirs[0]] * obs::kFacingStride + 1);
         }
-        default: return detector_for_placement(pi, u, block, at, replacing_clicked);  // server/detectors.cpp
+        case block_kind::kGolemStatue: return statue_for_placement(pi, block, at);  // server/statues.cpp
+        case block_kind::kDriedGhast: return dried_ghast_for_placement(pi, block, at);
+        case block_kind::kSpeleothem: return speleothem_for_placement(pi, block, at);  // server/speleothems.cpp
+        default: return detector_for_placement(pi, u, block, at, replacing_clicked);   // server/detectors.cpp
     }
 }
 
@@ -155,8 +158,9 @@ void Game::redstone_placed_by(u32 pi, BlockPos pos, BlockState state, const Bloc
         case block_kind::kComparator: diode_placed_by(pos); break;
         case block_kind::kTripwireHook:
             hook_calculate_state(pos, state, false, false, -1, 0, false);
-            break;                                                            // TripWireHookBlock.setPlacedBy
-        case block_kind::kPiston: piston_check_if_extend(state, pos); break;  // PistonBaseBlock.setPlacedBy
+            break;                                                               // TripWireHookBlock.setPlacedBy
+        case block_kind::kPiston: piston_check_if_extend(state, pos); break;     // PistonBaseBlock.setPlacedBy
+        case block_kind::kDriedGhast: dried_ghast_placed_by(pos, state); break;  // DriedGhastBlock.setPlacedBy
         case block_kind::kCrafter:  // CrafterBlock.setPlacedBy: one that is laid where a signal is crafts, four ticks on
             if ((state - info.first_state) % 2 == 0) schedule_tick(pos, state, 4);
             break;

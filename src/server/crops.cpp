@@ -7,6 +7,8 @@
 //   Block.pushEntitiesUp
 //   CropBlock (randomTick, getGrowthSpeed, canSurvive, hasSufficientLight, getStateForAge),
 //   BeetrootBlock and TorchflowerCropBlock (randomTick)
+//   PitcherCropBlock (canSurvive, updateShape, randomTick, grow, canGrow, canGrowInto, getLowerHalf and the
+//   three of BonemealableBlock) - the rest of it is DoublePlantBlock's (server/double_plants.cpp)
 //
 // What a state is to them is a bit of it (state::kGrow: the tags #grows_crops and
 // #maintains_farmland, #supports_crops), and what a crop grows to is its
@@ -16,7 +18,7 @@
 // What is NOT here:
 //   * rain (FarmlandBlock.randomTick: Level.isRainingAt wets it too) - it rains on no block yet;
 //   * the game rule mob_griefing and spawn protection: whatever is large enough tramples;
-//   * a ravager in a crop (CropBlock.entityInside): no mob walks;
+//   * a ravager in a crop (CropBlock.entityInside, PitcherCropBlock's): no mob walks;
 //   * game events.
 #include "server/game.hpp"
 
@@ -26,7 +28,19 @@ using namespace proto;
 using world::BlockInfo;
 using world::BlockState;
 namespace block_kind = proto::gen::block_kind;
+namespace props = proto::gen::props;
 namespace st = world::state;
+
+namespace {
+
+// PitcherCropBlock's state: age (0..4), half (upper, lower). Two blocks from its third age on (isDouble).
+constexpr u32 kPitcherMaxAge = 4, kPitcherDoubleAge = 3;
+u32 pitcher_age(BlockState state, const BlockInfo& info) { return (state - info.first_state) / props::pitcher_crop::kAgeStride; }
+bool pitcher_lower(BlockState state, const BlockInfo& info) {
+    return info.kind == block_kind::kPitcherCrop && (state - info.first_state) % props::pitcher_crop::kAgeStride == 1;
+}
+
+}  // namespace
 
 // FarmlandBlock.canSurvive: nothing solid on it - or what keeps farmland (a crop, a stem, a fence gate).
 bool Game::farmland_survives(BlockPos pos) const {
@@ -153,6 +167,46 @@ void Game::tick_crop(BlockState state, BlockPos pos) {
     set_block(pos, age + 1 < info.state_count ? static_cast<BlockState>(state + 1) : info.alt[2], kUpdateClients);
 }
 
+// PitcherCropBlock.canSurvive: the lower half in the light a crop asks for - and then DoublePlantBlock's: the
+// lower half on what a crop stands on (mayPlaceOn), the upper one on the lower.
+bool Game::pitcher_crop_survives(BlockState state, const BlockInfo& info, BlockPos pos) const {
+    const BlockState below = state_for_client({pos.x, pos.y - 1, pos.z});
+    if (!pitcher_lower(state, info)) return pitcher_lower(below, world::block_info_of(below));
+    return raw_brightness(pos, 0) >= 8 && (st::kGrow[below] & st::kSupportsCrops) != 0;
+}
+
+// PitcherCropBlock.updateShape: a plant of two blocks once it is one (DoublePlantBlock's) - before that a
+// plant, which looks whether it can stay whatever changed.
+BlockState Game::pitcher_crop_update(BlockState state, const BlockInfo& info, BlockPos pos, u32 dir, BlockState neighbour) const {
+    if (pitcher_age(state, info) >= kPitcherDoubleAge) return double_plant_update(state, info, pos, dir, neighbour);
+    return can_survive(state, pos) ? state : world::kAir;
+}
+
+// PitcherCropBlock.grow, behind canGrow: the lower half an age older - a change no neighbour hears of - and from
+// the third age its upper half over it, where there is room for it: air, or the upper half that is there.
+// False where it cannot grow.
+bool Game::grow_pitcher_crop(BlockState lower, BlockPos pos) {
+    const BlockInfo& info = world::block_info_of(lower);
+    const u32 age = pitcher_age(lower, info);
+    if (age >= kPitcherMaxAge || raw_brightness(pos, 0) < 8 || pos.y + 1 > world_.max_y()) return false;
+    const BlockPos above{pos.x, pos.y + 1, pos.z};
+    if (age + 1 >= kPitcherDoubleAge) {  // canGrowInto
+        const BlockState over = state_for_client(above);
+        if (!world::is_air(over) && world::block_of(over) != world::block_of(lower)) return false;
+    }
+    const BlockState grown = static_cast<BlockState>(lower + props::pitcher_crop::kAgeStride);
+    set_block(pos, grown, kUpdateClients);
+    if (age + 1 >= kPitcherDoubleAge) set_block(above, static_cast<BlockState>(grown - 1));  // (half: upper, lower)
+    return true;
+}
+
+// PitcherCropBlock.randomTick - of the lower half that is not grown (isRandomlyTicking): an age older by the
+// chance its ground gives a crop. (No light is asked before the draw: canGrow asks for it.)
+void Game::tick_pitcher_crop(BlockState state, BlockPos pos) {
+    const float speed = growth_speed(world::block_of(state), pos);
+    if (random_int(static_cast<u32>(static_cast<i32>(25.0f / speed) + 1)) == 0) grow_pitcher_crop(state, pos);
+}
+
 // StemBlock.randomTick: it grows as a crop does; grown, it tries one side at a tick - air there, over
 // ground a fruit lies on - puts its fruit there and is the attached stem that points to it.
 void Game::tick_stem(BlockState state, BlockPos pos) {
@@ -201,6 +255,13 @@ Game::Used Game::use_bone_meal(u32, const sb::UseItemOn& u) {
             const BlockState now = static_cast<BlockState>(info.first_state + to);
             set_block(pos, now, kUpdateClients);
             if (to == 7) tick_stem(now, pos);
+            break;
+        }
+        case block_kind::kPitcherCrop: {  // PitcherCropBlock: either half is clicked, the lower one grows an age (getLowerHalf)
+            BlockPos lower = pos;
+            if (!pitcher_lower(state, info)) lower.y -= 1;
+            const BlockState there = state_for_client(lower);
+            if (!pitcher_lower(there, world::block_info_of(there)) || !grow_pitcher_crop(there, lower)) return Used::kPass;
             break;
         }
         default:  // what grows by itself (server/growers.cpp) - or a BonemealableBlock that is not ported for it

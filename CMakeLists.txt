@@ -193,6 +193,8 @@ set(MC_GAME_SOURCES
   src/server/switches.cpp
   src/server/shelves.cpp
   src/server/shulker_boxes.cpp
+  src/server/speleothems.cpp
+  src/server/statues.cpp
   src/server/detectors.cpp
   src/server/pistons.cpp
   src/server/rails.cpp

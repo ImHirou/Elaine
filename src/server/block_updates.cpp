@@ -108,7 +108,10 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     u32 gone_kind = block_kind::kPlain, gone = 0;
     // BlockState.shouldChangedStateKeepBlockEntity: a copper chest that becomes another copper
     // chest - weathered, or the block of the chest it joined - is the chest it was.
-    const bool kept = was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now);
+    // ...and a copper golem's statue that becomes another (CopperGolemStatueBlock: "oldState.is(COPPER_GOLEM_STATUES)").
+    const bool kept =
+        (was.kind == block_kind::kChest && now.kind == block_kind::kChest && copper_chest(was) && copper_chest(now)) ||
+        (was.kind == block_kind::kGolemStatue && now.kind == block_kind::kGolemStatue);
     if (old_block != new_block && !kept && (world::flags_of(old) & st::kBlockEntity) &&
         world_.remove_block_entity(pos.x, pos.y, pos.z, gone)) {
         // BaseContainerBlockEntity.preRemoveSideEffects: Containers.dropContents...
@@ -166,7 +169,7 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
                                                             : new_furnace(pos, cooker_of(now.block_entity));
         world_.add_block_entity(pos.x, pos.y, pos.z, now.block_entity, data);
         if (sign_kind(now.kind)) show_sign(data);  // (what a client is shown of it: an empty sign's text)
-        if (decor_kind(now.kind)) show_decor(pos);
+        if (shown_gadget(now.kind)) show_decor(pos);
         if (now.kind == block_kind::kShelf) show_shelf(pos);  // (ShelfBlockEntity.getUpdateTag is never empty)
     }
     // Back in Level.setBlock: the rest happens only if the block is what was asked for - onPlace
@@ -302,6 +305,7 @@ void Game::affect_neighbors_after_removal(BlockState old, BlockPos pos, bool mov
         case block_kind::kDropper:
         case block_kind::kDispenser:
         case block_kind::kCrafter:
+        case block_kind::kGolemStatue:  // CopperGolemStatueBlock: what read its pose
         case block_kind::kFurnace: update_neighbour_for_output_signal(pos, world::block_of(old)); break;
         case block_kind::kShelf:  // ShelfBlock: ...and the shelves beside it are a row without it
             update_neighbour_for_output_signal(pos, world::block_of(old));
@@ -526,6 +530,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
         case block_kind::kSmallDripleaf: return double_plant_update(state, info, pos, dir, neighbour);
+        case block_kind::kPitcherCrop: return pitcher_crop_update(state, info, pos, dir, neighbour);  // server/crops.cpp
         case block_kind::kGate:
         case block_kind::kDoor: return openable_update(state, info, pos, dir, neighbour);
         case block_kind::kBed: return bed_update(state, info, dir, neighbour);
@@ -560,6 +565,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kBanner:
         case block_kind::kWallBanner: return decor_update(state, info, pos, dir);           // server/heads.cpp
         case block_kind::kFrogspawn: return frogspawn_survives(pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
+        case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/speleothems.cpp
         default: return shaped_update(state, info, pos, dir, neighbour);                    // server/block_shapes.cpp
     }
 }
@@ -657,6 +663,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kBanner:
         case block_kind::kWallBanner: return decor_survives(state, info, pos);  // server/heads.cpp
         case block_kind::kFrogspawn: return frogspawn_survives(pos);
+        case block_kind::kSpeleothem: return speleothem_survives(state, info, pos);
         case block_kind::kBubbleColumn: return bubbles_survive(pos);
         case block_kind::kPropagule: return propagule_survives(state, info, pos);
         case block_kind::kHangingRoots:  // HangingRootsBlock.canSurvive: under a whole face
@@ -672,6 +679,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kDoublePlant:
         case block_kind::kTallSeagrass:
         case block_kind::kSmallDripleaf: return double_plant_can_survive(state, info, pos);
+        case block_kind::kPitcherCrop: return pitcher_crop_survives(state, info, pos);
         case block_kind::kDoor: return door_can_survive(state, info, pos);
         case block_kind::kWire: return wire_survives(pos);
         case block_kind::kRedstoneTorch:
@@ -770,8 +778,10 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kScaffolding: tick_attached(state, world::block_info_of(state), pos); break;  // server/attached.cpp
         case block_kind::kCoralBlock:
         case block_kind::kCoral:
-        case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;  // dead, out of water
-        default: tick_redstone(state, world::block_info_of(state), pos); break;                      // server/redstone.cpp
+        case block_kind::kCoralWallFan: tick_coral(state, world::block_info_of(state), pos); break;     // dead, out of water
+        case block_kind::kDriedGhast: tick_dried_ghast(state, pos); break;                              // server/statues.cpp
+        case block_kind::kSpeleothem: tick_speleothem(state, world::block_info_of(state), pos); break;  // server/speleothems.cpp
+        default: tick_redstone(state, world::block_info_of(state), pos); break;                         // server/redstone.cpp
     }
 }
 
@@ -829,6 +839,9 @@ void Game::random_tick(BlockState state, BlockPos pos) {
         case block_kind::kFarmland: tick_farmland(state, pos); break;
         case block_kind::kCrop: tick_crop(state, pos); break;
         case block_kind::kStem: tick_stem(state, pos); break;
+        case block_kind::kPitcherCrop: tick_pitcher_crop(state, pos); break;
+        case block_kind::kDriedGhast: random_tick_dried_ghast(state, pos); break;       // server/statues.cpp
+        case block_kind::kSpeleothem: random_tick_speleothem(state, info, pos); break;  // server/speleothems.cpp
         case block_kind::kNetherWart:  // NetherWartBlock: one tick in ten it is a stage older (no light asked)
             if (random_int(10) == 0) set_block(pos, static_cast<BlockState>(state + 1), kUpdateClients);
             break;

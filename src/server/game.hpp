@@ -647,7 +647,7 @@ class Game {
     // ---- what is not grown up (server/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
     static bool can_be_baby(u32 type) {
         return type == proto::gen::entity_type::kChicken || type == proto::gen::entity_type::kTurtle ||
-               type == proto::gen::entity_type::kSniffer;
+               type == proto::gen::entity_type::kSniffer || type == proto::gen::entity_type::kHappyGhast;
     }
     PoseSize size_of_ageable(u32 row) const;
     i32 age_of(u32 row) const;
@@ -1071,6 +1071,7 @@ class Game {
     void block_drops(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool by_entity,
                      std::vector<ItemStack>& out, u32 interact = 0);
     void name_after_block_entity(ItemStack& stack, proto::BlockPos pos);
+    void copy_block_state(ItemStack& stack, world::BlockState state, u32 property);
     void drop_resources(world::BlockState state, proto::BlockPos pos, const ItemStack& tool = {}, bool by_entity = false);
     void spawn_after_break(world::BlockState state, proto::BlockPos pos, const ItemStack& tool, bool drop_experience = true);
     void pop_resource(proto::BlockPos pos, ItemStack stack);
@@ -1173,8 +1174,36 @@ class Game {
     u32 new_gadget(proto::BlockPos pos);
     static bool gadget_kind(u32 kind) {
         return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector ||
-               decor_kind(kind);
+               kind == proto::gen::block_kind::kGolemStatue || decor_kind(kind);
     }
+    // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
+    world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    Used use_statue(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    static u32 statue_output_signal(world::BlockState state, const world::BlockInfo& info);
+    ItemStack statue_item(proto::BlockPos pos, world::BlockState state);
+    world::BlockState dried_ghast_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    void dried_ghast_placed_by(proto::BlockPos pos, world::BlockState state);
+    void random_tick_dried_ghast(world::BlockState state, proto::BlockPos pos);
+    void tick_dried_ghast(world::BlockState state, proto::BlockPos pos);
+    // A sound that is an entity's (ClientboundSoundEntityPacket): sent once the tracker has shown the entity.
+    struct EntitySound {
+        entity::Handle who;
+        u32 sound, source;
+        float volume, pitch;
+    };
+    std::vector<EntitySound> entity_sounds_;
+    void entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch);
+    void send_entity_sounds();
+    // ---- speleothems: the sulfur spike (server/speleothems.cpp)
+    bool speleothem_holds(const world::BlockInfo& block, proto::BlockPos pos, u32 dir) const;
+    u32 speleothem_thickness(const world::BlockInfo& block, proto::BlockPos pos, u32 dir, bool merge) const;
+    world::BlockState speleothem_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
+    bool speleothem_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState speleothem_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
+    void tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    bool speleothem_tip_grows(world::BlockState tip_state, proto::BlockPos tip_pos) const;
+    void grow_speleothem(const world::BlockInfo& info, proto::BlockPos from, u32 dir);
+    void random_tick_speleothem(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     // ---- heads and banners (server/heads.cpp): block entities that are what their item was. Each is a Gadget
     // whose kept tag holds, beside its components, what its class saves - a head's `profile`, `note_block_sound`
     // and `custom_name`, a banner's `patterns` and `CustomName` - as vanilla would write them.
@@ -1185,6 +1214,9 @@ class Game {
         return kind == proto::gen::block_kind::kBanner || kind == proto::gen::block_kind::kWallBanner;
     }
     static bool decor_kind(u32 kind) { return head_kind(kind) || banner_kind(kind); }
+    // ...and the gadgets a client is told of with every change of their block (BlockEntity.getUpdatePacket is their
+    // class's own): those, and a copper golem's statue - which shows nothing, an empty tag (show_decor).
+    static bool shown_gadget(u32 kind) { return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue; }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
     // What its class saves (saveAdditional), out of its kept tag: the entries, in vanilla's order.
@@ -1399,6 +1431,11 @@ class Game {
     bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
     void tick_crop(world::BlockState state, proto::BlockPos pos);
     void tick_stem(world::BlockState state, proto::BlockPos pos);
+    bool pitcher_crop_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
+    world::BlockState pitcher_crop_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
+                                          world::BlockState neighbour) const;
+    bool grow_pitcher_crop(world::BlockState lower, proto::BlockPos pos);
+    void tick_pitcher_crop(world::BlockState state, proto::BlockPos pos);
     // ---- what grows by itself (server/growers.cpp)
     bool grower_survives(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos) const;
     world::BlockState grower_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir,
@@ -1531,6 +1568,7 @@ class Game {
     void explosion_hit(world::BlockState state, proto::BlockPos pos);
     // ---- blocks of two halves: tall plants, and what a door shares with them (server/double_plants.cpp)
     static bool two_halves(u32 kind);
+    static bool double_plant(u32 kind);
     static bool upper_half(world::BlockState state, const world::BlockInfo& info);
     void clear_for_upper_half(proto::BlockPos at);
     world::BlockState double_plant_for_placement(u32 pi, const world::BlockInfo& block, u32 kind, proto::BlockPos at) const;
@@ -1574,7 +1612,11 @@ class Game {
         bool cancel_drop = false;      // cancelDrop
         bool blocks_building = false;  // Entity.blocksBuilding: set for a block that fell, not for one that was summoned
         bool alive = false;
+        bool hurts = false;             // hurtEntities (setHurtsEntities): a stalactite's tip
+        float damage_per_distance = 0;  // fallDamagePerDistance
+        i32 damage_max = 0;             // fallDamageMax
     };
+    void falling_hurts(u32 slot, const double pos[3], world::BlockState on, double distance);
     u32 fall(proto::BlockPos pos, world::BlockState state);
     u32 add_falling(Uuid uuid, world::BlockState state, double x, double y, double z, i32 time, bool fell);
     void tick_falling(u32 slot, u32 row);

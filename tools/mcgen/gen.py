@@ -1910,6 +1910,8 @@ struct BlockInfo {
                                 // kGate, kTrapdoor, kDoor: [0] the sound of its opening, [1] of its closing,
                                 //   [2] kOpensByHand | kOpensByWind
                                 // kCrop: (and 0x200 / 0x400 in [1]: what bone meal adds - a third of two to five, or one)
+                                // kSpeleothem: [0] the block it grows under, [1] how long a column that hangs grows,
+                                //   [2] the level event of one that broke where it fell
                                 // kCrop: [1] the age it grows to, and 0x100 if its random
                                 //   tick draws one in three first, [2] the state it is at that age where that is another block
                                 // kStem: [0] its fruit, [1] the first state of the attached stem (facing north, south, west,
@@ -2191,6 +2193,14 @@ namespace proto::gen {
             if len(gb["properties"]) != 1 or not ages or ages[0] != [str(a) for a in range(top + (0 if grown else 1))]:
                 die(f"{name}: a crop whose states are not its ages 0..{top}")
             alt = [0, top | (0x100 if draws else 0) | meal, default_of(grown) if grown else 0]
+        elif own_kind == "kSpeleothem":
+            # isSpeleothemWithDirection asks #speleothems: the blocks of the class, which the port knows by their
+            # layout (props::sulfur_spike, props::pointed_dripstone).
+            classed = {x["id"] for x in ext_blocks if "SpeleothemBlock" in game["blocks"][x["name"]]["class"]}
+            if tagged("speleothems") != classed or len(classed) != 2:
+                die(f"{name}: #speleothems is not the sulfur spike and the pointed dripstone - server/speleothems.cpp names the two")
+            length, event = gen_game.SPELEOTHEMS[gb["class"][0]]
+            alt = [gb["fields"]["blockToGrowOn"]["state"], length, event]
         elif own_kind in ("kStem", "kAttachedStem"):
             # What a stem stands on and what its fruit lies on are tags its block names, one a fruit: they
             # are the tags of state::kGrow, whichever fruit it is.

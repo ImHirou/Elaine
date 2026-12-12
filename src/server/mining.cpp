@@ -249,8 +249,7 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     // asked for its name (vanilla keeps the block entity in hand past the block's removal).
     // (A plant of two blocks has dropped already: DoublePlantBlock.playerWillDestroy - and its
     // playerDestroy is Block's for air, which costs the breath of it and drops nothing.)
-    const bool dropped =
-        two_halves(world::block_info_of(adjusted).kind) && world::block_info_of(adjusted).kind != block_kind::kDoor;
+    const bool dropped = double_plant(world::block_info_of(adjusted).kind);
     mined_.clear();
     if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_);
     // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
@@ -280,7 +279,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // DoorBlock, DoublePlantBlock: who gets no drop takes the lower half with the upper one, without
     // one (a door: "preventsBlockDrops() || !hasCorrectToolForDrops", and no door asks for a tool) -
     // and a plant drops here for anybody else, while both its halves stand (Block.dropResources).
-    if (const u32 kind = world::block_info_of(state).kind; two_halves(kind)) {
+    if (const u32 kind = world::block_info_of(state).kind; two_halves(kind) || double_plant(kind)) {
         if (players_[pi].instabuild()) {
             prevent_drop_from_bottom_part(pi, pos, state);
         } else if (kind != block_kind::kDoor) {

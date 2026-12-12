@@ -15,7 +15,7 @@
 //
 // What is NOT here:
 //   * bone meal (TallFlowerBlock, SmallDripleafBlock; seagrass growing into tall seagrass): nothing grows;
-//   * the pitcher crop, which grows into a plant of two blocks: a crop.
+//   * the pitcher crop, which grows into a plant of two blocks: a crop (server/crops.cpp).
 #include "server/game.hpp"
 #include "world/shapes.hpp"
 
@@ -46,6 +46,10 @@ bool Game::two_halves(u32 kind) {
     return kind == block_kind::kDoor || kind == block_kind::kDoublePlant || kind == block_kind::kTallSeagrass ||
            kind == block_kind::kSmallDripleaf;
 }
+
+// A DoublePlantBlock, whichever: what a player's breaking does to one (playerWillDestroy, playerDestroy). The
+// pitcher crop is one that is not placed as two halves.
+bool Game::double_plant(u32 kind) { return (two_halves(kind) && kind != block_kind::kDoor) || kind == block_kind::kPitcherCrop; }
 
 bool Game::upper_half(BlockState state, const BlockInfo& info) { return (state - info.first_state) / half_stride(info) % 2 == 0; }
 

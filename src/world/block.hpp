@@ -168,6 +168,9 @@ BlockProperty block_property(u32 block, u32 index);
 // Collision boxes of a state in block-local coordinates; empty for states without collision.
 // `dynamic` is set when vanilla computes the shape from the position or the entity instead.
 std::span<const Box> collision_boxes(BlockState s, bool& dynamic);
+// ...and of the ones vanilla moves by where the block stands (bamboo, a speleothem: state::kDynamicCollision with
+// a box of its own): that box, x0 x1 y0 y1 z0 z1, before it is moved (outline_offset). Null for any other state.
+const double* moved_collision_box(BlockState s);
 // What a look is stopped by: the state's outline (BlockState.getShape for nobody in particular),
 // and the shape that says which face was clicked where the outline is hollow
 // (getInteractionShape: a cauldron, a hopper; nothing for nearly every state).

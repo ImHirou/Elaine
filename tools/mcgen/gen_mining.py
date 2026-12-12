@@ -433,7 +433,9 @@ READ_COPIES = [
 ]
 # ...and CopyBlockState, which writes properties of the block into the stack's BLOCK_STATE: of blocks whose
 # class is not ported, by property.
-UNREAD_STATES = {"honey_level", "copper_golem_pose"}
+UNREAD_STATES = {"honey_level"}
+# ...and of the ones that are: the property goes into the stack's BLOCK_STATE as the state has it (kCopyState).
+READ_STATES = {"copper_golem_pose"}
 # LootPoolEntries that are made by the block entity (DynamicLoot): the sherds of a decorated pot.
 UNREAD_DYNAMIC = {"minecraft:sherds"}
 
@@ -449,7 +451,7 @@ FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCo
               # ...and what the tables of containers shape a stack with
               "kSetDamage", "kEnchantRandomly", "kEnchantWithLevels", "kSetEnchantment", "kSetStewEffect", "kSetInstrument",
               "kSetName", "kFiltered", "kDiscard", "kExplorationMap",
-              "kCopyComponents"]
+              "kCopyComponents", "kCopyState"]
 # SetNameFunction.Target, by the name a table says it by: the component the name becomes.
 NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:custom_name"}
 # The types a table that another names may be of, by the type of the table that names it.
@@ -818,9 +820,13 @@ class LootCompiler:
                 die(f"{self.where}: copy_components of {f['include']}: has the game come to read that block entity? (UNREAD_COPIES)")
         elif kind == "minecraft:copy_state":
             self.keys(f, {"type", "block", "properties", "condition"}, kind)
-            if f["block"] != self.block or set(f["properties"]) - UNREAD_STATES:
-                die(f"{self.where}: copy_state of {f['properties']} (UNREAD_STATES)")
-            row = ("kCopyUnread", "kConstant", False, cond, 0, 0, 0)
+            if f["block"] == self.block and len(f["properties"]) == 1 and f["properties"][0] in READ_STATES:
+                names = [p["name"] for p in self.game["blocks"][self.block]["properties"]]
+                row = ("kCopyState", "kConstant", False, cond, names.index(f["properties"][0]), 0, 0)
+            elif f["block"] != self.block or set(f["properties"]) - UNREAD_STATES:
+                die(f"{self.where}: copy_state of {f['properties']} (UNREAD_STATES, READ_STATES)")
+            else:
+                row = ("kCopyUnread", "kConstant", False, cond, 0, 0, 0)
         elif kind == "minecraft:enchanted_count_increase":
             # EnchantedCountIncreaseFunction: the killer's level of the enchantment times a float drawn between two, rounded,
             # more - and no more than `limit` in all.
@@ -1237,6 +1243,7 @@ struct Cond {
 // `a` kInstruments from `c`. kSetName: kNames[`a`]. kFiltered: for a stack with a map id the `a` functions of
 // kRefs from `c`, for another the `b` after them. kDiscard: no stack. kExplorationMap: kMaps[`a`].
 // kCopyComponents: the `a` components (their types) of kRefs from `c` go from the block entity onto the stack.
+// kCopyState: the block's property `a` (world::block_property), as the state has it, goes into the stack's BLOCK_STATE.
 struct Func {
     unsigned char kind, how;
     bool add;

@@ -446,6 +446,7 @@ class Client:
         self.held_slot = None                  # from set_held_slot
         self.menu_log: list[tuple] = []        # (packet name, details) in arrival order
         self.sounds: list[tuple] = []          # (sound id, source, (x, y, z), volume, pitch)
+        self.entity_sounds: list[tuple] = []   # (sound id, source, entity id, volume, pitch): sound_entity
         # What a hit shows besides: the stars on what was hit (animate: entity id, action - 1 a
         # critical hit, 2 an enchanted one) and particles (level_particles: particle id, place,
         # spread, speeds, count).
@@ -1092,7 +1093,7 @@ class ChunkCache(dict):
 
 
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
-                "sound", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
+                "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
                 "block_destruction"}
@@ -1407,6 +1408,16 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
             assert not r.bool(), "a sound event with a fixed range"
         self.sounds.append((sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32()))
         r.i64()  # seed
+    elif name == "sound_entity":
+        # ClientboundSoundEntityPacket: the holder as above (only sounds of the registry are sent so), the source,
+        # the entity's id, volume, pitch, seed. The client plays nothing for an entity it does not know.
+        holder = r.varint()
+        assert holder > 0, "an entity's sound that is no registry's"
+        source, entity = r.varint(), r.varint()
+        assert entity in self.entities, f"a sound of entity {entity}, which was never shown"
+        self.entity_sounds.append((holder - 1, source, entity, r.f32(), r.f32()))
+        r.i64()  # seed
+        r.done()
     elif name == "commands":
         self.commands = parse_commands(r)
         return

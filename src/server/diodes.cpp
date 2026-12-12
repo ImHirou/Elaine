@@ -271,6 +271,7 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
     const u32 off = state - info.first_state;
     switch (info.kind) {
         case block_kind::kShelf: return shelf_output_signal(state, info, pos, direction);  // server/shelves.cpp
+        case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/statues.cpp
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
                                     // is blocked
             const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);

@@ -308,7 +308,7 @@ void Game::read_made_block_entities(world::Chunk& c, std::span<const u8> bytes) 
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_conduit(pos));
         } else if (tag.empty() && gadget_kind(info.kind)) {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, new_gadget(pos));
-            if (decor_kind(info.kind)) show_decor(pos);
+            if (shown_gadget(info.kind)) show_decor(pos);
         } else {
             world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
         }
@@ -438,7 +438,7 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             gadgets_[data].value = value;
             gadgets_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
-            if (decor_kind(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
+            if (shown_gadget(kind)) show_decor(pos);  // what a client is shown of it, for the chunk's packet
         } else {
             r.ok = false;
         }

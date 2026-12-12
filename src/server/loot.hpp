@@ -59,6 +59,7 @@ struct Drop {
     i32 count;
     bool named;                     // CopyComponentsFunction: the block entity's CUSTOM_NAME goes onto it
     u16 copies = 0, copies_at = 0;  // ...and of a head or a banner: so many of its components, their types from kRefs[copies_at]
+    u8 state_property = 0;          // CopyBlockState: the block's property of this index + 1 goes into its BLOCK_STATE
     u16 potion = 0xFFFF;            // SetPotionFunction: its POTION_CONTENTS are this potion
     i16 amplifier = -1;             // SetOminousBottleAmplifierFunction
     // What else the functions of a container's table gave it - enchantments, wear, a name: one of

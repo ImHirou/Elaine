@@ -267,6 +267,7 @@ void Game::run(const std::atomic<bool>& stop) {
         tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
         tracker_.tick(out_.data());
+        if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
         track_ns += base::now_ns() - t1;
         if (LIKELY(runs)) run_block_events();  // ...block events after the chunks and the tracker, before the entities
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)

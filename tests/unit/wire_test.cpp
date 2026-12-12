@@ -786,6 +786,22 @@ TEST(Packets, InventoryLayoutsAreWhatVanillaSent) {
     // The helmet going on, heard at (6.5, -60, -9.5): sound 68 is item.armor.equip_diamond.
     EXPECT_EQ(body_hex(cb::Sound{68, cb::Sound::kSourcePlayers, 6.5, -60.0, -9.5, 1.0f, 1.0f, 0x8442a8901f6def28ull}),
               "450700000034fffffe20ffffffb43f8000003f8000008442a8901f6def28");
+    // A sound that is an entity's (ClientboundSoundEntityPacket): the holder (id + 1), the source, the entity's id
+    // as a VarInt, volume, pitch, seed - field by field.
+    {
+        const cb::SoundEntity pkt{718, cb::Sound::kSourceBlocks, 300, 1.0f, 0.5f, 0x0102030405060708ull};
+        u8 raw[64];
+        const u8* end = pkt.encode(raw);
+        EXPECT_LE(static_cast<usize>(end - raw), pkt.bound());
+        Reader r(raw, static_cast<usize>(end - raw));
+        EXPECT_EQ(r.varint(), 719u);
+        EXPECT_EQ(r.varint(), cb::Sound::kSourceBlocks);
+        EXPECT_EQ(r.varint(), 300u);
+        EXPECT_EQ(r.f32(), 1.0f);
+        EXPECT_EQ(r.f32(), 0.5f);
+        EXPECT_EQ(r.be64(), 0x0102030405060708ull);
+        EXPECT_TRUE(r.done());
+    }
 
     // An item on the ground: its stack as entity data (accessor 8, serializer 7), and being taken.
     u8 e[64];

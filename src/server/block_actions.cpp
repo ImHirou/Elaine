@@ -82,14 +82,14 @@ bool Game::obstructed(BlockState s, BlockPos pos) const {
     bool dynamic = false;
     std::span<const world::Box> boxes = world::collision_boxes(s, dynamic);
     double origin[3] = {static_cast<double>(pos.x), static_cast<double>(pos.y), static_cast<double>(pos.z)};
-    // Bamboo: one box, where BlockState.getOffset puts it in its block.
-    static constexpr world::Box kMoved{{gen::physics::kMovedBox[0], gen::physics::kMovedBox[2], gen::physics::kMovedBox[4]},
-                                       {gen::physics::kMovedBox[1], gen::physics::kMovedBox[3], gen::physics::kMovedBox[5]}};
-    if (dynamic && world::block_info_of(s).kind == gen::block_kind::kBamboo) {
+    // Bamboo, a speleothem: one box, where BlockState.getOffset puts it in its block.
+    world::Box moved_box;
+    if (const double* b = dynamic ? world::moved_collision_box(s) : nullptr) {
         double off[3];
         world::outline_offset(s, pos.x, pos.z, off);
         for (int a = 0; a < 3; ++a) origin[a] += off[a];
-        boxes = {&kMoved, 1};
+        moved_box = {{b[0], b[2], b[4]}, {b[1], b[3], b[5]}};
+        boxes = {&moved_box, 1};
     }
     if (boxes.empty()) return false;
     const auto overlaps = [&](const double lo[3], const double hi[3]) {
@@ -417,6 +417,7 @@ bool Game::can_be_replaced(u32 pi, BlockState s, const ItemStack& held, const sb
         case gen::block_kind::kSnowLayer:
         case gen::block_kind::kMultiface:
         case gen::block_kind::kScaffolding: return attached_replaceable(s, b, held.item(), u.direction, clicked);
+        case gen::block_kind::kPitcherCrop: return false;  // PitcherCropBlock.canBeReplaced: by nothing
         default: return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace) && b.item != held.item();
     }
 }
@@ -430,6 +431,7 @@ bool Game::gives_way(BlockState s) const {
         case gen::block_kind::kSnowLayer:
         case gen::block_kind::kMultiface:
         case gen::block_kind::kScaffolding: return attached_replaceable(s, b, 0, world::kUp, false);
+        case gen::block_kind::kPitcherCrop: return false;
         default: return world::is_replaceable(s) && !(b.flags & block_flag::kCustomReplace);
     }
 }
@@ -736,6 +738,8 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kCandleCake) return pick_item(pi, ItemStack(gen::item::kCake, 1));
     // AbstractBannerBlock.getCloneItemStack: the banner with its patterns and its name (server/heads.cpp).
     if (banner_kind(block.kind)) return pick_item(pi, banner_item(pos));
+    // CopperGolemStatueBlock.getCloneItemStack: the statue with what its block entity has, in its pose (server/statues.cpp).
+    if (block.kind == gen::block_kind::kGolemStatue) return pick_item(pi, statue_item(pos, world_.block(pos.x, pos.y, pos.z)));
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&
         block.kind != gen::block_kind::kBerryBush) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),

@@ -548,6 +548,7 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
             gadgets_[data].value = output.as_int();
         gadgets_[data].keep = keep_tag({rest.data, rest.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        if (shown_gadget(info.kind)) show_decor(pos);
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }

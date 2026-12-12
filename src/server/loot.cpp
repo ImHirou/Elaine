@@ -299,6 +299,7 @@ struct Run {
                 case rows::func::kLimitCount: d.count = std::clamp(d.count, static_cast<i32>(f.a), static_cast<i32>(f.b)); break;
                 case rows::func::kCopyName: d.named = true; break;
                 case rows::func::kCopyComponents: d.copies = static_cast<u16>(f.a), d.copies_at = f.c; break;
+                case rows::func::kCopyState: d.state_property = static_cast<u8>(f.a + 1); break;
                 case rows::func::kLootingBonus: {  // EnchantedCountIncreaseFunction: nothing, and no draw, without the
                                                    // enchantment
                     const i32 lv = static_cast<i32>(killers_level(static_cast<u32>(f.a)));
@@ -763,11 +764,32 @@ void Game::block_drops(BlockState state, BlockPos pos, const ItemStack& tool, bo
         ItemStack stack(drops[i].item, 1);
         if (drops[i].named) name_after_block_entity(stack, pos);
         if (drops[i].copies) copy_block_entity_components(stack, pos, loot::copied_types(drops[i].copies_at, drops[i].copies));
+        if (drops[i].state_property) copy_block_state(stack, state, drops[i].state_property - 1u);
         // LootTable.createStackSplitter: more than a stack holds comes as several.
         const i32 most = static_cast<i32>(stack.max_stack());
         for (i32 left = drops[i].count; left > 0; left -= most)
             out.push_back(stack.with_count(static_cast<u32>(std::min(left, most))));
     }
+}
+
+// CopyBlockState: "itemStack.update(BLOCK_STATE, EMPTY, c -> c.with(property, state))" - the property as the state
+// has it, by its name, beside what the stack's BLOCK_STATE holds (of a stack a table made: nothing).
+void Game::copy_block_state(ItemStack& stack, BlockState state, u32 property) {
+    const u32 block = world::block_of(state);
+    if (property >= world::block_property_count(block)) return;
+    const world::BlockProperty p = world::block_property(block, property);
+    const std::string_view value = p.values[(state - world::block_info(block).first_state) / p.stride % p.values.size()];
+    // BlockItemStateProperties on the wire: a map of names to values.
+    base::ByteBuf wire;
+    u8* w = wire.reserve(16 + p.name.size() + value.size());
+    w = put_varint(w, 1);
+    w = put_str(w, p.name);
+    w = put_str(w, value);
+    wire.commit(w);
+    item::PatchBuilder patch(stack.patch());
+    patch.set(item::component::kBlockState, {wire.data, wire.len});
+    item::PatchId id = 0;
+    if (patch.build(id) == item::Verdict::kOk) stack = ItemStack(stack.item(), stack.count(), item::sanitized(stack.item(), id));
 }
 
 // CopyComponentsFunction of a block entity's CUSTOM_NAME: what a chest, a barrel or a furnace was

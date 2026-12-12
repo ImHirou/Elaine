@@ -871,13 +871,13 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
         // that of what lies four to a block (SegmentableBlock: Game::can_be_replaced), the vine's, the sea pickle's
         // and the candle's (there too), and those of layers of snow, the blocks of faces and scaffolding
-        // (Game::attached_replaceable).
+        // (Game::attached_replaceable) - and the pitcher crop's, which says no.
         ASSERT_EQ((info.flags & block_flag::kCustomReplace) != 0,
                   info.kind == proto::gen::block_kind::kSlab || info.kind == proto::gen::block_kind::kSegmented ||
                       info.kind == proto::gen::block_kind::kVine || info.kind == proto::gen::block_kind::kSeaPickle ||
                       info.kind == proto::gen::block_kind::kCandle || info.kind == proto::gen::block_kind::kSnowLayer ||
                       info.kind == proto::gen::block_kind::kMultiface || info.kind == proto::gen::block_kind::kScaffolding ||
-                      info.kind == proto::gen::block_kind::kTurtleEgg)
+                      info.kind == proto::gen::block_kind::kTurtleEgg || info.kind == proto::gen::block_kind::kPitcherCrop)
             << block_name(b);
         // A plant names the one rule of what it stands on.
         if (info.kind == proto::gen::block_kind::kPlant || info.kind == proto::gen::block_kind::kSegmented) {

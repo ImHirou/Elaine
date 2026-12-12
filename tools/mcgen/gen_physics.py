@@ -41,6 +41,7 @@ PORTED_ENTITY_HOOKS = {
     ("fallOn", "HoneyBlock"): "kFallHoney",            # a fifth of it, a sound and particles (not sent)
     ("stepOn", "MagmaBlock"): "kHotFloor",             # burns the living
     ("entityInside", "CactusBlock"): "kInsideCactus",
+    ("entityInside", "PitcherCropBlock"): None,        # a ravager breaks it: no mob walks
     ("entityInside", "PowderSnowBlock"): "kInsidePowderSnow",   # holds, freezes, puts out (and is gone under what burns)
     ("fallOn", "PowderSnowBlock"): None,                        # no hurt, the thud alone (FALL_ON: kFallPowderSnow)
     # ...to what has fallen far it is the nine tenths of the block that hold that up (phys::check_inside_leg)
@@ -88,10 +89,19 @@ CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCol
                             "CactusBlock",
                             "SnowLayerBlock",          # (a layer lower than its outline, by its layers)
                             "MossyCarpetBlock",        # (the base's, or none without one)
-                            "ComposterBlock"}          # (the empty one's, however full)
+                            "ComposterBlock",          # (the empty one's, however full)
+                            "PitcherCropBlock"}        # (the lower half's bulb, larger from its first age; none of the upper)
 # ...and the ones whose getCollisionShape is one shape moved by where the block stands ("SHAPE.move(state.getOffset(pos))";
 # they are `dynamicShape`): the collision query moves it (world::block_collisions, by physics::kMovedShape).
 MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}
+# ...and the ones that say so of their getShape and have no getCollisionShape of their own - the collision shape is the
+# outline then (BlockBehaviour.getCollisionShape): a speleothem, a box by how thick it is there.
+MOVED_SHAPE = {"SpeleothemBlock"}
+
+
+def moves_its_shape(hooks: dict) -> bool:
+    return hooks.get("getCollisionShape") in MOVED_COLLISION_SHAPE or (
+        "getCollisionShape" not in hooks and hooks.get("getShape") in MOVED_SHAPE)
 # ...and the one whose shape is as who asks has it (world::Who, in every collision query): nothing in the table.
 # Scaffolding: its whole shape to nobody in particular and to who is above it (what the table has), the floor of
 # a piece that hangs to who is in it, else nothing (MATERIAL_FLAGS: kAskedShape; world::block_collisions).
@@ -382,7 +392,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
                     inside = what
                 elif what in flag:
                     f |= flag[what]
-            moved = gb["hooks"].get("getCollisionShape") in MOVED_COLLISION_SHAPE
+            moved = moves_its_shape(gb["hooks"])
             asked = gb["hooks"].get("getCollisionShape") in ASKED_COLLISION_SHAPE or gb["class"][0] in MOVING_SHAPE
             if "getCollisionShape" in gb["hooks"] and gb["hooks"]["getCollisionShape"] not in CONSTANT_COLLISION_SHAPE and not moved and not asked:
                 die(f"{name}: a placeable block whose collision shape {gb['hooks']['getCollisionShape']} computes")
@@ -423,8 +433,9 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
 
     # ---- kState
     state = bytearray(n)
-    moved_blocks = {b for b in block_names if game["blocks"][b]["hooks"].get("getCollisionShape") in MOVED_COLLISION_SHAPE}
-    moved_box = None
+    moved_blocks = {b for b in block_names if moves_its_shape(game["blocks"][b]["hooks"])}
+    moved_boxes: list = []
+    moved_states: list = []
     for i in range(n):
         sid = st["collision_shape"][i]
         kind = 0 if sid < 0 else kinds[sid]
@@ -441,22 +452,24 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if sid >= 0 and bool(full_col[i]) != (kind == 1):
             die(f"state {i} ({name}): isCollisionShapeFullBlock is not 'its collision shape is the full block'")
         if name in moved_blocks:
-            # Its shape is one box, the same for every state, moved by where the block stands and never out of the
-            # block: a box to the collision query, which finds it by having no shape in the table (kMovedBox).
+            # Its shape is one box - the state's - moved by where the block stands and never out of the block: a
+            # box to the collision query, which finds it by having no shape in the table (kMovedBoxes).
             off = game["blocks"][name].get("offset")
             box = game["states"]["shapes"][game["states"]["columns"]["collision_shape"][i]]
-            if sid >= 0 or len(box) != 1 or moved_box not in (None, box[0]) or not off or off["type"] != "XZ" or any(
+            if sid >= 0 or len(box) != 1 or not off or off["type"] != "XZ" or any(
                     c - off["max_horizontal"] < 0.0 or c + off["max_horizontal"] > 1.0 for c in (box[0][0], box[0][2], box[0][3], box[0][5])):
-                die(f"{name}: gen_physics.MOVED_COLLISION_SHAPE - its collision shape is not the one box, moved sideways within its block")
-            moved_box = box[0]
+                die(f"{name}: gen_physics.MOVED_COLLISION_SHAPE - its collision shape is not one box, moved sideways within its block")
+            if box[0] not in moved_boxes:
+                moved_boxes.append(box[0])
+            moved_states.append((i, moved_boxes.index(box[0])))
             kind = 2
         elif name in placeable:
             # (Powder snow's does: kShapeNone here, and what it is to somebody is world::Who's to say.)
             if sid < 0 and game["blocks"][name]["hooks"].get("getCollisionShape") not in ASKED_COLLISION_SHAPE:
                 die(f"{name}: a placeable block whose collision shape depends on who asks")
         state[i] = kind | (4 if is_large else 0) | rank[state_material.get(i, material_of[bid])] << 3
-    if moved_box is None:
-        die("gen_physics.MOVED_COLLISION_SHAPE: no such block")
+    if not moved_boxes or len(moved_boxes) > 255:
+        die("gen_physics.MOVED_COLLISION_SHAPE: no such block, or more boxes than a byte counts")
     # BlockState.isSuffocating, a bit a state (gamedata: asked of every state).
     choking = game["states"]["columns"]["suffocating"]
     if len(choking) != n:
@@ -477,9 +490,12 @@ inline constexpr unsigned char kShapeBox = 2;      //   one box off the 1/8 grid
 inline constexpr unsigned char kShapeGrid = 3;     //   cells: kShapes[state::collision_of(state)]
 inline constexpr unsigned char kLarge = 0x4;       // BlockState.hasLargeCollisionShape(): reaches out of its block
 inline constexpr unsigned kMaterialShift = 3;      // kMaterials[kState[state] >> 3]
-// The collision shape of a state that is a kShapeBox and has none in the table (state::kDynamicCollision): this
-// box (x0 x1 y0 y1 z0 z1), moved by where the block stands (BlockState.getOffset: bamboo).
-inline constexpr double kMovedBox[6] = {MOVED_BOX};
+// The collision shape of a state that is a kShapeBox and has none in the table (state::kDynamicCollision): a box
+// (x0 x1 y0 y1 z0 z1), moved by where the block stands (BlockState.getOffset: bamboo, a speleothem). kMovedStates:
+// those states, ascending; kMovedBoxOf: the box of each.
+inline constexpr double kMovedBoxes[MOVED_COUNT][6] = {MOVED_BOXES};
+inline constexpr unsigned short kMovedStates[MOVED_STATE_COUNT] = {MOVED_STATES};
+inline constexpr unsigned char kMovedBoxOf[MOVED_STATE_COUNT] = {MOVED_BOX_OF};
 inline constexpr unsigned char kState[] = {
 #embed "state_physics.bin"
 };
@@ -495,7 +511,11 @@ struct Material {
     unsigned char fall;     // kFall*: Block.fallOn, of what lands on it
     float fall_reduction;   // Block.getFallDistanceReduction(): how much of a fall onto it does not count (a bed)
 };
-""".replace("MOVED_BOX", ", ".join(repr(float(moved_box[k])) for k in (0, 3, 1, 4, 2, 5)))]
+""".replace("MOVED_COUNT", str(len(moved_boxes)))
+         .replace("MOVED_BOXES", ", ".join("{" + ", ".join(repr(float(b[k])) for k in (0, 3, 1, 4, 2, 5)) + "}" for b in moved_boxes))
+         .replace("MOVED_STATE_COUNT", str(len(moved_states)))
+         .replace("MOVED_STATES", ", ".join(str(i) for i, _ in moved_states))
+         .replace("MOVED_BOX_OF", ", ".join(str(b) for _, b in moved_states))]
     o.append("// Block.fallOn: Block's (the fall, less what the block takes off it), a fifth of it (hay; honey), none\n"
              "// (slime), a stalagmite's tip (two and a half blocks more, twice over), a sound and no more (powder snow)\n")
     for i, name in enumerate(FALLS):

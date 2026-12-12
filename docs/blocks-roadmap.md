@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1222 blocks today. This file is that list, block class by block class,
+of what is **done**: 1233 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -317,7 +317,7 @@ Needs: Water and lava: flowing (`FlowingFluid.tick`), waterlogging (`getFluidSta
 - [x] **WetSpongeBlock** (1) - `onPlace`  
   wet_sponge
 
-## 6. Random ticks: growth, spread and decay (118 of 128 blocks)
+## 6. Random ticks: growth, spread and decay (125 of 128 blocks)
 
 Needs: Random block ticks are there, and sections whose ticks could do nothing are passed by: a class that is ported says in `state::kRandom` when its tick can act (`RANDOM_TICK_KINDS` in gen_game.py; docs/architecture.md, "Block updates"). Still needed: bone meal, tree and mushroom features for what grows into a structure, fire's spread.
 
@@ -339,7 +339,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   copper_chest, exposed_copper_chest, weathered_copper_chest, oxidized_copper_chest
 - [x] **WeatheringCopperDoorBlock** (4) - `canSurvive`, `getStateForPlacement`, `isRandomlyTicking`, `neighborChanged`, `onExplosionHit`, `playerWillDestroy`, `randomTick`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   copper_door, exposed_copper_door, weathered_copper_door, oxidized_copper_door
-- [ ] **WeatheringCopperGolemStatueBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isRandomlyTicking`, `randomTick`, `shouldChangedStateKeepBlockEntity`, `triggerEvent`, `updateShape`, `useItemOn`  
+- [x] **WeatheringCopperGolemStatueBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isRandomlyTicking`, `randomTick`, `shouldChangedStateKeepBlockEntity`, `triggerEvent`, `updateShape`, `useItemOn`  
   copper_golem_statue, exposed_copper_golem_statue, weathered_copper_golem_statue, oxidized_copper_golem_statue
 - [x] **WeatheringCopperGrateBlock** (4) - `getFluidState`, `getStateForPlacement`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   copper_grate, exposed_copper_grate, weathered_copper_grate, oxidized_copper_grate
@@ -387,7 +387,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   cocoa
 - [x] **CropBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   wheat
-- [ ] **DriedGhastBlock** (1) - `getFluidState`, `getStateForPlacement`, `randomTick`, `setPlacedBy`, `tick`, `updateShape`  
+- [x] **DriedGhastBlock** (1) - `getFluidState`, `getStateForPlacement`, `randomTick`, `setPlacedBy`, `tick`, `updateShape`  
   dried_ghast
 - [x] **FarmlandBlock** (1) - `canSurvive`, `fallOn`, `getStateForPlacement`, `randomTick`, `tick`, `updateShape`  
   farmland
@@ -403,7 +403,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   mycelium
 - [x] **NetherWartBlock** (1) - `canSurvive`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   nether_wart
-- [ ] **PitcherCropBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `entityInside`, `getStateForPlacement`, `isRandomlyTicking`, `playerDestroy`, `playerWillDestroy`, `randomTick`, `setPlacedBy`, `updateShape`  
+- [x] **PitcherCropBlock** (1) - `canBeReplaced(BlockState,BlockPlaceContext)`, `canSurvive`, `entityInside`, `getStateForPlacement`, `isRandomlyTicking`, `playerDestroy`, `playerWillDestroy`, `randomTick`, `setPlacedBy`, `updateShape`  
   pitcher_crop
 - [x] **PotatoBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`  
   potatoes
@@ -419,7 +419,7 @@ Needs: Random block ticks are there, and sections whose ticks could do nothing a
   soul_fire
 - [x] **SugarCaneBlock** (1) - `canSurvive`, `randomTick`, `tick`, `updateShape`  
   sugar_cane
-- [ ] **SulfurSpikeBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
+- [x] **SulfurSpikeBlock** (1) - `canSurvive`, `getFluidState`, `getStateForPlacement`, `onProjectileHit`, `randomTick`, `tick`, `updateShape`  
   sulfur_spike
 - [x] **SweetBerryBushBlock** (1) - `canSurvive`, `entityInside`, `getCloneItemStack`, `isRandomlyTicking`, `randomTick`, `updateShape`, `useItemOn`, `useWithoutItem`  
   sweet_berry_bush
@@ -523,7 +523,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
 - [x] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (115 of 132 blocks)
+## 10. Block entities: what a client is shown (119 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
@@ -543,7 +543,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   oak_wall_sign, spruce_wall_sign, birch_wall_sign, acacia_wall_sign, cherry_wall_sign, jungle_wall_sign, dark_oak_wall_sign, pale_oak_wall_sign, mangrove_wall_sign, poplar_wall_sign, bamboo_wall_sign, crimson_wall_sign, warped_wall_sign
 - [x] **SkullBlock** (5, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   skeleton_skull, zombie_head, creeper_head, dragon_head, piglin_head
-- [ ] **CopperGolemStatueBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `shouldChangedStateKeepBlockEntity`, `triggerEvent`, `updateShape`, `useItemOn`  
+- [x] **CopperGolemStatueBlock** (4, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getCloneItemStack`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `shouldChangedStateKeepBlockEntity`, `triggerEvent`, `updateShape`, `useItemOn`  
   waxed_copper_golem_statue, waxed_exposed_copper_golem_statue, waxed_weathered_copper_golem_statue, waxed_oxidized_copper_golem_statue
 - [x] **WallSkullBlock** (4, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   skeleton_wall_skull, zombie_wall_head, creeper_wall_head, dragon_wall_head

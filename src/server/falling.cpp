@@ -5,7 +5,8 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   FallingBlock (tick: isFree below - that is server/block_updates.cpp), FallingBlockEntity
 //   (fall, the constructors, tick, getAddEntityPacket, addAdditionalSaveData),
-//   ConcretePowderBlock.onLand, Entity.spawnAtLocation
+//   ConcretePowderBlock.onLand, Entity.spawnAtLocation, FallingBlockEntity.causeFallDamage (setHurtsEntities),
+//   SpeleothemBlock.onBrokenAfterFall
 // How it moves is phys::falling_move (gravity, Entity.move, the blocks it passes), held to
 // vanilla's bits like the rest of src/phys; this file is what it is and where it ends.
 //
@@ -14,8 +15,10 @@
 // entity at once (block_update, add_transient_block), to everyone with the chunk's changes.
 //
 // What is NOT here:
-//   * anvils and pointed dripstone, the two that hurt what they land on (causeFallDamage), and
-//     the anvil that breaks of it: neither block is placeable, nothing has health;
+//   * anvils, which hurt what they land on as a stalactite does (server/speleothems.cpp), and the anvil
+//     that breaks of it: the block is not placeable;
+//   * what one that hurts is kept as on disk: a stalactite that falls as its chunk is put away comes back as
+//     one that hurts nothing (HurtEntities, FallHurtAmount, FallHurtMax);
 //   * block entity data that falls with the block (FallingBlockEntity.blockData): no block
 //     that falls has a block entity;
 //   * a falling block's own NBT from /summon: one that is summoned is sand, as in vanilla
@@ -68,7 +71,9 @@ u32 Game::add_falling(Uuid uuid, BlockState state, double x, double y, double z,
 u32 Game::fall(BlockPos pos, BlockState state) {
     // The entity table is full (vanilla's has no end): the block stays one, until it is asked again.
     if (ents_.size() >= entity::kMaxEntities) return kNone;
-    // (A waterlogged block would fall dry and leave its water. No block that falls here holds any.)
+    // A block that holds water falls dry and leaves its water ("state.setValue(WATERLOGGED, false)").
+    const world::BlockInfo& info = world::block_info_of(state);
+    const BlockState dry = info.wet_stride && world::fluid_of(state) ? static_cast<BlockState>(state + info.wet_stride) : state;
     // Level.setBlockAndUpdate with what the block leaves, then addFreshEntity: what the block's
     // going sets off has happened by the time the entity is anybody's to see.
     set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)));
@@ -77,22 +82,72 @@ u32 Game::fall(BlockPos pos, BlockState state) {
         return kNone;
     }
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
-    return add_falling(uuid, state, pos.x + 0.5, pos.y, pos.z + 0.5, 0, true);
+    return add_falling(uuid, dry, pos.x + 0.5, pos.y, pos.z + 0.5, 0, true);
+}
+
+// FallingBlockEntity.causeFallDamage, as Block.fallOn of the block it came down on calls it (Entity.checkFallDamage,
+// in the move): one that hurts (setHurtsEntities) hurts what lives in its box and is no creative player - by the
+// blocks it fell, less one, times what it was given, and no more than its most. Of the classes with a fallOn of
+// their own: powder snow asks only what lives; a stalagmite's tip adds two and a half blocks; the others end in
+// Block's, with what the block takes of the fall (a bed) - whatever they multiply by, which this entity does not read.
+void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double distance) {
+    namespace dmg = gen::damage;
+    const Falling f = falling_[slot];
+    const gp::Material& under = gp::kMaterials[gp::kState[on] >> gp::kMaterialShift];
+    if (under.fall == gp::kFallPowderSnow) return;
+    if (under.fall == gp::kFallStalagmite)
+        distance = distance + 2.5;
+    else if (under.fall == gp::kFallPlain || under.fall == gp::kFallFarmland || under.fall == gp::kFallTurtleEgg)
+        distance = distance * static_cast<double>(1.0f - under.fall_reduction);
+    const i32 whole = static_cast<i32>(std::ceil(distance - 1.0));  // Mth.ceil(fallDistance - 1)
+    if (whole < 0) return;
+    const float damage = static_cast<float>(
+        std::min(static_cast<i32>(std::floor(static_cast<float>(whole) * f.damage_per_distance)), f.damage_max));
+    // Fallable.getFallDamageSource - SpeleothemBlock's: a falling stalactite, the entity itself.
+    DamageSource source = entity::damage_of(
+        world::block_info_of(ents_.block_state[ents_.by_slot(slot)]).kind == block_kind::kSpeleothem ? dmg::kFallingStalactite
+                                                                                                     : dmg::kFallingBlock);
+    source.cause = source.direct = slot;
+    const float half = phys::kFallingBlock.width / 2.0f;
+    const world::Aabb box{{pos[0] - static_cast<double>(half), pos[1], pos[2] - static_cast<double>(half)},
+                          {pos[0] + static_cast<double>(half), pos[1] + static_cast<double>(phys::kFallingBlock.height),
+                           pos[2] + static_cast<double>(half)}};
+    std::vector<entity::Handle> found;
+    living_in(box, found);
+    for (const entity::Handle h : found) {
+        const u32 row = ents_.resolve(h);  // (a hit may drop things: the rows move)
+        if (row == kNone || !alive(row)) continue;
+        if (row < players_.size() && players_[row].instabuild()) continue;  // EntitySelector.NO_CREATIVE_OR_SPECTATOR
+        hurt(row, source, damage);
+    }
 }
 
 // FallingBlockEntity.tick
 void Game::tick_falling(u32 slot, u32 row) {
-    Falling& f = falling_[slot];
     const BlockState state = ents_.block_state[row];
     if (world::is_air(state)) return remove_entity(slot);
     const world::BlockInfo& info = world::block_info_of(state);
-    ++f.time;
-    phys::Body& body = movers_[slot].body;
+    ++falling_[slot].time;
     phys::Motion m = motion_of(row);
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};  // xo, yo, zo
-    phys::World w = phys_world();
-    phys::falling_move(w, m, body);
-    took_fire(row, body, from, false);  // (lava lights it and nobody sees: it has no base tick, and is gone when it lands)
+    {
+        phys::Body& moved = movers_[slot].body;
+        moved.report_landing = falling_[slot].hurts;
+        phys::World w = phys_world();
+        phys::falling_move(w, m, moved);
+        took_fire(row, moved, from, false);  // (lava lights it and nobody sees: it has no base tick, and is gone when it lands)
+        if (UNLIKELY(moved.landed)) {
+            // What it hurts may drop things: no row, and nothing of a Mover, is held across it.
+            moved.landed = false;
+            const BlockState on = moved.landed_on;
+            const double distance = moved.landed_distance;
+            falling_hurts(slot, m.pos, on, distance);
+            row = ents_.by_slot(slot);
+            if (row == kNone) return;
+        }
+    }
+    Falling& f = falling_[slot];
+    phys::Body& body = movers_[slot].body;
 
     BlockPos pos{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};  // blockPosition()
     const bool concrete = info.kind == block_kind::kConcretePowder;
@@ -109,14 +164,16 @@ void Game::tick_falling(u32 slot, u32 row) {
     }
     // discard(), then Entity.spawnAtLocation(level, block) if it drops: what it is, as an item, where it is.
     const bool drops = f.drop_item && info.item != 0;
-    const auto discard = [&](bool drop) {
+    // (...and between the two, of one that drops: Fallable.onBrokenAfterFall - a stalactite is heard to break.)
+    const auto discard = [&](bool drop, bool broken = true) {
         remove_entity(slot);
+        if (drop && broken && info.kind == block_kind::kSpeleothem) level_event(info.alt[2], pos, 0);
         if (drop) spawn_item(ItemStack(info.item, 1), m.pos[0], m.pos[1], m.pos[2], kDropPickupDelay);
     };
 
     if (!body.on_ground && !in_water) {
         if ((f.time > kOutOfWorldTime && (pos.y <= world_.min_y() || pos.y > world_.max_y())) || f.time > kMaxTime)
-            return discard(drops);
+            return discard(drops, false);
     } else {
         const BlockState current = state_for_client(pos);
         m.vel[0] = m.vel[0] * 0.7, m.vel[1] = m.vel[1] * -0.5, m.vel[2] = m.vel[2] * 0.7;
@@ -129,7 +186,12 @@ void Game::tick_falling(u32 slot, u32 row) {
             const bool would_go_on =
                 (st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && (!concrete || !in_water);
             if (may_replace && can_survive(state, pos) && !would_go_on) {
-                if (set_block(pos, state)) {
+                // ("if (blockState.hasProperty(WATERLOGGED) && level.getFluidState(pos).is(Fluids.WATER))": wet again in a
+                // source)
+                const BlockState lands = info.wet_stride && world::holds_water_source(current)
+                                             ? static_cast<BlockState>(state - info.wet_stride)
+                                             : state;
+                if (set_block(pos, lands)) {
                     // ChunkMap.sendToTrackingPlayers: those who see the entity see the block at once.
                     const BlockState placed = world_.block(pos.x, pos.y, pos.z);
                     scratch_.clear();

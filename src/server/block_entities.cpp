@@ -445,9 +445,10 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
             return Used::kSuccess;
         case block_kind::kBerryBush:
         case block_kind::kGrowHead:
-        case block_kind::kGrowBody: return use_grower(pi, pos, state, held, hand);  // berries, picked (server/growers.cpp)
-        case block_kind::kFlowerPot: return use_pot(pi, pos, state, held, hand);    // server/pots.cpp
-        case block_kind::kPumpkin: {                                                // PumpkinBlock.useItemOn: shears carve it
+        case block_kind::kGrowBody: return use_grower(pi, pos, state, held, hand);     // berries, picked (server/growers.cpp)
+        case block_kind::kFlowerPot: return use_pot(pi, pos, state, held, hand);       // server/pots.cpp
+        case block_kind::kGolemStatue: return use_statue(pi, pos, state, held, hand);  // server/statues.cpp
+        case block_kind::kPumpkin: {                                                   // PumpkinBlock.useItemOn: shears carve it
             if (held.item() != gen::item::kShears) return Used::kPass;
             // The face that was clicked gets the eyes - or, of the top and the bottom, the side its carver stands on.
             const u32 dir =
@@ -866,7 +867,8 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
         return;
     }
     // A head, a banner: what it is, is the stack's (server/heads.cpp).
-    if (decor_kind(kind)) return decor_from_stack(pos, stack);
+    // ...and a copper golem's statue keeps what its stack has (a name), with nothing of its own.
+    if (decor_kind(kind) || kind == block_kind::kGolemStatue) return decor_from_stack(pos, stack);
     // (A conduit takes nothing of the stack itself - no applyImplicitComponents - and the components a stack of it
     // carries besides, which a vanilla one keeps as they are, are not kept here; nor a comparator's or a daylight
     // detector's.)

@@ -872,7 +872,7 @@ void move(World& w, const Kind& k, Motion& m, Body& b, double dx, double dy, dou
     if (b.on_ground) {
         // "if (fallDistance > 0) onState.getBlock().fallOn(...)": what the block makes of the fall
         // is its keeper's to work out (what lives alone is hurt by one: Entity.causeFallDamage).
-        if (k.living && b.fall_distance > 0) {
+        if ((k.living || UNLIKELY(b.report_landing)) && b.fall_distance > 0) {
             b.landed = true;
             const BlockXyz under = on_pos(w, m, b, 0.2f);
             b.landed_on = block_at(w, under);

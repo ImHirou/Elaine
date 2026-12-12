@@ -129,13 +129,13 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
-         "block_event"}
+         "block_event", "sound_entity"}
 # The mobs a block makes of itself (a step with `shown`): how many of each kind appeared, and in which cell.
-MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole")}
+MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole", "kCopperGolem", "kHappyGhast")}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "bundle_delimiter", "move_entity_pos", "move_entity_pos_rot",
           "entity_position_sync", "set_entity_motion", "teleport_entity"}
 TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.ENTITY_TYPE["kFallingBlock"]
@@ -2165,6 +2165,131 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(6, 4, 10), "minecraft:air")))
 
+    # ---- the pitcher crop (server/crops.cpp): one block until its third age, two from there
+    section("pitcher")
+    if console and wanted():
+        at = place(67)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        crop = mc.BLOCK["kPitcherCrop"]
+        hotbar("kPitcherPod", "kBoneMeal")
+        step("the console lays farmland; B sets a pod on it", ticks=4,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:farmland"), lock.sync(), b.select(0), b.use(at(0, 0, 3))))
+        step("B puts bone meal on it five times: four ages, the upper half from the third", ticks=4,
+             action=lambda: (b.select(1), [(b.use(at(0, 1, 3)), lock.sync()) for _ in range(5)]))
+        step("...and on the upper half of one of the third age: the lower one grows", ticks=4,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:farmland"), setblock(at(2, 1, 3), "minecraft:pitcher_crop[age=3]"),
+                             setblock(at(2, 2, 3), "minecraft:pitcher_crop[age=3,half=upper]"), lock.sync(), b.use(at(2, 2, 3))))
+        step("B breaks the upper half of it: both go, nothing drops", lambda: b.dig(at(2, 2, 3)), ticks=4)
+        step("the console destroys the lower half of the grown one: the plant", ticks=6,
+             action=lambda: setblock(at(0, 1, 3), "minecraft:air destroy"))
+        step("the farmland goes from under a young one", ticks=6,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 1, 3), "minecraft:pitcher_crop[age=1]"), lock.sync(),
+                             setblock(at(0, 0, 3), "minecraft:stone")))
+        step("with random ticks: a pod in the open grows up; one under a stone waits at its second age", ticks=1200,
+             action=lambda: (setblock(at(-2, 0, 3), "minecraft:farmland"), setblock(at(-2, 1, 3), "minecraft:pitcher_crop"),
+                             setblock(at(-4, 0, 3), "minecraft:farmland"), setblock(at(-4, 1, 3), "minecraft:pitcher_crop"),
+                             setblock(at(-4, 2, 3), "minecraft:stone"), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: (blocks.get(at(-2, 1, 3)) == crop + 8 and blocks.get(at(-2, 2, 3)) == crop + 7 and
+                                   blocks.get(at(-4, 1, 3)) == crop + 4),
+             about=[at(-2, 1, 3), at(-2, 2, 3), at(-4, 1, 3), at(-4, 2, 3)])
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- the copper golem's statue and the dried ghast (server/statues.cpp)
+    section("statues")
+    if console and wanted():
+        at = place(68)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kCopperGolemStatue", "kHoneycomb")
+        b.give(36 + 2, "kIronAxe", 1)
+        b.give(36 + 8, None)
+        step("B places a statue", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=4, shown=True)
+        step("...and clicks it with an empty hand five times: its poses, heard", ticks=4, shown=True,
+             action=lambda: (b.select(8), [(b.use(at(0, 1, 3)), lock.sync()) for _ in range(5)]))
+        step("a honeycomb waxes it; on the waxed one it is a click like any other", ticks=4,
+             action=lambda: (b.select(1), b.use(at(0, 1, 3)), lock.sync(), b.use(at(0, 1, 3))))
+        step("the axe takes the wax off", lambda: (b.select(2), b.use(at(0, 1, 3))), ticks=4)
+        step("...and makes the golem of it", lambda: b.use(at(0, 1, 3)), ticks=4, shown=True)
+        step("a comparator behind one that runs: three; a click: four", ticks=6,
+             action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"),
+                             setblock(at(-2, 1, 3), "minecraft:copper_golem_statue[copper_golem_pose=running]"),
+                             setblock(at(-2, 1, 4), "minecraft:comparator[facing=north]"), setblock(at(-2, 1, 5), "minecraft:redstone_wire"),
+                             lock.sync(), b.select(8), b.use(at(-2, 1, 3))))
+        step("one with a name, as a star, destroyed: its item has both", ticks=6, shown=True,
+             action=lambda: (setblock(at(2, 1, 3), 'minecraft:exposed_copper_golem_statue[copper_golem_pose=star]'
+                                                   '{components:{"minecraft:custom_name":"Bob"}}'), lock.sync(),
+                             setblock(at(2, 1, 3), "minecraft:air destroy")))
+        step("a named one, waxed and scraped by B, and then the golem: named", ticks=6, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             setblock(at(2, 1, 3), 'minecraft:copper_golem_statue{components:{"minecraft:custom_name":"Bob"}}'), lock.sync(),
+                             b.select(1), b.use(at(2, 1, 3)), lock.sync(), b.select(2), b.use(at(2, 1, 3)), lock.sync(), b.use(at(2, 1, 3))))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("tp @e[type=minecraft:copper_golem] ~ -200 ~"), console("kill @e[type=minecraft:item]"),
+                             fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air")))
+        speed(rest_speed)
+
+    section("ghast")
+    if console and wanted():
+        at = place(69)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kDriedGhast")
+        ghast = mc.BLOCK["kDriedGhast"]
+        step("B places a dried ghast on the ground: heard", lambda: (b.select(0), b.use(at(0, 0, 3))), ticks=4)
+        step("...and one into water that lies in the ground: heard otherwise", ticks=4,
+             action=lambda: (setblock(at(2, 0, 3), "minecraft:water"), lock.sync(), b.use(at(2, -1, 3))))
+        step("in water, with random ticks: three levels, each heard, and then a small happy ghast; a wet one in the air dries", ticks=1200,
+             shown=True, about=[at(2, 0, 3), at(-2, 1, 3)],
+             until=lambda blocks: blocks.get(at(2, 0, 3)) == mc.BLOCK["kWater"] and blocks.get(at(-2, 1, 3)) == ghast,
+             action=lambda: (setblock(at(-2, 1, 3), "minecraft:dried_ghast[hydration=2]"), speed(256), lock.run(20200)))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), console("tp @e[type=minecraft:happy_ghast] ~ -200 ~"), console("kill @e[type=minecraft:item]"),
+                             fill(at(-5, 1, 1), at(5, 4, 6), "minecraft:air"), fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- the sulfur spike (server/speleothems.cpp): how thick each block of a column is, what breaks and what falls
+    section("spikes")
+    if console and wanted():
+        at = place(70)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kSulfurSpike")
+        spike = mc.BLOCK["kSulfurSpike"]
+        under = dict(face=0, cursor=(0.5, 0.0, 0.5))
+        step("B, looking down, sets four spikes one on another: base, middle, frustum, tip", ticks=4,
+             action=lambda: (b.look(0.0, 60.0), b.select(0), [(b.use(at(0, y, 3)), lock.sync()) for y in range(4)]))
+        step("the console takes the ground from under them: they break from the bottom up", ticks=10,
+             action=lambda: setblock(at(0, 0, 3), "minecraft:air"))
+        step("a stone overhead: B, looking up, hangs two under it", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 0, 3), "minecraft:grass_block"),
+                             setblock(at(2, 5, 3), "minecraft:stone"), lock.sync(), b.look(0.0, -60.0),
+                             b.use(at(2, 5, 3), **under), lock.sync(), b.use(at(2, 4, 3), **under)))
+        step("...and, looking down, stands one under them and a second that meets them: merged", ticks=4,
+             action=lambda: (b.look(0.0, 60.0), b.use(at(2, 0, 3)), lock.sync(), b.use(at(2, 1, 3))))
+        step("B, sneaking, sets a tip under a tip that hangs: not merged", ticks=4,
+             action=lambda: (setblock(at(-2, 4, 3), "minecraft:stone"), setblock(at(-2, 3, 3), "minecraft:sulfur_spike[vertical_direction=down]"),
+                             setblock(at(-2, 1, 3), "minecraft:stone"), lock.sync(), sneak(True), b.use(at(-2, 1, 3)), lock.sync(),
+                             sneak(False)))
+        step("the stone goes from over the two that hang: they fall, and break on the one that stands", ticks=30,
+             action=lambda: setblock(at(2, 5, 3), "minecraft:air"))
+        step("one that hangs in water, five blocks up, falls dry and leaves its water; it breaks on the ground", ticks=40,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(4, 7, 3), "minecraft:stone"),
+                             setblock(at(4, 6, 3), "minecraft:sulfur_spike[vertical_direction=down,waterlogged=true]"), lock.sync(),
+                             setblock(at(4, 7, 3), "minecraft:glass"), lock.sync(), setblock(at(4, 7, 3), "minecraft:air")))
+        step("with random ticks, under sulfur and over water: it grows a block, and no further", ticks=1200,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(3, 5, 2), at(5, 7, 4), "minecraft:air"),
+                             setblock(at(0, 0, 5), "minecraft:water"), setblock(at(0, 3, 5), "minecraft:sulfur"),
+                             setblock(at(0, 2, 5), "minecraft:sulfur_spike[vertical_direction=down]"), speed(RANDOM_TICK_SPEED)),
+             until=lambda blocks: blocks.get(at(0, 1, 5)) == spike + 2, about=[at(0, 2, 5), at(0, 1, 5)])
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (speed(0), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 8, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -2338,6 +2463,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     continue
                 if sound in mc.SOUND.values() and (source == 4 or follow):
                     row(name, f"{sound} source {source} at {pos}")
+            elif name == "sound_entity":
+                if st.get("shown"):     # (a sound that is an entity's - a ghastling's: which sound, not whose id)
+                    rows.append((name, f"{r.varint() - 1} source {r.varint()}"))
             elif name == "explode":
                 rows.append(("  (not compared)", "an explosion"))
             elif name == "add_entity":

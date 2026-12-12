@@ -216,6 +216,9 @@ bool Game::place_liquid(BlockPos pos, BlockState state, FluidState held) {
     else
         set_block(pos, static_cast<BlockState>(state - info.wet_stride));
     schedule_fluid_tick(pos, fluid::kWater, fluid_rules(fluid::kWaterFamily).tick_delay);
+    if (info.kind == block_kind::kDriedGhast)  // DriedGhastBlock.placeLiquid: ...and is heard to take it
+        play_sound(gen::sound::kBlockDriedGhastPlaceInWater, cb::Sound::kSourceBlocks, pos.x + 0.5, pos.y + 0.5, pos.z + 0.5,
+                   1.0f, 1.0f);
     return true;
 }
 

@@ -1208,6 +1208,22 @@ struct Sound {
     }
 };
 
+// A sound that goes where an entity goes (ClientboundSoundEntityPacket: the holder, the source, the entity's id,
+// volume, pitch, seed). A client plays nothing for an entity it has not been told of.
+struct SoundEntity {
+    static constexpr u32 kId = ids::play::cb::kSoundEntity;
+    u32 sound;   // sound_event registry id
+    u32 source;  // SoundSource ordinal
+    u32 entity;
+    float volume, pitch;
+    u64 seed;
+    usize bound() const { return 5 + 1 + 5 + 8 + 8; }
+    u8* encode(u8* p) const {
+        p = put_varint(put_varint(put_varint(p, sound + 1), source), entity);
+        return put_be64(put_f32(put_f32(p, volume), pitch), seed);
+    }
+};
+
 // A sound that is named, not looked up (Holder.direct of SoundEvent.createVariableRangeEvent:
 // what /playsound sends, whatever the name): holder id 0, then the event itself - its
 // identifier and no fixed range.

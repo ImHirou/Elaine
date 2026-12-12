@@ -228,6 +228,7 @@ struct Body {
     i32 told_at[kMaxTold][3] = {};
     // Entity.checkFallDamage: it came down this tick - Block.fallOn is to be run for the state
     // it came down on, with how far it had fallen.
+    bool report_landing = false;  // of what is not alive: its keeper asks to be told (a falling block that hurts)
     bool landed = false;
     world::BlockState landed_on = 0;
     i32 landed_at[3] = {0, 0, 0};  // ...and where that block is (FarmlandBlock.fallOn makes dirt of it)

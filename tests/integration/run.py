@@ -15365,6 +15365,281 @@ def crafter_crafts_what_its_grid_makes(srv: Server):
     assert a.window["slots"][0] is None and a.window["slots"][45] is None, (a.window["slots"][0], a.window["slots"][45])
 
 
+@test(random_tick_speed=4096, simulation_distance=2)
+def a_pitcher_crop_grows(srv: Server):
+    """The pitcher crop: a pod on farmland is one block until its third age and two from there, grows no
+    further than its second where there is no room over it, and goes - both halves - with its farmland."""
+    a, put, hit, hold = block_start(srv)
+    crop = mc.BLOCK["kPitcherCrop"]      # age 0, the lower half (`age` 0..4 x 2, `half`: upper, lower)
+    lower = lambda age: crop + 2 * age
+    upper = lambda age: crop + 2 * age - 1
+    put((5, -61, 6), "water")
+    for x in (6, 8):
+        put((x, -61, 6), "farmland")
+    put((6, -59, 6), "stone")
+    hold(0, "kPitcherPod", 8)
+    # (At this speed a crop is ages older within a tick: what the clicks' own ticks brought counts.)
+    seen = hit((8, -61, 6))
+    seen.update(hit((6, -61, 6)))
+
+    def grown(ch: dict) -> bool:
+        seen.update(ch)
+        return seen.get((8, -60, 6)) == lower(4) and seen.get((8, -59, 6)) == upper(4) and seen.get((6, -60, 6)) == lower(2)
+
+    # In the open: grown, the upper half over it. Under stone: two ages, and then it waits.
+    if not grown({}):
+        until(a, grown, ticks=600)
+    waited = collect(a, ticks=40)
+    assert (6, -60, 6) not in waited and (6, -59, 6) not in waited, waited
+    seen = put((6, -59, 6), "air")
+
+    def freed(ch: dict) -> bool:
+        seen.update(ch)
+        return seen.get((6, -60, 6)) == lower(4) and seen.get((6, -59, 6)) == upper(4)
+
+    if not freed({}):
+        until(a, freed, ticks=600)
+    # The farmland goes: so do both halves.
+    seen = put((8, -61, 6), "stone")
+    seen.update(collect(a, ticks=2))
+    assert seen.get((8, -60, 6)) == AIR and seen.get((8, -59, 6)) == AIR, seen
+
+
+@test()
+def a_pitcher_crop_takes_bone_meal(srv: Server):
+    """Bone meal on a pitcher crop - on either half: an age older at a time (level event 1505), the upper half
+    there from the third, and no more at the fourth; a creative player's breaking of the upper half takes both
+    and drops nothing; one that breaks by itself, grown, drops the plant."""
+    a, put, hit, hold = block_start(srv)
+    crop = mc.BLOCK["kPitcherCrop"]
+    lower = lambda age: crop + 2 * age
+    upper = lambda age: crop + 2 * age - 1
+    low, top = (8, -60, 6), (8, -59, 6)
+    put((8, -61, 6), "farmland")
+    assert put(low, "pitcher_crop").get(low) == crop
+    hold(0, "kBoneMeal")
+    for age in (1, 2, 3, 4):
+        events = len(a.level_events)
+        at = top if age == 4 else low               # (the last one on the upper half: it is the lower one that grows)
+        seen = hit(at)
+        assert seen.get(low) == lower(age), (age, seen)
+        assert (seen.get(top) == upper(age)) == (age >= 3), (age, seen)
+        assert (1505, at, 15, False) in a.level_events[events:], a.level_events[events:]
+    events = len(a.level_events)
+    seen = hit(low)
+    assert seen.get(low, lower(4)) == lower(4) and not [e for e in a.level_events[events:] if e[0] == 1505], seen
+    # A creative player breaks the upper half: both go, nothing drops.
+    dig(a, top, seq=900)
+    assert shows(collect(a), {low: AIR, top: AIR})
+    assert not items_of(a, "kPitcherPlant") and not items_of(a, "kPitcherPod")
+    # Grown, and broken as a block breaks by itself: the plant.
+    put(low, "pitcher_crop[age=4]")
+    put(top, "pitcher_crop[age=4,half=upper]")
+    put(low, "air destroy")
+    until(a, lambda ch: bool(items_of(a, "kPitcherPlant")), ticks=10)
+    assert [e.data[D_ITEM][1][1] for e in items_of(a, "kPitcherPlant")] == [1]
+
+
+@test()
+def a_copper_golem_statue(srv: Server):
+    """The copper golem's statue stands turned to who places it and takes its next pose at a click; wax and an
+    axe change its block and leave its block entity - its name - alone; it is picked and dropped as an item with
+    that name and its pose; an axe on one that is new copper makes the golem of it again, named as it was."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    look(a, 0.0, 0.0)       # south
+    settle(a)
+    statue, waxed = B["kCopperGolemStatue"], B["kWaxedCopperGolemStatue"]    # standing, north, dry (`pose` x 8, `facing` x 2)
+    at = (8, -60, 11)
+    hold(0, "kCopperGolemStatue")
+    assert hit((8, -61, 11)).get(at) == statue
+    # A click of an empty hand: the next of its four poses, heard.
+    hold(1)
+    a.sounds.clear()
+    for pose in (1, 2, 3, 0, 1):
+        assert hit(at).get(at) == statue + 8 * pose, pose
+    assert [s[0] for s in a.sounds] == [S["kEntityCopperGolemBecomeStatue"]] * 5, a.sounds
+    # A honeycomb waxes it as it stands - and on the waxed one is a click like any other.
+    hold(2, "kHoneycomb")
+    assert hit(at).get(at) == waxed + 8
+    assert hit(at).get(at) == waxed + 16
+    # An axe takes the wax off, and makes the golem of what is new copper.
+    hold(3, "kIronAxe", 1)
+    assert hit(at).get(at) == statue + 16
+    assert not of_type(a, "kCopperGolem")
+    a.sounds.clear()
+    assert hit(at).get(at) == AIR
+    (golem,) = of_type(a, "kCopperGolem").values()
+    assert golem.pos == (8.5, -60.0, 11.5), golem.pos
+    assert S["kEntityCopperGolemSpawn"] in [s[0] for s in a.sounds], a.sounds
+    run_command(a, "kill @e[type=copper_golem]")
+    # Its name is its block entity's: picked with the block and its pose, kept through wax and the axe, the golem's again.
+    named = (10, -60, 11)
+    put(named, 'copper_golem_statue[copper_golem_pose=running]{components:{"minecraft:custom_name":"Bob"}}')
+    hold(4)
+    a.send("pick_item_from_block", mc.pack_block_pos(*named) + b"\x00")
+    settle(a, ticks=2)
+    picked = server_menu(a)[36 + 4]
+    assert picked[:2] == (I["kCopperGolemStatue"], 1) and plain_text(picked[2]["kCustomName"]) == "Bob", picked
+    assert picked[2]["kBlockState"] == {"copper_golem_pose": "running"}, picked
+    # ...and placed again, it is the statue it was: in that pose, with that name - which it drops with.
+    assert hit((12, -61, 11)).get((12, -60, 11)) == statue + 16
+    put((12, -60, 11), "air destroy")
+    until(a, lambda ch: bool(items_of(a, "kCopperGolemStatue")), ticks=10)
+    (stack,) = [e.data[D_ITEM][1] for e in items_of(a, "kCopperGolemStatue")]
+    assert plain_text(stack[2]["kCustomName"]) == "Bob" and stack[2]["kBlockState"] == {"copper_golem_pose": "running"}, stack
+    hold(2)
+    assert hit(named).get(named) == waxed + 16
+    hold(3)
+    assert hit(named).get(named) == statue + 16
+    assert hit(named).get(named) == AIR
+    (golem,) = of_type(a, "kCopperGolem").values()
+    kind, name = golem.data[mc.DATA["kCustomName"]]
+    assert kind == mc.SERIALIZER["kOptionalComponent"] and plain_text(name) == "Bob", golem.data
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def a_copper_golem_statue_weathers(srv: Server):
+    """A statue weathers as copper does, stage by stage, as it stands - and is the statue it was: its name is
+    picked with the oxidized one."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    at = (8, -60, 11)
+    stages = [B[k] + 16 + 4 for k in ("kCopperGolemStatue", "kExposedCopperGolemStatue", "kWeatheredCopperGolemStatue",
+                                      "kOxidizedCopperGolemStatue")]      # running, west, dry
+    seen = [put(at, 'copper_golem_statue[copper_golem_pose=running,facing=west]{components:{"minecraft:custom_name":"Bob"}}')[at]]
+
+    def weathered(ch: dict) -> bool:
+        if ch.get(at) is not None and ch[at] != seen[-1]:
+            seen.append(ch[at])
+        return seen[-1] == stages[-1]
+
+    if seen[-1] != stages[-1]:
+        until(a, weathered, ticks=2400)
+    # (Stage by stage - of which a tick may bring more than one, at this speed.)
+    assert seen == [s for s in stages if s in seen] and len(seen) >= 2, (seen, stages)
+    hold(4)
+    a.send("pick_item_from_block", mc.pack_block_pos(*at) + b"\x00")
+    settle(a, ticks=2)
+    picked = server_menu(a)[36 + 4]
+    assert picked[:2] == (I["kOxidizedCopperGolemStatue"], 1) and plain_text(picked[2]["kCustomName"]) == "Bob", picked
+
+
+@test(random_tick_speed=64, simulation_distance=2)
+def a_dried_ghast_soaks(srv: Server):
+    """The dried ghast is heard to be placed - in water otherwise than out of it - and turned to its placer; in
+    water it is a level wetter every five thousand ticks or so, and at the fourth a small happy ghast, which is
+    heard; out of water it dries again."""
+    a, put, hit, hold = block_start(srv)
+    B, S = mc.BLOCK, mc.SOUND
+    look(a, 0.0, 0.0)       # south
+    settle(a)
+    ghast = B["kDriedGhast"]             # north, dry (`facing` x 8, `hydration` 0..3 x 2, `waterlogged`)
+    hold(0, "kDriedGhast")
+    a.sounds.clear()
+    assert hit((8, -61, 11)).get((8, -60, 11)) == ghast
+    assert S["kBlockDriedGhastPlace"] in [s[0] for s in a.sounds], a.sounds
+    put((10, -60, 11), "water")
+    a.sounds.clear()
+    assert hit((10, -61, 11)).get((10, -60, 11)) == ghast - 1
+    assert S["kBlockDriedGhastPlaceInWater"] in [s[0] for s in a.sounds], a.sounds
+    assert put((12, -60, 11), "dried_ghast[hydration=2]").get((12, -60, 11)) == ghast + 4
+    a.sounds.clear()
+    mark = len(srv.read_log())
+    srv.console("tick sprint 21000")
+    srv.wait_log("Sprint completed", timeout=120, since=mark)
+    a.mark_chat_read()
+    changes = collect(a, ticks=4)
+    a.mark_chat_read()
+    assert changes.get((10, -60, 11)) == B["kWater"] and changes.get((12, -60, 11)) == ghast, changes
+    assert [s[0] for s in a.sounds].count(S["kBlockDriedGhastTransition"]) == 3, a.sounds
+    (ghastling,) = of_type(a, "kHappyGhast").items()
+    assert ghastling[1].data[mc.AGEABLE_DATA["kBaby"]] == (BOOL, True) and ghastling[1].pos == (10.5, -60.0, 11.5), ghastling[1].pos
+    assert [(s[0], s[2]) for s in a.entity_sounds] == [(S["kEntityGhastlingSpawn"], ghastling[0])], a.entity_sounds
+
+
+@test()
+def a_sulfur_spike(srv: Server):
+    """The sulfur spike points away from where its placer looks, each block of a column as thick as its place in
+    it says, two tips that meet merged; one that stands breaks from the bottom up with what held it; one that
+    hangs falls - every block of it - breaks where it lands, and hurts what it lands on."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    spike = B["kSulfurSpike"]            # a tip that points up, dry (`thickness` x 4, `vertical_direction` x 2, `waterlogged`)
+    MERGE, TIP, FRUSTUM, MIDDLE, BASE = range(5)
+
+    def is_(thickness: int, down: bool = False) -> int:
+        return spike + 4 * (thickness - 1) + (2 if down else 0)
+
+    hold(0, "kSulfurSpike")
+    look(a, 0.0, 30.0)      # down: it stands
+    settle(a)
+    seen = {}
+    for y in (-61, -60, -59, -58):
+        seen.update(hit((8, y, 11)))
+    assert [seen.get((8, y, 11)) for y in (-60, -59, -58, -57)] == [is_(BASE), is_(MIDDLE), is_(FRUSTUM), is_(TIP)], seen
+    # What it stands on goes: it breaks, a block a tick, and lies there.
+    put((8, -61, 11), "air")
+    until(a, lambda ch: ch.get((8, -57, 11)) == AIR, ticks=10)
+    until(a, lambda ch: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kSulfurSpike")) == 4, ticks=10)
+    run_command(a, "kill @e[type=item]")
+    # Looking up, under a block: it hangs. A tip that stands under it meets it, and the two are merged.
+    put((12, -56, 11), "stone")
+    look(a, 0.0, -30.0)
+    settle(a)
+    seen = hit((12, -56, 11), face=0, cursor=(0.5, 0.0, 0.5))
+    seen.update(hit((12, -57, 11), face=0, cursor=(0.5, 0.0, 0.5)))
+    assert seen.get((12, -57, 11)) == is_(FRUSTUM, True) and seen.get((12, -58, 11)) == is_(TIP, True), seen
+    look(a, 0.0, 30.0)
+    settle(a)
+    seen = hit((12, -61, 11))
+    assert seen.get((12, -60, 11)) == is_(TIP), seen
+    seen = hit((12, -60, 11))
+    assert shows(seen, {(12, -60, 11): is_(FRUSTUM), (12, -59, 11): is_(MERGE), (12, -58, 11): is_(MERGE, True)})
+    # What it hangs from goes: two ticks on it falls, both blocks of it, and breaks on the one that stands.
+    events = len(a.level_events)
+    seen = put((12, -56, 11), "air")
+    seen.update(collect(a, ticks=3))
+    assert seen.get((12, -58, 11)) == AIR and seen.get((12, -57, 11)) == AIR, seen
+    until(a, lambda ch: sum(e.data[D_ITEM][1][1] for e in items_of(a, "kSulfurSpike")) == 2, ticks=40)
+    assert len([e for e in a.level_events[events:] if e[0] == 1052]) == 2, a.level_events[events:]
+    run_command(a, "kill @e[type=item]")
+    # A tip that comes down five blocks on a pig: six points a block of its fall, less one.
+    put((4, -54, 11), "stone")
+    put((4, -55, 11), "sulfur_spike[vertical_direction=down]")
+    run_command(a, "summon pig 4.5 -60 11.5 {NoAI:1b}")
+    hits = len(a.damage_events)
+    put((4, -54, 11), "air")
+    if len(a.damage_events) == hits:
+        until(a, lambda ch: len(a.damage_events) > hits, ticks=60)
+    (pig,) = of_type(a, "kPig")
+    assert a.damage_events[hits][:2] == (pig, mc.DAMAGE_TYPE["minecraft:falling_stalactite"]), a.damage_events[hits:]
+
+
+@test(random_tick_speed=4096, simulation_distance=2)
+def a_sulfur_spike_grows(srv: Server):
+    """A sulfur spike that hangs under a block of sulfur grows - itself, or the one that stands under it; under
+    stone it does not."""
+    a, put, hit, hold = block_start(srv)
+    spike = mc.BLOCK["kSulfurSpike"]
+    states = range(spike - 5, spike + 15)
+    put((12, -55, 11), "stone")
+    put((12, -56, 11), "sulfur_spike[vertical_direction=down]")
+    put((8, -55, 11), "sulfur")
+    seen = put((8, -56, 11), "sulfur_spike[vertical_direction=down]")
+
+    def grew(ch: dict) -> bool:
+        seen.update(ch)
+        return any(p != (8, -56, 11) and p[0] == 8 and p[2] == 11 for p in seen)
+
+    if not grew({}):
+        until(a, grew, ticks=1200)
+    seen.update(collect(a, ticks=100))
+    grown = {p: v for p, v in seen.items() if p[0] == 8 and p[2] == 11}
+    assert all(v in states for v in grown.values()), grown
+    assert not [p for p in seen if p[0] == 12 and p[2] == 11], seen
+
+
 def main() -> int:
     global EXE
     ap = argparse.ArgumentParser()

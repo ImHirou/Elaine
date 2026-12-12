@@ -223,6 +223,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:noteblock_top_instruments" not in item_tags:
         die("gen_food: the item tag #noteblock_top_instruments is gone: read NoteBlock.useItemOn again")
     heads = sorted(item_tags["minecraft:noteblock_top_instruments"])
+    # ---- #axes: what the copper golem's statue leaves to the axe (CopperGolemStatueBlock.useItemOn).
+    if "minecraft:axes" not in item_tags:
+        die("gen_food: the item tag #axes is gone: read CopperGolemStatueBlock.useItemOn again")
+    axes = sorted(item_tags["minecraft:axes"])
 
     o = [hdr, f"""
 #include "effects.hpp"
@@ -283,7 +287,9 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
     o.append(f"}};\n\n// The items of #candles: what makes a candle cake of a whole cake.\n"
              f"inline constexpr unsigned short kCandles[{len(candles)}] = {{{', '.join(map(str, candles))}}};\n"
              f"// The items of #noteblock_top_instruments: heads, which a note block's top does not take the click of.\n"
-             f"inline constexpr unsigned short kNoteTops[{len(heads)}] = {{{', '.join(map(str, heads))}}};\n")
+             f"inline constexpr unsigned short kNoteTops[{len(heads)}] = {{{', '.join(map(str, heads))}}};\n"
+             f"// The items of #axes: what a copper golem's statue takes no pose from.\n"
+             f"inline constexpr unsigned short kAxes[{len(axes)}] = {{{', '.join(map(str, axes))}}};\n")
     o.append("\n// ---- ConsumeEffect, as rows. Its kinds:\n")
     for i, kind in enumerate(CONSUME_KINDS):
         o.append(f"inline constexpr unsigned char {kind} = {i};\n")

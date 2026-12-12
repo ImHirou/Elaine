@@ -92,6 +92,11 @@ _BANNER = {"canSurvive", "getCloneItemStack", "getMenuProvider", "getShape", "mi
 _HEAD_ITEMS = ("StandingAndWallBlockItem", "PlayerHeadItem")
 _LEAVES = {"getBlockSupportShape", "getFluidState", "getLightDampening", "isRandomlyTicking", "randomTick", "skipRendering",
            "tick", "updateShape", "animateTick", "createBlockStateDefinition", "getStateForPlacement"}
+# CopperGolemStatueBlock: a block entity that holds what its item had (a name), turned to who places it, in one
+# of four poses - the next at a click.
+_STATUE = {"affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getCloneItemStack", "getFluidState", "getMenuProvider",
+           "getShape", "hasAnalogOutputSignal", "isPathfindable", "mirror", "rotate", "shouldChangedStateKeepBlockEntity",
+           "triggerEvent", "updateShape", "useItemOn", "createBlockStateDefinition", "getStateForPlacement"}
 PORTED_BLOCKS = {
     "ChestBlock": ("kChest", "kPlaceChest", _CHEST),
     # A copper chest joins any other copper chest, and the pair is then of one block: the less
@@ -267,6 +272,12 @@ PORTED_BLOCKS = {
     "PotatoBlock": ("kCrop", "kPlaceDefault", _CROP),
     "BeetrootBlock": ("kCrop", "kPlaceDefault", _CROP),
     "TorchflowerCropBlock": ("kCrop", "kPlaceDefault", _CROP),
+    # The pitcher crop: a DoublePlantBlock that is one block until its third age, and two from there - the upper
+    # half set as it grows, never by who places the pod (its getStateForPlacement and setPlacedBy are its own).
+    # Its bulb is in the way of what walks (getCollisionShape, by its age: gen_physics); entityInside is a ravager's.
+    "PitcherCropBlock": ("kPitcherCrop", "kPlaceDefault", _DOUBLE_PLANT | {
+        "canBeReplaced(BlockState,BlockPlaceContext)", "entityInside", "getCollisionShape", "getShape", "isRandomlyTicking",
+        "randomTick"}),
     "NetherWartBlock": ("kNetherWart", "kPlaceDefault", _PLANT | {
         "getCloneItemStack", "getShape", "isRandomlyTicking", "randomTick", "createBlockStateDefinition"}),
     # A stem grows as a crop does, and when it is grown puts its fruit beside it and is the attached stem
@@ -644,6 +655,27 @@ PORTED_BLOCKS = {
     # carries them: gen_mining.READ_COPIES), behind a lid that takes ten ticks to open - its shape is its block
     # entity's (gen_physics.MOVING_SHAPE), what is in the lid's way is pushed, and while it is not shut only the
     # face opposite the lid holds anything (Game::face_sturdy). On the clicked face.
+    # ---- the copper golem's statue (server/statues.cpp): turned to who places it, wet in water, in the pose its
+    # item names (BLOCK_STATE) - the next of the four at a click, which a comparator reads. Its block entity keeps
+    # the name; it stays through wax, an axe and the weather (shouldChangedStateKeepBlockEntity). An axe on one
+    # that has not weathered makes the golem of it again. getMenuProvider and triggerEvent are BaseEntityBlock's
+    # (it has neither); its updateShape only asks for the tick of its water (NO_SHAPE_HOOK).
+    "CopperGolemStatueBlock": ("kGolemStatue", "kPlaceRedstone", _STATUE),
+    "WeatheringCopperGolemStatueBlock": ("kGolemStatue", "kPlaceRedstone", _STATUE | _WEATHERS),
+    # ---- the dried ghast (server/statues.cpp): turned to who places it; in water it soaks, a level every 5000
+    # ticks or so (a random tick asks for the tick), and at the fourth is a small happy ghast; out of water it
+    # dries again. Its updateShape only asks for the tick of its water. animateTick is the client's.
+    "DriedGhastBlock": ("kDriedGhast", "kPlaceRedstone", {
+        "getFluidState", "getShape", "isPathfindable", "mirror", "randomTick", "rotate", "tick", "updateShape", "animateTick",
+        "createBlockStateDefinition", "getStateForPlacement", "setPlacedBy"}),
+    # ---- the sulfur spike (server/speleothems.cpp): SpeleothemBlock - a column that points up from what holds it
+    # or down, each block as thick as its place in the column says; one that hangs falls when what holds it
+    # goes, and hurts what it lands on; one that hangs under its block of sulfur grows, and grows the one under
+    # it. onProjectileHit: a trident breaks it - nothing here throws one. Its shape is moved by where it stands
+    # (gen_physics.MOVED_SHAPE). The pointed dripstone, the other one, is not ported: it drips.
+    "SulfurSpikeBlock": ("kSpeleothem", "kPlaceRedstone", {
+        "canSurvive", "getFluidState", "getMaxHorizontalOffset", "getShape", "isCollisionShapeFullBlock", "isPathfindable",
+        "onProjectileHit", "randomTick", "tick", "updateShape", "createBlockStateDefinition", "getStateForPlacement"}),
     "ShulkerBoxBlock": ("kShulkerBox", "kPlaceRedstone", {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getBlockSupportShape", "getDrops", "getMenuProvider",
         "getShape", "hasAnalogOutputSignal", "mirror", "propagatesSkylightDown", "rotate", "triggerEvent",
@@ -727,15 +759,15 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kTripwireHook", "kNoteBlock", "kTarget", "kCopperBulb", "kLightningRod", "kDaylightDetector", "kPiston",
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
-               "kShelf", "kShulkerBox"]
+               "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
             "kChorusFlower", "kSapling", "kPropagule", "kLeaves", "kFlowerPot"}
 RANDOM_TICK_KINDS = {"kSpreading", "kNylium", "kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer",
-                     "kRedstoneOre", "kTurtleEgg"} | _GROWERS
+                     "kRedstoneOre", "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem"} | _GROWERS
 RANDOM_TICK_ALWAYS = {"kBuddingAmethyst", "kFarmland", "kCrop", "kNetherWart", "kStem", "kSnowLayer", "kRedstoneOre",
-                      "kTurtleEgg"} | _GROWERS
+                      "kTurtleEgg", "kPitcherCrop", "kDriedGhast", "kSpeleothem"} | _GROWERS
 # The ported classes whose randomTick is ChangeOverTimeBlock.changeOverTime (copper), whatever
 # else the class is: it weathers into WeatheringCopper.NEXT_BY_BLOCK's block with the same
 # properties (BlockInfo::next_stage), and may do so whatever stands around it.
@@ -743,12 +775,13 @@ WEATHERING_CLASSES = {"WeatheringCopperFullBlock", "WeatheringCopperSlabBlock", 
                       "WeatheringCopperBarsBlock", "WeatheringCopperChainBlock", "WeatheringLanternBlock",
                       "WeatheringCopperGrateBlock", "WeatheringCopperChestBlock", "WeatheringCopperTrapDoorBlock",
                       "WeatheringCopperDoorBlock",   # (a door by its lower half: Game::random_tick)
-                      "WeatheringCopperBulbBlock", "WeatheringLightningRodBlock"}
+                      "WeatheringCopperBulbBlock", "WeatheringLightningRodBlock", "WeatheringCopperGolemStatueBlock"}
 # Classes whose updateShape only asks for the tick of the water in a waterlogged block
 # (ticks.scheduleTick(pos, Fluids.WATER, ...), then super): their dry states carry no kHookShape,
 # their wet ones do - Game::update_shape asks for that tick for every wet block, whatever its class.
 NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "BarrierBlock", "HeavyCoreBlock", "MangroveRootsBlock",
-                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock"}
+                 "TrapDoorBlock", "ConduitBlock", "LightBlock", "CandleBlock", "LightningRodBlock", "BaseRailBlock", "ShelfBlock",
+                 "CopperGolemStatueBlock", "DriedGhastBlock"}
 # What a block that holds water by itself (SimpleWaterloggedBlock) does when a fluid comes to it, or
 # is taken from it, is the interface's own - canPlaceLiquid: a source of water; placeLiquid: it is
 # waterlogged; pickupBlock: it is dry again - but for the classes that say otherwise, which the
@@ -759,7 +792,13 @@ NO_SHAPE_HOOK = {"SlabBlock", "ChainBlock", "WaterloggedTransparentBlock", "Barr
 #   BubbleColumnBlock   the same: a source of water, taken whole
 #   PowderSnowBlock     taken whole, into a bucket of its own, and seen to break
 #   CandleBlock         a lit one is put out by the water it takes (placeLiquid)
-LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock", "PowderSnowBlock", "CandleBlock"}
+#   DriedGhastBlock     is heard to take it (placeLiquid)
+LIQUID_OVERRIDES = {"SlabBlock", "BarrierBlock", "LiquidBlock", "BubbleColumnBlock", "PowderSnowBlock", "CandleBlock",
+                    "DriedGhastBlock"}
+# SpeleothemBlock, by class: getMaxGrowthLength() - how long a column that hangs grows - and
+# getStalactiteLandingSound(), the level event of one that broke where it fell. BlockInfo::alt of a kSpeleothem:
+# [0] the block it grows under (its field blockToGrowOn), [1] the length, [2] the event.
+SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052)}
 
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
@@ -824,6 +863,14 @@ STATE_LAYOUTS = {
     "minecraft:shelf_mushroom": [("age", ["0", "1"]), ("facing", ["north", "south", "west", "east"])],
     "minecraft:turtle_egg": [("eggs", ["1", "2", "3", "4"]), ("hatch", ["0", "1", "2"])],
     "minecraft:sniffer_egg": [("hatch", ["0", "1", "2"])],
+    "minecraft:pitcher_crop": [("age", ["0", "1", "2", "3", "4"]), ("half", ["upper", "lower"])],
+    "minecraft:dried_ghast": [("facing", ["north", "south", "west", "east"]), ("hydration", ["0", "1", "2", "3"]),
+                              ("waterlogged", ["true", "false"])],
+    # SpeleothemBlock's: the sulfur spike and - which a spike beside one asks about (#speleothems) - the pointed dripstone
+    "minecraft:sulfur_spike": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
+                               ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
+    "minecraft:pointed_dripstone": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
+                                    ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:note_block": [("instrument", NOTE_INSTRUMENTS), ("note", [str(i) for i in range(25)]), ("powered", ["true", "false"])],
 }
 # The same for whole families: props::<name> has the strides (no kFirst: BlockInfo::first_state),
@@ -893,6 +940,8 @@ FAMILY_LAYOUTS = {
     "chorus_plant": ({"ChorusPlantBlock"}, [("down", _BOOL), ("east", _BOOL), ("north", _BOOL), ("south", _BOOL), ("up", _BOOL),
                                             ("west", _BOOL)]),
     "double_plant": ({"DoublePlantBlock", "TallFlowerBlock", "TallSeagrassBlock"}, [("half", ["upper", "lower"])]),
+    "golem_statue": ({"CopperGolemStatueBlock", "WeatheringCopperGolemStatueBlock"},
+                     [("copper_golem_pose", ["standing", "sitting", "running", "star"]), ("facing", _HORIZONTAL), _WET]),
     "small_dripleaf": ({"SmallDripleafBlock"}, [("facing", _HORIZONTAL), ("half", ["upper", "lower"]), _WET]),
     "sapling": ({"SaplingBlock"}, [("stage", ["0", "1"])]),
     "propagule": ({"MangrovePropaguleBlock"}, [("age", ["0", "1", "2", "3", "4"]), ("hanging", _BOOL), ("stage", ["0", "1"]), _WET]),
@@ -1022,7 +1071,10 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "entity.player.teleport", "entity.breeze.deflect", "block.amethyst_block.chime",
           # (eggs, and what a shelf mushroom sounds like under what lands on it)
           "entity.turtle.egg_break", "entity.turtle.egg_crack", "entity.turtle.egg_hatch", "block.sniffer_egg.crack",
-          "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce"]
+          "block.sniffer_egg.hatch", "block.frogspawn.hatch", "block.shelf_mushroom.bounce",
+          # (the copper golem's statue, the dried ghast)
+          "entity.copper_golem_become_statue", "entity.copper_golem.spawn", "block.dried_ghast.transition",
+          "block.dried_ghast.place", "block.dried_ghast.place_in_water", "entity.ghastling.spawn"]
 PARTICLES = ["explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large"]
 
@@ -1134,7 +1186,7 @@ DISPENSER_SHOTS = {"kArrow": "kShootArrow", "kSnowball": "kShootSnowball", "kEgg
 # BonemealableBlock, by class: the classes whose three methods are ported (Game::use_bone_meal has a case
 # for the kind of each), and the ones that are placeable and take no bone meal here, with what they
 # would take. gen.py stops at a placeable block that is a BonemealableBlock and in neither.
-BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "TorchflowerCropBlock", "StemBlock",
+BONEMEAL = {"CropBlock", "CarrotBlock", "PotatoBlock", "BeetrootBlock", "TorchflowerCropBlock", "StemBlock", "PitcherCropBlock",
             "KelpBlock", "KelpPlantBlock", "TwistingVinesBlock", "TwistingVinesPlantBlock", "WeepingVinesBlock",
             "WeepingVinesPlantBlock", "CaveVinesBlock", "CaveVinesPlantBlock", "SweetBerryBushBlock", "CocoaBlock",
             "BambooSaplingBlock", "BambooStalkBlock", "SaplingBlock", "MangrovePropaguleBlock", "MangroveLeavesBlock"}

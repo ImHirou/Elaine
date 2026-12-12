@@ -13,6 +13,13 @@
 
 namespace world {
 
+const double* moved_collision_box(BlockState s) {
+    namespace physics = proto::gen::physics;
+    const unsigned short* const at = std::lower_bound(std::begin(physics::kMovedStates), std::end(physics::kMovedStates), s);
+    if (at == std::end(physics::kMovedStates) || *at != s) return nullptr;
+    return physics::kMovedBoxes[physics::kMovedBoxOf[at - physics::kMovedStates]];
+}
+
 namespace {
 
 namespace physics = proto::gen::physics;
@@ -395,11 +402,11 @@ ALWAYS_INLINE bool block_collisions(const Dimension& w, const Aabb& box, u32 nea
                     const u32 shape = state::collision_of(s);
                     if (UNLIKELY(shape == state::kDynamicCollision)) {
                         // A box that stands in its block where BlockState.getOffset puts it (bamboo:
-                        // "SHAPE_COLLISION.move(state.getOffset(pos))"), moved to the block after that - an
-                        // OffsetDoubleList of an OffsetDoubleList: (coordinate + offset) + block.
+                        // "SHAPE_COLLISION.move(state.getOffset(pos))"; a speleothem's, by its state), moved to the block after
+                        // that - an OffsetDoubleList of an OffsetDoubleList: (coordinate + offset) + block.
                         double off[3];
                         outline_offset(s, x, z, off);
-                        const double* b = physics::kMovedBox;  // x0 x1 y0 y1 z0 z1
+                        const double* b = moved_collision_box(s);  // x0 x1 y0 y1 z0 z1
                         const double m[6] = {b[0] + off[0], b[1] + off[0], b[2] + off[1],
                                              b[3] + off[1], b[4] + off[2], b[5] + off[2]};
                         static constexpr unsigned long long kOneCell = 1;

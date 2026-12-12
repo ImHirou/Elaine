@@ -72,12 +72,14 @@ void Game::show_decor(BlockPos pos) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
-    if (!decor_kind(kind)) return;
+    if (!shown_gadget(kind)) return;
     const u32 keep = gadgets_[ref->data].keep;
     base::ByteBuf tag;
     nbt::Writer w(tag);
     w.root(nbt::kCompound);
-    write_decor_entries(kind, keep, w);
+    // (CopperGolemStatueBlockEntity has a getUpdatePacket and no getUpdateTag of its own: an empty tag, sent with
+    // every change of its block.)
+    if (decor_kind(kind)) write_decor_entries(kind, keep, w);
     if (banner_kind(kind)) {
         nbt::Doc doc;
         if (const nbt::Tag components = kept_entry(keep, "components", doc)) {
@@ -105,7 +107,7 @@ void Game::decor_from_stack(BlockPos pos, const ItemStack& stack) {
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
-    const std::span<const DecorEntry> own = decor_entries(banner_kind(kind));
+    const std::span<const DecorEntry> own = decor_kind(kind) ? decor_entries(banner_kind(kind)) : std::span<const DecorEntry>{};
     base::ByteBuf rest, map;
     nbt::Writer w(rest), mw(map);
     w.root(nbt::kCompound);

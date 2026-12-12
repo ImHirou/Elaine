@@ -43,6 +43,8 @@ PoseSize Game::size_of_ageable(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
     if (c && c->age < 0) {
         if (ents_.type[row] == entity_type::kChicken) return {kChickWidth, kChickHeight, 0.28125f};
+        // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".
+        if (ents_.type[row] == entity_type::kHappyGhast) return {info.width * 0.2375f, info.height * 0.2375f, 0.46875f};
         // Turtle.BABY_DIMENSIONS: its type's, "scale(0.3f)"; a sniffer's are LivingEntity's: getAgeScale, a half.
         const float scale = ents_.type[row] == entity_type::kTurtle ? 0.3f : 0.5f;
         return {info.width * scale, info.height * scale, info.eye_height * scale};

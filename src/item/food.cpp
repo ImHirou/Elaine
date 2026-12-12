@@ -183,6 +183,12 @@ bool is_shulker_box(u32 item) {
     return block != proto::gen::kNoBlock && world::block_info(block).kind == proto::gen::block_kind::kShulkerBox;
 }
 
+bool is_axe(u32 item) {
+    for (const u16 axe : gf::kAxes)
+        if (axe == item) return true;
+    return false;
+}
+
 bool is_note_block_top(u32 item) {
     for (const u16 head : gf::kNoteTops)
         if (head == item) return true;
