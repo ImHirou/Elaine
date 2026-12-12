@@ -144,6 +144,17 @@ PORTED_BLOCKS = {
     "ColoredFallingBlock": ("kFalling", "kPlaceDefault", {"onPlace", "tick", "updateShape", "animateTick"}),
     "ConcretePowderBlock": ("kConcretePowder", "kPlaceConcretePowder", {
         "onPlace", "tick", "updateShape", "animateTick", "getStateForPlacement"}),
+    # The anvil: a FallingBlock that hurts what it comes down on (falling: setHurtsEntities) and may chip of it, is
+    # heard to land or to break, and opens an AnvilMenu (server/anvil.cpp), which may chip it too. Turned a quarter
+    # from the way its placer looks.
+    "AnvilBlock": ("kAnvil", "kPlaceRedstone", {
+        "getMenuProvider", "getShape", "isPathfindable", "onPlace", "rotate", "tick", "updateShape", "useWithoutItem",
+        "animateTick", "createBlockStateDefinition", "getStateForPlacement"}),
+    # Suspicious sand and gravel (server/brushing.cpp): a block entity with one stack, or the table it is drawn from,
+    # which a brush brings out; `dusted` is how far that is. It falls as sand does and is gone where it lands
+    # (disableDrop). getMenuProvider and triggerEvent are BaseEntityBlock's (it has neither).
+    "BrushableBlock": ("kBrushable", "kPlaceDefault", {
+        "getMenuProvider", "onPlace", "tick", "triggerEvent", "updateShape", "animateTick", "createBlockStateDefinition"}),
     # ---- signs: a block entity that holds text (SignBlockEntity; server/signs.cpp). Standing and on a
     # wall they are one item's two blocks, as a torch's; hanging from a ceiling and from a wall too.
     "StandingSignBlock": ("kSign", "kPlaceSign", _SIGN, "StandingAndWallBlockItem"),
@@ -833,7 +844,8 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kPistonHead", "kMovingPiston", "kHopper", "kDropper", "kDispenser", "kRail", "kPoweredRail", "kDetectorRail", "kCrafter",
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
-               "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot"]
+               "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
+               "kBrushable"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1117,6 +1129,7 @@ SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.clic
           "block.composter.empty", "block.composter.ready", "block.respawn_anchor.charge", "block.candle.extinguish",
           "block.cake.add_candle", "item.flintandsteel.use", "item.firecharge.use",
           "block.decorated_pot.insert", "block.decorated_pot.insert_fail",
+          "item.brush.brushing.generic",      # (a brush on what is no BrushableBlock: its own sound is a field of the block)
           "block.eyeblossom.open", "block.eyeblossom.close", "block.big_dripleaf.tilt_down", "block.big_dripleaf.tilt_up",
           "block.eyeblossom.open_long", "block.eyeblossom.close_long",    # (an eyeblossom in a pot, as the day turns)
           "entity.silverfish.hurt", "entity.breeze.wind_burst",     # (what the effects of the dead and the hurt are heard by)
@@ -1217,7 +1230,7 @@ def ported_block(game_block: dict):
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
-              "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow"]
+              "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1262,6 +1275,10 @@ PORTED_ITEMS = {
     # use: drawn, for as long as the button is down (getUseDuration: an hour of ticks) - releaseUsing: and shot, as
     # hard as it was drawn (server/projectiles.cpp: Game::release_bow). getUseAnimation: its client's.
     "BowItem": ("kBow", {"getUseAnimation", "getUseDuration", "releaseUsing", "use"}),
+    # useOn: held to a block, for ten seconds at the most (getUseDuration) - onUseTick: every tenth tick of that the
+    # block it is held to is brushed: heard, and a BrushableBlock gives a little more (server/brushing.cpp).
+    # getUseAnimation: its client's.
+    "BrushItem": ("kBrush", {"getUseAnimation", "getUseDuration", "onUseTick", "useOn"}),
     # What a bow shoots and a dispenser shoots (ArrowItem.createArrow, asProjectile: no hook of Item's). The one
     # with a potion: getDefaultInstance and getName are of the stack as it is shown.
     "ArrowItem": ("kArrow", set()),

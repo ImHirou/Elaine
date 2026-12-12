@@ -16329,6 +16329,253 @@ def eyeblossoms_follow_each_other(srv: Server):
 
 
 @test()
+def an_anvil(srv: Server):
+    """An anvil stands a quarter turn from the way its placer looks. With nothing under it it falls, is heard to
+    land, and hurts what it comes down on; from high enough it is chipped where it lands, and a damaged one is no
+    more. Its menu mends a tool with what it is made of and names it, for levels (server/anvil.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    anvil, chipped = B["kAnvil"], B["kChippedAnvil"]        # (`facing`: north, south, west, east)
+    hold(0, "kAnvil")
+    look(a, 0.0, 0.0)       # south: the anvil faces west
+    settle(a)
+    assert hit((10, -61, 8)).get((10, -60, 8)) == anvil + 2
+    look(a, -90.0, 0.0)     # east: south
+    settle(a)
+    assert hit((10, -61, 6)).get((10, -60, 6)) == anvil + 1
+    look(a, 0.0, 0.0)
+    # Set in the air it falls two ticks on, and is heard where it lands (1031). (A block up: from further it may chip.)
+    events = len(a.level_events)
+    put((12, -59, 8), "anvil")
+    until(a, lambda ch: ch.get((12, -60, 8)) == anvil, ticks=40)
+    assert [e[:2] for e in a.level_events[events:] if e[0] in (1029, 1031)] == [(1031, (12, -60, 8))], a.level_events[events:]
+    assert not of_type(a, "kFallingBlock") and not items_of(a, "kAnvil")
+    # From twenty-two blocks up the chance that it is the worse for it is one: chipped, turned as it was.
+    put((14, -38, 8), "anvil[facing=east]")
+    until(a, lambda ch: ch.get((14, -60, 8)) == chipped + 3, ticks=80)
+    # A damaged one from as high is heard to break (1029), and nothing is left of it.
+    events = len(a.level_events)
+    put((14, -37, 6), "damaged_anvil")
+    for _ in range(80):
+        if any(e[0] == 1029 for e in a.level_events[events:]):
+            break
+        collect(a, ticks=1)
+    assert [e[:2] for e in a.level_events[events:] if e[0] in (1029, 1031)] == [(1029, (14, -60, 6))], a.level_events[events:]
+    collect(a)
+    assert not of_type(a, "kFallingBlock") and not items_of(a, "kDamagedAnvil")
+    # On a pig, five blocks down: two points a block of its fall, less one.
+    run_command(a, "summon pig 4.5 -60 11.5 {NoAI:1b}")
+    hits = len(a.damage_events)
+    put((4, -54, 11), "anvil")
+    if len(a.damage_events) == hits:
+        until(a, lambda ch: len(a.damage_events) > hits, ticks=60)
+    (pig,) = of_type(a, "kPig")
+    assert a.damage_events[hits][:2] == (pig, mc.DAMAGE_TYPE["minecraft:falling_anvil"]), a.damage_events[hits:]
+    collect(a, ticks=6)     # (it lands in the pig - chipped, one time in four)
+
+    # ---- its menu: a pickaxe that has taken 126 of its 250 and iron - three ingots mend it, for three levels.
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kIronPickaxe"], 1, {"kDamage": varint(126)}))
+    give(a, 38, I["kIronIngot"], 9)
+    settle(a)
+    hit.seq += 1
+    click(a, (10, -60, 8), 1, hit.seq)
+    collect(a)
+    w = a.window
+    assert (w["id"], w["type"], w["title"]) == (1, "kAnvil", {"translate": "container.repair"}) and len(w["slots"]) == 39
+    assert w["data"] == {0: 0}, w["data"]
+    menu_click(a, 31, 0, QUICK_MOVE)
+    menu_click(a, 32, 0, QUICK_MOVE)
+    settle(a)
+    assert w["slots"][0] == (I["kIronPickaxe"], 1, {"kDamage": 126}) and w["slots"][1] == plain("kIronIngot", 9), w["slots"][:3]
+    assert w["slots"][2] == (I["kIronPickaxe"], 1, {"kRepairCost": 1}) and w["data"] == {0: 3}, (w["slots"][2], w["data"])
+    # A name: a level more, and told at once. One of fifty-one characters is passed over.
+    mark = len(a.menu_log)
+    a.send("rename_item", mc.mc_str("Pick"))
+    settle(a)
+    named = (I["kIronPickaxe"], 1, {"kRepairCost": 1, "kCustomName": "Pick"})
+    assert a.menu_log[mark:] == [("container_set_slot", 2, named), ("container_set_data", 0, 4)], a.menu_log[mark:]
+    mark = len(a.menu_log)
+    a.send("rename_item", mc.mc_str("x" * 51))
+    settle(a)
+    assert a.menu_log[mark:] == [], a.menu_log[mark:]
+    # A creative player takes it for nothing; the anvil is heard, the ingots that were used are gone.
+    events = len(a.level_events)
+    menu_click(a, 2, 0, PICKUP)
+    settle(a)
+    assert a.cursor == named and w["slots"][:3] == [None, plain("kIronIngot", 6), None] and w["data"] == {0: 0}, w["slots"][:3]
+    assert [e[:2] for e in a.level_events[events:]] == [(1030, (10, -60, 8))], a.level_events[events:]
+    menu_click(a, 3, 0, PICKUP)
+    settle(a)
+    # What lies on it comes back when the screen closes.
+    close_window(a)
+    settle(a)
+    assert server_menu(a)[37] == plain("kIronIngot", 6) and a.slots[9] == named, a.slots[36:39]     # (the first free slot)
+
+    # ---- in survival the levels are paid, and who has too few gets nothing.
+    a.send("set_creative_mode_slot", struct.pack(">h", 37) + mc.item_stack(I["kIronPickaxe"], 1, {"kDamage": varint(100)}))
+    give(a, 38, I["kIronIngot"], 6)
+    settle(a)
+    run_command(a, "experience set @s 2 levels")
+    change_mode(a, "gamemode survival")
+    hit.seq += 1
+    click(a, (10, -60, 8), 1, hit.seq)
+    collect(a)
+    w = a.window
+    menu_click(a, 31, 0, QUICK_MOVE)
+    menu_click(a, 32, 0, QUICK_MOVE)
+    settle(a)
+    assert w["data"] == {0: 2}, w["data"]       # two ingots: 62 and the last 38
+    xp = len(a.xp_log)
+    menu_click(a, 2, 0, PICKUP)
+    collect(a, ticks=4)     # (twelve times in a hundred the anvil chips of it)
+    assert a.cursor == (I["kIronPickaxe"], 1, {"kRepairCost": 1}) and w["slots"][:3] == [None, plain("kIronIngot", 4), None]
+    assert a.xp_log[xp:] and a.xp[2] == 0, a.xp_log[xp:]
+    # It goes back onto the anvil with a name: a level, and the two its repair cost is by now - which she has not.
+    # (Beside the ingots it would be nothing at all: it is whole, and they have nothing to mend.)
+    menu_click(a, 0, 0, PICKUP)
+    settle(a)
+    assert w["data"] == {0: 0} and w["slots"][2] is None, (w["data"], w["slots"][:3])
+    menu_click(a, 1, 0, QUICK_MOVE)
+    a.send("rename_item", mc.mc_str("Pick"))
+    settle(a)
+    assert w["data"] == {0: 2} and w["slots"][2] is not None, (w["data"], w["slots"][:3])
+    menu_click(a, 2, 0, PICKUP)
+    settle(a)
+    menu_click(a, -1, 0, PICKUP, state=(a.state_id + 1000) & 32767)     # (a stale click: the whole menu, the cursor with it)
+    settle(a)
+    assert a.cursor is None and w["slots"][0] is not None and w["slots"][2] is not None, (a.cursor, w["slots"][:3])
+    close_window(a)
+    settle(a)
+
+
+@test()
+def a_brush(srv: Server):
+    """Suspicious sand holds a stack, or names the table it is drawn from. Held to it, a brush strokes it every tenth
+    tick: the first, the third and the sixth stroke show (`dusted`), the tenth brings the stack out before the side
+    that was brushed, and sand is left. Left alone it settles again; with nothing under it it falls, and is gone
+    where it lands (server/brushing.cpp)."""
+    a, put, hit, hold = block_start(srv)
+    B, BE = mc.BLOCK, mc.BLOCK_ENTITY
+    sand, gravel = B["kSuspiciousSand"], B["kSuspiciousGravel"]      # (`dusted` 0..3)
+    spot = (8, -60, 11)         # three blocks south of Alice: what comes out lies two from her
+
+    def shown() -> dict:
+        return [tag for where, kind, tag in a.block_entity_data if where == spot and kind == BE["kBrushableBlock"]][-1]
+
+    def brush() -> None:
+        # (Her eyes are 1.62 over the ground; the middle of the block's north face is 2.5 off and 1.12 below them.)
+        look(a, 0.0, math.degrees(math.atan2(1.12, 2.5)))
+        hit.seq += 1
+        click(a, spot, 2, hit.seq, cursor=(0.5, 0.5, 0.0))
+
+    def let_go() -> None:
+        a.send("player_action", varint(6) + mc.pack_block_pos(0, 0, 0) + b"\x00" + varint(0))     # RELEASE_USE_ITEM
+
+    # Placed, it is a block entity that holds nothing; set in the air it falls, and breaks where it lands (2001).
+    hold(1, "kSuspiciousSand")
+    assert hit((10, -61, 8)).get((10, -60, 8)) == sand
+    events = len(a.level_events)
+    put((12, -56, 8), "suspicious_gravel")
+    for _ in range(40):
+        if any(e[0] == 2001 for e in a.level_events[events:]):
+            break
+        collect(a, ticks=1)
+    assert [e[:3] for e in a.level_events[events:] if e[0] == 2001] == [(2001, (12, -60, 8), gravel)], a.level_events[events:]
+    collect(a)
+    assert not of_type(a, "kFallingBlock") and not of_type(a, "kItem")
+
+    # One that holds three diamonds, brushed out. (A player ticks once a loop of the server: so many strokes as it
+    # takes - one counts every ten ticks of the game.)
+    put(spot, 'suspicious_sand{item:{id:"minecraft:diamond",count:3}}')
+    assert shown() == {"item": {"id": "minecraft:diamond", "count": 3}}, shown()
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kBrush"], 1))
+    hold(0)
+    settle(a)
+    seen, events = {}, len(a.level_events)
+    brush()
+    for _ in range(400):
+        seen.update(collect(a, ticks=1))
+        if seen.get(spot) == B["kSand"]:
+            break
+    assert seen.get(spot) == B["kSand"], seen
+    assert [e[:3] for e in a.level_events[events:] if e[0] == 3008] == [(3008, spot, sand + 3)], a.level_events[events:]
+    assert shown() == {"hit_direction": mc.Byte(2), "item": {"id": "minecraft:diamond", "count": 3}}, shown()
+    collect(a)
+    (out,) = items_of(a, "kDiamond")
+    assert out.data[D_ITEM][1][:2] == (I["kDiamond"], 3) and out.spawned[0] == (8.5, -59.375, 10.5), (out.data, out.spawned)
+    let_go()
+    run_command(a, "kill @e[type=item]")
+
+    # One that names its table: the first stroke draws the stack. Left alone for forty ticks it settles, and what it
+    # holds stays.
+    put(spot, 'suspicious_gravel{LootTable:"minecraft:archaeology/trail_ruins_common",LootTableSeed:7L}')
+    assert shown() == {}, shown()
+    seen = {}
+    brush()
+    for _ in range(100):
+        seen.update(collect(a, ticks=1))
+        if seen.get(spot) == gravel + 1:
+            break
+    let_go()
+    assert seen.get(spot) == gravel + 1, seen
+    assert shown() == {"hit_direction": mc.Byte(2), "item": {"id": "minecraft:white_dye", "count": 1}}, shown()
+    seen = until(a, lambda ch: ch.get(spot) == gravel, ticks=80)
+    assert shown() == {"item": {"id": "minecraft:white_dye", "count": 1}}, shown()
+    said = run_command(a, f"data get block {spot[0]} {spot[1]} {spot[2]} item.id")["said"]
+    assert "minecraft:white_dye" in mc.snbt(said), said
+
+    # In survival the stroke that brings it out wears the brush.
+    change_mode(a, "gamemode survival")
+    seen = {}
+    brush()
+    for _ in range(400):
+        seen.update(collect(a, ticks=1))
+        if seen.get(spot) == B["kGravel"]:
+            break
+    let_go()
+    assert seen.get(spot) == B["kGravel"], seen
+    settle(a)
+    assert server_menu(a)[36] == (I["kBrush"], 1, {"kDamage": 1}), a.slots[36]
+
+
+@test()
+def suspicious_sand_is_kept():
+    """What suspicious sand holds - a stack, or the table it is still to be drawn from - is there when its chunk
+    comes back, and nothing else of it: how far it was brushed is nobody's to keep."""
+    world = tempfile.mkdtemp(prefix="world-brushable-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, 'setblock 8 -60 11 suspicious_sand{item:{id:"minecraft:diamond",count:3}}')
+        run_command(a, 'setblock 10 -60 11 suspicious_gravel{LootTable:"minecraft:archaeology/desert_well",LootTableSeed:5L}')
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol")
+        c.send("player_loaded")
+        settle(c)
+        make_op(srv, c, "Carol")
+        said = mc.snbt(run_command(c, "data get block 8 -60 11")["said"])
+        assert 'text:"minecraft:diamond"' in said and 'text:"count"' in said and "LootTable" not in said, said
+        said = mc.snbt(run_command(c, "data get block 10 -60 11")["said"])
+        assert ('text:"LootTable"' in said and 'text:"minecraft:archaeology/desert_well"' in said and
+                'text:"LootTableSeed"' in said and 'text:"item"' not in said), said
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def a_decorated_pot(srv: Server):
     """A decorated pot is turned as its placer looks and has its item's sherds - four bricks, of a plain one. A click
     puts one of the hand's item in, and the pot wobbles, heard; an empty hand makes it wobble the other way. Broken

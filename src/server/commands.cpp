@@ -190,6 +190,27 @@ Text Game::display_name(u32 row) const {
     return std::move(shown).hover_entity(type, uuid, std::move(name)).insertion(text::uuid_string(uuid));
 }
 
+// ItemStack.getHoverName: the custom name - a written book's title is one - or the item's (Item.getName:
+// its ITEM_NAME component, or what its class makes of the stack). `custom`: it is the stack's CUSTOM_NAME.
+Text item_hover_name(const ItemStack& stack, bool* custom_name) {
+    namespace component = item::component;
+    const item::Patches& store = item::patches();
+    const auto patched = [&](u32 type) { return stack.patch() ? store.find(stack.patch(), type) : item::Patches::Found{}; };
+    const auto custom = patched(component::kCustomName), named = patched(component::kItemName);
+    const bool has_custom = custom.state == item::Patches::State::kSet;
+    if (custom_name) *custom_name = has_custom;
+    const std::string title = has_custom ? std::string() : item::book_title(stack);
+    std::string whose;
+    const std::string computed = item::computed_name_key(stack, &whose);
+    return has_custom                                      ? Text::encoded(custom.value)
+           : !title.empty()                                ? Text::literal(title)
+           : !computed.empty() && !whose.empty()           ? tr(computed).arg(whose)
+           : !computed.empty()                             ? tr(computed)
+           : named.state == item::Patches::State::kSet     ? Text::encoded(named.value)
+           : named.state == item::Patches::State::kRemoved ? Text()
+                                                           : tr(world::item_text_key(stack.item()));
+}
+
 // ItemStack.getDisplayName: "[Stone]" - its custom name in italics, if it has one - in the
 // colour of its rarity, showing the stack when pointed at.
 Text Game::item_display_name(const ItemStack& stack) {
@@ -197,21 +218,8 @@ Text Game::item_display_name(const ItemStack& stack) {
     namespace component = item::component;
     const item::Patches& store = item::patches();
     const auto patched = [&](u32 type) { return stack.patch() ? store.find(stack.patch(), type) : item::Patches::Found{}; };
-    // getHoverName: the custom name - a written book's title is one - or the item's (Item.getName:
-    // its ITEM_NAME component, or what its class makes of the stack).
-    const auto custom = patched(component::kCustomName), named = patched(component::kItemName);
-    const bool has_custom = custom.state == item::Patches::State::kSet;
-    const std::string title = has_custom ? std::string() : item::book_title(stack);
-    std::string whose;
-    const std::string computed = item::computed_name_key(stack, &whose);
-    Text name = has_custom                                      ? Text::encoded(custom.value)
-                : !title.empty()                                ? Text::literal(title)
-                : !computed.empty() && !whose.empty()           ? tr(computed).arg(whose)
-                : !computed.empty()                             ? tr(computed)
-                : named.state == item::Patches::State::kSet     ? Text::encoded(named.value)
-                : named.state == item::Patches::State::kRemoved ? Text()
-                                                                : tr(world::item_text_key(stack.item()));
-    Text hover = Text().append(std::move(name));
+    bool has_custom = false;
+    Text hover = Text().append(item_hover_name(stack, &has_custom));
     if (has_custom) hover.italic();
     Text shown = tr("chat.square_brackets").arg(std::move(hover));
     if (stack.empty()) return shown;

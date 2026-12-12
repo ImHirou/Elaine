@@ -741,6 +741,17 @@ u32 table_loot(const Context& ctx, u32 table, Drop out[kMaxDrops]) {
     return run.made;
 }
 
+u32 chest_table_row(u32 index) { return index < std::size(rows::kChests) ? rows::kChests[index].table : 0; }
+
+bool enchantment_supports(u32 enchantment, u32 item) { return in_set(rows::kEnchantments[enchantment].supported, item); }
+bool enchantments_compatible(u32 a, u32 b) { return compatible(a, b); }
+u32 enchantment_max_level(u32 enchantment) { return rows::kEnchantments[enchantment].max_level; }
+u32 enchantment_anvil_cost(u32 enchantment) { return rows::kEnchantments[enchantment].anvil_cost; }
+bool repairs(u32 item, u32 with) {
+    const u32 set = item < std::size(rows::kRepairable) ? rows::kRepairable[item] : rows::kNone;
+    return set != rows::kNone && in_set(set, with);
+}
+
 }  // namespace loot
 
 // Block.getDrops(state, level, pos, blockEntity, breaker, tool) - or, of a table that is named

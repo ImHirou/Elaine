@@ -1752,6 +1752,19 @@ struct ContainerClose {
     static ContainerClose decode(Reader& r) { return {r.varint()}; }
 };
 
+// ServerboundRenameItemPacket: what the text field of an anvil's screen says (readUtf: 32767 characters at the
+// most - AnvilMenu takes fifty).
+struct RenameItem {
+    static constexpr u32 kMaxChars = 32767;
+    std::string_view name;
+    static RenameItem decode(Reader& r) {
+        RenameItem p;
+        p.name = r.str(kMaxChars * 3);
+        if (utf16_length(p.name) > kMaxChars) r.ok = false;
+        return p;
+    }
+};
+
 // ServerboundContainerSlotStateChangedPacket: a slot of a crafter is shut, or opened.
 struct ContainerSlotStateChanged {
     u32 slot;

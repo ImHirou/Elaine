@@ -195,6 +195,8 @@ set(MC_GAME_SOURCES
   src/server/shulker_boxes.cpp
   src/server/speleothems.cpp
   src/server/cauldrons.cpp
+  src/server/anvil.cpp
+  src/server/brushing.cpp
   src/server/statues.cpp
   src/server/fire.cpp
   src/server/sculk.cpp

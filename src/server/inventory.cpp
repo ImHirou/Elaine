@@ -150,7 +150,8 @@ i32 Menu::inventory_base() const {
         case Kind::kInventory: return menu_slot::kInvFirst;
         case Kind::kChest: return static_cast<i32>(slots_);
         case Kind::kFurnace: return static_cast<i32>(Furnace::kSlots);
-        default: return 10;  // CraftingMenu.INV_SLOT_START
+        case Kind::kAnvil: return 3;  // ItemCombinerMenu.getInventorySlotStart: behind the result slot
+        default: return 10;           // CraftingMenu.INV_SLOT_START
     }
 }
 
@@ -167,6 +168,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
     }
     if (crafter() && slot == inventory_base() + kInventorySlots) return SlotKind::kShown;
     if (slot >= inventory_base() || kind_ == Kind::kChest) return SlotKind::kPlain;
+    if (kind_ == Kind::kAnvil) return slot == 2 ? SlotKind::kCombined : SlotKind::kCombine;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
@@ -191,6 +193,7 @@ ItemStack& Menu::at(i32 slot) {
     switch (kind_) {
         case Kind::kChest: return c_.chest[static_cast<u32>(slot) / Chest::kSlots][static_cast<u32>(slot) % Chest::kSlots];
         case Kind::kFurnace: return c_.furnace->items[slot];
+        case Kind::kAnvil: return slot == 2 ? anvil_result_ : anvil_[slot];
         default: return slot == 0 ? table_result_ : table_[slot - 1];
     }
 }
@@ -214,6 +217,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
     switch (kind_of(slot)) {
         case SlotKind::kResult:
         case SlotKind::kShown:
+        case SlotKind::kCombined:
         case SlotKind::kOutput: return false;
         case SlotKind::kPlain:  // CrafterSlot.mayPlace: not into a slot that is shut
             // ShulkerBoxSlot.mayPlace: Item.canFitInsideContainerItems - which only a shulker box's item denies.
@@ -228,6 +232,8 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
 
 bool Menu::may_pickup(i32 slot, const Ctx& cx) const {
     if (kind_of(slot) == SlotKind::kShown) return false;
+    // AnvilMenu.mayPickup: "(player.hasInfiniteMaterials() || player.experienceLevel >= cost) && cost > 0"
+    if (kind_of(slot) == SlotKind::kCombined) return (cx.creative || cx.level >= anvil_cost_) && anvil_cost_ > 0;
     if (kind_of(slot) != SlotKind::kArmor || cx.creative) return true;
     // ArmorSlot: what carries an enchantment with the prevent_armor_change effect stays on. In
     // the vanilla data that is the curse of binding alone.
@@ -249,13 +255,18 @@ void Menu::equip_hook(u32 slot, const ItemStack& old, const ItemStack& now, cons
     if (now.equip_slot() == slot) cx.fx.push_back(Effect::equip_sound(now.info().equip_sound));
 }
 
-// Slot.set -> Container.setItem. Two containers do more than store the stack: a crafting grid
-// tells its menu (TransientCraftingContainer), a furnace starts cooking anew.
+// Slot.set -> Container.setItem. Three containers do more than store the stack: a crafting grid
+// tells its menu (TransientCraftingContainer), a furnace starts cooking anew, an anvil's two tell
+// theirs (ItemCombinerMenu's SimpleContainer.setChanged).
 void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
     switch (kind_of(slot)) {
         case SlotKind::kCraft:
             at(slot) = std::move(s);
             grid_changed(cx);
+            break;
+        case SlotKind::kCombine:
+            at(slot) = std::move(s);
+            anvil_changed(cx);
             break;
         case SlotKind::kInput:
         case SlotKind::kFuel:
@@ -281,9 +292,11 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     ItemStack& in = at(slot);
     const SlotKind kind = kind_of(slot);
     if (kind == SlotKind::kShown) return {};
-    if (kind == SlotKind::kResult) return in.take();  // ResultContainer.removeItem: all of it, whatever was asked
+    // ResultContainer.removeItem: all of it, whatever was asked
+    if (kind == SlotKind::kResult || kind == SlotKind::kCombined) return in.take();
     ItemStack taken = in.split(amount);
-    if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);  // TransientCraftingContainer.removeItem
+    if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);     // TransientCraftingContainer.removeItem
+    if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);  // SimpleContainer.removeItem: setChanged
     return taken;
 }
 
@@ -339,6 +352,7 @@ void Menu::own_grid_changed(const Ctx& cx) {
 // and onQuickCraft: checkTakeAchievements) - whatever was taken, and however little of it.
 void Menu::on_take(i32 slot, const Ctx& cx) {
     if (kind_of(slot) == SlotKind::kOutput) cx.fx.push_back(Effect::furnace_taken());
+    if (kind_of(slot) == SlotKind::kCombined) return anvil_taken(cx);  // ItemCombinerMenu's result slot: its menu's onTake
     if (kind_of(slot) != SlotKind::kResult) return;
     const bool table = kind_ == Kind::kCrafting;
     ItemStack* grid = table ? table_ : craft;
@@ -408,7 +422,11 @@ bool Menu::move_to(ItemStack& stack, i32 first, i32 end, bool backwards, const C
                 stack.shrink(max - target.count());
                 target.set_count(max);
                 changed = true;
+            } else {
+                continue;
             }
+            // "target.setChanged()": which only an anvil's two slots hear (a crafting grid's setChanged does nothing).
+            if (kind_of(dest) == SlotKind::kCombine) anvil_changed(cx);
         }
     }
     if (!stack.empty()) {  // ...then into the first empty slot that takes it
@@ -422,7 +440,7 @@ bool Menu::move_to(ItemStack& stack, i32 first, i32 end, bool backwards, const C
     return changed;
 }
 
-// quickMoveStack of InventoryMenu, ChestMenu, AbstractFurnaceMenu and CraftingMenu: where a
+// quickMoveStack of InventoryMenu, ChestMenu, AbstractFurnaceMenu, CraftingMenu and ItemCombinerMenu: where a
 // shift-click sends the stack of a slot. What it returns only tells the caller whether to try
 // again (a crafting result refills).
 ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
@@ -472,6 +490,14 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             else
                 moved = move_to(stack, base, hotbar, false, cx);
             break;
+        case Kind::kAnvil:  // ItemCombinerMenu: the result and what is on the anvil into the inventory, the rest onto it
+            if (slot == 2)
+                moved = move_to(stack, base, end, true, cx);
+            else if (slot < 2)
+                moved = move_to(stack, base, end, false, cx);
+            else  // ("canMoveIntoInputSlots": anything - what is behind that in vanilla is never reached)
+                moved = move_to(stack, 0, 2, false, cx);
+            break;
         default:  // CraftingMenu
             if (slot == 0)
                 moved = move_to(stack, base, end, true, cx);
@@ -489,6 +515,8 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
         else if (kind == SlotKind::kOffhand)
             equip_hook(equip::kOffhand, clicked, {}, cx);
         set(slot, {}, cx);
+    } else if (kind_of(slot) == SlotKind::kCombine) {
+        anvil_changed(cx);  // "slot.setChanged()"
     }
     if (kind_ == Kind::kChest) return clicked;
     if (at(slot).count() == clicked.count()) return {};
@@ -713,6 +741,10 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     container_id_ = static_cast<u8>(container_id);
     rows_ = static_cast<u8>(rows);
     slots_ = static_cast<u8>(slots ? slots : rows * 9);
+    anvil_[0] = anvil_[1] = anvil_result_ = {};
+    anvil_cost_ = 0, anvil_repair_count_ = 0;
+    anvil_only_renaming_ = anvil_named_ = false;
+    anvil_name_.clear();
     open_ = Sync{};
 }
 
@@ -728,6 +760,10 @@ void Menu::close(const Ctx& cx) {
     if (kind_ == Kind::kCrafting) {  // CraftingMenu.removed: clearContainer(craftSlots)
         for (ItemStack& cell : table_) inv.place_back(cell.take(), cx.creative, cx.fx);
         table_result_ = {};
+    }
+    if (kind_ == Kind::kAnvil) {  // ItemCombinerMenu.removed: clearContainer(inputSlots) - the result is nobody's
+        for (ItemStack& in : anvil_) inv.place_back(in.take(), cx.creative, cx.fx);
+        anvil_result_ = {};
     }
     // inventoryMenu.transferState(containerMenu): both menus show the inventory's 36 slots, and
     // what the client holds there is what the closing menu knew.
@@ -756,6 +792,10 @@ void Menu::leave(Effects& fx) {
     if (kind_ == Kind::kCrafting) {
         for (ItemStack& cell : table_) drop(cell);
         table_result_ = {};
+    }
+    if (kind_ == Kind::kAnvil) {
+        for (ItemStack& in : anvil_) drop(in);
+        anvil_result_ = {};
     }
     kind_ = Kind::kInventory;
     open_ = Sync{};
@@ -845,6 +885,10 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
                          cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(open_.remote_data[i])});
         }
     }
+    if (kind_ == Kind::kAnvil) {  // (its one DataSlot: the cost)
+        open_.remote_data[0] = anvil_cost_;
+        write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(anvil_cost_)});
+    }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // sendInitialData: every data slot after the content
         open_.remote_data[i] = c.furnace->data(i);
@@ -876,6 +920,10 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
             s.remote_data[i] = now;
             write_packet(out, threshold, cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(now)});
         }
+    }
+    if (kind_ == Kind::kAnvil && anvil_cost_ != s.remote_data[0]) {
+        s.remote_data[0] = anvil_cost_;
+        write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(anvil_cost_)});
     }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // synchronizeDataSlotToRemote

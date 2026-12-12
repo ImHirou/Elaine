@@ -122,6 +122,7 @@ void Game::init_titles() {
     title_double_chest_ = translatable("container.chestDouble");
     title_furnace_ = translatable("container.furnace");
     title_crafting_ = translatable("container.crafting");
+    title_anvil_ = translatable("container.repair");
     title_barrel_ = translatable("container.barrel");
     title_smoker_ = translatable("container.smoker");
     title_blast_furnace_ = translatable("container.blast_furnace");
@@ -247,7 +248,7 @@ bool Game::unpack_loot(u32 chest, bool spilling, u32 slots) {
 
 // LootTable.fill, with ORIGIN the middle of the block.
 void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
-                     u32 size) {
+                     u32 size, bool one) {
     const i32 table = loot::chest_table(name);
     if (table < 0) return;
     static const ItemStack kNoTool;
@@ -302,7 +303,17 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
         }
         return r.work ? r.game->loot_map(stack, map, asked, *r.work) : stack;
     };
-    loot::fill(ctx, static_cast<u32>(table), slots, size);
+    if (one) {
+        // LootTable.getRandomItems: "switch (loot.size())" - none: nothing; else the first.
+        loot::Drop made[loot::kMaxDrops];
+        if (loot::table_loot(ctx, loot::chest_table_row(static_cast<u32>(table)), made) > 0 && made[0].item != 0 &&
+            made[0].count > 0) {
+            const ItemStack stack = loot::stack_of(made[0]);
+            slots[0] = stack.with_count(std::min(static_cast<u32>(made[0].count), stack.max_stack()));
+        }
+    } else {
+        loot::fill(ctx, static_cast<u32>(table), slots, size);
+    }
     if (kept_sequence) kept_sequence->lo = run.sequence.lo, kept_sequence->hi = run.sequence.hi;
 }
 
@@ -500,6 +511,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kLight: return use_clicked(pi, pos, state, held, hand);                             // server/clicked.cpp
         case block_kind::kShelf: return use_shelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/shelves.cpp
         case block_kind::kDecoratedPot: return use_decorated_pot(pi, pos, held, hand);  // server/decorated_pots.cpp
+        case block_kind::kAnvil: return use_anvil(pi, pos, hand);                       // server/anvil.cpp
         case block_kind::kCraftingTable:                                                // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);
@@ -1007,7 +1019,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
     p.open_data[0] = p.open_data[1] = kNone;
-    if (kind == Menu::Kind::kCrafting) p.menu.send_all(out(pi), p.threshold);
+    if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil) p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
 }
 
@@ -1041,6 +1053,9 @@ bool Game::menu_still_valid(u32 pi) {
         case Menu::Kind::kCrafting:
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind ==
                        block_kind::kCraftingTable &&
+                   within_reach(pi, p.open_pos, kMenuReach);
+        case Menu::Kind::kAnvil:  // AnvilMenu.isValidBlock: #anvil
+            return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind == block_kind::kAnvil &&
                    within_reach(pi, p.open_pos, kMenuReach);
         default: return true;
     }

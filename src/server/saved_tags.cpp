@@ -328,6 +328,46 @@ bool read_decor_tag(bool banner, nbt::Tag tag, bool with_components, nbt::Tag co
     return true;
 }
 
+// BrushableBlockEntity.loadAdditional, as a tag to keep: the table it is drawn from and its seed (tryLoadLootTable) -
+// or, with none, the stack it holds - and after them its components, as read_decor_tag has them. False: a stack,
+// or a component, this server does not read. (`hit_direction` is a side nothing saves: the first stroke's.)
+bool read_brushable_tag(nbt::Tag tag, bool with_components, nbt::Tag components, base::ByteBuf& keep) {
+    base::ByteBuf out, rest;
+    nbt::Writer w(out);
+    w.root(nbt::kCompound);
+    u32 n = 0;
+    if (const nbt::Tag table = tag.get("LootTable"); table.type == nbt::kString) {
+        w.put_raw("LootTable", table.type, table.bytes());
+        if (const nbt::Tag seed = tag.get("LootTableSeed"); seed.numeric() && seed.as_long() != 0)
+            w.put_long("LootTableSeed", seed.as_long());
+        ++n;
+    } else if (const nbt::Tag held = tag.get("item"); held.type == nbt::kCompound) {
+        ItemStack stack;
+        const item::Verdict v = item::stack_from_nbt(held, stack);
+        if (v == item::Verdict::kUnsupported) return false;
+        if (v == item::Verdict::kOk && !stack.empty()) {
+            w.begin_compound("item");
+            item::stack_to_nbt(stack, w);
+            w.end_compound();
+            ++n;
+        }
+    }
+    nbt::Doc doc;
+    if (with_components) {
+        if (!read_components(tag.get("components"), rest)) return false;
+        components = rest.len && doc.parse({rest.data, rest.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone
+                         ? doc.root().get("components")
+                         : nbt::Tag{};
+    }
+    if (components.type == nbt::kCompound) {
+        w.put_raw("components", components.type, components.bytes());
+        ++n;
+    }
+    w.end_compound();
+    if (n) keep.append(out.data, out.len);
+    return true;
+}
+
 // SignBlockEntity.loadAdditional: allow_op_features, front_text, back_text, is_waxed. A text
 // that is wrong is an empty one (SignText.EMPTY); one this server does not read is refused.
 struct SignTag {
@@ -409,6 +449,11 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
             why = "Block entities with components this server does not read";
         return why.empty();
     }
+    if (kind == gen::block_kind::kBrushable) {
+        base::ByteBuf keep;
+        if (!read_brushable_tag(tag, true, {}, keep)) why = "Block entities with stacks or components this server does not read";
+        return why.empty();
+    }
     if (kind == gen::block_kind::kConduit || gadget_kind(kind)) {  // (a Target or none; an OutputSignal or none)
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
@@ -485,6 +530,22 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         nbt::Doc old;
         if (!read_decor_tag(banner_kind(kind), tag, with_components, kept_entry(g.keep, "components", old), keep)) {
             why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        drop_kept(g.keep);
+        g.keep = keep_tag({keep.data, keep.len});
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) decor_changed(pos);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kBrushable) {  // BrushableBlockEntity.loadAdditional
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf keep, before, after;
+        nbt::Doc old;
+        if (!read_brushable_tag(tag, with_components, kept_entry(g.keep, "components", old), keep)) {
+            why = "Block entities with stacks or components this server does not read";
             return Loaded::kRefused;
         }
         save_block_entity(pos.x, pos.y, pos.z, before);
@@ -578,6 +639,16 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
     if (decor_kind(info.kind)) {  // a head or a banner of a vanilla world - or of a structure - is whose, and what, it was
         base::ByteBuf keep;
         if (!read_decor_tag(banner_kind(info.kind), doc.root(), true, {}, keep)) return false;
+        const u32 data = new_gadget(pos);
+        gadgets_[data].keep = keep_tag({keep.data, keep.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_decor(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
+    if (info.kind == gen::block_kind::kBrushable) {  // suspicious sand of a structure names its table
+        base::ByteBuf keep;
+        if (!read_brushable_tag(doc.root(), true, {}, keep)) return false;
         const u32 data = new_gadget(pos);
         gadgets_[data].keep = keep_tag({keep.data, keep.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
@@ -725,6 +796,15 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         if (kind == gen::block_kind::kSculkCatalyst) save_sculk_cursors(g, w);  // SculkCatalystBlockEntity.saveAdditional
         if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
         nbt::Doc doc;
+        if (kind == gen::block_kind::kBrushable) {  // BrushableBlockEntity.saveAdditional: its table, or else its stack
+            nbt::Doc kept;
+            if (const nbt::Tag table = kept_entry(g.keep, "LootTable", kept)) {
+                w.put_raw("LootTable", table.type, table.bytes());
+                if (const nbt::Tag seed = kept.root().get("LootTableSeed")) w.put_raw("LootTableSeed", seed.type, seed.bytes());
+            } else if (const nbt::Tag held = kept_entry(g.keep, "item", kept)) {
+                w.put_raw("item", held.type, held.bytes());
+            }
+        }
         if (const nbt::Tag components = kept_entry(g.keep, "components", doc)) {
             w.put_raw("components", components.type, components.bytes());
         } else {

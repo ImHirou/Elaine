@@ -242,6 +242,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 if (used != Used::kPass) consume(pi, u.hand);
             } else if (held.info().kind == gen::item_kind::kFlintAndSteel || held.info().kind == gen::item_kind::kFireCharge) {
                 used = use_lighter(pi, u, held);  // (what it lit wore it, or used it up)
+            } else if (held.info().kind == gen::item_kind::kBrush) {
+                used = use_brush(pi, u.hand);  // server/brushing.cpp
             } else if (place_block(pi, u, held)) {
                 used = Used::kSuccess;
                 consume(pi, u.hand);

@@ -2074,8 +2074,8 @@ tick queue under load and the random pass belong with the first claim that any o
   waits for the next change beside it. (Its `fluid_ticks` are read: the fluids are all here, so
   water that was saved in the middle of its flow flows on.)
 - **The game time across a restart**: it starts at zero. Delays do not mind; the day will.
-- Falling: anvils and pointed dripstone, which hurt what they land on; a falling block's own
-  tag from `/summon` (it is sand).
+- Falling: a falling block's own tag from `/summon` (it is sand); what one that hurts - an anvil, a
+  stalactite - is kept as on disk (it comes back as one that hurts nothing).
 
 ## Redstone (src/server/signals.cpp, wire.cpp, diodes.cpp, switches.cpp, detectors.cpp, pistons.cpp, hoppers.cpp, dispensers.cpp, rails.cpp, redstone.hpp)
 
@@ -2594,8 +2594,7 @@ the difficulty (it counts as on normal) and the game rules (vanilla's defaults: 
 everything that can hurt does); a mob's own `drop_chances` and `DeathLootTable`, and what
 nothing keeps of a mob that a table asks for - a slime's size, a sheep's colour, a frog's kind, a
 rider, a raid's captain - which is as the mob is made; who lit a
-TNT; fire as a block, lightning, anvils,
-stalactites, the world border, a wither's or a warden's own; statistics and advancements.
+TNT; fire as a block, lightning, the world border, a wither's or a warden's own; statistics and advancements.
 
 ## Combat (src/server/combat.cpp, combat.hpp, src/item/combat.*, tools/mcgen/gen_combat.py)
 
@@ -3048,7 +3047,7 @@ Not there: the order vanilla's entity sections hand orbs out in (which of severa
 into, which a tick merges first); an orb whose player has left - vanilla's keeps a reference to an
 entity that is gone, and flies on to where it was; the rules `block_drops`, `mob_drops` and
 `keep_inventory`; the dragon's experience, a baby's (there are no babies), a slime's by its size
-(it is the smallest); everything that *takes* levels - the enchanting table, the anvil; bottles
+(it is the smallest); what else *takes* levels - the enchanting table (an anvil does: `Game::anvil_taken`); bottles
 o' enchanting, fishing, breeding, trading; statistics and advancements.
 
 ## Projectiles (src/server/projectiles.cpp, ageable.cpp, src/phys/physics.*)

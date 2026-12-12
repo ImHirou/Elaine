@@ -218,7 +218,6 @@ ITEM_CLASSES = {
     "KnowledgeBookItem": ("todo", "No recipe book yet."),
     "DebugStickItem": ("todo", "Changes no block yet."),
     "InstrumentItem": ("todo", "Is not played yet."),
-    "BrushItem": ("todo", "No archaeology yet."),
 }
 
 # Components an item has of its own (reports/item_components) that only a client reads, or that another thing runs:

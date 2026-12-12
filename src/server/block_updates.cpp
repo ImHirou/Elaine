@@ -549,6 +549,8 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             if (touches_water(pos)) return info.alt[0];
             [[fallthrough]];
         case block_kind::kFalling:  // FallingBlock: it looks whether it still lies on something
+        case block_kind::kAnvil:
+        case block_kind::kBrushable:  // (BrushableBlock.updateShape: the same two ticks)
             schedule_tick(pos, state, kFallDelay);
             return state;
         case block_kind::kLiquid:  // LiquidBlock: a source, or what has one beside it, flows on (server/fluids.cpp)
@@ -604,6 +606,8 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
             }
             break;
         case block_kind::kFalling:
+        case block_kind::kAnvil:
+        case block_kind::kBrushable:                                                     // (BrushableBlock.onPlace)
         case block_kind::kConcretePowder: schedule_tick(pos, state, kFallDelay); break;  // FallingBlock
         case block_kind::kLiquid: liquid_changed(state, pos); break;                     // LiquidBlock: its fluid is ticked
         case block_kind::kSponge:  // SpongeBlock: it takes up the water around it (not when it was a sponge already)
@@ -766,7 +770,17 @@ void Game::tick_block(BlockState state, BlockPos pos) {
             if ((st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && pos.y >= world_.min_y())
                 fall(pos, state);
             break;
-        case block_kind::kFarmland:  // FarmlandBlock.tick
+        case block_kind::kAnvil:  // ...and AnvilBlock.falling: it hurts what it comes down on, two a block and forty at most
+            if ((st::kHooks[state_for_client({pos.x, pos.y - 1, pos.z})] & st::kFallThrough) && pos.y >= world_.min_y()) {
+                if (const u32 slot = fall(pos, state); slot != kNone) {
+                    falling_[slot].hurts = true;
+                    falling_[slot].damage_per_distance = 2.0f;
+                    falling_[slot].damage_max = 40;
+                }
+            }
+            break;
+        case block_kind::kBrushable: tick_brushable(state, pos); break;  // server/brushing.cpp
+        case block_kind::kFarmland:                                      // FarmlandBlock.tick
             if (!farmland_survives(pos)) turn_to_base_block(state, pos);
             break;
         case block_kind::kSugarCane:

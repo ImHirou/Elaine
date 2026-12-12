@@ -252,6 +252,9 @@ void Game::apply_effects(u32 pi) {
                 if (const Player& p = players_[pi]; p.menu.kind() == Menu::Kind::kFurnace && p.open_data[0] != kNone)
                     pop_furnace_experience(furnaces_[p.open_data[0]], ents_.x[pi], ents_.y[pi], ents_.z[pi]);
                 break;
+            case Effect::kAnvilTaken:  // AnvilMenu.onTake: the levels, and the anvil (server/anvil.cpp)
+                if (players_[pi].menu.kind() == Menu::Kind::kAnvil) anvil_taken(pi, fx.value);
+                break;
         }
     }
     effects_.clear();

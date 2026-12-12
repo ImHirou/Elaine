@@ -168,6 +168,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         conduit_free_.push_back(data);
     } else if (gadget_kind(kind)) {
         if (kind == block_kind::kSculkCatalyst) catalyst_freed(data);  // (who hears for it, what spread from it)
+        if (kind == block_kind::kBrushable) brushable_freed(data);     // (how far it was brushed)
         free_kept(gadgets_[data].keep);
         gadgets_[data] = {};
         gadget_free_.push_back(data);

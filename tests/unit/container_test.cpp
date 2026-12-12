@@ -10,6 +10,7 @@
 
 #include <vector>
 
+#include "item/codec.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
@@ -579,4 +580,205 @@ TEST(ContainerMenu, TheInventorysOwnGrid) {
     EXPECT_TRUE(m.click(0, 0, C::kPickup, cx));
     EXPECT_EQ(is(m.at(0)), before);
     EXPECT_EQ(is(m.carried), is(it::kStone, 1));
+}
+
+// ---------------------------------------------------------------------------- the anvil
+
+namespace {
+
+// An AnvilMenu, by somebody of `level` levels. Slots: 0 and 1 the anvil, 2 the result, 3.. the inventory.
+struct Anvil {
+    Menu m;
+    Effects fx;
+    bool creative = false;
+    i32 level = 30;
+    Anvil() { m.open(Menu::Kind::kAnvil, 1); }
+    Menu::Ctx cx() { return {creative, fx, {}, level}; }
+    void put(i32 slot, ItemStack stack) {
+        m.carried = std::move(stack);
+        EXPECT_TRUE(m.click(slot, 0, C::kPickup, cx()));
+    }
+    bool take() { return m.click(2, 0, C::kPickup, cx()) && !m.carried.empty(); }
+    // The levels the last taking cost, -1 if nothing was taken.
+    i32 paid() {
+        i32 cost = -1;
+        for (const Effect& e : fx)
+            if (e.kind == Effect::kAnvilTaken) cost = e.value;
+        fx.clear();
+        return cost;
+    }
+};
+
+ItemStack with(ItemStack s, u32 type, std::initializer_list<u8> value) {
+    item::PatchBuilder b(s.patch());
+    b.set(type, std::span<const u8>(value.begin(), value.size()));
+    item::PatchId id = 0;
+    EXPECT_EQ(b.build(id), item::Verdict::kOk);
+    return ItemStack(s.item(), s.count(), id);
+}
+// (`damage` under 128: a VarInt of one byte.)
+ItemStack worn(u32 what, u8 damage) { return with(ItemStack(what, 1), item::component::kDamage, {damage}); }
+// (ItemEnchantments on the wire: how many, then the enchantment and its level.)
+ItemStack enchanted(ItemStack s, u8 enchantment, u8 level, u32 type = item::component::kEnchantments) {
+    return with(std::move(s), type, {1, enchantment, level});
+}
+u32 number(const ItemStack& s, u32 type) {
+    const item::Patches::Found f = item::effective(s, type);
+    u32 v = 0;
+    if (f.state == item::Patches::State::kSet) proto::get_varint_slow(f.value.data(), f.value.data() + f.value.size(), v);
+    return v;
+}
+u32 level_of(const ItemStack& s, u32 enchantment, u32 type = item::component::kEnchantments) {
+    const item::Patches::Found f = item::effective(s, type);
+    if (f.state != item::Patches::State::kSet) return 0;
+    proto::Reader r(f.value);
+    for (u32 n = r.varint(); n > 0; --n) {
+        const u32 e = r.varint(), lv = r.varint();
+        if (e == enchantment) return lv;
+    }
+    return 0;
+}
+
+}  // namespace
+
+// AnvilMenu.createResult, of what its item is made of: a quarter of what it can take for each piece, a level a piece.
+TEST(AnvilMenu, MendsWithWhatTheItemIsMadeOf) {
+    namespace comp = item::component;
+    item::load_defaults();
+    Anvil a;
+    a.put(0, worn(it::kIronPickaxe, 126));  // (of 250)
+    EXPECT_TRUE(a.m.at(2).empty());         // alone, and under no other name: nothing to do
+    EXPECT_EQ(a.m.anvil_cost(), 0);
+    a.put(1, ItemStack(it::kIronIngot, 9));
+    EXPECT_EQ(a.m.anvil_cost(), 3);  // 62, 62 and the last 2
+    EXPECT_EQ(number(a.m.at(2), comp::kDamage), 0u);
+    EXPECT_EQ(number(a.m.at(2), comp::kRepairCost), 1u);  // calculateIncreasedRepairCost(0)
+    ASSERT_TRUE(a.take());
+    EXPECT_EQ(a.paid(), 3);
+    EXPECT_TRUE(a.m.at(0).empty());
+    EXPECT_EQ(is(a.m.at(1)), is(it::kIronIngot, 6));  // the three that were used are gone
+    EXPECT_EQ(a.m.anvil_cost(), 0);
+    // What has been worked on costs more the next time: its repair cost is a tax.
+    a.m.carried = {};
+    a.put(1, {});  // (takes the ingots)
+    a.m.carried = {};
+    a.put(0, with(worn(it::kIronPickaxe, 30), comp::kRepairCost, {3}));
+    a.put(1, ItemStack(it::kIronIngot, 1));
+    EXPECT_EQ(a.m.anvil_cost(), 4);  // one piece, and three
+    EXPECT_EQ(number(a.m.at(2), comp::kRepairCost), 7u);
+    // Stone mends no pickaxe of iron, and is no pickaxe.
+    a.m.carried = {};
+    a.put(1, {});
+    a.m.carried = {};
+    a.put(1, ItemStack(it::kStone, 1));
+    EXPECT_TRUE(a.m.at(2).empty());
+    EXPECT_EQ(a.m.anvil_cost(), 0);
+}
+
+// ...of two of a kind: what both have left and twelve in a hundred, and the enchantments of the second - one of the
+// same level makes the next, up to the most there is; one that does not go with the first's costs a level and stays out.
+TEST(AnvilMenu, CombinesTwoOfAKindAndBooks) {
+    namespace comp = item::component;
+    namespace en = proto::gen::reg::enchantment;
+    item::load_defaults();
+    Anvil a;
+    a.put(0, enchanted(worn(it::kDiamondSword, 100), en::kSharpness, 2));
+    a.put(1, enchanted(ItemStack(it::kDiamondSword, 1), en::kSharpness, 2));
+    EXPECT_EQ(level_of(a.m.at(2), en::kSharpness), 3u);
+    EXPECT_EQ(number(a.m.at(2), comp::kDamage), 0u);
+    EXPECT_EQ(a.m.anvil_cost(), 2 + 3);  // mended by another, and three levels of an enchantment that costs one each
+    ASSERT_TRUE(a.take());
+    EXPECT_EQ(a.paid(), 5);
+    EXPECT_TRUE(a.m.at(0).empty() && a.m.at(1).empty());  // both are used up
+    // A book costs half (and one at the least); smite does not go with sharpness.
+    ItemStack sword = a.m.carried.take();
+    a.put(0, sword);
+    a.put(1, enchanted(ItemStack(it::kEnchantedBook, 1), en::kSmite, 1, comp::kStoredEnchantments));
+    EXPECT_TRUE(a.m.at(2).empty());
+    EXPECT_EQ(a.m.anvil_cost(), 0);
+    a.m.carried = {};
+    a.put(1, {});
+    a.m.carried = {};
+    a.put(1, enchanted(ItemStack(it::kEnchantedBook, 1), en::kUnbreaking, 3, comp::kStoredEnchantments));
+    EXPECT_EQ(level_of(a.m.at(2), en::kUnbreaking), 3u);
+    EXPECT_EQ(level_of(a.m.at(2), en::kSharpness), 3u);
+    EXPECT_EQ(a.m.anvil_cost(), 1 + 3);  // the sword's repair cost, and three levels at half of two
+    EXPECT_EQ(number(a.m.at(2), comp::kRepairCost), 3u);
+    // An enchantment that is not for a sword: nothing - but a creative player's anvil takes it.
+    a.m.carried = {};
+    a.put(1, {});
+    a.m.carried = {};
+    a.put(1, enchanted(ItemStack(it::kEnchantedBook, 1), en::kEfficiency, 1, comp::kStoredEnchantments));
+    EXPECT_TRUE(a.m.at(2).empty());
+    a.creative = true;
+    a.m.carried = {};
+    a.put(1, {});
+    a.m.carried = {};
+    a.put(1, enchanted(ItemStack(it::kEnchantedBook, 1), en::kEfficiency, 1, comp::kStoredEnchantments));
+    EXPECT_EQ(level_of(a.m.at(2), en::kEfficiency), 1u);
+}
+
+// AnvilMenu.setItemName: a name alone costs a level, whatever the stack cost before, and uses nothing else up.
+TEST(AnvilMenu, NamesAndWhatItCosts) {
+    namespace comp = item::component;
+    item::load_defaults();
+    Anvil a;
+    a.put(0, with(ItemStack(it::kStone, 5), comp::kRepairCost, {60}));
+    EXPECT_TRUE(a.m.at(2).empty());
+    EXPECT_TRUE(a.m.rename("Rock", a.cx()));
+    EXPECT_FALSE(a.m.rename("Rock", a.cx()));                                                  // the name it has
+    EXPECT_FALSE(a.m.rename("0123456789012345678901234567890123456789012345678901", a.cx()));  // fifty-one characters
+    EXPECT_TRUE(
+        a.m.rename("Ro\x01"
+                   "c\xC2\xA7k!",
+                   a.cx()));          // StringUtil.filterText: no control characters, no section sign
+    EXPECT_EQ(a.m.anvil_cost(), 39);  // sixty-one, held under forty
+    EXPECT_EQ(is(a.m.at(2)), is(it::kStone, 5));
+    EXPECT_EQ(number(a.m.at(2), comp::kRepairCost), 60u);  // a name alone does not raise it
+    const item::Patches::Found name = item::effective(a.m.at(2), comp::kCustomName);
+    ASSERT_EQ(name.state, item::Patches::State::kSet);
+    const u8 literal[] = {8, 0, 5, 'R', 'o', 'c', 'k', '!'};  // a string tag: Component.literal
+    EXPECT_TRUE(std::equal(name.value.begin(), name.value.end(), std::begin(literal), std::end(literal)));
+    // Who has not the levels does not get it; the stack beside it stays when only a name was given.
+    a.level = 38;
+    EXPECT_FALSE(a.take());
+    a.level = 39;
+    a.m.anvil_cost();
+    a.put(1, {});
+    a.m.carried = {};
+    ASSERT_TRUE(a.take());
+    EXPECT_EQ(a.paid(), 39);
+    EXPECT_EQ(is(a.m.carried), is(it::kStone, 5));
+    // Its own name again - or a blank one - takes the name away, for a level.
+    ItemStack named = a.m.carried.take();
+    a.put(0, named);
+    EXPECT_TRUE(a.m.at(2).empty());  // (the field still says "Rock!": the name it has)
+    EXPECT_TRUE(a.m.rename("  ", a.cx()));
+    EXPECT_EQ(a.m.anvil_cost(), 39);
+    EXPECT_EQ(item::effective(a.m.at(2), comp::kCustomName).state, item::Patches::State::kInherit);
+    EXPECT_TRUE(a.m.rename("Stone", a.cx()));  // what it is called anyway: no name, the same
+    EXPECT_EQ(item::effective(a.m.at(2), comp::kCustomName).state, item::Patches::State::kSet);
+}
+
+// ItemCombinerMenu.quickMoveStack and removed: onto the anvil from the inventory, off it into the inventory; what
+// lies on it comes back when the menu closes, and the result is nobody's.
+TEST(AnvilMenu, ShiftClicksAndClosing) {
+    item::load_defaults();
+    Anvil a;
+    a.m.inv.items[9] = worn(it::kIronPickaxe, 100);   // slot 3
+    a.m.inv.items[0] = ItemStack(it::kIronIngot, 3);  // slot 30
+    EXPECT_TRUE(a.m.click(3, 0, C::kQuickMove, a.cx()));
+    EXPECT_TRUE(a.m.click(30, 0, C::kQuickMove, a.cx()));
+    EXPECT_EQ(is(a.m.at(0)), is(it::kIronPickaxe, 1));
+    EXPECT_EQ(is(a.m.at(1)), is(it::kIronIngot, 3));
+    EXPECT_EQ(a.m.anvil_cost(), 2);
+    EXPECT_EQ(a.m.slot_count(), 39);
+    EXPECT_TRUE(a.m.click(2, 0, C::kQuickMove, a.cx()));  // into the last slot of the hotbar
+    EXPECT_EQ(a.paid(), 2);
+    EXPECT_EQ(is(a.m.inv.items[8]), is(it::kIronPickaxe, 1));
+    EXPECT_TRUE(a.m.at(0).empty());
+    EXPECT_EQ(is(a.m.at(1)), is(it::kIronIngot, 1));
+    a.m.close(a.cx());
+    EXPECT_EQ(a.m.kind(), Menu::Kind::kInventory);
+    EXPECT_EQ(is(a.m.inv.items[0]), is(it::kIronIngot, 1));
 }

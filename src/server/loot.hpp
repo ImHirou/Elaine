@@ -94,5 +94,15 @@ bool makes_maps(u32 index);                    // one of its functions makes a m
 // leaves it.) The table's functions that make a map or ask for the biome want ctx.biome and
 // ctx.make_map.
 void fill(const Context& ctx, u32 table, item::ItemStack* slots, u32 n);
+// ...and such a table as what table_loot takes (LootTable.getRandomItems: what a brush brings out of a block).
+u32 chest_table_row(u32 index);
+
+// ---- what an anvil asks of an enchantment (Enchantment.definition), and of an item
+bool enchantment_supports(u32 enchantment, u32 item);  // Enchantment.canEnchant: supportedItems has the item
+bool enchantments_compatible(u32 a, u32 b);            // Enchantment.areCompatible: false of one and itself
+u32 enchantment_max_level(u32 enchantment);
+u32 enchantment_anvil_cost(u32 enchantment);
+// Repairable.isValidRepairItem of the item's own REPAIRABLE: `with` is one of what mends it.
+bool repairs(u32 item, u32 with);
 
 }  // namespace server::loot

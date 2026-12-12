@@ -126,6 +126,22 @@ TEST(Packets, PlayerInfoGameModeLayout) {
     EXPECT_TRUE(r.done());
 }
 
+// ServerboundRenameItemPacket: readUtf - a VarInt of bytes and the name, 32767 characters at the most.
+TEST(Packets, RenameItemLayout) {
+    const u8 bytes[] = {0x06, 'P', 'i', 'c', 'k', 0xC3, 0xA9};
+    Reader r(bytes, sizeof bytes);
+    EXPECT_EQ(sb::RenameItem::decode(r).name, "Pick\xC3\xA9");
+    EXPECT_TRUE(r.done());
+    const u8 empty[] = {0x00};
+    Reader r0(empty, sizeof empty);
+    EXPECT_EQ(sb::RenameItem::decode(r0).name, "");
+    EXPECT_TRUE(r0.done());
+    const u8 cut[] = {0x09, 'P', 'i'};  // more bytes than there are
+    Reader r1(cut, sizeof cut);
+    sb::RenameItem::decode(r1);
+    EXPECT_FALSE(r1.ok);
+}
+
 // ServerboundChangeGameModePacket: GameType.STREAM_CODEC, a VarInt.
 TEST(Packets, ChangeGameModeLayout) {
     const u8 bytes[] = {0x02};

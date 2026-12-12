@@ -1917,6 +1917,8 @@ struct BlockInfo {
                                 // kStem: [0] its fruit, [1] the first state of the attached stem (facing north, south, west,
                                 //   east); kAttachedStem: [0] its fruit, [1] the stem as it is when it has grown
                                 // kFarmland: [0] the block it is again when it cannot stay (dirt)
+                                // kBrushable: [0] the block it is once it is brushed out, [1] the sound of a brush on it,
+                                //   [2] of the last stroke (which nothing plays: BrushableBlock.getBrushCompletedSound)
                                 // kBed: [0] its BedRule where it stands (bed_rule::*), [1] how high one lies in it, in
                                 //   sixteenths of a block (getSleepHeight), [2] the level event its breaking is seen by
     unsigned short next_stage;  // WeatheringCopper.getNext() of a block that weathers: the first state of the block it
@@ -2175,6 +2177,12 @@ namespace proto::gen {
             alt[2] = first[dead] if dead is not None else 0
         elif kind == bf["kPlaceConcretePowder"]:
             alt = [default_of(gb["fields"]["concrete"]), 0, 0]
+        elif own_kind == "kBrushable":
+            # BrushableBlock: what is left of it once it is brushed out, and what a brush sounds like on it.
+            dusted = [p["values"] for p in gb["properties"]]
+            if dusted != [["0", "1", "2", "3"]]:
+                die(f"{name}: a BrushableBlock whose states are not `dusted` 0..3")
+            alt = [default_of(gb["fields"]["turnsInto"]), sound(gb["fields"]["brushSound"]), sound(gb["fields"]["brushCompletedSound"])]
         elif own_kind == "kChest":
             # ChestBlock.getOpenChestSound / getCloseChestSound, and for a copper chest
             # HoneycombItem.WAX_OFF_BY_BLOCK: what it is without its wax - withPropertiesOf is

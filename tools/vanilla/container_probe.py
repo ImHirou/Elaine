@@ -4,7 +4,8 @@
 blast furnace, a barrel and chests of copper? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py container_probe [--noise]  # both servers, both recordings, the diff
-    container_probe.py record <port> <out.json> <nameA> <nameB> <console>
+    tools/vanilla/compare.py container_probe -k anvil   # the anvil alone
+    container_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=anvil]
     container_probe.py diff <vanilla.json> <ours.json>
 
 `record` joins two bots (tests/integration/mcproto.py, offline mode, creative): B acts, A stands
@@ -12,7 +13,8 @@ three blocks away and watches - and reaches into B's chest once. B places a ches
 moves stacks, the two have it open together, B makes it a double chest and breaks half of it;
 crafts in its inventory's grid and at a crafting table; feeds a furnace and breaks it; feeds a
 smoker and a blast furnace; fills a barrel, with A looking into it; makes pairs of copper chests of
-different ages and waxes; lights a TNT beside a second one. Every packet either of them receives about a menu, a block, a block
+different ages and waxes; mends, combines and names things on an anvil, creative and - with three levels - in
+survival; lights a TNT beside a second one. Every packet either of them receives about a menu, a block, a block
 event, a sound, an explosion, primed TNT or an item on the ground is logged per step. `diff`
 lines two recordings up step by step.
 
@@ -106,7 +108,11 @@ class Prober(Actor):
         self.window = 0
 
 
-def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> None:
+ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
+
+
+def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
+    """`only`: the parts to play, by a word of their names - "anvil" is the one there is; the rest is one script."""
     steps: list[dict] = []
     lock = Lockstep(console_of(console))    # the game stands still but for the ticks of a step (pace.py)
     a, b = Prober(port, name_a), Prober(port, name_b)
@@ -153,6 +159,57 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     b.give(40, "kFurnace"), b.give(41, "kCobblestone", 3), b.give(42, "kTnt", 2), b.give(43, "kFlintAndSteel")
     b.give(44, "kOakPlanks", 8)
     step("B fills its hotbar", ticks=4)
+
+    def finish() -> None:
+        lock.close()
+        for bot in (a, b):
+            bot.c.close()
+        Path(out_path).write_text(json.dumps({"origin": origin, "ids": {"A": a.entity_id, "B": b.entity_id}, "steps": steps}))
+        print(f"wrote {out_path}")
+
+    # ---- an anvil (played before the TNT - or alone: `only`)
+    def anvil() -> None:
+        ench = lambda name, level: varint(1) + varint(ENCHANTMENT["minecraft:" + name]) + varint(level)
+        rename = lambda name: (b.c.send("rename_item", mc.mc_str(name)), lock.sync())
+        # (A stack has one enchantment at the most here: vanilla writes two in the order of a map by identity.)
+        step("B empties its hotbar and takes an anvil", lambda: (
+            [b.give(slot, None) for slot in range(36, 45)], b.give(36, "kAnvil"),
+            b.give(37, "kIronPickaxe", 1, {"kDamage": varint(200)}), b.give(38, "kIronIngot", 9),
+            b.give(39, "kDiamondSword", 1, {"kEnchantments": ench("sharpness", 2)}),
+            b.give(40, "kDiamondSword", 1, {"kEnchantments": ench("sharpness", 2), "kDamage": varint(100)}),
+            b.give(41, "kEnchantedBook", 1, {"kStoredEnchantments": ench("smite", 1)}),
+            b.give(42, "kStone", 5), b.give(43, "kIronPickaxe", 1, {"kDamage": varint(100)}),
+            b.give(44, "kIronPickaxe", 1, {"kDamage": varint(100)})))
+        step("B places the anvil", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the anvil", lambda: b.use(at(0, 1, 2)))
+        step("B shift-clicks a worn pickaxe onto it: nothing to do", lambda: b.wclick(31, 0, QUICK_MOVE))
+        step("...and ingots: four of them mend it, for four levels", lambda: b.wclick(32, 0, QUICK_MOVE))
+        step("B names it: five levels", lambda: rename("Pick"))
+        step("B names it the same again, then nothing: four", lambda: (rename("Pick"), rename("")))
+        step("B names it once more and takes it: the anvil is heard", lambda: (rename("Pick"), b.wclick(2, 0, PICKUP)))
+        step("B puts it into its inventory, and the ingots left", lambda: (b.wclick(3, 0, PICKUP), b.wclick(1, 0, QUICK_MOVE)))
+        step("two swords of sharpness II, one worn: sharpness III", lambda: (b.wclick(33, 0, QUICK_MOVE), b.wclick(34, 0, QUICK_MOVE)))
+        step("B takes the sword and puts it back onto the anvil", lambda: (b.wclick(2, 0, PICKUP), b.wclick(0, 0, PICKUP)))
+        step("a book of smite with it: they do not go together", lambda: b.wclick(35, 0, QUICK_MOVE))
+        step("B takes both off; stone, named: a level, whatever it cost before",
+             lambda: (b.wclick(0, 0, QUICK_MOVE), b.wclick(1, 0, QUICK_MOVE), b.wclick(36, 0, QUICK_MOVE), rename("Rock")))
+        step("B takes two of the five with the right button: all five come", lambda: b.wclick(2, 1, PICKUP))
+        step("B puts them down, a pickaxe onto the anvil, and closes: it comes back",
+             lambda: (b.wclick(5, 0, PICKUP), b.wclick(37, 0, QUICK_MOVE), b.close()))
+        # In survival: the levels are paid - and twelve times in a hundred the anvil chips, which is chance.
+        step("B, in survival with three levels, opens the anvil",
+             lambda: (lock.console(f"gamemode survival {name_b}"), lock.console(f"experience add {name_b} 3 levels"), lock.sync(),
+                      b.use(at(0, 1, 2))))
+        step("a pickaxe and ingots: two levels", lambda: (b.wclick(37, 0, QUICK_MOVE), b.wclick(32, 0, QUICK_MOVE)))
+        step("B takes it: one level left", lambda: b.wclick(2, 0, PICKUP), ticks=8)
+        step("the next costs two again: it stays where it is",
+             lambda: (b.wclick(6, 0, PICKUP), b.wclick(38, 0, QUICK_MOVE), b.wclick(2, 0, PICKUP)))
+        step("B closes the anvil and is creative again", lambda: (b.close(), lock.console(f"gamemode creative {name_b}")))
+        step("B breaks the anvil", lambda: b.dig(at(0, 1, 2)), ticks=10)
+
+    if only and any("anvil" in word for word in only):
+        anvil()
+        return finish()
 
     # ---- a chest
     step("B places a chest two blocks ahead", lambda: (b.select(0), b.use(at(0, 0, 2))))
@@ -287,6 +344,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("B places a waxed oxidized copper chest again", lambda: (b.select(3), b.use(at(0, 0, 2))))
     step("B places a waxed new one beside the waxed", lambda: (b.select(5), b.use(at(1, 0, 2))))
     step("B breaks the waxed pair", lambda: (b.dig(at(0, 1, 2)), b.dig(at(1, 1, 2))))
+    anvil()
     step("B takes TNT again", lambda: ([b.give(slot, None) for slot in range(36, 45)], b.give(42, "kTnt", 2),
                                        b.give(43, "kFlintAndSteel")))
     walk(b, ox + 0.5, oz + 0.5)
@@ -301,17 +359,32 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("B lights the first", lambda: (b.select(7), b.use(at(0, 1, 4))), ticks=20)
     step("the fuse burns", ticks=70)
     step("after the first explosion", ticks=40)
-    lock.close()
-    for bot in (a, b):
-        bot.c.close()
-    Path(out_path).write_text(json.dumps({"origin": origin, "ids": {"A": a.entity_id, "B": b.entity_id}, "steps": steps}))
-    print(f"wrote {out_path}")
+    finish()
 
 
 # ----------------------------------------------------------------------------- diff
 
 def _rel(pos, origin) -> tuple:
     return tuple(p - o for p, o in zip(pos, origin))
+
+
+def _stacks(name: str, r) -> str:
+    """A menu packet that carries stacks, as what it says: a stack's components by name - vanilla writes a patch
+    in the order its map has them (the order they were set in), this server by type."""
+    def stack() -> str:
+        read = mc.read_item(r)
+        if not read:
+            return "-"
+        comps = " ".join(f"{k}={v!r}" for k, v in sorted(read[2].items())) if len(read) > 2 and read[2] else ""
+        return f"{read[1]}x{read[0]}" + (f"[{comps}]" if comps else "")
+    if name == "container_set_content":
+        head = f"{r.varint()} state {r.varint()}"
+        return f"{head}: " + ",".join(stack() for _ in range(r.varint())) + f" cursor {stack()}"
+    if name == "container_set_slot":
+        return f"{r.varint()} state {r.varint()} slot {r.i16()}: {stack()}"
+    if name == "set_player_inventory":
+        return f"slot {r.varint()}: {stack()}"
+    return stack()
 
 
 def _normalise(rec: dict, who: str) -> dict[str, list]:
@@ -324,8 +397,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
         blocks, items = {}, []
         for name, hexdata in st[who]:
             r = mc.Reader(bytes.fromhex(hexdata))
-            if name in ("container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory",
-                        "container_close", "container_set_data", "open_screen"):
+            if name in ("container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory"):
+                rows.append((name, _stacks(name, r)))
+            elif name in ("container_close", "container_set_data", "open_screen"):
                 rows.append((name, hexdata))
             elif name == "block_update":
                 pos, state = mc.parse_block_update(r)
@@ -454,7 +528,8 @@ def main() -> int:
     if len(sys.argv) >= 4 and sys.argv[1] == "record":
         if len(sys.argv) < 7:
             raise SystemExit("record <port> <out.json> <name A> <name B> <console>: the console keeps the servers in step - compare.py has one")
-        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6])
+        only = {w for arg in sys.argv[7:] if arg.startswith("--only=") for w in arg[7:].split(",") if w}
+        record(int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6], only or None)
         return 0
     if len(sys.argv) >= 4 and sys.argv[1] == "diff":   # -v: also print what is not compared
         return 1 if diff(sys.argv[2], sys.argv[3]) else 0

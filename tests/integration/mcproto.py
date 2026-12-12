@@ -1098,9 +1098,11 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
                 "block_destruction"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
-# the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu.
+# the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
+# ItemCombinerMenu.
 WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10,
-                "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27}
+                "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27,
+                "kAnvil": 3}        # (ItemCombinerMenu: its two slots and the result)
 
 
 # ----------------------------------------------------------------------------- item stacks

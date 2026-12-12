@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1246 blocks today. This file is that list, block class by block class,
+of what is **done**: 1251 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -247,15 +247,15 @@ Needs: `canSurvive` and the break-and-drop when the support goes are there (`Gam
 - [x] **WitherRoseBlock** (1) - `canSurvive`, `entityInside`, `updateShape`  
   wither_rose
 
-## 4. Scheduled ticks and falling blocks (21 of 26 blocks)
+## 4. Scheduled ticks and falling blocks (26 of 26 blocks)
 
 Needs: The tick queue (`world::LevelTicks`) and `FallingBlockEntity` are there: sand, gravel, concrete powder. What is left hurts what it lands on (anvils: damage), teleports (the dragon egg) or has a block entity.
 
 - [x] **ConcretePowderBlock** (16) - `getStateForPlacement`, `onPlace`, `tick`, `updateShape`  
   white_concrete_powder, orange_concrete_powder, magenta_concrete_powder, light_blue_concrete_powder, yellow_concrete_powder, lime_concrete_powder, pink_concrete_powder, gray_concrete_powder, light_gray_concrete_powder, cyan_concrete_powder, purple_concrete_powder, blue_concrete_powder, brown_concrete_powder, green_concrete_powder, red_concrete_powder, black_concrete_powder
-- [ ] **AnvilBlock** (3) - `getMenuProvider`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`, `useWithoutItem`  
+- [x] **AnvilBlock** (3) - `getMenuProvider`, `getStateForPlacement`, `onPlace`, `tick`, `updateShape`, `useWithoutItem`  
   anvil, chipped_anvil, damaged_anvil
-- [ ] **BrushableBlock** (2, *block entity*) - `getMenuProvider`, `onPlace`, `tick`, `triggerEvent`, `updateShape`  
+- [x] **BrushableBlock** (2, *block entity*) - `getMenuProvider`, `onPlace`, `tick`, `triggerEvent`, `updateShape`  
   suspicious_sand, suspicious_gravel
 - [x] **SandBlock** (2) - `onPlace`, `tick`, `updateShape`  
   sand, red_sand

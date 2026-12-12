@@ -62,6 +62,12 @@ constexpr bool chest_kind(u32 kind) {
     return kind == k::kChest || kind == k::kBarrel || kind == k::kHopper || kind == k::kDropper || kind == k::kDispenser ||
            kind == k::kCrafter || kind == k::kShelf || kind == k::kShulkerBox || kind == k::kDecoratedPot;
 }
+// ItemStack.getHoverName: the stack's custom name, or its item's (server/commands.cpp). `custom_name`: it is the
+// stack's CUSTOM_NAME.
+text::Text item_hover_name(const ItemStack& stack, bool* custom_name = nullptr);
+// AnvilBlock.damage: the state of an anvil that is the worse for a fall or for its use - Section::kNoState: none
+// (server/anvil.cpp).
+world::BlockState damaged_anvil(world::BlockState state);
 // #copper_chests, of a block of kind kChest: it weathers, or is one that would but for its wax
 // (BlockInfo::alt[2], see kPlaceChest).
 constexpr bool copper_chest(const world::BlockInfo& chest) { return chest.weather != 0 || chest.alt[2] != 0; }
@@ -524,7 +530,7 @@ class Game {
     bool swing(u32 pi, u32 hand, proto::Swing how, bool to_self);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
-    Menu::Ctx menu_ctx(u32 pi) { return {players_[pi].instabuild(), effects_, containers(players_[pi])}; }
+    Menu::Ctx menu_ctx(u32 pi) { return {players_[pi].instabuild(), effects_, containers(players_[pi]), players_[pi].xp.level}; }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
     u64 random() {  // xorshift64*: for what vanilla draws from an entity's RandomSource
@@ -1181,7 +1187,8 @@ class Game {
     u32 new_gadget(proto::BlockPos pos);
     static bool gadget_kind(u32 kind) {
         return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector ||
-               kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kSculkCatalyst || decor_kind(kind);
+               kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kSculkCatalyst ||
+               kind == proto::gen::block_kind::kBrushable || decor_kind(kind);
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1204,6 +1211,31 @@ class Game {
     void dripleaf_shot(world::BlockState state, proto::BlockPos pos);
     bool meal_dripleaf(u32 how, world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
     bool eyeblossoms_open() const;
+    // ---- the anvil (server/anvil.cpp; what falls of it: server/falling.cpp)
+    world::BlockState anvil_for_placement(u32 pi, const world::BlockInfo& block) const;
+    Used use_anvil(u32 pi, proto::BlockPos pos, u32 hand);
+    void on_rename_item(u32 pi, std::string_view name);
+    void anvil_taken(u32 pi, i32 cost);
+    // ---- suspicious sand and gravel, and the brush (server/brushing.cpp)
+    struct Brushing {           // what a BrushableBlockEntity is while it is brushed, and nothing saves
+        u32 gadget;             // whose it is (gadgets_)
+        i32 count = 0;          // brushCount
+        i8 hit_direction = -1;  // hitDirection: the side of the first stroke; -1: null
+        u64 resets_at = 0;      // brushCountResetsAtTick
+        u64 cooldown_end = 0;   // coolDownEndsAtTick
+    };
+    std::vector<Brushing> brushings_;
+    Brushing* brushing_of(u32 gadget, bool make);
+    void brushable_freed(u32 gadget);
+    ItemStack brushable_item(u32 keep) const;
+    void set_brushable_item(u32 gadget, const ItemStack& stack);
+    void show_brushable(proto::BlockPos pos);
+    void unpack_brushable(u32 gadget, proto::BlockPos pos);
+    void tick_brushable(world::BlockState state, proto::BlockPos pos);
+    bool brush_block(proto::BlockPos pos, u32 direction);
+    bool brush_hit(u32 pi, world::ClipHit& hit);
+    Used use_brush(u32 pi, u32 hand);
+    void brush_tick(u32 pi, u32 hand, i32 remaining);
     // ---- the decorated pot (server/decorated_pots.cpp)
     static constexpr u32 kPotSlots = 1;  // ContainerSingleItem
     world::BlockState pot_for_placement(u32 pi, proto::BlockPos at) const;
@@ -1267,7 +1299,9 @@ class Game {
     static bool decor_kind(u32 kind) { return head_kind(kind) || banner_kind(kind); }
     // ...and the gadgets a client is told of with every change of their block (BlockEntity.getUpdatePacket is their
     // class's own): those, and a copper golem's statue - which shows nothing, an empty tag (show_decor).
-    static bool shown_gadget(u32 kind) { return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue; }
+    static bool shown_gadget(u32 kind) {
+        return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable;
+    }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
     // What its class saves (saveAdditional), out of its kept tag: the entries, in vanilla's order.
@@ -1812,8 +1846,10 @@ class Game {
     // LootTable.fill of the table by its name into a container's slots at `pos`, by the seed or the
     // world's sequence. `work`: where the table's maps lead. `dry`: nothing is filled or drawn for
     // good - the maps the table would make are listed (rows of gen::loot::kMaps, in its order).
+    // `one`: LootTable.getRandomItems instead - what the table makes, unsplit and in its order, of which the first
+    // stack is slots[0] (what a brush brings out).
     void fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemStack* slots, MapWork* work, std::vector<u32>* dry,
-                   u32 size = Chest::kSlots);
+                   u32 size = Chest::kSlots, bool one = false);
     ItemStack loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work);
     i32 map_id_of(const ItemStack& stack) const;
     u32 new_map(i32 x, i32 z, u32 scale);
@@ -2126,8 +2162,8 @@ class Game {
     std::vector<Falling> falling_;    // by entity slot
     std::vector<u32> falling_slots_;  // the falling blocks there are: what a block being placed, or an explosion, looks through
     // Menu titles, as the text components vanilla sends (text::transcode), and update_recipes.
-    std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_barrel_, title_smoker_,
-        title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_;
+    std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_anvil_, title_barrel_,
+        title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

@@ -129,7 +129,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "tnt")
+            "heads", "eggs", "shelves", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -2578,6 +2578,69 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
         speed(rest_speed)
 
+    # ---- anvils (server/falling.cpp, server/anvil.cpp; what its menu makes is container_probe's)
+    section("anvils")
+    if console and wanted():
+        at = place(78)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kAnvil", "kStone")
+        step("B places an anvil looking south, and one looking east", ticks=4,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3)), b.look(-90.0, 0.0), b.use(at(1, 0, 3)), b.look(0.0, 0.0)))
+        step("B places a stone, an anvil on it, and breaks the stone: the anvil falls, and is heard to land", ticks=20,
+             action=lambda: (b.select(1), b.use(at(-2, 0, 3)), b.select(0), b.use(at(-2, 1, 3)), lock.sync(), b.dig(at(-2, 1, 3))))
+        step("one set in the air over a torch: it breaks there, and is heard to", ticks=30,
+             action=lambda: (setblock(at(3, 1, 3), "minecraft:torch"), setblock(at(3, 5, 3), "minecraft:chipped_anvil[facing=west]")))
+        # (From twenty blocks up the chance that it is the worse for it is one.)
+        step("one from twenty-two blocks up: chipped where it lands, turned as it was", ticks=60,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(-4, 23, 3), "minecraft:anvil[facing=east]")))
+        step("a damaged one from as high: it is no more", ticks=60,
+             action=lambda: setblock(at(-4, 24, 4), "minecraft:damaged_anvil"))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- suspicious sand and gravel, and the brush (server/brushing.cpp)
+    section("brush")
+    if console and wanted():
+        at = place(79)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kStone", "kSuspiciousSand")
+        b.give(36, "kBrush", 1)     # (one to a stack)
+        idle(3)
+        # B's eyes are 2.62 above the block it stands on; the middle of the north face of a block three ahead, on the
+        # ground, is 2.5 away and 1.12 below them. (Three, not two: what comes out lies before that face, to be picked
+        # up at once - and a bot a block from it would have it before anybody was shown it.)
+        down = math.degrees(math.atan2(1.12, 2.5))
+        spot = at(0, 1, 3)
+        brush = lambda: (b.look(0.0, down), b.select(0), b.use(spot, face=NORTH, cursor=side[NORTH]))
+        sand, gravel = mc.BLOCK["kSuspiciousSand"], mc.BLOCK["kSuspiciousGravel"]
+        step("B places suspicious sand", lambda: (b.select(1), b.use(at(2, 0, 3))), ticks=4, shown=True)
+        step("suspicious gravel set in the air: it falls, and is gone where it lands", ticks=30, shown=True,
+             action=lambda: setblock(at(-2, 5, 3), "minecraft:suspicious_gravel"))
+        # A stroke is the brush's tenth tick, and a player's ticks are not the game's: one that stands still for the
+        # probe gives its players a tick with every loop. How often a block is brushed while the game takes its ten
+        # ticks between two strokes that count is chance - what is compared is what becomes of the block (`about`).
+        step("sand that holds three diamonds, brushed out: it shows more of them thrice, and they lie before it", ticks=600,
+             shown=True, about=[spot], until=lambda blocks: blocks.get(spot) == mc.BLOCK["kSand"],
+             action=lambda: (setblock(spot, 'minecraft:suspicious_sand{item:{id:"minecraft:diamond",count:3}}'), lock.sync(), brush()))
+        step("B lets go of the brush", lambda: b.action(6), ticks=4, shown=True)
+        step("gravel that names a table, brushed until it shows twice: what it holds is drawn at the first stroke", ticks=200,
+             shown=True, about=[spot], until=lambda blocks: blocks.get(spot) == gravel + 2,
+             action=lambda: (console("kill @e[type=minecraft:item]"),
+                             setblock(spot, 'minecraft:suspicious_gravel{LootTable:"minecraft:archaeology/trail_ruins_common",LootTableSeed:7L}'),
+                             lock.sync(), brush()))
+        step("B lets go: forty ticks on it settles, two strokes every four ticks", lambda: b.action(6), ticks=200, shown=True,
+             about=[spot], until=lambda blocks: blocks.get(spot) == gravel)
+        step("B brushes it out: what its table made", ticks=600, shown=True, about=[spot], action=brush,
+             until=lambda blocks: blocks.get(spot) == mc.BLOCK["kGravel"])
+        step("the console clears the brushed place", ticks=6, loose=True,
+             action=lambda: (b.action(6), console("kill @e[type=minecraft:item]"), fill(at(-5, 1, 1), at(5, 6, 6), "minecraft:air"),
+                             fill(at(-5, 0, 1), at(5, 0, 6), "minecraft:grass_block")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -2752,6 +2815,9 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 # ...nor, in a step that says what it is about, sculk as it spreads: how much charge a death left
                 # is drawn, and so is where it goes from its second step on.
                 if about is not None and sound == mc.SOUND["kBlockSculkSpread"]:
+                    continue
+                # ...nor a brush on what gives nothing: a stroke a tenth tick of its holder's, which are not the game's.
+                if sound == mc.SOUND["kItemBrushBrushingGeneric"]:
                     continue
                 if sound in mc.SOUND.values() and (source == 4 or follow):
                     row(name, f"{sound} source {source} at {pos}")

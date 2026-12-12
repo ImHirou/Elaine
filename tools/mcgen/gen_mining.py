@@ -473,6 +473,9 @@ NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:cu
 # The types a table that another names may be of, by the type of the table that names it.
 NESTED_TYPES = {"minecraft:entity": ("minecraft:entity", "minecraft:fishing"),     # (a guardian gives what is fished: a table of fish)
                 "minecraft:chest": ("minecraft:chest",)}
+# The tables a block entity names and is filled from: a container's, and what a brush brings out of a
+# BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
+CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")
 # LootContext.EntityTarget, by the name a table says it by; DamageSourcePredicate's source_entity and direct_entity are
 # the second and the third.
 WHO = {"this": 0, "attacker": 1, "direct_attacker": 2}
@@ -1106,14 +1109,15 @@ class LootCompiler:
         return self.named_table(name, self.nested)
 
     def chest_tables(self) -> list[tuple[str, int]]:
-        """Every table of the jar that fills a container (LootContextParamSets.CHEST), by name: its row."""
-        self.nested = NESTED_TYPES["minecraft:chest"]
+        """Every table of the jar that fills a container (LootContextParamSets.CHEST), by name: its row -
+        and the tables of what is brushed out (CONTAINER_TYPES)."""
+        self.nested = CONTAINER_TYPES
         out = []
         prefix = "data/minecraft/loot_table/"
         for path in sorted(self.vanilla.names):
             if not path.startswith(prefix) or not path.endswith(".json"):
                 continue
-            if json.loads(self.vanilla.zip.read(path)).get("type") != "minecraft:chest":
+            if json.loads(self.vanilla.zip.read(path)).get("type") not in CONTAINER_TYPES:
                 continue
             name = "minecraft:" + path[len(prefix):-5]
             out.append((name, self.named_table(name, self.nested)))
@@ -1184,8 +1188,10 @@ class LootCompiler:
             lo, hi = e["min_cost"], e["max_cost"]
             if set(lo) != {"base", "per_level_above_first"} or set(hi) != {"base", "per_level_above_first"} or not 1 <= e["weight"] <= 255:
                 die(f"{name}: its costs or its weight are not what Enchantment.Cost was")
+            if not 0 <= e["anvil_cost"] <= 255:
+                die(f"{name}: an anvil cost of {e['anvil_cost']}")
             rows.append((e["weight"], e["max_level"], lo["base"], lo["per_level_above_first"], hi["base"], hi["per_level_above_first"],
-                         items(e["supported_items"]), items(e.get("primary_items")), exclusive(e.get("exclusive_set"))))
+                         items(e["supported_items"]), items(e.get("primary_items")), exclusive(e.get("exclusive_set")), e["anvil_cost"]))
         o = [f"// By enchantment.\ninline constexpr Enchantment kEnchantments[{len(rows)}] = {{\n"]
         o.extend("    {" + ", ".join(map(str, r)) + "},\n" for r in rows)
         # Enchantable.value of an item's ENCHANTABLE; 0: it has none.
@@ -1199,6 +1205,17 @@ class LootCompiler:
         o.append(f"}};\n// Enchantable.value, by item; 0: an item that is not ENCHANTABLE.\ninline constexpr unsigned char kEnchantable[{len(values)}] = {{\n")
         for k in range(0, len(values), 32):
             o.append("    " + ", ".join(map(str, values[k:k + 32])) + ",\n")
+        o.append("};\n")
+        # Repairable.items of an item's REPAIRABLE: what an anvil mends it with.
+        mends = []
+        for name in names:
+            v = self.components_of(name).get("minecraft:repairable")
+            if v is not None and set(v) != {"items"}:
+                die(f"{name}: repairable as {v}")
+            mends.append(items(v["items"]) if v else NONE)
+        o.append(f"// Repairable.items, by item (kItemSets); kNone: an item that is not REPAIRABLE.\ninline constexpr unsigned short kRepairable[{len(mends)}] = {{\n")
+        for k in range(0, len(mends), 24):
+            o.append("    " + ", ".join(map(str, mends[k:k + 24])) + ",\n")
         o.append("};\n")
         return "".join(o)
 
@@ -1320,6 +1337,7 @@ struct Enchantment {
     unsigned char weight, max_level;
     short min_base, min_per, max_base, max_per;
     unsigned short supported, primary, exclusive;
+    unsigned char anvil_cost;  // what a level of it costs on an anvil (AnvilMenu.createResult)
 };
 // A table that fills a container, by its name.
 struct Chest {

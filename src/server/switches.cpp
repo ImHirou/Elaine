@@ -143,6 +143,7 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
             nearest_looking_directions(pi, dirs);
             return static_cast<BlockState>(block.first_state + kSixOfFacing[dirs[0]] * obs::kFacingStride + 1);
         }
+        case block_kind::kAnvil: return anvil_for_placement(pi, block);             // server/anvil.cpp
         case block_kind::kGolemStatue: return statue_for_placement(pi, block, at);  // server/statues.cpp
         case block_kind::kDriedGhast: return dried_ghast_for_placement(pi, block, at);
         case block_kind::kBigDripleaf: return big_dripleaf_for_placement(pi, block, at);  // server/dripleaf.cpp

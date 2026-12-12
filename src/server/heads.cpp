@@ -73,6 +73,7 @@ void Game::show_decor(BlockPos pos) {
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (!shown_gadget(kind)) return;
+    if (kind == block_kind::kBrushable) return show_brushable(pos);  // server/brushing.cpp
     const u32 keep = gadgets_[ref->data].keep;
     base::ByteBuf tag;
     nbt::Writer w(tag);

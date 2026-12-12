@@ -1148,6 +1148,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                 kick(pi, "Invalid container click");
             break;
         }
+        case sbid::kRenameItem: {
+            const auto n = sb::RenameItem::decode(rd);
+            if (rd.done()) on_rename_item(pi, n.name);
+            break;
+        }
         case sbid::kContainerClose: {
             sb::ContainerClose::decode(rd);
             if (rd.ok) on_container_close(pi);

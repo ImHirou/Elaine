@@ -6,7 +6,8 @@
 //   FallingBlock (tick: isFree below - that is server/block_updates.cpp), FallingBlockEntity
 //   (fall, the constructors, tick, getAddEntityPacket, addAdditionalSaveData),
 //   ConcretePowderBlock.onLand, Entity.spawnAtLocation, FallingBlockEntity.causeFallDamage (setHurtsEntities),
-//   SpeleothemBlock.onBrokenAfterFall
+//   SpeleothemBlock.onBrokenAfterFall, AnvilBlock (falling, onLand, onBrokenAfterFall, getFallDamageSource, damage),
+//   BrushableBlock.onBrokenAfterFall
 // How it moves is phys::falling_move (gravity, Entity.move, the blocks it passes), held to
 // vanilla's bits like the rest of src/phys; this file is what it is and where it ends.
 //
@@ -15,12 +16,10 @@
 // entity at once (block_update, add_transient_block), to everyone with the chunk's changes.
 //
 // What is NOT here:
-//   * anvils, which hurt what they land on as a stalactite does (server/speleothems.cpp), and the anvil
-//     that breaks of it: the block is not placeable;
-//   * what one that hurts is kept as on disk: a stalactite that falls as its chunk is put away comes back as
-//     one that hurts nothing (HurtEntities, FallHurtAmount, FallHurtMax);
-//   * block entity data that falls with the block (FallingBlockEntity.blockData): no block
-//     that falls has a block entity;
+//   * what one that hurts is kept as on disk: a stalactite or an anvil that falls as its chunk is put away comes
+//     back as one that hurts nothing (HurtEntities, FallHurtAmount, FallHurtMax, CancelDrop);
+//   * block entity data that falls with the block (FallingBlockEntity.blockData): what falls of itself takes
+//     none along (suspicious sand loses what it held), and a tag's is not read;
 //   * a falling block's own NBT from /summon: one that is summoned is sand, as in vanilla
 //     without a tag.
 #include <cmath>
@@ -103,10 +102,11 @@ void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double di
     if (whole < 0) return;
     const float damage = static_cast<float>(
         std::min(static_cast<i32>(std::floor(static_cast<float>(whole) * f.damage_per_distance)), f.damage_max));
-    // Fallable.getFallDamageSource - SpeleothemBlock's: a falling stalactite, the entity itself.
-    DamageSource source = entity::damage_of(
-        world::block_info_of(ents_.block_state[ents_.by_slot(slot)]).kind == block_kind::kSpeleothem ? dmg::kFallingStalactite
-                                                                                                     : dmg::kFallingBlock);
+    // Fallable.getFallDamageSource - SpeleothemBlock's: a falling stalactite, the entity itself; AnvilBlock's: an anvil.
+    const u32 kind = world::block_info_of(ents_.block_state[ents_.by_slot(slot)]).kind;
+    DamageSource source = entity::damage_of(kind == block_kind::kSpeleothem ? dmg::kFallingStalactite
+                                            : kind == block_kind::kAnvil    ? dmg::kFallingAnvil
+                                                                            : dmg::kFallingBlock);
     source.cause = source.direct = slot;
     const float half = phys::kFallingBlock.width / 2.0f;
     const world::Aabb box{{pos[0] - static_cast<double>(half), pos[1], pos[2] - static_cast<double>(half)},
@@ -120,13 +120,22 @@ void Game::falling_hurts(u32 slot, const double pos[3], BlockState on, double di
         if (row < players_.size() && players_[row].instabuild()) continue;  // EntitySelector.NO_CREATIVE_OR_SPECTATOR
         hurt(row, source, damage);
     }
+    // "if (isAnvil && damage > 0 && random.nextFloat() < 0.05f + fallDistanceInt * 0.05f)": the anvil is the worse
+    // for it - AnvilBlock.damage: chipped, then damaged, turned as it was - and one that was damaged is no more.
+    if (kind == block_kind::kAnvil && damage > 0.0f && random_float() < 0.05f + static_cast<float>(whole) * 0.05f) {
+        const u32 row = ents_.by_slot(slot);
+        if (row == kNone) return;
+        if (const BlockState worse = damaged_anvil(ents_.block_state[row]); worse != world::Section::kNoState)
+            ents_.block_state[row] = worse;
+        else
+            falling_[slot].cancel_drop = true;
+    }
 }
 
 // FallingBlockEntity.tick
 void Game::tick_falling(u32 slot, u32 row) {
-    const BlockState state = ents_.block_state[row];
-    if (world::is_air(state)) return remove_entity(slot);
-    const world::BlockInfo& info = world::block_info_of(state);
+    if (world::is_air(ents_.block_state[row])) return remove_entity(slot);
+    const world::BlockInfo& info = world::block_info_of(ents_.block_state[row]);
     ++falling_[slot].time;
     phys::Motion m = motion_of(row);
     const double from[3] = {m.pos[0], m.pos[1], m.pos[2]};  // xo, yo, zo
@@ -148,10 +157,26 @@ void Game::tick_falling(u32 slot, u32 row) {
     }
     Falling& f = falling_[slot];
     phys::Body& body = movers_[slot].body;
+    // (What it is set as is what it is by now - an anvil may have chipped as it came down; what it drops as and what
+    // its landing does are its block's as the tick found it: "Block block = this.blockState.getBlock()".)
+    const BlockState state = ents_.block_state[row];
+    const entity::Cold* cold = ents_.cold(row);
+    const bool silent = cold && (cold->bits & entity::cold::kSilent);
 
     BlockPos pos{floor_int(m.pos[0]), floor_int(m.pos[1]), floor_int(m.pos[2])};  // blockPosition()
     const bool concrete = info.kind == block_kind::kConcretePowder;
     bool in_water = concrete && world::holds_water(state_for_client(pos));
+    // Fallable.onBrokenAfterFall: a stalactite and an anvil are heard to break; suspicious sand is seen to, where
+    // the middle of the entity is ("BlockPos.containing(entity.getBoundingBox().getCenter())").
+    const auto broken_after_fall = [&] {
+        if (info.kind == block_kind::kSpeleothem) level_event(info.alt[2], pos, 0);
+        if (info.kind == block_kind::kAnvil && !silent) level_event(1029, pos, 0);
+        if (info.kind == block_kind::kBrushable)
+            level_event(2001,
+                        {floor_int(m.pos[0]), floor_int(m.pos[1] + static_cast<double>(phys::kFallingBlock.height) / 2.0),
+                         floor_int(m.pos[2])},
+                        static_cast<i32>(state));
+    };
     if (concrete && m.vel[0] * m.vel[0] + m.vel[1] * m.vel[1] + m.vel[2] * m.vel[2] > 1.0) {
         // Level.clip(from, to, COLLIDER, SOURCE_ONLY): faster than a block a tick it may have
         // gone through water - a source on its way catches it, where the look along its way is
@@ -164,10 +189,10 @@ void Game::tick_falling(u32 slot, u32 row) {
     }
     // discard(), then Entity.spawnAtLocation(level, block) if it drops: what it is, as an item, where it is.
     const bool drops = f.drop_item && info.item != 0;
-    // (...and between the two, of one that drops: Fallable.onBrokenAfterFall - a stalactite is heard to break.)
+    // (...and between the two, of one that drops: Fallable.onBrokenAfterFall.)
     const auto discard = [&](bool drop, bool broken = true) {
         remove_entity(slot);
-        if (drop && broken && info.kind == block_kind::kSpeleothem) level_event(info.alt[2], pos, 0);
+        if (drop && broken) broken_after_fall();
         if (drop) spawn_item(ItemStack(info.item, 1), m.pos[0], m.pos[1], m.pos[2], kDropPickupDelay);
     };
 
@@ -178,7 +203,10 @@ void Game::tick_falling(u32 slot, u32 row) {
         const BlockState current = state_for_client(pos);
         m.vel[0] = m.vel[0] * 0.7, m.vel[1] = m.vel[1] * -0.5, m.vel[2] = m.vel[2] * 0.7;
         if (world::block_of(current) != world::block_of(gen::block::kMovingPiston)) {
-            if (f.cancel_drop) return discard(false);
+            if (f.cancel_drop) {  // "discard(); callOnBrokenAfterFall(block, pos)"
+                discard(false);
+                return broken_after_fall();
+            }
             // canBeReplaced(new DirectionalPlaceContext(..., ItemStack.EMPTY, ...)): what gives way to a block
             // set into it. (A class with a rule of its own for that: a slab never does, and petals and leaf
             // litter - which make room for more of themselves only - do as any block of theirs would.)
@@ -201,6 +229,7 @@ void Game::tick_falling(u32 slot, u32 row) {
                     discard(false);
                     // Fallable.onLand - ConcretePowderBlock: in water, or beside it, it is concrete.
                     if (concrete && (world::holds_water(current) || touches_water(pos))) set_block(pos, info.alt[0]);
+                    if (info.kind == block_kind::kAnvil && !silent) level_event(1031, pos, 0);  // AnvilBlock.onLand: heard
                     return;
                 }
                 if (f.drop_item) return discard(drops);  // it could not be set (above the world): it breaks
