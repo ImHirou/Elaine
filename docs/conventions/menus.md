@@ -4,3 +4,16 @@
 and - if its container does more than store - a case in `Menu::set` / `remove` / `on_take`; the stacks
 behind it are handed in per operation (`Containers`), never kept. What it shows is compared with vanilla
 by `container_probe.py` before it is called done. A menu that makes a result of what lies in it (`AnvilMenu`: `server/anvil.cpp`) keeps its stacks in the `Menu` - they are nobody's but its player's - makes the result anew at every change of them (`SlotKind::kCombine`: `Menu::set`, `remove`, and a merge in `move_to`), and says what taking it does to the world as an `Effect` (`kAnvilTaken`: the levels, the block) - never by reaching for the game. What an enchantment or an item is to it is a row of the jar's (`loot::enchantment_*`, `loot::repairs`), not a list in code.
+
+A menu whose block keeps nothing is a **station** (`Menu::station`: the stonecutter, the loom, the grindstone,
+the smithing table, the cartography table): its inputs are `table_`, its result `table_result_`, its one
+`DataSlot` `data_`. Its `slotsChanged` is `Menu::station_changed`, called wherever vanilla's container says
+`setChanged` - more often than anything changed, so it must be a function of what the menu holds; it sends
+nothing (a click's changes go out when the click is done). What a station makes of its stacks is a pure
+function in `item/stations.hpp` over the generator's tables (`gen_game.py`, `Recipes`: stonecutting,
+smithing, the tags and costs the others ask). What a result that is taken does to the world is an `Effect`
+(`kTakeSound`, `kLevelEvent`, `kGrindstoneTaken`: `Game::station_effect`), and the little a menu asks of
+the game - a cartography table's maps - goes through `MenuWorld` in its `Ctx`, two plain functions. A new
+station: a row in `kStations` (`server/stations.cpp`), a `Menu::Kind`, its cases in `inventory_base`,
+`may_place`, `station_changed`, `on_take` and `quick_move`, its steps in the probe's `stations` part
+(`compare.py container_probe -k stations`).

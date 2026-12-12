@@ -3,12 +3,14 @@
 
 #include <bit>
 
+#include "item/codec.hpp"
 #include "item/food.hpp"
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
@@ -151,7 +153,12 @@ i32 Menu::inventory_base() const {
         case Kind::kChest: return static_cast<i32>(slots_);
         case Kind::kFurnace: return static_cast<i32>(Furnace::kSlots);
         case Kind::kAnvil: return 3;  // ItemCombinerMenu.getInventorySlotStart: behind the result slot
-        default: return 10;           // CraftingMenu.INV_SLOT_START
+        case Kind::kStonecutter: return 2;
+        case Kind::kGrindstone:
+        case Kind::kCartography: return 3;
+        case Kind::kLoom:
+        case Kind::kSmithing: return 4;
+        default: return 10;  // CraftingMenu.INV_SLOT_START
     }
 }
 
@@ -173,6 +180,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
                                                           : SlotKind::kOutput;
+    if (station(kind_)) return slot == inventory_base() - 1 ? SlotKind::kStationOut : SlotKind::kStationIn;
     return slot == 0 ? SlotKind::kResult : SlotKind::kCraft;
 }
 
@@ -194,7 +202,8 @@ ItemStack& Menu::at(i32 slot) {
         case Kind::kChest: return c_.chest[static_cast<u32>(slot) / Chest::kSlots][static_cast<u32>(slot) % Chest::kSlots];
         case Kind::kFurnace: return c_.furnace->items[slot];
         case Kind::kAnvil: return slot == 2 ? anvil_result_ : anvil_[slot];
-        default: return slot == 0 ? table_result_ : table_[slot - 1];
+        case Kind::kCrafting: return slot == 0 ? table_result_ : table_[slot - 1];
+        default: return slot == inventory_base() - 1 ? table_result_ : table_[slot];  // a station: its inputs, its result
     }
 }
 
@@ -218,7 +227,19 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         case SlotKind::kResult:
         case SlotKind::kShown:
         case SlotKind::kCombined:
+        case SlotKind::kStationOut:
         case SlotKind::kOutput: return false;
+        case SlotKind::kStationIn:
+            switch (kind_) {
+                case Kind::kLoom:
+                    return slot == 0 ? item::is_banner(s) : slot == 1 ? item::is_loom_dye(s) : item::is_loom_pattern(s);
+                case Kind::kGrindstone: return item::grindable(s);
+                case Kind::kSmithing: return item::smithing_slot_takes(static_cast<u32>(slot), s);
+                case Kind::kCartography:  // "has(MAP_ID)"; paper, an empty map, a pane of glass
+                    if (slot == 0) return item::effective(s, item::component::kMapId).state == item::Patches::State::kSet;
+                    return s.item() == gen::item::kPaper || s.item() == gen::item::kMap || s.item() == gen::item::kGlassPane;
+                default: return true;  // the stonecutter's: a Slot
+            }
         case SlotKind::kPlain:  // CrafterSlot.mayPlace: not into a slot that is shut
             // ShulkerBoxSlot.mayPlace: Item.canFitInsideContainerItems - which only a shulker box's item denies.
             if (shulker_ && kind_ == Kind::kChest && slot < inventory_base() && item::is_shulker_box(s.item())) return false;
@@ -272,6 +293,20 @@ void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
         case SlotKind::kFuel:
         case SlotKind::kOutput: c_.furnace->set_item(static_cast<u32>(slot), std::move(s)); break;
         case SlotKind::kShown: break;
+        case SlotKind::kStationIn:  // a SimpleContainer whose setChanged is the menu's slotsChanged
+            at(slot) = std::move(s);
+            station_changed(cx);
+            break;
+        case SlotKind::kStationOut:
+            at(slot) = std::move(s);
+            // Slot.set ends in container.setChanged(), and two result containers tell their menus: a smithing
+            // table's (which makes nothing anew of that, but looks whether its three make nothing) and a
+            // cartography table's (which does all it does for an input).
+            if (kind_ == Kind::kSmithing)
+                data_ = !table_[0].empty() && !table_[1].empty() && !table_[2].empty() && table_result_.empty();
+            else if (kind_ == Kind::kCartography)
+                cartography_changed(cx);
+            break;
         default:
             // CrafterBlockEntity.setItem: a stack that is put into a slot that was shut opens it.
             if (crafter() && slot < inventory_base()) c_.crafter->disabled &= static_cast<u16>(~(1u << slot));
@@ -292,11 +327,12 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     ItemStack& in = at(slot);
     const SlotKind kind = kind_of(slot);
     if (kind == SlotKind::kShown) return {};
-    // ResultContainer.removeItem: all of it, whatever was asked
-    if (kind == SlotKind::kResult || kind == SlotKind::kCombined) return in.take();
+    // ResultContainer.removeItem: all of it, whatever was asked. (A loom's is a SimpleContainer, of results of one.)
+    if (kind == SlotKind::kResult || kind == SlotKind::kCombined || kind == SlotKind::kStationOut) return in.take();
     ItemStack taken = in.split(amount);
-    if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);     // TransientCraftingContainer.removeItem
-    if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);  // SimpleContainer.removeItem: setChanged
+    if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);         // TransientCraftingContainer.removeItem
+    if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);      // SimpleContainer.removeItem: setChanged
+    if (kind == SlotKind::kStationIn && !taken.empty()) station_changed(cx);  // ...of a station's inputs as well
     return taken;
 }
 
@@ -319,7 +355,7 @@ bool Menu::try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemS
 ItemStack Menu::safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx) {
     ItemStack taken;
     if (!try_remove(slot, amount, max_amount, cx, taken)) return {};
-    on_take(slot, cx);
+    on_take(slot, cx, &taken);
     return taken;
 }
 
@@ -350,9 +386,52 @@ void Menu::own_grid_changed(const Ctx& cx) {
 //
 // A furnace's result hands out the experience its recipes have earned (FurnaceResultSlot.onTake
 // and onQuickCraft: checkTakeAchievements) - whatever was taken, and however little of it.
-void Menu::on_take(i32 slot, const Ctx& cx) {
+void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
     if (kind_of(slot) == SlotKind::kOutput) cx.fx.push_back(Effect::furnace_taken());
     if (kind_of(slot) == SlotKind::kCombined) return anvil_taken(cx);  // ItemCombinerMenu's result slot: its menu's onTake
+    if (kind_of(slot) == SlotKind::kStationOut) {
+        // One of an input: Slot.remove(1), whose container says that it changed.
+        const auto use = [&](u32 k) {
+            if (table_[k].empty()) return false;
+            table_[k].shrink(1);
+            if (table_[k].empty()) table_[k] = {};
+            station_changed(cx);
+            return true;
+        };
+        switch (kind_) {
+            case Kind::kStonecutter:
+                // "if (!inputSlot.remove(1).isEmpty()) setupResultSlot(selectedRecipeIndex.get())"
+                if (use(0)) stonecutter_result();
+                cx.fx.push_back(Effect::station(Effect::kTakeSound, gen::sound::kUiStonecutterTakeResult));
+                break;
+            case Kind::kLoom:
+                use(0);
+                use(1);
+                if (table_[0].empty() || table_[1].empty()) data_ = -1;
+                cx.fx.push_back(Effect::station(Effect::kTakeSound, gen::sound::kUiLoomTakeResult));
+                break;
+            case Kind::kGrindstone:
+                // (the experience is counted before the two are taken away: "repairSlots.setItem(i, EMPTY)")
+                cx.fx.push_back(Effect::station(Effect::kGrindstoneTaken,
+                                                item::grind_experience(table_[0]) + item::grind_experience(table_[1])));
+                table_[0] = {};
+                station_changed(cx);
+                table_[1] = {};
+                station_changed(cx);
+                break;
+            case Kind::kSmithing:  // shrinkStackInSlot of the three
+                for (u32 k = 0; k < 3; ++k) use(k);
+                cx.fx.push_back(Effect::station(Effect::kLevelEvent, 1044));
+                break;
+            default:  // the cartography table
+                use(0);
+                use(1);
+                if (taken && cx.w) cx.w->crafted(cx.w->game, *taken);
+                cx.fx.push_back(Effect::station(Effect::kTakeSound, gen::sound::kUiCartographyTableTakeResult));
+                break;
+        }
+        return;
+    }
     if (kind_of(slot) != SlotKind::kResult) return;
     const bool table = kind_ == Kind::kCrafting;
     ItemStack* grid = table ? table_ : craft;
@@ -414,19 +493,21 @@ bool Menu::move_to(ItemStack& stack, i32 first, i32 end, bool backwards, const C
             ItemStack& target = at(dest);
             if (target.empty() || !same_item_same_components(stack, target)) continue;
             const u32 total = target.count() + stack.count(), max = max_for(dest, target);
+            bool grew = false;
             if (total <= max) {
                 stack.set_count(0);
                 target.set_count(total);
-                changed = true;
+                grew = true;
             } else if (target.count() < max) {
                 stack.shrink(max - target.count());
                 target.set_count(max);
-                changed = true;
-            } else {
-                continue;
+                grew = true;
             }
-            // "target.setChanged()": which only an anvil's two slots hear (a crafting grid's setChanged does nothing).
-            if (kind_of(dest) == SlotKind::kCombine) anvil_changed(cx);
+            changed |= grew;
+            // "target.setChanged()": which only an anvil's two slots and a station's inputs hear (a crafting grid's
+            // setChanged does nothing).
+            if (grew && kind_of(dest) == SlotKind::kCombine) anvil_changed(cx);
+            if (grew && kind_of(dest) == SlotKind::kStationIn) station_changed(cx);
         }
     }
     if (!stack.empty()) {  // ...then into the first empty slot that takes it
@@ -498,7 +579,7 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             else  // ("canMoveIntoInputSlots": anything - what is behind that in vanilla is never reached)
                 moved = move_to(stack, 0, 2, false, cx);
             break;
-        default:  // CraftingMenu
+        case Kind::kCrafting:
             if (slot == 0)
                 moved = move_to(stack, base, end, true, cx);
             else if (slot < base)
@@ -507,9 +588,43 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
                 moved = move_to(stack, 1, base, false, cx) ||
                         (slot < hotbar ? move_to(stack, hotbar, end, false, cx) : move_to(stack, base, hotbar, false, cx));
             break;
+        default: {  // a station: its result and its inputs go to the inventory, and what it takes goes to it
+            const auto halves = [&] {
+                return slot < hotbar ? move_to(stack, hotbar, end, false, cx) : move_to(stack, base, hotbar, false, cx);
+            };
+            if (slot == base - 1) {
+                // CartographyTableMenu: "stack.getItem().onCraftedBy(stack, player)" before anything moves
+                if (kind_ == Kind::kCartography && cx.w) cx.w->crafted(cx.w->game, stack);
+                moved = move_to(stack, base, end, true, cx);
+            } else if (slot < base) {
+                moved = move_to(stack, base, end, false, cx);
+            } else if (kind_ == Kind::kStonecutter) {
+                moved = item::stonecut_accepts(stack) ? move_to(stack, 0, 1, false, cx) : halves();
+            } else if (kind_ == Kind::kLoom) {
+                moved = item::is_banner(stack)         ? move_to(stack, 0, 1, false, cx)
+                        : item::is_loom_dye(stack)     ? move_to(stack, 1, 2, false, cx)
+                        : item::is_loom_pattern(stack) ? move_to(stack, 2, 3, false, cx)
+                                                       : halves();
+            } else if (kind_ == Kind::kGrindstone) {
+                moved = table_[0].empty() || table_[1].empty() ? move_to(stack, 0, 2, false, cx) : halves();
+            } else if (kind_ == Kind::kSmithing) {
+                // SmithingMenu.canMoveIntoInputSlots: one of its three takes the stack and is empty
+                bool fits = false;
+                for (u32 k = 0; k < 3; ++k) fits |= item::smithing_slot_takes(k, stack) && table_[k].empty();
+                moved = fits ? move_to(stack, 0, 3, false, cx) : halves();
+            } else {  // the cartography table
+                moved = may_place(0, stack)   ? move_to(stack, 0, 1, false, cx)
+                        : may_place(1, stack) ? move_to(stack, 1, 2, false, cx)
+                                              : halves();
+            }
+            break;
+        }
     }
     if (!moved) return {};
-    if (at(slot).empty()) {  // setByPlayer(EMPTY, clicked)
+    // What is left of the stack that was clicked - counted here: a cartography table that is told its result is
+    // gone makes it anew of what it still holds, where the stack lay (and vanilla goes on asking the stack).
+    const u32 left = at(slot).count();
+    if (left == 0) {  // setByPlayer(EMPTY, clicked)
         if (const SlotKind kind = kind_of(slot); kind == SlotKind::kArmor)
             equip_hook(armor_slot(slot), clicked, {}, cx);
         else if (kind == SlotKind::kOffhand)
@@ -517,14 +632,18 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
         set(slot, {}, cx);
     } else if (kind_of(slot) == SlotKind::kCombine) {
         anvil_changed(cx);  // "slot.setChanged()"
+    } else if (kind_of(slot) == SlotKind::kStationIn) {
+        station_changed(cx);  // "slot.setChanged()"
     }
     if (kind_ == Kind::kChest) return clicked;
-    if (at(slot).count() == clicked.count()) return {};
+    if (left == clicked.count()) return {};
     // slot.onTake(player, stack). For a crafting result that uses up the ingredients and puts
     // the next result into the slot; what the inventory had no room for is thrown out.
-    const bool result = kind_of(slot) == SlotKind::kResult;
+    // (...and so is what a stonecutter's result had no room for: "player.drop(stack, false)")
+    const bool result =
+        kind_of(slot) == SlotKind::kResult || (kind_ == Kind::kStonecutter && kind_of(slot) == SlotKind::kStationOut);
     ItemStack rest = result ? at(slot).take() : ItemStack();
-    on_take(slot, cx);
+    on_take(slot, cx, result ? &rest : nullptr);  // (a cartography table's was crafted before it moved)
     if (result && !rest.empty()) cx.fx.push_back(Effect::drop(std::move(rest), false, true));
     return clicked;
 }
@@ -622,7 +741,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
                     ItemStack taken;
                     if (try_remove(slot, amount, kNoLimit, cx, taken)) {
                         carried = std::move(taken);
-                        on_take(slot, cx);
+                        on_take(slot, cx, &carried);
                     }
                 } else if (may_place(slot, carried)) {
                     if (same_item_same_components(clicked, carried)) {
@@ -658,7 +777,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             ItemStack taken = target;
             set_by_player(slot, {}, cx);
             source = std::move(taken);
-            on_take(slot, cx);
+            on_take(slot, cx, &source);
         } else if (target.empty()) {
             if (!may_place(slot, source)) return true;
             const u32 max = max_for(slot, source);
@@ -676,7 +795,7 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
             } else {
                 set_by_player(slot, source.take(), cx);
                 source = std::move(was);
-                on_take(slot, cx);
+                on_take(slot, cx, &source);
             }
         }
         return true;
@@ -684,6 +803,8 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
 
     if (input == C::kClone && cx.creative && carried.empty() && slot >= 0) {
         if (!at(slot).empty()) carried = at(slot).with_count(at(slot).max_stack());  // Slot.safeClone
+        // (CartographyTableMenu's result slot: "result.getItem().onCraftedBy(result, player)" of the copy)
+        if (kind_ == Kind::kCartography && kind_of(slot) == SlotKind::kStationOut && cx.w) cx.w->crafted(cx.w->game, carried);
         return true;
     }
 
@@ -707,8 +828,10 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
         for (int pass = 0; pass < 2; ++pass) {  // partial stacks first, full ones after
             for (i32 i = start; i >= 0 && i < size && carried.count() < carried.max_stack(); i += step) {
                 const ItemStack& target = at(i);
-                // canTakeItemForPickAll: not out of a crafting result.
-                if (target.empty() || !quick_replace(i, carried) || !may_pickup(i, cx) || kind_of(i) == SlotKind::kResult)
+                // canTakeItemForPickAll: not out of a crafting result - nor a stonecutter's, a smithing table's, a
+                // cartography table's (a loom's and a grindstone's menus do not say so).
+                if (target.empty() || !quick_replace(i, carried) || !may_pickup(i, cx) || kind_of(i) == SlotKind::kResult ||
+                    (kind_of(i) == SlotKind::kStationOut && kind_ != Kind::kLoom && kind_ != Kind::kGrindstone))
                     continue;
                 if (pass == 0 && target.count() == target.max_stack()) continue;
                 const u32 all = target.count(), room = carried.max_stack() - carried.count();
@@ -717,6 +840,122 @@ bool Menu::click(i32 slot, i32 button, u32 input, const Ctx& cx) {
         }
     }
     return true;
+}
+
+// ---------------------------------------------------------------------------- stations
+
+// The slotsChanged of the menus that keep nothing, as each has it - asked whenever one of its inputs may have
+// changed (their containers' setChanged), which is more often than anything changed: each is a function of what
+// the menu holds. Nothing here tells the client: a click's changes go out when the click is done
+// (handleContainerClick: suppressRemoteUpdates).
+void Menu::station_changed(const Ctx& cx) {
+    switch (kind_) {
+        case Kind::kStonecutter:
+            // "if (!input.is(this.input.getItem()))" setupRecipeList: another item, and nothing is chosen
+            if (table_[0].item() != station_item_) {
+                station_item_ = static_cast<u16>(table_[0].item());
+                data_ = -1;
+                table_result_ = {};
+            }
+            break;
+        case Kind::kLoom: loom_changed(); break;
+        case Kind::kGrindstone: table_result_ = item::grind(table_[0], table_[1]); break;  // createResult
+        case Kind::kSmithing:
+            // ItemCombinerMenu.slotsChanged: createResult; then SmithingMenu's: three stacks that make nothing
+            table_result_ = item::smith(table_[0], table_[1], table_[2]);
+            data_ = !table_[0].empty() && !table_[1].empty() && !table_[2].empty() && table_result_.empty();
+            break;
+        case Kind::kCartography: cartography_changed(cx); break;
+        default: break;
+    }
+}
+
+// StonecutterMenu.setupResultSlot: what the chosen recipe makes of the input, nothing without one.
+void Menu::stonecutter_result() { table_result_ = data_ >= 0 ? item::stonecut(table_[0], static_cast<u32>(data_)) : ItemStack(); }
+
+// LoomMenu.slotsChanged
+void Menu::loom_changed() {
+    const ItemStack& banner = table_[0];
+    const ItemStack& dye = table_[1];
+    if (banner.empty() || dye.empty()) {
+        table_result_ = {};
+        pattern_count_ = 0;
+        data_ = -1;
+        return;
+    }
+    const bool valid = data_ >= 0 && data_ < pattern_count_;
+    const u16 chosen = valid ? patterns_[data_] : 0;  // previousSelectablePatterns.get(selectedPattern)
+    pattern_count_ = static_cast<u8>(item::loom_patterns(table_[2], patterns_));
+    i32 show = -1;  // patternToDisplay
+    if (pattern_count_ == 1) {
+        data_ = 0;
+        show = patterns_[0];
+    } else if (!valid) {
+        data_ = -1;
+    } else {
+        const u16* found = std::find(patterns_, patterns_ + pattern_count_, chosen);
+        data_ = found == patterns_ + pattern_count_ ? -1 : static_cast<i32>(found - patterns_);
+        if (data_ >= 0) show = chosen;
+    }
+    if (show < 0) {
+        table_result_ = {};
+    } else if (item::banner_layers(banner) >= 6) {  // hasMaxPatterns
+        data_ = -1;
+        table_result_ = {};
+    } else {
+        table_result_ = item::loom_result(banner, dye, static_cast<u32>(show));
+    }
+}
+
+// CartographyTableMenu.slotsChanged and setupResultSlot. (A result that stands while its map has no data stays:
+// vanilla's returns before it looks at it.)
+void Menu::cartography_changed(const Ctx& cx) {
+    const ItemStack& map = table_[0];
+    const ItemStack& additional = table_[1];
+    if (!table_result_.empty() && (map.empty() || additional.empty())) {
+        table_result_ = {};
+        return;
+    }
+    if (map.empty() || additional.empty()) return;
+    u8 scale = 0;
+    bool locked = false;
+    if (!cx.w || !cx.w->map_facts(cx.w->game, map, scale, locked)) return;
+    // MapPostProcessing: LOCK 0, SCALE 1
+    const auto marked = [&](u32 how) {
+        u8 bytes[16];
+        item::PatchBuilder patch(map.patch());
+        patch.set(item::component::kMapPostProcessing, {bytes, static_cast<usize>(put_varint(bytes, how) - bytes)});
+        item::PatchId id = 0;
+        return patch.build(id) == item::Verdict::kOk ? ItemStack(map.item(), 1, id) : ItemStack();
+    };
+    ItemStack result;
+    if (additional.item() == gen::item::kPaper && item::is_extendable_map(map) && !locked && scale < 4)
+        result = marked(1);
+    else if (additional.item() == gen::item::kGlassPane && !locked)
+        result = marked(0);
+    else if (additional.item() == gen::item::kMap)
+        result = map.with_count(2);
+    if (!matches(result, table_result_)) table_result_ = std::move(result);
+}
+
+bool Menu::button(i32 id, const Ctx& cx) {
+    c_ = cx.c;
+    if (kind_ == Kind::kStonecutter) {
+        if (data_ == id) return false;
+        if (id >= 0 && static_cast<u32>(id) < item::stonecut_count(table_[0])) {  // isValidRecipeIndex
+            data_ = id;
+            stonecutter_result();
+        }
+        return true;
+    }
+    if (kind_ == Kind::kLoom) {
+        if (id < 0 || id >= pattern_count_) return false;
+        data_ = id;
+        // setupResultSlot: "if (!ItemStack.matches(result, resultSlot.getItem())) resultSlot.set(result)"
+        table_result_ = item::loom_result(table_[0], table_[1], patterns_[id]);
+        return true;
+    }
+    return false;  // AbstractContainerMenu.clickMenuButton
 }
 
 // ---------------------------------------------------------------------------- other packets
@@ -746,6 +985,9 @@ void Menu::open(Kind kind, u32 container_id, u32 rows, u32 slots, bool crafter, 
     anvil_only_renaming_ = anvil_named_ = false;
     anvil_name_.clear();
     open_ = Sync{};
+    data_ = 0;
+    station_item_ = 0;
+    pattern_count_ = 0;
 }
 
 void Menu::close(const Ctx& cx) {
@@ -757,7 +999,8 @@ void Menu::close(const Ctx& cx) {
         for (ItemStack& cell : craft) inv.place_back(cell.take(), cx.creative, cx.fx);
         return;
     }
-    if (kind_ == Kind::kCrafting) {  // CraftingMenu.removed: clearContainer(craftSlots)
+    // CraftingMenu.removed: clearContainer(craftSlots) - and a station's "clearContainer(player, <its inputs>)"
+    if (kind_ == Kind::kCrafting || station(kind_)) {
         for (ItemStack& cell : table_) inv.place_back(cell.take(), cx.creative, cx.fx);
         table_result_ = {};
     }
@@ -789,7 +1032,7 @@ void Menu::leave(Effects& fx) {
     for (ItemStack& cell : craft) drop(cell);
     if (kind_ == Kind::kInventory) return;
     drop(carried);  // containerMenu.removed
-    if (kind_ == Kind::kCrafting) {
+    if (kind_ == Kind::kCrafting || station(kind_)) {
         for (ItemStack& cell : table_) drop(cell);
         table_result_ = {};
     }
@@ -889,6 +1132,10 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
         open_.remote_data[0] = anvil_cost_;
         write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(anvil_cost_)});
     }
+    if (has_data()) {
+        open_.remote_data[0] = data_;
+        write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(data_)});
+    }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // sendInitialData: every data slot after the content
         open_.remote_data[i] = c.furnace->data(i);
@@ -924,6 +1171,10 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
     if (kind_ == Kind::kAnvil && anvil_cost_ != s.remote_data[0]) {
         s.remote_data[0] = anvil_cost_;
         write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(anvil_cost_)});
+    }
+    if (has_data() && data_ != s.remote_data[0]) {
+        s.remote_data[0] = data_;
+        write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(data_)});
     }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // synchronizeDataSlotToRemote

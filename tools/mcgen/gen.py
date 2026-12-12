@@ -3379,7 +3379,8 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     hdr = HEADER.format(id=v["id"], proto=v["protocol_version"])
     item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
     comp_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:data_component_type"]["entries"].items()}
-    recipes = gen_game.Recipes(v, data, static_regs, flatten_tags(data.tags("item"), item_ids, "minecraft:item"), comp_ids)
+    recipes = gen_game.Recipes(v, data, static_regs, flatten_tags(data.tags("item"), item_ids, "minecraft:item"), comp_ids,
+                              synced, flatten_tags)
     tables.update(recipes.emit(hdr, packets))
     stats.update(tables.pop("_stats"))
     tables["static_ids.hpp"] = gen_game.emit_static_ids(hdr, static_regs)
@@ -3457,7 +3458,8 @@ def lock_problems(out: Path) -> list[str] | None:
 def print_stats(out: Path, stats: dict) -> None:
     print(f"mcgen: generated {out.relative_to(ROOT)}: {stats['registries']} registries, {stats['entries']} entries, "
           f"{stats['tags']} tags, {stats['blocks']} blocks ({stats['placeable']} placeable), {stats['entity_types']} entity types, "
-          f"{stats['crafting']} crafting and {stats['cooking']} cooking recipes ({stats['recipes_skipped']} of other kinds left out), "
+          f"{stats['crafting']} crafting, {stats['cooking']} cooking, {stats['stonecutting']} stonecutting and "
+          f"{stats['smithing']} smithing recipes ({stats['recipes_skipped']} of other kinds left out), "
           f"{stats['materials']} block materials, {stats['shapes_grid']} collision grids, "
           f"{stats['movers']} entity types that move, packet ids from {stats['packets']}")
     changed = stats["changed"]  # the rest was left as it was, so nothing that includes it is rebuilt

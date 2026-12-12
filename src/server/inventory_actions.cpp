@@ -11,7 +11,7 @@
 //
 // Everyone is in creative mode, which decides two things here: the creative inventory screen
 // keeps its own copy and reports slots with set_creative_mode_slot (container_click comes from
-// the other screens: a chest, a furnace, a crafting table), and what does not fit an inventory
+// the other screens: a chest, a furnace, a crafting table, a station), and what does not fit an inventory
 // vanishes.
 #include <cmath>
 
@@ -255,6 +255,9 @@ void Game::apply_effects(u32 pi) {
             case Effect::kAnvilTaken:  // AnvilMenu.onTake: the levels, and the anvil (server/anvil.cpp)
                 if (players_[pi].menu.kind() == Menu::Kind::kAnvil) anvil_taken(pi, fx.value);
                 break;
+            case Effect::kTakeSound:
+            case Effect::kLevelEvent:
+            case Effect::kGrindstoneTaken: station_effect(pi, fx); break;  // server/stations.cpp
         }
     }
     effects_.clear();

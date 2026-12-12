@@ -123,6 +123,7 @@ void Game::init_titles() {
     title_furnace_ = translatable("container.furnace");
     title_crafting_ = translatable("container.crafting");
     title_anvil_ = translatable("container.repair");
+    for (u32 i = 0; i < kStationCount; ++i) title_stations_[i] = translatable(station_title(i));
     title_barrel_ = translatable("container.barrel");
     title_smoker_ = translatable("container.smoker");
     title_blast_furnace_ = translatable("container.blast_furnace");
@@ -451,7 +452,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
     if (watching && block_kind_now != block_kind::kCraftingTable && block_kind_now != block_kind::kFurnace &&
         block_kind_now != block_kind::kBarrel && block_kind_now != block_kind::kChest && block_kind_now != block_kind::kHopper &&
         block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser &&
-        block_kind_now != block_kind::kShulkerBox)
+        block_kind_now != block_kind::kShulkerBox && !station_kind(block_kind_now))
         return Used::kPass;
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
@@ -512,7 +513,12 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kShelf: return use_shelf(pi, pos, state, world::block_info_of(state), held, hand);  // server/shelves.cpp
         case block_kind::kDecoratedPot: return use_decorated_pot(pi, pos, held, hand);  // server/decorated_pots.cpp
         case block_kind::kAnvil: return use_anvil(pi, pos, hand);                       // server/anvil.cpp
-        case block_kind::kCraftingTable:                                                // CraftingTableBlock.useWithoutItem
+        case block_kind::kStonecutter:
+        case block_kind::kLoom:
+        case block_kind::kGrindstone:
+        case block_kind::kSmithingTable:
+        case block_kind::kCartographyTable: return use_station(pi, pos, block_kind_now, hand);  // server/stations.cpp
+        case block_kind::kCraftingTable:  // CraftingTableBlock.useWithoutItem
             if (hand != cb::SwingAnimation::kMainHand) return Used::kPass;
             open_menu(pi, Menu::Kind::kCrafting, gen::menu::kCrafting, title_crafting_, 0);
             p.open_pos = pos;
@@ -1019,7 +1025,7 @@ void Game::open_menu(u32 pi, Menu::Kind kind, u32 menu_type, std::span<const u8>
     send(pi, cb::OpenScreen{p.container_counter, menu_type, title});
     p.menu.open(kind, p.container_counter, rows, slots, crafter, shulker);
     p.open_data[0] = p.open_data[1] = kNone;
-    if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil) p.menu.send_all(out(pi), p.threshold);
+    if (kind == Menu::Kind::kCrafting || kind == Menu::Kind::kAnvil || Menu::station(kind)) p.menu.send_all(out(pi), p.threshold);
     dirty_[pi] |= kMenuDirty;  // an open menu is looked at every tick (sync_menus)
 }
 
@@ -1057,7 +1063,11 @@ bool Game::menu_still_valid(u32 pi) {
         case Menu::Kind::kAnvil:  // AnvilMenu.isValidBlock: #anvil
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind == block_kind::kAnvil &&
                    within_reach(pi, p.open_pos, kMenuReach);
-        default: return true;
+        default:
+            if (!Menu::station(p.menu.kind())) return true;
+            return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind ==
+                       station_block_kind(p.menu.kind()) &&
+                   within_reach(pi, p.open_pos, kMenuReach);
     }
 }
 

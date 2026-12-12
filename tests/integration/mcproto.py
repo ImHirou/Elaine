@@ -1092,6 +1092,7 @@ class ChunkCache(dict):
         return [(k, self[k]) for k in self]
 
 
+SLOT_DISPLAY_ITEM_STACK = 5   # minecraft:slot_display, "minecraft:item_stack" (registries.json of the 26.3 jar)
 MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory", "set_held_slot",
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
@@ -1102,7 +1103,9 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
 # ItemCombinerMenu.
 WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 3, "kBlastFurnace": 3, "kCrafting": 10,
                 "kHopper": 5, "kGeneric3x3": 9, "kCrafter3x3": 9, "kShulkerBox": 27,
-                "kAnvil": 3}        # (ItemCombinerMenu: its two slots and the result)
+                "kAnvil": 3,        # (ItemCombinerMenu: its two slots and the result)
+                # StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, CartographyTableMenu: inputs and a result
+                "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3}
 
 
 # ----------------------------------------------------------------------------- item stacks
@@ -1349,9 +1352,17 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         for _ in range(r.varint()):
             key = r.str()
             self.recipe_sets[key] = {r.varint() for _ in range(r.varint())}
+        # SelectableRecipe.SingleInputSet.noRecipeCodec: a list of (Ingredient.CONTENTS_STREAM_CODEC - a HolderSet
+        # of items -, SlotDisplay.STREAM_CODEC - the type's id in minecraft:slot_display, then the type's own).
+        # StonecutterRecipe.resultDisplay is an ItemStackSlotDisplay: ItemStackTemplate.STREAM_CODEC - the item,
+        # the count, a DataComponentPatch.
         self.stonecutter_recipes = r.varint()
-        if self.stonecutter_recipes:
-            r.take(r.remaining())  # SelectableRecipe entries: slot displays, which this client does not read
+        self.stonecutter_list = []
+        for _ in range(self.stonecutter_recipes):
+            ingredient = _holder_set(r)
+            display = r.varint()
+            assert display == SLOT_DISPLAY_ITEM_STACK, f"slot display {display} is not known to the test client"
+            self.stonecutter_list.append((ingredient, (r.varint(), r.varint(), _read_patch(r))))
     elif name == "block_event":
         pos = unpack_block_pos(r.u64())
         self.block_events.append((pos, r.u8(), r.u8(), r.varint()))
@@ -1416,7 +1427,7 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         holder = r.varint()
         assert holder > 0, "an entity's sound that is no registry's"
         source, entity = r.varint(), r.varint()
-        assert entity in self.entities, f"a sound of entity {entity}, which was never shown"
+        assert entity == self.entity_id or entity in self.entities, f"a sound of entity {entity}, which was never shown"
         self.entity_sounds.append((holder - 1, source, entity, r.f32(), r.f32()))
         r.i64()  # seed
         r.done()

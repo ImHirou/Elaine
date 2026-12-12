@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/recipes.hpp"
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
+#include "base/buf.hpp"
+#include "item/codec.hpp"
+#include "item/stations.hpp"
+#include "item/tool.hpp"
+#include "proto/static_data.hpp"
+#include "proto/varint.hpp"
+#include "world/block.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_RECIPES_HPP
 
 namespace item {
@@ -256,5 +267,297 @@ ItemStack craft(const ItemStack* grid, u32 width, u32 height) {
     }
     return {};
 }
+
+// ---------------------------------------------------------------------------- the menus without a block entity
+// (item/stations.hpp)
+
+namespace {
+
+namespace reg = proto::reg;
+namespace gi = proto::gen::item;
+using State = Patches::State;
+
+// put_varint stores eight bytes, whatever the number's length.
+struct Number {
+    u8 bytes[16];
+    usize len;
+    explicit Number(u32 v) : len(static_cast<usize>(proto::put_varint(bytes, v) - bytes)) {}
+    std::span<const u8> span() const { return {bytes, len}; }
+};
+
+u32 varint_at(std::span<const u8> value, usize& at) {
+    u32 v = 0;
+    at += proto::get_varint_slow(value.data() + at, value.data() + value.size(), v);
+    return v;
+}
+
+// The stack with what the builder says, and without what its item says anyway (PatchedDataComponentMap).
+ItemStack rebuilt(u32 item, u32 count, PatchBuilder& patch) {
+    PatchId id = 0;
+    if (patch.build(id) != Verdict::kOk) return {};
+    return ItemStack(item, count, sanitized(item, id));
+}
+
+// ItemEnchantments: levels by enchantment (in a patch: the count, then (enchantment, level) by enchantment).
+struct Enchantments {
+    u8 level[reg::enchantment::kCount] = {};
+    bool present = false;  // the stack has the component at all
+    u32 size() const {
+        return static_cast<u32>(std::count_if(std::begin(level), std::end(level), [](u8 l) { return l != 0; }));
+    }
+};
+
+// EnchantmentHelper.getComponentType: a book stores them, anything else has them.
+u32 enchantments_type(const ItemStack& s) {
+    return s.item() == gi::kEnchantedBook ? component::kStoredEnchantments : component::kEnchantments;
+}
+
+Enchantments enchantments_of(const ItemStack& s, u32 type) {
+    Enchantments e;
+    if (s.empty()) return e;
+    const Patches::Found f = effective(s, type);
+    if (f.state != State::kSet) {
+        e.present = f.state == State::kInherit && default_of(s.item(), type).has;
+        return e;
+    }
+    e.present = true;
+    usize at = 0;
+    for (u32 n = varint_at(f.value, at); n > 0 && at < f.value.size(); --n) {
+        const u32 id = varint_at(f.value, at), level = varint_at(f.value, at);
+        if (id < reg::enchantment::kCount) e.level[id] = static_cast<u8>(level);
+    }
+    return e;
+}
+
+void set_enchantments(PatchBuilder& patch, u32 type, const Enchantments& e) {
+    u8 bytes[16 + reg::enchantment::kCount * 4];
+    u8* p = proto::put_varint(bytes, e.size());
+    for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+        if (!e.level[id]) continue;
+        p = proto::put_varint(p, id);
+        p = proto::put_varint(p, e.level[id]);
+    }
+    patch.set(type, {bytes, static_cast<usize>(p - bytes)});
+}
+
+bool is_curse(u32 enchantment) {
+    return std::find(std::begin(rc::kCurses), std::end(rc::kCurses), enchantment) != std::end(rc::kCurses);
+}
+
+// EnchantmentHelper.hasAnyEnchantments: on it, or stored in it.
+bool has_any_enchantments(const ItemStack& s) {
+    return enchantments_of(s, component::kEnchantments).size() != 0 ||
+           enchantments_of(s, component::kStoredEnchantments).size() != 0;
+}
+
+// GrindstoneMenu.removeNonCursesFrom: the curses stay, a book that stores nothing more is a book, and the cost of
+// working on it again is what its curses alone would have made it (AnvilMenu.calculateIncreasedRepairCost).
+ItemStack without_non_curses(const ItemStack& stack) {
+    const u32 type = enchantments_type(stack);
+    Enchantments e = enchantments_of(stack, type);
+    PatchBuilder patch(stack.patch());
+    u32 left = 0;
+    if (e.present) {  // updateEnchantments: a stack without the component is left as it is, and has none
+        for (u32 id = 0; id < reg::enchantment::kCount; ++id)
+            if (!is_curse(id)) e.level[id] = 0;
+        left = e.size();
+        set_enchantments(patch, type, e);
+    }
+    ItemStack made = rebuilt(stack.item(), stack.count(), patch);
+    if (made.empty()) return {};
+    u32 item = made.item();
+    if (item == gi::kEnchantedBook && left == 0) item = gi::kBook;  // transmuteCopy(Items.BOOK): the same patch
+    u64 cost = 0;
+    for (u32 i = 0; i < left; ++i) cost = std::min<u64>(cost * 2 + 1, 2147483647);
+    PatchBuilder again(made.patch());
+    again.set(component::kRepairCost, Number(static_cast<u32>(cost)).span());
+    return rebuilt(item, made.count(), again);
+}
+
+// GrindstoneMenu.mergeItems: two of one item - what wears, repaired by what both have left and a twentieth more;
+// what does not, two alike as a stack of two - with the curses of the second where the first has none of that curse.
+ItemStack merged(const ItemStack& input, const ItemStack& additional) {
+    if (input.item() != additional.item()) return {};
+    const i32 durability = std::max(max_damage(input), max_damage(additional));
+    const i32 remaining =
+        (max_damage(input) - damage_value(input)) + (max_damage(additional) - damage_value(additional)) + durability * 5 / 100;
+    u32 count = 1;
+    if (!input.damageable()) {
+        if (input.max_stack() < 2 || !matches(input, additional)) return {};
+        count = 2;
+    }
+    PatchBuilder patch(input.patch());
+    if (input.damageable()) {
+        patch.set(component::kMaxDamage, Number(static_cast<u32>(durability)).span());
+        patch.set(component::kDamage, Number(static_cast<u32>(std::clamp(durability - remaining, 0, durability))).span());
+    }
+    // mergeEnchantsFrom: "if (!isCurse || newEnchantments.getLevel(enchant) == 0) newEnchantments.upgrade(enchant, level)"
+    const u32 type = enchantments_type(input);
+    if (Enchantments mine = enchantments_of(input, type); mine.present) {
+        const Enchantments theirs = enchantments_of(additional, enchantments_type(additional));
+        for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+            if (!theirs.level[id] || (is_curse(id) && mine.level[id] != 0)) continue;
+            mine.level[id] = std::max(mine.level[id], theirs.level[id]);
+        }
+        set_enchantments(patch, type, mine);
+    }
+    const ItemStack made = rebuilt(input.item(), count, patch);
+    return made.empty() ? ItemStack() : without_non_curses(made);
+}
+
+bool has_component(const ItemStack& s, u32 type) {
+    const Patches::Found f = effective(s, type);
+    return f.state == State::kSet || (f.state == State::kInherit && default_of(s.item(), type).has);
+}
+
+}  // namespace
+
+bool stonecut_accepts(const ItemStack& stack) { return stonecut_count(stack) != 0; }
+
+u32 stonecut_count(const ItemStack& stack) {
+    if (stack.empty()) return 0;
+    u32 n = 0;
+    for (const rc::Stonecutting& r : rc::kStonecutting) n += accepts(r.ingredient, stack.item());
+    return n;
+}
+
+ItemStack stonecut(const ItemStack& stack, u32 index) {
+    if (stack.empty()) return {};
+    for (const rc::Stonecutting& r : rc::kStonecutting) {
+        if (!accepts(r.ingredient, stack.item())) continue;
+        if (index-- == 0) return ItemStack(r.result, r.count);
+    }
+    return {};
+}
+
+bool is_banner(const ItemStack& stack) {
+    if (stack.empty()) return false;
+    const u32 block = stack.info().block;
+    return block != proto::gen::kNoBlock && world::block_info(block).kind == proto::gen::block_kind::kBanner;
+}
+
+bool is_loom_dye(const ItemStack& stack) {
+    return !stack.empty() && accepts(rc::kLoomDyes, stack.item()) && has_component(stack, component::kDye);
+}
+
+bool is_loom_pattern(const ItemStack& stack) {
+    return !stack.empty() && accepts(rc::kLoomPatterns, stack.item()) && has_component(stack, component::kProvidesBannerPatterns);
+}
+
+u32 loom_patterns(const ItemStack& pattern_item, u16 out[kMaxLoomPatterns]) {
+    const auto of_tag = [&](const rc::PatternTag& tag) {
+        const u32 n = std::min<u32>(tag.count, kMaxLoomPatterns);
+        std::copy_n(rc::kPatternTagIds + tag.first, n, out);
+        return n;
+    };
+    if (pattern_item.empty()) return of_tag(rc::kPatternTags[rc::kNoItemPatterns]);
+    const Patches::Found f = effective(pattern_item, component::kProvidesBannerPatterns);
+    if (f.state != State::kSet) return 0;
+    // A HolderSet: 0 and a tag's name, or the count + 1 and the patterns.
+    usize at = 0;
+    const u32 head = varint_at(f.value, at);
+    if (head == 0) {
+        const u32 len = varint_at(f.value, at);
+        const std::string_view name(reinterpret_cast<const char*>(f.value.data()) + at, len);
+        for (const rc::PatternTag& tag : rc::kPatternTags)
+            if (name == tag.name) return of_tag(tag);
+        return 0;
+    }
+    const u32 n = std::min(head - 1, kMaxLoomPatterns);
+    for (u32 i = 0; i < n; ++i) out[i] = static_cast<u16>(varint_at(f.value, at));
+    return n;
+}
+
+u32 banner_layers(const ItemStack& banner) {
+    const Patches::Found f = effective(banner, component::kBannerPatterns);
+    if (f.state != State::kSet) return 0;
+    usize at = 0;
+    return varint_at(f.value, at);
+}
+
+ItemStack loom_result(const ItemStack& banner, const ItemStack& dye, u32 pattern) {
+    if (banner.empty() || dye.empty()) return {};
+    const Patches::Found colour = effective(dye, component::kDye);
+    if (colour.state != State::kSet) return {};
+    // BannerPatternLayers: the count, then (pattern as a holder: its id + 1, colour), the bottom layer first.
+    const Patches::Found layers = effective(banner, component::kBannerPatterns);
+    base::ByteBuf value;
+    usize at = 0;
+    const u32 n = layers.state == State::kSet ? varint_at(layers.value, at) : 0;
+    u8* p = value.reserve(32 + (layers.state == State::kSet ? layers.value.size() : 0) + colour.value.size());
+    p = proto::put_varint(p, n + 1);
+    if (layers.state == State::kSet) {
+        std::memcpy(p, layers.value.data() + at, layers.value.size() - at);
+        p += layers.value.size() - at;
+    }
+    p = proto::put_varint(p, pattern + 1);
+    std::memcpy(p, colour.value.data(), colour.value.size());
+    p += colour.value.size();
+    value.commit(p);
+    PatchBuilder patch(banner.patch());
+    patch.set(component::kBannerPatterns, {value.data, value.len});
+    return rebuilt(banner.item(), 1, patch);
+}
+
+bool grindable(const ItemStack& stack) { return !stack.empty() && (stack.damageable() || has_any_enchantments(stack)); }
+
+ItemStack grind(const ItemStack& input, const ItemStack& additional) {
+    if (input.empty() && additional.empty()) return {};
+    if (input.count() > 1 || additional.count() > 1) return {};
+    if (input.empty() || additional.empty()) {
+        const ItemStack& one = input.empty() ? additional : input;
+        return has_any_enchantments(one) ? without_non_curses(one) : ItemStack();
+    }
+    return merged(input, additional);
+}
+
+u32 grind_experience(const ItemStack& stack) {
+    const Enchantments e = enchantments_of(stack, enchantments_type(stack));
+    i32 amount = 0;
+    for (u32 id = 0; id < reg::enchantment::kCount; ++id) {
+        if (!e.level[id] || is_curse(id)) continue;
+        // Enchantment.getMinCost: base + perLevelAboveFirst * (level - 1)
+        amount += rc::kEnchantmentMinCost[id][0] + rc::kEnchantmentMinCost[id][1] * (e.level[id] - 1);
+    }
+    return static_cast<u32>(std::max(amount, 0));
+}
+
+bool smithing_slot_takes(u32 slot, const ItemStack& stack) {
+    return !stack.empty() && accepts(rc::kSmithingSlots[slot], stack.item());
+}
+
+ItemStack smith(const ItemStack& tmpl, const ItemStack& base, const ItemStack& addition) {
+    // Ingredient.testOptionalIngredient: an ingredient the recipe has none of wants its slot empty.
+    const auto takes = [](u16 ingredient, const ItemStack& s) {
+        return ingredient == rc::kNoIngredient ? s.empty() : !s.empty() && accepts(ingredient, s.item());
+    };
+    for (const rc::Smithing& r : rc::kSmithing) {
+        if (!takes(r.tmpl, tmpl) || !takes(r.base, base) || !takes(r.addition, addition)) continue;
+        if (r.kind == rc::kSmithTransform) {  // TransmuteRecipe.createWithOriginalComponents: the base's patch on the result
+            if (!base.has_patch()) return ItemStack(r.result, r.count);
+            patches().retain(base.patch());
+            return ItemStack(r.result, r.count, base.patch());
+        }
+        // SmithingTrimRecipe.applyTrim: an ArmorTrim of what the addition provides and the recipe's pattern (both as
+        // holders: id + 1) - unless that is the trim the base has.
+        const Patches::Found material = effective(addition, component::kProvidesTrimMaterial);
+        if (material.state != State::kSet) return {};
+        u8 bytes[32];
+        usize at = 0;
+        u8* p = proto::put_varint(bytes, varint_at(material.value, at));
+        p = proto::put_varint(p, r.result + 1u);
+        const std::span<const u8> trim(bytes, static_cast<usize>(p - bytes));
+        if (const Patches::Found has = effective(base, component::kTrim); has.state == State::kSet &&
+                                                                          has.value.size() == trim.size() &&
+                                                                          std::equal(trim.begin(), trim.end(), has.value.begin()))
+            return {};
+        PatchBuilder patch(base.patch());
+        patch.set(component::kTrim, trim);
+        return rebuilt(base.item(), 1, patch);
+    }
+    return {};
+}
+
+bool is_extendable_map(const ItemStack& stack) { return !stack.empty() && accepts(rc::kExtendableMaps, stack.item()); }
 
 }  // namespace item

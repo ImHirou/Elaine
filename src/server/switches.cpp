@@ -137,6 +137,17 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
             }
             return world::Section::kNoState;
         }
+        case block_kind::kGrindstone: {
+            // FaceAttachedHorizontalDirectionalBlock, of a block that stays wherever it is (GrindstoneBlock.canSurvive):
+            // on the first face its placer looks at. face (floor, wall, ceiling), facing (north, south, west, east).
+            u32 dirs[6];
+            placement_directions(pi, u.direction, replacing_clicked, dirs);
+            const u32 dir = dirs[0];
+            const u32 face = dir >= world::kNorth ? kFaceWall : dir == world::kUp ? kFaceCeiling : kFaceFloor;
+            const u32 facing = dir >= world::kNorth ? world::opposite(dir) : horizontal_direction(ents_.yaw[pi]);
+            return static_cast<BlockState>(block.first_state + face * props::grindstone::kFaceStride +
+                                           (facing - world::kNorth) * props::grindstone::kFacingStride);
+        }
         case block_kind::kObserver: {  // "getNearestLookingDirection().getOpposite().getOpposite()": it looks where its placer
                                        // looks
             u32 dirs[6];

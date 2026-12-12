@@ -11,7 +11,9 @@
 #include <vector>
 
 #include "item/codec.hpp"
+#include "item/components.hpp"
 #include "item/recipes.hpp"
+#include "item/stations.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "server/block_entity.hpp"
@@ -781,4 +783,323 @@ TEST(AnvilMenu, ShiftClicksAndClosing) {
     a.m.close(a.cx());
     EXPECT_EQ(a.m.kind(), Menu::Kind::kInventory);
     EXPECT_EQ(is(a.m.inv.items[0]), is(it::kIronIngot, 1));
+}
+
+// ---------------------------------------------------------------------------- the menus without a block entity
+//
+// StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, worked out by hand from the jar (26.3). The recipes,
+// the patterns of #no_item_required and the costs of enchantments are the jar's (mcgen).
+
+namespace {
+
+// A stack with these components, each value written out as its STREAM_CODEC writes it.
+ItemStack with(u32 item_id, std::initializer_list<std::pair<u32, std::vector<u8>>> components, u32 count = 1) {
+    item::PatchBuilder patch;
+    for (const auto& [type, value] : components) patch.set(type, value);
+    item::PatchId id = 0;
+    EXPECT_EQ(patch.build(id), item::Verdict::kOk);
+    return ItemStack(item_id, count, id);
+}
+// The bytes of a component the stack's patch sets; none for one it does not.
+std::vector<u8> value_of(const ItemStack& s, u32 type) {
+    if (!s.has_patch()) return {};
+    const auto f = item::patches().find(s.patch(), type);
+    return f.state == item::Patches::State::kSet ? std::vector<u8>(f.value.begin(), f.value.end()) : std::vector<u8>{};
+}
+using Bytes = std::vector<u8>;
+namespace comp = item::component;
+namespace ench = proto::reg::enchantment;
+constexpr u8 kRed = 14;  // DyeColor.RED
+
+}  // namespace
+
+// ServerboundContainerButtonClickPacket (26.3): ByteBufCodecs.CONTAINER_ID (a VarInt), VAR_INT.
+TEST(Stations, ButtonPacketLayout) {
+    const u8 bytes[] = {0x05, 0x83, 0x01};
+    Reader r(bytes);
+    const auto p = sb::ContainerButtonClick::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(p.container_id, 5u);
+    EXPECT_EQ(p.button, 131);
+    const u8 negative[] = {0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F};  // -1: a button no menu has
+    Reader r2(negative);
+    EXPECT_EQ(sb::ContainerButtonClick::decode(r2).button, -1);
+    EXPECT_TRUE(r2.done());
+    const u8 cut[] = {0x05};
+    Reader r3(cut);
+    sb::ContainerButtonClick::decode(r3);
+    EXPECT_FALSE(r3.ok);
+}
+
+TEST(Stations, Stonecutter) {
+    Fixture f;
+    f.m.inv.items[0] = ItemStack(it::kStone, 3);
+    f.m.open(Menu::Kind::kStonecutter, 4);
+    EXPECT_EQ(f.m.slot_count(), 38);
+    // The recipes of stone, in the jar's order: among them the bricks, one for one, and the slab, two for one.
+    const ItemStack stone(it::kStone, 1);
+    const u32 n = item::stonecut_count(stone);
+    ASSERT_GT(n, 3u);
+    i32 bricks = -1, slab = -1;
+    for (u32 i = 0; i < n; ++i) {
+        const Is made = is(item::stonecut(stone, i));
+        if (made == is(it::kStoneBricks, 1)) bricks = static_cast<i32>(i);
+        if (made == is(it::kStoneSlab, 2)) slab = static_cast<i32>(i);
+    }
+    ASSERT_GE(bricks, 0);
+    ASSERT_GE(slab, 0);
+    EXPECT_TRUE(item::stonecut(stone, n).empty());
+    EXPECT_FALSE(item::stonecut_accepts(ItemStack(it::kDirt, 1)));
+
+    EXPECT_TRUE(f.shift(29));  // the hotbar's first slot: what a stonecutter cuts goes to its input
+    EXPECT_EQ(f.at(0), is(it::kStone, 3));
+    EXPECT_EQ(f.at(1), kNothing);
+    EXPECT_FALSE(f.m.button(-1, f.cx()));  // what is chosen already: nothing
+    EXPECT_TRUE(f.m.button(slab, f.cx()));
+    EXPECT_EQ(f.at(1), is(it::kStoneSlab, 2));
+    EXPECT_FALSE(f.m.button(slab, f.cx()));  // the one that is chosen
+    EXPECT_TRUE(f.m.button(bricks, f.cx()));
+    EXPECT_EQ(f.at(1), is(it::kStoneBricks, 1));
+    // One is taken: a stone less, the result again, a sound to make.
+    EXPECT_TRUE(f.left(1));
+    EXPECT_EQ(is(f.m.carried), is(it::kStoneBricks, 1));
+    EXPECT_EQ(f.at(0), is(it::kStone, 2));
+    EXPECT_EQ(f.at(1), is(it::kStoneBricks, 1));
+    ASSERT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kTakeSound);
+    f.fx.clear();
+    // The result takes nothing, and a double click does not gather it.
+    EXPECT_TRUE(f.left(1));
+    EXPECT_EQ(is(f.m.carried), is(it::kStoneBricks, 2));  // (a slot that only gives tops the cursor up)
+    EXPECT_EQ(f.at(0), is(it::kStone, 1));
+    EXPECT_TRUE(f.left(2));
+    // A shift-click cuts what is left; nothing left, nothing chosen.
+    EXPECT_TRUE(f.shift(1));
+    EXPECT_EQ(f.at(0), kNothing);
+    EXPECT_EQ(f.at(1), kNothing);
+    u32 made = 0;
+    for (u32 i = 0; i < inv::kItems; ++i) made += f.m.inv.items[i].item() == it::kStoneBricks ? f.m.inv.items[i].count() : 0;
+    EXPECT_EQ(made, 3u);
+    // What is in it when it closes goes back - whatever it is: its input is a slot like any.
+    f.m.carried = ItemStack(it::kDirt, 5);
+    EXPECT_TRUE(f.left(0));
+    EXPECT_EQ(f.at(0), is(it::kDirt, 5));
+    f.fx.clear();
+    f.m.close(f.cx());
+    u32 dirt = 0;
+    for (u32 i = 0; i < inv::kItems; ++i) dirt += f.m.inv.items[i].item() == it::kDirt ? f.m.inv.items[i].count() : 0;
+    EXPECT_EQ(dirt, 5u);
+}
+
+TEST(Stations, LoomAddsALayer) {
+    u16 patterns[item::kMaxLoomPatterns];
+    ASSERT_EQ(item::loom_patterns({}, patterns), 32u);  // #no_item_required
+    u16 flower[item::kMaxLoomPatterns];
+    ASSERT_EQ(item::loom_patterns(ItemStack(it::kFlowerBannerPattern, 1), flower), 1u);
+    EXPECT_EQ(flower[0], proto::reg::banner_pattern::kFlower);
+    EXPECT_EQ(item::loom_patterns(ItemStack(it::kStone, 1), flower), 0u);
+    EXPECT_TRUE(item::is_banner(ItemStack(it::kRedBanner, 1)));
+    EXPECT_FALSE(item::is_banner(ItemStack(it::kRedDye, 1)));
+    EXPECT_TRUE(item::is_loom_dye(ItemStack(it::kRedDye, 1)));
+    EXPECT_TRUE(item::is_loom_pattern(ItemStack(it::kFlowerBannerPattern, 1)));
+    EXPECT_FALSE(item::is_loom_pattern(ItemStack(it::kPaper, 1)));
+
+    Fixture f;
+    f.m.inv.items[0] = ItemStack(it::kWhiteBanner, 2);
+    f.m.inv.items[1] = ItemStack(it::kRedDye, 2);
+    f.m.open(Menu::Kind::kLoom, 5);
+    EXPECT_EQ(f.m.slot_count(), 40);
+    EXPECT_TRUE(f.shift(31));
+    EXPECT_TRUE(f.shift(32));
+    EXPECT_EQ(f.at(0), is(it::kWhiteBanner, 2));
+    EXPECT_EQ(f.at(1), is(it::kRedDye, 2));
+    EXPECT_EQ(f.at(3), kNothing);  // nothing is chosen
+    EXPECT_FALSE(f.m.button(32, f.cx()));
+    EXPECT_TRUE(f.m.button(4, f.cx()));
+    // BannerPatternLayers: one layer - the pattern as a holder (its id + 1), the colour.
+    const Bytes one{1, static_cast<u8>(patterns[4] + 1), kRed};
+    EXPECT_EQ(f.at(3), is(it::kWhiteBanner, 1));
+    EXPECT_EQ(value_of(f.m.at(3), comp::kBannerPatterns), one);
+    EXPECT_EQ(item::banner_layers(f.m.at(3)), 1u);
+    EXPECT_TRUE(f.left(3));
+    EXPECT_EQ(f.at(0), is(it::kWhiteBanner, 1));
+    EXPECT_EQ(f.at(1), is(it::kRedDye, 1));
+    EXPECT_EQ(f.at(3), is(it::kWhiteBanner, 1));  // the same of what is left
+    // A second layer goes on top of the first.
+    const ItemStack two = item::loom_result(f.m.carried, ItemStack(it::kRedDye, 1), patterns[0]);
+    EXPECT_EQ(value_of(two, comp::kBannerPatterns),
+              (Bytes{2, static_cast<u8>(patterns[4] + 1), kRed, static_cast<u8>(patterns[0] + 1), kRed}));
+    EXPECT_TRUE(item::loom_result(f.m.carried, ItemStack(it::kStone, 1), patterns[0]).empty());  // no colour
+}
+
+TEST(Stations, GrindstoneKeepsCursesAndRepairs) {
+    // Efficiency III and the curse of vanishing on a pickaxe that has taken 100 of its 250.
+    const ItemStack first = with(
+        it::kIronPickaxe, {{comp::kEnchantments, {2, ench::kEfficiency, 3, ench::kVanishingCurse, 1}}, {comp::kDamage, {100}}});
+    const ItemStack second = with(it::kIronPickaxe, {{comp::kDamage, {0xC8, 0x01}}});  // 200
+    EXPECT_TRUE(item::grindable(first));
+    EXPECT_TRUE(item::grindable(ItemStack(it::kIronPickaxe, 1)));  // what wears
+    EXPECT_FALSE(item::grindable(ItemStack(it::kStone, 1)));
+    // Alone: the curse stays, and the cost of working on it again is one curse's.
+    const ItemStack ground = item::grind(first, {});
+    EXPECT_EQ(is(ground), is(it::kIronPickaxe, 1));
+    EXPECT_EQ(value_of(ground, comp::kEnchantments), (Bytes{1, ench::kVanishingCurse, 1}));
+    EXPECT_EQ(value_of(ground, comp::kDamage), (Bytes{100}));
+    EXPECT_EQ(value_of(ground, comp::kRepairCost), (Bytes{1}));
+    EXPECT_TRUE(item::grind({}, second).empty());  // nothing to grind off
+    // Two: 150 and 50 left, and a twentieth of 250 - 38 short of whole.
+    const ItemStack repaired = item::grind(first, second);
+    EXPECT_EQ(value_of(repaired, comp::kDamage), (Bytes{38}));
+    EXPECT_EQ(value_of(repaired, comp::kEnchantments), (Bytes{1, ench::kVanishingCurse, 1}));
+    const ItemStack whole = item::grind(ItemStack(it::kIronPickaxe, 1), ItemStack(it::kIronPickaxe, 1));
+    EXPECT_EQ(is(whole), is(it::kIronPickaxe, 1));
+    EXPECT_FALSE(whole.has_patch());                                           // nothing its item does not say
+    EXPECT_TRUE(item::grind(first, ItemStack(it::kStonePickaxe, 1)).empty());  // two of two items
+    EXPECT_TRUE(item::grind(ItemStack(it::kStone, 2), {}).empty());
+    // A book that stores nothing more is a book.
+    const ItemStack book = with(it::kEnchantedBook, {{comp::kStoredEnchantments, {1, ench::kEfficiency, 2}}});
+    const ItemStack plain = item::grind({}, book);
+    EXPECT_EQ(is(plain), is(it::kBook, 1));
+    EXPECT_FALSE(plain.has_patch());
+    // Enchantment.getMinCost: efficiency is 1 and 10 a level above the first; a curse counts for nothing.
+    EXPECT_EQ(item::grind_experience(first), 21u);
+    EXPECT_EQ(item::grind_experience(book), 11u);
+    EXPECT_EQ(item::grind_experience(second), 0u);
+
+    Fixture f;
+    f.m.inv.items[0] = first;
+    f.m.inv.items[1] = second;
+    f.m.open(Menu::Kind::kGrindstone, 6);
+    EXPECT_EQ(f.m.slot_count(), 39);
+    EXPECT_TRUE(f.shift(30));
+    EXPECT_TRUE(f.shift(31));
+    EXPECT_EQ(value_of(f.m.at(2), comp::kDamage), (Bytes{38}));
+    EXPECT_TRUE(f.left(2));
+    EXPECT_EQ(f.at(0), kNothing);
+    EXPECT_EQ(f.at(1), kNothing);
+    EXPECT_EQ(f.at(2), kNothing);
+    ASSERT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kGrindstoneTaken);
+    EXPECT_EQ(f.fx[0].value, 21);
+}
+
+TEST(Stations, SmithingTransformsAndTrims) {
+    namespace reg = proto::reg;
+    const ItemStack upgrade(it::kNetheriteUpgradeSmithingTemplate, 1), coast(it::kCoastArmorTrimSmithingTemplate, 1);
+    const ItemStack ingot(it::kNetheriteIngot, 1);
+    const ItemStack axe = with(it::kDiamondAxe, {{comp::kDamage, {7}}});
+    EXPECT_TRUE(item::smithing_slot_takes(0, upgrade));
+    EXPECT_FALSE(item::smithing_slot_takes(1, upgrade));
+    EXPECT_TRUE(item::smithing_slot_takes(1, axe));
+    EXPECT_TRUE(item::smithing_slot_takes(2, ingot));
+    EXPECT_FALSE(item::smithing_slot_takes(2, ItemStack(it::kStone, 1)));
+    // A transform keeps what the base was.
+    const ItemStack made = item::smith(upgrade, axe, ingot);
+    EXPECT_EQ(is(made), is(it::kNetheriteAxe, 1));
+    EXPECT_EQ(value_of(made, comp::kDamage), (Bytes{7}));
+    EXPECT_TRUE(item::smith(upgrade, ItemStack(it::kIronChestplate, 1), ingot).empty());
+    EXPECT_TRUE(item::smith({}, axe, ingot).empty());
+    // A trim: the material the addition provides, the template's pattern - both as holders (id + 1).
+    const ItemStack trimmed = item::smith(coast, ItemStack(it::kIronChestplate, 1), ingot);
+    EXPECT_EQ(is(trimmed), is(it::kIronChestplate, 1));
+    EXPECT_EQ(value_of(trimmed, comp::kTrim), (Bytes{reg::trim_material::kNetherite + 1, reg::trim_pattern::kCoast + 1}));
+    EXPECT_TRUE(item::smith(coast, trimmed, ingot).empty());  // the trim it has
+    EXPECT_EQ(value_of(item::smith(coast, trimmed, ItemStack(it::kGoldIngot, 1)), comp::kTrim),
+              (Bytes{reg::trim_material::kGold + 1, reg::trim_pattern::kCoast + 1}));
+
+    Fixture f;
+    f.m.inv.items[0] = ItemStack(it::kNetheriteUpgradeSmithingTemplate, 2);
+    f.m.inv.items[1] = axe;
+    f.m.inv.items[2] = ItemStack(it::kNetheriteIngot, 2);
+    f.m.inv.items[3] = ItemStack(it::kIronChestplate, 1);
+    f.m.open(Menu::Kind::kSmithing, 7);
+    EXPECT_EQ(f.m.slot_count(), 40);
+    for (i32 slot = 31; slot < 34; ++slot) EXPECT_TRUE(f.shift(slot));
+    EXPECT_EQ(f.at(3), is(it::kNetheriteAxe, 1));
+    packets(f.scratch);
+    f.m.send_all(f.scratch, kNoCompression, f.c);
+    auto sent = packets(f.scratch);
+    ASSERT_EQ(sent.size(), 2u);
+    EXPECT_EQ(sent[1].id, cb::ContainerSetData::kId);
+    EXPECT_EQ(sent[1].body, (Bytes{7, 0, 0, 0, 0}));  // hasRecipeError: no
+    EXPECT_TRUE(f.left(3));
+    EXPECT_EQ(is(f.m.carried), is(it::kNetheriteAxe, 1));
+    EXPECT_EQ(f.at(0), is(it::kNetheriteUpgradeSmithingTemplate, 1));
+    EXPECT_EQ(f.at(1), kNothing);
+    EXPECT_EQ(f.at(2), is(it::kNetheriteIngot, 1));
+    ASSERT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kLevelEvent);
+    EXPECT_EQ(f.fx[0].value, 1044);
+    // Three stacks that make nothing: the client is told.
+    packets(f.scratch);
+    EXPECT_TRUE(f.left(4));
+    EXPECT_TRUE(f.shift(34));
+    f.m.send_changes(f.scratch, kNoCompression, f.c);
+    sent = packets(f.scratch);
+    ASSERT_FALSE(sent.empty());
+    EXPECT_EQ(sent.back().id, cb::ContainerSetData::kId);
+    EXPECT_EQ(sent.back().body, (Bytes{7, 0, 0, 0, 1}));
+    EXPECT_EQ(f.at(1), is(it::kIronChestplate, 1));
+    EXPECT_EQ(f.at(3), kNothing);
+}
+
+namespace {
+
+// What a cartography table asks of the game, answered by a table of nothing: every map is there, a size above the
+// smallest, not locked.
+struct FakeMaps {
+    u32 crafted = 0;
+};
+bool fake_map_facts(void*, const ItemStack&, u8& scale, bool& locked) {
+    scale = 1;
+    locked = false;
+    return true;
+}
+void fake_crafted(void* game, ItemStack&) { ++static_cast<FakeMaps*>(game)->crafted; }
+
+}  // namespace
+
+TEST(Stations, CartographyTableMarksWhatItsResultIsToBecome) {
+    Fixture f;
+    FakeMaps maps;
+    const server::MenuWorld world{&maps, &fake_map_facts, &fake_crafted};
+    const Menu::Ctx cx{false, f.fx, f.c, 0, &world};
+    f.m.inv.items[0] = with(it::kFilledMap, {{comp::kMapId, {3}}});
+    f.m.inv.items[1] = ItemStack(it::kPaper, 2);
+    f.m.inv.items[2] = ItemStack(it::kGlassPane, 1);
+    f.m.inv.items[3] = ItemStack(it::kMap, 1);
+    f.m.inv.items[4] = ItemStack(it::kFilledMap, 1);  // a map that names none
+    f.m.open(Menu::Kind::kCartography, 8);
+    EXPECT_EQ(f.m.slot_count(), 39);
+    EXPECT_TRUE(f.m.click(34, 0, C::kQuickMove, cx));  // nothing a slot takes: to the other half of the inventory
+    EXPECT_EQ(f.at(0), kNothing);
+    EXPECT_TRUE(f.m.click(30, 0, C::kQuickMove, cx));
+    EXPECT_TRUE(f.m.click(31, 0, C::kQuickMove, cx));
+    EXPECT_EQ(f.at(0), is(it::kFilledMap, 1));
+    EXPECT_EQ(f.at(1), is(it::kPaper, 2));
+    // Paper: one of the map, marked to be made larger (MapPostProcessing.SCALE).
+    EXPECT_EQ(f.at(2), is(it::kFilledMap, 1));
+    EXPECT_EQ(value_of(f.m.at(2), comp::kMapPostProcessing), (Bytes{1}));
+    EXPECT_EQ(value_of(f.m.at(2), comp::kMapId), (Bytes{3}));
+    // A pane of glass: marked to be locked. An empty map: two of the map as it is.
+    f.m.carried = ItemStack(it::kGlassPane, 1);
+    EXPECT_TRUE(f.m.click(1, 0, C::kPickup, cx));  // trade places
+    EXPECT_EQ(is(f.m.carried), is(it::kPaper, 2));
+    EXPECT_EQ(value_of(f.m.at(2), comp::kMapPostProcessing), (Bytes{0}));
+    f.m.carried = ItemStack(it::kMap, 1);
+    EXPECT_TRUE(f.m.click(1, 0, C::kPickup, cx));
+    EXPECT_EQ(f.at(2), is(it::kFilledMap, 2));
+    EXPECT_EQ(value_of(f.m.at(2), comp::kMapPostProcessing), Bytes{});
+    // Taken: one of each input, and the game is asked to make of the stack what it was marked to be.
+    f.m.carried = {};
+    f.fx.clear();
+    EXPECT_EQ(maps.crafted, 0u);
+    EXPECT_TRUE(f.m.click(2, 0, C::kPickup, cx));
+    EXPECT_EQ(maps.crafted, 1u);
+    EXPECT_EQ(is(f.m.carried), is(it::kFilledMap, 2));
+    EXPECT_EQ(f.at(0), kNothing);
+    EXPECT_EQ(f.at(1), kNothing);
+    EXPECT_EQ(f.at(2), kNothing);
+    ASSERT_EQ(f.fx.size(), 1u);
+    EXPECT_EQ(f.fx[0].kind, Effect::kTakeSound);
 }

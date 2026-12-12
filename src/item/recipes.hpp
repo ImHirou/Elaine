@@ -10,8 +10,8 @@
 // Not here: the recipe kinds that compute their result from components - dyed armour, banner
 // copies, book copies, fireworks, map extending, repairing, shield decoration, tipped arrows,
 // decorated pots (crafting_special_* and friends: 31 of the 1266 crafting recipes). A grid that
-// holds one of those makes nothing. And everything that is not crafting or a furnace:
-// stonecutting, smithing, brewing, what a campfire cooks.
+// holds one of those makes nothing. And brewing, and what a campfire cooks. (Stonecutting and
+// smithing are item/stations.hpp, with what the other menus without a block entity make.)
 //
 // Lookup cost is what matters: a grid is matched on every change of it (a click), a furnace asks
 // for its recipe every tick it burns. So: cooking is one table load per item; crafting walks

@@ -113,6 +113,19 @@ PORTED_BLOCKS = {
         "affectNeighborsAfterRemoval", "getAnalogOutputSignal", "getMenuProvider", "hasAnalogOutputSignal", "mirror",
         "rotate", "tick", "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
     "CraftingTableBlock": ("kCraftingTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
+    # The menus without a block entity (server/stations.cpp): a click opens the menu, and that is all the block does.
+    # A grindstone is placed as a lever is - on the first face its placer looks at - and stays whatever holds it
+    # (GrindstoneBlock.canSurvive: true, so FaceAttachedHorizontalDirectionalBlock.updateShape never breaks it).
+    "StonecutterBlock": ("kStonecutter", "kPlaceHorizontal", {
+        "getMenuProvider", "getShape", "isPathfindable", "mirror", "rotate", "useShapeForLightOcclusion", "useWithoutItem",
+        "createBlockStateDefinition", "getStateForPlacement"}),
+    "LoomBlock": ("kLoom", "kPlaceHorizontal", {
+        "getMenuProvider", "mirror", "rotate", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
+    "GrindstoneBlock": ("kGrindstone", "kPlaceRedstone", {
+        "canSurvive", "getCollisionShape", "getMenuProvider", "getShape", "isPathfindable", "mirror", "rotate", "updateShape",
+        "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}),
+    "SmithingTableBlock": ("kSmithingTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
+    "CartographyTableBlock": ("kCartographyTable", "kPlaceDefault", {"getMenuProvider", "useWithoutItem"}),
     # Eaten a slice at a click (server/block_entities.cpp: CakeBlock.eat), on what is solid. A candle on a whole
     # one makes the cake of that candle (CandleCakeBlock: server/candles.cpp).
     "CakeBlock": ("kCake", "kPlaceDefault", {
@@ -845,7 +858,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSkull", "kWallSkull", "kBanner", "kWallBanner", "kShelfMushroom", "kTurtleEgg", "kSnifferEgg", "kFrogspawn",
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
-               "kBrushable"]
+               "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -955,6 +968,7 @@ STATE_LAYOUTS = {
     "minecraft:tripwire_hook": [("attached", ["true", "false"]), ("facing", ["north", "south", "west", "east"]),
                                 ("powered", ["true", "false"])],
     "minecraft:target": [("power", [str(i) for i in range(16)])],
+    "minecraft:grindstone": [("face", ["floor", "wall", "ceiling"]), ("facing", ["north", "south", "west", "east"])],
     "minecraft:daylight_detector": [("inverted", ["true", "false"]), ("power", [str(i) for i in range(16)])],
     "minecraft:shelf_mushroom": [("age", ["0", "1"]), ("facing", ["north", "south", "west", "east"])],
     "minecraft:turtle_egg": [("eggs", ["1", "2", "3", "4"]), ("hatch", ["0", "1", "2"])],
@@ -1119,7 +1133,8 @@ WIRE_CONNECTS = {
 }
 
 # Sounds and particles the server sends by id (static registries: sound_event, particle_type).
-SOUNDS = ["block.piston.extend", "block.piston.contract", "block.comparator.click", "block.tripwire.click_on", "block.tripwire.click_off", "block.tripwire.attach",
+SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_table.take_result",   # (server/stations.cpp)
+          "block.piston.extend", "block.piston.contract", "block.comparator.click", "block.tripwire.click_on", "block.tripwire.click_off", "block.tripwire.attach",
           "block.tripwire.detach", "block.copper_bulb.turn_on", "block.copper_bulb.turn_off",
           "block.stone_pressure_plate.click_on", "block.wooden_pressure_plate.click_off", "block.note_block.harp",
           "block.lever.click", "block.stone_button.click_on", "block.wooden_button.click_off",   # (a button's are its BlockInfo::alt)
@@ -1230,7 +1245,8 @@ def ported_block(game_block: dict):
 # ItemInfo::kind and every hook of Item it overrides. A hook another version adds stops the
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
-              "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush"]
+              "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
+              "kEmptyMap"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1253,9 +1269,11 @@ PORTED_ITEMS = {
     # growWaterPlant: seagrass, and corals where the biome has them, on the ground under water (server/water_plants.cpp).
     "BoneMealItem": ("kBoneMeal", {"useOn"}),
     # inventoryTick: whoever carries a map is on it, is told what it shows, and - with it in a hand - draws
-    # what is around (server/maps.cpp). useOn - a banner's mark - and onCraftedPostProcess - a map made
-    # larger or locked at a table - are not done: nothing here crafts with a map or marks one.
+    # what is around (server/maps.cpp). onCraftedPostProcess: a map made larger or locked at a cartography
+    # table (Game::map_crafted). useOn - a banner's mark - is not done.
     "MapItem": ("kMap", {"inventoryTick", "onCraftedPostProcess", "useOn"}),
+    # use: a map of where its holder stands (Game::use_empty_map).
+    "EmptyMapItem": ("kEmptyMap", {"use"}),
     # use: its block is placed on the water its holder looks at - a source, nothing wet above (the lily pad,
     # frogspawn). useOn: nothing ("PASS"): it is not placed against a block.
     "PlaceOnWaterBlockItem": ("kPlaceOnWater", {"canFitInsideContainerItems", "onDestroyed", "shouldPrintOpWarning", "use",
@@ -1617,8 +1635,12 @@ COOKING = {"minecraft:smelting": "kSmelting", "minecraft:smoking": "kSmoking", "
 
 
 class Recipes:
-    def __init__(self, v: dict, vanilla, static_regs: dict, item_tags: dict[str, list[int]], comp_ids: dict[str, int]):
+    def __init__(self, v: dict, vanilla, static_regs: dict, item_tags: dict[str, list[int]], comp_ids: dict[str, int],
+                 synced: dict[str, dict[str, int]], flatten_tags):
         self.v = v
+        self.synced = synced              # the synchronized registries: path -> name -> id
+        self.flatten_tags = flatten_tags  # gen.flatten_tags
+        self.slot_displays = {n: e["protocol_id"] for n, e in static_regs["minecraft:slot_display"]["entries"].items()}
         self.vanilla = vanilla
         self.item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
         self.effect_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:mob_effect"]["entries"].items()}
@@ -1686,6 +1708,8 @@ class Recipes:
     def build(self) -> dict:
         crafting = []   # (name, kind, a, b, extra, [ingredients], result, count, patch)
         cooking = []    # (name, type, ingredient, result, count, ticks, experience)
+        stonecutting = []  # (name, ingredient, the ingredient as the recipe writes it, result, count)
+        smithing = []      # (name, kind, template, base, addition, result item or trim pattern, count)
         skipped: dict[str, int] = {}
         sets: dict[str, set[int]] = {k: set() for k in (
             "smithing_base", "smithing_template", "smithing_addition", "furnace_input", "blast_furnace_input",
@@ -1747,23 +1771,104 @@ class Recipes:
                                     float(r.get("experience", 0.0))))
                 else:
                     skipped[kind] = skipped.get(kind, 0) + 1
+            elif kind == "minecraft:stonecutting":
+                # StonecutterRecipe (a SingleItemRecipe): one ingredient, a result that is a plain stack.
+                item, count, patch = self.result(r["result"], where)
+                if patch:
+                    die(f"{where}: a stonecutting result with components")
+                stonecutting.append((name, self.ingredient(r["ingredient"], where), r["ingredient"], item, count))
+            elif kind in ("minecraft:smithing_transform", "minecraft:smithing_trim"):
+                # RecipeManager.RECIPE_PROPERTY_SETS: what a smithing recipe names, slot by slot.
+                sets["smithing_base"].update(self.ingredient_items(r["base"], where))
+                for field, name_of_set in (("addition", "smithing_addition"), ("template", "smithing_template")):
+                    if field in r:
+                        sets[name_of_set].update(self.ingredient_items(r[field], where))
+                ings = [self.ingredient(r[f], where) if f in r else 0xFFFF for f in ("template", "base", "addition")]
+                if kind == "minecraft:smithing_transform":
+                    # SmithingTransformRecipe: TransmuteRecipe.createWithOriginalComponents(result, base) - the
+                    # result's item and count with the components of the base.
+                    res = r["result"]
+                    res = {"id": res} if isinstance(res, str) else res
+                    if "components" in res:
+                        die(f"{where}: a smithing result with components of its own")
+                    smithing.append((name, "kSmithTransform", *ings, self.item_ids[res["id"]], res.get("count", 1)))
+                else:
+                    # SmithingTrimRecipe: all three are named, and the result is the base with a trim of `pattern`.
+                    pattern = r["pattern"]
+                    if 0xFFFF in ings or pattern not in self.synced["trim_pattern"]:
+                        die(f"{where}: a trim recipe without one of its three ingredients, or of an unknown pattern")
+                    smithing.append((name, "kSmithTrim", *ings, self.synced["trim_pattern"][pattern], 1))
             else:
                 # Property sets are sent whatever the server crafts: a client's screens ask them.
-                if kind in ("minecraft:smithing_transform", "minecraft:smithing_trim"):
-                    sets["smithing_base"].update(self.ingredient_items(r["base"], where))
-                    sets["smithing_addition"].update(self.ingredient_items(r["addition"], where))
-                    if "template" in r:
-                        sets["smithing_template"].update(self.ingredient_items(r["template"], where))
-                elif kind == "minecraft:brewing":
+                if kind == "minecraft:brewing":
                     sets["brewing_input"].update(self.ingredient_items(r["input"]["item"], where))
                     sets["brewing_reagent"].update(self.ingredient_items(r["reagent"]["item"], where))
                 skipped[kind] = skipped.get(kind, 0) + 1
         if not crafting or {c[1] for c in cooking} != set(COOKING.values()):
             die("no crafting recipes in the jar, or none of one of the cooking kinds: the recipe directory moved")
-        return {"crafting": crafting, "cooking": cooking, "skipped": skipped, "sets": sets}
+        if not stonecutting or {s[1] for s in smithing} != {"kSmithTransform", "kSmithTrim"}:
+            die("no stonecutting recipes in the jar, or none of one of the smithing kinds: the recipe directory moved")
+        # The three sets a smithing table's slots take (SmithingMenu.createInputSlotDefinitions), as ingredients.
+        slots = {k: self.ingredient_set(sets[k]) for k in ("smithing_template", "smithing_base", "smithing_addition")}
+        return {"crafting": crafting, "cooking": cooking, "skipped": skipped, "sets": sets, "stonecutting": stonecutting,
+                "smithing": smithing, "smithing_slots": slots}
+
+    def ingredient_set(self, items) -> int:
+        """A set of items as an ingredient of its own (or the one that already lists them)."""
+        return self.ingredients.setdefault(tuple(sorted(set(items))), len(self.ingredients))
+
+    def stations(self) -> str:
+        """What the loom, the grindstone and the cartography table ask of tags and registries."""
+        def item_tag(tag: str) -> int:
+            if f"minecraft:{tag}" not in self.item_tags:
+                die(f"the item tag #{tag} is gone: read the menu that asks for it again")
+            return self.ingredient_set(self.item_tags[f"minecraft:{tag}"])
+
+        o = ["// LoomMenu: #loom_dyes and #loom_patterns (isDyeItem, isPatternItem), as ingredients.\n"
+             f"inline constexpr unsigned short kLoomDyes = {item_tag('loom_dyes')}, kLoomPatterns = {item_tag('loom_patterns')};\n"
+             "// CartographyTableMenu: #extendable_maps.\n"
+             f"inline constexpr unsigned short kExtendableMaps = {item_tag('extendable_maps')};\n\n"]
+        # The tags of banner patterns, members in the order of the tag (LoomMenu.getSelectablePatterns:
+        # "ImmutableList.copyOf" of the set - the order a client lists the same tag in).
+        tags = self.flatten_tags(self.vanilla.tags("banner_pattern"), self.synced["banner_pattern"], "minecraft:banner_pattern")
+        if "minecraft:no_item_required" not in tags:
+            die("the banner pattern tag #no_item_required is gone: read LoomMenu.getSelectablePatterns again")
+        names = sorted(tags)
+        first = [0]
+        for n in names:
+            first.append(first[-1] + len(tags[n]))
+        o.append("// The tags of minecraft:banner_pattern, each with its patterns in the tag's own order: what an item of\n"
+                 "// PROVIDES_BANNER_PATTERNS offers a loom, and - kNoItemPatterns - what a loom offers without one.\n"
+                 "struct PatternTag {\n    const char* name;\n    unsigned short first, count;  // in kPatternTagIds\n};\n"
+                 f"inline constexpr unsigned kPatternTagCount = {len(names)};\n"
+                 f"inline constexpr PatternTag kPatternTags[kPatternTagCount] = {{\n")
+        for i, n in enumerate(names):
+            o.append(f'    {{"{n}", {first[i]}, {len(tags[n])}}},\n')
+        o.append(f"}};\ninline constexpr unsigned short kPatternTagIds[{first[-1]}] = {{\n    "
+                 + ", ".join(str(i) for n in names for i in tags[n]) + "\n};\n"
+                 f"inline constexpr unsigned kNoItemPatterns = {names.index('minecraft:no_item_required')};\n\n")
+        # Enchantment.getMinCost(level): "minCost.calculate(level)" = base + perLevelAboveFirst * (level - 1) - what a
+        # grindstone pays out for; and #curse, which it leaves on.
+        enchantments = self.synced["enchantment"]
+        curses = self.flatten_tags(self.vanilla.tags("enchantment"), enchantments, "minecraft:enchantment").get("minecraft:curse")
+        if not curses:
+            die("the enchantment tag #curse is gone: read GrindstoneMenu again")
+        costs = []
+        for name in sorted(enchantments, key=enchantments.get):
+            e = json.loads(self.vanilla.zip.read(f"data/minecraft/enchantment/{name.split(':', 1)[-1]}.json"))
+            cost = e["min_cost"]
+            if set(cost) != {"base", "per_level_above_first"}:
+                die(f"enchantment {name}: min_cost {cost}")
+            costs.append(f"{{{cost['base']}, {cost['per_level_above_first']}}}")
+        o.append("// Enchantment.Cost minCost of every enchantment, by id: {base, perLevelAboveFirst}.\n"
+                 f"inline constexpr short kEnchantmentMinCost[{len(costs)}][2] = {{\n    " + ", ".join(costs) + "\n};\n"
+                 "// EnchantmentTags.CURSE, ascending.\n"
+                 f"inline constexpr unsigned char kCurses[{len(curses)}] = {{{', '.join(map(str, sorted(curses)))}}};\n\n")
+        return "".join(o)
 
     def emit(self, header: str, packets: dict) -> dict:
         b = self.build()
+        stations = self.stations()   # (before the ingredients are written out: it makes some)
         ings = sorted(self.ingredients, key=self.ingredients.get)
         if len(ings) >= 0xFFFF:
             die("too many distinct ingredients for 16-bit ids")
@@ -1834,11 +1939,39 @@ struct Cooking {
                  "inline constexpr const char* kCookingNames[kCookingCount] = {\n")
         for name, *_ in b["cooking"]:
             o.append(f'    "{name if ":" in name else "minecraft:" + name}",\n')
-        o.append("};\n\n}  // namespace proto::gen::recipe\n")
+        o.append("};\n\n")
+        o.append("// StonecutterRecipe, in the order RecipeManager.finalizeRecipeLoading lists them (by id): the recipes of an\n"
+                 "// input are the rows whose ingredient takes it, and a client's button names one by its place among those.\n"
+                 "struct Stonecutting {\n    unsigned short ingredient, result;\n    unsigned char count;\n};\n"
+                 f"inline constexpr unsigned kStonecuttingCount = {len(b['stonecutting'])};\n"
+                 "inline constexpr Stonecutting kStonecutting[kStonecuttingCount] = {\n")
+        for name, ing, _, item, count in b["stonecutting"]:
+            o.append(f"    {{{ing}, {item}, {count}}},  // {name}\n")
+        o.append("};\n\n"
+                 "// SmithingTransformRecipe and SmithingTrimRecipe, in the order RecipeManager looks them up in: the first\n"
+                 "// whose three ingredients take the three stacks wins. An ingredient that is kNoIngredient wants its slot empty.\n"
+                 "enum SmithKind : unsigned char { kSmithTransform, kSmithTrim };\n"
+                 "struct Smithing {\n    unsigned char kind, count;\n    unsigned short tmpl, base, addition;\n"
+                 "    unsigned short result;  // transform: the item. trim: the pattern (minecraft:trim_pattern)\n};\n"
+                 f"inline constexpr unsigned kSmithingCount = {len(b['smithing'])};\n"
+                 "inline constexpr Smithing kSmithing[kSmithingCount] = {\n")
+        for name, kind, tmpl, base, addition, result, count in b["smithing"]:
+            cells = ", ".join("kNoIngredient" if i == 0xFFFF else str(i) for i in (tmpl, base, addition))
+            o.append(f"    {{{kind}, {count}, {cells}, {result}}},  // {name}\n")
+        slots = b["smithing_slots"]
+        o.append("};\n// RecipePropertySet.SMITHING_TEMPLATE / SMITHING_BASE / SMITHING_ADDITION, as ingredients: what each slot takes.\n"
+                 f"inline constexpr unsigned short kSmithingSlots[3] = {{{slots['smithing_template']}, {slots['smithing_base']}, "
+                 f"{slots['smithing_addition']}}};\n\n")
+        o.append(stations)
+        o.append("}  // namespace proto::gen::recipe\n")
 
         # ClientboundUpdateRecipesPacket: Map<ResourceKey<RecipePropertySet>, RecipePropertySet>
-        # (count, then key + a list of item ids), then the stonecutter recipes - none: no
-        # stonecutter can be placed yet, and its entries carry slot displays nobody encodes here.
+        # (count, then key + a list of item ids), then the stonecutter recipes
+        # (SelectableRecipe.SingleInputSet.noRecipeCodec): a list of
+        #   Ingredient.CONTENTS_STREAM_CODEC  ByteBufCodecs.holderSet: 0 and the tag's name for a tag, else the
+        #                                     count + 1 and the items
+        #   SlotDisplay.STREAM_CODEC          StonecutterRecipe.resultDisplay(): an ItemStackSlotDisplay - its type's id,
+        #                                     then ItemStackTemplate.STREAM_CODEC (item, count, a patch of nothing)
         pid = packets["play"]["clientbound"]["minecraft:update_recipes"]["protocol_id"]
         body = bytearray(_varint(pid))
         body += _varint(len(b["sets"]))
@@ -1846,8 +1979,16 @@ struct Cooking {
             body += _str(f"minecraft:{key}") + _varint(len(b["sets"][key]))
             for i in sorted(b["sets"][key]):
                 body += _varint(i)
-        body += _varint(0)
-        stats = {"crafting": len(b["crafting"]), "cooking": len(b["cooking"]), "recipes_skipped": sum(b["skipped"].values())}
+        body += _varint(len(b["stonecutting"]))
+        for name, _, ing, item, count in b["stonecutting"]:
+            if isinstance(ing, str) and ing.startswith("#"):
+                body += _varint(0) + _str(ing[1:] if ":" in ing else f"minecraft:{ing[1:]}")
+            else:
+                ids = [self.item_ids[i] for i in ([ing] if isinstance(ing, str) else ing)]
+                body += _varint(len(ids) + 1) + b"".join(_varint(i) for i in ids)
+            body += _varint(self.slot_displays["minecraft:item_stack"]) + _varint(item) + _varint(count) + _varint(0) + _varint(0)
+        stats = {"crafting": len(b["crafting"]), "cooking": len(b["cooking"]), "recipes_skipped": sum(b["skipped"].values()),
+                 "stonecutting": len(b["stonecutting"]), "smithing": len(b["smithing"])}
         return {"recipes.hpp": "".join(o), "update_recipes.bin": bytes(body), "_stats": stats}
 
 

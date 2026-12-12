@@ -4,8 +4,8 @@
 blast furnace, a barrel and chests of copper? Record it, on vanilla and on ours, and diff.
 
     tools/vanilla/compare.py container_probe [--noise]  # both servers, both recordings, the diff
-    tools/vanilla/compare.py container_probe -k anvil   # the anvil alone
-    container_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=anvil]
+    tools/vanilla/compare.py container_probe -k anvil   # the anvil alone (-k stations: the menus without a block entity)
+    container_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=anvil,stations]
     container_probe.py diff <vanilla.json> <ours.json>
 
 `record` joins two bots (tests/integration/mcproto.py, offline mode, creative): B acts, A stands
@@ -14,7 +14,9 @@ moves stacks, the two have it open together, B makes it a double chest and break
 crafts in its inventory's grid and at a crafting table; feeds a furnace and breaks it; feeds a
 smoker and a blast furnace; fills a barrel, with A looking into it; makes pairs of copper chests of
 different ages and waxes; mends, combines and names things on an anvil, creative and - with three levels - in
-survival; lights a TNT beside a second one. Every packet either of them receives about a menu, a block, a block
+survival; cuts stone at a stonecutter, weaves a banner at a loom, grinds enchantments off at a grindstone, works
+an axe and a chestplate at a smithing table and makes a map larger and locks it at a cartography table; lights a
+TNT beside a second one. Every packet either of them receives about a menu, a block, a block
 event, a sound, an explosion, primed TNT or an item on the ground is logged per step. `diff`
 lines two recordings up step by step.
 
@@ -112,7 +114,8 @@ ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 
 
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
-    """`only`: the parts to play, by a word of their names - "anvil" is the one there is; the rest is one script."""
+    """`only`: the parts to play, by a word of their names - "anvil" and "stations" are the ones there are; the rest
+    is one script."""
     steps: list[dict] = []
     lock = Lockstep(console_of(console))    # the game stands still but for the ticks of a step (pace.py)
     a, b = Prober(port, name_a), Prober(port, name_b)
@@ -155,6 +158,121 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     # What the join brought, before anything was done: the recipe property sets among it.
     steps.append({"step": "joined", "A": [x for x in a.log if x[0] == "update_recipes"], "B": [x for x in b.log if x[0] == "update_recipes"]})
     step("settled", ticks=10)
+
+    # ---- the menus without a block entity: a stonecutter, a loom, a grindstone, a smithing table, a cartography table
+    def button(index: int) -> None:
+        b.c.send("container_button_click", varint(b.window) + varint(index))
+
+    def enchanted(**levels) -> bytes:
+        ids = sorted((ENCHANTMENT["minecraft:" + name], level) for name, level in levels.items())
+        return varint(len(ids)) + b"".join(varint(i) + varint(level) for i, level in ids)
+
+    def stations():
+        clear = lambda: [b.give(slot, None) for slot in range(9, 45)]   # noqa: E731
+        step("B takes a stonecutter and stone", lambda: (clear(), b.give(36, "kStonecutter"), b.give(37, "kStone", 3),
+                                                         b.give(38, "kDirt", 2)))
+        step("B places the stonecutter", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the stonecutter", lambda: b.use(at(0, 1, 2)))
+        step("B shift-clicks its stone into the stonecutter", lambda: b.wclick(30, 0, QUICK_MOVE))
+        step("B chooses the fourth recipe", lambda: button(3))
+        step("B chooses it again, and one there is none of", lambda: (button(3), button(40)))
+        step("B takes one of the stonecutter's result", lambda: b.wclick(1, 0, PICKUP))
+        step("B puts it into its inventory", lambda: b.wclick(2, 0, PICKUP))
+        step("B shift-clicks the stonecutter's result", lambda: b.wclick(1, 0, QUICK_MOVE))
+        step("B shift-clicks dirt, then puts it into the stonecutter by hand",
+             lambda: (b.wclick(31, 0, QUICK_MOVE), b.wclick(31, 0, PICKUP), b.wclick(0, 0, PICKUP)))
+        step("B chooses the first recipe of dirt", lambda: button(0))
+        step("B closes the stonecutter", b.close)
+        step("B opens the stonecutter again", lambda: b.use(at(0, 1, 2)))
+        step("A breaks the stonecutter B looks into", lambda: a.dig(at(0, 1, 2)))
+
+        step("B takes a loom, banners and dye", lambda: (
+            clear(), b.give(36, "kLoom"), b.give(37, "kWhiteBanner", 3), b.give(38, "kRedDye", 3), b.give(39, "kFlowerBannerPattern"),
+            b.give(40, "kStone")))
+        step("B places the loom", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the loom", lambda: b.use(at(0, 1, 2)))
+        step("B shift-clicks a stone at the loom", lambda: b.wclick(35, 0, QUICK_MOVE))
+        step("B shift-clicks its banners into the loom", lambda: b.wclick(32, 0, QUICK_MOVE))
+        step("B shift-clicks its dye into the loom", lambda: b.wclick(33, 0, QUICK_MOVE))
+        step("B chooses the sixth pattern", lambda: button(5))
+        step("B chooses a pattern there is none of", lambda: button(32))
+        step("B takes the loom's result", lambda: b.wclick(3, 0, PICKUP))
+        step("B puts the banner into its inventory", lambda: b.wclick(4, 0, PICKUP))
+        step("B shift-clicks the pattern item into the loom", lambda: b.wclick(34, 0, QUICK_MOVE))
+        step("B shift-clicks the loom's result", lambda: b.wclick(3, 0, QUICK_MOVE))
+        step("B takes the pattern item out", lambda: b.wclick(2, 0, QUICK_MOVE))
+        step("B chooses the sixth pattern again and double-clicks with such a banner on the cursor",
+             lambda: (button(5), b.wclick(4, 0, PICKUP), b.wclick(5, 0, 6)))
+        step("B closes the loom", b.close)
+        step("B breaks the loom", lambda: b.dig(at(0, 1, 2)))
+
+        # (Little enough to grind off that nobody comes to its fifth level: how much experience lies there is drawn.)
+        step("B takes a grindstone and what it grinds", lambda: (
+            clear(), b.give(36, "kGrindstone"),
+            b.give(37, "kIronPickaxe", 1, {"kEnchantments": enchanted(efficiency=2, vanishing_curse=1), "kDamage": varint(100)}),
+            b.give(38, "kIronPickaxe", 1, {"kDamage": varint(200), "kEnchantments": enchanted(unbreaking=1, vanishing_curse=1)}),
+            b.give(39, "kEnchantedBook", 1, {"kStoredEnchantments": enchanted(sharpness=2)}),
+            b.give(40, "kStone"), b.give(41, "kDiamondSword", 1, {"kEnchantments": enchanted(binding_curse=1, vanishing_curse=1)})))
+        step("B places the grindstone", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the grindstone", lambda: b.use(at(0, 1, 2)))
+        step("B shift-clicks a stone at the grindstone", lambda: b.wclick(34, 0, QUICK_MOVE))
+        step("B shift-clicks the first pickaxe into the grindstone", lambda: b.wclick(31, 0, QUICK_MOVE))
+        step("B shift-clicks the second pickaxe into the grindstone", lambda: b.wclick(32, 0, QUICK_MOVE))
+        step("B takes the grindstone's result", lambda: b.wclick(2, 0, PICKUP), ticks=10)
+        step("B puts the pickaxe into its inventory", lambda: b.wclick(3, 0, PICKUP))
+        step("B shift-clicks the book into the grindstone", lambda: b.wclick(33, 0, QUICK_MOVE))
+        step("B shift-clicks the grindstone's result", lambda: b.wclick(2, 0, QUICK_MOVE), ticks=10)
+        step("B shift-clicks the cursed sword into the grindstone", lambda: b.wclick(35, 0, QUICK_MOVE))
+        step("B takes the sword's curses as they are", lambda: b.wclick(2, 0, PICKUP), ticks=10)
+        step("B closes the grindstone", b.close)
+        step("B breaks the grindstone", lambda: b.dig(at(0, 1, 2)))
+        step("B looks down and places a grindstone", lambda: (b.look(0.0, 90.0), b.use(at(1, 0, 2)), b.look(0.0, 0.0)))
+        step("B breaks that grindstone", lambda: b.dig(at(1, 1, 2)))
+
+        step("B takes a smithing table and what it works", lambda: (
+            clear(), b.give(36, "kSmithingTable"), b.give(37, "kNetheriteUpgradeSmithingTemplate", 2),
+            b.give(38, "kDiamondAxe", 1, {"kDamage": varint(7)}), b.give(39, "kNetheriteIngot", 3), b.give(40, "kIronChestplate"),
+            b.give(41, "kCoastArmorTrimSmithingTemplate", 2), b.give(42, "kStone")))
+        step("B places the smithing table", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the smithing table", lambda: b.use(at(0, 1, 2)))
+        step("B shift-clicks a stone at the smithing table", lambda: b.wclick(37, 0, QUICK_MOVE))
+        step("B shift-clicks the template into the smithing table", lambda: b.wclick(32, 0, QUICK_MOVE))
+        step("B shift-clicks the axe into the smithing table", lambda: b.wclick(33, 0, QUICK_MOVE))
+        step("B shift-clicks the ingots into the smithing table", lambda: b.wclick(34, 0, QUICK_MOVE))
+        step("B takes the smithing table's result", lambda: b.wclick(3, 0, PICKUP))
+        step("B puts the axe into its inventory", lambda: b.wclick(4, 0, PICKUP))
+        step("B shift-clicks the chestplate into the smithing table", lambda: b.wclick(35, 0, QUICK_MOVE))
+        step("B takes the template of netherite out", lambda: b.wclick(0, 0, QUICK_MOVE))
+        step("B shift-clicks the template of the coast in", lambda: b.wclick(36, 0, QUICK_MOVE))
+        step("B shift-clicks the smithing table's result", lambda: b.wclick(3, 0, QUICK_MOVE))
+        step("B puts the trimmed chestplate back, under the same template",
+             lambda: b.wclick(39, 0, QUICK_MOVE))
+        step("B closes the smithing table", b.close)
+        step("B breaks the smithing table", lambda: b.dig(at(0, 1, 2)))
+
+        # ---- a cartography table, and the map an empty map makes
+        def make_map() -> None:
+            b.seq = getattr(b, "seq", 0) + 1
+            b.c.send("use_item", varint(0) + varint(b.seq) + struct.pack(">ff", 0.0, 0.0))
+
+        step("B takes a cartography table and what maps are made of", lambda: (
+            clear(), b.give(36, "kCartographyTable"), b.give(37, "kMap", 3), b.give(38, "kPaper", 2), b.give(39, "kGlassPane")))
+        step("B uses an empty map", lambda: (b.select(1), make_map()))
+        step("B places the cartography table", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step("B opens the cartography table", lambda: b.use(at(0, 1, 2)))
+        step("B shift-clicks paper, the pane and its map into the cartography table",
+             lambda: (b.wclick(32, 0, QUICK_MOVE), b.wclick(33, 0, QUICK_MOVE), b.wclick(34, 0, QUICK_MOVE)))
+        step("B takes the larger map", lambda: b.wclick(2, 0, PICKUP))
+        step("B puts the larger map in", lambda: b.wclick(0, 0, PICKUP))
+        step("B takes the paper out and puts the pane in", lambda: (b.wclick(1, 0, QUICK_MOVE), b.wclick(33, 0, QUICK_MOVE)))
+        step("B shift-clicks the locked map out", lambda: b.wclick(2, 0, QUICK_MOVE))
+        step("B puts the locked map in with paper", lambda: (b.wclick(38, 0, QUICK_MOVE), b.wclick(3, 0, QUICK_MOVE)))
+        step("B swaps the paper for its empty maps", lambda: (b.wclick(1, 0, QUICK_MOVE), b.wclick(31, 0, QUICK_MOVE)))
+        step("B takes the two maps", lambda: b.wclick(2, 0, PICKUP))
+        step("B closes the cartography table", b.close)
+        step("B breaks the cartography table", lambda: b.dig(at(0, 1, 2)))
+        step("B empties its inventory", clear)
+
     b.give(36, "kChest", 2), b.give(37, "kStone", 20), b.give(38, "kOakLog", 3), b.give(39, "kCraftingTable")
     b.give(40, "kFurnace"), b.give(41, "kCobblestone", 3), b.give(42, "kTnt", 2), b.give(43, "kFlintAndSteel")
     b.give(44, "kOakPlanks", 8)
@@ -207,8 +325,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("B closes the anvil and is creative again", lambda: (b.close(), lock.console(f"gamemode creative {name_b}")))
         step("B breaks the anvil", lambda: b.dig(at(0, 1, 2)), ticks=10)
 
-    if only and any("anvil" in word for word in only):
-        anvil()
+    if only:                    # the parts that are played by themselves, where the bots stand
+        if any("anvil" in word for word in only):
+            anvil()
+        if any("station" in word for word in only):
+            stations()
         return finish()
 
     # ---- a chest
@@ -345,6 +466,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step("B places a waxed new one beside the waxed", lambda: (b.select(5), b.use(at(1, 0, 2))))
     step("B breaks the waxed pair", lambda: (b.dig(at(0, 1, 2)), b.dig(at(1, 1, 2))))
     anvil()
+    stations()
     step("B takes TNT again", lambda: ([b.give(slot, None) for slot in range(36, 45)], b.give(42, "kTnt", 2),
                                        b.give(43, "kFlintAndSteel")))
     walk(b, ox + 0.5, oz + 0.5)
@@ -375,7 +497,8 @@ def _stacks(name: str, r) -> str:
         read = mc.read_item(r)
         if not read:
             return "-"
-        comps = " ".join(f"{k}={v!r}" for k, v in sorted(read[2].items())) if len(read) > 2 and read[2] else ""
+        plain = lambda v: sorted(v.items()) if isinstance(v, dict) else v   # noqa: E731 (enchantments: a map, in its order)
+        comps = " ".join(f"{k}={plain(v)!r}" for k, v in sorted(read[2].items())) if len(read) > 2 and read[2] else ""
         return f"{read[1]}x{read[0]}" + (f"[{comps}]" if comps else "")
     if name == "container_set_content":
         head = f"{r.varint()} state {r.varint()}"
@@ -483,7 +606,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                     key = r.str()
                     sets[key] = sorted(r.varint() for _ in range(r.varint()))
                 rows.append((name, f"{sorted(sets)} {zlib.crc32(json.dumps(sets, sort_keys=True).encode()):08x}"))
-                rows.append(("  (not compared)", f"{r.varint()} stonecutter recipes"))
+                # ...and the stonecutter's recipes, as they were written: ingredients and what each is shown as
+                rows.append((name, f"{r.varint()} stonecutter recipes {zlib.crc32(r.d[r.i:]):08x}"))
             elif name == "level_event":   # a block breaking, as others see it
                 rows.append((name, f"{r.i32()} at {_rel(mc.unpack_block_pos(r.u64()), origin)} data {r.i32()}"))
             elif name in ("block_entity_data", "disconnect"):

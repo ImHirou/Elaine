@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1251 blocks today. This file is that list, block class by block class,
+of what is **done**: 1256 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -469,19 +469,19 @@ Needs: `useItemOn` / `useWithoutItem` beyond opening a screen: the item in hand 
 - [x] **StrawBedBlock** (1) - `getStateForPlacement`, `playerWillDestroy`, `setPlacedBy`, `updateShape`, `useWithoutItem`  
   straw_bed
 
-## 8. Menus without a block entity (0 of 5 blocks)
+## 8. Menus without a block entity (5 of 5 blocks)
 
 Needs: The menu classes and their recipes: `AnvilMenu`, `GrindstoneMenu`, `LoomMenu`, `CartographyTableMenu`, `SmithingMenu`, `StonecutterMenu` (and the stonecutter recipes in `update_recipes`).
 
-- [ ] **CartographyTableBlock** (1) - `getMenuProvider`, `useWithoutItem`  
+- [x] **CartographyTableBlock** (1) - `getMenuProvider`, `useWithoutItem`  
   cartography_table
-- [ ] **GrindstoneBlock** (1) - `canSurvive`, `getMenuProvider`, `getStateForPlacement`, `updateShape`, `useWithoutItem`  
+- [x] **GrindstoneBlock** (1) - `canSurvive`, `getMenuProvider`, `getStateForPlacement`, `updateShape`, `useWithoutItem`  
   grindstone
-- [ ] **LoomBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
+- [x] **LoomBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
   loom
-- [ ] **SmithingTableBlock** (1) - `getMenuProvider`, `useWithoutItem`  
+- [x] **SmithingTableBlock** (1) - `getMenuProvider`, `useWithoutItem`  
   smithing_table
-- [ ] **StonecutterBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
+- [x] **StonecutterBlock** (1) - `getMenuProvider`, `getStateForPlacement`, `useWithoutItem`  
   stonecutter
 
 ## 9. Block entities: containers (42 of 49 blocks)

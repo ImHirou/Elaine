@@ -41,7 +41,8 @@ RECIPE_GROUPS = [
     ("Brewing stand", r"^brewing$"),
 ]
 # What the generator turns into tables the server crafts and cooks with (gen_game.Recipes.build).
-RECIPES_MADE = {"minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:crafting_transmute", *gen_game.COOKING}
+RECIPES_MADE = {"minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:crafting_transmute", *gen_game.COOKING,
+                "minecraft:stonecutting", "minecraft:smithing_transform", "minecraft:smithing_trim"}
 
 
 def recipes(vanilla) -> tuple[list[str], list[list]]:
@@ -181,7 +182,7 @@ QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInsta
 # here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
 ITEM_CLASSES = {
     "SpawnEggItem": ("part", "Sets no spawner yet."),  # a spawner's block entity is the tag it came with
-    "MapItem": ("part", "Marks no banner, and is not enlarged or locked yet."),
+    "MapItem": ("part", "Marks no banner."),
     "FlintAndSteelItem": ("part", "Lights candles and TNT; no fire yet."),
     "FireChargeItem": ("part", "Lights candles and TNT; no fire yet."),
     "EnderpearlItem": ("part", "A flying pearl keeps no chunk loaded."),
@@ -212,7 +213,6 @@ ITEM_CLASSES = {
     "FishingRodItem": ("todo", "No fishing yet."),
     "WritableBookItem": ("todo", "Is not written in yet."),
     "WrittenBookItem": ("todo", "Does not open yet."),
-    "EmptyMapItem": ("todo", "Makes no map yet."),
     "LeadItem": ("todo", "Leashes nothing yet."),
     "NameTagItem": ("todo", "Names nothing yet."),
     "KnowledgeBookItem": ("todo", "No recipe book yet."),

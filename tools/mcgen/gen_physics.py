@@ -98,7 +98,8 @@ HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideB
                 "LayeredCauldronBlock": "kInsideCauldron", "LavaCauldronBlock": "kInsideLavaCauldron",
                 "BaseFireBlock": "kInsideFire"}           # (fire and soul fire: phys tells them apart by the state)
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
-CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "HoneyBlock", "CrossCollisionBlock", "WallBlock",
+CONSTANT_COLLISION_SHAPE = {"SoulSandBlock", "MudBlock", "GrindstoneBlock",  # (the shape of its state)
+                            "HoneyBlock", "CrossCollisionBlock", "WallBlock",
                             "SkullBlock",              # (a piglin's head is wider: by its type, a field of the block)
                             "WallHangingSignBlock",    # (the plank it hangs from, by its axis)
                             "FenceGateBlock",          # (none while it is open, by its axis shut)

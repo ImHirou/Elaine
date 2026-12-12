@@ -1765,6 +1765,19 @@ struct RenameItem {
     }
 };
 
+// ServerboundContainerButtonClickPacket: a button of the open menu - a stonecutter's recipe, a loom's pattern
+// (ByteBufCodecs.CONTAINER_ID, VAR_INT).
+struct ContainerButtonClick {
+    u32 container_id;
+    i32 button;
+    static ContainerButtonClick decode(Reader& r) {
+        ContainerButtonClick p;
+        p.container_id = r.varint();
+        p.button = static_cast<i32>(r.varint());
+        return p;
+    }
+};
+
 // ServerboundContainerSlotStateChangedPacket: a slot of a crafter is shut, or opened.
 struct ContainerSlotStateChanged {
     u32 slot;

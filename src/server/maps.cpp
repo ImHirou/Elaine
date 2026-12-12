@@ -26,6 +26,7 @@
 #include "worldgen/structure.hpp"
 
 #include PROTO_GEN_LOOT_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
@@ -303,6 +304,95 @@ u32 Game::new_map(i32 x, i32 z, u32 scale) {
     map.scale = static_cast<u8>(scale);
     return id;
 }
+
+// The stack that names map `id` (MapItem.create: a filled map with a MAP_ID).
+static ItemStack map_stack(u32 id, item::PatchId base = 0) {
+    item::PatchBuilder patch(base);
+    patch.erase(item::component::kMapPostProcessing);
+    u8 number[16];  // (put_varint stores eight bytes, whatever the number's length)
+    patch.set(item::component::kMapId, {number, static_cast<usize>(put_varint(number, id) - number)});
+    item::PatchId made = 0;
+    return patch.build(made) == item::Verdict::kOk ? ItemStack(gen::item::kFilledMap, 1, made) : ItemStack();
+}
+
+// EmptyMapItem.use: one empty map less, and a map of where its holder stands - a block a point, its holder on
+// it while it is within the map ("MapItem.create(level, x, z, 0, true, false)") - in the hand that is empty now,
+// else among what the holder carries, else at its feet.
+Game::Used Game::use_empty_map(u32 pi, u32 hand) {
+    Player& p = players_[pi];
+    consume(pi, hand);
+    entity_sound(ents_.slot[pi], gen::sound::kUiCartographyTableTakeResult, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    const u32 id = new_map(static_cast<i32>(std::floor(ents_.x[pi])), static_cast<i32>(std::floor(ents_.z[pi])), 0);
+    maps_[id]->unlimited = false;
+    ItemStack map = map_stack(id);
+    ItemStack& held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
+    if (held.empty()) {  // "SUCCESS.heldItemTransformedTo(map)"
+        held = std::move(map);
+    } else if (ItemStack copy = map; !p.menu.inv.add(-1, copy, p.instabuild())) {
+        drop(pi, std::move(map), false, false);
+    }
+    touch_inventory(pi);
+    return Used::kSuccess;
+}
+
+// MapItem.getSavedData(stack, level), for a cartography table: what it asks of the map a stack names.
+bool Game::map_facts(const ItemStack& stack, u8& scale, bool& locked) const {
+    const i32 id = map_id_of(stack);
+    if (id < 0) return false;
+    scale = maps_[static_cast<u32>(id)]->scale;
+    locked = maps_[static_cast<u32>(id)]->locked;
+    return true;
+}
+
+// MapItem.onCraftedPostProcess: a map that a cartography table marked (MAP_POST_PROCESSING) becomes what the
+// mark says, under the next number - lockMap: MapItemSavedData.locked(), the same map with its colours and its
+// marks, which nobody draws on any more; scaleMap: scaled(), a blank map of the square around the old one's
+// middle, a size larger. The mark is taken off whether there was a map to make another of or not.
+void Game::map_crafted(ItemStack& stack) {
+    if (stack.empty() || stack.info().kind != gen::item_kind::kMap || !stack.has_patch()) return;
+    const item::Patches::Found mark = item::patches().find(stack.patch(), item::component::kMapPostProcessing);
+    if (mark.state != item::Patches::State::kSet) return;
+    u32 how = 0;
+    get_varint_slow(mark.value.data(), mark.value.data() + mark.value.size(), how);
+    const i32 old = map_id_of(stack);
+    const u32 count = stack.count();
+    if (old < 0) {
+        item::PatchBuilder patch(stack.patch());
+        patch.erase(item::component::kMapPostProcessing);
+        item::PatchId made = 0;
+        if (patch.build(made) == item::Verdict::kOk) stack = ItemStack(stack.item(), count, made);
+        return;
+    }
+    // (new_map may move maps_: what the old one is, is read first)
+    const MapData& from = *maps_[static_cast<u32>(old)];
+    const i32 x = from.center_x, z = from.center_z;
+    const u8 scale = from.scale;
+    const bool tracking = from.tracking, unlimited = from.unlimited;
+    u32 id;
+    if (how == 0) {  // MapPostProcessing.LOCK
+        id = new_map(x, z, scale);
+        MapData& to = *maps_[id];
+        const MapData& was = *maps_[static_cast<u32>(old)];
+        to.center_x = x, to.center_z = z;
+        to.locked = true;
+        to.decorations = was.decorations;
+        std::copy_n(was.colors, sizeof was.colors, to.colors);
+    } else {  // SCALE: "createFresh(centerX, centerZ, clamp(scale + 1, 0, 4), ...)"
+        id = new_map(x, z, std::min<u32>(scale + 1u, 4));
+    }
+    maps_[id]->tracking = tracking;
+    maps_[id]->unlimited = unlimited;
+    ItemStack made = map_stack(id, stack.patch());
+    if (!made.empty()) {
+        made.set_count(count);
+        stack = std::move(made);
+    }
+}
+
+bool Game::menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked) {
+    return static_cast<Game*>(game)->map_facts(map, scale, locked);
+}
+void Game::menu_crafted(void* game, ItemStack& stack) { static_cast<Game*>(game)->map_crafted(stack); }
 
 // What the world's directory has of maps (<dir>/maps/<id>.bin: a version, where the map lies and
 // what it is, its colours). Read when the server starts; a file that is not a map's is passed over.

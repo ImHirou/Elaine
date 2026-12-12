@@ -340,6 +340,22 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
         dirty_[pi] |= kEquipDirty;
         return;
     }
+    // EmptyMapItem.use: a map of where its holder stands, by anybody who is no spectator.
+    if (kind == gen::item_kind::kEmptyMap) {
+        if (p.spectator() || on_cooldown(p, held)) return;
+        const u32 before = held.count();
+        const u32 item_before = held.item();
+        use_empty_map(pi, u.hand);
+        // ServerPlayerGameMode.useItem: another stack in the hand, or one less of it - the whole menu is told anew.
+        const ItemStack& now = u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand];
+        if (now.count() != before || now.item() != item_before)
+            p.menu.send_all(out(pi), p.threshold, containers(p));
+        else
+            p.menu.send_changes(out(pi), p.threshold);
+        swing(pi, u.hand, {}, false);
+        dirty_[pi] |= kEquipDirty;
+        return;
+    }
     // (A bucket and an egg both ask Player.mayUseItemAt of what they look at,
     // and FAIL: who may not build uses neither.)
     if (!p.may_build()) return;

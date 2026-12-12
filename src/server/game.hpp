@@ -222,7 +222,8 @@ class Game {
         u32 container_counter = 0;
         proto::BlockPos open_pos{};
         u32 open_data[2] = {kNone, kNone};
-        bool open_counted = false;  // ...and whether they count it among their openers (startOpen: not a spectator)
+        u64 take_sound_tick = kNever;  // a station's lastSoundTime: the tick its menu last sounded a result taken
+        bool open_counted = false;     // ...and whether they count it among their openers (startOpen: not a spectator)
         // What is on disk of this player (save_player): the tick it was last looked at for
         // saving, and a hash of the bytes that were written then.
         u64 saved_tick = 0;
@@ -497,6 +498,14 @@ class Game {
     void on_container_click(u32 pi, const proto::sb::ContainerClick& c);
     void on_container_close(u32 pi);
     void on_container_slot_state(u32 pi, const proto::sb::ContainerSlotStateChanged& s);
+    // The menus without a block entity: server/stations.cpp.
+    static constexpr u32 kStationCount = 5;
+    void on_container_button(u32 pi, const proto::sb::ContainerButtonClick& c);
+    static const char* station_title(u32 station);  // its block's CONTAINER_TITLE, a translation key
+    static bool station_kind(u32 block_kind);
+    static u32 station_block_kind(Menu::Kind menu);
+    Used use_station(u32 pi, proto::BlockPos pos, u32 kind, u32 hand);
+    void station_effect(u32 pi, const Effect& fx);
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
@@ -530,7 +539,9 @@ class Game {
     bool swing(u32 pi, u32 hand, proto::Swing how, bool to_self);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
-    Menu::Ctx menu_ctx(u32 pi) { return {players_[pi].instabuild(), effects_, containers(players_[pi]), players_[pi].xp.level}; }
+    Menu::Ctx menu_ctx(u32 pi) {
+        return {players_[pi].instabuild(), effects_, containers(players_[pi]), players_[pi].xp.level, &menu_world_};
+    }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
     u64 random() {  // xorshift64*: for what vanilla draws from an entity's RandomSource
@@ -1852,6 +1863,13 @@ class Game {
                    u32 size = Chest::kSlots, bool one = false);
     ItemStack loot_map(const ItemStack& stack, u32 row, u32 answer, MapWork& work);
     i32 map_id_of(const ItemStack& stack) const;
+    Used use_empty_map(u32 pi, u32 hand);
+    // What a cartography table's menu asks (MenuWorld): of a map, and to make the map a result was marked to be.
+    bool map_facts(const ItemStack& stack, u8& scale, bool& locked) const;
+    void map_crafted(ItemStack& stack);
+    static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
+    static void menu_crafted(void* game, ItemStack& stack);
+    MenuWorld menu_world_{this, &Game::menu_map_facts, &Game::menu_crafted};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();
@@ -2162,6 +2180,7 @@ class Game {
     std::vector<Falling> falling_;    // by entity slot
     std::vector<u32> falling_slots_;  // the falling blocks there are: what a block being placed, or an explosion, looks through
     // Menu titles, as the text components vanilla sends (text::transcode), and update_recipes.
+    std::vector<u8> title_stations_[kStationCount];
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_anvil_, title_barrel_,
         title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_;
     base::ByteBuf recipes_frame_;

@@ -1090,8 +1090,11 @@ Known differences: a point whose chunk is not loaded is not drawn (vanilla's `le
 loads it - a map does not make this server generate terrain); ice that forms and snow that falls
 are not this server's yet, so a map of a cold place shows water where vanilla's comes to show ice;
 a chest whose chunk is unloaded while its search is out is filled at the next click by a new
-search, which passes over what the first one found; and nothing makes any other map (an empty
-map used, a cartography table), hangs one in a frame or marks one with a banner.
+search, which passes over what the first one found; and nothing hangs a map in a frame or marks one
+with a banner. An empty map that is used makes a map of where its holder stands (`Game::use_empty_map`);
+a cartography table makes one larger or locks it: its menu only marks the result (`map_post_processing`),
+and the stack that is taken becomes the new map (`Game::map_crafted`, asked through `server::MenuWorld` -
+the one thing a menu asks of the game).
 
 `Game::set_block` is the one door every block change of the game goes through, and the port of
 what `LevelChunk.setBlockState` and `Level.setBlock` do around a change: the old block's block
@@ -1325,8 +1328,9 @@ differs:
   the tick's other entity updates (the tracker's one deliberate difference, as for items);
 - vanilla swings the arm twice for a click on a block (`handleUseItemOn`), we once - as for a
   placed block;
-- `update_recipes` at join carries the same nine property sets (which items a furnace takes...);
-  vanilla also lists the stonecutter's recipes there, which no block here can use yet;
+- `update_recipes` at join carries the same nine property sets (which items a furnace takes...)
+  and the stonecutter's recipes, byte for byte (a client lists them itself: the server is sent
+  the place of one among those of the input);
 - not sent at all, a known gap rather than a difference in what is sent: a player's footsteps.
   (A block breaking is seen and heard by the others: level event 2001; a block placed is heard
   by them: `BlockItem.place`'s sound.)

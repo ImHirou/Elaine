@@ -4,7 +4,9 @@
 //
 // A port of vanilla's (26.3) Inventory, AbstractContainerMenu, and the menus the server opens -
 // InventoryMenu (the player's own), ChestMenu, FurnaceMenu, CraftingMenu, AnvilMenu (an ItemCombinerMenu:
-// server/anvil.cpp) - with their slot classes (ResultSlot, FurnaceFuelSlot, FurnaceResultSlot, ArmorSlot) and the
+// server/anvil.cpp), and the menus of the other blocks that keep nothing (StonecutterMenu, LoomMenu,
+// GrindstoneMenu, SmithingMenu, CartographyTableMenu: "stations" here) - with their slot classes (ResultSlot,
+// FurnaceFuelSlot, FurnaceResultSlot, ArmorSlot) and the
 // ContainerSynchronizer of ServerPlayer folded in. Plain data and functions over it - no game
 // state, no packets beyond its own synchronisation - so that all of it runs in a unit test.
 // What a click does *outside* the menu (an item thrown into the world, the sound of armour
@@ -27,6 +29,11 @@
 //     furnace (39)    0 input, 1 fuel, 2 result, 3..29 inventory, 30..38 hotbar
 //     crafting (46)   0 result, 1..9 the grid, 10..36 inventory, 37..45 hotbar
 //     anvil (39)      0 what is worked on, 1 what is added, 2 result, 3..29 inventory, 30..38 hotbar
+//     stonecutter (38)  0 input, 1 result, then inventory and hotbar
+//     loom (40)         0 banner, 1 dye, 2 pattern, 3 result, ...
+//     grindstone (39)   0, 1 the two to grind, 2 result, ...
+//     smithing (40)     0 template, 1 base, 2 addition, 3 result, ...
+//     cartography (39)  0 map, 1 paper / empty map / glass pane, 2 result, ...
 //
 // Not here yet: what items do when clicked onto each other (bundles) - such a click is handled
 // like any other, and the slot packets that follow put the client right; the recipe book
@@ -40,6 +47,7 @@
 
 #include "base/buf.hpp"
 #include "item/stack.hpp"
+#include "item/stations.hpp"
 #include "server/block_entity.hpp"
 
 namespace server {
@@ -70,13 +78,22 @@ struct Effect {
         // AnvilMenu.onTake: the result was taken off the anvil that is open - the levels it cost go, and the
         // anvil is heard, or is the worse for it (ContainerLevelAccess.execute)
         kAnvilTaken,
+        // A station's result was taken (StonecutterMenu / LoomMenu / CartographyTableMenu's result slot, onTake):
+        // "level.playSound(null, pos, <its sound>, BLOCKS, 1, 1)" at its block - once a tick for one menu.
+        kTakeSound,
+        kLevelEvent,  // SmithingMenu.onTake: "level.levelEvent(1044, pos, 0)" at its block
+        // GrindstoneMenu's result slot, onTake: experience for what was ground off (`value`: what the enchantments
+        // cost - half of it and up to as much again lies at the block), and level event 1042
+        kGrindstoneTaken,
     };
     Kind kind;
     bool thrown = false;     // kDrop: thrown from the hand (the item remembers who threw it)
     bool predicted = false;  // kDrop: the client has already swung its arm (Prediction.PREDICTED)
     u8 slot = 0;             // kInventorySlot: inventory index. kSetSlot: container id
-    u16 value = 0;           // kEquipSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels
-    ItemStack stack;         // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
+    // kEquipSound, kTakeSound: sound_event id. kSetSlot: the menu's new state id. kAnvilTaken: the levels.
+    // kLevelEvent: which. kGrindstoneTaken: what was ground off cost
+    u16 value = 0;
+    ItemStack stack;  // kDrop: what; kInventorySlot, kSetSlot: what the slot holds at that moment
 
     static Effect drop(ItemStack s, bool thrown_from_hand, bool client_predicted) {
         return {kDrop, thrown_from_hand, client_predicted, 0, 0, std::move(s)};
@@ -89,6 +106,7 @@ struct Effect {
     static Effect anvil_taken(i32 cost) {
         return {kAnvilTaken, false, false, 0, static_cast<u16>(std::clamp(cost, 0, 0xFFFF)), {}};
     }
+    static Effect station(Kind kind, u32 value) { return {kind, false, false, 0, static_cast<u16>(value), {}}; }
     static Effect set_slot(u32 container, u32 state, ItemStack now) {
         return {kSetSlot, false, false, static_cast<u8>(container), static_cast<u16>(state), std::move(now)};
     }
@@ -123,18 +141,40 @@ struct Containers {
     Chest* crafter = nullptr;                  // CrafterMenu: the crafter whose nine stacks chest[0] is
 };
 
+// What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table.
+struct MenuWorld {
+    void* game = nullptr;
+    // MapItem.getSavedData(stack, level): false for a stack whose map there is none of.
+    bool (*map_facts)(void* game, const ItemStack& map, u8& scale, bool& locked) = nullptr;
+    // Item.onCraftedBy(stack, player) - MapItem's: the map a stack was marked to become (MAP_POST_PROCESSING).
+    void (*crafted)(void* game, ItemStack& stack) = nullptr;
+};
+
 class Menu {
   public:
     static constexpr u32 kContainerId = 0;  // of the player's own menu
 
     // Which menu is open (AbstractContainerMenu's subclasses).
-    enum class Kind : u8 { kInventory, kChest, kFurnace, kCrafting, kAnvil };
+    enum class Kind : u8 {
+        kInventory,
+        kChest,
+        kFurnace,
+        kCrafting,
+        kAnvil,
+        kStonecutter,
+        kLoom,
+        kGrindstone,
+        kSmithing,
+        kCartography
+    };
+    static constexpr bool station(Kind k) { return k >= Kind::kStonecutter; }
 
     struct Ctx {
         bool creative;  // hasInfiniteMaterials() / isCreative()
         Effects& fx;
         Containers c = {};
         i32 level = 0;  // Player.experienceLevel: what an anvil's result may cost
+        const MenuWorld* w = nullptr;
     };
 
     Inventory inv;
@@ -178,6 +218,9 @@ class Menu {
     // AbstractContainerMenu.clicked. False where vanilla's code runs into an exception (a slot
     // index it never checked): the sender is to be disconnected.
     bool click(i32 slot, i32 button, u32 input, const Ctx& cx);
+    // AbstractContainerMenu.clickMenuButton: a recipe of the stonecutter, a pattern of the loom. True if the menu
+    // took it (and is to say what changed).
+    bool button(i32 id, const Ctx& cx);
     // handleSetCreativeModeSlot: Slot.setByPlayer on a slot of the player's own menu, whichever
     // menu is open; the client has the stack already.
     void set_creative(i32 slot, ItemStack stack, const Ctx& cx);
@@ -227,7 +270,22 @@ class Menu {
     // (kShown: NonInteractiveResultSlot - what a crafter would make, to look at.)
     // (kCombine, kCombined: an ItemCombinerMenu's input slots, whose every change makes the result anew, and its
     // result slot, which gives only what its taker can pay for.)
-    enum class SlotKind : u8 { kResult, kCraft, kArmor, kPlain, kOffhand, kInput, kFuel, kOutput, kShown, kCombine, kCombined };
+    // (kStationIn, kStationOut: what a station is given, and what it makes of that.)
+    enum class SlotKind : u8 {
+        kResult,
+        kCraft,
+        kArmor,
+        kPlain,
+        kOffhand,
+        kInput,
+        kFuel,
+        kOutput,
+        kShown,
+        kCombine,
+        kCombined,
+        kStationIn,
+        kStationOut
+    };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a
     // drag.
@@ -260,12 +318,18 @@ class Menu {
     bool try_remove(i32 slot, u32 amount, u32 max_amount, const Ctx& cx, ItemStack& taken);  // Slot.tryRemove
     ItemStack safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx);                // Slot.safeTake
     ItemStack safe_insert(i32 slot, ItemStack input, u32 amount, const Ctx& cx);             // Slot.safeInsert
-    void on_take(i32 slot, const Ctx& cx);                                                   // Slot.onTake
+    void on_take(i32 slot, const Ctx& cx, ItemStack* taken = nullptr);                       // Slot.onTake(player, taken)
     bool quick_replace(i32 slot, const ItemStack& s) const;  // canItemQuickReplace(slot, stack, true)
     void equip_hook(u32 equip_slot, const ItemStack& old, const ItemStack& now, const Ctx& cx);  // LivingEntity.onEquipItem
     void grid_changed(const Ctx& cx);   // slotsChanged(craftSlots): CraftingMenu.slotChangedCraftingGrid
     void anvil_changed(const Ctx& cx);  // slotsChanged(inputSlots): AnvilMenu.createResult (server/anvil.cpp)
     void anvil_taken(const Ctx& cx);    // AnvilMenu.onTake
+    // The slotsChanged of a station: what its inputs make now.
+    void station_changed(const Ctx& cx);
+    void loom_changed();
+    void cartography_changed(const Ctx& cx);
+    void stonecutter_result();  // StonecutterMenu.setupResultSlot(selectedRecipeIndex)
+    bool has_data() const { return kind_ == Kind::kStonecutter || kind_ == Kind::kLoom || kind_ == Kind::kSmithing; }
 
     bool move_to(ItemStack& stack, i32 first, i32 end, bool backwards, const Ctx& cx);  // moveItemStackTo
     ItemStack quick_move(i32 slot, const Ctx& cx);                                      // quickMoveStack
@@ -284,7 +348,7 @@ class Menu {
     ItemStack shown_;         // the last slot of a CrafterMenu
     Containers c_;            // of the operation in progress, or of the last one
     ItemStack result_;        // slot 0 of the player's own menu
-    ItemStack table_[9];      // the 3x3 grid of an open CraftingMenu, row by row
+    ItemStack table_[9];      // the 3x3 grid of an open CraftingMenu, row by row - or what a station was given
     ItemStack table_result_;  // ...and its result slot
     // An open AnvilMenu: inputSlots, resultSlots, cost, repairItemCountCost, onlyRenaming, itemName (null until
     // the client names one).
@@ -294,6 +358,12 @@ class Menu {
     u32 anvil_repair_count_ = 0;
     bool anvil_only_renaming_ = false, anvil_named_ = false;
     std::string anvil_name_;
+    // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
+    // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
+    i32 data_ = 0;
+    u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
+    u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
+    u8 pattern_count_ = 0;
     ItemStack own_carried_;  // the cursor of the player's own menu while another one is open
     Sync own_;               // of the player's own menu
     Sync open_;              // of the chest, furnace or crafting menu that is open

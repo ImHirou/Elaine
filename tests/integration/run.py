@@ -2382,7 +2382,9 @@ def chest(srv: Server):
         cl.send("player_loaded")
     settle(a, b)
     # The join told the client what a furnace takes (update_recipes): nine property sets.
-    assert len(a.recipe_sets) == 9 and a.stonecutter_recipes == 0
+    # ...and what a stonecutter cuts: an ingredient and what it gives, recipe by recipe.
+    assert len(a.recipe_sets) == 9 and a.stonecutter_recipes == len(a.stonecutter_list) > 300
+    assert ([I["kAndesite"]], (I["kAndesiteSlab"], 2, {})) in a.stonecutter_list
     assert {I["kCobblestone"], I["kIronOre"], I["kOakLog"]} <= a.recipe_sets["minecraft:furnace_input"]
     assert I["kDirt"] not in a.recipe_sets["minecraft:furnace_input"]
 
@@ -16653,6 +16655,351 @@ def a_decorated_pot(srv: Server):
     assert after(a, "summon snowball 12.5 -58.0 11.5 {Motion:[0.0d,-0.5d,0.0d]}", lambda ch: ch.get(at) == AIR, ticks=20)
     settle(a)
     assert not lying("kDecoratedPot") and not lying("kBrick") and [st[1] for st in lying("kStone")] == [1]
+
+
+# ----------------------------------------------------------------------------- the menus without a block entity
+#
+# StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu (server/stations.cpp, server/inventory.cpp "stations").
+# A station's window: its inputs, its result, then the inventory's 27 and the hotbar's 9 - `inv(w, slot)` is the
+# window's slot for a slot of the player's own menu.
+
+def open_station(c: Client, block: str, ground: tuple = (8, -61, 10)) -> tuple:
+    """Place `block` on the ground with hotbar slot 0 and click it: (its position, the state it was placed as)."""
+    pos = (ground[0], ground[1] + 1, ground[2])
+    give(c, 36, I[block])
+    c.send("set_carried_item", struct.pack(">h", 0))
+    click(c, ground, 1, seq=1)
+    state = collect(c)[pos]
+    click(c, pos, 1, seq=2)
+    collect(c)
+    return pos, state
+
+
+def inv(w: dict, slot: int) -> int:
+    return w["base"] + slot - 9
+
+
+def menu_button(c: Client, index: int) -> None:
+    """ServerboundContainerButtonClickPacket: ByteBufCodecs.CONTAINER_ID, VAR_INT."""
+    c.send("container_button_click", varint(c.window["id"]) + varint(index))
+
+
+@test()
+def stonecutter(srv: Server):
+    """StonecutterMenu: the recipes of what lies in it are the client's to list (update_recipes); a button
+    chooses one, the result is cut one input at a time, a shift-click cuts all of it."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 37, I["kStone"], 3)
+    settle(c)
+    pos, state = open_station(c, "kStonecutter")
+    w = c.window
+    assert (w["type"], w["title"]) == ("kStonecutter", {"translate": "container.stonecutter"}) and len(w["slots"]) == 38
+    assert w["data"] == {0: 0}, w["data"]          # a DataSlot begins at 0
+    cuts = [made for ingredient, made in c.stonecutter_list if ingredient == [I["kStone"]]]
+    brick = cuts.index(plain("kStoneBricks"))
+    assert len(cuts) > 3 and brick > 0
+
+    menu_click(c, inv(w, 37), 0, PICKUP)
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert w["slots"][0] == plain("kStone", 3) and w["slots"][1] is None and w["data"][0] == -1   # setupRecipeList
+    mark = len(c.menu_log)
+    menu_button(c, brick)
+    settle(c)
+    assert c.menu_log[mark:] == [("container_set_slot", 1, plain("kStoneBricks")), ("container_set_data", 0, brick)], c.menu_log[mark:]
+    menu_button(c, brick)             # the one that is chosen already: nothing
+    menu_button(c, len(cuts))         # one there is none of: nothing
+    settle(c)
+    assert len(c.menu_log) == mark + 2, c.menu_log[mark:]
+
+    # One is taken: an input less, the result is there again, and the saw is heard at the block.
+    sounds = len(c.sounds)
+    menu_click(c, 1, 0, PICKUP)
+    settle(c)
+    assert c.cursor == plain("kStoneBricks") and w["slots"][:2] == [plain("kStone", 2), plain("kStoneBricks")], w["slots"][:2]
+    assert [(s[0], s[2]) for s in c.sounds[sounds:]] == [(mc.SOUND["kUiStonecutterTakeResult"], (pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5))]
+    menu_click(c, inv(w, 9), 0, PICKUP)
+    # A shift-click cuts the rest; with nothing left to cut, nothing is chosen.
+    menu_click(c, 1, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:2] == [None, None] and w["data"][0] == -1, (w["slots"][:2], w["data"])
+    assert sum(s[1] for s in w["slots"] if s and s[0] == I["kStoneBricks"]) == 3, w["slots"]
+
+    # What lies in it when it closes goes back to its player; a stone that is no stonecutter's is taken too.
+    give(c, 38, I["kDirt"], 2)
+    settle(c)
+    menu_click(c, inv(w, 38), 0, PICKUP)
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert w["slots"][0] == plain("kDirt", 2) and w["slots"][1] is None
+    close_window(c)
+    settle(c)
+    assert plain("kDirt", 2) in server_menu(c)
+
+    # Its block gone, the menu closes.
+    click(c, pos, 1, seq=3)
+    collect(c)
+    assert c.window["type"] == "kStonecutter"
+    dig(c, pos, seq=4)
+    assert collect(c)[pos] == 0 and c.window is None
+
+
+@test()
+def loom(srv: Server):
+    """LoomMenu: a banner and a dye offer the patterns no item is needed for; a pattern item offers its own, and
+    one alone is chosen by itself. The result is the banner with a layer more."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 37, I["kWhiteBanner"], 2)
+    give(c, 38, I["kRedDye"], 2)
+    give(c, 39, I["kFlowerBannerPattern"])
+    settle(c)
+    pos, state = open_station(c, "kLoom")
+    w = c.window
+    assert (w["type"], w["title"]) == ("kLoom", {"translate": "container.loom"}) and len(w["slots"]) == 40
+    assert w["data"] == {0: 0}
+    patterns, red = mc.load_registry("banner_pattern"), 14      # DyeColor.RED
+
+    menu_click(c, inv(w, 37), 0, PICKUP)
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert w["slots"][0] == plain("kWhiteBanner", 2) and w["data"][0] == -1 and w["slots"][3] is None
+    menu_click(c, inv(w, 38), 0, PICKUP)
+    menu_click(c, 1, 0, PICKUP)
+    settle(c)
+    assert w["slots"][1] == plain("kRedDye", 2) and w["data"][0] == -1 and w["slots"][3] is None    # nothing is chosen
+    menu_button(c, 2)                 # the third of #no_item_required
+    settle(c)
+    woven = (I["kWhiteBanner"], 1, {"kBannerPatterns": [(patterns.index("minecraft:square_top_left"), red)]})
+    assert w["slots"][3] == woven and w["data"][0] == 2, (w["slots"][3], w["data"])
+    menu_button(c, 32)                # the tag has thirty-two
+    settle(c)
+    assert w["data"][0] == 2
+
+    # Taken: a banner and a dye less - and the same again of what is left.
+    sounds = len(c.sounds)
+    menu_click(c, 3, 0, PICKUP)
+    settle(c)
+    assert c.cursor == woven and w["slots"][:4] == [plain("kWhiteBanner"), plain("kRedDye"), None, woven], w["slots"][:4]
+    assert [s[0] for s in c.sounds[sounds:]] == [mc.SOUND["kUiLoomTakeResult"]]
+    menu_click(c, inv(w, 9), 0, PICKUP)
+    # A pattern item: its one pattern is the one.
+    menu_click(c, inv(w, 39), 0, PICKUP)
+    menu_click(c, 2, 0, PICKUP)
+    settle(c)
+    flower = (I["kWhiteBanner"], 1, {"kBannerPatterns": [(patterns.index("minecraft:flower"), red)]})
+    assert w["slots"][3] == flower and w["data"][0] == 0, (w["slots"][3], w["data"])
+    menu_click(c, 3, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:4] == [None, None, plain("kFlowerBannerPattern"), None] and w["data"][0] == -1, (w["slots"][:4], w["data"])
+    assert flower in w["slots"]
+    # A banner that has a layer goes back in, and gets its second on top; a dye is no banner.
+    at = w["slots"].index(woven)
+    menu_click(c, at, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][0] == woven and w["slots"][at] is None
+    close_window(c)
+    settle(c)
+    assert woven in server_menu(c) and plain("kFlowerBannerPattern") in server_menu(c)
+
+
+@test()
+def grindstone(srv: Server):
+    """GrindstoneMenu: one stack loses what is no curse, two of one item are repaired into one; what was ground off
+    lies at the block as experience. The block is placed as a lever is: on the face its placer looks at."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    look(c, 0.0, DOWN)
+    give_stack(c, 37, "kIronPickaxe", {**enchantments(efficiency=3, vanishing_curse=1), "kDamage": varint(100)})
+    give_stack(c, 38, "kIronPickaxe", {"kDamage": varint(200)})
+    give(c, 39, I["kStone"])
+    settle(c)
+    pos, state = open_station(c, "kGrindstone")
+    # face (floor, wall, ceiling) x facing (north, south, west, east); the default is on a wall, to the north.
+    assert state == mc.BLOCK["kGrindstone"] - 4 + 1, state      # on the floor, facing as its placer does: south
+    w = c.window
+    assert (w["type"], w["title"]) == ("kGrindstone", {"translate": "container.grindstone_title"}) and len(w["slots"]) == 39
+    assert w["data"] == {}
+    curse, efficiency = ENCHANTMENT["minecraft:vanishing_curse"], ENCHANTMENT["minecraft:efficiency"]
+
+    menu_click(c, inv(w, 39), 0, PICKUP)       # a stone: nothing a grindstone takes
+    menu_click(c, 0, 0, PICKUP)
+    menu_click(c, inv(w, 39), 0, PICKUP)
+    menu_click(c, inv(w, 37), 0, PICKUP)
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert w["slots"][0][2] == {"kEnchantments": {efficiency: 3, curse: 1}, "kDamage": 100}, w["slots"][0]
+    # The curse stays, and with it a cost of working on the pickaxe again.
+    assert w["slots"][2] == (I["kIronPickaxe"], 1, {"kEnchantments": {curse: 1}, "kDamage": 100, "kRepairCost": 1}), w["slots"][2]
+    menu_click(c, inv(w, 38), 0, PICKUP)
+    menu_click(c, 1, 0, PICKUP)
+    settle(c)
+    # 250 of durability: 150 and 50 are left, and a twentieth more - 38 short of whole.
+    assert w["slots"][2] == (I["kIronPickaxe"], 1, {"kEnchantments": {curse: 1}, "kDamage": 38, "kRepairCost": 1}), w["slots"][2]
+
+    events = len(c.level_events)
+    menu_click(c, 2, 0, PICKUP)
+    settle(c)
+    assert c.cursor[2]["kDamage"] == 38 and w["slots"][:3] == [None, None, None], w["slots"][:3]
+    assert [e[:3] for e in c.level_events[events:]] == [(1042, pos, 0)], c.level_events[events:]
+    # Efficiency III costs 21 at the least: 11 points, and up to 10 more.
+    for _ in range(40):          # (orbs of several sizes, picked up one every other tick)
+        if c.xp and c.xp[1] >= 11:
+            break
+        settle(c)
+    settle(c, ticks=12)
+    assert 11 <= c.xp[1] <= 21, c.xp
+    close_window(c)
+    settle(c)
+    assert c.window is None
+
+
+@test()
+def smithing_table(srv: Server):
+    """SmithingMenu: the first recipe whose three ingredients take the three stacks - a transform keeps what the
+    base was, a trim puts the pattern of the template on it in the material of the addition; three stacks that make
+    nothing are told (hasRecipeError)."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 37, I["kNetheriteUpgradeSmithingTemplate"], 2)
+    give_stack(c, 38, "kDiamondAxe", {"kDamage": varint(7)})
+    give(c, 39, I["kNetheriteIngot"], 2)
+    give(c, 40, I["kIronChestplate"])
+    give(c, 41, I["kCoastArmorTrimSmithingTemplate"])
+    give(c, 42, I["kStone"])
+    settle(c)
+    pos, state = open_station(c, "kSmithingTable")
+    w = c.window
+    assert (w["type"], w["title"]) == ("kSmithing", {"translate": "container.upgrade"}) and len(w["slots"]) == 40
+    assert w["data"] == {0: 0}
+
+    menu_click(c, inv(w, 42), 0, PICKUP)       # a stone is nothing any of the three slots takes
+    for slot in (0, 1, 2):
+        menu_click(c, slot, 0, PICKUP)
+    menu_click(c, inv(w, 42), 0, PICKUP)
+    for k in range(3):
+        menu_click(c, inv(w, 37 + k), 0, PICKUP)
+        menu_click(c, k, 0, PICKUP)
+    settle(c)
+    assert w["slots"][:3] == [plain("kNetheriteUpgradeSmithingTemplate", 2), (I["kDiamondAxe"], 1, {"kDamage": 7}),
+                              plain("kNetheriteIngot", 2)], w["slots"][:3]
+    assert w["slots"][3] == (I["kNetheriteAxe"], 1, {"kDamage": 7}) and w["data"][0] == 0, (w["slots"][3], w["data"])
+    events = len(c.level_events)
+    menu_click(c, 3, 0, PICKUP)
+    settle(c)
+    assert c.cursor == (I["kNetheriteAxe"], 1, {"kDamage": 7})
+    assert w["slots"][:4] == [plain("kNetheriteUpgradeSmithingTemplate"), None, plain("kNetheriteIngot"), None], w["slots"][:4]
+    assert [e[:3] for e in c.level_events[events:]] == [(1044, pos, 0)], c.level_events[events:]
+    menu_click(c, inv(w, 9), 0, PICKUP)
+
+    # A chestplate under the template of netherite: three stacks, no recipe.
+    menu_click(c, inv(w, 40), 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][1] == plain("kIronChestplate") and w["slots"][3] is None and w["data"][0] == 1, (w["slots"][:4], w["data"])
+    # ...and under the coast's: a trim of netherite.
+    menu_click(c, 0, 0, QUICK_MOVE)
+    menu_click(c, inv(w, 41), 0, QUICK_MOVE)
+    settle(c)
+    materials, trims = mc.load_registry("trim_material"), mc.load_registry("trim_pattern")
+    trimmed = (I["kIronChestplate"], 1, {"kTrim": (materials.index("minecraft:netherite"), trims.index("minecraft:coast"))})
+    assert w["slots"][0] == plain("kCoastArmorTrimSmithingTemplate") and w["slots"][3] == trimmed and w["data"][0] == 0, (w["slots"][:4], w["data"])
+    menu_click(c, 3, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:4] == [None, None, None, None] and trimmed in w["slots"] and w["data"][0] == 0, (w["slots"][:4], w["data"])
+    # The same trim again makes nothing: the chestplate has it.
+    give(c, 37, I["kCoastArmorTrimSmithingTemplate"])
+    give(c, 38, I["kNetheriteIngot"])
+    settle(c)
+    for slot in (w["slots"].index(trimmed), inv(w, 37), inv(w, 38)):
+        menu_click(c, slot, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][1] == trimmed and w["slots"][3] is None and w["data"][0] == 1, (w["slots"][:4], w["data"])
+    close_window(c)
+    settle(c)
+    assert trimmed in server_menu(c)
+
+
+@test()
+def cartography_table(srv: Server):
+    """EmptyMapItem.use makes a map of where its holder stands; CartographyTableMenu marks a copy of a map to be
+    made larger (paper) or locked (a pane of glass) - and what is taken is that map, under the next number - or
+    hands out two of it for an empty map."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    give(c, 37, I["kMap"], 3)
+    give(c, 38, I["kPaper"], 2)
+    give(c, 39, I["kGlassPane"])
+    c.send("set_carried_item", struct.pack(">h", 1))
+    settle(c)
+    heard = len(c.entity_sounds)
+    c.ignore.add("block_changed_ack")
+    c.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
+    settle(c)
+    # "playSound(null, player, UI_CARTOGRAPHY_TABLE_TAKE_RESULT, player.getSoundSource(), 1, 1)": its own, too
+    assert [s[:3] for s in c.entity_sounds[heard:]] == [(mc.SOUND["kUiCartographyTableTakeResult"], 7, c.entity_id)], c.entity_sounds[heard:]
+
+    def a_map(number: int, count: int = 1, **more) -> tuple:
+        return (I["kFilledMap"], count, {"kMapId": number, **more})
+
+    # A creative player keeps its empty maps; the map lies in the first slot that was free - and is told at once.
+    assert c.slots[36] == a_map(0) and server_menu(c)[36:38] == [a_map(0), plain("kMap", 3)], server_menu(c)[36:38]
+    assert (c.maps[0]["scale"], c.maps[0]["locked"]) == (0, False), c.maps
+    menu_click(c, 36, 0, PICKUP)
+    menu_click(c, 40, 0, PICKUP)
+    settle(c)
+    pos, state = open_station(c, "kCartographyTable")
+    w = c.window
+    assert (w["type"], w["title"]) == ("kCartographyTable", {"translate": "container.cartography_table"}) and len(w["slots"]) == 39
+    assert w["data"] == {}
+
+    menu_click(c, inv(w, 38), 0, QUICK_MOVE)       # paper: the lower slot's
+    menu_click(c, inv(w, 39), 0, QUICK_MOVE)       # a pane: the lower slot is taken
+    menu_click(c, inv(w, 40), 0, QUICK_MOVE)       # the map: the upper slot's
+    settle(c)
+    assert w["slots"][:2] == [a_map(0), plain("kPaper", 2)], w["slots"][:3]
+    assert w["slots"][2] == a_map(0, kMapPostProcessing=1), w["slots"][2]              # MapPostProcessing.SCALE
+    sounds = len(c.sounds)
+    menu_click(c, 2, 0, PICKUP)
+    settle(c)
+    assert c.cursor == a_map(1) and w["slots"][:3] == [None, plain("kPaper"), None], (c.cursor, w["slots"][:3])
+    assert [s[0] for s in c.sounds[sounds:]] == [mc.SOUND["kUiCartographyTableTakeResult"]]
+    # The larger map goes in: larger again with the paper, locked with the pane.
+    menu_click(c, 0, 0, PICKUP)
+    settle(c)
+    assert w["slots"][2] == a_map(1, kMapPostProcessing=1)
+    menu_click(c, 1, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][1] is None and w["slots"][2] is None
+    menu_click(c, inv(w, 39), 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:3] == [a_map(1), plain("kGlassPane"), a_map(1, kMapPostProcessing=0)], w["slots"][:3]   # LOCK
+    menu_click(c, 2, 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:3] == [None, None, None] and a_map(2) in w["slots"], w["slots"]
+    # Carried, a map is told to who carries it: the second is a size larger, the third is that one locked.
+    assert (c.maps[2]["scale"], c.maps[2]["locked"]) == (1, True), {k: (m["scale"], m["locked"]) for k, m in c.maps.items()}
+    # A locked map is not made larger; an empty map makes two of it.
+    locked = w["slots"].index(a_map(2))
+    menu_click(c, locked, 0, QUICK_MOVE)
+    menu_click(c, w["slots"].index(plain("kPaper")), 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:3] == [a_map(2), plain("kPaper"), None], w["slots"][:3]
+    menu_click(c, 1, 0, QUICK_MOVE)
+    menu_click(c, inv(w, 37), 0, QUICK_MOVE)
+    settle(c)
+    assert w["slots"][:3] == [a_map(2), plain("kMap", 3), a_map(2, 2)], w["slots"][:3]
+    menu_click(c, 2, 0, PICKUP)
+    settle(c)
+    assert c.cursor == a_map(2, 2) and w["slots"][:3] == [None, plain("kMap", 2), None], (c.cursor, w["slots"][:3])
+    close_window(c)
+    settle(c)
+    assert a_map(2, 2) in server_menu(c) and plain("kMap", 2) in server_menu(c)
 
 
 def main() -> int:

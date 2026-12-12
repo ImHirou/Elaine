@@ -5,8 +5,9 @@
 //
 // A map is a square of 128 x 128 colours over a square of the world - a block a point at scale 0,
 // two at 1, sixteen at 4 - and marks on it: whoever carries it, and what the stack that names it
-// brought along (the cross of a treasure map). What is here is what a map out of a loot table
-// needs: nothing marks a map with a banner, hangs one in a frame, locks or enlarges one.
+// brought along (the cross of a treasure map). A map comes out of a loot table, of an empty map
+// that is used, or of a cartography table, which makes one larger or locks it (server/maps.cpp).
+// Nothing marks a map with a banner or hangs one in a frame.
 //
 // The pure half is here, so that it can be asked without a game; who carries what, the files and
 // the packets are the game's (server/maps.cpp).
