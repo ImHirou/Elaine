@@ -149,6 +149,18 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                 std::isfinite(read.rate))
                 out.time.clocks[i] = read;
         }
+        // The weather (WeatherData.CODEC's names): absent in a world from before there was any, which is
+        // then clear with a cycle that begins anew. Taken whole or not at all - a timer is no less than 0.
+        if (yyjson_val* weather = yyjson_obj_get(root, "weather"); yyjson_is_obj(weather)) {
+            const i64 clear = yyjson_get_sint(yyjson_obj_get(weather, "clear_weather_time"));
+            const i64 rain = yyjson_get_sint(yyjson_obj_get(weather, "rain_time"));
+            const i64 thunder = yyjson_get_sint(yyjson_obj_get(weather, "thunder_time"));
+            constexpr i64 kMost = 0x7fffffff;
+            if (clear >= 0 && clear <= kMost && rain >= 0 && rain <= kMost && thunder >= 0 && thunder <= kMost)
+                out.time.weather = {static_cast<i32>(clear), static_cast<i32>(rain), static_cast<i32>(thunder),
+                                    yyjson_get_bool(yyjson_obj_get(weather, "raining")),
+                                    yyjson_get_bool(yyjson_obj_get(weather, "thundering"))};
+        }
     }
     if (ok) {  // the maps: how many there are, and where they led
         if (yyjson_val* last = yyjson_obj_get(root, "last_map"); yyjson_is_int(last))
@@ -238,6 +250,12 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
         yyjson_mut_obj_add_bool(doc, clock, "paused", c.paused);
         yyjson_mut_obj_add(clocks, yyjson_mut_strncpy(doc, clock_name(i).data(), clock_name(i).size()), clock);
     }
+    yyjson_mut_val* weather = yyjson_mut_obj_add_obj(doc, root, "weather");
+    yyjson_mut_obj_add_int(doc, weather, "clear_weather_time", now.weather.clear_time);
+    yyjson_mut_obj_add_int(doc, weather, "rain_time", now.weather.rain_time);
+    yyjson_mut_obj_add_int(doc, weather, "thunder_time", now.weather.thunder_time);
+    yyjson_mut_obj_add_bool(doc, weather, "raining", now.weather.raining);
+    yyjson_mut_obj_add_bool(doc, weather, "thundering", now.weather.thundering);
     if (!info.sequences.empty()) {  // (a word as the long it is in vanilla's file)
         yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
         for (const WorldInfo::Sequence& s : info.sequences) {

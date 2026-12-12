@@ -21,15 +21,15 @@ is compared with a real vanilla server before it is called done.
 | Protocol 26.3          | Blocks (1222/1286)     | Mobs                 |
 | Encryption             | Items (198/529)        | Nether               |
 | Chunks & light         | Recipes (1342/2042)    | The End              |
-| World saving           | Commands (35)          | Weather              |
-| Anvil worldtype import | Block entities (19/49) | Vehicles             |
-| Physics                | Enchantments (32/43)   | Brewing & enchanting |
-| Entity tracking        | Projectiles (5/14)     | Advancements         |
-| Inventory              |                        | Secure chat          |
-| Fluids                 |                        | Lua plugins          |
-| Game modes             |                        | Proxy support        |
-| Combat                 |                        | Whitelist & bans     |
-| Mob effects            |                        | RCON                 |
+| World saving           | Commands (36)          | Vehicles             |
+| Anvil worldtype import | Block entities (19/49) | Brewing & enchanting |
+| Physics                | Enchantments (32/43)   | Advancements         |
+| Entity tracking        | Projectiles (5/14)     | Secure chat          |
+| Inventory              | Weather (7/13)         | Lua plugins          |
+| Fluids                 |                        | Proxy support        |
+| Game modes             |                        | Whitelist & bans     |
+| Combat                 |                        | RCON                 |
+| Mob effects            |                        |                      |
 | Attributes             |                        |                      |
 | Day & night            |                        |                      |
 | Chat                   |                        |                      |

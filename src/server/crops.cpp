@@ -14,7 +14,7 @@
 // (getRawBrightness(pos, 0)): it grows by night under an open sky.
 //
 // What is NOT here:
-//   * rain (FarmlandBlock.randomTick: Level.isRainingAt wets it too) - there is no weather;
+//   * rain (FarmlandBlock.randomTick: Level.isRainingAt wets it too) - it rains on no block yet;
 //   * the game rule mob_griefing and spawn protection: whatever is large enough tramples;
 //   * a ravager in a crop (CropBlock.entityInside): no mob walks;
 //   * game events.

@@ -155,13 +155,23 @@ u32 default_clock(u32 dimension_type) {
 }
 
 // EnvironmentAttributeSystem.getDimensionValue(SKY_LIGHT_LEVEL): the attribute's default, through
-// the one layer the overworld has for it without weather - the day's track, which multiplies -
-// and into the attribute's range (sanitizeValue); then (int)(15.0f - value).
-i32 sky_darken(i64 overworld_ticks) {
+// the layers the overworld has for it (addDynamicLayers: the timelines, then the weather) - the
+// day's track, which multiplies, then WeatherAttributes' layer - and into the attribute's range
+// (sanitizeValue); then (int)(15.0f - value).
+//
+// The weather's layer: rain and thunder each blend the value towards 4 (FloatModifier.ALPHA_BLEND
+// with FloatWithAlpha(4, 0.3125) and (4, 0.52734375)), and the blend counts for as much as there
+// is of each (AttributeType.stateChangeLerp, Mth.lerp) - of thunder getThunderLevel(1), which is
+// the product, of rain what is left of it without that.
+i32 sky_darken(i64 overworld_ticks, float rain_level, float thunder_level) {
     static_assert(tl::kTimelines[tl::kSkyLightTimeline].clock == reg::world_clock::kOverworld);
     const float factor = sample(tl::kSkyLight, static_cast<u32>(std::size(tl::kSkyLight)),
                                 tl::kTimelines[tl::kSkyLightTimeline].period, overworld_ticks);
     float level = kSkyLightDefault * factor;
+    const auto lerp = [](float alpha, float from, float to) { return from + alpha * (to - from); };
+    const float thunder = thunder_level * rain_level, rain = rain_level - thunder;
+    if (rain > 0.0f) level = lerp(rain, level, lerp(0.3125f, level, 4.0f));
+    if (thunder > 0.0f) level = lerp(thunder, level, lerp(0.52734375f, level, 4.0f));
     if (level < 0.0f) level = 0.0f;
     if (level > kSkyLightDefault) level = kSkyLightDefault;
     return static_cast<i32>(15.0f - level);

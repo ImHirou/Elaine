@@ -35,12 +35,15 @@ cb::SetTime::Clock Game::clock_state(u32 clock) const {
 
 // ServerClockManager.tick - of a game that runs (`runs`: not one that is frozen) - then, on every
 // twentieth tick, forceGameTimeSynchronization: the game time, as it is before this tick counts
-// it on, and no clock. Level.updateSkyBrightness follows (ServerLevel.tick begins with it).
+// it on, and no clock. (Level.updateSkyBrightness follows in ServerLevel.tick, behind the weather.)
 void Game::tick_clocks(bool runs) {
     if (runs && s_.advance_time)
         for (Clock& c : clocks_) c.tick();
     if ((tick_ + 1) % kSyncEvery == 0 && !players_.empty()) broadcast(cb::SetTime{static_cast<i64>(time_), {}});
-    sky_darken_ = sky_darken(clocks_[reg::world_clock::kOverworld].total_ticks);
+}
+
+void Game::update_sky_brightness() {
+    sky_darken_ = sky_darken(clocks_[reg::world_clock::kOverworld].total_ticks, rain_level_, thunder_level_);
 }
 
 // createFullSyncPacket, for someone who joins.
@@ -55,15 +58,16 @@ void Game::send_clocks(u32 pi) {
 void Game::clock_changed(u32 clock) {
     const cb::SetTime::Clock one = clock_state(clock);
     broadcast(cb::SetTime{static_cast<i64>(time_), {&one, 1}});
-    sky_darken_ = sky_darken(clocks_[reg::world_clock::kOverworld].total_ticks);
+    update_sky_brightness();
 }
 
-// What time it is, into world.json (through a worker: server/files.hpp).
+// What time it is, and what weather, into world.json (through a worker: server/files.hpp).
 void Game::save_time() {
     if (info_.dir.empty()) return;
     WorldTime now;
     now.game_time = static_cast<i64>(time_);
     for (u32 i = 0; i < kClocks; ++i) now.clocks[i] = clocks_[i];
+    now.weather = weather_;
     const std::string json = world_json(info_, now);
     files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
     save_maps();  // (with what the world knows of them: their count, where they led)

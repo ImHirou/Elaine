@@ -234,6 +234,7 @@ set(MC_GAME_SOURCES
   src/server/spawn_eggs.cpp
   src/server/transformers.cpp
   src/server/time.cpp
+  src/server/weather.cpp
   src/server/locate.cpp
   src/server/maps.cpp
 )
@@ -429,6 +430,7 @@ if(MC_TESTS)
       tests/unit/command_test.cpp
       tests/unit/chat_test.cpp
       tests/unit/time_test.cpp
+      tests/unit/weather_test.cpp
       tests/unit/worldgen_test.cpp
       tests/unit/region_test.cpp
       tests/unit/gen_pipeline_test.cpp

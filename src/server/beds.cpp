@@ -405,7 +405,7 @@ void Game::update_sleeping_player_list() {
 
 // ServerLevel.tick, of sleep: when as many sleep as the rule asks, and as many of them deeply (a
 // hundred ticks in bed), the day's clock goes on to the morning - if time passes at all - and
-// everyone rises. (The weather would clear: there is none.)
+// everyone rises - and the rain, if there is any and the weather goes its way at all, is over.
 void Game::tick_sleep_status() {
     if (!sleep::enough_sleeping(sleep_, sleeping_percentage_)) return;
     const u32 n = static_cast<u32>(players_.size());
@@ -420,6 +420,7 @@ void Game::tick_sleep_status() {
     sleep_.sleeping = 0;
     for (u32 pi = 0; pi < n; ++pi)
         if (sleeping(pi)) stop_sleep_in_bed(pi, false, false);
+    if (advance_weather_ && raining()) reset_weather_cycle();  // (the game rule advance_weather)
 }
 
 }  // namespace server

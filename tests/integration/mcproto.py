@@ -455,6 +455,10 @@ class Client:
         # {"id", "type", "title", "slots", "data"}. Its last 36 slots are the inventory - the
         # very slots 9..44 of self.slots, as in the client, where both menus show one Inventory.
         self.window = None
+        # The weather (ClientLevel.rainLevel, thunderLevel), and every game_event about it: (event, param).
+        self.rain_level = 0.0
+        self.thunder_level = 0.0
+        self.weather_log: list[tuple] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
         # The cracks on the blocks others are mining (LevelRenderer.destroyBlockProgress): one
@@ -575,6 +579,8 @@ class Client:
                 self.apply_chat_packet(name, r)
             elif name == "set_time":
                 self.apply_time_packet(r)
+            elif name == "game_event" and r.d[r.i] in WEATHER_EVENTS:
+                self.apply_weather_packet(r)
             elif name == "map_item_data":
                 self.apply_map_packet(r)
             elif name in TICK_PACKETS:
@@ -675,6 +681,21 @@ class Client:
         else:
             self.tick_steps = r.varint()
         r.done()
+
+    def apply_weather_packet(self, r: Reader) -> None:
+        """handleGameEvent, of the weather: "it rains" puts the rain at none and "it stopped" at all of it
+        (the levels that follow say how much it is); the two levels are taken as they come."""
+        event, param = r.u8(), r.f32()
+        r.done()
+        if event in (START_RAINING, STOP_RAINING):
+            assert param == 0.0, (event, param)
+            self.rain_level = 0.0 if event == START_RAINING else 1.0
+        elif event == RAIN_LEVEL_CHANGE:
+            self.rain_level = param
+        else:
+            self.thunder_level = param
+        assert 0.0 <= self.rain_level <= 1.0 and 0.0 <= self.thunder_level <= 1.0, (event, param)
+        self.weather_log.append((event, param))
 
     def apply_time_packet(self, r: Reader) -> None:
         """handleSetTime: the game time, and the clocks the packet has news of."""
@@ -1011,6 +1032,9 @@ CHUNK_PACKETS = {"set_chunk_cache_center", "chunk_batch_start", "level_chunk_wit
                  "forget_level_chunk"}
 CHAT_PACKETS = {"system_chat", "player_chat", "disguised_chat"}
 TICK_PACKETS = {"ticking_state", "ticking_step"}
+# ClientboundGameEventPacket's types that are the weather's - the client's model takes them (recv).
+START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE = 1, 2, 7, 8
+WEATHER_EVENTS = (START_RAINING, STOP_RAINING, RAIN_LEVEL_CHANGE, THUNDER_LEVEL_CHANGE)
 HEALTH_PACKETS = {"set_health", "set_experience", "update_mob_effect", "remove_mob_effect", "change_difficulty", "cooldown", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
                   "respawn"}
 

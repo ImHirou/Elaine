@@ -124,7 +124,8 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               (the world's directory, its lock, world.json), import.* (a vanilla world's chunks into ours),
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
-              the suggestions a client asks for), locate.cpp (`/locate structure`: a search handed to a worker in steps,
+              the suggestions a client asks for), weather.* (weather.hpp: what is kept of the weather and a tick of its
+              cycle, pure; weather.cpp: who is told, `/weather`'s part, a night that ends the rain), locate.cpp (`/locate structure`: a search handed to a worker in steps,
               the answer when it is back - and a map's search, which waits in the same queue), maps.* (a map: what it shows,
               who carries it, what they are told; and the map a loot table makes - the container that waits for the search),
               command.* (the command tree: syntax lines, Brigadier's parse, the `commands` packet), command_args.cpp

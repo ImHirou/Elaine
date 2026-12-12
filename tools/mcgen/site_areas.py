@@ -437,6 +437,23 @@ AREAS: list = [
          ("Fireworks", "todo", "Fireworks are not there yet."),
          ("Bottle o' enchanting and fishing rod", "todo", "Neither is there yet."),
      ])]),
+    ("weather", "Weather",
+     "Rain and thunder come and go as on a vanilla server, and every client sees the sky change with them; what they do to the world is not there yet.",
+     [("", [
+         ("The cycle of rain and thunder", "done", ""),
+         ("/weather", "done", ""),
+         ("The sky a client sees", "done", ""),
+         ("Darker skies in rain and thunder", "done", ""),
+         ("A night slept through ends the rain", "done", ""),
+         ("The advance_weather game rule", "done", ""),
+         ("Kept with the world", "done", ""),
+         ("Rain or snow by biome and height", "todo", "The server does not know yet where rain falls and where snow."),
+         ("Snow layers and ice", "todo", "Snow does not settle, and water does not freeze."),
+         ("Lightning", "todo", "Nothing is struck yet."),
+         ("Cauldrons filling", "todo", "Cauldrons are not there yet."),
+         ("Fire and farmland in the rain", "todo", "Fire is not there yet; rain does not wet farmland."),
+         ("Mobs and items in the rain", "todo", "Burning arrows are not put out, a trident's riptide does not work, endermen are not hurt."),
+     ])]),
 ]
 
 

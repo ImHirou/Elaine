@@ -921,6 +921,19 @@ class Game {
     void clock_changed(u32 clock);
     proto::cb::SetTime::Clock clock_state(u32 clock) const;
     void save_time();
+    // Level.updateSkyBrightness: of the overworld's clock and the weather, whenever either changed.
+    void update_sky_brightness();
+
+    // ---- the weather (server/weather.cpp)
+    void tick_weather();
+    void send_weather(u32 pi);
+    void set_weather(i32 clear_time, i32 rain_time, bool raining, bool thundering);
+    void reset_weather_cycle();
+    i32 draw_weather(WeatherSpan span) {
+        return span.min + static_cast<i32>(random_int(static_cast<u32>(span.max - span.min + 1)));
+    }
+    bool raining() const { return is_raining(rain_level_); }                        // Level.isRaining
+    bool thundering() const { return is_thundering(rain_level_, thunder_level_); }  // Level.isThundering
     void find_spawn();
     void place_spawn();
     void set_world_spawn(proto::BlockPos pos, float yaw, float pitch);
@@ -1777,7 +1790,8 @@ class Game {
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
     // The game rule players_sleeping_percentage - the setting, /gamerule - and ServerLevel.sleepStatus.
     i32 sleeping_percentage_ = 100;
-    i32 random_tick_speed_ = 3;  // the game rule random_tick_speed: the setting, until a command says otherwise
+    i32 random_tick_speed_ = 3;    // the game rule random_tick_speed: the setting, until a command says otherwise
+    bool advance_weather_ = true;  // the game rule advance_weather: the setting, /gamerule
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
@@ -1961,6 +1975,10 @@ class Game {
     // (Level.skyDarken, brought up to date once a tick).
     Clock clocks_[kClocks];
     i32 sky_darken_ = 0;
+    // WeatherData, and how far the sky has come towards it (Level.rainLevel, thunderLevel: a
+    // hundredth a tick) - which is what a client is told and what "it rains" is asked of.
+    Weather weather_;
+    float rain_level_ = 0.0f, thunder_level_ = 0.0f;
     // ServerCommandSuggestionsProvider: the line each of these players last asked about - one
     // answer a tick, to the latest question.
     struct SuggestionRequest {

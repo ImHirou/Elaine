@@ -131,6 +131,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     pvp_ = s.pvp;
     sleeping_percentage_ = s.players_sleeping_percentage;
     random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
+    advance_weather_ = s.advance_weather;
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -138,7 +139,13 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     random_value_ = static_cast<u32>(random());  // Level.randValue: RandomSource.create().nextInt()
     time_ = static_cast<u64>(world.time.game_time);
     for (u32 i = 0; i < kClocks; ++i) clocks_[i] = world.time.clocks[i];
-    sky_darken_ = sky_darken(clocks_[reg::world_clock::kOverworld].total_ticks);
+    // ServerLevel.prepareWeather: a world that was left in the rain begins in all of it.
+    weather_ = world.time.weather;
+    if (weather_.raining) {
+        rain_level_ = 1.0f;
+        if (weather_.thundering) thunder_level_ = 1.0f;
+    }
+    update_sky_brightness();
     world_.set_time(time_);
     world_.keep_adopted(true);
     load_maps();
@@ -224,8 +231,9 @@ void Game::run(const std::atomic<bool>& stop) {
         rate_.tick();
         const bool runs = rate_.runs_normally();
         tick_clocks(runs);  // MinecraftServer.tickChildren: the clocks, then (every 20th tick) the time to everyone
-        if (UNLIKELY(sleep_.sleeping > 0))
-            tick_sleep_status();  // ServerLevel.tick: a night that is slept through - frozen or not
+        if (LIKELY(runs)) tick_weather();                        // ServerLevel.tick begins with it: advanceWeatherCycle
+        if (UNLIKELY(sleep_.sleeping > 0)) tick_sleep_status();  // ...then a night that is slept through - frozen or not
+        update_sky_brightness();                                 // ...then Level.updateSkyBrightness
         const u64 t_blocks = base::now_ns();
         if (LIKELY(runs)) {
             // ServerLevel.tick: tickTime - what packets scheduled was scheduled by the tick before -
@@ -670,8 +678,9 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     const cb::PlayerInfoEntry self{p.profile_wire, static_cast<u8>(p.mode), true, 0};
     broadcast(cb::PlayerInfoAdd{{&self, 1}});
 
-    send_clocks(pi);  // PlayerList.sendLevelInfo: every clock, then the spawn
+    send_clocks(pi);  // PlayerList.sendLevelInfo: every clock, then the spawn, then the rain if there is any
     send(pi, spawn_position());
+    send_weather(pi);
     send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
     // ServerTickRateManager.updateJoiningPlayer, at the end of sendLevelInfo: how fast the world
     // ticks, whether it stands still, and how many ticks it is still to step.
@@ -807,8 +816,9 @@ void Game::respawn(u32 pi) {
     send_experience(pi);            // (the new player's: none)
     p.sent_xp = Player::kXpUnsent;  // restoreFrom: "lastSentExp = -1" - its first tick tells it once more
     // (sendActivePlayerEffects: one that died has none. No post effects.)
-    send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the level begins to load, how it ticks
+    send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the rain, the level begins to load, how it ticks
     send(pi, spawn_position());
+    send_weather(pi);
     send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
     send(pi, cb::TickingState{rate_.rate, rate_.frozen});
     send(pi, cb::TickingStep{static_cast<u32>(rate_.frozen_ticks_to_run)});

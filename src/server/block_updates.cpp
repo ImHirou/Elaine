@@ -33,8 +33,8 @@
 // What is NOT here:
 //   * comparators (Level.updateNeighbourForOutputSignal, affectNeighborsAfterRemoval of the
 //     containers), redstone wire's updateIndirectNeighbourShapes: there are none;
-//   * tickPrecipitation and tickThunder (ice, snow layers, lightning): there is no weather - nor
-//     what rain takes from the sky's light (Level.skyDarken follows the time of day alone);
+//   * tickPrecipitation and tickThunder (ice, snow layers, lightning): the weather has its cycle
+//     (server/weather.cpp) and takes from the sky's light, and that is all it does so far;
 //   * game rules: random-tick-speed is a setting, blocks and entities always drop.
 #include "base/log.hpp"
 #include "server/game.hpp"
@@ -847,8 +847,8 @@ void Game::random_tick(BlockState state, BlockPos pos) {
 
 // LevelLightEngine.getRawBrightness(pos, darken): the brighter of the block's light and the
 // sky's - the sky's less `darken`. Level.getMaxLocalRawBrightness passes what the time of day
-// takes (sky_darken_: none by day, eleven levels in the middle of the night; there is no weather
-// to take more) - grass asks so; a crop passes nothing, and grows by night under an open sky.
+// and the weather take (sky_darken_: none on a clear day, eleven levels in the middle of the
+// night) - grass asks so; a crop passes nothing, and grows by night under an open sky.
 u32 Game::raw_brightness(BlockPos pos, i32 darken) const {
     const world::LightEngine& light = world_.light();
     const i32 block = static_cast<i32>(light.light(world::LightEngine::kBlock, pos.x, pos.y, pos.z));

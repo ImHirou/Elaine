@@ -23,7 +23,9 @@ bot that joins, says a word and leaves - and the time: `/time` on a clock that i
 server suggests for the lines a client asks it about - and health (sections damage and death):
 every way of writing `/damage`, what a hit sends to whom, the cooldown of hits, what is
 invulnerable, a mob's death, a player's with the message everyone reads, the death screen and
-all that comes back with it, and the falls a bot takes by its own packets. For those two
+all that comes back with it, and the falls a bot takes by its own packets - and the weather
+(section weather): /weather, each step of the rain and of the thunder everyone is told of, tick by
+tick, and what one who joins in the rain is told. For those two
 sections the world is one a player can be hurt in: the probe puts the difficulty up and the
 regeneration of health off, and back afterwards - and hunger (sections difficulty and food):
 `/difficulty` and the one game rule, what a sprint, a jump and a hit cost a player (its four
@@ -136,7 +138,7 @@ class Prober(Actor):
 
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
-            "time", "tick", "gamemode", "attribute", "damage", "death", "sleep", "spawn", "difficulty", "food", "effect", "experience",
+            "time", "tick", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
             "permissions")
 
 
@@ -1647,6 +1649,48 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("time set 6000")
     hurting(False)
 
+    # ---- the weather: /weather, and what everyone is told of the sky tick by tick - a hundredth of
+    # rain or of thunder a tick, "it rains" when that is more than a fifth - and someone who comes
+    # into the rain. Durations are said, or the ticks watched are fewer than the least one drawn.
+    # (A server that has run for long may be in the rain: cleared first, and not recorded.)
+    section("weather")
+    if wanted():
+        type_on_console("gamerule minecraft:advance_weather true")
+        type_on_console("weather clear 1d")
+        lock.step(105)
+    run("weather")
+    run("weather snow")
+    run("weather rain 0")
+    run("weather rain 1x")
+    run("weather rain 1d", ticks=25)                  # with the twentieth tick it rains
+    run("weather rain", b)                            # not B's
+    if wanted():
+        mark_a, mark_b = len(a.log), len(b.log)
+        w = Prober(port, (name_a + "W")[:16])
+        w.begin(lock)
+        lock.step(3)
+        lock.leave(w)
+        w.c.close()
+        lock.step(2)
+        steps.append({"step": "W comes into the rain and leaves", "section": current[0], "A": a.log[mark_a:], "B": b.log[mark_b:], "C": w.log})
+    run("weather thunder 1d", ticks=110)              # the rain to the full, the thunder behind it
+    run("weather rain 30s", ticks=105)                # the thunder goes
+    run("weather clear 3", ticks=30)                  # a clear spell that is over at once: what comes behind it
+    run("weather clear 1d", ticks=110)
+    run("weather rain 1", ticks=30)                   # a rain of one tick - and the thunder's timer with it
+    run("weather clear 1d", ticks=40)
+    run("weather thunder 5", ticks=30)
+    run("weather clear 1d", ticks=40)
+    run("weather rain", ticks=5)                      # for as long as is drawn
+    run("weather thunder", ticks=5)
+    run("weather clear", ticks=110)
+    run("gamerule minecraft:advance_weather")
+    run("gamerule minecraft:advance_weather false")
+    run("gamerule minecraft:advance_weather false")
+    run("weather rain 1", ticks=30)                   # the weather stands as it was set
+    run("gamerule minecraft:advance_weather true", ticks=10)
+    run("weather clear 1d", ticks=40)
+
     # ---- the world's spawn: where it is said to be and how one faces there, who is told, where the dead come back.
     # (A vanilla server puts the dead and the newcomers somewhere ten blocks around it: its rule respawn_radius,
     # which ours has not, is 0 for this - and the spawn each world had is given back at the end.)
@@ -2573,7 +2617,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     # Where a clock that runs has come to is its world's own: the end's, always;
                     # the overworld's until it is stopped, and for whoever joins before that.
                     names = mc.load_registry("world_clock")
-                    running = st["step"] in ("/time pause", "C joins, says something and leaves") or "asks to come back" in st["step"]
+                    running = st["step"] in ("/time pause", "C joins, says something and leaves", "W comes into the rain and leaves") or \
+                        "asks to come back" in st["step"]
                     rows.append((name, " ".join(
                         f"{names[c]}: {'its own' if running or names[c] != 'minecraft:overworld' else t} ticks + {p} at rate {rate}"
                         for c, (t, p, rate) in sorted(clocks.items()))))
@@ -2757,6 +2802,8 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     # in the order of its maps; this server keeps one form of each - docs/architecture.md.)
                     container, _state, slot = r.varint(), r.varint(), r.i16()
                     rows.append((name, f"container {container} slot {slot} {_canonical(mc.read_item(r))}"))
+            elif name == "game_event" and st.get("section") == "weather":
+                rows.append((name, f"{r.u8()} with {r.f32()!r}"))
             elif name in ("game_event", "player_abilities", "player_info_update", "set_entity_data") and st.get("section") != "gamemode":
                 continue
             elif name == "game_event":

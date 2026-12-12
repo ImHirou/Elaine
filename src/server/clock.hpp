@@ -16,6 +16,7 @@
 
 #include "base/types.hpp"
 #include "proto/gen/current.hpp"
+#include "server/weather.hpp"
 
 namespace server {
 
@@ -31,10 +32,12 @@ struct Clock {
     void tick();  // one server tick of a clock that runs
 };
 
-// What every clock of a world is at, and the world's own count of ticks (Level.getGameTime).
+// What every clock of a world is at, the world's own count of ticks (Level.getGameTime), and its
+// weather - which counts ticks down as they do.
 struct WorldTime {
     i64 game_time = 0;
     Clock clocks[kClocks];
+    Weather weather;
 };
 
 std::string_view clock_name(u32 clock);        // "minecraft:overworld"
@@ -63,9 +66,11 @@ Move move_to_marker(Clock& c, u32 clock, std::string_view marker);
 // The clock a dimension's `/time` means (DimensionType.defaultClock); ~0u: none.
 u32 default_clock(u32 dimension_type);
 
-// Level.updateSkyBrightness in the overworld, without weather: how many levels the sky's light
-// is down by at this time of the overworld's clock. 0 by day, 11 in the middle of the night.
-i32 sky_darken(i64 overworld_ticks);
+// Level.updateSkyBrightness in the overworld: how many levels the sky's light is down by at this
+// time of the overworld's clock, under this much rain and thunder (Level.rainLevel, thunderLevel).
+// Under a clear sky 0 by day and 11 in the middle of the night; a noon of full rain is 3, of a
+// thunderstorm 5.
+i32 sky_darken(i64 overworld_ticks, float rain_level = 0.0f, float thunder_level = 0.0f);
 // EnvironmentAttributes.SUN_ANGLE in the overworld, in degrees: 0 at noon, on round the day (a daylight detector
 // reads the hour off it).
 float sun_angle(i64 overworld_ticks);

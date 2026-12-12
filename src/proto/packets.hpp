@@ -250,7 +250,11 @@ struct Login {
 struct GameEvent {
     static constexpr u32 kId = ids::play::cb::kGameEvent;
     static constexpr u8 kNoRespawnBlockAvailable = 0;  // the client says its bed was missing or obstructed
+    static constexpr u8 kStartRaining = 1;             // the client sets its rain level to 0 (to 1 at "stop"): the levels follow
+    static constexpr u8 kStopRaining = 2;
     static constexpr u8 kChangeGameMode = 3;
+    static constexpr u8 kRainLevelChange = 7;  // param: Level.rainLevel, 0 to 1
+    static constexpr u8 kThunderLevelChange = 8;
     static constexpr u8 kLevelChunksLoadStart = 13;  // client leaves "Loading terrain" after this + chunks
     u8 event;
     float param;

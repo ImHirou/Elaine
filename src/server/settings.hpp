@@ -61,6 +61,9 @@ struct Settings {
     i32 max_chained_neighbor_updates = 1000000;
     u32 random_tick_speed = 3;  // random-tick-speed: the game rule randomTickSpeed, until there are game rules
     bool advance_time = true;   // advance-time: the game rule advance_time - do the world's clocks run?
+    // advance-weather: the game rule advance_weather - does the weather go through its cycle (and
+    // clear when a night is slept through)? What /weather sets stands for good without it.
+    bool advance_weather = true;
     // water-source-conversion: the game rule of that name - does water between two sources of
     // it, over solid ground or a third, become a source itself (FlowingFluid.getNewLiquid)?
     bool water_source_conversion = true;

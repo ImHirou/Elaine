@@ -16,7 +16,7 @@
 // What is NOT here:
 //   * the sculk vein's spreading (SculkBehaviour: the catalyst's charge) - a vein is placed, and stays;
 //   * a boat on a lily pad (LilyPadBlock.entityInside breaks the pad): there are no boats;
-//   * snow that falls (ServerLevel.tickPrecipitation): there is no weather. A layer melts by a light all the same;
+//   * snow that falls (ServerLevel.tickPrecipitation): rain falls on no block yet. A layer melts by a light all the same;
 //   * the "build limit" message of a row of scaffolding that leaves the world.
 #include "server/game.hpp"
 #include "world/shapes.hpp"

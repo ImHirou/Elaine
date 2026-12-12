@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The weather: its cycle a tick, who is told of it and when, what a command and a night that is
+// slept through make of it. The cycle itself and what is kept are server/weather.hpp; what rain
+// takes from the sky's light is server/clock.cpp (sky_darken).
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names what it follows:
+//   ServerLevel (advanceWeatherCycle, resetWeatherCycle, prepareWeather), Level (isRaining,
+//   isThundering, getRainLevel, getThunderLevel), MinecraftServer.setWeatherParameters,
+//   PlayerList.sendLevelInfo, WeatherCommand, WeatherData.
+//
+// A client is told two numbers, how much it rains and how much it thunders, each time one moves:
+// a hundredth a tick, so a change of weather is a hundred packets of five bytes to everyone. It
+// draws the sky from them. When "it rains" (above a fifth) begins or ends it is told that too - at
+// which it puts its rain at none, or at all of it - and so both numbers once more.
+//
+// What is NOT here, and waits for the blocks and entities it is about: what falls where
+// (Level.isRainingAt, precipitationAt: the biome, the height, the open sky), snow and ice
+// (tickPrecipitation), lightning (tickThunder), and everything that asks whether it is in the
+// rain - fire, farmland, cauldrons, arrows that burn, a trident's riptide, an enderman.
+#include "server/game.hpp"
+
+namespace server {
+
+using namespace proto;
+
+// ServerLevel.advanceWeatherCycle, in a game that runs: the cycle if the rule lets it go, the two
+// levels a step on, and whoever is here told of what moved - then, when "it rains" changed, of
+// that and of both levels once more.
+void Game::tick_weather() {
+    const bool was_raining = raining();
+    if (advance_weather_) advance_weather(weather_, [this](WeatherSpan span) { return draw_weather(span); });
+    const float rain_before = rain_level_, thunder_before = thunder_level_;
+    thunder_level_ = weather_level(thunder_level_, weather_.thundering);
+    rain_level_ = weather_level(rain_level_, weather_.raining);
+    if (LIKELY(rain_before == rain_level_ && thunder_before == thunder_level_)) return;
+    if (players_.empty()) return;
+    if (rain_before != rain_level_) broadcast(cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
+    if (thunder_before != thunder_level_) broadcast(cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_});
+    if (was_raining == raining()) return;
+    broadcast(cb::GameEvent{was_raining ? cb::GameEvent::kStopRaining : cb::GameEvent::kStartRaining, 0});
+    broadcast(cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
+    broadcast(cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_});
+}
+
+// PlayerList.sendLevelInfo, of the weather: someone who comes into the rain is told so and how
+// much - the thunder as getThunderLevel has it, by the rain (the cycle sends the level itself).
+// Under a sky that is clear, or not yet rainy enough, nothing: the next step of a level says it.
+void Game::send_weather(u32 pi) {
+    if (!raining()) return;
+    send(pi, cb::GameEvent{cb::GameEvent::kStartRaining, 0});
+    send(pi, cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
+    send(pi, cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_ * rain_level_});
+}
+
+// MinecraftServer.setWeatherParameters (/weather): the thunder's timer is the rain's.
+void Game::set_weather(i32 clear_time, i32 rain_time, bool raining, bool thundering) {
+    weather_ = {clear_time, rain_time, rain_time, raining, thundering};
+}
+
+// ServerLevel.resetWeatherCycle: off, and both timers drawn anew by the next tick.
+void Game::reset_weather_cycle() {
+    weather_.rain_time = 0;
+    weather_.raining = false;
+    weather_.thunder_time = 0;
+    weather_.thundering = false;
+}
+
+}  // namespace server

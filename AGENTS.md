@@ -25,7 +25,7 @@ before working there**, and keep it true when the work changes it:
 
 Minecraft **26.3**, protocol **777** (one version at a time, `src/proto/gen/current.hpp`). The table of what is
 done and what is not - network, world and world generation, blocks, block updates, block entities, entities,
-attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, chat, NBT - is
+attributes, physics, health, combat, hunger, effects, experience, players, items, commands, time, weather, chat, NBT - is
 `docs/status.md`. It is kept true: work that changes what the server does changes its row. README.md's Roadmap table
 repeats it for people (and `site/roadmap.html` repeats that table): work that finishes or starts an area moves its
 cell there, counts included, and an area in progress has its page on the site changed (`tools/mcgen/site_areas.py`, then `roadmap.py`).
@@ -256,7 +256,7 @@ changing that area:
 
 | File | Covers |
 |---|---|
-| `commands.md`, `chat.md`, `time.md` | a command and its arguments; whatever reaches a client's chat; clocks |
+| `commands.md`, `chat.md`, `time.md` | a command and its arguments; whatever reaches a client's chat; clocks and the weather |
 | `physics.md` | `src/phys`, what is at rest, recordings |
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `projectiles.md` | what flies: the one way one is made, the order of its tick, blocks that answer a hit, the dispenser's table, the probe |

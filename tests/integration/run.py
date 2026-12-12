@@ -4977,6 +4977,11 @@ def a_night_is_slept_through(srv: Server):
     assert said_one(a, "gamerule minecraft:players_sleeping_percentage 50") == tr(
         "commands.gamerule.set", "players_sleeping_percentage", "50")
     take(b)
+    # (In the rain, which the morning ends.)
+    assert said_one(a, "weather rain 1d") == tr("commands.weather.set.rain")
+    take(a, ticks=110)
+    take(b, ticks=110)
+    assert a.rain_level == b.rain_level == 1.0
     mark = len(b.chat)
     click_bed(b, head, 6)
     got = take(b)
@@ -4991,6 +4996,9 @@ def a_night_is_slept_through(srv: Server):
     assert b.own_data[D_POSE] == (POSE_T, mc.POSE["kStanding"]) and b.own_data[D_BED] == (BED_T, None)
     assert b.clocks[overworld][0] % 24000 == 0, b.clocks[overworld]       # (the marker wake_up_from_sleep: the day's first tick)
     take(a)
+    take(b, ticks=110)      # resetWeatherCycle: the rain is over, a hundredth a tick
+    assert b.rain_level == 0.0 and (mc.STOP_RAINING, 0.0) in b.weather_log, b.weather_log[-4:]
+    take(a, ticks=4)
     # Bob dies far from the bed and comes back beside it.
     run_command(a, f"tp Bob {x + 20} {y} {z}")
     take(b)
@@ -6787,7 +6795,7 @@ def command_tree_and_operators(srv: Server):
     assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "say", "seed", "setblock", "setworldspawn", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell",
-                            "tellraw", "tick", "time", "tm", "tp", "w", "xp"], sorted(tree)
+                            "tellraw", "tick", "time", "tm", "tp", "w", "weather", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -8233,6 +8241,133 @@ def time_that_stands_still(srv: Server):
     assert [named for _, named in a.time_log[mark:] if named] == [{OVERWORLD: (500, 0.0, 0.0)}]
     a.ticks(25)
     assert run_command(a, "time query time")["said"] == [tr("commands.time.query.absolute", "minecraft:overworld", mc.Long(500))]
+
+
+def weather_levels(start: float, steps: int, on: bool) -> list:
+    """Level.rainLevel over so many ticks: a hundredth a tick towards all or none, summed as floats."""
+    f32 = lambda v: struct.unpack(">f", struct.pack(">f", v))[0]
+    out, level = [], f32(start)
+    for _ in range(steps):
+        level = min(max(f32(level + f32(0.01)) if on else f32(level - f32(0.01)), 0.0), 1.0)
+        out.append(level)
+    return out
+
+
+@test()
+def the_weather_turns(srv: Server):
+    """/weather: the sky follows it a hundredth a tick, and everyone is told each step - how much it
+    rains, how much it thunders - and, when that makes it rain (more than a fifth) or stop, that
+    too, with both levels once more. Someone who joins in the rain is told so; under a clear sky
+    nothing. The game rule advance_weather. Ticks are counted: the game stands still and is stepped."""
+    RAIN, THUNDER, START, STOP = mc.RAIN_LEVEL_CHANGE, mc.THUNDER_LEVEL_CHANGE, mc.START_RAINING, mc.STOP_RAINING
+    a = wet_start(srv)
+    b = srv.client()
+    a.ignore = b.ignore = {"player_info_update"}    # (who comes and goes)
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(a, b)
+    assert a.weather_log == b.weather_log == []        # a clear sky: nothing on joining, nothing since
+
+    def told(ticks: int) -> list:
+        """What so many game ticks tell everyone of the weather."""
+        marks = len(a.weather_log), len(b.weather_log)
+        step_game(a, ticks)
+        settle(b)
+        assert a.weather_log[marks[0]:] == b.weather_log[marks[1]:], "Bob was told otherwise"
+        return a.weather_log[marks[0]:]
+
+    tree = a.commands["children"]["weather"]["children"]
+    assert list(tree) == ["clear", "rain", "thunder"], list(tree)
+    for kind in tree.values():
+        assert kind["executable"] and list(kind["children"]) == ["duration"] and kind["children"]["duration"]["properties"] == {"min": 1}
+    assert "weather" not in b.commands["children"]         # a gamemaster's
+    assert run_command(a, "weather rain 0")["said"][0] == failure(tr("argument.time.tick_count_too_low", 1, 0))
+
+    # Rain: nothing until a tick passes; then a step a tick, and with the twentieth it rains.
+    assert run_command(a, "weather rain 1000")["said"] == [tr("commands.weather.set.rain")]
+    up = weather_levels(0.0, 101, True)
+    assert up[19] > 0.2 >= up[18] and up[99] < 1.0 == up[100]
+    assert told(19) == [(RAIN, level) for level in up[:19]]
+    assert told(1) == [(RAIN, up[19]), (START, 0.0), (RAIN, up[19]), (THUNDER, 0.0)]
+    # Carol comes into the rain: that it rains, and how much.
+    c = srv.client()
+    join(c, "Carol")
+    c.send("player_loaded")
+    settle(c)
+    assert c.weather_log == [(START, 0.0), (RAIN, up[19]), (THUNDER, 0.0)], c.weather_log
+    # Thunder (which is rain too): both levels a tick, the rain's first; the thunder's is told as it is,
+    # not by the rain. The rain is whole with its hundred-and-first step, and then only thunder is told.
+    assert run_command(a, "weather thunder 1d")["said"] == [tr("commands.weather.set.thunder")]
+    assert told(81) == [step for pair in zip([(RAIN, level) for level in up[20:]], [(THUNDER, level) for level in up[:81]]) for step in pair]
+    assert told(20) == [(THUNDER, level) for level in up[81:]]
+    assert told(5) == [] and (a.rain_level, a.thunder_level) == (1.0, 1.0)
+    # Dave comes into the storm.
+    d = srv.client()
+    join(d, "Dave")
+    d.send("player_loaded")
+    settle(d)
+    assert d.weather_log == [(START, 0.0), (RAIN, 1.0), (THUNDER, 1.0)], d.weather_log
+    # Rain alone again: the thunder goes, a step a tick.
+    assert run_command(a, "weather rain 1d")["said"] == [tr("commands.weather.set.rain")]
+    down = weather_levels(1.0, 101, False)
+    assert down[79] > 0.2 >= down[80] and down[99] > 0.0 == down[100]
+    assert told(101) == [(THUNDER, level) for level in down] and told(3) == []
+    # A clear sky: with the eighty-first step it rains no more, with the hundred-and-first there is none.
+    assert run_command(a, "weather clear 1d")["said"] == [tr("commands.weather.set.clear")]
+    assert told(80) == [(RAIN, level) for level in down[:80]]
+    assert told(1) == [(RAIN, down[80]), (STOP, 0.0), (RAIN, down[80]), (THUNDER, 0.0)]
+    assert told(20) == [(RAIN, level) for level in down[81:]]
+    assert told(5) == [] and (a.rain_level, a.thunder_level) == (0.0, 0.0)
+    # Without a duration it is drawn (not seen from here); the answer is the same.
+    assert run_command(a, "weather clear")["said"] == [tr("commands.weather.set.clear")]
+    # The game rule: without it the weather stands as it was set - a rain of one tick goes on.
+    rule = "gamerule minecraft:advance_weather"
+    assert run_command(a, rule)["said"] == [tr("commands.gamerule.query", "advance_weather", "true")]
+    assert run_command(a, rule + " false")["said"] == [tr("commands.gamerule.set", "advance_weather", "false")]
+    assert run_command(a, rule + " false")["said"] == [failure(tr("commands.gamerule.not_set", "advance_weather", "false"))]
+    assert run_command(a, "weather rain 1")["said"] == [tr("commands.weather.set.rain")]
+    assert told(30)[-1] == (RAIN, up[29])
+    # ...and with it the tick is over at once: the rain's timer runs out, and down it goes - while the
+    # thunder's, which /weather set with it, runs out too and turns a thunder that was off on (vanilla's own).
+    assert run_command(a, rule + " true")["said"] == [tr("commands.gamerule.set", "advance_weather", "true")]
+    falls = weather_levels(up[29], 2, False)
+    assert told(2) == [(RAIN, falls[0]), (THUNDER, up[0]), (RAIN, falls[1]), (THUNDER, up[1])]
+
+
+@test()
+def the_weather_is_kept():
+    """A world that is left in a thunderstorm is in one when it is opened again - in all of it."""
+    world = tempfile.mkdtemp(prefix="world-weather-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "weather thunder 1d")["said"] == [tr("commands.weather.set.thunder")]
+        settle(a, ticks=8)
+        assert 0.0 < a.rain_level < 0.5, a.rain_level
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        with open(os.path.join(world, "world.json")) as f:
+            kept = json.load(f)["weather"]
+        assert kept["raining"] is True and kept["thundering"] is True and kept["clear_weather_time"] == 0, kept
+        assert 24000 - 200 < kept["rain_time"] == kept["thunder_time"] < 24000, kept
+
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol")
+        c.send("player_loaded")
+        settle(c)
+        assert c.weather_log == [(mc.START_RAINING, 0.0), (mc.RAIN_LEVEL_CHANGE, 1.0), (mc.THUNDER_LEVEL_CHANGE, 1.0)], c.weather_log
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test(random_tick_speed=4096, simulation_distance=2)

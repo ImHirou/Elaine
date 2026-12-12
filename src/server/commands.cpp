@@ -2074,6 +2074,45 @@ struct Game::Commands {
         return g.natural_regeneration_;
     }
 
+    // ---- /gamerule minecraft:advance_weather [<value>]: does the weather go through its cycle?
+    static i32 gamerule_weather(Invocation& in) {
+        Game& g = in.game;
+        static constexpr std::string_view kRule = "advance_weather";
+        const auto said = [](bool v) { return Text::literal(v ? "true" : "false"); };
+        if (const cmd::Value* value = in.value("value")) {
+            const bool on = value->flag;
+            if (g.advance_weather_ == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(on)));
+            g.advance_weather_ = on;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(on)));
+            return on;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(kRule)).arg(said(g.advance_weather_)));
+        return g.advance_weather_;
+    }
+
+    // ---- /weather (clear|rain|thunder) [<duration>]
+    // WeatherCommand: for so many ticks - or, unsaid, for as long as the cycle would draw for it
+    // (a clear spell: the wait for rain). The sky follows a hundredth a tick. What comes of the
+    // command is the duration as it was given: -1 for none.
+    static i32 weather_clear(Invocation& in) {
+        const i32 duration = in.integer("duration", -1);
+        in.game.set_weather(duration == -1 ? in.game.draw_weather(kRainDelay) : duration, 0, false, false);
+        in.success(tr("commands.weather.set.clear"));
+        return duration;
+    }
+    static i32 weather_rain(Invocation& in) {
+        const i32 duration = in.integer("duration", -1);
+        in.game.set_weather(0, duration == -1 ? in.game.draw_weather(kRainDuration) : duration, true, false);
+        in.success(tr("commands.weather.set.rain"));
+        return duration;
+    }
+    static i32 weather_thunder(Invocation& in) {
+        const i32 duration = in.integer("duration", -1);
+        in.game.set_weather(0, duration == -1 ? in.game.draw_weather(kThunderDuration) : duration, true, true);
+        in.success(tr("commands.weather.set.thunder"));
+        return duration;
+    }
+
     // ---- /spawnpoint [<targets> [<pos> [<rotation>]]]
     // SetSpawnCommand: where the targets come back to from now on, whatever stands there (forced) -
     // the block the source is in, unless one is named; turned as the rotation says, or north... that
@@ -2299,6 +2338,7 @@ void Game::init_commands() {
     r.add("gamerule minecraft:players_sleeping_percentage [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_sleeping);
     r.add("gamerule minecraft:natural_health_regeneration [<value:bool>]", cmd::kGamemasters, &C::gamerule_regeneration);
     r.add("gamerule minecraft:random_tick_speed [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_random_ticks);
+    r.add("gamerule minecraft:advance_weather [<value:bool>]", cmd::kGamemasters, &C::gamerule_weather);
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
@@ -2353,6 +2393,9 @@ void Game::init_commands() {
         r.add(at + " query <timeline:timeline> [repetition]", cmd::kGamemasters, &C::time_query_timeline);
         if (at == "time") r.add("time query gametime", cmd::kGamemasters, &C::time_query_gametime);
     }
+    r.add("weather clear [<duration:time(1)>]", cmd::kGamemasters, &C::weather_clear);
+    r.add("weather rain [<duration:time(1)>]", cmd::kGamemasters, &C::weather_rain);
+    r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);
     r.add("deop <targets:profile>", cmd::kAdmins, &C::deop);
     r.add("op <targets:profile>", cmd::kAdmins, &C::op);
     r.add("stop", cmd::kOwners, &C::stop);
