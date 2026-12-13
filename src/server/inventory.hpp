@@ -141,9 +141,9 @@ struct Containers {
     ItemStack* chest[2] = {nullptr, nullptr};  // ChestMenu: 27 stacks each; [1] is the second half of a double chest
     Furnace* furnace = nullptr;                // FurnaceMenu
     Chest* crafter = nullptr;                  // CrafterMenu: the crafter whose nine stacks chest[0] is
-    // BrewingStandMenu, LecternMenu: the block entity whose stacks chest[0] is, for the numbers the menu shows
-    // (Chest::num: a brewing stand's four, a lectern's page).
-    Chest* numbers = nullptr;
+    // BrewingStandMenu, LecternMenu, BeaconMenu: the numbers the menu shows - of the block entity whose stacks chest[0]
+    // is (Chest::num: a brewing stand's four, a lectern's page), of a beacon (Beacon::data: its levels and effects).
+    const i32* numbers = nullptr;
 };
 
 // What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table.
@@ -168,6 +168,7 @@ class Menu {
         kAnvil,
         kBrewing,
         kLectern,  // (LecternMenu: one slot, the book, and no slots of the inventory at all)
+        kBeacon,   // (BeaconMenu: the payment - the menu's own, as a station's inputs are - and the beacon's three numbers)
         kStonecutter,
         kLoom,
         kGrindstone,
@@ -211,7 +212,11 @@ class Menu {
     // slots that can be shut, and ten numbers (CrafterBlockEntity.containerData).
     bool crafter() const { return kind_ == Kind::kChest && crafter_; }
     // How many of Containers::numbers' numbers the open menu shows (ContainerData.getCount).
-    u32 numbers_shown() const { return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern ? 1 : 0; }
+    u32 numbers_shown() const {
+        return kind_ == Kind::kBrewing ? 4 : kind_ == Kind::kLectern ? 1 : kind_ == Kind::kBeacon ? 3 : 0;
+    }
+    // BeaconMenu.paymentSlot: what was paid with, while the menu is open.
+    ItemStack& payment() { return table_[0]; }
     static constexpr u32 kCrafterData = 10;
     // ServerPlayer.doCloseContainer: AbstractContainerMenu.removed of the open menu - the cursor
     // (and a crafting grid) go back into the inventory, or out into the world - after which the
@@ -298,7 +303,8 @@ class Menu {
         kBottle,
         kReagent,
         kBrewFuel,
-        kBook
+        kBook,
+        kPayment  // BeaconMenu.PaymentSlot
     };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a

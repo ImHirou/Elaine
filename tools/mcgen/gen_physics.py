@@ -110,7 +110,8 @@ CONSTANT_COLLISION_SHAPE = {"LecternBlock",           # (its foot and its post, 
                             "MossyCarpetBlock",        # (the base's, or none without one)
                             "ComposterBlock",          # (the empty one's, however full)
                             "PitcherCropBlock",        # (the lower half's bulb, larger from its first age; none of the upper)
-                            "BigDripleafBlock"}        # (the leaf alone, lower the more it tilts, and none at the last)
+                            "BigDripleafBlock",        # (the leaf alone, lower the more it tilts, and none at the last)
+                            "BellBlock"}               # (getVoxelShape: by how it hangs and which way it faces)
 # ...and the ones whose getCollisionShape is one shape moved by where the block stands ("SHAPE.move(state.getOffset(pos))";
 # they are `dynamicShape`): the collision query moves it (world::block_collisions, by physics::kMovedShape).
 MOVED_COLLISION_SHAPE = {"BambooStalkBlock"}

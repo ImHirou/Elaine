@@ -1428,7 +1428,9 @@ class Game {
     static bool gadget_kind(u32 kind) {
         return kind == proto::gen::block_kind::kComparator || kind == proto::gen::block_kind::kDaylightDetector ||
                kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kSculkCatalyst ||
-               kind == proto::gen::block_kind::kBrushable || decor_kind(kind);
+               kind == proto::gen::block_kind::kBrushable || kind == proto::gen::block_kind::kPotentSulfur ||
+               kind == proto::gen::block_kind::kBell || kind == proto::gen::block_kind::kBeacon ||
+               kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind);
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1597,7 +1599,8 @@ class Game {
     // ...and the gadgets a client is told of with every change of their block (BlockEntity.getUpdatePacket is their
     // class's own): those, and a copper golem's statue - which shows nothing, an empty tag (show_decor).
     static bool shown_gadget(u32 kind) {
-        return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable;
+        return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable ||
+               kind == proto::gen::block_kind::kBeacon || kind == proto::gen::block_kind::kVault || game_master_kind(kind);
     }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
@@ -1921,6 +1924,91 @@ class Game {
     std::vector<SculkSpread> spreads_;  // the catalysts something spreads from: walked every tick
     std::vector<u32> catalysts_;        // every sculk catalyst that is in the world, as its Gadget: who hears a death
     std::vector<SculkCursor> cursor_scratch_;
+    // ---- potent sulfur, and its geyser (server/geysers.cpp): a Gadget whose value is its waitingCountdown
+    world::BlockState potent_sulfur_state(world::BlockState state, proto::BlockPos pos, bool& starts) const;
+    world::BlockState potent_sulfur_update(world::BlockState state, proto::BlockPos pos);
+    void potent_sulfur_placed(world::BlockState state, proto::BlockPos pos);
+    bool geyser_gas_source(proto::BlockPos origin, proto::BlockPos& out) const;
+    void entities_touching(const world::Aabb& box, bool living_only);
+    void geyser_gas(proto::BlockPos source);
+    void geyser_countdown(Gadget& g, world::BlockState state, proto::BlockPos pos, proto::BlockPos source);
+    void geyser_launch(proto::BlockPos pos, proto::BlockPos source);
+    void tick_geysers();
+    std::vector<u32> geysers_;      // every potent sulfur that is in the world, as its Gadget (kNone: one that is gone)
+    std::vector<u32> geyser_rows_;  // entities_touching's answer
+    // ---- the bell (server/bells.cpp): a Gadget that keeps nothing
+    bool bell_survives(world::BlockState state, proto::BlockPos pos) const;
+    world::BlockState bell_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block,
+                                         proto::BlockPos at) const;
+    world::BlockState bell_update(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos, u32 dir);
+    bool ring_bell(proto::BlockPos pos, u32 dir);
+    bool bell_struck(world::BlockState state, u32 face, double y) const;
+    Used use_bell(proto::BlockPos pos, world::BlockState state, u32 hand);
+    void bell_shot(world::BlockState state, proto::BlockPos pos, u32 face, double y);
+    void bell_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    // ---- the beacon (server/beacons.cpp): a Gadget, and an entry of beacons_
+    Beacon* beacon_of(u32 gadget);
+    static bool beacon_gives(u32 effect);
+    static bool read_beacon_tag(nbt::Tag tag, bool with_components, nbt::Tag components, base::ByteBuf& keep, std::string& why);
+    void new_beacon(u32 gadget);
+    void beacon_freed(u32 gadget);
+    void write_beacon(u32 gadget, nbt::Writer& w);
+    void show_beacon(proto::BlockPos pos);
+    void store_beacon_effects(u32 gadget);
+    void beacon_from_stack(proto::BlockPos pos, const ItemStack& stack);
+    i32 beacon_levels(proto::BlockPos pos) const;
+    void beacon_effects(proto::BlockPos pos, const Beacon& b);
+    void tick_beacons();
+    Used use_beacon(u32 pi, proto::BlockPos pos, u32 hand);
+    void on_set_beacon(u32 pi, const proto::sb::SetBeacon& s);
+    std::vector<Beacon> beacons_;  // every beacon in the world: walked every tick (kNone: one that is gone)
+    // ---- the vault (server/vaults.cpp): a Gadget, and an entry of vaults_
+    Vault* vault_of(u32 gadget);
+    void new_vault(u32 gadget);
+    void vault_freed(u32 gadget);
+    void write_vault(const Vault& v, nbt::Writer& w, bool shared_only) const;
+    static bool read_vault(nbt::Tag in, Vault& v);
+    void store_vault(const Vault& v);
+    void show_vault(proto::BlockPos pos);
+    void roll_table(std::string_view name, bool sequence, proto::BlockPos pos, std::vector<ItemStack>& out);
+    void vault_display(Vault& v, const ItemStack& stack);
+    void vault_cycle(Vault& v, u32 state, proto::BlockPos pos);
+    void vault_connected(Vault& v, proto::BlockPos pos, double range);
+    u32 vault_by_players(Vault& v, proto::BlockPos pos, double range);
+    void vault_set_state(u32 gadget, proto::BlockPos pos, world::BlockState from, world::BlockState to);
+    void vault_eject(proto::BlockPos pos, ItemStack stack, float progress);
+    u32 vault_next(Vault& v, u32 state, proto::BlockPos pos);
+    void tick_vaults();
+    Used use_vault(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    std::vector<Vault> vaults_;  // every vault in the world: walked every tick (kNone: one that is gone)
+    // ---- the blocks of a game master (server/game_master.cpp): Gadgets whose kept tag is what they save
+    static bool game_master_kind(u32 kind) {
+        return kind == proto::gen::block_kind::kJigsaw || kind == proto::gen::block_kind::kStructureBlock ||
+               kind == proto::gen::block_kind::kTestBlock || kind == proto::gen::block_kind::kTestInstance;
+    }
+    bool game_master(u32 pi) const;
+    void write_game_master(u32 kind, const Gadget& g, world::BlockState state, nbt::Writer& w) const;
+    static void write_game_master_defaults(u32 kind, i32 value, world::BlockState state, nbt::Writer& w);
+    static bool read_game_master(u32 kind, nbt::Tag in, world::BlockState state, nbt::Tag old, nbt::Writer& w);
+    nbt::Tag game_master_entries(proto::BlockPos pos, base::ByteBuf& bytes, nbt::Doc& doc) const;
+    template <class F>
+    void set_game_master(proto::BlockPos pos, F&& fill);
+    void show_game_master(proto::BlockPos pos);
+    world::BlockState jigsaw_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
+    world::BlockState test_block_for_placement(u32 pi, const proto::sb::UseItemOn& u, const world::BlockInfo& block) const;
+    Used use_game_master(u32 pi, proto::BlockPos pos, u32 hand);
+    void structure_block_placed_by(u32 pi, proto::BlockPos pos);
+    void game_master_neighbor_changed(world::BlockState state, const world::BlockInfo& info, proto::BlockPos pos);
+    void test_block_trigger(proto::BlockPos pos, u32 mode);
+    void tick_test_block(world::BlockState state, proto::BlockPos pos);
+    u32 test_block_signal(world::BlockState state, proto::BlockPos pos) const;
+    void on_set_jigsaw_block(u32 pi, const proto::sb::SetJigsawBlock& p);
+    void on_set_test_block(u32 pi, const proto::sb::SetTestBlock& p);
+    void on_set_structure_block(u32 pi, const proto::sb::SetStructureBlock& p);
+    bool structure_corners(proto::BlockPos self, std::string_view name, i32 offset[3], i32 size[3]);
+    void on_test_instance_action(u32 pi, const proto::sb::TestInstanceBlockAction& p);
+    void test_instance_barriers(proto::BlockPos pos, const proto::gen::test_instance::Test* test, const i32 size[3],
+                                u32 rotation);
     // ---- trees in the live world (server/trees.cpp)
     bool live_begin(proto::BlockPos around);
     bool live_place(u32 feature, proto::BlockPos origin, bool is_placed);
@@ -2476,7 +2564,7 @@ class Game {
     std::vector<u8> title_stations_[kStationCount];
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_anvil_, title_barrel_,
         title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_,
-        title_ender_chest_, title_brewing_, title_lectern_;
+        title_ender_chest_, title_brewing_, title_lectern_, title_beacon_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

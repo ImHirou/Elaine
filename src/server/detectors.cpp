@@ -115,6 +115,8 @@ bool Game::trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
             return shulker_trigger_event(pos, b0, b1);  // server/shulker_boxes.cpp
         // DecoratedPotBlockEntity.triggerEvent: EVENT_POT_WOBBLES with one of the two WobbleStyles - the client's to show.
         case block_kind::kDecoratedPot: return b0 == 1 && b1 < 2;
+        case block_kind::kPotentSulfur: return true;  // PotentSulfurBlock.triggerEvent: the eruption's first tick, the client's
+        case block_kind::kBell: return b0 == 1;       // BellBlockEntity.triggerEvent: a ring, which its clients show
         default: return false;
     }
 }
@@ -369,6 +371,9 @@ void Game::detector_neighbor_changed(BlockState state, const BlockInfo& info, Bl
         case block_kind::kDispenser: dispenser_neighbor_changed(state, info, pos); break;
         case block_kind::kCrafter: crafter_neighbor_changed(state, info, pos); break;
         case block_kind::kShelf: shelf_neighbor_changed(state, info, pos); break;  // server/shelves.cpp
+        case block_kind::kBell: bell_neighbor_changed(state, info, pos); break;    // server/bells.cpp
+        case block_kind::kTestBlock:
+        case block_kind::kStructureBlock: game_master_neighbor_changed(state, info, pos); break;  // server/game_master.cpp
         case block_kind::kNoteBlock: {  // NoteBlock.neighborChanged: a signal that arrives plays it
             const bool signal = has_neighbour_signal(pos);
             const bool powered = (state - note::kFirst) % 2 == 0;

@@ -364,8 +364,15 @@ u32 Game::new_gadget(BlockPos pos) {
     gadgets_[data].alive = true;
     gadgets_[data].x = pos.x, gadgets_[data].y = pos.y, gadgets_[data].z = pos.z;
     // A sculk catalyst's is one of those that hear a death (server/sculk.cpp; free_block_entity takes it out).
-    if (world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind == gen::block_kind::kSculkCatalyst)
-        catalysts_.push_back(data);
+    const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
+    if (kind == gen::block_kind::kSculkCatalyst) catalysts_.push_back(data);
+    // Potent sulfur's ticks (server/geysers.cpp), and its countdown: none drawn yet ("waitingCountdown = -1").
+    if (kind == gen::block_kind::kBeacon) new_beacon(data);  // (server/beacons.cpp)
+    if (kind == gen::block_kind::kVault) new_vault(data);    // (server/vaults.cpp)
+    if (kind == gen::block_kind::kPotentSulfur) {
+        gadgets_[data].value = -1;
+        geysers_.push_back(data);
+    }
     return data;
 }
 

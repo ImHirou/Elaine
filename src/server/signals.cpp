@@ -45,6 +45,8 @@ u32 Game::dynamic_signal(BlockState s, BlockPos pos, u32 dir, bool direct) const
         }
         case block_kind::kJukebox:  // JukeboxBlock.ownSignal: fifteen every way while its song plays, straight into nothing
             return !direct && jukebox_plays(pos) ? 15 : 0;
+        case block_kind::kTestBlock:
+            return direct ? 0 : test_block_signal(s, pos);  // TestBlock.ownSignal (server/game_master.cpp)
         default: return 0;
     }
 }

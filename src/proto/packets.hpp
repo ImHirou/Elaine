@@ -14,6 +14,7 @@
 
 #include "proto/entity_codec.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 
 #include PROTO_GEN_ENTITIES_HPP
@@ -1517,6 +1518,23 @@ struct Explode {
     }
 };
 
+// ClientboundTestInstanceBlockStatus: what a test instance block's screen shows of the test it names
+// (ComponentSerialization.STREAM_CODEC) and, asked, the size of its structure (Vec3i.STREAM_CODEC, optional: a bool,
+// then three VarInts).
+struct TestInstanceBlockStatus {
+    static constexpr u32 kId = ids::play::cb::kTestInstanceBlockStatus;
+    std::span<const u8> status;  // a text component's tag
+    bool has_size = false;
+    i32 size[3] = {0, 0, 0};
+    usize bound() const { return status.size() + 1 + 3 * kVarIntMaxBytes; }
+    u8* encode(u8* p) const {
+        p = put_bool(put_bytes(p, status.data(), status.size()), has_size);
+        if (has_size)
+            for (const i32 v : size) p = put_varint(p, static_cast<u32>(v));
+        return p;
+    }
+};
+
 }  // namespace cb
 
 // ============================================================================ serverbound
@@ -2142,6 +2160,156 @@ struct MovePlayer {
         return m;
     }
     static constexpr u8 kOnGround = 1, kHorizontalCollision = 2;
+};
+
+// What the screens of the blocks of a game master (GameMasterBlock) send. readIdentifier is readUtf(32767) that
+// Identifier.parse must take, or the packet does not decode; readEnum is a VarInt that must be an ordinal.
+namespace detail {
+inline std::string_view utf(Reader& r, u32 max_chars) {
+    const std::string_view s = r.str(max_chars * 3);
+    if (utf16_length(s) > max_chars) r.ok = false;
+    return s;
+}
+inline std::string_view identifier(Reader& r) {
+    const std::string_view s = utf(r, 32767);
+    Identifier id;
+    if (!parse_identifier(s, id)) r.ok = false;
+    return s;
+}
+inline u32 ordinal(Reader& r, u32 count) {
+    const u32 v = r.varint();
+    if (v >= count) r.ok = false;
+    return v;
+}
+}  // namespace detail
+
+// ServerboundSetJigsawBlockPacket: the block, its name, target, pool, final state, joint (a name: "JointType.CODEC.byName(
+// readUtf(), ALIGNED)" - rollable, or aligned for anything else), selection priority, placement priority - in that order
+// on the wire (the class has them the other way).
+struct SetJigsawBlock {
+    BlockPos pos;
+    std::string_view name, target, pool, final_state;
+    u32 joint = 0;
+    i32 selection_priority = 0, placement_priority = 0;
+    static SetJigsawBlock decode(Reader& r) {
+        SetJigsawBlock p;
+        p.pos = unpack_block_pos(r.be64());
+        p.name = detail::identifier(r);
+        p.target = detail::identifier(r);
+        p.pool = detail::identifier(r);
+        p.final_state = detail::utf(r, 32767);
+        p.joint = detail::utf(r, 32767) == "rollable" ? 0 : 1;
+        p.selection_priority = static_cast<i32>(r.varint());
+        p.placement_priority = static_cast<i32>(r.varint());
+        return p;
+    }
+};
+
+// ServerboundSetStructureBlockPacket: the block, what to do (UpdateType: update data, save, load, scan), the mode,
+// the name, the offset (three bytes, each held to -48..48) and the size (three, 0..48), the mirror (readEnum), the
+// rotation (Rotation.STREAM_CODEC: an id that wraps), the metadata (128 characters), the integrity (held to 0..1),
+// the seed (a VarLong) and a byte of flags: 1 ignore entities, 2 show air, 4 show the bounding box, 8 strict.
+struct SetStructureBlock {
+    BlockPos pos;
+    u32 update_type = 0, mode = 0, mirror = 0, rotation = 0;
+    std::string_view name, data;
+    i32 offset[3] = {0, 0, 0}, size[3] = {0, 0, 0};
+    float integrity = 1.0f;
+    i64 seed = 0;
+    bool ignore_entities = false, strict = false, show_air = false, show_bounding_box = false;
+    static SetStructureBlock decode(Reader& r) {
+        SetStructureBlock p;
+        p.pos = unpack_block_pos(r.be64());
+        p.update_type = detail::ordinal(r, 4);
+        p.mode = detail::ordinal(r, 4);
+        p.name = detail::utf(r, 32767);
+        for (i32& v : p.offset) v = std::clamp<i32>(static_cast<i8>(r.u8v()), -48, 48);
+        for (i32& v : p.size) v = std::clamp<i32>(static_cast<i8>(r.u8v()), 0, 48);
+        p.mirror = detail::ordinal(r, 3);
+        p.rotation = r.varint() & 3;  // (ByIdMap.continuous ... WRAP over four: Math.floorMod)
+        p.data = detail::utf(r, 128);
+        const float integrity = r.f32();
+        p.integrity = integrity < 0.0f ? 0.0f : std::min(integrity, 1.0f);  // Mth.clamp (a NaN stays one)
+        u64 seed = 0;
+        for (u32 shift = 0;; shift += 7) {  // readVarLong
+            if (shift >= 70) {
+                r.ok = false;
+                break;
+            }
+            const u8 b = r.u8v();
+            seed |= static_cast<u64>(b & 0x7F) << shift;
+            if (!(b & 0x80) || !r.ok) break;
+        }
+        p.seed = static_cast<i64>(seed);
+        const u8 flags = r.u8v();
+        p.ignore_entities = flags & 1, p.show_air = flags & 2, p.show_bounding_box = flags & 4, p.strict = flags & 8;
+        return p;
+    }
+};
+
+// ServerboundSetTestBlockPacket: the block, its mode (TestBlockMode.STREAM_CODEC: an id, the first mode for one
+// that is none) and its message (STRING_UTF8).
+struct SetTestBlock {
+    BlockPos pos;
+    u32 mode = 0;
+    std::string_view message;
+    static SetTestBlock decode(Reader& r) {
+        SetTestBlock p;
+        p.pos = unpack_block_pos(r.be64());
+        p.mode = r.varint();
+        if (p.mode >= 4) p.mode = 0;  // (ByIdMap ... ZERO)
+        p.message = detail::utf(r, 32767);
+        return p;
+    }
+};
+
+// ServerboundTestInstanceBlockActionPacket: the block, what to do (an id - init, query, set, reset, save, export, run -
+// the first for one that is none), and what its screen holds (TestInstanceBlockEntity.Data.STREAM_CODEC: the test,
+// optional; the size, three VarInts; the rotation, an id that wraps; ignore entities; the status, an id - the first
+// for one that is none; the error message, an optional component - a network NBT tag, left as it came).
+struct TestInstanceBlockAction {
+    BlockPos pos;
+    u32 action = 0;
+    bool has_test = false;
+    std::string_view test;
+    i32 size[3] = {0, 0, 0};
+    u32 rotation = 0, status = 0;
+    bool ignore_entities = false;
+    std::span<const u8> error;  // empty: none
+    static TestInstanceBlockAction decode(Reader& r) {
+        TestInstanceBlockAction p;
+        p.pos = unpack_block_pos(r.be64());
+        p.action = r.varint();
+        if (p.action >= 7) p.action = 0;
+        p.has_test = r.boolean();
+        if (p.has_test) p.test = detail::identifier(r);
+        for (i32& v : p.size) v = static_cast<i32>(r.varint());
+        p.rotation = r.varint() & 3;
+        p.ignore_entities = r.boolean();
+        p.status = r.varint();
+        if (p.status >= 3) p.status = 0;
+        if (r.boolean()) {  // (how long the tag is, its reader says: server/game_master.cpp takes it, all that is left)
+            p.error = {r.p, r.remaining()};
+            if (p.error.empty()) r.ok = false;
+            r.p = r.end;
+        }
+        return p;
+    }
+};
+
+// ServerboundSetBeaconPacket: the two effects of a beacon's screen, each optional (a bool, then MobEffect.STREAM_CODEC:
+// a holder of the registry - its id, which must be one).
+struct SetBeacon {
+    bool has_primary = false, has_secondary = false;
+    u32 primary = 0, secondary = 0;
+    static SetBeacon decode(Reader& r) {
+        SetBeacon p;
+        p.has_primary = r.boolean();
+        if (p.has_primary) p.primary = r.varint();
+        p.has_secondary = r.boolean();
+        if (p.has_secondary) p.secondary = r.varint();
+        return p;
+    }
 };
 
 }  // namespace sb

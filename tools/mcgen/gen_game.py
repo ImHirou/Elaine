@@ -808,6 +808,45 @@ PORTED_BLOCKS = {
     # BaseEntityBlock's (it has neither); spawnAfterBreak: experience (gen_mining.MINING_HOOKS).
     "SculkCatalystBlock": ("kSculkCatalyst", "kPlaceDefault", {
         "getMenuProvider", "spawnAfterBreak", "tick", "triggerEvent", "createBlockStateDefinition"}),
+    # ---- potent sulfur (server/geysers.cpp): under water it is wet, and over magma (#causes_periodic_geyser_eruptions)
+    # a geyser that sleeps and erupts by turns, over lava a geyser that erupts without end (validBlockState: its
+    # placement and its updateShape). Its block entity ticks by its state: what is in the gas over its water is
+    # made sick, what is in the column of an eruption is thrown up, a countdown turns the one state into the other.
+    # onPlace: an eruption that starts is heard and shown (a block event: triggerEvent). animateTick is the client's.
+    # ---- the bell (server/bells.cpp): on the floor, under a ceiling, on a wall or between two (getStateForPlacement,
+    # canSurvive, updateShape); it rings - a block event of its block entity, triggerEvent - for a click on its side
+    # (useWithoutItem), what flies into its side (onProjectileHit), a signal that comes (neighborChanged) and a burst
+    # of wind (onExplosionHit: EXPLOSION_HIT_PORTED). Its shapes are tables; it is no path (isPathfindable).
+    "BellBlock": ("kBell", "kPlaceRedstone", {
+        "canSurvive", "getCollisionShape", "getMenuProvider", "getShape", "isPathfindable", "mirror", "neighborChanged",
+        "onExplosionHit", "onProjectileHit", "rotate", "triggerEvent", "updateShape", "useWithoutItem",
+        "createBlockStateDefinition", "getStateForPlacement"}),
+    # ---- the blocks of a game master (server/game_master.cpp): a block entity that holds names and numbers, a screen its
+    # client opens by itself for a game master in creative mode (useWithoutItem), a packet that screen sends back.
+    # JigsawBlock: its orientation is the face that was clicked and the way its placer looks (getStateForPlacement).
+    "JigsawBlock": ("kJigsaw", "kPlaceRedstone", {
+        "mirror", "rotate", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement"}, "GameMasterBlockItem"),
+    # StructureBlock: its author is who placed it (setPlacedBy); a signal that comes sets it off (neighborChanged).
+    "StructureBlock": ("kStructureBlock", "kPlaceRedstone", {
+        "getMenuProvider", "neighborChanged", "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "setPlacedBy"},
+        "GameMasterBlockItem"),
+    # TestBlock: the mode its item names (getStateForPlacement, getCloneItemStack); a signal that comes sets it off
+    # (neighborChanged), one that starts gives one (ownSignal: SIGNALS) until it is reset (tick).
+    "TestBlock": ("kTestBlock", "kPlaceRedstone", {
+        "getCloneItemStack", "getMenuProvider", "neighborChanged", "ownSignal", "tick", "triggerEvent", "useWithoutItem",
+        "createBlockStateDefinition", "getStateForPlacement"}, "GameMasterBlockItem"),
+    "TestInstanceBlock": ("kTestInstance", "kPlaceRedstone", {"getMenuProvider", "triggerEvent", "useWithoutItem"},
+                          "GameMasterBlockItem"),
+    # ---- the beacon (server/beacons.cpp): its menu (useWithoutItem), its beam, its pyramid and what it gives - its block
+    # entity's tick. getMenuProvider and triggerEvent are BaseEntityBlock's.
+    "BeaconBlock": ("kBeacon", "kPlaceDefault", {"getMenuProvider", "triggerEvent", "useWithoutItem"}),
+    # ---- the vault (server/vaults.cpp): its front to its placer; awake, it takes its key for a reward (useItemOn), which
+    # its block entity's tick throws out. getMenuProvider and triggerEvent are BaseEntityBlock's.
+    "VaultBlock": ("kVault", "kPlaceRedstone", {
+        "getMenuProvider", "mirror", "rotate", "triggerEvent", "useItemOn", "createBlockStateDefinition", "getStateForPlacement"}),
+    "PotentSulfurBlock": ("kPotentSulfur", "kPlaceRedstone", {
+        "getMenuProvider", "onPlace", "triggerEvent", "updateShape", "animateTick", "createBlockStateDefinition",
+        "getStateForPlacement"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -828,7 +867,8 @@ CROPS = {"CropBlock": (7, False, None, 0), "CarrotBlock": (7, False, None, 0), "
 BED_RULES = {"BedBlock": ("minecraft:gameplay/bed_rule", "own"), "StrawBedBlock": ("minecraft:gameplay/straw_bed_rule", "foot")}
 # The classes whose onExplosionHit is ported: an explosion that triggers blocks (a burst of wind)
 # opens and shuts them (Game::explosion_hit); any other takes them like every block.
-EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "AbstractCandleBlock", "LeverBlock", "ButtonBlock"}
+EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "AbstractCandleBlock", "LeverBlock", "ButtonBlock",
+                        "BellBlock"}
 # Ported classes whose blocks have no item: they can be in the world, and nothing places them by
 # hand (block_flag::kSettable: what /setblock and /fill may set besides what is placeable).
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
@@ -896,7 +936,8 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kShelf", "kShulkerBox", "kPitcherCrop", "kGolemStatue", "kDriedGhast", "kSpeleothem", "kCauldron", "kFire",
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
-               "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern"]
+               "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
+               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1021,6 +1062,15 @@ STATE_LAYOUTS = {
     "minecraft:pointed_dripstone": [("thickness", ["tip_merge", "tip", "frustum", "middle", "base"]),
                                     ("vertical_direction", ["up", "down"]), ("waterlogged", ["true", "false"])],
     "minecraft:note_block": [("instrument", NOTE_INSTRUMENTS), ("note", [str(i) for i in range(25)]), ("powered", ["true", "false"])],
+    "minecraft:potent_sulfur": [("potent_sulfur_state", ["dry", "wet", "dormant", "erupting", "continuous"])],
+    "minecraft:structure_block": [("mode", ["save", "load", "corner", "data"])],
+    "minecraft:vault": [("facing", ["north", "south", "west", "east"]), ("ominous", ["true", "false"]),
+                        ("vault_state", ["inactive", "active", "unlocking", "ejecting"])],
+    "minecraft:test_block": [("mode", ["start", "log", "fail", "accept"])],
+    "minecraft:jigsaw": [("orientation", ["down_east", "down_north", "down_south", "down_west", "up_east", "up_north", "up_south",
+                                          "up_west", "west_up", "east_up", "north_up", "south_up"])],
+    "minecraft:bell": [("attachment", ["floor", "ceiling", "single_wall", "double_wall"]),
+                       ("facing", ["north", "south", "west", "east"]), ("powered", ["true", "false"])],
 }
 # The same for whole families: props::<name> has the strides (no kFirst: BlockInfo::first_state),
 # and every block whose own class is one of the classes has exactly this layout.
@@ -1168,6 +1218,8 @@ SIGNALS = {
     ("TrappedChestBlock", None, "TrappedChestBlock"): None,
     # JukeboxBlock: fifteen every way while its song plays (its block entity's).
     ("JukeboxBlock", None, None): None,
+    # TestBlock: fifteen every way from one that starts, while its block entity is powered.
+    ("TestBlock", None, None): None,
     # LecternBlock: every way while a page turns, and strongly into the block under it.
     ("LecternBlock", None, "LecternBlock"): lambda p: (_fifteen(p), lambda d: True, lambda d: d == "up"),
 }
@@ -1255,7 +1307,12 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "item.golden_dandelion.use", "item.golden_dandelion.unuse",
           # (the monsters - server/mob_monsters.cpp - and what the tests hear of them)
           "entity.creeper.primed", "entity.skeleton.shoot", "entity.zombie.ambient", "entity.skeleton.ambient",
-          "entity.spider.ambient"]
+          "entity.spider.ambient",
+          # (potent sulfur's geyser as it starts; the bell; the beacon; the vault)
+          "block.potent_sulfur.geyser_eruption", "block.potent_sulfur.geyser_continuous_eruption", "block.bell.use",
+          "block.beacon.activate", "block.beacon.ambient", "block.beacon.deactivate", "block.beacon.power_select",
+          "block.vault.insert_item", "block.vault.insert_item_fail", "block.vault.reject_rewarded_player",
+          "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 

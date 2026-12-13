@@ -184,6 +184,11 @@ void Game::free_block_entity(u32 kind, u32 data) {
     } else if (gadget_kind(kind)) {
         if (kind == block_kind::kSculkCatalyst) catalyst_freed(data);  // (who hears for it, what spread from it)
         if (kind == block_kind::kBrushable) brushable_freed(data);     // (how far it was brushed)
+        if (kind == block_kind::kBeacon) beacon_freed(data);           // (and heard to go out)
+        if (kind == block_kind::kVault) vault_freed(data);
+        if (kind == block_kind::kPotentSulfur)  // (tick_geysers takes the entry out)
+            for (u32& entry : geysers_)
+                if (entry == data) entry = kNone;
         free_kept(gadgets_[data].keep);
         gadgets_[data] = {};
         gadget_free_.push_back(data);

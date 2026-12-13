@@ -19,6 +19,7 @@
 #pragma once
 
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -99,6 +100,38 @@ struct Gadget {
     i32 value = 0;
     bool alive = false;
     u32 keep = ~0u;  // its components, as a tag: an entry of Game::opaque_
+};
+
+// A beacon (BeaconBlockEntity), beside its Gadget - whose kept tag holds its effects by name, its name and its lock
+// (server/beacons.cpp).
+struct Beacon {
+    u32 gadget = ~0u;         // its Gadget; ~0: a free entry
+    i32 last_check_y = 0;     // lastCheckY: how far up the look for its beam has come
+    bool beam = false;        // !beamSections.isEmpty(): the last look found a beam
+    bool checking = false;    // !checkingBeamSections.isEmpty(): the look under way has found one so far
+    i32 data[3] = {0, 0, 0};  // its ContainerData: levels, primary and secondary (BeaconMenu.encodeEffect: id + 1, 0 none)
+};
+
+// A vault (VaultBlockEntity), beside its Gadget - whose kept tag is what it saves (server/vaults.cpp).
+struct Vault {
+    u32 gadget = ~0u;     // its Gadget; ~0: a free entry
+    bool parsed = false;  // what its Gadget's kept tag says has been read into this (show_vault)
+    // VaultConfig
+    std::string loot_table;  // lootTable
+    double activation_range = 4.0, deactivation_range = 4.5;
+    ItemStack key;              // keyItem
+    std::string display_table;  // overrideLootTableToDisplay; "" for none
+    // VaultServerData
+    std::vector<Uuid> rewarded;       // rewardedPlayers, the first rewarded first (128 at the most)
+    i64 resumes_at = 0;               // stateUpdatingResumesAt
+    std::vector<ItemStack> to_eject;  // itemsToEject: the last is thrown out first
+    i64 last_fail = 0;                // lastInsertFailTimestamp
+    i32 total_ejections = 0;          // totalEjectionsNeeded
+    // VaultSharedData
+    ItemStack display;            // displayItem
+    std::vector<Uuid> connected;  // connectedPlayers
+    double particles_range = 4.5;
+    bool server_dirty = false, shared_dirty = false;  // isDirty, of each
 };
 
 // SculkSpreader.ChargeCursor: a charge on its way through the sculk around a catalyst.

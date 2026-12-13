@@ -201,6 +201,11 @@ set(MC_GAME_SOURCES
   src/server/lecterns.cpp
   src/server/shulker_boxes.cpp
   src/server/speleothems.cpp
+  src/server/geysers.cpp
+  src/server/bells.cpp
+  src/server/game_master.cpp
+  src/server/beacons.cpp
+  src/server/vaults.cpp
   src/server/cauldrons.cpp
   src/server/anvil.cpp
   src/server/brushing.cpp

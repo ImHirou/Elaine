@@ -280,6 +280,7 @@ void Game::explosion_hit(BlockState state, BlockPos pos) {
         }
         case block_kind::kCandle:
         case block_kind::kCandleCake: candle_blown(state, pos); break;  // AbstractCandleBlock.onExplosionHit
+        case block_kind::kBell: ring_bell(pos, kNone); break;           // BellBlock.onExplosionHit (server/bells.cpp)
         default: redstone_explosion_hit(state, info, pos); break;       // server/switches.cpp
     }
 }

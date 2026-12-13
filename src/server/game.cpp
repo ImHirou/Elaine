@@ -293,6 +293,9 @@ void Game::run(const std::atomic<bool>& stop) {
             tick_furnaces();  // block entities tick after the entities
             if (UNLIKELY(!conduits_.empty())) tick_conduits();
             if (UNLIKELY(!spreads_.empty())) tick_catalysts();
+            if (UNLIKELY(!geysers_.empty())) tick_geysers();
+            if (UNLIKELY(!beacons_.empty())) tick_beacons();
+            if (UNLIKELY(!vaults_.empty())) tick_vaults();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty() || !tickers_.empty())) tick_hoppers();  // (and what ticks between them)
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();
@@ -1155,6 +1158,38 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                 on_container_click(pi, c);
             else
                 kick(pi, "Invalid container click");
+            break;
+        }
+        // What the screens of a game master's blocks send (server/game_master.cpp): one that does not decode - a name that
+        // is no identifier, an enum out of range, bytes left over - closes the connection, as vanilla's decoder does.
+        case sbid::kSetJigsawBlock: {
+            const auto j = sb::SetJigsawBlock::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid jigsaw block");
+            on_set_jigsaw_block(pi, j);
+            break;
+        }
+        case sbid::kSetStructureBlock: {
+            const auto s = sb::SetStructureBlock::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid structure block");
+            on_set_structure_block(pi, s);
+            break;
+        }
+        case sbid::kSetTestBlock: {
+            const auto t = sb::SetTestBlock::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid test block");
+            on_set_test_block(pi, t);
+            break;
+        }
+        case sbid::kTestInstanceBlockAction: {
+            const auto t = sb::TestInstanceBlockAction::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid test instance");  // (its error message is the rest: on_test_instance_action)
+            on_test_instance_action(pi, t);
+            break;
+        }
+        case sbid::kSetBeacon: {  // (an effect that is no registry's: the packet does not decode)
+            const auto b = sb::SetBeacon::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid beacon");
+            on_set_beacon(pi, b);
             break;
         }
         case sbid::kRenameItem: {

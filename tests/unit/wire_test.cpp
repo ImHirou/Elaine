@@ -142,6 +142,158 @@ TEST(Packets, RenameItemLayout) {
     EXPECT_FALSE(r1.ok);
 }
 
+// A block position as BlockPos.STREAM_CODEC writes it (x:26 | z:26 | y:12), big-endian, into `p`.
+static u8* pos_bytes(u8* p, i32 x, i32 y, i32 z) {
+    const u64 v = (static_cast<u64>(x & 0x3FFFFFF) << 38) | (static_cast<u64>(z & 0x3FFFFFF) << 12) | static_cast<u64>(y & 0xFFF);
+    for (i32 i = 7; i >= 0; --i) *p++ = static_cast<u8>(v >> (i * 8));
+    return p;
+}
+static u8* str_bytes(u8* p, std::string_view s) {
+    *p++ = static_cast<u8>(s.size());
+    std::memcpy(p, s.data(), s.size());
+    return p + s.size();
+}
+
+// ServerboundSetJigsawBlockPacket: the block, three identifiers, the final state, the joint by its name - anything
+// but "rollable" is aligned - then the selection priority and the placement priority (VarInts). A name that is no
+// identifier does not decode.
+TEST(Packets, SetJigsawBlockLayout) {
+    u8 buf[128];
+    u8* p = pos_bytes(buf, 1, -60, 2);
+    p = str_bytes(str_bytes(str_bytes(p, "start"), "minecraft:end"), "village/houses");
+    p = str_bytes(str_bytes(p, "minecraft:stone"), "rollable");
+    *p++ = 0x03;
+    *p++ = 0x07;
+    Reader r(buf, static_cast<usize>(p - buf));
+    const sb::SetJigsawBlock j = sb::SetJigsawBlock::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(j.pos.x, 1);
+    EXPECT_EQ(j.pos.y, -60);
+    EXPECT_EQ(j.pos.z, 2);
+    EXPECT_EQ(j.name, "start");
+    EXPECT_EQ(j.target, "minecraft:end");
+    EXPECT_EQ(j.pool, "village/houses");
+    EXPECT_EQ(j.final_state, "minecraft:stone");
+    EXPECT_EQ(j.joint, 0u);
+    EXPECT_EQ(j.selection_priority, 3);
+    EXPECT_EQ(j.placement_priority, 7);
+    p = pos_bytes(buf, 0, 0, 0);
+    p = str_bytes(str_bytes(str_bytes(str_bytes(str_bytes(p, "Not An Id"), "a"), "b"), "c"), "whatever");
+    *p++ = 0;
+    *p++ = 0;
+    Reader bad(buf, static_cast<usize>(p - buf));
+    EXPECT_EQ(sb::SetJigsawBlock::decode(bad).joint, 1u);
+    EXPECT_FALSE(bad.ok);
+}
+
+// ServerboundSetStructureBlockPacket: the block, what to do and the mode (readEnum), the name, the offset and the size
+// (a byte each, held to -48..48 and 0..48), the mirror (readEnum), the rotation (an id that wraps), the metadata, the
+// integrity (a float, held to 0..1), the seed (a VarLong), a byte of flags.
+TEST(Packets, SetStructureBlockLayout) {
+    u8 buf[128];
+    u8* p = pos_bytes(buf, -3, 70, 9);
+    *p++ = 3;
+    *p++ = 0;
+    p = str_bytes(p, "house");
+    for (const u8 b : {0xC0, 0x01, 0x7F, 0x05, 0xFF, 0x40}) *p++ = b;  // -64, 1, 127; 5, -1, 64
+    *p++ = 2;
+    *p++ = 5;  // (a rotation of five: one)
+    p = str_bytes(p, "meta");
+    for (const u8 b : {0x40, 0x00, 0x00, 0x00}) *p++ = b;  // 2.0f
+    for (const u8 b : {0xAC, 0x02}) *p++ = b;              // 300
+    *p++ = 1 | 8;
+    Reader r(buf, static_cast<usize>(p - buf));
+    const sb::SetStructureBlock s = sb::SetStructureBlock::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(s.update_type, 3u);
+    EXPECT_EQ(s.mode, 0u);
+    EXPECT_EQ(s.name, "house");
+    EXPECT_EQ(s.offset[0], -48);
+    EXPECT_EQ(s.offset[1], 1);
+    EXPECT_EQ(s.offset[2], 48);
+    EXPECT_EQ(s.size[0], 5);
+    EXPECT_EQ(s.size[1], 0);
+    EXPECT_EQ(s.size[2], 48);
+    EXPECT_EQ(s.mirror, 2u);
+    EXPECT_EQ(s.rotation, 1u);
+    EXPECT_EQ(s.data, "meta");
+    EXPECT_EQ(s.integrity, 1.0f);
+    EXPECT_EQ(s.seed, 300);
+    EXPECT_TRUE(s.ignore_entities && s.strict && !s.show_air && !s.show_bounding_box);
+}
+
+// ServerboundSetTestBlockPacket: the block, the mode (an id; the first for one that is none), the message.
+TEST(Packets, SetTestBlockLayout) {
+    u8 buf[64];
+    u8* p = pos_bytes(buf, 0, 1, 2);
+    *p++ = 9;
+    p = str_bytes(p, "hi");
+    Reader r(buf, static_cast<usize>(p - buf));
+    const sb::SetTestBlock t = sb::SetTestBlock::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(t.mode, 0u);
+    EXPECT_EQ(t.message, "hi");
+}
+
+// ServerboundTestInstanceBlockActionPacket: the block, the action (an id), then TestInstanceBlockEntity.Data: the
+// test (optional identifier), the size (three VarInts), the rotation, ignore entities, the status, the error
+// message (optional component).
+TEST(Packets, TestInstanceBlockActionLayout) {
+    u8 buf[64];
+    u8* p = pos_bytes(buf, 5, 6, 7);
+    *p++ = 1;
+    *p++ = 1;
+    p = str_bytes(p, "minecraft:always_pass");
+    for (const u8 b : {1, 2, 3, 6, 1, 2, 0}) *p++ = b;  // size 1 2 3, rotation 6 (two), ignore, status 2, no error
+    Reader r(buf, static_cast<usize>(p - buf));
+    const sb::TestInstanceBlockAction t = sb::TestInstanceBlockAction::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(t.action, 1u);
+    EXPECT_TRUE(t.has_test);
+    EXPECT_EQ(t.test, "minecraft:always_pass");
+    EXPECT_EQ(t.size[0], 1);
+    EXPECT_EQ(t.size[2], 3);
+    EXPECT_EQ(t.rotation, 2u);
+    EXPECT_TRUE(t.ignore_entities);
+    EXPECT_EQ(t.status, 2u);
+    EXPECT_TRUE(t.error.empty());
+    const u8 with_error[] = {0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 1, 8, 0, 1, 'x'};  // a string tag "x"
+    Reader e(with_error, sizeof with_error);
+    const sb::TestInstanceBlockAction te = sb::TestInstanceBlockAction::decode(e);
+    EXPECT_TRUE(e.done());
+    EXPECT_EQ(te.error.size(), 4u);
+}
+
+// ServerboundSetBeaconPacket: two optional effects, each a bool and a holder (the registry's id).
+TEST(Packets, SetBeaconLayout) {
+    const u8 bytes[] = {1, 3, 0};
+    Reader r(bytes, sizeof bytes);
+    const sb::SetBeacon b = sb::SetBeacon::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_TRUE(b.has_primary);
+    EXPECT_EQ(b.primary, 3u);
+    EXPECT_FALSE(b.has_secondary);
+}
+
+// ClientboundTestInstanceBlockStatus: the status (a component's tag), then an optional Vec3i (three VarInts).
+TEST(Packets, TestInstanceBlockStatusLayout) {
+    const u8 status[] = {8, 0, 2, 'o', 'k'};
+    cb::TestInstanceBlockStatus pkt{status};
+    pkt.has_size = true;
+    pkt.size[0] = 1, pkt.size[1] = 300, pkt.size[2] = 3;
+    u8 buf[64];
+    const u8* end = pkt.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), pkt.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.u8v(), 8);
+    r.bytes(4);
+    EXPECT_TRUE(r.boolean());
+    EXPECT_EQ(r.varint(), 1u);
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_EQ(r.varint(), 3u);
+    EXPECT_TRUE(r.done());
+}
+
 // ServerboundChangeGameModePacket: GameType.STREAM_CODEC, a VarInt.
 TEST(Packets, ChangeGameModeLayout) {
     const u8 bytes[] = {0x02};

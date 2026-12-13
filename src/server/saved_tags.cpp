@@ -29,6 +29,8 @@
 #include "server/persist.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
+
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -500,6 +502,35 @@ void machine_from_tag(Chest& c, nbt::Tag tag) {
 
 // ---------------------------------------------------------------------------- block entities
 
+// BeaconBlockEntity.loadAdditional, into what a beacon keeps: its effects - by name, of those a beacon gives
+// ("filter(VALID_EFFECTS::contains)") - then its name and its lock (parseCustomNameSafe, LockCode.fromTag) and its
+// components, as a container's are read. False where the tag holds what this server does not read.
+bool Game::read_beacon_tag(nbt::Tag tag, bool with_components, nbt::Tag components, base::ByteBuf& keep, std::string& why) {
+    ContainerTag read;
+    if (!read_container_tag(tag, gen::block_kind::kBeacon, 0, true, false, false, with_components, components, read, why))
+        return false;
+    nbt::Writer w(keep);
+    w.root(nbt::kCompound);
+    u32 entries = 0;
+    for (const std::string_view name : {"primary_effect", "secondary_effect"}) {
+        const nbt::Tag e = tag.get(name);
+        const u32 effect = e.type == nbt::kString ? find_effect(e.str()) : gen::effect::kCount;
+        if (effect >= gen::effect::kCount || !beacon_gives(effect)) continue;
+        w.put_string(name, gen::effect::kInfo[effect].name);
+        ++entries;
+    }
+    nbt::Doc rest;
+    if (read.rest.len && rest.parse({read.rest.data, read.rest.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+        for (const nbt::Tag e : rest.root().entries()) {
+            if (e.name() != "CustomName" && e.name() != "lock" && e.name() != "components") continue;
+            w.put_raw(e.name(), e.type, e.bytes());
+            ++entries;
+        }
+    w.end_compound();
+    if (!entries) keep.clear();
+    return true;
+}
+
 nbt::Tag Game::kept_entry(u32 keep, std::string_view name, nbt::Doc& doc) const {
     if (keep == kNone || doc.parse(opaque_[keep], nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return {};
     return doc.root().get(name);
@@ -523,6 +554,29 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
     if (kind == gen::block_kind::kBrushable) {
         base::ByteBuf keep;
         if (!read_brushable_tag(tag, true, {}, keep)) why = "Block entities with stacks or components this server does not read";
+        return why.empty();
+    }
+    if (kind == gen::block_kind::kBeacon) {
+        base::ByteBuf keep;
+        return read_beacon_tag(tag, true, {}, keep, why);
+    }
+    if (kind == gen::block_kind::kVault) {  // (a stack of its this server does not read: refused)
+        Vault v;
+        base::ByteBuf rest;
+        if (!read_vault(tag, v))
+            why = "Vaults with stacks this server does not read";
+        else if (!read_components(tag.get("components"), rest))
+            why = "Block entities with components this server does not read";
+        return why.empty();
+    }
+    if (game_master_kind(kind)) {  // (what its loadAdditional takes - a text of a test instance's this server reads)
+        base::ByteBuf rest, entries;
+        nbt::Writer w(entries);
+        w.root(nbt::kCompound);
+        if (!read_game_master(kind, tag, static_cast<world::BlockState>(world::block_info(block).first_state), {}, w))
+            why = "Block entities with texts this server does not read";
+        else if (!read_components(tag.get("components"), rest))
+            why = "Block entities with components this server does not read";
         return why.empty();
     }
     if (kind == gen::block_kind::kConduit || gadget_kind(kind)) {  // (a Target or none; an OutputSignal or none)
@@ -607,6 +661,99 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         if (changed) decor_changed(pos);
         return Loaded::kOk;
     }
+    if (kind == gen::block_kind::kVault) {  // VaultBlockEntity.loadAdditional (server/vaults.cpp)
+        Gadget& g = gadgets_[ref->data];
+        Vault* v = vault_of(ref->data);
+        base::ByteBuf rest, before, after;
+        if (!v) return Loaded::kNone;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        Vault read = *v;
+        if (!read_vault(tag, read)) {
+            why = "Vaults with stacks this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        read.total_ejections = v->total_ejections;  // (VaultServerData.set leaves it)
+        *v = std::move(read);
+        if (with_components) {  // (its components: those of the tag)
+            nbt::Doc doc;
+            drop_kept(g.keep);
+            g.keep = keep_tag({rest.data, rest.len});
+            (void)doc;
+        }
+        v->parsed = true;
+        store_vault(*vault_of(ref->data));
+        show_vault(pos);
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kBeacon) {  // BeaconBlockEntity.loadAdditional
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf keep, before, after;
+        nbt::Doc old;
+        if (!read_beacon_tag(tag, with_components, with_components ? nbt::Tag{} : kept_entry(g.keep, "components", old), keep,
+                             why))
+            return Loaded::kRefused;
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        drop_kept(g.keep);
+        g.keep = keep_tag({keep.data, keep.len});
+        show_beacon(pos);
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (game_master_kind(kind)) {  // loadAdditional of the four (server/game_master.cpp)
+        base::ByteBuf rest, keep, before, after, old_bytes;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        const world::BlockState state = world_.block(pos.x, pos.y, pos.z);
+        nbt::Doc old;
+        const nbt::Tag old_entries = game_master_entries(pos, old_bytes, old);
+        nbt::Writer w(keep);
+        w.root(nbt::kCompound);
+        if (!read_game_master(kind, tag, state, old_entries, w)) {
+            why = "Block entities with texts this server does not read";
+            return Loaded::kRefused;
+        }
+        Gadget& g = gadgets_[ref->data];
+        nbt::Doc components_doc;
+        const nbt::Tag components =
+            with_components
+                ? (components_doc.parse({rest.data, rest.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone
+                       ? components_doc.root().get("components")
+                       : nbt::Tag{})
+                : kept_entry(g.keep, "components", components_doc);
+        if (components) w.put_raw("components", nbt::kCompound, components.bytes());
+        w.end_compound();
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        drop_kept(g.keep);
+        g.keep = keep_tag({keep.data, keep.len});
+        // TestBlockEntity.loadAdditional: "powered = input.getBooleanOr("powered", false)"
+        if (const nbt::Tag powered = tag.get("powered"); kind == gen::block_kind::kTestBlock)
+            g.value = (g.value & ~1) | (powered.numeric() && static_cast<u8>(powered.as_long()) != 0 ? 1 : 0);
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        // StructureBlockEntity.loadAdditional ends with updateBlockState: its block takes its mode (UPDATE_CLIENTS).
+        if (kind == gen::block_kind::kStructureBlock) {
+            nbt::Doc now;
+            base::ByteBuf now_bytes;
+            const std::string_view mode = game_master_entries(pos, now_bytes, now).get("mode").str();
+            constexpr std::string_view kModes[4] = {"SAVE", "LOAD", "CORNER", "DATA"};
+            for (u32 m = 0; m < 4; ++m)
+                if (mode == kModes[m] && state != world::block_info_of(state).first_state + m)
+                    set_block(pos, static_cast<world::BlockState>(world::block_info_of(state).first_state + m), kUpdateClients);
+        }
+        if (changed) decor_changed(pos);
+        return Loaded::kOk;
+    }
     if (kind == gen::block_kind::kBrushable) {  // BrushableBlockEntity.loadAdditional
         Gadget& g = gadgets_[ref->data];
         base::ByteBuf keep, before, after;
@@ -646,6 +793,9 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         const i32 before = g.value;
         if (const nbt::Tag output = tag.get("OutputSignal"); kind == gen::block_kind::kComparator)
             g.value = output.numeric() ? output.as_int() : 0;
+        // PotentSulfurBlockEntity.loadAdditional: "input.getInt("countdown").ifPresent(...)"
+        if (const nbt::Tag countdown = tag.get("countdown"); kind == gen::block_kind::kPotentSulfur && countdown.numeric())
+            g.value = countdown.as_int();
         if (with_components) {
             drop_kept(g.keep);
             g.keep = keep_tag({rest.data, rest.len});
@@ -732,12 +882,57 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
+    if (info.kind == gen::block_kind::kVault) {  // a vault of a trial chamber: its table, its key, whom it rewarded
+        Vault v;
+        base::ByteBuf rest;
+        if (!read_vault(doc.root(), v) || !read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        gadgets_[data].keep = keep_tag(tag);  // (what it is is read from it: show_vault)
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_decor(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
+    if (info.kind == gen::block_kind::kBeacon) {  // a beacon of a vanilla world gives what it gave
+        base::ByteBuf keep;
+        std::string why;
+        if (!read_beacon_tag(doc.root(), true, {}, keep, why)) return false;
+        const u32 data = new_gadget(pos);
+        gadgets_[data].keep = keep_tag({keep.data, keep.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_decor(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
+    if (game_master_kind(info.kind)) {  // a structure block, a jigsaw of a vanilla world - or of a structure's template
+        base::ByteBuf rest, keep;
+        nbt::Writer w(keep);
+        w.root(nbt::kCompound);
+        if (!read_components(doc.root().get("components"), rest) || !read_game_master(info.kind, doc.root(), state, {}, w))
+            return false;
+        nbt::Doc components_doc;
+        if (components_doc.parse({rest.data, rest.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+            if (const nbt::Tag components = components_doc.root().get("components"))
+                w.put_raw("components", nbt::kCompound, components.bytes());
+        w.end_compound();
+        const u32 data = new_gadget(pos);
+        gadgets_[data].keep = keep_tag({keep.data, keep.len});
+        if (const nbt::Tag powered = doc.root().get("powered"); info.kind == gen::block_kind::kTestBlock && powered.numeric())
+            gadgets_[data].value = static_cast<u8>(powered.as_long()) != 0 ? 1 : 0;
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_decor(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (gadget) {  // a comparator of a vanilla world gives what it gave
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
         const u32 data = new_gadget(pos);
         if (const nbt::Tag output = doc.root().get("OutputSignal"); info.kind == gen::block_kind::kComparator && output.numeric())
             gadgets_[data].value = output.as_int();
+        if (const nbt::Tag countdown = doc.root().get("countdown");
+            info.kind == gen::block_kind::kPotentSulfur && countdown.numeric())
+            gadgets_[data].value = countdown.as_int();
         gadgets_[data].keep = keep_tag({rest.data, rest.len});
         if (info.kind == gen::block_kind::kSculkCatalyst) load_sculk_cursors(data, doc.root().get("cursors"));
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
@@ -871,6 +1066,10 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
     if (gadget_kind(kind)) {  // ComparatorBlockEntity.saveAdditional (a daylight detector saves nothing of its own)
         const Gadget& g = gadgets_[ref->data];
         if (kind == gen::block_kind::kComparator) w.put_int("OutputSignal", g.value);
+        if (kind == gen::block_kind::kPotentSulfur) w.put_int("countdown", g.value);  // PotentSulfurBlockEntity.saveAdditional
+        if (game_master_kind(kind)) write_game_master(kind, g, world_.block(x, y, z), w);  // server/game_master.cpp
+        if (kind == gen::block_kind::kBeacon) write_beacon(ref->data, w);                  // server/beacons.cpp
+        if (const Vault* v = kind == gen::block_kind::kVault ? vault_of(ref->data) : nullptr) write_vault(*v, w, false);
         if (kind == gen::block_kind::kSculkCatalyst) save_sculk_cursors(g, w);  // SculkCatalystBlockEntity.saveAdditional
         if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
         nbt::Doc doc;

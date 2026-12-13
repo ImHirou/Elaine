@@ -592,6 +592,8 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
         case block_kind::kWallBanner: return decor_update(state, info, pos, dir);           // server/heads.cpp
         case block_kind::kFrogspawn: return frogspawn_survives(pos) ? state : world::kAir;  // FrogspawnBlock.updateShape
         case block_kind::kSpeleothem: return speleothem_update(state, info, pos, dir);      // server/speleothems.cpp
+        case block_kind::kPotentSulfur: return potent_sulfur_update(state, pos);            // server/geysers.cpp
+        case block_kind::kBell: return bell_update(state, info, pos, dir);                  // server/bells.cpp
         case block_kind::kFire:
         case block_kind::kSoulFire: return fire_update_shape(state, pos);  // server/fire.cpp
         default: return shaped_update(state, info, pos, dir, neighbour);   // server/block_shapes.cpp
@@ -644,6 +646,7 @@ void Game::on_place(BlockState state, BlockPos pos, BlockState old) {
         case block_kind::kFrogspawn: egg_placed(state, world::block_info_of(state), pos); break;  // server/eggs.cpp
         case block_kind::kFire:
         case block_kind::kSoulFire: fire_placed(state, pos, old); break;                // server/fire.cpp
+        case block_kind::kPotentSulfur: potent_sulfur_placed(state, pos); break;        // server/geysers.cpp
         default: redstone_placed(state, world::block_info_of(state), pos, old); break;  // server/redstone.cpp
     }
 }
@@ -699,6 +702,7 @@ bool Game::can_survive(BlockState state, BlockPos pos) const {
         case block_kind::kWallBanner: return decor_survives(state, info, pos);  // server/heads.cpp
         case block_kind::kFrogspawn: return frogspawn_survives(pos);
         case block_kind::kSpeleothem: return speleothem_survives(state, info, pos);
+        case block_kind::kBell: return bell_survives(state, pos);  // server/bells.cpp
         case block_kind::kFire:
         case block_kind::kSoulFire: return fire_survives(state, pos);  // server/fire.cpp
         case block_kind::kBubbleColumn: return bubbles_survive(pos);
@@ -833,6 +837,7 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kBigDripleafStem: tick_dripleaf(state, world::block_info_of(state), pos); break;  // server/dripleaf.cpp
         case block_kind::kEyeblossom: tick_eyeblossom(state, world::block_info_of(state), pos, false); break;
         case block_kind::kSpeleothem: tick_speleothem(state, world::block_info_of(state), pos); break;  // server/speleothems.cpp
+        case block_kind::kTestBlock: tick_test_block(state, pos); break;                                // server/game_master.cpp
         case block_kind::kCauldron: tick_cauldron(state, pos); break;                                   // server/cauldrons.cpp
         case block_kind::kFire: tick_fire(state, pos); break;                                           // server/fire.cpp
         case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;                              // server/sculk.cpp

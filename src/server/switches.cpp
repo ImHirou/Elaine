@@ -160,7 +160,24 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
         case block_kind::kBigDripleaf: return big_dripleaf_for_placement(pi, block, at);  // server/dripleaf.cpp
         case block_kind::kDecoratedPot: return pot_for_placement(pi, at);                 // server/decorated_pots.cpp
         case block_kind::kSpeleothem: return speleothem_for_placement(pi, block, at);     // server/speleothems.cpp
-        default: return detector_for_placement(pi, u, block, at, replacing_clicked);      // server/detectors.cpp
+        case block_kind::kBell: return bell_for_placement(pi, u, block, at);              // server/bells.cpp
+        case block_kind::kVault:  // VaultBlock.getStateForPlacement: its front to its placer (inactive, not ominous)
+            return static_cast<BlockState>(block.first_state +
+                                           (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
+                                               proto::gen::props::vault::kFacingStride +
+                                           proto::gen::props::vault::kOminousStride);
+        // GameMasterBlockItem.getPlacementState: a game master's, or nobody's (server/game_master.cpp).
+        case block_kind::kJigsaw: return game_master(pi) ? jigsaw_for_placement(pi, u, block) : world::Section::kNoState;
+        case block_kind::kTestBlock: return game_master(pi) ? test_block_for_placement(pi, u, block) : world::Section::kNoState;
+        case block_kind::kStructureBlock:  // (its default: load)
+            return game_master(pi) ? static_cast<BlockState>(block.first_state + 1) : world::Section::kNoState;
+        case block_kind::kTestInstance:
+            return game_master(pi) ? static_cast<BlockState>(block.first_state) : world::Section::kNoState;
+        case block_kind::kPotentSulfur: {  // PotentSulfurBlock.getStateForPlacement (server/geysers.cpp)
+            bool starts = false;           // (a block entity of its own is made new)
+            return potent_sulfur_state(static_cast<BlockState>(block.first_state), at, starts);
+        }
+        default: return detector_for_placement(pi, u, block, at, replacing_clicked);  // server/detectors.cpp
     }
 }
 
@@ -172,9 +189,10 @@ void Game::redstone_placed_by(u32 pi, BlockPos pos, BlockState state, const Bloc
         case block_kind::kComparator: diode_placed_by(pos); break;
         case block_kind::kTripwireHook:
             hook_calculate_state(pos, state, false, false, -1, 0, false);
-            break;                                                               // TripWireHookBlock.setPlacedBy
-        case block_kind::kPiston: piston_check_if_extend(state, pos); break;     // PistonBaseBlock.setPlacedBy
-        case block_kind::kDriedGhast: dried_ghast_placed_by(pos, state); break;  // DriedGhastBlock.setPlacedBy
+            break;                                                                    // TripWireHookBlock.setPlacedBy
+        case block_kind::kPiston: piston_check_if_extend(state, pos); break;          // PistonBaseBlock.setPlacedBy
+        case block_kind::kDriedGhast: dried_ghast_placed_by(pos, state); break;       // DriedGhastBlock.setPlacedBy
+        case block_kind::kStructureBlock: structure_block_placed_by(pi, pos); break;  // server/game_master.cpp
         case block_kind::kCrafter:  // CrafterBlock.setPlacedBy: one that is laid where a signal is crafts, four ticks on
             if ((state - info.first_state) % 2 == 0) schedule_tick(pos, state, 4);
             break;

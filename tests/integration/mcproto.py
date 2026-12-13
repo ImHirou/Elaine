@@ -478,6 +478,7 @@ class Client:
         self.thunder_level = 0.0
         self.weather_log: list[tuple] = []
         self.block_events: list[tuple] = []    # ((x, y, z), b0, b1, block id)
+        self.test_statuses: list[tuple] = []   # test_instance_block_status: (component, (x, y, z) or None)
         self.level_events: list[tuple] = []    # (type, (x, y, z), data, global)
         # The cracks on the blocks others are mining (LevelRenderer.destroyBlockProgress): one
         # block a miner, {entity id: ((x, y, z), stage 0..9)} - and every stage it was told of.
@@ -1119,7 +1120,7 @@ MENU_PACKETS = {"container_set_content", "container_set_slot", "set_cursor_item"
                 "sound", "sound_entity", "open_screen", "container_set_data", "container_close", "update_recipes", "block_event", "explode",
                 "animate", "level_particles",
                 "commands", "stop_sound", "level_event", "add_transient_block", "block_entity_data", "open_sign_editor",
-                "block_destruction"}
+                "block_destruction", "test_instance_block_status"}
 # Slots of the menus a block opens, by menu type (the menu registry): the container's own, then
 # the 36 of the inventory. From the constructors of ChestMenu, AbstractFurnaceMenu, CraftingMenu, ShulkerBoxMenu,
 # ItemCombinerMenu.
@@ -1129,7 +1130,8 @@ WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 
                 # StonecutterMenu, LoomMenu, GrindstoneMenu, SmithingMenu, CartographyTableMenu: inputs and a result
                 "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3,
                 "kBrewingStand": 5,     # (BrewingStandMenu: three bottles, the reagent, the fuel)
-                "kLectern": 1}          # (LecternMenu: the book - and no slots of the inventory: NO_INVENTORY)
+                "kLectern": 1,          # (LecternMenu: the book - and no slots of the inventory: NO_INVENTORY)
+                "kBeacon": 1}           # (BeaconMenu: the payment)
 NO_INVENTORY = {"kLectern"}
 
 
@@ -1392,6 +1394,9 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
     elif name == "block_event":
         pos = unpack_block_pos(r.u64())
         self.block_events.append((pos, r.u8(), r.u8(), r.varint()))
+    elif name == "test_instance_block_status":   # ComponentSerialization.STREAM_CODEC, optional Vec3i (three VarInts)
+        status = r.nbt()
+        self.test_statuses.append((status, (r.varint(), r.varint(), r.varint()) if r.bool() else None))
     elif name == "level_event":   # ClientboundLevelEventPacket: int type, BlockPos, int data, boolean globalEvent
         kind = r.i32()
         self.level_events.append((kind, unpack_block_pos(r.u64()), r.i32(), r.bool()))

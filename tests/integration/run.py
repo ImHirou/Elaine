@@ -745,9 +745,10 @@ def a_world_of_terrain_comes_back():
 @test(heavy=True)
 def potent_sulfur_of_a_spring_is_kept():
     """Generation leaves most block entities as no more than "one is here" (vanilla's DUMMY): the
-    potent sulfur of a spring, mostly. The game has no class for it and no tag of it - it is kept as
-    nothing but its place, saved with its chunk, and there when the world comes back. (A world went
-    down saving one.) Seed 2 has a spring eight chunks from where it begins."""
+    potent sulfur of a spring, mostly. Its chunk makes it the block entity of its class - a countdown
+    that was never drawn - saved with the chunk, and there when the world comes back. (A world went
+    down saving one when it was kept as nothing but its place.) Seed 2 has a spring eight chunks from
+    where it begins."""
     world = tempfile.mkdtemp(prefix="world-sulfur-")
     at, chunk = (-152, 27, 139), (-10, 8)
     srv = None
@@ -760,10 +761,11 @@ def potent_sulfur_of_a_spring_is_kept():
             c.sync_chunks(j["view"], chunk)
             listed = [be for be in c.chunks[chunk]["block_entities"] if be[0] == (at[0] & 15, at[1], at[2] & 15)]
             assert len(listed) == 1 and listed[0][2] is None, c.chunks[chunk]["block_entities"]
-            # What it holds only vanilla's class of it could say: asked, the server says so.
+            # What it holds: PotentSulfurBlockEntity's countdown, none drawn yet - or one drawn since.
             since = len(srv.read_log())
             srv.console("data get block %d %d %d" % at)
-            srv.wait_log("What this block entity holds is not known to this server yet", since=since)
+            said = srv.wait_log("has the following block data", since=since)[since:]
+            assert re.search(r"countdown: -?\d+", said) and 'id: "minecraft:potent_sulfur"' in said, said
             return listed[0][1]
 
         srv = Server(EXE, world=world, level_type="minecraft:normal", level_seed=2)
@@ -1200,9 +1202,9 @@ def placement_rules(srv: Server):
     expect_ack(a, seq)
     assert mc.parse_section_blocks_update(b.expect("section_blocks_update")) == back
 
-    # A block whose placement needs behaviour that is not written yet (a bell: what it hangs on, its
-    # signal) is not placed at all; the client is told what is really there.
-    give(a, 39, mc.ITEM["kBell"])
+    # A block whose placement needs behaviour that is not written yet (an enchanting table: its menu, its
+    # bookshelves) is not placed at all; the client is told what is really there.
+    give(a, 39, mc.ITEM["kEnchantingTable"])
     a.send("set_carried_item", struct.pack(">h", 3))
     seq += 1
     click(a, (8, -61, 12), 1, seq=seq)
@@ -6335,6 +6337,385 @@ def conduit():
         shutil.rmtree(world, ignore_errors=True)
 
 
+@test()
+def potent_sulfur_geyser():
+    """Potent sulfur under water is wet; over magma a geyser that sleeps and erupts by turns, by a countdown it
+    keeps (PotentSulfurBlockEntity: `countdown`); over lava one that erupts without end, and throws up what is in
+    its column. Its gas makes sick who breathes it over the water."""
+    world = tempfile.mkdtemp(prefix="world-geyser-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        ja = join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        S, B = mc.SOUND, mc.BLOCK["kPotentSulfur"]   # dry; + 1 wet, + 2 dormant, + 3 erupting, + 4 continuous
+        at = (16, -59, 16)
+        middle = (16.5, -58.5, 16.5)
+
+        def said(line: str) -> dict:
+            got = run_command(a, line)["said"]
+            assert len(got) == 1, (line, got)
+            return got[0]
+
+        def state() -> int:
+            return said("data get block 16 -59 16")
+
+        run_command(a, "fill 15 -60 15 17 -53 17 glass")
+        run_command(a, "fill 16 -59 16 16 -54 16 air")
+        assert run_command(a, "setblock 16 -59 16 potent_sulfur")["blocks"] == {at: B}
+        assert run_command(a, "setblock 16 -58 16 water")["blocks"][at] == B + 1
+        assert run_command(a, "setblock 16 -60 16 magma_block")["blocks"][at] == B + 2
+        # The countdown is drawn every twentieth tick of the game: set to two, it erupts within forty-one. (The block
+        # is set anew with it in the same tick: the water over it has no time to come down.)
+        run_command(a, "setblock 16 -59 16 air")
+        run_command(a, "setblock 16 -59 16 potent_sulfur[potent_sulfur_state=dormant]{countdown:2}")
+        assert "countdown: 2" in shown(said("data get block 16 -59 16")["with"][-1])
+        mark = len(a.sounds)
+        blocks = {}
+        for _ in range(5):
+            blocks.update(step_game(a, 10))
+            if blocks.get(at) == B + 3:
+                break
+        assert blocks.get(at) == B + 3, blocks
+        assert any(snd[0] == S["kBlockPotentSulfurGeyserEruption"] and snd[2] == middle for snd in a.sounds[mark:]), a.sounds[mark:]
+        # ...and sleeps again within two more of its counts.
+        blocks = {}
+        for _ in range(8):
+            blocks.update(step_game(a, 10))
+            if blocks.get(at) == B + 2:
+                break
+        assert blocks.get(at) == B + 2, blocks
+        # Alice on it, in the water, breathes the gas: four seconds of nausea, at the next tenth tick.
+        assert len(run_command(a, "tp 16.5 -58 16.5", ticks=6)["teleports"]) == 1
+        step_game(a, 10)
+        amplifier, duration, flags = a.effects[ja["login"]["entity_id"]][mc.EFFECT["kNausea"]]
+        assert amplifier == 0 and 60 < duration <= 80 and flags == 1 | 2 | 4, (amplifier, duration, flags)
+        assert len(run_command(a, "tp 16.5 -50 18.5", ticks=6)["teleports"]) == 1
+        # Over lava it erupts without end; an item in its column is thrown up.
+        mark = len(a.sounds)
+        assert run_command(a, "setblock 16 -60 16 lava")["blocks"][at] == B + 4
+        assert any(snd[0] == S["kBlockPotentSulfurGeyserContinuousEruption"] for snd in a.sounds[mark:]), a.sounds[mark:]
+        run_command(a, 'summon item 16.5 -57 16.5 {Item:{id:"minecraft:stone",count:1},PickupDelay:32767s}')
+        step_game(a, 6)
+        y = tag_numbers(shown(said("data get entity @e[type=item,limit=1] Pos")["with"][-1]))[1]
+        assert y > -57.0, y
+        # Kept: the countdown of one that sleeps.
+        run_command(a, "setblock 16 -60 16 magma_block")
+        run_command(a, "setblock 16 -59 16 air")
+        run_command(a, "setblock 16 -59 16 potent_sulfur[potent_sulfur_state=dormant]{countdown:7}")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol", view=3)
+        c.send("player_loaded")
+        settle(c, ticks=4)
+        mark = len(srv.read_log())
+        srv.console("data get block 16 -59 16")
+        kept = srv.wait_log("16, -59, 16 has the following block data", since=mark)[mark:]
+        assert re.search(r"countdown: [0-7]\b", kept), kept
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def bell_rings(srv: Server):
+    """A bell hangs as it is put - on the floor turned as its placer looks, on a wall, between two, under a ceiling -
+    and goes with what holds it; a click on its side rings it (a block event with the side, and the sound), as does a
+    signal that comes, which it is `powered` by (BellBlock)."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    B, S = mc.BLOCK["kBell"] - 1, mc.SOUND     # (its first state: the default is not powered)
+    ATTACH, FACING = 8, 2          # (attachment: floor, ceiling, single_wall, double_wall; facing: north, south, west, east)
+    NORTH, SOUTH, WEST, EAST = 2, 3, 4, 5
+    seq = [0]
+
+    def use(pos: tuple, face: int, cursor: tuple) -> dict:
+        seq[0] += 1
+        click(a, pos, face, seq=seq[0], cursor=cursor)
+        return collect(a)
+
+    def rings(pos: tuple, face: int, cursor: tuple) -> list:
+        mark, heard = len(a.block_events), len(a.sounds)
+        use(pos, face, cursor)
+        sounds = [snd for snd in a.sounds[heard:] if snd[0] == S["kBlockBellUse"]]
+        events = [e for e in a.block_events[mark:] if e[0] == pos]
+        assert len(sounds) == len(events), (sounds, events)
+        assert all(snd[3:] == (2.0, 1.0) for snd in sounds), sounds
+        return [(e[1], e[2]) for e in events]
+
+    # On the floor, turned as Alice looks (south: yaw 0).
+    give(a, 36, mc.ITEM["kBell"], 1)
+    hold(a, 0)
+    a.send("move_player_rot", struct.pack(">ffB", 0.0, 60.0, 0))
+    floor = (8, -60, 10)
+    got = use((8, -61, 10), 1, (0.5, 1.0, 0.5))
+    assert got.get(floor) == B + 0 * ATTACH + 1 * FACING + 1, got
+    give(a, 36, 0, 0)
+    assert rings(floor, SOUTH, (0.5, 0.5, 1.0)) == [(1, SOUTH)]
+    assert rings(floor, NORTH, (0.5, 0.2, 0.0)) == [(1, NORTH)]
+    assert rings(floor, WEST, (0.0, 0.5, 0.5)) == []        # (across the way it faces)
+    assert rings(floor, SOUTH, (0.5, 0.9, 1.0)) == []       # (its frame)
+    assert rings(floor, 1, (0.5, 1.0, 0.5)) == []           # (its top)
+    # A signal rings it, and it is powered; the signal gone, it is not.
+    mark = len(a.block_events)
+    assert run_command(a, "setblock 9 -60 10 redstone_block")["blocks"][floor] == B + 1 * FACING
+    assert [(e[1], e[2]) for e in a.block_events[mark:] if e[0] == floor] == [(1, SOUTH)]
+    assert run_command(a, "setblock 9 -60 10 air")["blocks"][floor] == B + 1 * FACING + 1
+    # On a wall: a stone on its other side makes it hang between two; the first stone gone, it hangs on the other.
+    run_command(a, "setblock 10 -58 8 stone")
+    assert run_command(a, "setblock 11 -58 8 bell[attachment=single_wall,facing=west]")["blocks"]
+    wall = (11, -58, 8)
+    assert run_command(a, "setblock 12 -58 8 stone")["blocks"][wall] == B + 3 * ATTACH + 2 * FACING + 1
+    assert run_command(a, "setblock 10 -58 8 air")["blocks"][wall] == B + 2 * ATTACH + 3 * FACING + 1
+    assert rings(wall, NORTH, (0.5, 0.5, 0.0)) == [(1, NORTH)]
+    assert rings(wall, WEST, (0.0, 0.5, 0.5)) == []
+    assert run_command(a, "setblock 12 -58 8 air")["blocks"][wall] == 0     # (and it drops)
+    # Under a ceiling: rung on any side.
+    run_command(a, "setblock 6 -57 8 stone")
+    ceiling = (6, -58, 8)
+    assert run_command(a, "setblock 6 -58 8 bell[attachment=ceiling]")["blocks"][ceiling] == B + 1 * ATTACH + 1
+    assert rings(ceiling, EAST, (1.0, 0.5, 0.5)) == [(1, EAST)]
+    assert run_command(a, "setblock 6 -57 8 air")["blocks"][ceiling] == 0
+
+
+@test()
+def game_master_blocks(srv: Server):
+    """The blocks of a game master - the jigsaw, the structure block, the test block, the test instance block - are
+    placed by an operator in creative mode alone; what their screens send is taken from one, kept, and shown; a test
+    block that starts gives a signal; a structure block finds its corners; a test instance block says what its test
+    is (GameMasterBlock and its block entities, ServerGamePacketListenerImpl)."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    settle(b)
+    collect(a)
+    make_op(srv, a, "Alice")
+    J, ST, TB = mc.BLOCK["kJigsaw"] - 10, mc.BLOCK["kStructureBlock"] - 1, mc.BLOCK["kTestBlock"]   # (their first states)
+    seq = [0]
+
+    def use(c: Client, pos: tuple, face: int) -> dict:
+        seq[0] += 1
+        click(c, pos, face, seq=seq[0])
+        return collect(c)
+
+    def data(pos: tuple) -> str:
+        said = run_command(a, "data get block %d %d %d" % pos)["said"]
+        assert len(said) == 1 and "with" in said[0], said
+        return shown(said[0]["with"][-1])
+
+    def s(v: str) -> bytes:
+        return varint(len(v.encode())) + v.encode()
+
+    # Bob, who is no operator, cannot set one down; Alice can: a jigsaw on the ground faces up, its top away from her.
+    jig = (8, -60, 10)
+    give(b, 36, mc.ITEM["kJigsaw"], 1)
+    hold(b, 0)
+    assert use(b, (8, -61, 10), 1).get(jig, 0) != J + 5
+    give(a, 36, mc.ITEM["kJigsaw"], 1)
+    hold(a, 0)
+    got = use(a, (8, -61, 10), 1)
+    assert got.get(jig) == J + 5, (got, J)     # up_north (Alice looks south)
+    got = data(jig)
+    assert 'name: "minecraft:empty"' in got and 'joint: "rollable"' in got and 'final_state: "minecraft:air"' in got, got
+    # What its screen sends: Bob's is not taken, Alice's is - and shown to whoever sees the block.
+    body = mc.pack_block_pos(*jig) + s("start") + s("minecraft:end") + s("village/houses") + s("minecraft:stone") + \
+        s("aligned") + varint(3) + varint(7)
+    b.send("set_jigsaw_block", body)
+    collect(b)
+    assert 'name: "minecraft:empty"' in data(jig)
+    a.send("set_jigsaw_block", body)
+    collect(a)
+    got = data(jig)
+    for part in ('name: "minecraft:start"', 'target: "minecraft:end"', 'pool: "minecraft:village/houses"',
+                 'final_state: "minecraft:stone"', 'joint: "aligned"', "selection_priority: 3", "placement_priority: 7"):
+        assert part in got, (part, got)
+    # A name that is no identifier: the packet does not decode, and its sender is gone.
+    c = srv.client()
+    join(c, "Carol")
+    c.send("player_loaded")
+    settle(c)
+    c.send("set_jigsaw_block", mc.pack_block_pos(*jig) + s("Not An Id") + s("a") + s("b") + s("c") + s("d") + varint(0) * 2)
+    c.expect("disconnect")
+
+    # A test block: its mode is its block's, its message is kept; one that logs says it when a signal comes.
+    run_command(a, "setblock 10 -60 10 test_block[mode=log]")
+    a.send("set_test_block", mc.pack_block_pos(10, -60, 10) + varint(1) + s("Hello there"))
+    collect(a)
+    assert 'message: "Hello there"' in data((10, -60, 10)) and 'mode: "log"' in data((10, -60, 10))
+    mark = len(srv.read_log())
+    run_command(a, "setblock 11 -60 10 redstone_block")
+    srv.wait_log("Test log (at BlockPos{x=10, y=-60, z=10}): Hello there", since=mark)
+    assert "powered: 1b" in data((10, -60, 10))
+    # Set to start by its screen: its block is a start block. One that starts and is powered gives a signal.
+    got = run_command(a, "setblock 11 -60 10 air")
+    a.send("set_test_block", mc.pack_block_pos(10, -60, 10) + varint(0) + s(""))
+    assert collect(a).get((10, -60, 10)) == TB
+    run_command(a, "setblock 14 -60 10 redstone_lamp")
+    got = run_command(a, "setblock 13 -60 10 test_block[mode=start]{powered:1b}")["blocks"]   # (SetBlockCommand: the
+    assert got.get((14, -60, 10)) == mc.BLOCK["kRedstoneLamp"] - 1, got      # neighbours are told after the tag: lit)
+
+    # A structure block in save mode finds the two corners of its name, and says so; a name that is none is said to be.
+    # (A tag without a mode is in data mode - StructureBlockEntity.loadAdditional - and its block with it.)
+    assert run_command(a, "setblock 4 -60 4 structure_block[mode=corner]{name:\"house\"}")["blocks"].get((4, -60, 4)) == ST + 3
+    run_command(a, "setblock 4 -60 4 structure_block[mode=corner]{name:\"house\",mode:\"CORNER\"}")
+    run_command(a, "setblock 8 -56 8 structure_block{name:\"minecraft:house\",mode:\"CORNER\"}")
+    run_command(a, "setblock 6 -60 2 structure_block")
+    assert 'mode: "LOAD"' in data((6, -60, 2))
+
+    changed = {}
+
+    def structure(update: int, name: str) -> list:
+        a.mark_chat_read()
+        a.send("set_structure_block", mc.pack_block_pos(6, -60, 2) + varint(update) + varint(0) + s(name) +
+               bytes([0, 1, 0, 0, 0, 0]) + varint(0) + varint(0) + s("") + struct.pack(">f", 1.0) + varint(0) + bytes([1 | 4]))
+        changed.update(collect(a))
+        return a.recv_pending_chat()
+
+    got = structure(3, "house")
+    assert got == [tr("structure_block.size_success", "minecraft:house")], got
+    got = data((6, -60, 2))
+    for part in ('mode: "SAVE"', "posX: -1", "posY: 1", "posZ: 3", "sizeX: 3", "sizeY: 3", "sizeZ: 3", 'name: "minecraft:house"'):
+        assert part in got, (part, got)
+    assert changed.get((6, -60, 2)) == ST + 0     # (its block takes its mode: save)
+    assert structure(1, "house") == [tr("structure_block.save_failure", "minecraft:house")]
+    assert structure(0, "") == [tr("structure_block.invalid_structure_name", "")]
+    assert structure(0, "Bad Name") == [tr("structure_block.invalid_structure_name", "Bad Name")]
+
+    # A test instance block: asked, it says what its test is and how large its structure.
+    run_command(a, "setblock 2 -60 6 test_instance_block")
+    data_of = lambda test: (b"\x01" + s(test) if test else b"\x00") + varint(1) * 3 + varint(0) + b"\x00" + varint(0) + b"\x00"
+    a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(1) + data_of("minecraft:always_pass"))
+    collect(a)
+    status, size = a.test_statuses[-1]
+    assert size == (1, 1, 1) and status["translate"] == "test_instance.description.type", (status, size)
+    a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(1) + data_of("minecraft:nothing"))
+    collect(a)
+    assert a.test_statuses[-1] == ({"translate": "test_instance.description.no_test", "color": "red"}, None), a.test_statuses[-1]
+    # ...set, it keeps what it was set to; run, it says it has no structure to run it in.
+    a.mark_chat_read()
+    a.send("test_instance_block_action", mc.pack_block_pos(2, -60, 6) + varint(6) + data_of("minecraft:always_pass"))
+    collect(a)
+    said = a.recv_pending_chat()
+    assert len(said) == 1 and said[0]["translate"] == "test_instance_block.error.no_test_structure", said
+    got = data((2, -60, 6))
+    assert 'test: "minecraft:always_pass"' in got and "size: [I; 1, 1, 1]" in got, got
+
+
+@test()
+def beacon_gives_effects(srv: Server):
+    """A beacon over a pyramid, with nothing over it that stops light, is heard to activate and counts its levels
+    every eightieth tick of the game; its menu shows them, takes a payment, and the effects its screen chooses -
+    which it gives the players around it, ambient - are kept; one that its levels do not allow sends its chooser
+    away. Taken from its pyramid, it is heard to deactivate (BeaconBlockEntity, BeaconMenu)."""
+    a, put, hit, hold = block_start(srv)
+    S, FX = mc.SOUND, mc.EFFECT
+    beacon = (8, -59, 12)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    run_command(a, "fill 7 -60 11 9 -60 13 iron_block")
+    put(beacon, "beacon")
+    mark = len(a.sounds)
+    step_game(a, 81)
+    assert any(snd[0] == S["kBlockBeaconActivate"] for snd in a.sounds[mark:]), a.sounds[mark:]
+    # Its menu: the payment, and its numbers - one level, no effects.
+    hit(beacon)
+    assert a.window and a.window["type"] == "kBeacon" and a.window["title"] == {"translate": "container.beacon"}, a.window
+    assert a.window["data"] == {0: 1, 1: 0, 2: 0}, a.window["data"]
+    hold(0, "kIronIngot", 3)
+    settle(a, ticks=2)
+    menu_click(a, 28, 0, QUICK_MOVE)       # (one item of three: it does not go in)
+    settle(a, ticks=2)
+    assert a.window["slots"][0] is None, a.window["slots"][0]
+    hold(1, "kIronIngot", 1)
+    settle(a, ticks=2)
+    menu_click(a, 29, 0, QUICK_MOVE)
+    settle(a, ticks=2)
+    assert a.window["slots"][0] == plain("kIronIngot", 1), a.window["slots"][0]
+    # Speed, paid for: the payment is used up; the beacon keeps it, and gives it at its next count.
+    effect = lambda e: b"\x01" + varint(FX[e])
+    a.send("set_beacon", effect("kSpeed") + b"\x00")
+    settle(a, ticks=2)
+    assert a.window["slots"][0] is None and a.window["data"][1] == FX["kSpeed"] + 1, (a.window["slots"][0], a.window["data"])
+    assert 'primary_effect: "minecraft:speed"' in block_data(srv, beacon, "")
+    close_window(a)
+    step_game(a, 80)
+    amplifier, duration, flags = a.effects[a.entity_id][FX["kSpeed"]]
+    assert amplifier == 0 and 200 < duration <= 220 and flags == 1 | 2 | 4, (amplifier, duration, flags)
+    # Strength wants three levels: asked for with one, it is no client's that is vanilla's.
+    hit(beacon)
+    hold(2, "kIronIngot", 1)
+    settle(a, ticks=2)
+    menu_click(a, 30, 0, QUICK_MOVE)
+    settle(a, ticks=2)
+    a.send("set_beacon", effect("kStrength") + b"\x00")
+    a.expect("disconnect")
+
+
+@test()
+def vault_rewards_a_key(srv: Server):
+    """A vault wakes for a player who comes near and shows an item of its table; its trial key is taken for what
+    its table gives, which it throws out an item at a time; it rewards nobody twice, and goes back to sleep when
+    nobody is near (VaultBlockEntity.Server, VaultState)."""
+    a, put, hit, hold = block_start(srv)
+    S, V = mc.SOUND, mc.BLOCK["kVault"] - 4     # (its first state: north, ominous, inactive; + 4 not ominous)
+    vault = (8, -60, 11)
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    assert put(vault, "vault[facing=north]").get(vault) == V + 4
+    # Alice is near: at its next look it is awake - an item of its table shown, its shutter seen to open.
+    mark = len(a.level_events)
+    blocks = step_game(a, 21)
+    assert blocks.get(vault) == V + 4 + 1, blocks
+    assert any(e[0] == 3015 and e[1] == vault for e in a.level_events[mark:]), a.level_events[mark:]
+    shown = block_data(srv, vault, "shared_data")
+    assert "display_item" in shown and "connected_players" in shown, shown
+    # A stone is not its key: refused, heard.
+    hold(0, "kStone", 1)
+    mark = len(a.sounds)
+    hit(vault, face=3, cursor=(0.5, 0.5, 1.0))
+    assert any(snd[0] == S["kBlockVaultInsertItemFail"] for snd in a.sounds[mark:]), a.sounds[mark:]
+    # The key: unlocking - heard - then the shutter opens and the reward comes out, an item at a time.
+    hold(0, "kTrialKey", 1)
+    mark, before = len(a.sounds), set(a.entities)
+    assert hit(vault, face=3, cursor=(0.5, 0.5, 1.0)).get(vault) == V + 4 + 2
+    assert any(snd[0] == S["kBlockVaultInsertItem"] for snd in a.sounds[mark:]), a.sounds[mark:]
+    assert "rewarded_players" in block_data(srv, vault, "server_data")
+    changed = step_game(a, 120)
+    assert any(snd[0] == S["kBlockVaultOpenShutter"] for snd in a.sounds[mark:]), a.sounds[mark:]
+    assert any(snd[0] == S["kBlockVaultEjectItem"] for snd in a.sounds[mark:]), a.sounds[mark:]
+    thrown = [e for i, e in a.entities.items() if i not in before and e.type == mc.ENTITY_TYPE["kItem"]]
+    assert thrown, a.entities
+    # Done, and Alice rewarded: it is awake for nobody, and sleeps.
+    changed.update(step_game(a, 80))
+    assert changed.get(vault) == V + 4, changed
+    # Bob comes: it wakes for him - and Alice's second key is refused, as a player it rewarded already.
+    b = srv.client()
+    join(b, "Bob", view=2)
+    b.send("player_loaded")
+    settle(b)
+    collect(a)
+    blocks = step_game(a, 21)
+    assert blocks.get(vault) == V + 4 + 1, blocks
+    hold(1, "kTrialKey", 1)
+    mark = len(a.sounds)
+    hit(vault, face=3, cursor=(0.5, 0.5, 1.0))
+    assert any(snd[0] == S["kBlockVaultRejectRewardedPlayer"] for snd in a.sounds[mark:]), a.sounds[mark:]
+
+
 LAVA_FIZZ = 1501    # LevelEvent.LAVA_FIZZ
 
 
@@ -6985,8 +7366,8 @@ def command_blocks(srv: Server):
     assert run_command(a, "setblock 8 -60 11")["said"] == [failure(tr("command.unknown.command")), here("setblock 8 -60 11", 17)]
     assert run_command(a, "setblock 8 999 11 stone")["said"] == [failure(tr("argument.pos.outofworld"))]
     assert run_command(a, "setblock 100000 -60 11 stone")["said"] == [failure(tr("argument.pos.unloaded"))]
-    got = run_command(a, "setblock 8 -60 11 bell")
-    assert got["said"] == [failure("The block minecraft:bell is not supported by this server yet")] and not got["blocks"]
+    got = run_command(a, "setblock 8 -60 11 enchanting_table")
+    assert got["said"] == [failure("The block minecraft:enchanting_table is not supported by this server yet")] and not got["blocks"]
 
     # /fill: a 5 x 3 x 3 box, east of Alice.
     lo, hi = (10, -60, 10), (14, -58, 12)
@@ -13037,6 +13418,12 @@ def the_world_is_kept():
                     'count:2}]}')
         srv.console('setblock 56 -60 40 lectern[has_book=true]{Book:{id:"minecraft:writable_book",components:{'
                     '"minecraft:writable_book_content":{pages:["a","b","c"]}}},Page:1}')
+        # A jigsaw with names of its own, a structure block in save mode, a beacon that gives speed, a vault that has
+        # rewarded somebody.
+        srv.console('setblock 58 -60 40 jigsaw[orientation=up_north]{name:"a:b",target:"c:d",pool:"e:f",joint:"aligned"}')
+        srv.console('setblock 60 -60 40 structure_block[mode=save]{name:"house",mode:"SAVE",sizeX:4,author:"Alice"}')
+        srv.console('setblock 62 -60 40 beacon{primary_effect:"minecraft:speed"}')
+        srv.console('setblock 64 -60 40 vault{server_data:{rewarded_players:[[I;1,2,3,4]]}}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13124,6 +13511,10 @@ def the_world_is_kept():
         assert "Slot: 2b" in beef and 'id: "minecraft:beef"' in beef and beef.count("Slot") == 1, beef
         assert block_data(srv, (54, -60, 40), "Fuel") == "7" and "minecraft:blaze_powder" in block_data(srv, (54, -60, 40), "Items")
         assert block_data(srv, (56, -60, 40), "Page") == "1" and "minecraft:writable_book" in block_data(srv, (56, -60, 40), "Book")
+        assert block_data(srv, (58, -60, 40), "name") == '"a:b"' and block_data(srv, (58, -60, 40), "joint") == '"aligned"'
+        assert block_data(srv, (60, -60, 40), "name") == '"minecraft:house"' and block_data(srv, (60, -60, 40), "sizeX") == "4"
+        assert block_data(srv, (62, -60, 40), "primary_effect") == '"minecraft:speed"'
+        assert block_data(srv, (64, -60, 40), "server_data.rewarded_players") == "[[I; 1, 2, 3, 4]]"
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.

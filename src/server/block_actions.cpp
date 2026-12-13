@@ -762,6 +762,12 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kDecoratedPot) return pick_item(pi, pot_item(pos));
     // CopperGolemStatueBlock.getCloneItemStack: the statue with what its block entity has, in its pose (server/statues.cpp).
     if (block.kind == gen::block_kind::kGolemStatue) return pick_item(pi, statue_item(pos, world_.block(pos.x, pos.y, pos.z)));
+    // TestBlock.getCloneItemStack -> setModeOnStack: the test block in its mode (BLOCK_STATE).
+    if (block.kind == gen::block_kind::kTestBlock) {
+        ItemStack stack(block.item, 1);
+        copy_block_state(stack, world_.block(pos.x, pos.y, pos.z), 0);
+        return pick_item(pi, stack);
+    }
     if ((block.flags & block_flag::kCustomClone) && block.kind != gen::block_kind::kGrowHead &&
         block.kind != gen::block_kind::kBerryBush) {
         LOG_DEBUG("%s: picking %.*s is not implemented yet", p.name.c_str(), static_cast<int>(world::block_name(block_id).size()),

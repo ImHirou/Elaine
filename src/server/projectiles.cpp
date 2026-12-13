@@ -773,7 +773,11 @@ void Game::shot_hits_block(u32 slot, const world::ClipHit& hit, BlockState state
             break;  // server/dripleaf.cpp
         // DecoratedPotBlock.onProjectileHit: "mayInteract && mayBreak" - a player's shot unless the player may not
         // build, anything else's while mobs may grief (they may: the rule is as it is made here).
-        case block_kind::kDecoratedPot: pot_shot(state, pos, !adventurer); break;  // server/decorated_pots.cpp
+        case block_kind::kDecoratedPot:
+            pot_shot(state, pos, !adventurer);
+            break;  // server/decorated_pots.cpp
+        // BellBlock.onProjectileHit: rung on the side that was hit, as by a hand (server/bells.cpp).
+        case block_kind::kBell: bell_shot(state, pos, hit.face, hit.at[1] - static_cast<double>(pos.y)); break;
         default:
             if (state == gen::block::kAmethystBlock) amethyst_chimes(pos);
             break;

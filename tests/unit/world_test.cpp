@@ -676,8 +676,8 @@ TEST(Blocks, WhatAChangeAndATickAskOfAState) {
     EXPECT_EQ(hooks(blk::kLava), hooks(blk::kWater));
     // A lever goes with what it is on, and one that was on tells what it powered.
     EXPECT_EQ(hooks(blk::kLever), st::kHookShape | st::kHookRemoved);
-    // A class that is not ported has none, whatever vanilla's does (a bell).
-    EXPECT_EQ(hooks(blk::kBell), 0);
+    // A class that is not ported has none, whatever vanilla's does (an enchanting table).
+    EXPECT_EQ(hooks(blk::kEnchantingTable), 0);
     // Lava ticks at random - it sets fire to what burns - whatever stands around it; water does not. Fire and soul
     // fire: placed, shaped by what is beside them, and of the two only fire has a tick (it asks for it itself).
     EXPECT_TRUE(flags_of(blk::kLava) & st::kRandomTicks);
@@ -898,7 +898,11 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
                             kind == block_flag::kPlaceDripleaf)
                     << block_name(b);
         }
-        ASSERT_FALSE(info.flags & block_flag::kGameMaster) << block_name(b);
+        // (A block of a game master is placed only of a class that is ported, by a game master: Game::game_master.)
+        if (info.flags & block_flag::kGameMaster)
+            ASSERT_TRUE(info.kind == proto::gen::block_kind::kJigsaw || info.kind == proto::gen::block_kind::kStructureBlock ||
+                        info.kind == proto::gen::block_kind::kTestBlock || info.kind == proto::gen::block_kind::kTestInstance)
+                << block_name(b);
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
         // that of what lies four to a block (SegmentableBlock: Game::can_be_replaced), the vine's, the sea pickle's
         // and the candle's (there too), and those of layers of snow, the blocks of faces and scaffolding

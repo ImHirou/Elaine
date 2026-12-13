@@ -114,7 +114,7 @@ ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 
 
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
-    """`only`: the parts to play, by a word of their names - "anvil", "stations", "brewing", "lectern"; the rest
+    """`only`: the parts to play, by a word of their names - "anvil", "stations", "brewing", "lectern", "beacon"; the rest
     is one script."""
     steps: list[dict] = []
     lock = Lockstep(console_of(console))    # the game stands still but for the ticks of a step (pace.py)
@@ -387,7 +387,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("B turns its page", lambda: button(b, 2), ticks=5)
         step("A breaks the lectern under B's screen: the book lies on it", lambda: a.dig(desk), ticks=10)
 
-    parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern}
+    def beacon() -> None:
+        # (A count of its levels comes every eightieth tick of the game - which tick that is, is each server's: a
+        # step that waits for one runs eighty-one.)
+        heart = at(0, 1, 3)
+        effect = lambda e: b"\x01" + varint(mc.EFFECT[e])
+        step("the console builds a pyramid of iron and a beacon on it; eighty ticks: it counts one level", ticks=81,
+             action=lambda: (lock.console("fill {} {} {} {} {} {} minecraft:iron_block".format(*at(-1, 0, 2), *at(1, 0, 4))),
+                             lock.console("setblock {} {} {} minecraft:beacon".format(*heart))))
+        step("B empties its hotbar and takes iron", lambda: (
+            [b.give(slot, None) for slot in range(36, 45)], b.give(36, "kIronIngot", 3), b.give(37, "kIronIngot", 1)))
+        step("B opens the beacon: one level, no effects", lambda: (b.select(8), b.use(heart)), ticks=3)
+        step("B shift-clicks three ingots: they do not go in", lambda: b.wclick(28, 0, QUICK_MOVE))
+        step("...one: it is the payment", lambda: b.wclick(29, 0, QUICK_MOVE))
+        step("B's screen chooses speed: paid for, heard", lambda: b.c.send("set_beacon", effect("kSpeed") + b"\x00"), ticks=3)
+        step("B closes; red glass over the beacon, stone over that: eighty-one ticks", ticks=81,
+             action=lambda: (b.close(), lock.console("setblock {} {} {} minecraft:red_stained_glass".format(*at(0, 2, 3))),
+                             lock.console("setblock {} {} {} minecraft:stone".format(*at(0, 3, 3)))))
+        step("the stone taken away, and a block of the pyramid: eighty-one ticks - it deactivates", ticks=81,
+             action=lambda: (lock.console("setblock {} {} {} minecraft:air".format(*at(0, 3, 3))),
+                             lock.console("setblock {} {} {} minecraft:air".format(*at(1, 0, 4)))))
+        step("B opens it again", lambda: b.use(heart), ticks=3)
+        step("...and haste besides, with nothing paid: the screen of no vanilla client sends it - B is sent away",
+             lambda: b.c.send("set_beacon", effect("kHaste") + b"\x01" + varint(mc.EFFECT["kHaste"])), ticks=3)
+
+    parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern, "beacon": beacon}
     if only:                    # the parts that are played by themselves, where the bots stand
         for word, part in parts.items():
             if any(word in asked for asked in only):
@@ -620,7 +644,8 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 text = f"{sound} source {source} at {pos} volume {volume} pitch {'0.9..1' if random_pitch and 0.9 <= pitch < 1 else pitch}"
                 # Only the sounds this server makes at all: a flat world is full of slimes, players
                 # have footsteps, and a placed block is heard (docs/architecture.md lists those).
-                ours = sound in mc.SOUND.values()
+                # (A beacon's hum is every eightieth tick of the game - whose game is it: each server has a time of its own.)
+                ours = sound in mc.SOUND.values() and sound != mc.SOUND["kBlockBeaconAmbient"]
                 rows.append((name if ours else "  (not compared)", text if ours else "sound " + text))
             elif name == "explode":
                 c = (r.f64(), r.f64(), r.f64())

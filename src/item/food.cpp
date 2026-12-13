@@ -195,6 +195,12 @@ bool is_washed_of_dye(u32 item) {
     return false;
 }
 
+bool is_beacon_payment(u32 item) {
+    for (const u16 paid : gf::kBeaconPayments)
+        if (paid == item) return true;
+    return false;
+}
+
 bool is_bookshelf_book(u32 item) {
     for (const u16 book : gf::kBookshelfBooks)
         if (book == item) return true;

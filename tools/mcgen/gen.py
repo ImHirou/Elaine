@@ -74,6 +74,50 @@ from mcgen import ROOT, die, javap, jar_for, vdir, version_info
 # ----------------------------------------------------------------------------- wire helpers
 
 
+def structure_size(gz: bytes) -> tuple[int, int, int]:
+    """The `size` of a structure template (a gzipped NBT compound): StructureTemplate.getSize."""
+    import gzip
+    data = gzip.decompress(gz)
+    pos = [0]
+
+    def take(n: int) -> bytes:
+        out = data[pos[0]:pos[0] + n]
+        pos[0] += n
+        return out
+
+    def name() -> str:
+        return take(struct.unpack(">H", take(2))[0]).decode()
+
+    def skip(tag: int):
+        if tag in (1, 2, 3, 4, 5, 6):
+            return struct.unpack({1: ">b", 2: ">h", 3: ">i", 4: ">q", 5: ">f", 6: ">d"}[tag], take({1: 1, 2: 2, 3: 4, 4: 8, 5: 4, 6: 8}[tag]))[0]
+        if tag == 7:
+            return take(struct.unpack(">i", take(4))[0])
+        if tag == 8:
+            return name()
+        if tag == 9:
+            inner, n = take(1)[0], struct.unpack(">i", take(4))[0]
+            return [skip(inner) for _ in range(n)]
+        if tag == 10:
+            out = {}
+            while (t := take(1)[0]) != 0:
+                key = name()
+                out[key] = skip(t)
+            return out
+        if tag in (11, 12):
+            n = struct.unpack(">i", take(4))[0]
+            return take(n * (4 if tag == 11 else 8))
+        die(f"structure template: NBT tag type {tag}")
+
+    if take(1)[0] != 10:
+        die("structure template: not a compound")
+    name()
+    size = skip(10).get("size")
+    if not (isinstance(size, list) and len(size) == 3 and all(isinstance(v, int) for v in size)):
+        die(f"structure template: size is {size}")
+    return tuple(size)
+
+
 def nbt_of_json(v) -> bytes:
     """A JSON value as a nameless NBT tag (type, payload), the way JsonOps' values convert: a
     whole number an int (a long if it has to be), another a double, true and false bytes, a list
@@ -668,7 +712,9 @@ def hook_default(block: dict, hook: str) -> bool:
 def placement_kind(block: dict, item: dict | None, ported: tuple | None = None) -> int:
     """`ported`: (kind, placement, item class) from gen_game.PORTED_BLOCKS when the block's own class is one
     the server implements in full - then its hooks are simulated, whatever they are."""
-    if item is None or block["game_master"]:
+    # (A block of a game master is placed only where its class is ported: GameMasterBlockItem asks the placer -
+    # server/game_master.cpp.)
+    if item is None or (block["game_master"] and not (ported and ported[1])):
         return 0
     if ported and ported[1]:
         if item["class"] not in ported[2]:
@@ -2483,6 +2529,47 @@ namespace proto::gen {
                       f"inline constexpr unsigned short kFrame[{len(frame)}] = {{" +
                       ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in frame) +
                       "};  // " + ", ".join(m.split(":", 1)[1] for m in frame) + "\n}  // namespace conduit\n\n")
+    # PotentSulfurBlock.validBlockState: what under it makes a geyser of it - one that erupts without end, or now and
+    # then (#causes_continuous_geyser_eruptions, #causes_periodic_geyser_eruptions), as block ids.
+    meal_table.append("// What under potent sulfur makes a geyser of it (block ids).\nnamespace geyser {\n")
+    for cname, tag in (("kContinuous", "causes_continuous_geyser_eruptions"), ("kPeriodic", "causes_periodic_geyser_eruptions")):
+        members = sorted(by_id[i]["name"] for i in tagged(tag))
+        meal_table.append(f"inline constexpr unsigned short {cname}[{len(members)}] = {{" +
+                          ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in members) +
+                          "};  // " + ", ".join(m.split(":", 1)[1] for m in members) + "\n")
+    meal_table.append("}  // namespace geyser\n\n")
+    # BeaconBlockEntity.tick: what a beacon's beam passes through and takes the colour of (BeaconBeamBlock: stained glass,
+    # its panes, a beacon), as block ids.
+    beam = sorted(n for n, gb in game["blocks"].items() if "BeaconBeamBlock" in gb.get("interfaces", ()))
+    if not beam:
+        die("no block is a BeaconBeamBlock: read BeaconBlockEntity.tick again")
+    base = sorted(by_id[i]["name"] for i in tagged("beacon_base_blocks"))
+    meal_table.append("// What a beacon's beam passes through and takes the colour of: BeaconBeamBlock - and what its pyramid is made\n"
+                      "// of: #beacon_base_blocks (block ids).\nnamespace beacon {\n"
+                      f"inline constexpr unsigned short kBeam[{len(beam)}] = {{" +
+                      ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in beam) +
+                      "};\n" + f"inline constexpr unsigned short kBase[{len(base)}] = {{" +
+                      ", ".join(str(ext_blocks.index(next(x for x in ext_blocks if x['name'] == m))) for m in base) +
+                      "};  // " + ", ".join(m.split(":", 1)[1] for m in base) + "\n}  // namespace beacon\n\n")
+    # The test_instance registry (GameTestInstance): what a test instance block says of the test it names
+    # (describe(): FunctionGameTestInstance's rows) and the size of its structure (StructureTemplate.getSize) - the
+    # answer to its screen's query. Only tests of functions: a test of another type describes itself otherwise.
+    tests = []
+    for path in sorted(n for n in vanilla.names if n.startswith("data/minecraft/test_instance/") and n.endswith(".json")):
+        test = json.loads(vanilla.zip.read(path))
+        if test.get("type") != "minecraft:function" or not isinstance(test.get("environment"), str):
+            die(f"{path}: a test instance of type {test.get('type')} - teach gen.py how it describes itself (GameTestInstance)")
+        structure = with_ns(test["structure"])
+        ns, rest = structure.split(":", 1)
+        size = structure_size(vanilla.zip.read(f"data/{ns}/structure/{rest}.nbt"))
+        tests.append(("minecraft:" + path[len("data/minecraft/test_instance/"):-5], with_ns(test["function"]), structure,
+                      with_ns(test["environment"]), with_ns(test.get("dimension", "minecraft:overworld")), size))
+    meal_table.append("// The tests of the test_instance registry: name, function, structure, environment, dimension, and the\n"
+                      "// structure's size.\nnamespace test_instance {\nstruct Test {\n    const char *name, *function, "
+                      "*structure, *environment, *dimension;\n    int size[3];\n};\n"
+                      f"inline constexpr Test kTests[{len(tests)}] = {{\n" +
+                      "".join(f'    {{"{n}", "{f}", "{st}", "{e}", "{d}", {{{sz[0]}, {sz[1]}, {sz[2]}}}}},\n'
+                              for n, f, st, e, d, sz in tests) + "};\n}  // namespace test_instance\n\n")
     # FireBlock: the two maps its bootStrap fills (setFlammable puts a block into both), and what else a block is
     # to a fire - by block id. getIgniteOdds / getBurnOdds answer nothing for a state that is waterlogged: of the
     # blocks that burn that is "it holds a fluid", which server/fire.cpp asks (checked here).
@@ -2600,7 +2687,8 @@ namespace proto::gen {
             if type_ids[spawns["id"]] in egg_of:
                 die(f"{name}: a second egg of {spawns['id']} - SpawnEggItem.byId would find either")
             egg_of[type_ids[spawns["id"]]] = item_ids[name]
-        f = itf["kPlainBlockItem"] if it["class"] == "BlockItem" else 0
+        # (GameMasterBlockItem overrides getPlacementState alone - nobody's but a game master's: the placement asks.)
+        f = itf["kPlainBlockItem"] if it["class"] in ("BlockItem", "GameMasterBlockItem") else 0
         f |= itf["kDoubleHigh"] if it["class"] == "DoubleHighBlockItem" else 0
         f |= itf["kStandingAndWall"] if it["class"] in ("StandingAndWallBlockItem", "HangingSignItem", "PlayerHeadItem", "BannerItem") else 0
         blk = block_ids[it["block"]] if "block" in it else 0xFFFF
@@ -3180,8 +3268,12 @@ def emit_entities(v: dict, version: str, static_regs: dict, d: Path) -> tuple[st
         saying = [n[:-6].replace("/", ".") for n in z.namelist()
                   if n.startswith("net/minecraft/world/entity/") and n.endswith(".class") and b"isPickable" in z.read(n)]
         redirectable = json.loads(z.read("data/minecraft/tags/entity_type/redirectable_projectile.json"))["values"]
+        # PotentSulfurBlockEntity's launch: what a geyser does not throw up.
+        unmoved = json.loads(z.read("data/minecraft/tags/entity_type/not_affected_by_geysers.json"))["values"]
     if any(not isinstance(e, str) or e.startswith("#") for e in redirectable):
         die(f"#redirectable_projectile is {redirectable}: a tag in it - teach emit_entities to follow it")
+    if any(not isinstance(e, str) or e.startswith("#") for e in unmoved):
+        die(f"#not_affected_by_geysers is {unmoved}: a tag in it - teach emit_entities to follow it")
     declares, current = set(), None
     for line in mcgen.javap_text(version, ["-p"], sorted(saying)).splitlines():
         m = re.match(r"^(?:public |protected |private |abstract |final |static )*(?:class|interface|enum) ([\w.$]+)", line)
@@ -3226,6 +3318,7 @@ struct Info {
     bool prevents_rest;               // a Monster whose isPreventingPlayerRest is true: nobody sleeps with it near
     bool enemy;                       // implements Enemy: what a conduit hunts
     bool pickable;                    // Entity.isPickable: what flies can hit it (but a marker, a spectator: the game asks)
+    bool geyser_immune;               // #not_affected_by_geysers: a geyser does not throw it up
 };
 
 inline constexpr Info kInfo[kCount] = {
@@ -3236,7 +3329,8 @@ inline constexpr Info kInfo[kCount] = {
         enemy = "Enemy" in game.get("minecraft:" + name, {}).get("interfaces", ())
         out.append(f"    {{{cfloat32(width)}, {cfloat32(height)}, {cfloat32(eye)}, {tracking}, {interval}, {str(deltas).lower()}, "
                    f"{str(living).lower()}, {str(mob).lower()}, {str(ageable).lower()}, {str(i in op_only).lower()}, "
-                   f"{str(prevents_rest).lower()}, {str(enemy).lower()}, {str(pickable[i]).lower()}}},  // {name}\n")
+                   f"{str(prevents_rest).lower()}, {str(enemy).lower()}, {str(pickable[i]).lower()}, "
+                   f"{str(('minecraft:' + name) in unmoved).lower()}}},  // {name}\n")
     out.append("};\n\ninline constexpr std::string_view kNames[kCount] = {\n")
     out.extend(f'    "minecraft:{rows[i][0]}",\n' for i in range(len(rows)))
     out.append("};\n\n}  // namespace proto::gen::entity_type\n")

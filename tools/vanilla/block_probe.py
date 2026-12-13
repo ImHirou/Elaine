@@ -130,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -144,7 +144,7 @@ TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.
 
 class Watcher(Prober):
     # (open_screen, container_close: read by the bot itself, to know the menu it has open - compared by nobody)
-    logged = WORLD | ENTITY | {"disconnect", "system_chat", "open_screen", "container_close"}
+    logged = WORLD | ENTITY | {"disconnect", "system_chat", "open_screen", "container_close", "test_instance_block_status"}
 
     def __init__(self, port: int, name: str):
         super().__init__(port, name)
@@ -181,7 +181,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         bot.begin(lock)
 
     def step(name: str, action=None, ticks: int = 8, until=None, about=None, loose=False, follow=False, chance=False,
-             shown=False):
+             shown=False, said=False):
         """What a frozen game makes of `action` is tick 0; then `ticks` ticks, one by one.
         `until(blocks)`: go on (at most `ticks`) until the block changes B has seen in this
         step satisfy it. `about`: the places a step about random ticks is about - what becomes
@@ -192,7 +192,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         when its turn comes, and its turns are counted from whenever it began). `chance`: what drops in this step is drawn
         (a loot table with a chance in it) - the items on the ground are not compared. `shown`: a step about what a
         block entity is and what a block hatches - what the bots are shown of block entities is compared, the
-        stacks on the ground with all they carry, a sound that is named, and the mobs that appeared."""
+        stacks on the ground with all they carry, a sound that is named, and the mobs that appeared. `said`: what the bots
+        are told in their chat, and the answers of a test instance block, are compared too."""
         if not wanted():
             return
         mark_a, mark_b = len(a.log), len(b.log)
@@ -223,7 +224,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
             if until and not until(_blocks(b.log[mark_b:])):
                 print(f"!! {name}: it did not happen within {ticks} ticks")
         ended[0], ended[1] = len(a.log), len(b.log)
-        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown,
+        steps.append({"step": name, "about": [list(p) for p in about] if about is not None else None, "loose": loose, "follow": follow, "chance": chance, "shown": shown, "said": said,
                       "A before": between[0], "B before": between[1],
                       "A": [(n, d, t) for (n, d), t in zip(a.log[mark_a:], a.stamps[mark_a:])],
                       "B": [(n, d, t) for (n, d), t in zip(b.log[mark_b:], b.stamps[mark_b:])]})
@@ -2868,6 +2869,156 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         step("the console clears the place", action=clear, ticks=6)
         speed(rest_speed)
 
+    # ---- potent sulfur (server/geysers.cpp): dry, wet, a geyser over magma that sleeps and erupts by turns, one over
+    # lava that erupts without end - what it throws up, who breathes its gas. When a countdown runs out is the world
+    # seed's (geyserPositional), and each server makes a world of its own seed: a step about one compares what came
+    # of it, not when - and the gas is breathed every tenth tick of the game, whichever that is.
+    section("geysers")
+    if console and wanted():
+        at = place(85)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kPotentSulfur")
+        heart = at(0, 1, 3)
+        step("a shaft of glass roofed with stone; B sets potent sulfur down at its foot: dry", ticks=4,
+             action=lambda: (fill(at(-1, 0, 2), at(1, 7, 4), "minecraft:glass"), fill(at(0, 1, 3), at(0, 6, 3), "minecraft:air"),
+                             setblock(at(0, 7, 3), "minecraft:stone"), lock.sync(), b.look(0.0, 60.0), b.select(0),
+                             b.use(at(0, 0, 3))))
+        step("water over it: wet", ticks=4, action=lambda: setblock(at(0, 2, 3), "minecraft:water"))
+        step("magma under it: a geyser that sleeps", ticks=4, action=lambda: setblock(at(0, 0, 3), "minecraft:magma_block"))
+        step("a zombie that does nothing, on it in the water: the gas makes it sick", ticks=40, about=[],
+             action=lambda: (console("difficulty easy"), lock.sync(),
+                             console(f"summon minecraft:zombie {heart[0] + 0.5} {heart[1] + 1} {heart[2] + 0.5} "
+                                     "{NoAI:1b,PersistenceRequired:1b,Silent:1b}")))
+        step("the zombie is taken away; the countdown set to two: it erupts, and sleeps again", ticks=140, about=[heart],
+             action=lambda: (console("tp @e[type=minecraft:zombie] ~ -200 ~"), console("difficulty peaceful"), lock.sync(),
+                             setblock(heart, "minecraft:air"),
+                             setblock(heart, "minecraft:potent_sulfur[potent_sulfur_state=dormant]{countdown:2}")))
+        step("lava under it: a geyser that erupts without end", ticks=4, shown=True, action=lambda: setblock(at(0, 0, 3), "minecraft:lava"))
+        step("an item dropped into the shaft: thrown up, again and again", ticks=40, follow=True,
+             action=lambda: console(f"summon minecraft:item {heart[0] + 0.5} {heart[1] + 3} {heart[2] + 0.5} "
+                                    '{Item:{id:"minecraft:stone",count:1},PickupDelay:32767s}'))
+        step("the water taken away: dry again", ticks=4,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(0, 2, 3), "minecraft:air")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-1, 1, 2), at(1, 7, 4), "minecraft:air"), fill(at(-1, 0, 2), at(1, 0, 4), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- the bell (server/bells.cpp): how it hangs - on the floor, on a wall, between two, under a ceiling - what it
+    # goes with, and what rings it: a click on its side, a signal that comes, an arrow.
+    section("bells")
+    if console and wanted():
+        at = place(86)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kBell")
+        empty = 8
+        UP = 1
+        step("B, looking down, sets a bell on the ground: turned as B looks", ticks=4,
+             action=lambda: (b.look(0.0, 60.0), b.select(0), b.use(at(0, 0, 3))))
+        step("B clicks its south side with an empty hand: it rings", ticks=4, shown=True,
+             action=lambda: (b.select(empty), b.use(at(0, 1, 3), face=SOUTH, cursor=(0.5, 0.5, 1.0))))
+        step("...its west side, its top, and high on its south side: nothing", ticks=4,
+             action=lambda: (b.use(at(0, 1, 3), face=WEST, cursor=(0.0, 0.5, 0.5)), b.use(at(0, 1, 3), face=UP, cursor=(0.5, 1.0, 0.5)),
+                             b.use(at(0, 1, 3), face=SOUTH, cursor=(0.5, 0.9, 1.0))))
+        step("a block of redstone beside it: it rings, and is powered", ticks=4, shown=True,
+             action=lambda: setblock(at(1, 1, 3), "minecraft:redstone_block"))
+        step("the redstone taken away: not powered", ticks=4, action=lambda: setblock(at(1, 1, 3), "minecraft:air"))
+        step("a stone in the air; B hangs a bell on its east side: on a wall", ticks=4,
+             action=lambda: (setblock(at(-2, 3, 3), "minecraft:stone"), lock.sync(), b.look(0.0, 0.0), b.select(0),
+                             against(at(-2, 3, 3), EAST)))
+        step("a stone on its other side: it hangs between the two", ticks=4,
+             action=lambda: setblock(at(0, 3, 3), "minecraft:stone"))
+        step("the first stone taken away: it hangs on the second", ticks=4,
+             action=lambda: setblock(at(-2, 3, 3), "minecraft:air"))
+        step("B clicks its north side: it rings", ticks=4, shown=True,
+             action=lambda: (b.select(empty), b.use(at(-1, 3, 3), face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("the second stone taken away: it drops", ticks=4, action=lambda: setblock(at(0, 3, 3), "minecraft:air"))
+        step("B hangs a bell under a stone: under the ceiling; B clicks its east side: it rings", ticks=4, shown=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), setblock(at(2, 4, 3), "minecraft:stone"), lock.sync(),
+                             b.select(0), b.use(at(2, 4, 3), face=0, cursor=(0.5, 0.0, 0.5)), lock.sync(), b.select(empty),
+                             b.use(at(2, 3, 3), face=EAST, cursor=(1.0, 0.5, 0.5))))
+        step("an arrow flies into the north side of the one on the ground: it rings", ticks=10, shown=True,
+             action=lambda: console("summon minecraft:arrow {} {} {} {{Motion:[0.0d,0.0d,0.6d]}}".format(
+                 at(0, 1, 3)[0] + 0.5, at(0, 1, 3)[1] + 0.4, at(0, 1, 3)[2] - 1.0)))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:arrow]"), console("kill @e[type=minecraft:item]"),
+                             fill(at(-3, 1, 1), at(3, 5, 5), "minecraft:air")))
+        speed(rest_speed)
+
+    # ---- the blocks of a game master (server/game_master.cpp): placed by an operator, what their screens send, what
+    # they show and say. B is made an operator for the section.
+    section("technical")
+    if console and wanted():
+        at = place(87)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        console(f"op {name_b}")
+        idle(3)
+        hotbar("kJigsaw", "kStructureBlock", "kTestBlock", "kTestInstanceBlock")
+        s = lambda v: mc.varint(len(v.encode())) + v.encode()
+        step("B, looking down, sets a jigsaw on the ground, and one against the side of a stone", ticks=4, shown=True,
+             action=lambda: (setblock(at(-2, 1, 3), "minecraft:stone"), lock.sync(), b.look(0.0, 60.0), b.select(0),
+                             b.use(at(0, 0, 3)), lock.sync(), b.look(0.0, 0.0), against(at(-2, 1, 3), EAST)))
+        step("B's screen names the first's pool, target, final state, joint and priorities", ticks=4, shown=True,
+             action=lambda: b.c.send("set_jigsaw_block", mc.pack_block_pos(*at(0, 1, 3)) + s("start") + s("minecraft:end") +
+                                     s("village/houses") + s("minecraft:stone") + s("aligned") + mc.varint(3) + mc.varint(7)))
+        step("B sets down a test block, a structure block and a test instance block", ticks=4, shown=True,
+             action=lambda: (b.look(0.0, 60.0), b.select(2), b.use(at(2, 0, 3)), lock.sync(), b.select(1), b.use(at(2, 0, 5)),
+                             lock.sync(), b.select(3), b.use(at(0, 0, 5))))
+        step("B's screen sets the test block to log, with a message", ticks=4, shown=True,
+             action=lambda: b.c.send("set_test_block", mc.pack_block_pos(*at(2, 1, 3)) + mc.varint(1) + s("Hello there")))
+        step("a lamp beside a test block that starts and is powered: lit", ticks=4,
+             action=lambda: (setblock(at(4, 1, 3), "minecraft:redstone_lamp"), lock.sync(),
+                             setblock(at(4, 1, 2), "minecraft:test_block[mode=start]{powered:1b}")))
+        step("two corners of a structure; B's screen has the structure block find them", ticks=4, shown=True, said=True,
+             action=lambda: (setblock(at(1, 1, 7), 'minecraft:structure_block{name:"house",mode:"CORNER"}'),
+                             setblock(at(4, 4, 9), 'minecraft:structure_block{name:"house",mode:"CORNER"}'), lock.sync(),
+                             b.c.send("set_structure_block", mc.pack_block_pos(*at(2, 1, 5)) + mc.varint(3) + mc.varint(0) +
+                                      s("house") + bytes([0, 1, 0, 0, 0, 0]) + mc.varint(0) + mc.varint(0) + s("") +
+                                      struct.pack(">f", 1.0) + mc.varint(0) + bytes([5]))))
+        # (Not asked: to save - vanilla saves the structure, and says so; this server saves none.)
+        step("...with no name", ticks=4, shown=True, said=True,
+             action=lambda: b.c.send("set_structure_block", mc.pack_block_pos(*at(2, 1, 5)) + mc.varint(0) + mc.varint(0) +
+                                     s("") + bytes([0, 1, 0, 0, 0, 0]) + mc.varint(0) + mc.varint(0) + s("") +
+                                     struct.pack(">f", 1.0) + mc.varint(0) + bytes([5])))
+        instance = lambda test: (b"\x01" + s(test) if test else b"\x00") + mc.varint(1) * 3 + mc.varint(0) + b"\x00" + \
+            mc.varint(0) + b"\x00"
+        step("B's screen asks the test instance block about its test, and about one that is none", ticks=4, said=True,
+             action=lambda: [b.c.send("test_instance_block_action", mc.pack_block_pos(*at(0, 1, 5)) + mc.varint(1) + instance(t))
+                             for t in ("minecraft:always_pass", "minecraft:nothing")])
+        step("...sets it to a test that is none, and runs it", ticks=4, shown=True, said=True,
+             action=lambda: b.c.send("test_instance_block_action", mc.pack_block_pos(*at(0, 1, 5)) + mc.varint(6) +
+                                     instance("minecraft:nothing")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console(f"deop {name_b}"), fill(at(-3, 1, 1), at(5, 5, 10), "minecraft:air"),
+                             fill(at(-3, 0, 1), at(5, 0, 10), "minecraft:grass_block")))
+        speed(rest_speed)
+
+    # ---- the vault (server/vaults.cpp): it wakes for B, refuses what is not its key, takes its key and opens. (What it
+    # shows and what it gives are drawn - the one from the level's source, the other from the world's sequence of its
+    # table, of each server's seed - and not compared: its block entity's data is not shown here.)
+    section("vaults")
+    if console and wanted():
+        at = place(88)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))
+        speed(0)
+        hotbar("kStone", "kTrialKey")
+        safe = at(0, 1, 3)
+        step("a vault three blocks from B: it wakes at once", ticks=4,
+             action=lambda: setblock(safe, "minecraft:vault[facing=north]"))
+        step("B clicks it with a stone: refused, heard", ticks=4,
+             action=lambda: (b.select(0), b.use(safe, face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("...with its key: it unlocks, heard; fourteen ticks on its shutter opens", ticks=20,
+             action=lambda: (b.select(1), b.use(safe, face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("an ominous vault beside it, of the ominous key: it wakes too", ticks=4,
+             action=lambda: setblock(at(2, 1, 3), 'minecraft:vault[facing=north,ominous=true]{config:{key_item:'
+                                                  '{id:"minecraft:ominous_trial_key",count:1},'
+                                                  'loot_table:"minecraft:chests/trial_chambers/reward_ominous"}}'))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-2, 1, 1), at(4, 3, 5), "minecraft:air")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -3017,6 +3168,18 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             elif name == "add_transient_block":
                 pos = _rel(mc.unpack_block_pos(r.u64()), origin)
                 row(name, f"{pos} = {r.varint()}", ms)
+            elif name in ("system_chat", "test_instance_block_status"):
+                if st.get("said"):
+                    text = r.nbt()
+                    # (what the console's commands say to the operators is not the section's; a block's place, said in
+                    # a message, is counted from where the bots stand - as everything else is)
+                    if isinstance(text, dict) and text.get("translate") == "chat.type.admin":
+                        continue
+                    if isinstance(text, dict) and len(text.get("with", ())) == 3 and all(isinstance(v, int) for v in text["with"]):
+                        text = {**text, "with": list(_rel(text["with"], origin))}
+                    rows.append((name, json.dumps(text, sort_keys=True) +
+                                 (f" overlay {r.bool()}" if name == "system_chat" else
+                                  f" size {(r.varint(), r.varint(), r.varint()) if r.bool() else None}")))
             elif name == "block_entity_data":
                 if st.get("shown"):     # (a compound's entries come in the order of a hash map: sorted)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)

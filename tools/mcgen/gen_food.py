@@ -240,6 +240,10 @@ def emit(hdr: str, vanilla, game: dict, static_regs: dict, components_of, flatte
     if "minecraft:lectern_books" not in item_tags:
         die("gen_food: the item tag #lectern_books is gone: read LecternBlock.useItemOn again")
     lectern_books = sorted(item_tags["minecraft:lectern_books"])
+    # ---- #beacon_payment_items: what a beacon's menu takes as its payment (BeaconMenu.PaymentSlot.mayPlace).
+    if "minecraft:beacon_payment_items" not in item_tags:
+        die("gen_food: the item tag #beacon_payment_items is gone: read BeaconMenu again")
+    payments = sorted(item_tags["minecraft:beacon_payment_items"])
     # ---- #douses_campfires: what puts a campfire out at a click (CampfireBlock.useItemOn).
     if "minecraft:douses_campfires" not in item_tags:
         die("gen_food: the item tag #douses_campfires is gone: read CampfireBlock.useItemOn again")
@@ -344,6 +348,8 @@ inline constexpr UseCooldown kUseCooldowns[{max(len(cooldowns), 1)}] = {{
              f"inline constexpr unsigned short kBookshelfBooks[{len(books)}] = {{{', '.join(map(str, books))}}};\n"
              f"// The items of #lectern_books: what a lectern holds.\n"
              f"inline constexpr unsigned short kLecternBooks[{len(lectern_books)}] = {{{', '.join(map(str, lectern_books))}}};\n"
+             f"// The items of #beacon_payment_items: what a beacon's menu takes as its payment.\n"
+             f"inline constexpr unsigned short kBeaconPayments[{len(payments)}] = {{{', '.join(map(str, payments))}}};\n"
              f"// The items of #douses_campfires: what puts a campfire out at a click.\n"
              f"inline constexpr unsigned short kDousers[{len(dousers)}] = {{{', '.join(map(str, dousers))}}};\n"
              f"// BrewingFuel: an item that is fuel to a brewing stand, and the brews one of it is good for (at a\n"

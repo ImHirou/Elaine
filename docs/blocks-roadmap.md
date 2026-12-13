@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1263 blocks today. This file is that list, block class by block class,
+of what is **done**: 1271 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -523,7 +523,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
 - [x] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (119 of 132 blocks)
+## 10. Block entities: what a client is shown (123 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
@@ -549,9 +549,9 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   skeleton_wall_skull, zombie_wall_head, creeper_wall_head, dragon_wall_head
 - [ ] **BeehiveBlock** (2, *block entity*) - `getAnalogOutputSignal`, `getCloneItemStack`, `getDrops`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `onExplosionHit`, `playerDestroy`, `playerWillDestroy`, `triggerEvent`, `updateShape`, `useItemOn`  
   bee_nest, beehive
-- [ ] **BeaconBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
+- [x] **BeaconBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
   beacon
-- [ ] **BellBlock** (1, *block entity*) - `canSurvive`, `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `onProjectileHit`, `triggerEvent`, `updateShape`, `useWithoutItem`  
+- [x] **BellBlock** (1, *block entity*) - `canSurvive`, `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `onExplosionHit`, `onProjectileHit`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   bell
 - [ ] **CalibratedSculkSensorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getSignal`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `onPlace`, `ownSignal`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
   calibrated_sculk_sensor
@@ -567,7 +567,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   player_head
 - [x] **PlayerWallHeadBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `triggerEvent`  
   player_wall_head
-- [ ] **PotentSulfurBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `onPlace`, `triggerEvent`, `updateShape`  
+- [x] **PotentSulfurBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `onPlace`, `triggerEvent`, `updateShape`  
   potent_sulfur
 - [ ] **SculkSensorBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `onPlace`, `ownSignal`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
   sculk_sensor
@@ -577,7 +577,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   spawner
 - [ ] **TrialSpawnerBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`  
   trial_spawner
-- [ ] **VaultBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `useItemOn`  
+- [x] **VaultBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `triggerEvent`, `useItemOn`  
   vault
 - [x] **WitherSkullBlock** (1, *block entity*) - `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `setPlacedBy`, `triggerEvent`  
   wither_skeleton_skull
@@ -631,7 +631,7 @@ Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/reds
 - [x] **TripWireHookBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `tick`, `updateShape`  
   tripwire_hook
 
-## 12. Portals and technical blocks (0 of 10 blocks)
+## 12. Portals and technical blocks (4 of 10 blocks)
 
 Needs: Other dimensions; operators and commands; structures.
 
@@ -641,13 +641,13 @@ Needs: Other dimensions; operators and commands; structures.
   end_gateway
 - [ ] **EndPortalBlock** (1, *block entity*) - `canBeReplaced(BlockState,Fluid)`, `entityInside`, `getCloneItemStack`, `getMenuProvider`, `triggerEvent`  
   end_portal
-- [ ] **JigsawBlock** (1, *block entity*) - `getStateForPlacement`, `useWithoutItem`  
+- [x] **JigsawBlock** (1, *block entity*) - `getStateForPlacement`, `useWithoutItem`  
   jigsaw
 - [ ] **NetherPortalBlock** (1) - `entityInside`, `getCloneItemStack`, `randomTick`, `updateShape`  
   nether_portal
-- [ ] **StructureBlock** (1, *block entity*) - `getMenuProvider`, `neighborChanged`, `setPlacedBy`, `triggerEvent`, `useWithoutItem`  
+- [x] **StructureBlock** (1, *block entity*) - `getMenuProvider`, `neighborChanged`, `setPlacedBy`, `triggerEvent`, `useWithoutItem`  
   structure_block
-- [ ] **TestBlock** (1, *block entity*) - `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `ownSignal`, `tick`, `triggerEvent`, `useWithoutItem`  
+- [x] **TestBlock** (1, *block entity*) - `getCloneItemStack`, `getMenuProvider`, `getStateForPlacement`, `neighborChanged`, `ownSignal`, `tick`, `triggerEvent`, `useWithoutItem`  
   test_block
-- [ ] **TestInstanceBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
+- [x] **TestInstanceBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`, `useWithoutItem`  
   test_instance_block

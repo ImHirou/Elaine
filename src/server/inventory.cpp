@@ -160,6 +160,7 @@ i32 Menu::inventory_base() const {
         case Kind::kSmithing: return 4;
         case Kind::kBrewing: return 5;  // BrewingStandMenu.INV_SLOT_START
         case Kind::kLectern: return 1;  // (LecternMenu has no inventory slots: slot_count)
+        case Kind::kBeacon: return 1;   // BeaconMenu.INV_SLOT_START
         default: return 10;             // CraftingMenu.INV_SLOT_START
     }
 }
@@ -181,6 +182,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
     if (kind_ == Kind::kAnvil) return slot == 2 ? SlotKind::kCombined : SlotKind::kCombine;
     if (kind_ == Kind::kBrewing) return slot < 3 ? SlotKind::kBottle : slot == 3 ? SlotKind::kReagent : SlotKind::kBrewFuel;
     if (kind_ == Kind::kLectern) return SlotKind::kBook;
+    if (kind_ == Kind::kBeacon) return SlotKind::kPayment;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
@@ -209,6 +211,7 @@ ItemStack& Menu::at(i32 slot) {
         case Kind::kAnvil: return slot == 2 ? anvil_result_ : anvil_[slot];
         case Kind::kBrewing:
         case Kind::kLectern: return c_.chest[0][slot];
+        case Kind::kBeacon: return table_[0];
         case Kind::kCrafting: return slot == 0 ? table_result_ : table_[slot - 1];
         default: return slot == inventory_base() - 1 ? table_result_ : table_[slot];  // a station: its inputs, its result
     }
@@ -224,7 +227,7 @@ i32 Menu::slot_of(u32 index) {
 // (ArmorSlot, and BrewingStandMenu.PotionSlot: one to a slot.)
 u32 Menu::slot_limit(i32 slot) const {
     const SlotKind kind = kind_of(slot);
-    return kind == SlotKind::kArmor || kind == SlotKind::kBottle ? 1 : kContainerLimit;
+    return kind == SlotKind::kArmor || kind == SlotKind::kBottle || kind == SlotKind::kPayment ? 1 : kContainerLimit;
 }
 
 u32 Menu::max_for(i32 slot, const ItemStack& s) const {
@@ -258,6 +261,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         // LivingEntity.isEquippableInSlot: the item's EQUIPPABLE names this slot and admits players.
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
+        case SlotKind::kPayment: return item::is_beacon_payment(s.item());                // BeaconMenu.PaymentSlot
         case SlotKind::kBottle: return item::potion_input(s);         // PotionSlot: PotionIngredient.isPotionInput
         case SlotKind::kReagent: return item::brewing_reagent(s);     // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
         case SlotKind::kBrewFuel: return item::brewing_fuel(s) != 0;  // FuelSlot: "itemStack.has(BREWING_FUEL)"
@@ -610,6 +614,16 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             }
             break;
         }
+        case Kind::kBeacon:  // BeaconMenu.quickMoveStack: the payment out; one item that pays in, where none is
+            if (slot == 0)
+                moved = move_to(stack, 1, end, true, cx);
+            else if (table_[0].empty() && may_place(0, stack) && stack.count() == 1)
+                moved = move_to(stack, 0, 1, false, cx);
+            else if (slot < hotbar)
+                moved = move_to(stack, hotbar, end, false, cx);
+            else
+                moved = move_to(stack, 1, hotbar, false, cx);
+            break;
         case Kind::kAnvil:  // ItemCombinerMenu: the result and what is on the anvil into the inventory, the rest onto it
             if (slot == 2)
                 moved = move_to(stack, base, end, true, cx);
@@ -1051,6 +1065,8 @@ void Menu::close(const Ctx& cx) {
         for (ItemStack& in : anvil_) inv.place_back(in.take(), cx.creative, cx.fx);
         anvil_result_ = {};
     }
+    // BeaconMenu.removed: "player.drop(paymentSlot.remove(...), false)" - the payment is thrown out, not put back.
+    if (kind_ == Kind::kBeacon && !table_[0].empty()) cx.fx.push_back(Effect::drop(table_[0].take(), false, false));
     // inventoryMenu.transferState(containerMenu): both menus show the inventory's 36 slots, and
     // what the client holds there is what the closing menu knew.
     // (A lectern's menu shows none of them: what the client holds of the inventory is what it held.)
@@ -1084,6 +1100,7 @@ void Menu::leave(Effects& fx) {
         for (ItemStack& in : anvil_) drop(in);
         anvil_result_ = {};
     }
+    if (kind_ == Kind::kBeacon) drop(table_[0]);
     kind_ = Kind::kInventory;
     open_ = Sync{};
 }
@@ -1182,7 +1199,7 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
     }
     // (BrewingStandMenu's four numbers, LecternMenu's page.)
     for (u32 i = 0; i < numbers_shown(); ++i) {
-        open_.remote_data[i] = c.numbers->num[i];
+        open_.remote_data[i] = c.numbers[i];
         write_packet(out, threshold,
                      cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(open_.remote_data[i])});
     }
@@ -1219,7 +1236,7 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
         }
     }
     for (u32 i = 0; i < numbers_shown(); ++i) {
-        const i32 now = c.numbers->num[i];
+        const i32 now = c.numbers[i];
         if (now == s.remote_data[i]) continue;
         s.remote_data[i] = now;
         write_packet(out, threshold, cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(now)});

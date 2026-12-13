@@ -288,7 +288,7 @@ TEST(Menu, BrewingStand) {
     Effects fx;
     Containers c;
     c.chest[0] = stand.items;
-    c.numbers = &stand;
+    c.numbers = stand.num;
     const Menu::Ctx cx{false, fx, c};
     m.open(Menu::Kind::kBrewing, 3);
     EXPECT_EQ(m.slot_count(), 41);  // 5 + 27 + 9

@@ -74,6 +74,9 @@ void Game::show_decor(BlockPos pos) {
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (!shown_gadget(kind)) return;
     if (kind == block_kind::kBrushable) return show_brushable(pos);  // server/brushing.cpp
+    if (game_master_kind(kind)) return show_game_master(pos);        // server/game_master.cpp
+    if (kind == block_kind::kBeacon) return show_beacon(pos);        // server/beacons.cpp
+    if (kind == block_kind::kVault) return show_vault(pos);          // server/vaults.cpp
     const u32 keep = gadgets_[ref->data].keep;
     base::ByteBuf tag;
     nbt::Writer w(tag);
@@ -169,7 +172,8 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
     }
     // DecoratedPotBlockEntity.collectImplicitComponents: its sherds (and what it holds, below).
     if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) return read(kept_entry(keep, "sherds", doc));
-    if (container && type == comp::kCustomName) return read(kept_entry(keep, "CustomName", doc));
+    if ((container || kind == block_kind::kBeacon) && type == comp::kCustomName) return read(kept_entry(keep, "CustomName", doc));
+    if (kind == block_kind::kBeacon && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
     // BaseContainerBlockEntity.collectImplicitComponents besides: its lock, if it has one ("lockKey.equals(NO_LOCK)":
     // none), and what it holds - ItemContainerContents.fromItems: up to the last stack that is one, the slots
     // before it as they are, and a container of nothing all the same.
