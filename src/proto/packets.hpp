@@ -2253,6 +2253,40 @@ struct SetStructureBlock {
 
 // ServerboundSetTestBlockPacket: the block, its mode (TestBlockMode.STREAM_CODEC: an id, the first mode for one
 // that is none) and its message (STRING_UTF8).
+// ServerboundSetCommandBlockPacket: the block, its command (readUtf: 32767), its mode (readEnum: an index of
+// CommandBlockEntity.Mode - SEQUENCE, AUTO, REDSTONE - and one beyond them throws), then a byte of flags: 1 it tracks its
+// output, 2 it is conditional, 4 it is automatic.
+struct SetCommandBlock {
+    BlockPos pos;
+    std::string_view command;
+    u32 mode = 2;
+    bool track_output = false, conditional = false, automatic = false;
+    static SetCommandBlock decode(Reader& r) {
+        SetCommandBlock p;
+        p.pos = unpack_block_pos(r.be64());
+        p.command = detail::utf(r, 32767);
+        p.mode = r.varint();
+        if (p.mode > 2) r.ok = false;
+        const u8 flags = r.u8v();
+        p.track_output = flags & 1, p.conditional = flags & 2, p.automatic = flags & 4;
+        return p;
+    }
+};
+
+// ServerboundSetCommandMinecartPacket: the minecart's entity id, its command, whether it tracks its output.
+struct SetCommandMinecart {
+    u32 entity = 0;
+    std::string_view command;
+    bool track_output = false;
+    static SetCommandMinecart decode(Reader& r) {
+        SetCommandMinecart p;
+        p.entity = r.varint();
+        p.command = detail::utf(r, 32767);
+        p.track_output = r.boolean();
+        return p;
+    }
+};
+
 struct SetTestBlock {
     BlockPos pos;
     u32 mode = 0;

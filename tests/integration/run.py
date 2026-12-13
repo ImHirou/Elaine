@@ -6715,6 +6715,103 @@ def beacon_gives_effects(srv: Server):
 
 
 @test()
+def a_command_block_chain_runs(srv: Server):
+    """A command block a signal comes to runs its command at the next tick - as a game master at its middle, named
+    "@" - and then the chain command blocks ahead of it, each as it faces; a conditional one only where the block
+    behind it succeeded. A comparator reads whether it succeeded; LastOutput is what it was told, behind the time.
+    The operators are told what it did while command_block_output holds; a chain is no longer than
+    max_command_sequence_length less one; command_blocks_work stops them all. A repeating one runs every tick while it
+    is automatic (CommandBlock, CommandBlockEntity, BaseCommandBlock)."""
+    a, put, hit, hold = block_start(srv)
+    bd = lambda pos, path: block_data(srv, pos, path)  # noqa: E731
+    # An impulse block facing east, three chain blocks east of it: one that fails, a conditional one behind that
+    # (it does not run), one that is not conditional (it does).
+    put((4, -60, 12), 'command_block[facing=east]{Command:"setblock 4 -58 12 stone"}')
+    put((5, -60, 12), 'chain_command_block[facing=east]{auto:1b,Command:"kill @e[type=minecraft:pig]"}')
+    put((6, -60, 12), 'chain_command_block[facing=east,conditional=true]{auto:1b,Command:"setblock 6 -58 12 stone"}')
+    put((7, -60, 12), 'chain_command_block[facing=east]{auto:1b,Command:"/setblock 7 -58 12 stone"}')
+    put((4, -60, 11), "comparator[facing=south]")
+    mark = len(a.chat)
+    got = run_command(a, "setblock 4 -60 13 redstone_block", ticks=4)["blocks"]
+    stone = mc.BLOCK["kStone"]
+    blocks = {**got, **collect(a, ticks=4)}
+    assert blocks.get((4, -58, 12)) == stone and blocks.get((7, -58, 12)) == stone and (6, -58, 12) not in blocks, blocks
+    assert bd((4, -60, 12), "SuccessCount") == "1" and bd((5, -60, 12), "SuccessCount") == "0", bd((4, -60, 12), "")
+    assert bd((6, -60, 12), "SuccessCount") == "0" and bd((7, -60, 12), "SuccessCount") == "1"
+    assert bd((4, -60, 11), "OutputSignal") == "1"
+    last = bd((4, -60, 12), "LastOutput")
+    assert 'translate: "commands.setblock.success"' in last and re.search(r'text: "\[\d\d:\d\d:\d\d\] "', last), last
+    assert "entity.notfound" in bd((5, -60, 12), "LastOutput") or "argument.entity" in bd((5, -60, 12), "LastOutput"), bd((5, -60, 12), "")
+    admin = [m for kind, m, *_ in a.chat[mark:] if kind == "system" and isinstance(m, dict) and m.get("translate") == "chat.type.admin"]
+    assert admin and admin[0]["with"][0] in ("@", {"text": "@"}), admin
+    # The signal stays: nothing runs again. Gone and back: it runs again - unless command_block_output says the
+    # operators are not told, or command_blocks_work says nothing runs.
+    run_command(a, "gamerule minecraft:command_block_output false")
+    run_command(a, "setblock 4 -60 13 air")
+    run_command(a, "fill 4 -58 12 7 -58 12 air")
+    mark = len(a.chat)
+    run_command(a, "setblock 4 -60 13 redstone_block", ticks=4)
+    collect(a, ticks=3)
+    assert not [m for kind, m, *_ in a.chat[mark:] if isinstance(m, dict) and m.get("translate") == "chat.type.admin"]
+    assert bd((7, -60, 12), "SuccessCount") == "1"
+    run_command(a, "gamerule minecraft:max_command_sequence_length 2")
+    run_command(a, "gamerule minecraft:command_blocks_work false")
+    run_command(a, "setblock 4 -60 13 air")
+    run_command(a, "setblock 4 -60 13 redstone_block", ticks=4)
+    collect(a, ticks=3)
+    assert bd((4, -60, 12), "SuccessCount") == "0" and bd((4, -60, 11), "OutputSignal") == "0"
+    run_command(a, "gamerule minecraft:command_blocks_work true")
+    run_command(a, "setblock 7 -60 12 chain_command_block[facing=east]{auto:1b,SuccessCount:5}")
+    run_command(a, "setblock 4 -60 13 air")
+    run_command(a, "setblock 4 -60 13 redstone_block", ticks=4)
+    collect(a, ticks=3)
+    assert bd((5, -60, 12), "LastOutput") and bd((7, -60, 12), "SuccessCount") == "5", bd((7, -60, 12), "")  # (two: one chain block)
+    # A repeating command block, automatic: it runs every tick, and says so to its LastOutput.
+    put((10, -60, 12), 'repeating_command_block{auto:1b,Command:"say tick"}')
+    mark = len(a.chat)
+    collect(a, ticks=5)
+    said = [m for kind, m, *_ in a.chat[mark:] if kind in ("disguised", "system")]
+    assert len(said) >= 3, a.chat[mark:]
+    # "Searge"
+    put((12, -60, 12), 'command_block{Command:"Searge"}')
+    run_command(a, "setblock 12 -60 13 redstone_block", ticks=4)
+    assert bd((12, -60, 12), "LastOutput") == '"#itzlipofutzli"' and bd((12, -60, 12), "SuccessCount") == "1"
+
+
+@test()
+def a_command_block_is_set_from_its_screen(srv: Server):
+    """A game master's click on a command block sends what it holds (the client opens its screen by itself); what
+    the screen sends back sets its command, whether it tracks its output, whether it is conditional and automatic -
+    and its mode, which is another block, facing as it faced, holding what it held. Who is no game master is told it
+    may not; a mode there is none of is no packet of a vanilla client's (handleSetCommandBlock)."""
+    a, put, hit, hold = block_start(srv)
+    pos = (8, -60, 12)
+    put(pos, 'command_block[facing=up]{Command:"say a",CustomName:"Box"}')
+    mark = len(a.block_entity_data)
+    hit(pos)
+    sent = [t for at, _, t in a.block_entity_data[mark:] if at == pos]
+    assert sent and sent[-1]["Command"] == "say a" and sent[-1]["auto"] == 0 and "x" not in sent[-1], sent
+    flags = lambda track, cond, auto: bytes([(1 if track else 0) | (2 if cond else 0) | (4 if auto else 0)])  # noqa: E731
+    mark = len(a.chat)
+    a.send("set_command_block", mc.pack_block_pos(*pos) + mc.mc_str("say b") + varint(0) + flags(False, True, True))
+    blocks = collect(a, ticks=3)
+    assert [m for kind, m, *_ in a.chat[mark:]][-1] == tr("advMode.setCommand.success", "say b"), a.chat[mark:]
+    assert block_data(srv, pos, "Command") == '"say b"' and block_data(srv, pos, "TrackOutput") == "0b"
+    assert block_data(srv, pos, "CustomName") == '"Box"' and block_data(srv, pos, "auto") == "1b"
+    # (the block is a chain command block now - conditional, facing up as it did: its states are conditional (true,
+    # false), then facing (north, east, south, west, up, down), and its default is north, not conditional)
+    assert blocks.get(pos) == mc.BLOCK["kChainCommandBlock"] - 6 + 4, blocks
+    # Who is no game master (in survival) is told so; a mode there is none of sends its sender away.
+    change_mode(a, "gamemode survival")
+    mark = len(a.chat)
+    a.send("set_command_block", mc.pack_block_pos(*pos) + mc.mc_str("say c") + varint(2) + flags(True, False, False))
+    settle(a, ticks=3)
+    assert [m for kind, m, *_ in a.chat[mark:]] == [tr("advMode.notAllowed")], a.chat[mark:]
+    a.send("set_command_block", mc.pack_block_pos(*pos) + mc.mc_str("say c") + varint(3) + flags(True, False, False))
+    a.expect("disconnect")
+
+
+@test()
 def a_hive_gives_honey(srv: Server):
     """A beehive full of honey: a comparator reads five; shears take three combs, a glass bottle a bottle of honey,
     and either empties it - and lets its bees out, unless a lit campfire smokes under it. A bee comes out before its
@@ -13610,6 +13707,9 @@ def the_world_is_kept():
         # A beehive with a bee that stays long, and the flower it knows.
         srv.console('setblock 68 -60 40 beehive{bees:[{entity_data:{id:"minecraft:bee",CustomName:"Maja"},ticks_in_hive:7,'
                     'min_ticks_in_hive:900000}],flower_pos:[I;1,2,3]}')
+        # A command block with a command, a name and what it said, automatic.
+        srv.console('setblock 70 -60 40 chain_command_block{Command:"say x",CustomName:"Cb",SuccessCount:1,auto:1b,'
+                    'LastOutput:"said"}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13705,6 +13805,9 @@ def the_world_is_kept():
         assert block_data(srv, (68, -60, 40), "bees[0].entity_data.CustomName") == '"Maja"'
         assert block_data(srv, (68, -60, 40), "flower_pos") == "[I; 1, 2, 3]"
         assert int(block_data(srv, (68, -60, 40), "bees[0].ticks_in_hive")) > 7
+        assert block_data(srv, (70, -60, 40), "Command") == '"say x"' and block_data(srv, (70, -60, 40), "CustomName") == '"Cb"'
+        assert block_data(srv, (70, -60, 40), "SuccessCount") == "1" and block_data(srv, (70, -60, 40), "auto") == "1b"
+        assert block_data(srv, (70, -60, 40), "LastOutput") == '"said"'
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.

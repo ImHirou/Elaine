@@ -208,6 +208,7 @@ set(MC_GAME_SOURCES
   src/server/vaults.cpp
   src/server/enchanting.cpp
   src/server/hives.cpp
+  src/server/command_blocks.cpp
   src/server/cauldrons.cpp
   src/server/anvil.cpp
   src/server/brushing.cpp

@@ -901,7 +901,8 @@ TEST(Blocks, GeneratedTablesAgreeWithEachOther) {
         // (A block of a game master is placed only of a class that is ported, by a game master: Game::game_master.)
         if (info.flags & block_flag::kGameMaster)
             ASSERT_TRUE(info.kind == proto::gen::block_kind::kJigsaw || info.kind == proto::gen::block_kind::kStructureBlock ||
-                        info.kind == proto::gen::block_kind::kTestBlock || info.kind == proto::gen::block_kind::kTestInstance)
+                        info.kind == proto::gen::block_kind::kTestBlock || info.kind == proto::gen::block_kind::kTestInstance ||
+                        info.kind == proto::gen::block_kind::kCommandBlock)
                 << block_name(b);
         // canBeReplaced(state, context) is its class's own: a slab's, which is ported (Game::slab_can_be_replaced),
         // that of what lies four to a block (SegmentableBlock: Game::can_be_replaced), the vine's, the sea pickle's

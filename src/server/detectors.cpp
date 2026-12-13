@@ -370,8 +370,9 @@ void Game::detector_neighbor_changed(BlockState state, const BlockInfo& info, Bl
         case block_kind::kDropper:
         case block_kind::kDispenser: dispenser_neighbor_changed(state, info, pos); break;
         case block_kind::kCrafter: crafter_neighbor_changed(state, info, pos); break;
-        case block_kind::kShelf: shelf_neighbor_changed(state, info, pos); break;  // server/shelves.cpp
-        case block_kind::kBell: bell_neighbor_changed(state, info, pos); break;    // server/bells.cpp
+        case block_kind::kShelf: shelf_neighbor_changed(state, info, pos); break;           // server/shelves.cpp
+        case block_kind::kBell: bell_neighbor_changed(state, info, pos); break;             // server/bells.cpp
+        case block_kind::kCommandBlock: command_block_neighbor_changed(state, pos); break;  // server/command_blocks.cpp
         case block_kind::kTestBlock:
         case block_kind::kStructureBlock: game_master_neighbor_changed(state, info, pos); break;  // server/game_master.cpp
         case block_kind::kNoteBlock: {  // NoteBlock.neighborChanged: a signal that arrives plays it

@@ -151,6 +151,20 @@ struct Hive {
     i32 flower[3] = {0, 0, 0};
 };
 
+// A command block (CommandBlockEntity and its BaseCommandBlock), beside its Gadget - whose `value` is its entry of
+// Game::command_blocks_ and one, and whose kept tag holds its components (server/command_blocks.cpp).
+struct CommandBlockState {
+    u32 gadget = ~0u;  // its Gadget; ~0: a free entry
+    std::string command;
+    i32 success = 0;              // successCount: what a comparator reads, and a conditional block behind it
+    bool track_output = true;     // trackOutput
+    std::vector<u8> last_output;  // lastOutput, a text as a tag of its own (type, payload); none: empty
+    std::vector<u8> custom_name;  // customName, likewise; none: empty (its name is "@")
+    bool update_last_execution = true;
+    i64 last_execution = -1;                                         // the game time it last ran in; -1: none
+    bool powered = false, automatic = false, condition_met = false;  // CommandBlockEntity: powered, auto, conditionMet
+};
+
 // SculkSpreader.ChargeCursor: a charge on its way through the sculk around a catalyst.
 struct SculkCursor {
     i32 x = 0, y = 0, z = 0;

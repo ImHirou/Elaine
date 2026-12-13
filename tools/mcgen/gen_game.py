@@ -850,6 +850,14 @@ PORTED_BLOCKS = {
     # ---- the enchanting table (server/enchanting.cpp): its menu (useWithoutItem: EnchantmentMenu), whose offers are
     # drawn from its player's seed and the bookshelves around it. Its block entity holds its name; the book that
     # turns is the client's (getTicker). getMenuProvider and triggerEvent are BaseEntityBlock's.
+    # ---- the command blocks (server/command_blocks.cpp): placed by a game master alone, facing away from where it
+    # looks most (getStateForPlacement, setPlacedBy); a signal that comes runs one (neighborChanged, tick), a repeating
+    # one runs every tick while it is powered or automatic, and each runs the chain command blocks ahead of it; a
+    # comparator reads whether its last command succeeded; a game master's click is its screen (useWithoutItem).
+    "CommandBlock": ("kCommandBlock", "kPlaceRedstone", {
+        "getAnalogOutputSignal", "getMenuProvider", "hasAnalogOutputSignal", "mirror", "neighborChanged", "rotate", "tick",
+        "triggerEvent", "useWithoutItem", "createBlockStateDefinition", "getStateForPlacement", "setPlacedBy"},
+        "GameMasterBlockItem"),
     # ---- the bee nest and the beehive (server/hives.cpp): turned to who places them; full of honey, shears give its
     # combs and a bottle its honey (useItemOn) - and the bees come out, angry, unless a campfire smokes under it; the
     # bees in it come out when it is broken (playerDestroy, getDrops of an explosion), when fire is beside it
@@ -952,7 +960,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
-               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive"]
+               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",

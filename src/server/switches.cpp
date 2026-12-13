@@ -166,6 +166,8 @@ BlockState Game::redstone_for_placement(u32 pi, const sb::UseItemOn& u, const Bl
                                            (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) *
                                                proto::gen::props::vault::kFacingStride +
                                            proto::gen::props::vault::kOminousStride);
+        case block_kind::kCommandBlock:  // (GameMasterBlockItem: a game master's, or nobody's - server/command_blocks.cpp)
+            return game_master(pi) ? command_block_for_placement(pi, block) : world::Section::kNoState;
         case block_kind::kBeehive:  // BeehiveBlock.getStateForPlacement: its front to its placer, no honey (facing stride 6)
             return static_cast<BlockState>(block.first_state +
                                            (world::opposite(horizontal_direction(ents_.yaw[pi])) - world::kNorth) * 6);

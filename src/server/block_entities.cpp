@@ -537,6 +537,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kBeacon: return use_beacon(pi, pos, hand);                         // server/beacons.cpp
         case block_kind::kEnchantingTable: return use_enchanting_table(pi, pos, hand);      // server/enchanting.cpp
         case block_kind::kBeehive: return use_hive(pi, pos, state, held, hand);             // server/hives.cpp
+        case block_kind::kCommandBlock: return use_command_block(pi, pos, hand);            // server/command_blocks.cpp
         case block_kind::kVault: return use_vault(pi, pos, state, held, hand);              // server/vaults.cpp
         case block_kind::kJigsaw:
         case block_kind::kStructureBlock:
@@ -953,6 +954,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     if (kind == block_kind::kBeacon) return beacon_from_stack(pos, stack);                     // server/beacons.cpp
     if (kind == block_kind::kEnchantingTable) return enchanting_table_from_stack(pos, stack);  // server/enchanting.cpp
     if (kind == block_kind::kBeehive) return hive_from_stack(pos, stack);                      // server/hives.cpp
+    if (kind == block_kind::kCommandBlock) return command_block_from_stack(pos, stack);        // server/command_blocks.cpp
     if (kind == block_kind::kConduit || gadget_kind(kind)) return;
     // ---- updateBlockEntityComponents: BlockEntity.applyComponents. What the block entity takes
     // for itself (applyImplicitComponents): its name, its lock, what it holds...

@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1274 blocks today. This file is that list, block class by block class,
+of what is **done**: 1277 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -631,11 +631,11 @@ Needs: Signals are `SignalGetter`'s, from tables by state (docs/conventions/reds
 - [x] **TripWireHookBlock** (1) - `affectNeighborsAfterRemoval`, `canSurvive`, `getDirectSignal`, `getStateForPlacement`, `isSignalSource`, `ownSignal`, `setPlacedBy`, `tick`, `updateShape`  
   tripwire_hook
 
-## 12. Portals and technical blocks (4 of 10 blocks)
+## 12. Portals and technical blocks (7 of 10 blocks)
 
 Needs: Other dimensions; operators and commands; structures.
 
-- [ ] **CommandBlock** (3, *block entity*) - `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `setPlacedBy`, `tick`, `triggerEvent`, `useWithoutItem`  
+- [x] **CommandBlock** (3, *block entity*) - `getAnalogOutputSignal`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `neighborChanged`, `setPlacedBy`, `tick`, `triggerEvent`, `useWithoutItem`  
   command_block, repeating_command_block, chain_command_block
 - [ ] **EndGatewayBlock** (1, *block entity*) - `canBeReplaced(BlockState,Fluid)`, `entityInside`, `getCloneItemStack`, `getMenuProvider`, `triggerEvent`  
   end_gateway

@@ -839,10 +839,11 @@ void Game::tick_block(BlockState state, BlockPos pos) {
         case block_kind::kEyeblossom: tick_eyeblossom(state, world::block_info_of(state), pos, false); break;
         case block_kind::kSpeleothem: tick_speleothem(state, world::block_info_of(state), pos); break;  // server/speleothems.cpp
         case block_kind::kTestBlock: tick_test_block(state, pos); break;                                // server/game_master.cpp
-        case block_kind::kCauldron: tick_cauldron(state, pos); break;                                   // server/cauldrons.cpp
-        case block_kind::kFire: tick_fire(state, pos); break;                                           // server/fire.cpp
-        case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;                              // server/sculk.cpp
-        default: tick_redstone(state, world::block_info_of(state), pos); break;                         // server/redstone.cpp
+        case block_kind::kCommandBlock: command_block_tick(state, pos); break;   // server/command_blocks.cpp
+        case block_kind::kCauldron: tick_cauldron(state, pos); break;            // server/cauldrons.cpp
+        case block_kind::kFire: tick_fire(state, pos); break;                    // server/fire.cpp
+        case block_kind::kSculkCatalyst: tick_catalyst(state, pos); break;       // server/sculk.cpp
+        default: tick_redstone(state, world::block_info_of(state), pos); break;  // server/redstone.cpp
     }
 }
 

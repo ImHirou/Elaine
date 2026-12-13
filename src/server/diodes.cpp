@@ -277,6 +277,10 @@ u32 Game::analog_output_signal(BlockState state, BlockPos pos, u32 direction) {
         case block_kind::kGolemStatue: return statue_output_signal(state, info);           // server/statues.cpp
         case block_kind::kCauldron: return cauldron_output_signal(state);                  // server/cauldrons.cpp
         case block_kind::kBeehive: return off % 6;  // BeehiveBlock: its honey_level (server/hives.cpp)
+        case block_kind::kCommandBlock: {           // CommandBlock: its SuccessCount (server/command_blocks.cpp)
+            const CommandBlockState* c = command_block_at(pos);
+            return c ? static_cast<u32>(std::clamp(c->success, 0, 15)) : 0;
+        }
         case block_kind::kChest: {  // ChestBlock.getContainer(.., false): both halves of a double one - and none of a chest that
                                     // is blocked
             const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
@@ -371,6 +375,7 @@ u32 Game::new_gadget(BlockPos pos) {
     if (kind == gen::block_kind::kBeacon) new_beacon(data);  // (server/beacons.cpp)
     if (kind == gen::block_kind::kVault) new_vault(data);    // (server/vaults.cpp)
     if (kind == gen::block_kind::kBeehive) new_hive(data);   // (server/hives.cpp)
+    if (kind == gen::block_kind::kCommandBlock) new_command_block(data, world_.block(pos.x, pos.y, pos.z));
     if (kind == gen::block_kind::kPotentSulfur) {
         gadgets_[data].value = -1;
         geysers_.push_back(data);

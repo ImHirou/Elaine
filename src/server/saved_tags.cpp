@@ -599,6 +599,13 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
             why = "Block entities with components this server does not read";
         return why.empty();
     }
+    if (kind == gen::block_kind::kCommandBlock) {  // (its name and its last output: texts this server reads)
+        CommandBlockState read;
+        base::ByteBuf rest;
+        if (!read_command_block_tag(tag, read, why)) return false;
+        if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
+        return why.empty();
+    }
     if (game_master_kind(kind)) {  // (what its loadAdditional takes - a text of a test instance's this server reads)
         base::ByteBuf rest, entries;
         nbt::Writer w(entries);
@@ -752,6 +759,26 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         drop_kept(g.keep);
         g.keep = keep_tag({keep.data, keep.len});
         if (kind == gen::block_kind::kBeacon) show_beacon(pos);  // (an enchanting table shows nothing: no update tag)
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kCommandBlock) {  // CommandBlockEntity.loadAdditional (server/command_blocks.cpp)
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf rest, before, after;
+        CommandBlockState read;
+        if (!read_command_block_tag(tag, read, why)) return Loaded::kRefused;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        load_command_block(pos, tag, true);  // (in the world: one that becomes automatic is ticked)
+        if (with_components) {
+            drop_kept(g.keep);
+            if (rest.len) g.keep = keep_tag({rest.data, rest.len});
+        }
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -966,6 +993,18 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
+    if (info.kind == gen::block_kind::kCommandBlock) {  // a command block of a vanilla world: what it had, nothing scheduled
+        base::ByteBuf rest;
+        CommandBlockState read;
+        std::string why;
+        if (!read_command_block_tag(doc.root(), read, why) || !read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        load_command_block(pos, doc.root(), false);
+        if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (game_master_kind(info.kind)) {  // a structure block, a jigsaw of a vanilla world - or of a structure's template
         base::ByteBuf rest, keep;
         nbt::Writer w(keep);
@@ -1131,6 +1170,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         if (kind == gen::block_kind::kPotentSulfur) w.put_int("countdown", g.value);  // PotentSulfurBlockEntity.saveAdditional
         if (game_master_kind(kind)) write_game_master(kind, g, world_.block(x, y, z), w);  // server/game_master.cpp
         if (kind == gen::block_kind::kBeacon) write_beacon(ref->data, w);                  // server/beacons.cpp
+        if (kind == gen::block_kind::kCommandBlock)  // CommandBlockEntity.saveAdditional (server/command_blocks.cpp)
+            if (const CommandBlockState* c = command_block_of(ref->data)) write_command_block(*c, w);
         if (kind == gen::block_kind::kBeehive)  // BeehiveBlockEntity.saveAdditional (server/hives.cpp)
             if (const Hive* h = hive_of(ref->data)) write_hive(*h, w);
         if (kind == gen::block_kind::kEnchantingTable) {  // EnchantingTableBlockEntity's

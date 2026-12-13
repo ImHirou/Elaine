@@ -11,3 +11,11 @@ with the new command's cases and compare with the vanilla server before it is ca
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
 `python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in
 `commands.cpp` - `tools/ci/checks.sh` fails on a list that is stale.
+
+Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` / `command_failure`, which follow
+`CommandSourceStack.sendSuccess` / `sendFailure` and the game rules they ask (`send_command_feedback`,
+`command_block_output`, `log_admin_commands`). A source that is a command block (`Source::block` and where it stands)
+has what it is told written into the block's `LastOutput` (server/command_blocks.cpp); a `silent` source is told
+nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
+`Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that. A game rule that is a field
+and nothing more is a row of `kBoolRules` / `kIntRules` (one handler each); a rule that does more has its own.

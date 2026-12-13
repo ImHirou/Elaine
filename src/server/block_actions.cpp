@@ -15,6 +15,7 @@
 #include <cmath>
 
 #include "base/log.hpp"
+#include "item/codec.hpp"
 #include "item/combat.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
@@ -543,6 +544,10 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
         if (placed.kind == gen::block_kind::kMossyCarpet) mossy_placed(at, world_.block(at.x, at.y, at.z));
         if ((placed.flags & block_flag::kPlaceMask) == block_flag::kPlaceRedstone)
             redstone_placed_by(pi, at, world_.block(at.x, at.y, at.z), placed);
+        // CommandBlock.setPlacedBy: what it is told of the stack is whether that held block entity data.
+        if (placed.kind == gen::block_kind::kCommandBlock)
+            command_block_placed_by(at,
+                                    item::effective(held, item::component::kBlockEntityData).state == item::Patches::State::kSet);
     }
     // BlockItem.place: Level.playSound(player, pos, getPlaceSound(placedState), ...) - the sound
     // of the state that is there now, at the middle of the block, for everyone but the player

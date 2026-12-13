@@ -130,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -3062,6 +3062,71 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              setblock(at(1, 1, 3), "minecraft:fire")))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (put_away(), fill(at(-1, -1, 2), at(1, 2, 4), "minecraft:air")))
+        speed(rest_speed)
+
+    section("command_blocks")
+    if console and wanted():
+        # B is an operator - a game master in creative mode, told what command blocks did (command_block_output); A is
+        # not. What a command block says goes into its LastOutput behind the time of day: the screen is opened of
+        # blocks that have said nothing yet.
+        at = place(90)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
+        speed(0)
+        console(f"op {name_b}")
+        idle(3)
+        s = lambda v: mc.varint(len(v.encode())) + v.encode()  # noqa: E731
+        x0, y0, z0 = at(0, 1, 3)
+        stone = lambda dx: f"setblock {x0 + dx} {y0 + 2} {z0} minecraft:stone"  # noqa: E731
+        flags = lambda track, cond, auto: bytes([(1 if track else 0) | (2 if cond else 0) | (4 if auto else 0)])  # noqa: E731
+        step("a command block facing east, three chain blocks ahead of it - one that fails, a conditional one, one that "
+             "is not - and a comparator behind it", ticks=4,
+             action=lambda: (setblock(at(0, 1, 3), f'minecraft:command_block[facing=east]{{Command:"{stone(0)}"}}'),
+                             setblock(at(1, 1, 3), 'minecraft:chain_command_block[facing=east]{auto:1b,'
+                                                   'Command:"kill @e[type=minecraft:pig]"}'),
+                             setblock(at(2, 1, 3), 'minecraft:chain_command_block[facing=east,conditional=true]{auto:1b,'
+                                                   f'Command:"{stone(2)}"}}'),
+                             setblock(at(3, 1, 3), f'minecraft:chain_command_block[facing=east]{{auto:1b,Command:"/{stone(3)}"}}'),
+                             setblock(at(0, 1, 2), "minecraft:comparator[facing=south]")))
+        step("a block of redstone beside it: it runs at the next tick, then its chain - B is told", ticks=6, said=True,
+             action=lambda: setblock(at(0, 1, 4), "minecraft:redstone_block"))
+        step("the signal gone and back, command_block_output false: B is told nothing", ticks=6, said=True,
+             action=lambda: (console("gamerule minecraft:command_block_output false"), setblock(at(0, 1, 4), "minecraft:air"),
+                             console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
+                             setblock(at(0, 1, 4), "minecraft:redstone_block")))
+        step("max_command_sequence_length 2: one chain block runs", ticks=6,
+             action=lambda: (console("gamerule minecraft:max_command_sequence_length 2"), setblock(at(0, 1, 4), "minecraft:air"),
+                             console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
+                             setblock(at(0, 1, 4), "minecraft:redstone_block")))
+        step("command_blocks_work false: nothing runs, nothing succeeds", ticks=6,
+             action=lambda: (console("gamerule minecraft:command_blocks_work false"), setblock(at(0, 1, 4), "minecraft:air"),
+                             console(f"fill {x0} {y0 + 2} {z0} {x0 + 3} {y0 + 2} {z0} minecraft:air"), lock.sync(),
+                             setblock(at(0, 1, 4), "minecraft:redstone_block")))
+        step("the rules as they were; a repeating command block, automatic, tells both every tick", ticks=5, said=True,
+             action=lambda: (console("gamerule minecraft:command_blocks_work true"),
+                             console("gamerule minecraft:command_block_output true"),
+                             console("gamerule minecraft:max_command_sequence_length 65536"),
+                             setblock(at(0, 1, 6), 'minecraft:repeating_command_block{auto:1b,Command:"tellraw @a \\"tick\\""}')))
+        step("...and stops: the console sets it to need redstone", ticks=4, said=True,
+             action=lambda: setblock(at(0, 1, 6), 'minecraft:repeating_command_block{auto:0b,Command:"tellraw @a \\"tick\\""}'))
+        step("B clicks a command block that has said nothing: it is sent what it holds", ticks=3, shown=True,
+             action=lambda: (setblock(at(2, 1, 6), 'minecraft:command_block[facing=up]{Command:"say a",CustomName:"Box"}'),
+                             lock.sync(), b.use(at(2, 1, 6), face=1)))
+        step("B's screen makes it a chain command block, conditional, automatic, with a command", ticks=4, shown=True, said=True,
+             action=lambda: b.c.send("set_command_block", mc.pack_block_pos(*at(2, 1, 6)) + s("say b") + mc.varint(0) +
+                                     flags(False, True, True)))
+        step("...then a repeating one that needs redstone, with no command", ticks=4, said=True,
+             action=lambda: b.c.send("set_command_block", mc.pack_block_pos(*at(2, 1, 6)) + s("") + mc.varint(1) +
+                                     flags(True, False, False)))
+        step("A, no operator, sends the same: it may not", ticks=4, said=True,
+             action=lambda: a.c.send("set_command_block", mc.pack_block_pos(*at(2, 1, 6)) + s("say c") + mc.varint(2) +
+                                     flags(True, False, False)))
+        step("a command block of Searge, powered", ticks=4,
+             action=lambda: (setblock(at(4, 1, 6), 'minecraft:command_block{Command:"Searge"}'), lock.sync(),
+                             setblock(at(4, 1, 7), "minecraft:redstone_block"), lock.sync(),
+                             setblock(at(4, 1, 5), "minecraft:comparator[facing=south]")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: fill(at(-1, 0, 1), at(5, 4, 8), "minecraft:air"))
+        console(f"deop {name_b}")
         speed(rest_speed)
 
     section("tnt")

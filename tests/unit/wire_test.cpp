@@ -223,6 +223,44 @@ TEST(Packets, SetStructureBlockLayout) {
 }
 
 // ServerboundSetTestBlockPacket: the block, the mode (an id; the first for one that is none), the message.
+// ServerboundSetCommandBlockPacket: the block, the command, the mode (an index of SEQUENCE, AUTO, REDSTONE - one
+// beyond them is no packet), a byte of flags: 1 track output, 2 conditional, 4 automatic.
+TEST(Packets, SetCommandBlockLayout) {
+    u8 buf[64];
+    u8* p = pos_bytes(buf, -3, 70, 12);
+    p = str_bytes(p, "say hi");
+    *p++ = 1;      // AUTO
+    *p++ = 1 | 4;  // tracks its output, automatic, not conditional
+    Reader r(buf, static_cast<usize>(p - buf));
+    const sb::SetCommandBlock c = sb::SetCommandBlock::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(c.pos.x, -3);
+    EXPECT_EQ(c.pos.y, 70);
+    EXPECT_EQ(c.pos.z, 12);
+    EXPECT_EQ(c.command, "say hi");
+    EXPECT_EQ(c.mode, 1u);
+    EXPECT_TRUE(c.track_output && c.automatic && !c.conditional);
+    buf[8 + 7] = 3;  // a fourth mode
+    Reader bad(buf, static_cast<usize>(p - buf));
+    (void)sb::SetCommandBlock::decode(bad);
+    EXPECT_FALSE(bad.ok);
+}
+
+// ServerboundSetCommandMinecartPacket: the minecart's entity id (VarInt), the command, whether it tracks its output.
+TEST(Packets, SetCommandMinecartLayout) {
+    u8 buf[32];
+    u8* p = buf;
+    *p++ = 0x96, *p++ = 0x01;  // 150
+    p = str_bytes(p, "list");
+    *p++ = 1;
+    Reader r(buf, static_cast<usize>(p - buf));
+    const sb::SetCommandMinecart c = sb::SetCommandMinecart::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(c.entity, 150u);
+    EXPECT_EQ(c.command, "list");
+    EXPECT_TRUE(c.track_output);
+}
+
 TEST(Packets, SetTestBlockLayout) {
     u8 buf[64];
     u8* p = pos_bytes(buf, 0, 1, 2);

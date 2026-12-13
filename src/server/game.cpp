@@ -1178,6 +1178,19 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             on_set_structure_block(pi, s);
             break;
         }
+        case sbid::kSetCommandBlock: {
+            const auto c = sb::SetCommandBlock::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid command block");
+            on_set_command_block(pi, c);  // server/command_blocks.cpp
+            break;
+        }
+        case sbid::kSetCommandMinecart: {
+            const auto c = sb::SetCommandMinecart::decode(rd);
+            if (!rd.done()) return kick(pi, "Invalid command minecart");
+            (void)c;
+            on_set_command_minecart(pi);
+            break;
+        }
         case sbid::kSetTestBlock: {
             const auto t = sb::SetTestBlock::decode(rd);
             if (!rd.done()) return kick(pi, "Invalid test block");

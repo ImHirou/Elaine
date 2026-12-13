@@ -1228,7 +1228,7 @@ class Game {
     };
     void init_commands();
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
-    void run_command(const cmd::Source& source, std::string_view line);
+    bool run_command(const cmd::Source& source, std::string_view line);
     void run_console();
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
@@ -1436,7 +1436,8 @@ class Game {
                kind == proto::gen::block_kind::kBrushable || kind == proto::gen::block_kind::kPotentSulfur ||
                kind == proto::gen::block_kind::kBell || kind == proto::gen::block_kind::kBeacon ||
                kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind) ||
-               kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive;
+               kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive ||
+               kind == proto::gen::block_kind::kCommandBlock;
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1998,6 +1999,33 @@ class Game {
     std::vector<Hive::Bee> hive_leaving_;
     Hive hive_scratch_;
     mutable base::ByteBuf record_scratch_;  // the tag of a block entity's record, as a chunk is written (hive_record)
+    // ---- command blocks (server/command_blocks.cpp): a Gadget, and an entry of command_blocks_
+    CommandBlockState* command_block_of(u32 gadget);
+    CommandBlockState* command_block_at(proto::BlockPos pos);
+    void new_command_block(u32 gadget, world::BlockState state);
+    void command_block_freed(u32 gadget);
+    static bool read_command_block_tag(nbt::Tag tag, CommandBlockState& out, std::string& why);
+    void write_command_block(const CommandBlockState& c, nbt::Writer& w) const;
+    void command_block_record(u32 gadget, base::ByteBuf& out) const;
+    void load_command_block(proto::BlockPos pos, nbt::Tag tag, bool in_world);
+    void command_block_from_stack(proto::BlockPos pos, const ItemStack& stack);
+    text::Text command_block_name(const cmd::Source& source) const;
+    void command_block_said(const cmd::Source& source, const text::Text& message);
+    void command_block_schedule(proto::BlockPos pos);
+    void command_block_set_automatic(proto::BlockPos pos, bool automatic, bool in_world);
+    bool command_block_condition(proto::BlockPos pos);
+    bool command_block_perform(proto::BlockPos pos);
+    void command_block_chain(proto::BlockPos pos, u32 direction);
+    void command_block_tick(world::BlockState state, proto::BlockPos pos);
+    void command_block_powered(proto::BlockPos pos, bool powered);
+    void command_block_neighbor_changed(world::BlockState state, proto::BlockPos pos);
+    world::BlockState command_block_for_placement(u32 pi, const world::BlockInfo& block) const;
+    void command_block_placed_by(proto::BlockPos pos, bool with_data);
+    Used use_command_block(u32 pi, proto::BlockPos pos, u32 hand);
+    void on_set_command_block(u32 pi, const proto::sb::SetCommandBlock& p);
+    void on_set_command_minecart(u32 pi);
+    std::vector<CommandBlockState> command_blocks_;
+    std::vector<u32> command_block_free_;
     // ---- the enchanting table (server/enchanting.cpp): a Gadget whose kept tag is its name
     u32 enchanting_shelves(proto::BlockPos pos) const;
     Used use_enchanting_table(u32 pi, proto::BlockPos pos, u32 hand);
@@ -2400,6 +2428,12 @@ class Game {
     // lava to light one - -1: everywhere, 0: nowhere (/gamerule).
     i32 fire_spread_radius_ = 128;
     bool advance_weather_ = true;  // the game rule advance_weather: the setting, /gamerule
+    // The game rules of commands and of the blocks that run them or spawn (/gamerule; vanilla's defaults at every start):
+    // command_blocks_work, command_block_output, send_command_feedback, log_admin_commands, spawner_blocks_work,
+    // max_command_sequence_length.
+    bool command_blocks_work_ = true, command_block_output_ = true, send_command_feedback_ = true, log_admin_commands_ = true;
+    bool spawner_blocks_work_ = true;
+    i32 max_command_sequence_length_ = 65536;
     sleep::Status sleep_;
     std::vector<entity::Handle> worn_pending_;  // mobs whose equipment changed since their last tick (show_worn)
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.

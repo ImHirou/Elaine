@@ -80,6 +80,7 @@ bool spawnable(double x, double y, double z) {
 
 void cmd::Invocation::success(const text::Text& message, bool broadcast) { game.command_success(source, message, broadcast); }
 i32 cmd::Invocation::fail(const text::Text& message) {
+    failed = true;
     game.command_failure(source, message);
     return 0;
 }
@@ -122,33 +123,46 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
     send(pi, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
 }
 
-// CommandSourceStack.sendSuccess: the source is told; with `broadcast`, so are the other
-// operators and the log (broadcastToAdmins: "[Steve: Set the block at 1, 2, 3]", grey, italic).
+// CommandSourceStack.sendSuccess: the source is told - a player and a command block while the game rule
+// send_command_feedback holds (acceptsSuccess), the console always; with `broadcast`, so are the other operators -
+// while that rule holds - and the log, while log_admin_commands does (broadcastToAdmins: "[Steve: Set the block at
+// 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds (shouldInformAdmins).
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     if (source.silent) return;
+    const bool block = source.block != cmd::kNone;
     const u32 pi = player_of(source);
-    if (source.player == cmd::kNone) {
+    if (block) {
+        if (send_command_feedback_) command_block_said(source, message);
+    } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
-    } else if (pi != kNone) {
+    } else if (pi != kNone && send_command_feedback_) {
         system_message(pi, message);
     }
-    if (!broadcast) return;
+    if (!broadcast || (block && !command_block_output_)) return;
     Text admin = tr("chat.type.admin");
-    admin.arg(pi != kNone ? display_name(pi) : Text::literal(source.name)).arg(message).color(Color::kGray).italic();
+    admin.arg(pi != kNone ? display_name(pi)
+              : block     ? command_block_name(source)
+                          : Text::literal(source.name))
+        .arg(message)
+        .color(Color::kGray)
+        .italic();
     text_scratch_.clear();
     admin.encode(text_scratch_);
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
-    for (u32 i = 0; i < players_.size(); ++i)
-        if (i != pi && chat_visibility_[i] != sb::ClientInformation::kChatHidden && find_op(players_[i].uuid) != kNone)
-            out(i).append(scratch_.data, scratch_.len);
-    if (source.player != cmd::kNone) LOG_INFO("%s", admin.plain().c_str());
+    if (send_command_feedback_)
+        for (u32 i = 0; i < players_.size(); ++i)
+            if (i != pi && chat_visibility_[i] != sb::ClientInformation::kChatHidden && find_op(players_[i].uuid) != kNone)
+                out(i).append(scratch_.data, scratch_.len);
+    if ((source.player != cmd::kNone || block) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
 }
 
-// CommandSourceStack.sendFailure: the message in red.
+// CommandSourceStack.sendFailure: the message in red - to a command block too (acceptsFailure), whatever the rules.
 void Game::command_failure(const cmd::Source& source, const Text& message) {
     if (source.silent) return;
-    if (source.player == cmd::kNone) {
+    if (source.block != cmd::kNone) {
+        command_block_said(source, Text().append(message).color(Color::kRed));
+    } else if (source.player == cmd::kNone) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (const u32 pi = player_of(source); pi != kNone) {
         system_message(pi, Text().append(message).color(Color::kRed));
@@ -254,20 +268,22 @@ void Game::kick(u32 pi, const Text& reason) {
 // ---------------------------------------------------------------------------- running a line
 
 // Commands.performCommand: read the line as this source may, then run it - or say what is
-// wrong with it, and where.
-void Game::run_command(const cmd::Source& source, std::string_view line) {
+// wrong with it, and where. True: it ran, and did not end in a failure (what its callback is told: a command block's
+// success).
+bool Game::run_command(const cmd::Source& source, std::string_view line) {
     cmd::Parsed parsed;
     commands_.parse(line, source.level, parsed);
     if (!parsed.run) {
         command_failure(source, parsed.error.message);
         if (parsed.error.cursor >= 0) command_failure(source, cmd::error_context(line, parsed.error.cursor));
-        return;
+        return false;
     }
     Invocation in{*this, source, parsed.user, line, {}};
     in.steps.reserve(parsed.steps.size());
     for (const cmd::Parsed::Step& s : parsed.steps)
         in.steps.push_back({std::string(commands_.node_name(s.node)), s.has_value ? &s.value : nullptr});
     parsed.run(in);
+    return !in.failed;
 }
 
 // handleChatCommand / handleSignedChatCommand -> tryHandleChat, performUnsignedChatCommand /
@@ -2098,6 +2114,51 @@ struct Game::Commands {
         return g.advance_weather_;
     }
 
+    // ---- /gamerule <a rule that is a boolean or an integer and no more than a field> [<value>]: the rules of commands
+    // and of the blocks that run them (GameRuleCommand.setRule / queryRule, as the five above)
+    struct BoolRule {
+        std::string_view name;  // GameRule.id(): its path
+        bool Game::* field;
+    };
+    struct IntRule {
+        std::string_view name;
+        i32 Game::* field;
+    };
+    static constexpr BoolRule kBoolRules[] = {
+        {"command_blocks_work", &Game::command_blocks_work_}, {"command_block_output", &Game::command_block_output_},
+        {"log_admin_commands", &Game::log_admin_commands_},   {"send_command_feedback", &Game::send_command_feedback_},
+        {"spawner_blocks_work", &Game::spawner_blocks_work_},
+    };
+    static constexpr IntRule kIntRules[] = {{"max_command_sequence_length", &Game::max_command_sequence_length_}};
+    static i32 gamerule_bool(Invocation& in) {
+        const BoolRule& rule = *static_cast<const BoolRule*>(in.user);
+        bool& field = in.game.*rule.field;
+        const auto said = [](bool v) { return Text::literal(v ? "true" : "false"); };
+        if (const cmd::Value* value = in.value("value")) {
+            const bool on = value->flag;
+            if (field == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(on)));
+            field = on;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(on)));
+            return on;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(rule.name)).arg(said(field)));
+        return field;
+    }
+    static i32 gamerule_int(Invocation& in) {
+        const IntRule& rule = *static_cast<const IntRule*>(in.user);
+        i32& field = in.game.*rule.field;
+        const auto said = [](i32 v) { return Text::literal(std::to_string(v)); };
+        if (in.value("value")) {
+            const i32 now = in.integer("value");
+            if (field == now) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(now)));
+            field = now;
+            in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(now)));
+            return now;
+        }
+        in.success(tr("commands.gamerule.query").arg(Text::literal(rule.name)).arg(said(field)));
+        return field;
+    }
+
     // ---- /weather (clear|rain|thunder) [<duration>]
     // WeatherCommand: for so many ticks - or, unsaid, for as long as the cycle would draw for it
     // (a clear spell: the wait for rain). The sky follows a hundredth a tick. What comes of the
@@ -2366,6 +2427,12 @@ void Game::init_commands() {
     r.add("gamerule minecraft:random_tick_speed [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_random_ticks);
     r.add("gamerule minecraft:advance_weather [<value:bool>]", cmd::kGamemasters, &C::gamerule_weather);
     r.add("gamerule minecraft:fire_spread_radius_around_player [<value:int(-1)>]", cmd::kGamemasters, &C::gamerule_fire_spread);
+    for (const C::BoolRule& rule : C::kBoolRules)
+        r.add("gamerule minecraft:" + std::string(rule.name) + " [<value:bool>]", cmd::kGamemasters, &C::gamerule_bool,
+              const_cast<C::BoolRule*>(&rule));
+    for (const C::IntRule& rule : C::kIntRules)
+        r.add("gamerule minecraft:" + std::string(rule.name) + " [<value:int(0)>]", cmd::kGamemasters, &C::gamerule_int,
+              const_cast<C::IntRule*>(&rule));
     r.add("give <targets:players> <item:item> [<count:int(1)>]", cmd::kGamemasters, &C::give);
     r.add("help [<command:greedy>]", cmd::kAll, &C::help);
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);

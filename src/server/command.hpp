@@ -231,6 +231,10 @@ struct Source {
     bool signs = false;
     // CommandSource.NULL: nobody hears what the command answers (a sign's click command).
     bool silent = false;
+    // A command block that runs the line (BaseCommandBlock.createCommandSourceStack): its Gadget, where it stands -
+    // what it is told goes into its LastOutput (CloseableCommandBlockSource). kNone: no command block.
+    u32 block = kNone;
+    i32 block_x = 0, block_y = 0, block_z = 0;
 };
 
 struct Invocation;
@@ -283,6 +287,9 @@ struct Invocation {
     void success(const text::Text& message, bool broadcast = true);
     // The reason for returning 0. Returns 0, to be returned.
     i32 fail(const text::Text& message);
+    // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
+    // as no success.
+    bool failed = false;
 
   private:
     const Step* find(std::string_view name) const {
