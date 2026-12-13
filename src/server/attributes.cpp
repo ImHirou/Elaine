@@ -157,6 +157,8 @@ void Game::finalize_spawn(u32 slot) {
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
     finalize_animal(row);  // (the finalizeSpawn of its class - a variant, a sheep's colour - before Mob's)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
+    // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow.)
+    if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now);
 }
 
 // LivingEntity.setSprinting: the flag, and "speed.removeModifier(SPRINTING_MODIFIER_ID); if
@@ -213,6 +215,8 @@ void Game::frost_speed(u32 row) {
 // the head...).
 void Game::equipment_changed(u32 row, const ItemStack* before, const ItemStack* now) {
     static const ItemStack kNothing;
+    // AbstractSkeleton.onEquipItem: "reassessWeaponGoal()" - its bow goal, or its melee goal, by what it holds now.
+    if (row >= players_.size()) reassess_weapon(row);
     std::vector<item::Given> given;
     // stopLocationBasedEffects(previous, slot, attributes): of every slot that changed, first.
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {

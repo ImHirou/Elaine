@@ -118,6 +118,7 @@ MALUS_ELSEWHERE = {
 # superclasses below Goal declare - with the digest of the bytecode server/goals_*.cpp was written from. The
 # order is the id of a kind in C++ (gen::mobs::kGoal*); `left_out`: no kind of its own yet, and why.
 GOAL = "net.minecraft.world.entity.ai.goal."
+ENTITY_ = "net.minecraft.world.entity."
 GOAL_METHODS = ("canUse", "canContinueToUse", "isInterruptable", "start", "stop", "requiresUpdateEveryTick", "tick")
 GOALS = {
     "FloatGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
@@ -137,9 +138,57 @@ GOALS = {
                          "digest": {"FollowParentGoal": "40b168c4a302"}},
     "EatBlockGoal": {"flags": "MOVE LOOK JUMP", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
                      "digest": {"EatBlockGoal": "a36c52bedd29"}},
+    # ---- whom it is after (goals_target.cpp). TargetGoal is the class of all of them: canContinueToUse, stop.
+    "NearestAttackableTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                    "digest": {"target.NearestAttackableTargetGoal": "038d5a069099", "target.TargetGoal": "49958e882dbb"}},
+    "HurtByTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                         "digest": {"target.HurtByTargetGoal": "c367db0579e8", "target.TargetGoal": "49958e882dbb"}},
+    "Spider$SpiderTargetGoal": {"flags": "TARGET", "declares": {"canUse", "canContinueToUse", "start", "stop"},
+                                "digest": {ENTITY_ + "monster.spider.Spider$SpiderTargetGoal": "6b617b1c22bc",
+                                           "target.NearestAttackableTargetGoal": "038d5a069099", "target.TargetGoal": "49958e882dbb"}},
+    # ---- and how it fights (goals_attack.cpp)
+    "MeleeAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                        "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                        "digest": {"MeleeAttackGoal": "2172e3a53d63"}},
+    "ZombieAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                         "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                         "digest": {"ZombieAttackGoal": "76ff6dfd8c53", "MeleeAttackGoal": "2172e3a53d63"}},
+    "Spider$SpiderAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                                "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                                "digest": {ENTITY_ + "monster.spider.Spider$SpiderAttackGoal": "924f2dfa239f", "MeleeAttackGoal": "2172e3a53d63"}},
+    # (An anonymous class: an operator is told of it by no name at all - Class.getSimpleName.)
+    "AbstractSkeleton$1": {"id": "SkeletonMelee", "flags": "MOVE LOOK", "every_tick": True,
+                           "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                           "digest": {ENTITY_ + "monster.skeleton.AbstractSkeleton$1": "79c7f25f1821", "MeleeAttackGoal": "2172e3a53d63"}},
+    "SwellGoal": {"flags": "MOVE", "every_tick": True, "declares": {"canUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                  "digest": {"SwellGoal": "56e55393c8da"}},
+    "AvoidEntityGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                        "digest": {"AvoidEntityGoal": "39c6aadad431"}},
+    "LeapAtTargetGoal": {"flags": "MOVE JUMP", "declares": {"canUse", "canContinueToUse", "start"},
+                         "digest": {"LeapAtTargetGoal": "0735fd37374b"}},
+    "RangedBowAttackGoal": {"flags": "MOVE LOOK", "every_tick": True,
+                            "declares": {"canUse", "canContinueToUse", "start", "stop", "requiresUpdateEveryTick", "tick"},
+                            "digest": {"RangedBowAttackGoal": "59b00a62faa3"}},
+    "RestrictSunGoal": {"flags": "", "declares": {"canUse", "start", "stop"}, "digest": {"RestrictSunGoal": "c7020df3e910"}},
+    "FleeSunGoal": {"flags": "MOVE", "declares": {"canUse", "canContinueToUse", "start"}, "digest": {"FleeSunGoal": "ea5fd539df7b"}},
+    # ---- rows that are there and never run
+    "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
+    "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
+    "Zombie$ZombieAttackTurtleEggGoal": {"left_out": "no turtle egg is trampled yet (RemoveBlockGoal)"},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
-# `left_out` and why in the place of its digest: there is none now.)
+# `left_out` and why in the place of its digest.)
+
+
+def goal_id(cls: str) -> str:
+    """The name of a kind in C++ (gen::mobs::kGoal<id>): its class's, less what it is an inner class of."""
+    return GOALS[cls].get("id") or cls.rsplit("$", 1)[-1].removesuffix("Goal")
+
+
+def goal_told(cls: str) -> str:
+    """Class.getSimpleName: what an operator is told a goal is - of an anonymous class, nothing."""
+    name = cls.rsplit("$", 1)[-1]
+    return "" if name.isdigit() else name
 # What reads a place to go to (src/ai/random_pos.cpp), the conditions a target is held to and how a selector
 # picks (src/ai/selector.hpp, server/mobs.cpp): held to their bytecode like PORTED.
 PORTED_MIND = {
@@ -181,8 +230,18 @@ PORTED_MIND = {
 #     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
 #     baby        its BABY_DIMENSIONS: (width, height, eye height)
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
+#     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
+#     nav         createNavigation: "wall_climber" (WallClimberNavigation) - else the ground's
+#     late        the goals a class keeps in fields and adds or takes away while it lives (AbstractSkeleton's bow
+#                 and melee goals: reassessWeaponGoal) - rows like any other, behind the type's others, and a bit of
+#                 the mind says which are there. Held to the constructor that makes them.
 ENTITY = "net.minecraft.world.entity."
 VARIANTS = "left out: a variant off the components of a stack (a spawn egg that names one)"
+DROWNS = "left out: a zombie under water does not become a drowned yet (ConversionTracker)"
+FREEZES = "left out: a skeleton in powder snow does not become a stray yet (ConversionTracker)"
+DOORS = "left out: doors are not broken (BreakDoorGoal)"
+PICKS = "left out: a mob picks nothing up"
+HELD = "left out: what a mob is made holding and wearing (Mob.populateDefaultEquipmentSlots)"
 PORTED_MOBS = {
     "PathfinderMob": {
         "class": ENTITY + "PathfinderMob",
@@ -358,14 +417,156 @@ PORTED_MOBS = {
             "setChickenJockey": "left out: a jockey",
         },
     },
+    # ---- monsters (server/mob_monsters.cpp; their goals: goals_target.cpp, goals_attack.cpp)
+    "Monster": {
+        "class": ENTITY + "monster.Monster",
+        "walk_value": "monster",
+        "declares": {
+            "getSoundSource": "elsewhere", "aiStep": "ported", "updateNoActionTime": "ported",
+            "getSwimSound": "left out: footsteps", "getSwimSplashSound": "elsewhere", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "getFallSounds": "elsewhere", "getWalkTargetValue": "ported",
+            "isDarkEnoughToSpawn": "elsewhere", "checkMonsterSpawnRules": "elsewhere", "checkAnyLightMonsterSpawnRules": "elsewhere",
+            "checkSurfaceMonstersSpawnRules": "elsewhere", "createMonsterAttributes": "engine", "shouldDropExperience": "elsewhere",
+            "shouldDropLoot": "elsewhere", "isPreventingPlayerRest": "elsewhere", "getProjectile": "ported",
+        },
+    },
+    "Zombie": {
+        "class": ENTITY + "monster.zombie.Zombie",
+        "ambient": "entity.zombie.ambient", "baby": (0.49, 0.98, 0.775),
+        "goals": [
+            ("goal", 4, "Zombie$ZombieAttackTurtleEggGoal", "this, 1, 3", {}),
+            ("goal", 8, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            # (addBehaviourGoals)
+            ("goal", 2, "SpearUseGoal", "1, 1, 10.0f, 2", {}),
+            ("goal", 3, "ZombieAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("goal", 6, "MoveThroughVillageGoal", "1, 1, 4, &Zombie.canBreakDoors[this]", {}),
+            ("goal", 7, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers(ZombifiedPiglin)", {"alert": True, "but": ["ZombifiedPiglin"]}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+            ("target", 3, "NearestAttackableTargetGoal", "AbstractVillager.class, 0", {"target": "AbstractVillager", "must_see": False}),
+            ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
+            ("target", 5, "NearestAttackableTargetGoal", "Turtle.class, 10, 1, 0, Turtle.BABY_ON_LAND_SELECTOR",
+             {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "addBehaviourGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
+            "isUnderWaterConverting": DROWNS, "canBreakDoors": DOORS, "setCanBreakDoors": DOORS, "isBaby": "ported",
+            "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
+            "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
+            "hurtServer": "left out: reinforcements (the rules of where a mob may spawn are natural spawning's)",
+            "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
+            "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
+            "populateDefaultEquipmentSlots": HELD, "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "killedEntity": "left out: villagers", "getDefaultDimensions": "engine", "canHoldItem": PICKS, "wantsToPickUp": PICKS,
+            "finalizeSpawn": "left out: a jockey, a pumpkin on its head; what it holds and wears, and that it breaks doors",
+            "onOffspringSpawnedFromEgg": PICKS, "setInWaterTime": DROWNS, "setConversionTime": DROWNS,
+            "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",
+        },
+    },
+    "Creeper": {
+        "class": ENTITY + "monster.Creeper",
+        "fall": "creeper",
+        "goals": [
+            ("goal", 1, "FloatGoal", "", {}),
+            ("goal", 2, "SwellGoal", "", {}),
+            ("goal", 3, "AvoidEntityGoal", "Ocelot.class, 6.0f, 1, 1.2d", {"avoid": "Ocelot", "distance": 6.0, "walk": 1.0, "sprint": 1.2}),
+            ("goal", 3, "AvoidEntityGoal", "Cat.class, 6.0f, 1, 1.2d", {"avoid": "Cat", "distance": 6.0, "walk": 1.0, "sprint": 1.2}),
+            ("goal", 4, "MeleeAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("goal", 5, "WaterAvoidingRandomStrollGoal", "0.8d", {"speed": 0.8}),
+            ("goal", 6, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 6, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+            ("target", 2, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "getMaxFallDistance": "engine", "causeFallDamage": "ported",
+            "defineSynchedData": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "tick": "ported",
+            "setTarget": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "killedEntity": "left out: the head of what a charged creeper kills", "doHurtTarget": "ported", "isPowered": "ported",
+            "getSwelling": "client", "getSwellDir": "ported", "setSwellDir": "ported", "thunderHit": "left out: lightning",
+            "mobInteract": "ported", "explodeCreeper": "ported",
+            "spawnLingeringCloud": "left out: the cloud of its effects (area effect clouds)", "isIgnited": "ported", "ignite": "ported",
+        },
+    },
+    "Spider": {
+        "class": ENTITY + "monster.spider.Spider",
+        "ambient": "entity.spider.ambient", "nav": "wall_climber",
+        "goals": [
+            ("goal", 1, "FloatGoal", "", {}),
+            ("goal", 2, "AvoidEntityGoal", "Armadillo.class, 6.0f, 1, 1.2d, &Spider.lambda$registerGoals$0",
+             {"avoid": "Armadillo", "distance": 6.0, "walk": 1.0, "sprint": 1.2, "selector": "not scared"}),
+            ("goal", 3, "LeapAtTargetGoal", "0.4f", {"yd": 0.4}),
+            ("goal", 4, "Spider$SpiderAttackGoal", "", {"speed": 1.0, "follow_unseen": True}),
+            ("goal", 5, "WaterAvoidingRandomStrollGoal", "0.8d", {"speed": 0.8}),
+            ("goal", 6, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 6, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
+            ("target", 2, "Spider$SpiderTargetGoal", "Player.class", {"target": "Player", "must_see": True}),
+            ("target", 3, "Spider$SpiderTargetGoal", "IronGolem.class", {"target": "IronGolem", "must_see": True}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": ["if (entity.isScared()) goto L14;", "goto L15;  // carrying 1"]},
+        "declares": {
+            "registerGoals": "ported", "createNavigation": "engine", "defineSynchedData": "ported", "tick": "ported",
+            "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "playStepSound": "left out: footsteps", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
+            "isClimbing": "ported", "setClimbing": "ported",
+            "finalizeSpawn": "left out: a jockey, and the effect one is made with on hard",
+            "getVehicleAttachmentPoint": "left out: riding",
+        },
+    },
+    "AbstractSkeleton": {
+        "class": ENTITY + "monster.skeleton.AbstractSkeleton",
+        "goals": [
+            ("goal", 2, "RestrictSunGoal", "", {}),
+            ("goal", 3, "FleeSunGoal", "1", {"speed": 1.0}),
+            ("goal", 3, "AvoidEntityGoal", "Wolf.class, 6.0f, 1, 1.2d", {"avoid": "Wolf", "distance": 6.0, "walk": 1.0, "sprint": 1.2}),
+            ("goal", 5, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+            ("goal", 6, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 6, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+            ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
+            ("target", 3, "NearestAttackableTargetGoal", "Turtle.class, 10, 1, 0, Turtle.BABY_ON_LAND_SELECTOR",
+             {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
+        ],
+        # reassessWeaponGoal: "goalSelector.addGoal(4, bowGoal)" with a bow in a hand, else "addGoal(4, meleeGoal)".
+        "late": [
+            ("goal", 4, "RangedBowAttackGoal", "1, 20, 15.0f", {"speed": 1.0, "interval": 20, "radius": 15.0}, "bowGoal"),
+            ("goal", 4, "AbstractSkeleton$1", "this, 1.2d, 0", {"speed": 1.2, "follow_unseen": False}, "meleeGoal"),
+        ],
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "playStepSound": "left out: footsteps",
+            "getStepSound": "left out: footsteps", "rideTick": "left out: riding", "populateDefaultEquipmentSlots": "ported",
+            "finalizeSpawn": "left out: a pumpkin on its head, what its bow is enchanted with, what it wears",
+            "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
+            "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": PICKS, "getPreferredWeaponType": PICKS,
+            "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": PICKS,
+        },
+    },
+    "Skeleton": {
+        "class": ENTITY + "monster.skeleton.Skeleton",
+        "ambient": "entity.skeleton.ambient",
+        "declares": {
+            "defineSynchedData": "elsewhere", "isShaking": "client", "tick": FREEZES, "addAdditionalSaveData": FREEZES,
+            "readAdditionalSaveData": FREEZES, "startFreezeConversion": FREEZES, "canFreeze": "elsewhere",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
-                "offspring": None, "baby": None, "variants": None}
-WALK_VALUES = ["none", "animal", "mooshroom"]
+                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground"}
+WALK_VALUES = ["none", "animal", "mooshroom", "monster"]
+FALLS = ["mob", "creeper"]
+NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
+# What a goal asks of whom it looks at, where its class was made with a selector: a word of the port for the
+# field or the lambda that is entered beside it.
+SELECTORS = {"Turtle.BABY_ON_LAND_SELECTOR": "kSelectBabyOnLand", "not scared": "kSelectNotScared"}
 # The keys of a sound variant's set (CowSoundVariant; PigSoundVariant.PigSoundSet has them all), in the order of
 # gen::mobs::SoundSet; and which biomes give a farm animal its warm and its cold variant (the `spawn_conditions`
 # of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
@@ -461,6 +662,11 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif m and die_at != "AbstractCow":     # (AbstractCow's are nobody's: both classes below it have their own)
         die(f"{where}: {entry['class']} has BABY_DIMENSIONS ({m.group(1)}) and no `baby`")
+    if ("fall" in entry) != ("getMaxFallDistance" in methods):
+        die(f"{where}: `fall` and {entry['class']}.getMaxFallDistance - one is there without the other")
+    nav = NAVIGATIONS.get(entry.get("nav", ""))
+    if ("nav" in entry) != ("createNavigation" in methods) or (nav and first("createNavigation") != f"return new {nav}(this, level);"):
+        die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
 
@@ -468,7 +674,7 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
 def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     """The goals of a class as its registerGoals adds them, held to the entry: (selector, priority, class, kind's params)."""
     methods = _methods(version, entry["class"])
-    declared = {name for name in methods if not name.startswith("lambda$")}
+    declared = {name for name in methods if not name.startswith(("lambda$", "access$"))}
     if declared != set(entry["declares"]):
         die(f"gen_mobs.PORTED_MOBS[{die_at}] does not name the methods {entry['class']} declares:\n"
             f"       new in the jar: {sorted(declared - set(entry['declares']))}\n"
@@ -478,26 +684,48 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
         if not (word in ("ported", "engine", "elsewhere", "client") or word.startswith("left out: ")):
             die(f"gen_mobs.PORTED_MOBS[{die_at}].declares[{name}]: '{word}' is no word for what was done about a method")
     for name, body in entry.get("lambdas", {}).items():
-        if methods.get(name) != [body]:
+        if methods.get(name) != (body if isinstance(body, list) else [body]):
             die(f"{entry['class']}.{name} reads {methods.get(name)}, gen_mobs.PORTED_MOBS[{die_at}] has {body!r}")
     read = []
     kept: dict[str, tuple] = {}     # a goal the class keeps in a field: the field -> (its class, its arguments)
-    for line in methods.get("registerGoals", []):
-        if m := re.fullmatch(r"this\.(\w+) = new ([\w$]+)\(this(?:, (.*))?\);", line):
-            kept[m.group(1)] = (m.group(2), m.group(3) or "")
-            continue
-        if (m := re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), this\.(\w+)\);", line)) and m.group(3) in kept:
-            read.append((m.group(1), int(m.group(2)), *kept[m.group(3)]))
-            continue
-        m = re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), new ([\w$]+)\(this(?:, (.*))?\)\);", line)
-        if not m:
-            die(f"{entry['class']}.registerGoals has a line gen_mobs cannot read: {line}")
-        read.append((m.group(1), int(m.group(2)), m.group(3), m.group(4) or ""))
+    classes: list[str] = []         # "new Class[1][0] = ZombifiedPiglin.class;": the array the next call is given
+
+    def lines_of(method: str) -> None:
+        for line in methods.get(method, []):
+            if m := re.fullmatch(r"this\.(\w+) = new ([\w$]+)\(this(?:, (.*))?\);", line):
+                kept[m.group(1)] = (m.group(2), m.group(3) or "")
+                continue
+            if (m := re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), this\.(\w+)\);", line)) and m.group(3) in kept:
+                read.append((m.group(1), int(m.group(2)), *kept[m.group(3)]))
+                continue
+            if m := re.fullmatch(r"new Class\[\d+\]\[\d+\] = (\w+)\.class;", line):
+                classes.append(m.group(1))
+                continue
+            if (m := re.fullmatch(r"this\.(\w+)\(\);", line)) and m.group(1) in methods:    # (addBehaviourGoals)
+                lines_of(m.group(1))
+                continue
+            m = re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), new ([\w$]+)\(this(?:, (.*?))?\)"
+                             r"(\.setAlertOthers\(new Class\[\d+\]\))?\);", line)
+            if not m:
+                die(f"{entry['class']}.registerGoals has a line gen_mobs cannot read: {line}")
+            args = m.group(4) or ""
+            if m.group(5):
+                args += f" .setAlertOthers({', '.join(classes)})"
+                del classes[:]
+            read.append((m.group(1), int(m.group(2)), m.group(3), args))
+
+    lines_of("registerGoals")
     _check_facts(version, die_at, entry, methods)
     entered = [(sel, prio, cls, args) for sel, prio, cls, args, _ in entry.get("goals", [])]
     if read != entered:
         diff = next((f"{a} in the jar, {b} entered" for a, b in zip(read + [None] * len(entered), entered + [None] * len(read)) if a != b), "")
         die(f"gen_mobs.PORTED_MOBS[{die_at}].goals are not the goals {entry['class']}.registerGoals adds: {diff}")
+    # The goals it keeps in fields and adds as it lives: each as its constructor makes it.
+    if entry.get("late"):
+        ctor = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
+        for _, _, cls, args, _, field in entry["late"]:
+            if f"this.{field} = new {cls}(this, {args});" not in ctor:
+                die(f"gen_mobs.PORTED_MOBS[{die_at}].late: {entry['class']} does not make its {field} as 'new {cls}(this, {args})'")
     return entry.get("goals", [])
 
 
@@ -507,14 +735,15 @@ def _check_goals(version: str) -> None:
             continue
         declared: set[str] = set()
         flags = None
-        for cls, digest in kind["digest"].items():
-            now = _digest(version, GOAL + cls)
+        classes = [c if c.startswith("net.") else GOAL + c for c in kind["digest"]]
+        for cls, digest in zip(classes, kind["digest"].values()):
+            now = _digest(version, cls)
             if now != digest:
-                die(f"{GOAL + cls} is not the class its goal was ported from (its bytecode reads {now}, gen_mobs.GOALS has "
-                    f"{digest}):\n       read it again (mcgen.py pseudo {GOAL + cls}), port what changed, then enter {now}")
-            methods = _methods(version, GOAL + cls)
+                die(f"{cls} is not the class its goal was ported from (its bytecode reads {now}, gen_mobs.GOALS has "
+                    f"{digest}):\n       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
+            methods = _methods(version, cls)
             declared |= set(methods) & set(GOAL_METHODS)
-        text = mcgen.javap_text(version, mcgen.JAVAP_CODE, [GOAL + c for c in kind["digest"]])
+        text = mcgen.javap_text(version, mcgen.JAVAP_CODE, classes)
         found = re.findall(r"setFlags\(EnumSet\.of\(([^)]*)\)\)", pseudo.pseudo(text, None, fields=False))
         flags = " ".join(sorted({f.split(".")[-1] for call in found for f in call.split(", ")}, key=["MOVE", "LOOK", "JUMP", "TARGET"].index))
         if flags != kind["flags"]:
@@ -792,6 +1021,102 @@ inline constexpr unsigned char kFloor[] = {
             items.extend(members)
         return foods[what]
 
+    # The entity types of a class, by id: whom a goal that names a class is after, avoids, or calls.
+    chains = {t["name"].split(":", 1)[1]: t["class"] for t in game["entities"]["types"]}
+    type_runs: dict[tuple, tuple] = {}
+    type_ids: list[int] = []
+
+    def type_list(members: list[str]) -> tuple[int, int]:
+        key = tuple(sorted(entity_ids[m] for m in members))
+        if key not in type_runs:
+            type_runs[key] = (len(type_ids), len(key))
+            type_ids.extend(key)
+        return type_runs[key]
+
+    def of_class(cls: str, who: str) -> list[str]:
+        members = [name for name, chain in chains.items() if cls in chain]
+        if not members:
+            die(f"{who}: no entity type is a {cls}")
+        return members
+
+    burns = data.tags("entity_type").get("minecraft:burn_in_daylight")
+    if not burns or any(not isinstance(v, str) or v.startswith("#") for v in burns):
+        die(f"the entity type tag #burn_in_daylight is {burns}: gone, or with a tag in it (Mob.aiStep asks it: burnUndead)")
+    burns = {v.split(":", 1)[1] for v in burns}
+    igniters = item_tags.get("minecraft:creeper_igniters")
+    if not igniters:
+        die("the item tag #creeper_igniters is gone: Creeper.mobInteract asked it - read it again")
+    calm = data.tags("entity_type").get("minecraft:no_anger_from_wind_charge")
+    if not calm or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in calm):
+        die(f"the entity type tag #no_anger_from_wind_charge is {calm}: gone, or with a tag in it (resolveMobResponsibleForDamage)")
+    calm = sorted(entity_ids[v.split(":", 1)[1]] for v in calm)
+    # EnvironmentAttributes.MONSTERS_BURN: false where a dimension says nothing, and the day's timeline says "or
+    # true" for a part of it - from one keyframe to the other, round the end of the day.
+    day = json.loads(data.zip.read("data/minecraft/timeline/day.json"))
+    track = day["tracks"].get("minecraft:gameplay/monsters_burn")
+    if (day.get("period_ticks") != 24000 or day.get("clock") != "minecraft:overworld" or not track or track.get("modifier") != "or"
+            or [k["value"] for k in track["keyframes"]] != [False, True]):
+        die(f"timeline/day.json: gameplay/monsters_burn is {track} - Game::monsters_burn knows a day of 24000 ticks with "
+            "the sun gone at one keyframe and back at the other")
+    burn_until, burn_from = (k["ticks"] for k in track["keyframes"])
+    if any("minecraft:gameplay/monsters_burn" in json.loads(data.zip.read(n)).get("attributes", {})
+           for n in data.names if n.startswith("data/minecraft/dimension_type/")):
+        die("a dimension type says gameplay/monsters_burn of itself: Game::monsters_burn asks the day alone")
+
+    def row_of(t: dict, prio: int, cls: str, params: dict) -> str:
+        """A goal as a GoalRow: what its constructor was given, by kind."""
+        short = t["name"].split(":", 1)[1]
+        kind = GOALS.get(cls)
+        if kind is None:
+            die(f"{cls} is a goal of {t['name']} and no kind of gen_mobs.GOALS")
+        flag_bits = sum({"MOVE": 1, "LOOK": 2, "JUMP": 4, "TARGET": 8}[f] for f in kind.get("flags", "").split())
+        bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0)
+        f = [0.0, 0.0, 0.0]
+        speed = speed2 = 0.0
+        item_first = item_count = type_first = type_count = n = 0
+        opts = []
+        base = cls if "left_out" in kind else next(iter(kind["digest"])).rsplit(".", 1)[-1]
+        melee = "MeleeAttackGoal" in kind.get("digest", {})
+        targets = "target.NearestAttackableTargetGoal" in kind.get("digest", {})
+        if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "BreedGoal", "FollowParentGoal", "FleeSunGoal",
+                   "RangedBowAttackGoal") or melee:
+            speed = params["speed"]
+        if cls == "LookAtPlayerGoal":
+            f[0] = params["distance"]
+        if cls == "TemptGoal":
+            item_first, item_count = item_list(params["items"], t["name"])
+        if melee and params["follow_unseen"]:
+            opts.append("kOptFollowUnseen")
+        if targets:
+            # NearestAttackableTargetGoal(mob, targetType, randomInterval = 10, mustSee, mustReach = false, selector = null)
+            if params["target"] == "Player":
+                opts.append("kOptPlayers")
+            else:
+                type_first, type_count = type_list(of_class(params["target"], t["name"]))
+            n = params.get("interval", 10)
+            opts += ["kOptMustSee"] * bool(params["must_see"]) + ["kOptMustReach"] * bool(params.get("must_reach"))
+        if base == "HurtByTargetGoal":
+            opts.append("kOptMustSee")      # "super(mob, true)"
+            # setAlertOthers: whoever is of the mob's own class - or of one below it - but of exactly these.
+            if params["alert"]:
+                opts.append("kOptAlert")
+                type_first, type_count = type_list([name for name in of_class(t["class"][0], t["name"])
+                                                    if chains[name][0] not in params.get("but", ())])
+            elif "but" in params:
+                die(f"{t['name']}: a HurtByTargetGoal that alerts nobody, and classes it does not alert")
+        if cls == "AvoidEntityGoal":
+            type_first, type_count = type_list(of_class(params["avoid"], t["name"]))
+            f[0], speed, speed2 = params["distance"], params["walk"], params["sprint"]
+        if cls == "LeapAtTargetGoal":
+            f[0] = params["yd"]
+        if cls == "RangedBowAttackGoal":
+            n, f[0] = params["interval"], params["radius"]
+        if "selector" in params:
+            opts.append(SELECTORS[params["selector"]])
+        return (f"    {{kGoal{goal_id(cls)}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "
+                f"{float(speed)!r}, {float(speed2)!r}, {item_first}, {item_count}, {type_first}, {type_count}, {n}, "
+                f"{' | '.join(opts) or '0'}, \"{goal_told(cls)}\"}},  // {short}{'' if goal_told(cls) else ': ' + cls}\n")
+
     rows_out: list[str] = []
     mobs_out: list[str] = []
     mob_of = [0xFF] * len(entity_ids)
@@ -808,32 +1133,20 @@ inline constexpr unsigned char kFloor[] = {
             facts.update({k: v for k, v in PORTED_MOBS[cls].items() if k in MOB_DEFAULTS})
         # Mob's constructor runs registerGoals once: the nearest class that declares it (none here calls super's).
         goals = next((rows_by_class[c] for c in own if "registerGoals" in PORTED_MOBS[c]["declares"]), [])
+        # ...and behind them, what its classes add and take away while it lives (the outermost class's first).
+        late = [(sel, prio, cls, args, params) for c in reversed(own) for sel, prio, cls, args, params, _ in PORTED_MOBS[c].get("late", [])]
+        if any(sel != "goal" for sel, *_ in late):
+            die(f"{t['name']}: a goal of the target selector that comes and goes - Mind::absent is the goal selector's")
         in_part = any(w.startswith("left out") for c in own for w in PORTED_MOBS[c]["declares"].values()) or any(
             "left_out" in GOALS[cls] for _, _, cls, _, _ in goals)
         first = {"goal": len(rows_out)}
         count = {"goal": 0, "target": 0}
         for selector in ("goal", "target"):
             first[selector] = len(rows_out)
-            for sel, prio, cls, _, params in goals:
+            for sel, prio, cls, _, params in goals + late:
                 if sel != selector:
                     continue
-                kind = GOALS.get(cls)
-                if kind is None:
-                    die(f"{cls} is a goal of {t['name']} and no kind of gen_mobs.GOALS")
-                flag_bits = sum({"MOVE": 1, "LOOK": 2, "JUMP": 4, "TARGET": 8}[f] for f in kind["flags"].split())
-                bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0)
-                f = [0.0, 0.0, 0.0]
-                speed = 0.0
-                item_first = item_count = 0
-                if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "BreedGoal", "FollowParentGoal"):
-                    speed = params["speed"]
-                if cls == "LookAtPlayerGoal":
-                    f[0] = params["distance"]
-                if cls == "TemptGoal":
-                    item_first, item_count = item_list(params["items"], t["name"])
-                rows_out.append(f"    {{kGoal{cls.removesuffix('Goal')}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "
-                                f"{float(speed)!r}, {item_first}, {item_count}, "
-                                f"\"{cls}\"}},  // {t['name'].split(':', 1)[1]}\n")
+                rows_out.append(row_of(t, prio, cls, params))
                 count[selector] += 1
             if count[selector] > 32:
                 die(f"{t['name']} has more than 32 goals in a selector: a mind keeps a bit a row")
@@ -866,7 +1179,9 @@ inline constexpr unsigned char kFloor[] = {
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
-            f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, kNavGround, {facts['max_head_x']}, "
+            f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, {len(late)}, "
+            f"kNav{''.join(p.capitalize() for p in facts['nav'].split('_'))}, kFall{facts['fall'].capitalize()}, "
+            f"{'true' if short in burns else 'false'}, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
             f"{ambient_id if ambient_id is not None else 'kNoSound'}, {cfloat32(facts['volume'])}, "
             f"kWalkValue{facts['walk_value'].capitalize()}, {'true' if facts['stays'] else 'false'}, "
@@ -878,30 +1193,48 @@ inline constexpr unsigned char kFloor[] = {
             f"{'true' if young_sounds else 'false'}, {variants}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/goals_*.cpp has its functions).
-""" + "".join(f"inline constexpr unsigned char kGoal{name.removesuffix('Goal')} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
+""" + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
               for i, name in enumerate(kinds)) + f"inline constexpr unsigned kGoalKinds = {len(kinds)};\n" + """
 // Goal.Flag, a bit each in its order (GoalRow::flags), and GoalRow::bits.
 inline constexpr unsigned char kFlagMove = 1, kFlagLook = 2, kFlagJump = 4, kFlagTarget = 8;
 inline constexpr unsigned char kRowEveryTick = 1;  // Goal.requiresUpdateEveryTick
 inline constexpr unsigned char kRowLeftOut = 2;    // its kind is not ported: the row is there, and never runs
+// GoalRow::opts: what a goal's constructor was told, of the kinds that fight.
+inline constexpr unsigned char kOptPlayers = 1;       // NearestAttackableTargetGoal of Player.class: EntityGetter.getNearestPlayer
+inline constexpr unsigned char kOptMustSee = 2;       // TargetGoal.mustSee
+inline constexpr unsigned char kOptMustReach = 4;     // ...mustReach
+inline constexpr unsigned char kOptAlert = 8;         // HurtByTargetGoal.setAlertOthers: `types` are whom it calls
+inline constexpr unsigned char kOptFollowUnseen = 16; // MeleeAttackGoal.followingTargetEvenIfNotSeen
+inline constexpr unsigned char kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
+inline constexpr unsigned char kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
-// WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal). `f`: its floats - the distance it looks over
-// (LookAtPlayerGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count).
+// WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an
+// AvoidEntityGoal the one it walks with, and `speed2` the one it runs with). `f`: its floats - the distance it
+// looks over (LookAtPlayerGoal), keeps away over (AvoidEntityGoal) or shoots over (RangedBowAttackGoal), how high
+// it leaps (LeapAtTargetGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count). `types`:
+// kTypes[types .. types + type_count), the entity types of the class it is after (NearestAttackableTargetGoal),
+// keeps away from (AvoidEntityGoal) or calls to its side (HurtByTargetGoal). `n`: how seldom it looks for a
+// target (randomInterval), the ticks between two shots (attackIntervalMin).
 struct GoalRow {
     unsigned char kind, priority, flags, bits;
     float f[3];
-    double speed;
+    double speed, speed2;
     unsigned short items, item_count;
-    const char* name;  // the class's simple name: what an operator is told (goal_selectors)
+    unsigned short types, type_count;
+    unsigned short n;
+    unsigned char opts;  // kOpt*, kSelect*
+    const char* name;  // the class's simple name: what an operator is told (goal_selectors) - of an anonymous class, nothing
 };
 inline constexpr unsigned short kItems[] = {""" + ", ".join(str(i) for i in items) + """};
+inline constexpr unsigned short kTypes[] = {""" + ", ".join(str(i) for i in type_ids) + """};
 inline constexpr GoalRow kRows[] = {
 """ + "".join(rows_out) + """};
 
 // ---- a mob type that thinks: its rows, and what the engine asks of its classes.
-inline constexpr unsigned char kNavGround = 0;  // GroundPathNavigation
-inline constexpr unsigned short kNoSound = 0xFFFF;
+inline constexpr unsigned char kNavGround = 0;       // GroundPathNavigation
+inline constexpr unsigned char kNavWallClimber = 1;  // WallClimberNavigation: a spider's
+""" + "".join(f"inline constexpr unsigned char kFall{name.capitalize()} = {i};\n" for i, name in enumerate(FALLS)) + """inline constexpr unsigned short kNoSound = 0xFFFF;
 """ + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
 // The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each: Mob::classes has those of a type's chain.
 """ + "".join(f"inline constexpr unsigned kClass{name} = 1u << {i};\n" for i, name in enumerate(class_names)) + """
@@ -915,6 +1248,14 @@ inline constexpr SoundSet kSoundSets[] = {
 inline constexpr unsigned short kNoOffspring = 0xFFFF;
 // BlockTags.EDIBLE_FOR_SHEEP: the blocks an EatBlockGoal eats where its mob stands in one (by block id).
 inline constexpr unsigned short kEdibleForSheep[] = {""" + ", ".join(str(b) for b in edible) + """};
+// ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
+inline constexpr unsigned short kCreeperIgniters[] = {""" + ", ".join(str(i) for i in sorted(igniters)) + """};
+// EntityTypeTags.NO_ANGER_FROM_WIND_CHARGE: whom a charge of wind does not turn on who shot it
+// (LivingEntity.resolveMobResponsibleForDamage).
+inline constexpr unsigned short kNoAngerFromWindCharge[] = {""" + ", ".join(str(t) for t in calm) + """};
+// EnvironmentAttributes.MONSTERS_BURN, of the timeline `day`: the sun burns what Mob.burnUndead asks about from
+// kBurnFrom of a day of 24000 ticks, round its end, until kBurnUntil.
+inline constexpr int kBurnFrom = """ + str(burn_from) + """, kBurnUntil = """ + str(burn_until) + """;
 // EntityTypeTags.CANNOT_BE_AGE_LOCKED: the types a golden dandelion does nothing to (AgeableMob.canUseGoldenDandelion).
 inline constexpr unsigned short kCannotBeAgeLocked[] = {""" + ", ".join(str(t) for t in unlockable) + """};
 // Which registry a type's model variant is of (Cow.DATA_VARIANT_ID ...): the three hold a cold, a temperate and a
@@ -934,7 +1275,10 @@ inline constexpr unsigned char kDyeMix[16][16] = {
 struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
+    unsigned char late;                      // the last `late` goals come and go while it lives (Mind::absent)
     unsigned char nav;                       // kNav*: its PathNavigation
+    unsigned char fall;                      // kFall*: Mob.getMaxFallDistance, or its class's
+    bool burns;                              // #burn_in_daylight: Mob.aiStep sets it alight under the sun (burnUndead)
     unsigned char max_head_x, max_head_y, head_rot_speed;  // getMaxHeadXRot, getMaxHeadYRot, getHeadRotSpeed
     unsigned short ambient_interval;         // getAmbientSoundInterval
     unsigned short ambient_sound;            // getAmbientSound: a sound event, or kNoSound

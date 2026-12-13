@@ -302,6 +302,7 @@ void Game::mob_ate(u32 row) {
 // Mob's constructor, of a type whose classes keep something (make_mind): a chicken's first egg is between five
 // and ten minutes away ("eggTime = random.nextInt(6000) + 6000").
 void Game::mob_made(ai::Mind& m) {
+    if (is_a(m, mobs::kClassMonster)) return monster_made(m);  // (server/mob_monsters.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -565,6 +566,24 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
     const i32 age = age_of(row);
     const bool baby = age < 0;
 
+    // ---- Creeper.mobInteract: what lights one (#creeper_igniters) lights its fuse for good - heard by the others,
+    // and worn by it, or used up.
+    if ((mob.classes & mobs::kClassCreeper) && !held.empty()) {
+        bool lights = false;
+        for (const unsigned short igniter : mobs::kCreeperIgniters) lights |= igniter == item;
+        if (lights) {
+            play_sound(item == it::kFireCharge ? gen::sound::kItemFirechargeUse : gen::sound::kItemFlintandsteelUse,
+                       gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], 1.0f,
+                       random_float() * 0.4f + 0.8f, pi);
+            ents_.set_monster(row, entity::cold::kIgnited, true, ed::creeper::kIsIgnited);  // ignite()
+            wake(slot);
+            if (held.damageable())
+                hurt_and_break(pi, hand, 1);
+            else
+                consume(pi, hand);
+            return Used::kSuccess;
+        }
+    }
     // ---- Sheep.mobInteract: shears
     if ((mob.classes & mobs::kClassSheep) && item == it::kShears) {
         const entity::Cold* c = ents_.cold(row);
@@ -652,6 +671,10 @@ void Game::animal_hurt(u32 row) {
 // What of an entity is behind its mind and is saved with it (write_cold_tag: InLove, EggLayTime) - is there any?
 bool Game::has_own_tag(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (m && is_a(*m, mobs::kClassCreeper)) {  // (Fuse, ExplosionRadius: write_monster_tag)
+        const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
+        return c.max_swell != 30 || c.radius != 3;
+    }
     return m && ((m->bits & ai::kInLove) || is_a(*m, mobs::kClassChicken));
 }
 

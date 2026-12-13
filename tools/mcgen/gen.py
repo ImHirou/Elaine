@@ -3057,6 +3057,11 @@ ENTITY_DATA_CLASSES = [
     ("mushroom_cow", "net.minecraft.world.entity.animal.cow.MushroomCow", "ageable_mob"),
     ("pig", "net.minecraft.world.entity.animal.pig.Pig", "ageable_mob"),
     ("sheep", "net.minecraft.world.entity.animal.sheep.Sheep", "ageable_mob"),
+    # The monsters that think (Monster and AbstractSkeleton define nothing: ENTITY_DATA_NONE).
+    ("zombie", "net.minecraft.world.entity.monster.zombie.Zombie", "mob"),
+    ("creeper", "net.minecraft.world.entity.monster.Creeper", "mob"),
+    ("spider", "net.minecraft.world.entity.monster.spider.Spider", "mob"),
+    ("skeleton", "net.minecraft.world.entity.monster.skeleton.Skeleton", "mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
@@ -3065,7 +3070,8 @@ ENTITY_DATA_CLASSES = [
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
                     "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
-                    "net.minecraft.world.entity.animal.cow.AbstractCow"]
+                    "net.minecraft.world.entity.animal.cow.AbstractCow", "net.minecraft.world.entity.monster.Monster",
+                    "net.minecraft.world.entity.monster.skeleton.AbstractSkeleton"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game

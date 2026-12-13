@@ -109,10 +109,16 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               what of the stack), explosion.cpp (TNT: the entity's fuse, the explosion), signals.cpp (redstone signals: SignalGetter, and the three blocks that ask the level), wire.cpp (redstone dust: its shape, its power, the order it tells its neighbours in, what is not asked twice), diodes.cpp (the redstone torch, repeater, comparator and observer; what a comparator reads; the hooks of every redstone block begin here), switches.cpp (lever and buttons; placement and clicks of the redstone blocks), detectors.cpp (pressure plates, tripwire, the note block, the copper bulb, the daylight detector, target and rod; who is inside a block), pistons.cpp (pistons: what one moves, the block event, the blocks on their way, what they push and what they are to an entity), hoppers.cpp (containers seen from outside, and the hopper), dispensers.cpp (dropper, dispenser, crafter), rails.cpp (rails: RailState, powered rails), redstone.hpp (how each of them keeps its properties in its state),
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
-              who is near, whom it may take, despawning, its ambient sound, what an operator is told of it), goals.hpp
+              who is near, whom it may take, despawning, its ambient sound, what an operator is told of it - and a
+              fight: its target, whom it may attack, who hurt it, its reach and its blow, how hard a place is), goals.hpp
               (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
               (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the
-              table of kinds) and goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), mob_animals.cpp (what an
+              table of kinds), goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), goals_target.cpp (TargetGoal,
+              NearestAttackableTargetGoal, HurtByTargetGoal, a spider's) and goals_attack.cpp (MeleeAttackGoal and the
+              classes of it, SwellGoal, AvoidEntityGoal, LeapAtTargetGoal, RangedBowAttackGoal, RestrictSunGoal,
+              FleeSunGoal), mob_monsters.cpp (what a monster is beside its goals: the light and the sun, a zombie's
+              young and what one is made with, a creeper's fuse and blast, a spider at a wall, a skeleton's bow and
+              the goal of what it holds), mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
               button on an entity: a name tag, the egg of a mob's kind, a dye - and then the mob's own answer), attributes.cpp (the one way an attribute is written, and what follows from it; the

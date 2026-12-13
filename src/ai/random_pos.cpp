@@ -5,6 +5,7 @@
 #include <limits>
 
 #include "ai/navigation.hpp"
+#include "phys/mth.hpp"
 #include "world/block.hpp"
 
 namespace ai {
@@ -55,6 +56,27 @@ bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double 
     // (GoalUtils.mobRestricted: no mob that is built has a home - a leash, a village's golem.)
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         p = random_place(ask, horizontal, vertical);
+        return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.blocks, p) && !has_malus(ask, p);
+    });
+}
+
+bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]) {
+    const double dir_x = ask.self.x - from[0], dir_z = ask.self.z - from[2];  // "mob.position().subtract(avoidPos)"
+    const double most = static_cast<double>(horizontal);
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        // RandomPos.generateRandomDirectionWithinRadians(random, 0.0, horizontalDist, verticalDist, 0, dir.x, dir.z,
+        // PI / 2): an angle about the direction, a distance drawn so that places are spread evenly - and none
+        // that falls outside the square (no draw of a height for it).
+        const double center = phys::mth_atan2(dir_z, dir_x) - 1.5707963705062866;
+        const double angle =
+            center + static_cast<double>(2.0f * ask.random.next_float(ask.random.rng) - 1.0f) * 1.5707963705062866;
+        const double dist = (0.0 + std::sqrt(ask.random.next_double(ask.random.rng)) * (most - 0.0)) * 1.4142135381698608;
+        const double xt = -dist * std::sin(angle), zt = dist * std::cos(angle);  // Math.sin, Math.cos: HotSpot's own
+        if (std::fabs(xt) > most || std::fabs(zt) > most) return false;
+        const i32 yt = static_cast<i32>(ask.random.int_below(static_cast<u32>(2 * vertical + 1))) - vertical;
+        // "BlockPos.containing(xt, yt, zt)", then RandomPos.generateRandomPosTowardDirection of a mob with no home.
+        p = {floor_i(static_cast<double>(floor_i(xt)) + ask.self.x), floor_i(static_cast<double>(yt) + ask.self.y),
+             floor_i(static_cast<double>(floor_i(zt)) + ask.self.z)};
         return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.blocks, p) && !has_malus(ask, p);
     });
 }

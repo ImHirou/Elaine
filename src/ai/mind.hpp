@@ -47,6 +47,9 @@ struct Nav {
     // ---- what its NodeEvaluator was told (a FloatGoal: can_float), and its own options
     bool can_float = false, can_open_doors = false, can_pass_doors = true, can_walk_over_fences = false;
     bool below_surface = false;  // canPathToTargetsBelowSurface
+    bool avoid_sun = false;      // GroundPathNavigation.avoidSun: a path ends where the sky is over it (RestrictSunGoal)
+    u8 kind = 0;                 // gen::mobs::kNav*: the ground's, or a wall climber's
+    bool has_path_to = false;    // WallClimberNavigation.pathToPosition is there: where it goes on to once its path is done
     // ---- following one
     double speed_modifier = 0;
     i32 last_stuck_check = 0;              // lastStuckCheck
@@ -61,6 +64,10 @@ struct Nav {
     float max_distance_to_waypoint = 0.5f;
     float visited_multiplier = 1.0f;  // maxVisitedNodesMultiplier
     float required_path_length = 16.0f;
+    proto::BlockPos path_to{0, 0, 0};  // WallClimberNavigation.pathToPosition, if has_path_to
+    // A path a goal was handed between its canUse and its start, where that is this navigation's own (createPath
+    // answers with the path it has): whoever stops the navigation meanwhile leaves it to that goal (nav_stop).
+    Path* lent = nullptr;
     bool done() const { return !path || path->done(); }  // isDone()
 };
 
@@ -89,6 +96,9 @@ struct Mind {
     float last_stable_head = 0;  // BodyRotationControl.lastStableYHeadRot
     i32 head_stable_time = 0;    // ...headStableTime
     phys::Steer steer;
+    // The goals of the goal selector that are not there now: a bit a row, of the rows a class adds and takes
+    // away while it lives (a skeleton's bow goal and its melee goal: gen::mobs::Mob::late).
+    u32 absent = 0;
     // ---- its navigation (what a tick with no path touches of it is its first sixteen bytes), its target
     Nav nav;
     u64 target = 0;  // Mob.target: an entity::Handle, 0 for none

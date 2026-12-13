@@ -866,6 +866,61 @@ class Game {
     Used name_with_tag(u32 pi, u32 row, u32 hand);
     Used egg_on_mob(u32 pi, u32 row, u32 hand);
     Used dye_sheep(u32 pi, u32 row, u32 hand);
+    // ---- a fight (server/mobs.cpp: whom a mob is after and how it hits; server/mob_monsters.cpp: what a
+    // monster is beside its goals - the sun, a zombie's young, a creeper's fuse, a spider's wall, a skeleton's bow)
+    MobTick tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind);
+    u32 target_of(u32 row, const ai::Mind& mind) const;
+    void set_target(u32 row, ai::Mind& mind, u32 target);
+    bool can_attack(u32 row, u32 target) const;
+    u32 last_hurt_by_mob(u32 row) const;
+    void hurt_by_mob(u32 row, const entity::DamageSource& source);
+    bool sees(MobTick& t, u32 target);
+    bool within_melee_range(const MobTick& t, u32 target) const;
+    bool mob_attack(MobTick& t, u32 target);
+    void set_aggressive(u32 row, bool on);
+    void mob_swing(u32 row);
+    void remove_goal(MobTick& t, u32 goal);
+    float light_magic(proto::BlockPos pos) const;
+    float brightness_of(u32 row) const;
+    bool sees_sky(proto::BlockPos pos) const;
+    bool bright_outside() const;
+    bool monsters_burn() const;
+    float effective_difficulty(proto::BlockPos pos) const;
+    float special_multiplier(proto::BlockPos pos) const;
+    u32 count_of_types(std::span<const unsigned short> types) const;
+    bool mob_before(u32 slot, u32& row, ai::Mind& mind);
+    bool mob_after(u32 slot, u32 row, ai::Mind& mind);
+    void burn_undead(u32 row, ai::Mind& mind);
+    void finalize_monster(u32 row);
+    bool baby_zombie(u32 row) const { return ents_.monster(row, entity::cold::kBabyZombie); }
+    // Is it the body of a young one now - an AgeableMob below its age of nought, a Zombie whose DATA_BABY_ID says so?
+    bool is_small(u32 row, const entity::Cold& cold) const {
+        return (cold.age < 0 && proto::gen::entity_type::kInfo[ents_.type[row]].ageable) ||
+               (cold.monster & entity::cold::kBabyZombie);
+    }
+    void set_baby_zombie(u32 row, bool baby);
+    bool creeper_tick(u32 slot, u32 row, ai::Mind& mind);
+    void explode_creeper(u32 slot);
+    void creeper_fell(u32 row, double distance);
+    void set_swell_dir(u32 row, bool swelling);
+    bool spider_climbs(u32 row, bool climbing);
+    void reassess_weapon(u32 row);
+    void ranged_attack(MobTick& t, u32 target, float power);
+    bool mob_holds(u32 row, u32 item) const;
+    void mob_start_using(u32 row, ai::Mind& mind, u32 hand);
+    void mob_stop_using(u32 row, ai::Mind& mind);
+    void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
+    void monster_made(ai::Mind& mind);
+    void monster_loaded(u32 row, u8 monster, i16 creeper_fuse, u8 creeper_radius);
+    void set_mob_item(u32 row, u32 slot, ItemStack stack);
+    phys::Kind kind_of(u32 slot, u32 row) const;
+    // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
+    // not looked for.
+    std::vector<u32> type_counts_;
+    void count_type(u32 type, i32 by) {
+        if (type_counts_.size() <= type) type_counts_.resize(proto::gen::entity_type::kCount);
+        type_counts_[type] += static_cast<u32>(by);
+    }
     void store_self(u32 row, const ai::Self& self);
     void mind_hurt(u32 row);
     void mind_attributes(u32 row);
@@ -889,12 +944,16 @@ class Game {
     template <class Selector>
     u32 nearest_player(const MobTick& t, const Targeting& how, double x, double y, double z, Selector&& selector);
     float walk_target_value(u32 mob, proto::BlockPos pos) const;
+    template <class Selector>
+    u32 nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
+                   double x, double y, double z, Selector&& selector);
     // What an operator who asked is told of minds (debug_subscription_request: goal_selectors, entity_paths).
     void on_debug_subscription_request(u32 pi, const proto::sb::DebugSubscriptionRequest& r);
     void tell_minds();
     void tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bool value);
     struct MindDebug {
-        u32 goals = 0;      // goal_selectors as last told: the rows that ran
+        u32 goals = 0;      // goal_selectors as last told: the rows that ran...
+        u32 absent = 0;     // ...and the rows that were not there
         u64 path = 0;       // entity_paths as last told: the search (PathDebug::id), 0 for none...
         u32 path_next = 0;  // ...how far along it the mob was, and getMaxDistanceToWaypoint
         float path_distance = 0;
@@ -1201,6 +1260,11 @@ class Game {
         entity::Cold cold;
         bool has_cold = false;
         i32 in_love = 0, egg_time = 0;  // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
+        Uuid hurt_by{};                 // LivingEntity's `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`
+        bool has_hurt_by = false;
+        i32 hurt_by_ticks = 0;
+        i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
+        u8 creeper_radius = 3;
         bool has_love_cause = false, has_egg_time = false;
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`
@@ -2122,6 +2186,9 @@ class Game {
         u32 damage_type = kNone;     // the damage type it hurts with, where that is not `explosion`
         bool spares_blocks = false;  // its calculator gives its own place a resistance no ray gets past: no block goes
         bool fire = false;           // Explosion.fire: it leaves fire behind, on a third of what it reached
+        // What blows up lives, and is its own cause (Explosion.getIndirectSourceEntity of a LivingEntity: itself): the
+        // damage is a player_explosion, by it (DamageSources.explosion(direct, causing)) - a creeper's.
+        bool by_source = false;
     };
     static Blast tnt_blast();
     void explode(double x, double y, double z, float radius, u32 source = kNone, const Blast* how = nullptr);

@@ -140,7 +140,7 @@ void Game::make_sound(u32 row, u32 sound) {
     float pitch = 1.0f;
     const entity::Cold* cold = ents_.cold(row);
     if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch: a baby's is half as high again; a bat's is 0.95 of it
-        const bool baby = UNLIKELY(cold != nullptr) && cold->age < 0 && entity_type::kInfo[type].ageable;
+        const bool baby = UNLIKELY(cold != nullptr) && is_small(row, *cold);  // LivingEntity.isBaby, and a zombie's
         pitch = (random_float() - random_float()) * 0.2f + (baby ? 1.5f : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
@@ -373,6 +373,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     // What nothing ticks has its counters looked at beside the others' ticks from here on.
     if (!player && was_at_rest && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
     actually_hurt(row, source, taken.amount);
+    hurt_by_mob(row, source);  // resolveMobResponsibleForDamage
     // resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks.
     if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause); by != kNone && by < np) {
         entity::Vitals& v = vitals_of(row);
@@ -701,6 +702,8 @@ constexpr u8 kFallWater = 1, kFallLadder = 2, kFallVines = 3, kFallWeepingVines 
 void Game::cause_fall_damage(u32 row, double distance, float modifier, u32 type) {
     const u32 kind = ents_.type[row], slot = ents_.slot[row];
     const dmg::Entity& e = dmg::kEntity[kind];
+    if (UNLIKELY(kind == entity_type::kCreeper))
+        creeper_fell(row, distance);  // Creeper.causeFallDamage: its fuse is shorter for it
     if (e.flags & dmg::kFallImmune) return;
     // Player.causeFallDamage: "if (abilities.mayfly) return false" - not even the thud.
     if (row < players_.size() && (players_[row].abilities().flags & Abilities::kMayFly)) return;

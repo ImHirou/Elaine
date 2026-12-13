@@ -43,7 +43,8 @@
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * sounds and vibrations of movement (footsteps), the honey block's slide sound and particles;
-//   * entity colliders (boats, shulkers), the world border, pistons, climbing;
+//   * entity colliders (boats, shulkers), the world border, pistons, climbing a ladder or a vine (LivingEntity.onClimbable
+//     by the block it is in - a spider's own, by what it ran into, is here);
 //   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
 //     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what flies, swims,
 //     climbs or flops) are not moved.
@@ -70,6 +71,9 @@ struct Kind {
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
     // What its class's aiStep, behind LivingEntity's, leaves of the speed it falls with (a chicken: 0.6 - it flutters).
     double fall_kept = 1.0;
+    // A Spider: Body::climbs is its onClimbable (LivingEntity's asks the block, of which nothing is ported), and
+    // a cobweb does not hold it (Spider.makeStuckInBlock).
+    bool wall_climber = false;
     // ---- what its attributes say, as getAttributeValue answers (AttributeValues): a living
     // entity's own. What is not alive has none, and is moved as by these - which are the values
     // that change nothing.
@@ -228,6 +232,7 @@ struct Body {
     // ---- what else a tick does to what has health (a living entity's), said likewise.
     u8 hurts = 0;                     // kHurt*
     bool eyes_in_water = false;       // EntityFluidInteraction: its eyes were in water when it last looked
+    bool climbs = false;              // Spider.isClimbing: it ran into something as its last tick moved it (the game's to set)
     bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
     bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =

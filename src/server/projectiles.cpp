@@ -947,6 +947,7 @@ void Game::enter_still_grid(u32 slot, double x, double z, float width) {
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = still_grid_.add(mv.gx, mv.gz, slot);
     mv.in_still_grid = true;
+    count_type(ents_.type[ents_.by_slot(slot)], 1);
     still_half_width_ = std::max(still_half_width_, width / 2.0f);
 }
 
@@ -956,6 +957,7 @@ void Game::leave_still_grid(u32 slot) {
     const u32 filler = still_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_still_grid = false;
+    if (const u32 row = ents_.by_slot(slot); row != kNone) count_type(ents_.type[row], -1);
 }
 
 // ...put somewhere else (a teleport).

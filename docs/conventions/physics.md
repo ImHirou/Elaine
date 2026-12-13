@@ -14,7 +14,12 @@ that cannot be recorded at all is not moved (`OWN_MOVEMENT` in gen_physics.py), 
 is taken out of that set is taken out with what it does to its body, as a factor of `phys::Kind` its `gen::physics::kEntity`
 row gives (a chicken: `fall_kept`, the line of `Chicken.aiStep` behind `LivingEntity`'s - `gen_physics.FALL_KEPT`), and with
 a recording that holds it: of a mob that thinks, its walks (`docs/conventions/mob-ai.md`: a chicken's four, off a drop and
-down stairs, replayed by `tests/unit/walk_test.cpp`). How a type
+down stairs, replayed by `tests/unit/walk_test.cpp`). A spider (`gen_physics.WALL_CLIMBERS`: `Kind::wall_climber`) climbs
+what it ran into: `Body::climbs` is its `onClimbable` - a flag the game sets behind every tick from that tick's horizontal
+collision (`Spider.tick`) - and `travel` does with it what `LivingEntity` does on a ladder (`handleOnClimbable`: no fall, no
+faster than 0.15 sideways or down; 0.2 up where it runs into something, in water too), a cobweb does not hold it, and
+nothing pushes it while it climbs. It is held by the probe (`mob_probe.py`, part `fight`: how fast it rises on both servers)
+and by `Physics.ASpiderGoesUpWhatItRanInto`; a ladder and a vine (`onClimbable` by the block) are not ported. How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
 declares a fluid method it has no word for. A mob with a mind is moved by what the mind wants: its tick is cut around the thought
 (`phys::living_begin`, then `living_move` with a `phys::Steer` - the input, the speed, the jump - and the mob's `yRot`;

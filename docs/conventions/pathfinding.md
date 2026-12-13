@@ -2,9 +2,10 @@
 
 **Built (2026-12-13): the search, and following a path on the ground.** `net.minecraft.world.level.pathfinder` of
 26.3 is ported - the search, the type of a cell, the walking evaluator - and of
-`net.minecraft.world.entity.ai.navigation` `PathNavigation` and `GroundPathNavigation`; each is held to a vanilla
-server by recordings (the paths it found, the walks its cows took). The other kinds of navigation and their
-evaluators are not built: each comes with its first mob. A part that is built keeps its paragraph as its rule;
+`net.minecraft.world.entity.ai.navigation` `PathNavigation`, `GroundPathNavigation` and a spider's
+`WallClimberNavigation`; each is held to a vanilla server by recordings (the paths it found, the walks its cows
+took) and by the probe's `fight` part. The other kinds of navigation and their evaluators are not built: each
+comes with its first mob. A part that is built keeps its paragraph as its rule;
 what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what moves a
 mob along one, is `docs/conventions/mob-ai.md`.
 
@@ -60,13 +61,13 @@ clock - so it runs in a unit test, as `src/phys` does.
 | `path_type.hpp`, `path_type.cpp` | `PathType`; the type of a cell (`cell_type`, `slow::cell_type`), the blocks a search reads (`Cells`) |
 | `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls, the type of a mob's box at a cell. `AmphibiousNodeEvaluator` will be this one with a flag (it extends it) |
 | `swim_nodes.cpp`, `fly_nodes.cpp` | not there: `SwimNodeEvaluator`, `FlyNodeEvaluator` - with the first mob that needs one |
-| `navigation.hpp`, `navigation.cpp` | `PathNavigation` and `GroundPathNavigation` over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
+| `navigation.hpp`, `navigation.cpp` | `PathNavigation`, `GroundPathNavigation` and `WallClimberNavigation` over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
 
 The tables are `tools/mcgen/gen_mobs.py`'s (`mobs.hpp`): `path::kState` (`state_path.bin`), `path::kFloor`
 (`state_floor.bin`), `PathType`'s constants and maluses, and `mobs::kMalus` - what a path type costs each entity type.
 The generator holds the port to the jar it was read from: `PORTED` has the digest of the bytecode of every class
 src/ai is a port of (`PathFinder`, `BinaryHeap`, `Node`, `Target`, `Path`, `NodeEvaluator`, `WalkNodeEvaluator`,
-`PathfindingContext`; `PathNavigation`, `GroundPathNavigation` and the four controls), and a class that reads
+`PathfindingContext`; `PathNavigation`, `GroundPathNavigation`, `WallClimberNavigation` and the four controls), and a class that reads
 otherwise stops `generate` with the word to read it again. `path::kWalk` (`state_walk.bin`) is what following a
 path asks of a state: is its block a door, a fence, a cauldron.
 
@@ -146,10 +147,16 @@ that cannot move a step gets the node it stands in.
 - **Which path a mob keeps is vanilla's rule and is seen**: `nav_create_path` hands back the path it has while that
   is not done and leads to the target asked for; `nav_move_to(path)` keeps the old one - and how far along it is -
   when the new one has the same nodes (`Path.sameAs`), and gives the new one back. A port that always takes the
-  new path starts every mob over at each recalculation. (A path a goal keeps beside its navigation's - an
-  attack's - is the same path there: who owns it is to be said with the first goal that does.)
-- `trimPath` writes a path in place, as vanilla's does: a node in a cauldron is the cell over it. With `avoidSun`,
-  the first node under the sky ends it (`truncateNodes`): not built - it comes with what burns in the sun.
+  new path starts every mob over at each recalculation.
+- **A path a goal keeps from its `canUse` to its `start`** (`MeleeAttackGoal.path`, `AvoidEntityGoal.path`) may be
+  the navigation's own - `createPath` hands back the one it has - and between the two the selector stops the
+  goals this one takes a flag from, which stop the navigation. In vanilla the object outlives that; here
+  `ai::nav_lend(nav, path)` in `canUse` says that a goal holds it (`Nav::lent`: `nav_stop` then lets go of it
+  without giving it back), and `ai::nav_take(nav)` in `start`, before `nav_move_to(path)`, that it is handed
+  over. A path that is not the navigation's is the goal's until then, and `nav_move_to` takes or drops it.
+- `trimPath` writes a path in place, as vanilla's does: a node in a cauldron is the cell over it. With `avoidSun`
+  (`Nav::avoid_sun`, a `RestrictSunGoal`'s), unless the mob stands under the sky itself, the first node under the
+  sky ends it (`truncateNodes`): the game answers `NavEnv::sees_sky`.
 - **What a search looked at** (`PathDebug`) is its path's own (`Path::debug`), kept only while an operator is told
   of paths (`NavEnv::capture`: `PathFinder.captureDebug`), and gone with the path.
 
@@ -160,8 +167,16 @@ that cannot move a step gets the node it stands in.
 kind, a kind is a byte:
 
 - **Kinds**: ground (`GroundPathNavigation`, nearly every mob), wall climber (spiders), water bound (fish, dolphin,
-  guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). Ground is built
-  first; each other with the first mob that has it. A class with a navigation of its own (the bee's, the warden's,
+  guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). Ground and the
+  wall climber are built (`Nav::kind`, from the type's `createNavigation`: `gen_mobs` `nav`); each other with the
+  first mob that has it.
+- **The wall climber** is the ground's and three lines: every `createPath` remembers where it was asked to
+  (`pathToPosition`: `Nav::path_to` - whatever becomes of the search); and with no path left its `tick` is only
+  this - the move control is handed that place (the block's corner, as vanilla's is) until the mob is within its
+  own width of the block's middle, or over it and within that of its column. So a spider whose path ends at a
+  wall walks on into it, and the physics takes it up (`phys::Body::climbs`). That tick counts nothing: a
+  navigation with no path has no stuck check and no delayed recomputation. (Its `moveTo(entity, speed)`, which
+  goes for an entity it has no path to, is not ported: no goal of a spider asks it.) A class with a navigation of its own (the bee's, the warden's,
   the strider's, the frog's, the turtle's, the creaking's) overrides a method or two: an option of its kind, entered
   in `gen_mobs.NAVIGATIONS` - a navigation class nobody entered stops the generator.
 - **`tick`** in vanilla's order: the delayed recomputation, `followThePath` when `canUpdatePath` (on the ground, in

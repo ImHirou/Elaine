@@ -297,6 +297,103 @@ TEST(Mind, APlaceToGoIsTheBestOfTenTries) {
     EXPECT_TRUE(!land || out[0] != 3.5 || out[2] != -1.5);
 }
 
+// DefaultRandomPos.getPosAway: a try draws an angle (a float), a distance (a double) and - if that lies in the
+// square - a height; with the draws in the middle the place lies straight away from what is run from, half of
+// sqrt(2) times the reach off (the square root of a half of it, times Mth.SQRT_OF_TWO).
+TEST(Mind, APlaceAwayLiesAwayFromWhatItIsRunFrom) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -3; cx <= 3; ++cx)
+        for (i32 cz = -3; cz <= 3; ++cz) dim.ticking(cx, cz);
+    ai::Mind mind;
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.malus = proto::gen::mobs::kMalus[0];
+    Draws draws;
+    draws.ints = {7, 7, 7, 7, 7, 7, 7, 7, 7, 7};  // (of fifteen heights: its own, ten times)
+    double out[3];
+    const ai::PosAsk ask{dim, self, mind.nav, draws.random(), grass_is_best, &dim};
+    const double cat[3] = {3.5, -60.0, 0.5};  // three blocks east of it
+    ASSERT_TRUE(ai::default_random_pos_away(ask, 16, 7, cat, out));
+    EXPECT_EQ(draws.asked, 10u) << "a height a try that lies in the square";
+    // West of it, sixteen blocks: sqrt(0.5) * 16 * sqrt(2).
+    EXPECT_EQ(out[0], -15.5);
+    EXPECT_EQ(out[1], -60.0);
+    EXPECT_EQ(out[2], 0.5);
+}
+
+// WallClimberNavigation: a spider whose path is done goes on for the place it was asked a path to - the corner of
+// that block, which is what its move control is handed - until it is within its own width of the block's middle.
+// GroundPathNavigation.trimPath: a navigation that avoids the sun ends its path where the sky begins. And a path
+// a goal was handed in its canUse is not given back by who stops the navigation before the goal has started.
+TEST(Mind, AWallClimberGoesOnAndAPathEndsWhereTheSunBegins) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.width = 1.4f, self.height = 0.9f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[0];
+    self.who.somebody = true, self.who.bottom = self.y;
+    ai::NavEnv env{dim, scratch, pool, 100};
+    {
+        ai::Mind mind;
+        ai::nav_init(mind.nav, 16.0);
+        mind.nav.kind = proto::gen::mobs::kNavWallClimber;
+        ASSERT_TRUE(ai::nav_move_to_entity(mind, self, env, {6, -60, 0}, 0, 1.0));
+        EXPECT_TRUE(mind.nav.has_path_to);
+        const i32 ticks = mind.nav.tick;
+        mind.nav.path->next = mind.nav.path->count;  // (it has walked it)
+        mind.move_op = ai::kMoveWait;
+        ai::nav_tick(mind, self, env);
+        EXPECT_EQ(mind.nav.tick, ticks) << "a navigation with no path counts no tick";
+        EXPECT_EQ(mind.move_op, ai::kMoveTo);
+        EXPECT_EQ(mind.wanted[0], 6.0);
+        EXPECT_EQ(mind.wanted[1], -60.0);
+        EXPECT_EQ(mind.wanted[2], 0.0);
+        // Within its width of the middle of the block: it has come.
+        self.x = 5.6;
+        mind.move_op = ai::kMoveWait;
+        ai::nav_tick(mind, self, env);
+        EXPECT_FALSE(mind.nav.has_path_to);
+        EXPECT_EQ(mind.move_op, ai::kMoveWait);
+        ai::nav_stop(mind.nav, pool);
+        self.x = 0.5;
+    }
+    {
+        // The sky is over everything east of x = 3: a path of seven nodes ends with the third.
+        ai::Mind mind;
+        ai::nav_init(mind.nav, 16.0);
+        mind.nav.avoid_sun = true;
+        env.sees_sky = [](void*, proto::BlockPos pos) { return pos.x >= 3; };
+        ASSERT_TRUE(ai::nav_move_to(mind, self, env, 6.5, -60.0, 0.5, 0, 1.0));
+        EXPECT_EQ(mind.nav.path->count, 3u);
+        // ...unless the mob itself stands under it.
+        ai::nav_stop(mind.nav, pool);
+        env.sees_sky = [](void*, proto::BlockPos) { return true; };
+        ASSERT_TRUE(ai::nav_move_to(mind, self, env, 6.5, -60.0, 0.5, 0, 1.0));
+        EXPECT_EQ(mind.nav.path->count, 7u);
+        // Asked again for where it goes, a goal is handed the path the navigation has; a goal that stops for it
+        // stops the navigation - and the path is the first goal's still, to hand back with its start.
+        env.sees_sky = nullptr;
+        ai::Path* const had = mind.nav.path;
+        ai::Path* path = ai::nav_create_path(mind, self, env, {6, -60, 0}, 0);
+        EXPECT_EQ(path, had);
+        ai::nav_lend(mind.nav, path);
+        ai::nav_stop(mind.nav, pool);
+        EXPECT_EQ(mind.nav.path, nullptr);
+        ai::nav_take(mind.nav);
+        ASSERT_TRUE(ai::nav_move_to(mind, self, env, path, 1.0));
+        EXPECT_EQ(mind.nav.path, had);
+        EXPECT_EQ(had->count, 7u);
+        ai::nav_stop(mind.nav, pool);
+    }
+}
+
 // GroundPathNavigation.createPath: a target in the air is the ground below it, one in solid blocks the first
 // cell over them - and a mob that is asked again for where it is going is handed the path it has.
 TEST(Mind, ANavigationKeepsThePathItHas) {

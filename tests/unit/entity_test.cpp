@@ -1285,6 +1285,49 @@ TEST(Tracker, AnOrbCarriesItsValueAndAPlayerItsScore) {
     EXPECT_EQ(w.view(c, b).data, (std::map<u32, double>{{kHealth, 20.0}, {ed::player::kScore, 100.0}}));
 }
 
+TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
+    // What a monster shows of itself - entity::Cold::monster, set through Store::set_monster - is the synchronized
+    // value of its class: Mob's flags (4: its arms are up), Zombie.DATA_BABY_ID, a creeper's DATA_SWELL_DIR (an int: 1,
+    // where it is made with -1), DATA_IS_POWERED and DATA_IS_IGNITED, Spider.DATA_FLAGS_ID (1: at a wall).
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kZombie, 2, 64, 2), baby = w.add(et::kZombie, 3, 64, 2);
+    const u32 creeper = w.add(et::kCreeper, 4, 64, 2), spider = w.add(et::kSpider, 5, 64, 2),
+              bones = w.add(et::kSkeleton, 6, 64, 2);
+    w.store.set_monster(baby, cold::kBabyZombie, true, ed::zombie::kBaby);
+    w.store.set_monster(baby, cold::kAggressive, true, ed::mob::kMobFlags);
+    w.store.set_monster(creeper, cold::kPowered, true, ed::creeper::kIsPowered);
+    w.store.set_monster(creeper, cold::kSwelling, true, ed::creeper::kSwellDir);
+    w.store.set_monster(spider, cold::kClimbing, true, ed::spider::kFlags);
+    w.store.set_living_flags(bones, 1);  // (a skeleton that draws its bow: LivingEntity.DATA_LIVING_ENTITY_FLAGS)
+    w.tick();
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(w.view(a, baby).data, (std::map<u32, double>{{ed::mob::kMobFlags, 4.0}, {ed::zombie::kBaby, 1.0}}));
+    EXPECT_EQ(w.view(a, creeper).data, (std::map<u32, double>{{ed::creeper::kSwellDir, 1.0}, {ed::creeper::kIsPowered, 1.0}}));
+    EXPECT_EQ(w.view(a, spider).data, (std::map<u32, double>{{ed::spider::kFlags, 1.0}}));
+    EXPECT_EQ(w.view(a, bones).data, (std::map<u32, double>{{ed::living_entity::kLivingEntityFlags, 1.0}}));
+    take(w.client(a).log);
+    // What changes is told to who sees it: a creeper whose fuse burns back (-1, as a VarInt of the int), one that
+    // is lit, a spider that has left the wall, arms that come down.
+    w.store.set_monster(creeper, cold::kSwelling, false, ed::creeper::kSwellDir);
+    w.store.set_monster(creeper, cold::kIgnited, true, ed::creeper::kIsIgnited);
+    w.store.set_monster(spider, cold::kClimbing, false, ed::spider::kFlags);
+    w.store.set_monster(baby, cold::kAggressive, false, ed::mob::kMobFlags);
+    w.tick();
+    EXPECT_EQ(w.view(a, creeper).data.at(ed::creeper::kSwellDir), static_cast<double>(0xFFFFFFFFu));
+    EXPECT_EQ(w.view(a, creeper).data.at(ed::creeper::kIsIgnited), 1.0);
+    EXPECT_EQ(w.view(a, spider).data.at(ed::spider::kFlags), 0.0);
+    EXPECT_EQ(w.view(a, baby).data.at(ed::mob::kMobFlags), 0.0);
+    // Somebody who comes to see them is told what they are now, and nothing that is as they are made.
+    const u32 b = w.add_player(1.5, 64, 0.5, 10);
+    w.ticks(2);
+    EXPECT_EQ(w.view(b, creeper).data, (std::map<u32, double>{{ed::creeper::kIsPowered, 1.0}, {ed::creeper::kIsIgnited, 1.0}}));
+    EXPECT_TRUE(w.view(b, spider).data.empty());
+    EXPECT_EQ(w.view(b, baby).data, (std::map<u32, double>{{ed::zombie::kBaby, 1.0}}));
+}
+
 TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {
     // What a tag, a spawn or a hand made of an animal - entity::Cold - is its synchronized data: nothing where it
     // is what its kind is made as, and else the value under its class's accessor and serializer.

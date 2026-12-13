@@ -1634,6 +1634,52 @@ TEST(Collide, TwoBlocksAsNearTheLaterOneIsStoodOn) {
     EXPECT_EQ(pos[2], 8);
 }
 
+TEST(Physics, ASpiderGoesUpWhatItRanInto) {
+    // Spider.onClimbable is a flag of its own - "setClimbing(horizontalCollision)" behind every tick - and
+    // LivingEntity.travel with it: no faster than 0.15 a tick sideways (handleOnClimbable), and 0.2 up where it runs
+    // into something, of which gravity and the air leave (0.2 - 0.08) * 0.98 a tick. That rise is what a vanilla
+    // server's spider was recorded going up a wall with (tools/vanilla/mob_probe.py, part fight: "it rises by").
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    dim.ticking(0, 0);
+    for (i32 y = -60; y < -54; ++y)
+        for (i32 z = 2; z < 9; ++z) dim.set_block(8, y, z, state_of("minecraft:stone"));
+    dim.update_light();
+    dim.end_tick();
+    phys::Scratch scratch;
+    phys::World world{dim, scratch};
+    const phys::Kind kind = phys::living_kind(entity_type::kSpider);
+    ASSERT_TRUE(kind.wall_climber);
+    phys::Motion m{{6.5, -60.0, 5.5}, {0, 0, 0}};
+    phys::Body b;
+    phys::Steer steer;
+    steer.zza = steer.speed = 0.3f;  // (walking east: yaw -90)
+    double rises = 0;
+    u32 risen = 0;
+    for (u32 tick = 0; tick < 40; ++tick) {
+        const double y = m.pos[1];
+        ASSERT_EQ(phys::living_begin(world, kind, m, b), phys::Fate::kStays);
+        phys::living_move(world, kind, m, b, steer, -90.0f);
+        b.climbs = b.horizontal_collision;  // Spider.tick, behind LivingEntity's
+        if (b.climbs && m.pos[1] > y) rises = m.pos[1] - y, ++risen;
+    }
+    EXPECT_GT(risen, 20u);
+    EXPECT_NEAR(rises, 0.11760000228881837, 1e-12);
+    EXPECT_EQ(m.vel[1], 0.11760000228881837);
+    EXPECT_GT(m.pos[1], -58.0);
+    EXPECT_EQ(b.fall_distance, 0.0);
+    // A zombie that runs into the same wall stays on the ground.
+    const phys::Kind zombie = phys::living_kind(entity_type::kZombie);
+    phys::Motion zm{{6.5, -60.0, 5.5}, {0, 0, 0}};
+    phys::Body zb;
+    for (u32 tick = 0; tick < 40; ++tick) {
+        ASSERT_EQ(phys::living_begin(world, zombie, zm, zb), phys::Fate::kStays);
+        phys::living_move(world, zombie, zm, zb, steer, -90.0f);
+        zb.climbs = zb.horizontal_collision;  // (were it asked: Kind::wall_climber says whose flag it is)
+    }
+    EXPECT_EQ(zm.pos[1], -60.0);
+}
+
 TEST(Physics, TheSineTableIsTheJvms) {
     // Mth.SIN: 65536 floats of (float) Math.sin(i / 10430.378350470453). The checksum (FNV-1a
     // over the floats' bytes) is what a JVM computes - Java 25, Math.sin and StrictMath.sin alike.

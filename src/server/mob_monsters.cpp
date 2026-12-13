@@ -1,0 +1,419 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What a monster is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): the light it stands
+// in and the sun over it, a zombie's young and what one is made with, a creeper's fuse, a spider's wall, a
+// skeleton's bow.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   Monster (aiStep: updateNoActionTime; getProjectile), Mob.aiStep (burnUndead, isSunBurnTick),
+//   Zombie (setBaby, finalizeSpawn, handleAttributes, getBaseExperienceReward, add / readAdditionalSaveData),
+//   Creeper (tick, explodeCreeper, causeFallDamage, mobInteract, ignite, add / readAdditionalSaveData),
+//   Spider (tick: setClimbing; onClimbable is the physics': phys::Body::climbs),
+//   AbstractSkeleton (reassessWeaponGoal, performRangedAttack, getArrow, populateDefaultEquipmentSlots,
+//   finalizeSpawn), ProjectileUtil.getMobArrow, AbstractArrow.setBaseDamageFromMob,
+//   LivingEntity.startUsingItem / stopUsingItem / getTicksUsingItem of a mob
+// Whom a monster is after and how it hits is Mob's, and is server/mobs.cpp; its goals are goals_target.cpp and
+// goals_attack.cpp.
+//
+// What a monster shows - its raised arms, a zombie that is a baby, a creeper's swelling, a spider at a wall -
+// is the entity's (entity::Cold::monster), set through entity::Store::set_monster; what its class counts - a
+// creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
+//
+// What is NOT here:
+//   * a zombie under water that becomes a drowned, a skeleton in powder snow that becomes a stray
+//     (ConversionTracker); a zombie's reinforcements, the doors it breaks, the villager it turns, its jockey;
+//   * what a mob is made holding and wearing but a skeleton's bow (Mob.populateDefaultEquipmentSlots, the
+//     enchantments of it, a pumpkin on Halloween), and what it picks up;
+//   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
+//     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
+//     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
+//   * a spider's jockey and the effect one is made with on hard;
+//   * the game rules mob_griefing and universal_anger: as they are made.
+#include <algorithm>
+#include <cmath>
+
+#include "server/goals.hpp"
+
+#include "server/combat.hpp"
+
+#include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_PHYSICS_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace entity_type = proto::gen::entity_type;
+namespace ed = proto::gen::entity_data;
+namespace gp = proto::gen::physics;
+namespace it = proto::gen::item;
+namespace cold = entity::cold;
+namespace attr = entity::attr;
+
+namespace {
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+const mobs::Mob& mob_of(const ai::Mind& m) { return mobs::kMobs[mobs::kMobOf[m.type]]; }
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- made, and read from a tag
+
+// The constructors of a monster's classes (make_mind): a creeper's fuse of thirty ticks and blast of three
+// blocks; a skeleton's weapon goal - "reassessWeaponGoal()", which finds nothing in its hands yet.
+void Game::monster_made(ai::Mind& m) {
+    if (is_a(m, mobs::kClassCreeper)) {
+        CreeperOwn& c = own<CreeperOwn>(m, mobs::kClassCreeper);
+        c.max_swell = 30, c.radius = 3;
+    }
+    if (is_a(m, mobs::kClassAbstractSkeleton)) reassess_weapon(ents_.by_slot(m.slot));
+}
+
+// What a monster's class reads of its tag, once the entity is what the tag says (apply_entity_tag): a zombie
+// that is a baby is one in its speed too; a creeper's fuse; a skeleton looks at what it holds.
+void Game::monster_loaded(u32 row, u8 monster, i16 creeper_fuse, u8 creeper_radius) {
+    const u32 slot = ents_.slot[row];
+    ai::Mind* m = mind_of(slot);
+    if (!m) return;
+    if (is_a(*m, mobs::kClassZombie)) {
+        if (monster & cold::kBabyZombie) {
+            ents_.make_cold(row).monster &= static_cast<u8>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
+            set_baby_zombie(row, true);
+        }
+    } else if (is_a(*m, mobs::kClassCreeper)) {
+        CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
+        c.max_swell = creeper_fuse, c.radius = creeper_radius;
+        if (monster & cold::kPowered) ents_.dirty[row] |= 1u << ed::creeper::kIsPowered;
+        if (monster & cold::kIgnited) ents_.dirty[row] |= 1u << ed::creeper::kIsIgnited;
+    }
+    if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
+}
+
+// Zombie and Creeper.addAdditionalSaveData. `all`: every key, as a vanilla server writes them (what `/data get`
+// shows); else only what is not what the type is made as (a chunk's bytes).
+void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
+    const ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassMonster)) return;
+    const entity::Cold* c = ents_.cold(row);
+    const u8 bits = c ? c->monster : 0;
+    if (is_a(*m, mobs::kClassZombie)) {
+        if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
+        if (all || (bits & cold::kBreaksDoors)) w.put_byte("CanBreakDoors", (bits & cold::kBreaksDoors) != 0);
+        // (ConversionTracker.addAdditionalSaveData: it never converts here.)
+        if (all) w.put_int("DrownedConversionTime", -1), w.put_int("InWaterTime", -1);
+    } else if (is_a(*m, mobs::kClassCreeper)) {
+        const CreeperOwn& o = own<CreeperOwn>(*m, mobs::kClassCreeper);
+        if (all || (bits & cold::kPowered)) w.put_byte("powered", (bits & cold::kPowered) != 0);
+        if (all || o.max_swell != 30) w.put_short("Fuse", o.max_swell);
+        if (all || o.radius != 3) w.put_byte("ExplosionRadius", static_cast<i8>(o.radius));
+        if (all || (bits & cold::kIgnited)) w.put_byte("ignited", (bits & cold::kIgnited) != 0);
+    } else if (all && is_a(*m, mobs::kClassSkeleton)) {
+        w.put_int("StrayConversionTime", -1);
+    }
+}
+
+// ---------------------------------------------------------------------------- the light, and the sun
+
+// What a monster's classes do before the rest of its tick. Creeper.tick: its fuse, and the end of it - false: it
+// is gone. Monster.aiStep: "updateNoActionTime()" - in the light it counts itself idle three times as fast,
+// and does not stroll.
+bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
+    if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
+    if ((row = ents_.by_slot(slot)) == kNone) return false;
+    if (brightness_of(row) > 0.5f) m.no_action_time += 2;
+    return true;
+}
+
+// ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()"; Spider.tick:
+// "setClimbing(horizontalCollision)", as this tick's move left that.
+// True: its next tick reads something this one did not - it is not at rest.
+bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
+    const mobs::Mob& type = mob_of(m);
+    if (type.burns) burn_undead(row, m);
+    if ((type.classes & mobs::kClassSpider) && (row = ents_.by_slot(slot)) != kNone)
+        return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0);
+    return false;
+}
+
+// Mob.burnUndead: under the sun (isSunBurnTick: while monsters burn, in light over a half, by a draw that the
+// light makes likelier, dry, with the sky over its eyes) it is set alight for eight seconds - unless something
+// is on its head, which wears for it one time in two.
+void Game::burn_undead(u32 row, ai::Mind&) {
+    if (dead_or_dying(row) || !monsters_burn()) return;
+    const float br = brightness_of(row);
+    if (!(br > 0.5f)) return;
+    const u32 slot = ents_.slot[row];
+    const phys::Body& body = movers_[slot].body;
+    const PoseSize size = size_of(row);
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    // "isInWaterOrRain() || isInPowderSnow || wasInPowderSnow" - Entity.isInRain: where its feet are, or its head.
+    bool sheltered = body.in_water || body.in_powder_snow || body.was_in_powder_snow;
+    if (!sheltered && UNLIKELY(raining())) {
+        const BlockPos feet{floor_i(x), floor_i(y), floor_i(z)};
+        sheltered = raining_at(feet) || raining_at({feet.x, floor_i(y + static_cast<double>(size.height)), feet.z});
+    }
+    if (!(random_float() * 30.0f < (br - 0.4f) * 2.0f)) return;
+    if (sheltered) return;
+    if (!sees_sky({floor_i(x), floor_i(y + static_cast<double>(size.eyes)), floor_i(z)})) return;
+    // (sunProtectionSlot: its head.)
+    if (const ItemStack& on_head = equipment(row, item::equip::kHead); !on_head.empty()) {
+        if (on_head.damageable()) wear(row, item::equip::kHead, static_cast<i32>(random_int(2)));
+        return;
+    }
+    ignite(row, 8.0f);
+}
+
+// ---------------------------------------------------------------------------- a zombie
+
+// Zombie.setBaby: the synchronized flag - a smaller body, to the server too (onSyncedDataUpdated:
+// refreshDimensions) - and half as fast again ("speed.removeModifier(SPEED_MODIFIER_BABY_ID); if (baby)
+// speed.addTransientModifier(SPEED_MODIFIER_BABY)": 0.5, of its base).
+void Game::set_baby_zombie(u32 row, bool baby) {
+    static constexpr std::string_view kId = "minecraft:baby";
+    ents_.set_monster(row, cold::kBabyZombie, baby, ed::zombie::kBaby);
+    change_attribute(row, attr::kMovementSpeed, [&](entity::Attributes& at, u32 s) {
+        at.remove_modifier(s, attr::kMovementSpeed, kId);
+        if (baby) at.add_modifier(s, attr::kMovementSpeed, entity::make_modifier(kId, 0.5, attr::kAddMultipliedBase), false);
+    });
+    wake(ents_.slot[row]);
+}
+
+// The finalizeSpawn of a monster's class, behind Mob's (Game::finalize_spawn): what one is made as where
+// nothing says - by `/summon` without a tag, by an egg.
+void Game::finalize_monster(u32 row) {
+    const u32 slot = ents_.slot[row];
+    ai::Mind* m = mind_of(slot);
+    if (!m || !is_a(*m, mobs::kClassMonster)) return;
+    const BlockPos at{floor_i(ents_.x[row]), floor_i(ents_.y[row]), floor_i(ents_.z[row])};
+    const float special = special_multiplier(at);
+    if (is_a(*m, mobs::kClassZombie)) {
+        // Zombie.finalizeSpawn: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"; one in twenty
+        // is a baby (getSpawnAsBabyOdds) - and one in twenty of those would ride a chicken that is near, or else
+        // one in twenty a chicken of its own; "setCanBreakDoors(random.nextFloat() < difficultyModifier * 0.1f)".
+        if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
+        if (random_float() < 0.05f) {
+            set_baby_zombie(row, true);
+            if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
+        }
+        if (random_float() < special * 0.1f) ents_.make_cold(row).monster |= cold::kBreaksDoors;
+        // (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments, a pumpkin on Halloween: not made.)
+        // handleAttributes: a chance of reinforcements of its own, a little weight, a longer sight where the place
+        // is hard - and one in twenty of those places makes a leader: more health, more reinforcements.
+        const double reinforcements = random_double() * 0.10000000149011612;
+        change_attribute(row, attr::kSpawnReinforcements,
+                         [&](entity::Attributes& a, u32 s) { a.set_base(s, attr::kSpawnReinforcements, reinforcements); });
+        const double weight = random_double() * 0.05000000074505806;
+        change_attribute(row, attr::kKnockbackResistance, [&](entity::Attributes& a, u32 s) {
+            a.remove_modifier(s, attr::kKnockbackResistance, "minecraft:random_spawn_bonus");
+            a.add_modifier(s, attr::kKnockbackResistance,
+                           entity::make_modifier("minecraft:random_spawn_bonus", weight, attr::kAddValue), true);
+        });
+        const double sight = random_double() * 1.5 * static_cast<double>(special);
+        if (sight > 1.0)
+            change_attribute(row, attr::kFollowRange, [&](entity::Attributes& a, u32 s) {
+                a.remove_modifier(s, attr::kFollowRange, "minecraft:zombie_random_spawn_bonus");
+                a.add_modifier(s, attr::kFollowRange,
+                               entity::make_modifier("minecraft:zombie_random_spawn_bonus", sight, attr::kAddMultipliedTotal),
+                               true);
+            });
+        if (random_float() < special * 0.05f) {
+            const double more = random_double() * 0.25 + 0.5, health_more = random_double() * 3.0 + 1.0;
+            change_attribute(row, attr::kSpawnReinforcements, [&](entity::Attributes& a, u32 s) {
+                a.remove_modifier(s, attr::kSpawnReinforcements, "minecraft:leader_zombie_bonus");
+                a.add_modifier(s, attr::kSpawnReinforcements,
+                               entity::make_modifier("minecraft:leader_zombie_bonus", more, attr::kAddValue), true);
+            });
+            change_attribute(row, attr::kMaxHealth, [&](entity::Attributes& a, u32 s) {
+                a.remove_modifier(s, attr::kMaxHealth, "minecraft:leader_zombie_bonus");
+                a.add_modifier(s, attr::kMaxHealth,
+                               entity::make_modifier("minecraft:leader_zombie_bonus", health_more, attr::kAddMultipliedTotal),
+                               true);
+            });
+            set_health(row, max_health(row));
+            ents_.make_cold(row).monster |= cold::kBreaksDoors;
+        }
+    } else if (is_a(*m, mobs::kClassAbstractSkeleton)) {
+        // AbstractSkeleton.finalizeSpawn: populateDefaultEquipmentSlots - a bow, behind what Mob's would put on it
+        // (not made) - then "reassessWeaponGoal()" and "setCanPickUpLoot(random.nextFloat() < 0.55f * ...)".
+        set_mob_item(row, item::equip::kMainhand, ItemStack(it::kBow, 1));
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        reassess_weapon(row);
+        if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
+    }
+}
+
+// ---------------------------------------------------------------------------- a creeper
+
+// Creeper.setSwellDir: 1 while it swells, -1 while it does not.
+void Game::set_swell_dir(u32 row, bool swelling) { ents_.set_monster(row, cold::kSwelling, swelling, ed::creeper::kSwellDir); }
+
+// Creeper.tick, before the rest of its tick: one that was lit swells whatever it wants; a fuse that begins is
+// heard; it burns up or down by a tick, and at its end the creeper goes off. False: it did.
+bool Game::creeper_tick(u32 slot, u32 row, ai::Mind& m) {
+    if (dead_or_dying(row)) return true;
+    CreeperOwn& c = own<CreeperOwn>(m, mobs::kClassCreeper);
+    if (ents_.monster(row, cold::kIgnited)) set_swell_dir(row, true);
+    const i32 dir = ents_.monster(row, cold::kSwelling) ? 1 : -1;
+    if (dir > 0 && c.swell == 0) {
+        // "playSound(SoundEvents.CREEPER_PRIMED, 1.0f, 0.5f)"
+        const entity::Cold* cold_now = ents_.cold(row);
+        if (!(cold_now && (cold_now->bits & cold::kSilent)))
+            play_sound(gen::sound::kEntityCreeperPrimed, gp::kEntity[ents_.type[row]].sound_source, ents_.x[row], ents_.y[row],
+                       ents_.z[row], 1.0f, 0.5f);
+    }
+    const i32 swell = std::max(static_cast<i32>(c.swell) + dir, 0);
+    c.swell = static_cast<i16>(swell);
+    if (swell < c.max_swell) return true;
+    c.swell = c.max_swell;
+    explode_creeper(slot);
+    return false;
+}
+
+// Creeper.explodeCreeper: a blast of its radius - of twice that, charged - that breaks blocks as a mob's does,
+// whose damage is the creeper's own (DamageSources.explosion(creeper, creeper)); its effects hear of its end,
+// and it is gone.
+void Game::explode_creeper(u32 slot) {
+    u32 row = ents_.by_slot(slot);
+    const ai::Mind* m = mind_of(slot);
+    if (row == kNone || !m) return;
+    const float radius =
+        static_cast<float>(own<CreeperOwn>(*m, mobs::kClassCreeper).radius) * (ents_.monster(row, cold::kPowered) ? 2.0f : 1.0f);
+    vitals_of(row).dead = true;  // "this.dead = true": nothing of its own blast is done to it
+    Blast blast = tnt_blast();
+    blast.by_source = true;
+    explode(ents_.x[row], ents_.y[row], ents_.z[row], radius, slot, &blast);
+    if ((row = ents_.by_slot(slot)) == kNone) return;
+    effects_of_the_dead(row, true);  // triggerOnDeathMobEffects(KILLED)
+    if (ents_.by_slot(slot) != kNone) remove_entity(slot);
+}
+
+// Creeper.causeFallDamage, behind LivingEntity's: a fall shortens its fuse - "swell += (int) (fallDistance *
+// 1.5)", to five ticks before the end at the most.
+void Game::creeper_fell(u32 row, double distance) {
+    ai::Mind* m = mind_of(ents_.slot[row]);
+    if (!m || !is_a(*m, mobs::kClassCreeper)) return;
+    CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
+    const i32 swell = static_cast<i32>(c.swell) + static_cast<i32>(distance * 1.5);
+    c.swell = static_cast<i16>(std::min(swell, static_cast<i32>(c.max_swell) - 5));
+}
+
+// ---------------------------------------------------------------------------- a spider
+
+// Spider.setClimbing: the bit a client turns it to the wall for - and what its next tick's move asks
+// (Spider.onClimbable: "return isClimbing()").
+// True: it is another than it was.
+bool Game::spider_climbs(u32 row, bool climbing) {
+    phys::Body& body = movers_[ents_.slot[row]].body;
+    const bool changed = body.climbs != climbing;
+    ents_.set_monster(row, cold::kClimbing, climbing, ed::spider::kFlags);
+    body.climbs = climbing;
+    return changed;
+}
+
+// ---------------------------------------------------------------------------- a skeleton
+
+// LivingEntity.isHolding(item): in either hand.
+bool Game::mob_holds(u32 row, u32 item) const {
+    const ItemStack& main = equipment(row, item::equip::kMainhand);
+    const ItemStack& off = equipment(row, item::equip::kOffhand);
+    return (!main.empty() && main.item() == item) || (!off.empty() && off.item() == item);
+}
+
+// Mob.setItemSlot, of one stack: what a mob holds or wears in a slot, with what follows from another stack
+// there - its attributes, who sees it, and a skeleton's choice of weapon (onEquipItem: equipment_changed).
+void Game::set_mob_item(u32 row, u32 slot, ItemStack stack) {
+    entity::Cold& c = ents_.make_cold(row);
+    c.worn[slot] = std::move(stack);
+    equipment_changed(row, tracker_.shown_equipment(row), c.worn);
+    tracker_.show_equipment(row, ents_.cold(row)->worn, out_.data());
+}
+
+// AbstractSkeleton.reassessWeaponGoal: both its weapon goals are taken away - one that runs is stopped - and
+// the one for what it holds is there again: the bow's, with a bow in a hand - a shot every twenty ticks on
+// hard and every forty else, by the difficulty as it is now - or the melee's.
+void Game::reassess_weapon(u32 row) {
+    const u32 slot = ents_.slot[row];
+    ai::Mind* m = mind_of(slot);
+    if (!m || !is_a(*m, mobs::kClassAbstractSkeleton)) return;
+    const mobs::Mob& type = mob_of(*m);
+    DCHECK(type.late == 2 && mobs::kRows[type.goals + type.goal_count - 2].kind == mobs::kGoalRangedBowAttack);
+    const u32 bow = type.goal_count - 2u, melee = bow + 1;
+    if ((m->running[0] >> bow | m->running[0] >> melee) & 1) {
+        const phys::Kind kind = kind_of(slot, row);
+        MobTick t = tick_of(slot, row, *m, kind);
+        remove_goal(t, melee);
+        remove_goal(t, bow);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        store_self(row, t.self);
+    }
+    m->absent |= 1u << bow | 1u << melee;
+    const bool holds_bow = mob_holds(row, it::kBow);
+    if (holds_bow)
+        own<SkeletonOwn>(*m, mobs::kClassAbstractSkeleton).attack_interval = difficulty_ == Difficulty::kHard ? 20 : 40;
+    m->absent &= ~(1u << (holds_bow ? bow : melee));
+}
+
+// LivingEntity.startUsingItem(hand), of a mob: what it holds there is in use from this tick of its on, and
+// whoever sees it sees it draw (DATA_LIVING_ENTITY_FLAGS: 1 using, 2 with the off hand).
+void Game::mob_start_using(u32 row, ai::Mind& m, u32 hand) {
+    if (equipment(row, hand == 0 ? item::equip::kMainhand : item::equip::kOffhand).empty() || (ents_.living_flags[row] & 1))
+        return;
+    SkeletonOwn& o = own<SkeletonOwn>(m, mobs::kClassAbstractSkeleton);
+    o.using_hand = static_cast<u8>(hand);
+    o.use_since = tick_count(row);
+    ents_.set_living_flags(row, static_cast<u8>(1 | (hand == 1 ? 2 : 0)));
+}
+
+// LivingEntity.stopUsingItem
+void Game::mob_stop_using(u32 row, ai::Mind&) { ents_.set_living_flags(row, static_cast<u8>(ents_.living_flags[row] & ~1)); }
+
+// AbstractSkeleton.performRangedAttack(target, power): an arrow - Monster.getProjectile: the arrows it holds in
+// its other hand, else a plain one - made at its eyes as ProjectileUtil.getMobArrow makes it (as hard as the
+// bow was drawn and the game is, by a draw; nobody's to pick up), shot at a third of the way up its target and
+// a fifth of the distance higher, at 1.6 blocks a tick, off by more the easier the game is.
+void Game::ranged_attack(MobTick& t, u32 target, float power) {
+    const u32 slot = t.slot;
+    const u32 row = t.row;
+    const bool main =
+        !equipment(row, item::equip::kMainhand).empty() && equipment(row, item::equip::kMainhand).item() == it::kBow;
+    const ItemStack bow = equipment(row, main ? item::equip::kMainhand : item::equip::kOffhand);  // getWeaponHoldingHand
+    const auto arrows = [](const ItemStack& stack) { return !stack.empty() && stack.info().kind == gen::item_kind::kArrow; };
+    ItemStack ammo(it::kArrow, 1);
+    // ProjectileWeaponItem.getHeldProjectile: the off hand's, then the main hand's.
+    if (arrows(equipment(row, item::equip::kOffhand)))
+        ammo = equipment(row, item::equip::kOffhand).with_count(1);
+    else if (arrows(equipment(row, item::equip::kMainhand)))
+        ammo = equipment(row, item::equip::kMainhand).with_count(1);
+    const u32 type = ammo.item() == it::kSpectralArrow ? entity_type::kSpectralArrow : entity_type::kArrow;
+    // AbstractArrow(type, owner, level, ...): "owner.getX(), owner.getEyeY() - 0.1f, owner.getZ()".
+    const double at[3] = {t.self.x, t.self.eye_y() - 0.10000000149011612, t.self.z};
+    // setBaseDamageFromMob: "power * 2.0f + random.triangle(difficulty.getId() * 0.11, 0.57425)"
+    const double base = static_cast<double>(power * 2.0f) + (static_cast<double>(static_cast<i32>(difficulty_)) * 0.11 +
+                                                             0.57425 * (random_double() - random_double()));
+    const PoseSize whom = size_of(target);
+    const double xd = ents_.x[target] - t.self.x;
+    const double yd = ents_.y[target] + static_cast<double>(whom.height) * 0.3333333333333333 - at[1];
+    const double zd = ents_.z[target] - t.self.z;
+    const double distance = std::sqrt(xd * xd + zd * zd);
+    // Projectile.spawnProjectileUsingShoot(arrow, level, projectile, xd, yd + distance * 0.2f, zd, 1.6f, uncertainty)
+    phys::Motion m{{at[0], at[1], at[2]}, {0, 0, 0}};
+    float rot[2] = {0, 0};
+    double drawn[6];
+    for (double& d : drawn) d = random_double();
+    phys::shoot(m, rot, xd, yd + distance * 0.20000000298023224, zd, 1.6f,
+                static_cast<float>(14 - static_cast<i32>(difficulty_) * 4), drawn);  // RangedAttackMob.rangedAttackUncertainty
+    const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
+    const u32 shot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(ammo), row);
+    ents_.flags[ents_.by_slot(shot)] |= entity::flag::kNeedsSync;
+    make_arrow(type, shot, bow, kPickupDisallowed, false);
+    shots_[shot].base_damage = base;
+    if ((t.row = ents_.by_slot(slot)) == kNone) return;
+    // "playSound(SoundEvents.SKELETON_SHOOT, 1.0f, 1.0f / (getRandom().nextFloat() * 0.4f + 0.8f))"
+    const float pitch = 1.0f / (random_float() * 0.4f + 0.8f);
+    const entity::Cold* c = ents_.cold(t.row);
+    if (!(c && (c->bits & cold::kSilent)))
+        play_sound(gen::sound::kEntitySkeletonShoot, gp::kEntity[ents_.type[t.row]].sound_source, t.self.x, t.self.y, t.self.z,
+                   1.0f, pitch);
+}
+
+}  // namespace server

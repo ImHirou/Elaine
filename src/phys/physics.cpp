@@ -711,8 +711,9 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         if (!told.add(x, y, z)) return true;
         if (fx.counting) advance_step(w, k, fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less
-            b.fall_distance = 0;
-            if (UNLIKELY(b.weaving))
+            if (UNLIKELY(k.wall_climber)) {
+                // Spider.makeStuckInBlock: "if (!state.is(Blocks.COBWEB)) super.makeStuckInBlock(...)" - nothing.
+            } else if (b.fall_distance = 0; UNLIKELY(b.weaving))
                 b.stuck[0] = 0.5, b.stuck[1] = 0.25, b.stuck[2] = 0.5;
             else
                 b.stuck[0] = 0.25, b.stuck[1] = 0.05000000074505806, b.stuck[2] = 0.25;
@@ -1408,7 +1409,7 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
     if (!b.on_ground) water_walker *= 0.5f;
     if (b.in_water) {
         // "if (waterWalker > 0) { slowDown += (0.54600006f - slowDown) * waterWalker; speed += (getSpeed() -
-        // speed) * waterWalker; }" No climbing.
+        // speed) * waterWalker; }"
         float slow_down = k.water_slow_down;
         float speed = 0.02f;
         if (water_walker > 0.0f) {
@@ -1426,6 +1427,8 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s
         }
         move_relative(m, s, speed, yaw);
         move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+        // "if (horizontalCollision && onClimbable()) movement = new Vec3(movement.x, 0.2, movement.z)": a spider's.
+        if (UNLIKELY(b.climbs) && k.wall_climber && b.horizontal_collision) m.vel[1] = 0.2;
         const double slow = static_cast<double>(slow_down);
         const double y = m.vel[1] * 0.800000011920929;
         m.vel[0] = m.vel[0] * slow, m.vel[2] = m.vel[2] * slow;
@@ -1501,10 +1504,21 @@ void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float y
                     : s->speed;
     const bool jumping = s && s->jumping;
     move_relative(m, s, speed, yaw);
+    // handleOnClimbable, of what climbs (a spider at what it ran into: Body::climbs - LivingEntity.onClimbable by
+    // the block it is in is not ported): its fall is none, it moves no faster than 0.15 a tick sideways and
+    // slides no faster down.
+    const bool climbs = UNLIKELY(b.climbs) && k.wall_climber;
+    if (climbs) {
+        b.fall_distance = 0;
+        m.vel[0] = std::clamp(m.vel[0], -0.15000000596046448, 0.15000000596046448);
+        m.vel[2] = std::clamp(m.vel[2], -0.15000000596046448, 0.15000000596046448);
+        m.vel[1] = std::max(m.vel[1], -0.15000000596046448);
+    }
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
     // "if ((horizontalCollision || jumping) && (onClimbable() || wasInPowderSnow &&
-    // PowderSnowBlock.canEntityWalkOnPowderSnow(this))) movement = new Vec3(movement.x, 0.2, movement.z)" (nothing climbs).
-    if (UNLIKELY(b.was_in_powder_snow) && (b.horizontal_collision || jumping) && (k.snow_walker || b.leather_boots))
+    // PowderSnowBlock.canEntityWalkOnPowderSnow(this))) movement = new Vec3(movement.x, 0.2, movement.z)".
+    if (UNLIKELY(climbs || b.was_in_powder_snow) && (b.horizontal_collision || jumping) &&
+        (climbs || (b.was_in_powder_snow && (k.snow_walker || b.leather_boots))))
         m.vel[1] = 0.2;
     double y = m.vel[1];
     // travelInAir: what levitates rises towards a twentieth of a block a tick a level, a fifth of
@@ -1712,6 +1726,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.control_in_water = how.control_in_water;
     k.control_off_ground = how.control_off_ground;
     k.fall_kept = how.fall_kept;
+    k.wall_climber = how.wall_climber;
     k.friction_modifier = v.friction_modifier;
     k.air_drag_modifier = v.air_drag_modifier;
     k.bounciness = v.bounciness;

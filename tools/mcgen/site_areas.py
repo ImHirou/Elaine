@@ -153,6 +153,10 @@ MOBS_PART = {
     "pig": "Walks, strolls, follows a carrot, breeds. Cannot be saddled or ridden yet.",
     "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
     "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
+    "zombie": "Hunts players, golems and villagers, hits, burns in the sun; babies are small and fast. Does not break doors, call reinforcements, pick things up or drown into a drowned yet.",
+    "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it. Lightning does not charge it yet.",
+    "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
+    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves. Spawns with a bare bow, and does not freeze into a stray yet.",
 }
 
 

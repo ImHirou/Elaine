@@ -325,9 +325,56 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalEatBlock */
     {Goals::eat_block_can_use, Goals::eat_block_can_continue, Goals::eat_block_start, Goals::eat_block_stop,
      Goals::eat_block_tick, Goals::kEatBlockState, nullptr},
+    // (goals_target.cpp: TargetGoal's canContinueToUse and stop are every one's)
+    /* kGoalNearestAttackableTarget */
+    {Goals::nearest_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    /* kGoalHurtByTarget */
+    {Goals::hurt_by_can_use, Goals::target_can_continue, Goals::hurt_by_start, Goals::target_stop, nullptr, Goals::kTargetState,
+     nullptr},
+    /* kGoalSpiderTarget */
+    {Goals::spider_target_can_use, Goals::target_can_continue, Goals::nearest_target_start, Goals::target_stop, nullptr,
+     Goals::kTargetState, nullptr},
+    // (goals_attack.cpp: a MeleeAttackGoal and the three classes of it are one set of functions, which ask the row's kind)
+    /* kGoalMeleeAttack */
+    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+     Goals::kMeleeState, nullptr},
+    /* kGoalZombieAttack */
+    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+     Goals::kMeleeState, nullptr},
+    /* kGoalSpiderAttack */
+    {Goals::melee_can_use, Goals::spider_attack_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+     Goals::kMeleeState, nullptr},
+    /* kGoalSkeletonMelee */
+    {Goals::melee_can_use, Goals::melee_can_continue, Goals::melee_start, Goals::melee_stop, Goals::melee_tick,
+     Goals::kMeleeState, nullptr},
+    /* kGoalSwell */
+    {Goals::swell_can_use, nullptr, Goals::swell_start, Goals::swell_stop, Goals::swell_tick, Goals::kSwellState, nullptr},
+    /* kGoalAvoidEntity */
+    {Goals::avoid_can_use, Goals::avoid_can_continue, Goals::avoid_start, Goals::avoid_stop, Goals::avoid_tick,
+     Goals::kAvoidState, nullptr},
+    /* kGoalLeapAtTarget */
+    {Goals::leap_can_use, Goals::leap_can_continue, Goals::leap_start, nullptr, nullptr, Goals::kLeapState, nullptr},
+    /* kGoalRangedBowAttack */
+    {Goals::bow_can_use, Goals::bow_can_continue, Goals::bow_start, Goals::bow_stop, Goals::bow_tick, Goals::kBowState, nullptr},
+    /* kGoalRestrictSun */
+    {Goals::restrict_sun_can_use, nullptr, Goals::restrict_sun_start, Goals::restrict_sun_stop, nullptr, 0, nullptr},
+    /* kGoalFleeSun */
+    {Goals::flee_sun_can_use, Goals::flee_sun_can_continue, Goals::flee_sun_start, nullptr, nullptr, Goals::kFleeSunState,
+     nullptr},
+    // (rows that are there and never run: gen_mobs.GOALS, `left_out`)
+    /* kGoalSpearUse */ {},
+    /* kGoalMoveThroughVillage */ {},
+    /* kGoalZombieAttackTurtleEgg */ {},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
-              mobs::kGoalBreed == 6 && mobs::kGoalFollowParent == 7 && mobs::kGoalEatBlock == 8 && mobs::kGoalKinds == 9);
+              mobs::kGoalBreed == 6 && mobs::kGoalFollowParent == 7 && mobs::kGoalEatBlock == 8 &&
+              mobs::kGoalNearestAttackableTarget == 9 && mobs::kGoalHurtByTarget == 10 && mobs::kGoalSpiderTarget == 11 &&
+              mobs::kGoalMeleeAttack == 12 && mobs::kGoalZombieAttack == 13 && mobs::kGoalSpiderAttack == 14 &&
+              mobs::kGoalSkeletonMelee == 15 && mobs::kGoalSwell == 16 && mobs::kGoalAvoidEntity == 17 &&
+              mobs::kGoalLeapAtTarget == 18 && mobs::kGoalRangedBowAttack == 19 && mobs::kGoalRestrictSun == 20 &&
+              mobs::kGoalFleeSun == 21 && mobs::kGoalSpearUse == 22 && mobs::kGoalMoveThroughVillage == 23 &&
+              mobs::kGoalZombieAttackTurtleEgg == 24 && mobs::kGoalKinds == 25);
 
 }  // namespace server

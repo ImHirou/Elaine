@@ -10,6 +10,8 @@
 
 namespace ai {
 
+namespace mobs = proto::gen::mobs;
+
 namespace {
 
 ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }  // Mth.floor
@@ -211,6 +213,8 @@ void nav_update_max_visited(Nav& nav, const Self& self) {
 }
 
 Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach) {
+    // WallClimberNavigation.createPath: "this.pathToPosition = pos", whatever becomes of the search.
+    if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) m.nav.path_to = pos, m.nav.has_path_to = true;
     if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
     if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
     return create_path(m, self, env, pos, reach);
@@ -234,6 +238,18 @@ bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double spee
     }
     if (nav.done()) return false;
     trim_path(*nav.path, env.blocks);
+    // GroundPathNavigation.trimPath, of one that avoids the sun (RestrictSunGoal): a mob that stands out of it
+    // goes no further than the last node the sky is not over.
+    if (UNLIKELY(nav.avoid_sun) && env.sees_sky &&
+        !env.sees_sky(env.ctx, {floor_i(self.x), floor_i(self.y + 0.5), floor_i(self.z)})) {
+        Path& p = *nav.path;
+        for (u32 i = 0; i < p.count; ++i) {
+            const PathNode& node = p.nodes()[i];
+            if (!env.sees_sky(env.ctx, {node.x, node.y, node.z})) continue;
+            p.count = i;  // Path.truncateNodes
+            break;
+        }
+    }
     if (nav.path->count == 0) return false;
     nav.speed_modifier = speed_modifier;
     nav.last_stuck_check = nav.tick;
@@ -279,6 +295,23 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 
 void nav_tick(Mind& m, const Self& self, NavEnv& env) {
     Nav& nav = m.nav;
+    if (UNLIKELY(nav.kind == mobs::kNavWallClimber) && nav.done()) {
+        // WallClimberNavigation.tick: no path any more - on to where the last one was asked to, until it is within
+        // its own width of the middle of that block, or over it and within that of the block's column.
+        if (!nav.has_path_to) return;
+        const auto near = [&](i32 by) {  // BlockPos.closerToCenterThan(mob.position(), mob.getBbWidth())
+            const double dx = static_cast<double>(nav.path_to.x) + 0.5 - self.x, dy = static_cast<double>(by) + 0.5 - self.y,
+                         dz = static_cast<double>(nav.path_to.z) + 0.5 - self.z;
+            const double reach = static_cast<double>(self.width);
+            return dx * dx + dy * dy + dz * dz < reach * reach;
+        };
+        if (near(nav.path_to.y) || (self.y > static_cast<double>(nav.path_to.y) && near(floor_i(self.y))))
+            nav.has_path_to = false;
+        else
+            set_wanted_position(m, static_cast<double>(nav.path_to.x), static_cast<double>(nav.path_to.y),
+                                static_cast<double>(nav.path_to.z), nav.speed_modifier);
+        return;
+    }
     ++nav.tick;
     if (UNLIKELY(nav.delayed_recompute)) nav_recompute(m, self, env);
     if (nav.done()) return;

@@ -50,15 +50,16 @@ bool Game::can_be_baby(u32 type) {
 PoseSize Game::size_of(u32 row) const {
     if (row < players_.size()) return pose_size(ents_.pose[row]);
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-    return UNLIKELY(info.ageable) ? size_of_ageable(row) : PoseSize{info.width, info.height, info.eye_height};
+    if (const entity::Cold* c = ents_.cold(row); UNLIKELY(c != nullptr) && is_small(row, *c)) return size_of_ageable(row);
+    return {info.width, info.height, info.eye_height};
 }
 
 // Entity.getDimensions of what can be a baby: the size it is now.
 PoseSize Game::size_of_ageable(u32 row) const {
     const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
     const entity::Cold* c = ents_.cold(row);
-    if (c && c->age < 0) {
-        // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions).
+    if (c && is_small(row, *c)) {
+        // The BABY_DIMENSIONS of its class (Cow, Pig, Sheep, Chicken, MushroomCow.getDefaultDimensions; Zombie's).
         if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && mobs::kMobs[mob].baby[0] != 0.0f)
             return {mobs::kMobs[mob].baby[0], mobs::kMobs[mob].baby[1], mobs::kMobs[mob].baby[2]};
         // HappyGhast.BABY_DIMENSIONS: "getDimensions().scale(0.2375f).withEyeHeight(0.46875f)".

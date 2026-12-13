@@ -62,6 +62,11 @@ struct Vitals {
     bool has_last_damage = false;
     u32 last_damage_type = 0;
     u64 last_damage_stamp = 0;
+    // LivingEntity.lastHurtByMob and lastHurtByMobTimestamp - the count of its own ticks it was set at: what hurt it,
+    // for a hundred of its ticks and for as long as that lives (Game::last_hurt_by_mob asks, and nothing counts:
+    // no part of at_rest()).
+    u64 by_mob = 0;  // an entity handle, 0 for nobody
+    i32 by_mob_tick = 0;
     bool at_rest() const { return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && by_player == 0; }
 };
 

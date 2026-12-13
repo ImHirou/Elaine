@@ -34,6 +34,9 @@ struct PosAsk {
 // has a floor to stand on (PathNavigation.isStableDestination) and costs the mob nothing to be in. `out`: the
 // middle of the bottom of the block. False: none of ten will do.
 bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]);
+// DefaultRandomPos.getPosAway(mob, horizontalDist, verticalDist, avoidPos): likewise, of places that lie away from
+// `from` - within a quarter turn of the way from it to the mob.
+bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]);
 // LandRandomPos.getPos(mob, horizontalDist, verticalDist): likewise, but a place inside solid blocks is the
 // first cell over them, and none in water.
 bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]);

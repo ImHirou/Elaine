@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Whom a mob is after: the goals of its target selector (net.minecraft.world.entity.ai.goal.target, 26.3),
+// each read from the jar:
+//   TargetGoal                        what all of them are: a target is kept while it may be attacked, is within
+//                                     the follow range and - of one that must be seen - has not been out of sight
+//                                     for too long
+//   NearestAttackableTargetGoal       now and then it looks for the nearest of a class it may attack
+//   HurtByTargetGoal                  what hurt it is its target - and that of its kind about it, where its
+//                                     class says so (setAlertOthers)
+//   Spider.SpiderTargetGoal           a NearestAttackableTargetGoal that looks only in the dark
+// docs/conventions/mob-ai.md has the rules: a draw is made in the form vanilla makes it and as often.
+//
+// What is NOT here: TargetGoal.mustReach (canReach: a path to the target must end beside it) - no goal that is
+// built is made with it; the game rule universal_anger (HurtByTargetGoal: as it is made, off); teams.
+#include <cmath>
+
+#include "server/goals.hpp"
+
+namespace server {
+
+using namespace proto;
+namespace attr = entity::attr;
+
+namespace {
+
+constexpr u32 kNone = entity::kNone;
+
+// The fields of TargetGoal and of the two classes of it.
+struct TargetState {
+    u64 target;        // NearestAttackableTargetGoal.target: whom findTarget found (an entity handle)
+    u64 target_mob;    // TargetGoal.targetMob (HurtByTargetGoal sets it)
+    i32 unseen_ticks;  // unseenTicks
+    i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
+};
+
+ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
+    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+}  // namespace
+
+const u16 Goals::kTargetState = sizeof(TargetState);
+
+// ---------------------------------------------------------------------------- TargetGoal
+
+bool Goals::target_can_continue(T& t, const Row& row, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    u32 target = g.target_of(t.row, t.mind);
+    if (target == kNone) target = s.target_mob ? g.ents_.resolve(s.target_mob) : kNone;
+    if (target == kNone) return false;
+    if (!g.can_attack(t.row, target)) return false;
+    // (The mob's team and its target's: nobody is of one.)
+    const double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);  // getFollowDistance
+    if (distance_sqr(t.self, g.ents_.x[target], g.ents_.y[target], g.ents_.z[target]) > within * within) return false;
+    if (row.opts & mobs::kOptMustSee) {
+        // unseenMemoryTicks: sixty - three hundred of a HurtByTargetGoal, from its first start on.
+        const i32 memory = row.kind == mobs::kGoalHurtByTarget ? 300 : 60;
+        if (g.sees(t, target))
+            s.unseen_ticks = 0;
+        else if (++s.unseen_ticks > ai::reduced_tick_delay(memory))
+            return false;
+    }
+    g.set_target(t.row, t.mind, target);
+    return true;
+}
+
+void Goals::target_stop(T& t, const Row&, void* state) {
+    t.g.set_target(t.row, t.mind, kNone);
+    static_cast<TargetState*>(state)->target_mob = 0;
+}
+
+// ---------------------------------------------------------------------------- NearestAttackableTargetGoal
+
+bool Goals::nearest_target_can_use(T& t, const Row& row, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    // "randomInterval = reducedTickDelay(randomInterval)": one look in five of its selector's, of the ten it is made with.
+    const i32 interval = ai::reduced_tick_delay(row.n);
+    if (interval > 0 && t.next_int(static_cast<u32>(interval)) != 0) return false;
+    // findTarget: "TargetingConditions.forCombat().range(getFollowDistance()).selector(selector)" - in sight, whether
+    // or not the goal must go on seeing it.
+    Game::Targeting how;
+    how.combat = true;
+    how.range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    u32 found;
+    if (row.opts & mobs::kOptPlayers) {
+        found = g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+    } else {
+        // "getEntitiesOfClass(targetType, getTargetSearchArea(getFollowDistance()), e -> true)": its box, wider by the
+        // follow range every way.
+        world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+        for (u32 a = 0; a < 3; ++a) area.min[a] -= how.range, area.max[a] += how.range;
+        const bool baby_on_land = (row.opts & mobs::kSelectBabyOnLand) != 0;
+        found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.eye_y(), t.self.z,
+                             [&](u32 other) {
+                                 if (!baby_on_land) return true;
+                                 // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
+                                 const entity::Cold* c = g.ents_.cold(other);
+                                 const u32 slot = g.ents_.slot[other];
+                                 return c && c->age < 0 && !(slot < g.movers_.size() && g.movers_[slot].body.in_water);
+                             });
+    }
+    s.target = found == kNone ? 0 : g.ents_.handle(found);
+    return found != kNone;
+}
+
+void Goals::nearest_target_start(T& t, const Row&, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    t.g.set_target(t.row, t.mind, s.target ? t.g.ents_.resolve(s.target) : kNone);
+    s.unseen_ticks = 0;  // TargetGoal.start
+}
+
+// Spider.SpiderTargetGoal.canUse: "if (mob.getLightLevelDependentMagicValue() >= 0.5f) return false" - by day it is
+// after nobody it was not after already.
+bool Goals::spider_target_can_use(T& t, const Row& row, void* state) {
+    if (t.g.brightness_of(t.row) >= 0.5f) return false;
+    return nearest_target_can_use(t, row, state);
+}
+
+// ---------------------------------------------------------------------------- HurtByTargetGoal
+
+bool Goals::hurt_by_can_use(T& t, const Row&, void* state) {
+    const TargetState& s = *static_cast<const TargetState*>(state);
+    Game& g = t.g;
+    const i32 timestamp = g.movers_[t.slot].vitals.by_mob_tick;  // getLastHurtByMobTimestamp
+    const u32 by = g.last_hurt_by_mob(t.row);
+    if (timestamp == s.timestamp || by == kNone) return false;
+    // (A player's hit while the rule universal_anger is on: not here. toIgnoreDamage: empty, of every one that is built.)
+    // "canAttack(lastHurtByMob, HURT_BY_TARGETING)": forCombat().ignoreLineOfSight().ignoreInvisibilityTesting().
+    Game::Targeting how;
+    how.combat = true, how.line_of_sight = false, how.test_invisible = false;
+    return g.can_target(t, by, how);
+}
+
+void Goals::hurt_by_start(T& t, const Row& row, void* state) {
+    TargetState& s = *static_cast<TargetState*>(state);
+    Game& g = t.g;
+    const u32 by = g.last_hurt_by_mob(t.row);
+    g.set_target(t.row, t.mind, by);
+    const u32 target = g.target_of(t.row, t.mind);
+    s.target_mob = target == kNone ? 0 : g.ents_.handle(target);  // "targetMob = mob.getTarget()"
+    s.timestamp = g.movers_[t.slot].vitals.by_mob_tick;
+    if ((row.opts & mobs::kOptAlert) && by != kNone) {
+        // alertOthers: whoever of its class is about - within the follow range, ten blocks up and down - has no
+        // target yet and is no ally of who did it, is after that one too (alertOther: "other.setTarget(hurtByMob)").
+        const double within = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+        // "AABB.unitCubeFromLowerCorner(mob.position()).inflate(within, 10.0, within)"
+        const world::Aabb area{{t.self.x - within, t.self.y - 10.0, t.self.z - within},
+                               {t.self.x + 1.0 + within, t.self.y + 1.0 + 10.0, t.self.z + 1.0 + within}};
+        const std::span<const unsigned short> types{mobs::kTypes + row.types, row.type_count};
+        if (g.count_of_types(types) > 1) {
+            const double reach = static_cast<double>(g.push_half_width_);
+            g.push_grid_.for_each(g.push_cell_of(area.min[0] - reach), g.push_cell_of(area.min[2] - reach),
+                                  g.push_cell_of(area.max[0] + reach), g.push_cell_of(area.max[2] + reach), [&](u32 slot) {
+                                      if (slot == t.slot) return;
+                                      const u32 other = g.ents_.by_slot(slot);
+                                      ai::Mind* mind = g.mind_of(slot);
+                                      if (other == kNone || !mind) return;  // (what does not think is after nobody)
+                                      bool of = false;
+                                      for (const unsigned short type : types) of |= type == g.ents_.type[other];
+                                      if (!of || !world::intersects(area, g.box_of(other))) return;
+                                      if (g.target_of(other, *mind) != kNone) return;
+                                      g.set_target(other, *mind, by);
+                                  });
+        }
+    }
+    s.unseen_ticks = 0;  // TargetGoal.start
+}
+
+}  // namespace server

@@ -30,6 +30,9 @@ struct Game::MobTick {
     const mobs::Mob& type;
     ai::Self self;
     ai::NavEnv env;
+    // Sensing: whom it was last asked whether it sees, by slot, and the answer - for this tick (Game::sees).
+    u32 seen_slot = ~0u;
+    bool seen = false;
     // RandomSource of the mob: the game's generator, in the form vanilla draws.
     u32 next_int(u32 bound) { return g.random_int(bound); }
     float next_float() { return g.random_float(); }
@@ -63,6 +66,34 @@ u32 Game::nearest_player(const MobTick& t, const Targeting& how, double x, doubl
     }
     return found;
 }
+// EntityGetter.getNearestEntity(getEntitiesOfClass(<class>, area), conditions, mob, x, y, z): of the living of
+// these types whose boxes touch `area` and whom `selector` and the conditions take, the nearest to (x, y, z) -
+// the first of two as near, as the grids hand them out. kNone: there is none.
+template <class Selector>
+u32 Game::nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
+                     double x, double y, double z, Selector&& selector) {
+    if (LIKELY(count_of_types(types) == 0)) return kNone;
+    u32 found = kNone;
+    double best = -1.0;
+    const auto look = [&](u32 slot) {
+        const u32 row = ents_.by_slot(slot);
+        if (row == kNone) return;
+        bool of = false;
+        for (const unsigned short type : types) of |= type == ents_.type[row];
+        if (!of || !world::intersects(area, box_of(row))) return;
+        if (!selector(row) || !can_target(t, row, how)) return;
+        const double dx = ents_.x[row] - x, dy = ents_.y[row] - y, dz = ents_.z[row] - z;
+        const double d = dx * dx + dy * dy + dz * dz;
+        if (best == -1.0 || d < best) best = d, found = row;
+    };
+    const double reach = static_cast<double>(std::max(push_half_width_, still_half_width_));
+    const i32 x0 = push_cell_of(area.min[0] - reach), z0 = push_cell_of(area.min[2] - reach);
+    const i32 x1 = push_cell_of(area.max[0] + reach), z1 = push_cell_of(area.max[2] + reach);
+    push_grid_.for_each(x0, z0, x1, z1, look);
+    still_grid_.for_each(x0, z0, x1, z1, look);
+    return found;
+}
+
 // ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
 // before the states of its rows, in the order of kOwnStates for the ported classes of its type's chain. Zeroed
 // with the mind; what a class makes of it then is Game::mob_made.
@@ -79,13 +110,25 @@ struct ChickenOwn {  // Chicken
     u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby)
     i32 egg_time;    // ...and what was left of it when the count stopped
 };
+struct CreeperOwn {  // Creeper
+    i16 swell;       // swell: how far its fuse has burnt
+    i16 max_swell;   // maxSwell (`Fuse`): at which it goes off
+    u8 radius;       // explosionRadius
+};
+struct SkeletonOwn {     // AbstractSkeleton
+    u8 attack_interval;  // RangedBowAttackGoal.attackIntervalMin, as reassessWeaponGoal last set it: by the difficulty then
+    u8 using_hand;       // LivingEntity.useItem is of this hand, while it draws (the living flag says that it does)
+    i32 use_since;       // ...and since this tick of its own: getTicksUsingItem is how many there were since
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
 };
 inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(AgeableOwn)},
                                           {mobs::kClassAnimal, sizeof(AnimalOwn)},
-                                          {mobs::kClassChicken, sizeof(ChickenOwn)}};
+                                          {mobs::kClassChicken, sizeof(ChickenOwn)},
+                                          {mobs::kClassCreeper, sizeof(CreeperOwn)},
+                                          {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where the rows' states begin.
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
     u32 at = 0;
@@ -167,6 +210,45 @@ struct Goals {
     static void eat_block_stop(T& t, const Row& row, void* state);
     static void eat_block_tick(T& t, const Row& row, void* state);
     static const u16 kBreedState, kFollowParentState, kEatBlockState;  // the sizes of their states (kGoalOps)
+    // ---- goals_target.cpp: whom it is after (TargetGoal and the classes of it)
+    static bool target_can_continue(T& t, const Row& row, void* state);
+    static void target_stop(T& t, const Row& row, void* state);
+    static bool nearest_target_can_use(T& t, const Row& row, void* state);
+    static void nearest_target_start(T& t, const Row& row, void* state);
+    static bool hurt_by_can_use(T& t, const Row& row, void* state);
+    static void hurt_by_start(T& t, const Row& row, void* state);
+    static bool spider_target_can_use(T& t, const Row& row, void* state);
+    // ---- goals_attack.cpp: how it fights, and what it keeps away from
+    static bool melee_can_use(T& t, const Row& row, void* state);
+    static bool melee_can_continue(T& t, const Row& row, void* state);
+    static void melee_start(T& t, const Row& row, void* state);
+    static void melee_stop(T& t, const Row& row, void* state);
+    static void melee_tick(T& t, const Row& row, void* state);
+    static bool spider_attack_can_continue(T& t, const Row& row, void* state);
+    static bool swell_can_use(T& t, const Row& row, void* state);
+    static void swell_start(T& t, const Row& row, void* state);
+    static void swell_stop(T& t, const Row& row, void* state);
+    static void swell_tick(T& t, const Row& row, void* state);
+    static bool avoid_can_use(T& t, const Row& row, void* state);
+    static bool avoid_can_continue(T& t, const Row& row, void* state);
+    static void avoid_start(T& t, const Row& row, void* state);
+    static void avoid_stop(T& t, const Row& row, void* state);
+    static void avoid_tick(T& t, const Row& row, void* state);
+    static bool leap_can_use(T& t, const Row& row, void* state);
+    static bool leap_can_continue(T& t, const Row& row, void* state);
+    static void leap_start(T& t, const Row& row, void* state);
+    static bool bow_can_use(T& t, const Row& row, void* state);
+    static bool bow_can_continue(T& t, const Row& row, void* state);
+    static void bow_start(T& t, const Row& row, void* state);
+    static void bow_stop(T& t, const Row& row, void* state);
+    static void bow_tick(T& t, const Row& row, void* state);
+    static bool restrict_sun_can_use(T& t, const Row& row, void* state);
+    static void restrict_sun_start(T& t, const Row& row, void* state);
+    static void restrict_sun_stop(T& t, const Row& row, void* state);
+    static bool flee_sun_can_use(T& t, const Row& row, void* state);
+    static bool flee_sun_can_continue(T& t, const Row& row, void* state);
+    static void flee_sun_start(T& t, const Row& row, void* state);
+    static const u16 kTargetState, kMeleeState, kSwellState, kAvoidState, kLeapState, kBowState, kFleeSunState;
 };
 
 }  // namespace server

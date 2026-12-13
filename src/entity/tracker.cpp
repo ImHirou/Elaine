@@ -12,6 +12,8 @@
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 
+#include PROTO_GEN_MOBS_HPP
+
 namespace entity {
 
 using namespace proto;
@@ -28,7 +30,7 @@ constexpr double kMotionTolerance = 1.0E-7;
 // item stack comes on top.
 // (An armor stand that was posed has the most: three of Entity's, its health, its flags, six rotations of 14 bytes.)
 // (...and the bed of what sleeps: eleven.)
-constexpr usize kDataEntriesMax = 13 * cb::kEntityDataEntryMax + 6 * 14 + 11;  // (...and a player's score)
+constexpr usize kDataEntriesMax = 17 * cb::kEntityDataEntryMax + 6 * 14 + 11;  // (...and a player's score; a monster's own four)
 constexpr i32 kDefaultFuse = 80;  // PrimedTnt.defineSynchedData: DATA_FUSE_ID starts at DEFAULT_FUSE_TIME
 
 constexpr u32 bit_of(u32 accessor) { return 1u << accessor; }
@@ -252,6 +254,33 @@ void Tracker::set_view_distance(u32 player, u32 chunks) {
 
 // ---------------------------------------------------------------------------- synchronized data
 
+namespace {
+
+namespace mobs = proto::gen::mobs;
+
+// The ported classes of a mob type's chain (gen::mobs::kClass*); none of a type that does not think.
+ALWAYS_INLINE u32 classes_of(u32 type) {
+    const u8 mob = mobs::kMobOf[type];
+    return mob == mobs::kNoMob ? 0 : mobs::kMobs[mob].classes;
+}
+// Which synchronized values are not what a monster is made with: Cold::monster, by its class.
+u32 monster_data(u32 type, u8 monster) {
+    u32 mask = (monster & cold::kAggressive) ? bit_of(ed::mob::kMobFlags) : 0;
+    const u32 classes = classes_of(type);
+    if (classes & mobs::kClassZombie) {
+        if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
+    } else if (classes & mobs::kClassCreeper) {
+        if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
+        if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
+        if (monster & cold::kIgnited) mask |= bit_of(ed::creeper::kIsIgnited);
+    } else if (classes & mobs::kClassSpider) {
+        if (monster & cold::kClimbing) mask |= bit_of(ed::spider::kFlags);
+    }
+    return mask;
+}
+
+}  // namespace
+
 // SynchedEntityData.getNonDefaultValues: what someone who has never seen the entity must be told.
 u32 Tracker::non_default(u32 e) const {
     u32 mask = 0;
@@ -280,6 +309,7 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->posed & (1u << i)) mask |= bit_of(ed::armor_stand::kHeadPose + i);
         } else if (entity_type::kInfo[s_.type[e]].mob) {
             if (c->bits & (cold::kNoAi | cold::kLeftHanded)) mask |= bit_of(ed::mob::kMobFlags);
+            if (c->monster) mask |= monster_data(s_.type[e], c->monster);
             // AgeableMob.DATA_BABY_ID and AGE_LOCKED, and what a farm animal is one of where that is not what its
             // kind is made as (a variant, a sound variant, a sheep's wool).
             if (entity_type::kInfo[s_.type[e]].ageable) {
@@ -295,9 +325,10 @@ u32 Tracker::non_default(u32 e) const {
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
+    // (LivingEntity.DATA_LIVING_ENTITY_FLAGS: a player that uses an item - and a skeleton that draws its bow.)
+    if (UNLIKELY(s_.living_flags[e])) mask |= bit_of(ed::living_entity::kLivingEntityFlags);
     if (e < s_.players()) {
         mask |= bit_of(ed::living_entity::kHealth);
-        if (s_.living_flags[e]) mask |= bit_of(ed::living_entity::kLivingEntityFlags);
         if (s_.main_hand[e] != kMainHandRight) mask |= bit_of(ed::avatar::kPlayerMainHand);
         if (s_.skin_parts[e]) mask |= bit_of(ed::avatar::kPlayerModeCustomisation);
     } else if (s_.type[e] == entity_type::kItem) {
@@ -371,10 +402,31 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             return p;
         }
         if (e >= s_.players() && entity_type::kInfo[s_.type[e]].mob) {
-            if (mask & bit_of(ed::mob::kMobFlags))  // 1 NoAI, 2 left-handed
+            if (mask & bit_of(ed::mob::kMobFlags))  // 1 NoAI, 2 left-handed, 4 aggressive
                 p = cb::put_entity_byte(
                     p, ed::mob::kMobFlags,
-                    static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0)));
+                    static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0) |
+                                    ((c->monster & cold::kAggressive) ? 4 : 0)));
+            // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby; a
+            // creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall.
+            if (const u32 classes = classes_of(s_.type[e]);
+                UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider))) {
+                if (classes & mobs::kClassZombie) {
+                    if (mask & bit_of(ed::zombie::kBaby))
+                        p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
+                } else if (classes & mobs::kClassCreeper) {
+                    if (mask & bit_of(ed::creeper::kSwellDir))
+                        p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,
+                                                  (c->monster & cold::kSwelling) ? 1u : 0xFFFFFFFFu);
+                    if (mask & bit_of(ed::creeper::kIsPowered))
+                        p = cb::put_entity_bool(p, ed::creeper::kIsPowered, (c->monster & cold::kPowered) != 0);
+                    if (mask & bit_of(ed::creeper::kIsIgnited))
+                        p = cb::put_entity_bool(p, ed::creeper::kIsIgnited, (c->monster & cold::kIgnited) != 0);
+                } else if (mask & bit_of(ed::spider::kFlags)) {
+                    p = cb::put_entity_byte(p, ed::spider::kFlags, (c->monster & cold::kClimbing) ? 1 : 0);
+                }
+                return p;
+            }
             // AgeableMob: is it a baby, is it kept one. A farm animal: its variant and its sound variant, each a
             // registry id (CowVariant.STREAM_CODEC ...: holderRegistry) - a mooshroom's an int - and a sheep's wool.
             if (entity_type::kInfo[s_.type[e]].ageable) {

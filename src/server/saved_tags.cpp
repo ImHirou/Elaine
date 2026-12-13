@@ -1105,6 +1105,16 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     if (info.living) {  // ---- LivingEntity.addAdditionalSaveData
         const entity::Vitals hit = slot < movers_.size() ? movers_[slot].vitals : entity::Vitals{};
         w.put_float("Health", health(row));
+        // "if (lastHurtByMob != null) { lastHurtByMob.store(output, "last_hurt_by_mob"); output.putInt(
+        // "ticks_since_last_hurt_by_mob", tickCount - lastHurtByMobTimestamp); }"
+        if (const u32 by = last_hurt_by_mob(row); by != kNone) {
+            const Uuid id = ents_.uuid[by];
+            const i32 parts[4] = {static_cast<i32>(static_cast<u32>(id.hi >> 32)), static_cast<i32>(static_cast<u32>(id.hi)),
+                                  static_cast<i32>(static_cast<u32>(id.lo >> 32)), static_cast<i32>(static_cast<u32>(id.lo))};
+            w.put_int_array("last_hurt_by_mob", parts);
+            // (Entity.tickCount between two ticks is the ticks it has had: one less than the next will count.)
+            w.put_int("ticks_since_last_hurt_by_mob", tick_count(row) - 1 - hit.by_mob_tick);
+        }
         w.put_short("HurtTime", hit.hurt_time);
         w.put_short("DeathTime", hit.death_time);
         w.put_float("AbsorptionAmount", ents_.absorption(row));
@@ -1176,7 +1186,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("IsChickenJockey", 0);
         w.put_int("EggLayTime", egg_time(row));
     }
-    if (is_item) {  // ---- ItemEntity
+    write_monster_tag(row, w, true);  // ---- Zombie, Creeper
+    if (is_item) {                    // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);
         const u64 delay = item_pickup_[k] == kNever        ? record::kNeverPickUp

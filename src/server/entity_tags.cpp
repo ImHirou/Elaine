@@ -22,6 +22,7 @@
 #include "server/game.hpp"
 #include "text/component.hpp"
 
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
 namespace server {
@@ -29,6 +30,7 @@ namespace server {
 using namespace proto;
 using world::BlockState;
 namespace entity_type = proto::gen::entity_type;
+namespace mobs = proto::gen::mobs;
 namespace cold = entity::cold;
 namespace equip = item::equip;
 
@@ -135,6 +137,15 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (const nbt::Tag absorbed = tag.get("AbsorptionAmount"); absorbed.numeric())
             c.absorption = static_cast<float>(absorbed.as_double());
         read_effects_tag(tag.get("active_effects"), out.effects);
+        // "lastHurtByMob = EntityReference.read(input, "last_hurt_by_mob"); lastHurtByMobTimestamp = tickCount -
+        // input.getIntOr("ticks_since_last_hurt_by_mob", 0)": who hurt it, by its UUID (four ints), and how long ago.
+        if (const nbt::Tag by = tag.get("last_hurt_by_mob"); by.type == nbt::kIntArray && by.size() == 4) {
+            u32 parts[4], i = 0;
+            for (const nbt::Tag part : by.elements()) parts[i++] = static_cast<u32>(part.as_int());
+            out.hurt_by = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+            out.has_hurt_by = true;
+        }
+        out.hurt_by_ticks = number(tag, "ticks_since_last_hurt_by_mob", 0);
         if (const nbt::Tag health = tag.get("Health"); health.numeric()) {
             out.health = static_cast<float>(health.as_double());
             out.has_health = true;
@@ -196,6 +207,20 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.wool = static_cast<u8>((number(tag, "Color", 0) & 15) | (flag(tag, "Sheared") ? 16 : 0));
     } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
         if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
+    }
+    // A monster's class (server/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors"; Creeper's "powered",
+    // "ignited", "Fuse" and "ExplosionRadius".
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
+        const u32 classes = mobs::kMobs[mob].classes;
+        if (classes & mobs::kClassZombie) {
+            if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
+            if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
+        } else if (classes & mobs::kClassCreeper) {
+            if (flag(tag, "powered")) c.monster |= cold::kPowered;
+            if (flag(tag, "ignited")) c.monster |= cold::kIgnited;
+            out.creeper_fuse = static_cast<i16>(number(tag, "Fuse", 30));
+            out.creeper_radius = static_cast<u8>(number(tag, "ExplosionRadius", 3));
+        }
     }
     // ---- the kinds that are something of their own
     if (type == entity_type::kArmorStand) {
@@ -325,7 +350,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
-                   c.sound || c.wool || c.absorption != 0.0f ||
+                   c.sound || c.wool || c.monster || c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -375,8 +400,30 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What its classes keep behind its mind: Animal.inLove, Chicken.eggTime.
     if (t.in_love > 0 || t.has_love_cause) set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr);
     if (t.has_egg_time) set_egg_time(row, t.egg_time);
+    // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
+    // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
+    if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
+        entity::Vitals& v = movers_[slot].vitals;
+        v.by_mob_tick = tick_count(row) - 1 - t.hurt_by_ticks;
+        if (t.has_hurt_by)
+            for (u32 other = 0; other < ents_.size(); ++other)
+                if (ents_.uuid[other] == t.hurt_by && other != row && living(other)) {
+                    v.by_mob = ents_.handle(other);
+                    break;
+                }
+    }
+    const u8 monster = t.cold.monster;
+    const i16 creeper_fuse = t.creeper_fuse;
+    const u8 creeper_radius = t.creeper_radius;
+    // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
+    // entity is what the tag says.
+    const auto of_its_class = [&] {
+        if (const ai::Mind* m = mind_of(slot); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassMonster))
+            monster_loaded(ents_.by_slot(slot), monster, creeper_fuse, creeper_radius);
+    };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
+        of_its_class();
         return;
     }
     const bool worn = std::any_of(std::begin(t.cold.worn), std::end(t.cold.worn), [](const ItemStack& s) { return !s.empty(); });
@@ -403,6 +450,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         tracker_.show_equipment(row, c.worn, out_.data());
     }
     if (!effects.empty()) load_effects(row, std::move(effects));
+    of_its_class();
     wake(slot);
 }
 
@@ -478,6 +526,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
         }
     }
     if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
+    write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
     write_effects_tag(row, w);

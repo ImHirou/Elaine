@@ -6283,7 +6283,8 @@ def conduit():
         # Alice in the water: conduit power, thirteen seconds of it, ambient. A zombie in the water: left alone,
         # with one ring.
         assert len(run_command(a, "tp 16.5 -57.5 18.5", ticks=6)["teleports"]) == 1
-        run_command(a, "summon zombie 16.5 -58 14.5")
+        # (A zombie thinks: one that is to stay where the conduit finds it has no speed.)
+        run_command(a, "summon zombie 16.5 -58 14.5 {" + NO_SPEED + "}")
         step_game(a, 40)
         amplifier, duration, flags = a.effects[ja["login"]["entity_id"]][mc.EFFECT["kConduitPower"]]
         assert amplifier == 0 and 200 < duration <= 260 and flags == 1 | 2 | 4, (amplifier, duration, flags)
@@ -11132,7 +11133,8 @@ def the_world_hurts(srv: Server):
     run_command(a, "kill @e[tag=wet]")
 
     # ---- a wall around its head, a floor that burns: a point whenever a hit counts
-    eid = pig("wall", 29, -60.0)
+    # (NoAI: a pig that thinks, and begins a stroll with a block where it stands, jumps out of it - MoveControl.)
+    eid = pig("wall", 29, -60.0, ",NoAI:1b")
     step_game(a, 2)
     run_command(a, "setblock 29 -60 20 stone")
     step_game(a, 11)
@@ -13767,8 +13769,11 @@ def experience_from_mobs_and_furnaces(srv: Server):
     # (Five are orbs of 3, 1 and 1, and one time in forty the second 1 is not an orb: the first counts for two -
     # ExperienceOrb.tryMergeToExisting. So six are 3 and 3, or one 3; seven a 7; eight 7 and 1. What she gathers is
     # all of it either way.)
+    # (By night: a zombie of half a point of health that the sun sets alight is dead of that, and nobody's doing.)
+    said("time set 13000")
     five = ([1, 1, 3], [1, 3])
-    assert killed("zombie") in five
+    got = killed("zombie")
+    assert got in five, got
     assert gather(a) == had + 5
     had += 5
     assert killed("zombie", ',equipment:{mainhand:{id:"minecraft:iron_sword"}}') in (*five, [3, 3], [3], [7], [1, 7])
@@ -17911,6 +17916,322 @@ def animals_are_kept():
         os.unlink(srv.log.name)
     finally:
         if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+def _hurt_by(name: str) -> str:
+    """The keys of a tag that make a mob one this player has just hurt (LivingEntity's `last_hurt_by_mob`): its
+    HurtByTargetGoal takes the player for its target with its first look, and draws nothing for it. `OnGround`: a mob
+    in the air - a summoned one's first tick - is asked for no path."""
+    ints = struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name)))
+    return "OnGround:1b,last_hurt_by_mob:[I;%d,%d,%d,%d],ticks_since_last_hurt_by_mob:1" % ints
+
+
+def _running(a: Client, e) -> list:
+    return [name for _, runs, name in a.debug_values.get((e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) or [] if runs]
+
+
+def monster_start(srv: Server, night: bool = True) -> Client:
+    """An operator who is told what mobs think, in a game that stands still - by night, where the sun burns nothing -
+    and is twenty ticks old (a MeleeAttackGoal looks for the first time then)."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    run_command(a, "time set 18000" if night else "time set 6000")
+    a.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths", "kGoalSelectors"))
+    settle(a)
+    step_game(a, 24)
+    return a
+
+
+@test()
+def a_zombie_comes_and_hits(srv: Server):
+    """A zombie is after who hurt it (HurtByTargetGoal) and, by itself, after a player it sees
+    (NearestAttackableTargetGoal): it goes to it (ZombieAttackGoal: a MeleeAttackGoal), raises its arms and hits when
+    it is within reach - three points on normal - and lets be one who has become somebody it may not attack. A baby is
+    smaller and half as fast again. An operator is told its goals as its two methods add them."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    quiet = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z + 5} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    told = a.debug_values[(quiet.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (4, "ZombieAttackTurtleEggGoal"), (8, "LookAtPlayerGoal"), (8, "RandomLookAroundGoal"), (2, "SpearUseGoal"),
+        (3, "ZombieAttackGoal"), (6, "MoveThroughVillageGoal"), (7, "WaterAvoidingRandomStrollGoal")], told
+    # Alice has everything: it is after nobody, however long it looks.
+    step_game(a, 60)
+    assert "ZombieAttackGoal" not in _running(a, quiet)
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # A survivor, and a zombie six blocks off that she has hurt: it comes at once, and hits.
+    change_mode(a, "gamemode survival")
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{{_hurt_by('Alice')}}}")
+    step_game(a, 2)
+    assert "ZombieAttackGoal" in _running(a, zombie), _running(a, zombie)
+    path = a.debug_values[(zombie.id, mc.DEBUG_SUBSCRIPTION["kEntityPaths"])]
+    assert path["reached"] and path["target"] == (math.floor(x), -60, math.floor(z)) and len(path["nodes"]) == 7, path
+    had = a.health
+    arms = False
+    for tick in range(60):
+        step_game(a, 1)
+        arms = arms or bool(zombie.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4)
+        if a.health < had:
+            break
+    # ...from as far as its reach is (Mob.isWithinMeleeAttackRange: 0.83 beyond its box), by three points.
+    assert a.health == had - 3.0, (a.health, had)
+    assert 1.0 < _flat_distance(zombie, x, z) < 1.45 and arms, (zombie.pos, zombie.data)
+    assert any(name == "swing_animation" and eid == zombie.id for name, eid, _ in a.entity_log), "its arm did not swing"
+    # She has everything again: it lets her be, and its arms come down.
+    change_mode(a, "gamemode creative")
+    step_game(a, 6)
+    assert "ZombieAttackGoal" not in _running(a, zombie)
+    assert not zombie.data[mc.MOB_DATA["kMobFlags"]][1] & 4
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # It finds a survivor it sees by itself (one look in five) - and none behind a wall.
+    change_mode(a, "gamemode survival")
+    finds = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 100)
+    assert "ZombieAttackGoal" in _running(a, finds)
+    change_mode(a, "gamemode creative")
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+    run_command(a, f"fill {math.floor(x) + 3} -60 {math.floor(z) - 4} {math.floor(x) + 3} -57 {math.floor(z) + 4} stone")
+    change_mode(a, "gamemode survival")
+    blind = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 100)
+    assert "ZombieAttackGoal" not in _running(a, blind)
+    change_mode(a, "gamemode creative")
+    run_command(a, "kill @e[type=zombie]")
+    step_game(a, 22)
+
+    # A baby: shown as one, half as fast again (a modifier of its speed), and it is there much sooner.
+    run_command(a, f"fill {math.floor(x) + 3} -60 {math.floor(z) - 4} {math.floor(x) + 3} -57 {math.floor(z) + 4} air")
+    change_mode(a, "gamemode survival")
+    baby = _mob(a, "kZombie", f"summon zombie {x + 6} {y} {z} {{IsBaby:1b,Tags:[\"b\"],{_hurt_by('Alice')}}}")
+    assert baby.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
+    assert _entity_tag(a, "@e[tag=b,limit=1]", "IsBaby") == "1b"
+    had = a.health
+    for tick in range(1, 40):
+        step_game(a, 1)
+        if a.health < had:
+            break
+    assert a.health < had and tick < 25, (tick, a.health)
+
+
+@test()
+def the_sun_burns_what_is_undead(srv: Server):
+    """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
+    something on its head, which wears for it; a skeleton burns too, a spider and a creeper do not. By night
+    nothing does."""
+    a = monster_start(srv, night=False)
+    x, y, z = SPAWN
+    burning = lambda e: bool(e.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1)
+    bare = _mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED}}}")
+    hat = _mob(a, "kZombie", f"summon zombie {x + 4} {y} {z + 3} {{{NO_SPEED},Tags:[\"hat\"],equipment:{{head:{{id:\"minecraft:leather_helmet\"}}}}}}")
+    bones = _mob(a, "kSkeleton", f"summon skeleton {x + 4} {y} {z - 3} {{{NO_SPEED}}}")
+    spider = _mob(a, "kSpider", f"summon spider {x - 4} {y} {z} {{{NO_SPEED}}}")
+    creeper = _mob(a, "kCreeper", f"summon creeper {x - 4} {y} {z + 3} {{{NO_SPEED}}}")
+    lit = set()
+    for _ in range(40):
+        step_game(a, 10)
+        lit |= {e.id for e in (bare, hat, bones, spider, creeper) if burning(e)}
+        if {bare.id, bones.id} <= lit:
+            break
+    assert lit == {bare.id, bones.id}, lit
+    step_game(a, 100)
+    assert "damage" in _entity_tag(a, "@e[tag=hat,limit=1]", "equipment.head"), "the helmet did not wear"
+    run_command(a, "kill @e[type=!player]")
+    run_command(a, "time set 18000")
+    step_game(a, 24)
+    dark = _mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 200)
+    assert not burning(dark)
+
+
+@test()
+def a_creeper_goes_off(srv: Server):
+    """A creeper goes to its target, stands within three blocks of it and swells (SwellGoal) - heard, and shown - for
+    thirty ticks, and is gone in a blast that breaks the ground and hurts who stands there; its fuse burns back when
+    its target is more than seven blocks off. A flint and steel lights one for good, whoever holds it."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    quiet = _mob(a, "kCreeper", f"summon creeper {x + 6} {y} {z + 5} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    told = a.debug_values[(quiet.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (1, "FloatGoal"), (2, "SwellGoal"), (3, "AvoidEntityGoal"), (3, "AvoidEntityGoal"), (4, "MeleeAttackGoal"),
+        (5, "WaterAvoidingRandomStrollGoal"), (6, "LookAtPlayerGoal"), (6, "RandomLookAroundGoal")], told
+    # A flint and steel on it: lit, and thirty ticks later it is gone - with a hole where it stood.
+    _use_on(a, quiet, I["kFlintAndSteel"])
+    assert quiet.data[mc.CREEPER_DATA["kIsIgnited"]] == (mc.SERIALIZER["kBoolean"], True), quiet.data
+    assert S["kItemFlintandsteelUse"] not in [snd[0] for snd in a.sounds], "her own client makes that sound"
+    mark = len(a.sounds)
+    step_game(a, 29)
+    # (With nobody it is after its SwellGoal says "not swelling" behind every tick's "swelling": a client is shown
+    # that it is lit, and counts the fuse itself.)
+    assert quiet.id in a.entities
+    assert S["kEntityCreeperPrimed"] in [snd[0] for snd in a.sounds[mark:]]
+    blasts = len(a.explosions)
+    step_game(a, 2)
+    assert quiet.id not in a.entities and len(a.explosions) == blasts + 1, a.explosions
+    assert a.explosions[-1]["radius"] == 3.0 and a.explosions[-1]["blocks"] > 0, a.explosions[-1]
+
+    # A survivor it is after: it comes, swells beside her, and she is hurt.
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 100 3 true")
+    creeper = _mob(a, "kCreeper", f"summon creeper {x + 6} {y} {z} {{{_hurt_by('Alice')}}}")
+    had = a.health
+    swelled = False
+    for tick in range(1, 120):
+        step_game(a, 1)
+        swelled = swelled or creeper.data.get(mc.CREEPER_DATA["kSwellDir"], (0, -1))[1] == 1
+        if creeper.id not in a.entities:
+            break
+    assert swelled and creeper.id not in a.entities and 40 < tick < 80, tick
+    assert had - 8.0 < a.health < had - 2.0, (a.health, had)        # (a fifth of what a blast at arm's length is)
+
+    # One whose target goes away while it swells: its fuse burns back, and it is still there.
+    run_command(a, "effect give @s instant_health 1 20 true")
+    step_game(a, 2)
+    stays = _mob(a, "kCreeper", f"summon creeper {x + 2} {y} {z + 6} {{{NO_SPEED},Tags:[\"s\"],{_hurt_by('Alice')}}}")
+    a.send("move_player_pos", struct.pack(">dddB", x + 2, y, z + 4, 1))
+    settle(a)
+    step_game(a, 15)
+    assert stays.data[mc.CREEPER_DATA["kSwellDir"]][1] == 1 and "SwellGoal" in _running(a, stays)
+    a.send("move_player_pos", struct.pack(">dddB", x + 2, y, z - 4, 1))
+    settle(a)
+    step_game(a, 60)
+    assert stays.id in a.entities and stays.data[mc.CREEPER_DATA["kSwellDir"]][1] == -1, stays.data
+
+
+@test()
+def a_spider_goes_up_a_wall(srv: Server):
+    """A spider goes for its target the straight way (WallClimberNavigation), up what is in it (Spider.onClimbable:
+    what it ran into) - shown at the wall, a twelfth of a block a tick - and over. By day it is after nobody it was
+    not after already."""
+    a = monster_start(srv, night=False)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    lazy = _mob(a, "kSpider", f"summon spider {x + 6} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    told = a.debug_values[(lazy.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (1, "FloatGoal"), (2, "AvoidEntityGoal"), (3, "LeapAtTargetGoal"), (4, "SpiderAttackGoal"),
+        (5, "WaterAvoidingRandomStrollGoal"), (6, "LookAtPlayerGoal"), (6, "RandomLookAroundGoal")], told
+    step_game(a, 100)
+    assert "SpiderAttackGoal" not in _running(a, lazy)
+    run_command(a, "kill @e[type=spider]")
+    run_command(a, "time set 18000")
+    step_game(a, 24)
+    # A wall three blocks high between the two, right across: no way round - it goes up, and over.
+    run_command(a, "effect give @s resistance 100 4 true")
+    wall = math.floor(x) + 4
+    run_command(a, f"fill {wall} -60 {math.floor(z) - 12} {wall} -58 {math.floor(z) + 12} stone")
+    spider = _mob(a, "kSpider", f"summon spider {x + 9} {y} {z} {{{_hurt_by('Alice')}}}")
+    climbed, top, over = False, y, False
+    for _ in range(300):
+        step_game(a, 1)
+        climbed = climbed or spider.data.get(mc.SPIDER_DATA["kFlags"], (0, 0))[1] == 1
+        top = max(top, spider.pos[1])
+        if spider.pos[0] < wall - 0.5 and spider.pos[1] < y + 0.1:
+            over = True
+            break
+    assert climbed and top >= y + 3.0 and over, (climbed, top, spider.pos)
+    assert "SpiderAttackGoal" in _running(a, spider)
+
+
+@test()
+def a_skeleton_shoots(srv: Server):
+    """A skeleton with a bow draws on its target for twenty ticks - shown - and shoots: an arrow that is nobody's to
+    pick up, heard, and another every sixty ticks (RangedBowAttackGoal; on normal). One without a bow has its melee
+    goal instead - an anonymous class's, told by no name - and takes the bow goal when it is given a bow."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    bow = 'equipment:{mainhand:{id:"minecraft:bow"}}'
+    common = [(2, "RestrictSunGoal"), (3, "FleeSunGoal"), (3, "AvoidEntityGoal"), (5, "WaterAvoidingRandomStrollGoal"),
+              (6, "LookAtPlayerGoal"), (6, "RandomLookAroundGoal")]
+    armed = _mob(a, "kSkeleton", f"summon skeleton {x + 6} {y} {z + 5} {{{NO_SPEED},{bow}}}")
+    bare = _mob(a, "kSkeleton", f"summon skeleton {x + 6} {y} {z - 5} {{{NO_SPEED},Tags:[\"bare\"]}}")
+    step_game(a, 3)
+    goals = lambda e: [(priority, name) for priority, _, name in a.debug_values[(e.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]]
+    assert goals(armed) == common + [(4, "RangedBowAttackGoal")], goals(armed)
+    assert goals(bare) == common + [(4, "")], goals(bare)
+    run_command(a, "kill @e[type=skeleton]")
+    step_game(a, 22)
+
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 100 4 true")
+    skeleton = _mob(a, "kSkeleton", f"summon skeleton {x + 9} {y} {z} {{{bow},{_hurt_by('Alice')}}}")
+    marks = len(a.sounds)
+    drew, arrows, first, flying = False, 0, None, set()
+    for tick in range(1, 150):
+        step_game(a, 1)
+        drew = drew or bool(skeleton.data.get(mc.DATA["kLivingEntityFlags"], (0, 0))[1] & 1)
+        now = set(of_type(a, "kArrow"))
+        arrows += len(now - flying)     # (an id comes again here: an arrow is one that was not there a tick ago)
+        flying = now
+        if arrows and first is None:
+            first = tick
+    # (It draws with its first tick and looses with its twenty-first; then forty ticks, and twenty more of drawing.)
+    assert drew and first == 21 and arrows == 3, (drew, first, arrows)
+    assert [snd[0] for snd in a.sounds[marks:]].count(S["kEntitySkeletonShoot"]) == 3
+    assert "RangedBowAttackGoal" in _running(a, skeleton) and skeleton.data[mc.MOB_DATA["kMobFlags"]][1] & 4
+
+
+@test()
+def monsters_are_kept():
+    """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
+    charge and fuse, the bow a skeleton holds - and with it its bow goal."""
+    world = tempfile.mkdtemp(prefix="world-monsters-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(a, "time set 18000")
+        x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+        run_command(a, f'summon zombie {x} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,IsBaby:1b,CanBreakDoors:1b,Tags:["z"]}}')
+        run_command(a, f'summon creeper {x} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b,powered:1b,Fuse:20s,ExplosionRadius:5b,Tags:["c"]}}')
+        run_command(a, f'summon skeleton {x + 3} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,Tags:["s"],'
+                       'equipment:{mainhand:{id:"minecraft:bow"}}}')
+        # (...and a mob of which nothing is told but a fuse that is not thirty ticks: kept for that alone.)
+        run_command(a, f'summon creeper {x + 3} {y} {z + 3} {{Fuse:44s}}')
+        step_game(a, 5)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol", view=3)
+        c.send("player_loaded")
+        settle(c)
+        make_op(srv, c, "Carol")
+        assert run_command(c, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        c.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+        settle(c)
+        (zombie,) = of_type(c, "kZombie").values()
+        assert zombie.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), zombie.data
+        assert _entity_tag(c, "@e[tag=z,limit=1]", "IsBaby") == "1b" and _entity_tag(c, "@e[tag=z,limit=1]", "CanBreakDoors") == "1b"
+        creepers = list(of_type(c, "kCreeper").values())
+        assert len(creepers) == 2 and _entity_tag(c, "@e[type=creeper,tag=!c,limit=1]", "Fuse") == "44s"
+        (creeper,) = [e for e in creepers if e.data]
+        assert creeper.data[mc.CREEPER_DATA["kIsPowered"]] == (mc.SERIALIZER["kBoolean"], True), creeper.data
+        assert _entity_tag(c, "@e[tag=c,limit=1]", "Fuse") == "20s" and _entity_tag(c, "@e[tag=c,limit=1]", "ExplosionRadius") == "5b"
+        (skeleton,) = of_type(c, "kSkeleton").values()
+        step_game(c, 3)
+        told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+        assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told
+    finally:
+        if srv is not None:
             srv.stop()
         shutil.rmtree(world, ignore_errors=True)
 

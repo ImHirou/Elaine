@@ -191,7 +191,8 @@ void Game::tick_entities() {
         if (thinks) {
             if (LIKELY(!think_at_rest(slot))) continue;
             wake(slot);  // the mind moves its body: the rest of this tick is a tick in full
-            tick_living(slot, row, true);
+            // (By its slot again: what it hit in its thought may have made or removed entities.)
+            if (const u32 now = ents_.by_slot(slot); now != kNone) tick_living(slot, now, true);
         } else if (kind == gp::kMoverItem)
             tick_item(slot, row);
         else if (kind == gp::kMoverTnt)
@@ -342,79 +343,90 @@ void Game::push(u32 row, double x, double y, double z) {
 // pushEntities. `thought`: the mind has had its turn in this tick already (a mob at rest that its mind
 // moves: think_at_rest) - what is left is the body's.
 void Game::tick_living(u32 slot, u32 row, bool thought) {
-    Mover& mv = movers_[slot];
+    // (By pointer: a thought may make entities - an arrow, a calf, what a kill drops - and with one the Movers move.)
+    Mover* mvp = &movers_[slot];
     ai::Mind* const mind = mind_of(slot);
     // What its attributes say of how it moves: its type's, for nearly every entity - a Kind that
     // was made once - or its own.
     phys::Kind own;
-    if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
+    if (UNLIKELY(mvp->own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot));
     const entity::Cold* const cold = ents_.cold(row);
     // One that is not grown up is the body of its size (LivingEntity.getDefaultDimensions: a small sniffer).
-    const bool small = UNLIKELY(cold != nullptr) && cold->age < 0 && entity_type::kInfo[ents_.type[row]].ageable;
+    const bool small = UNLIKELY(cold != nullptr) && is_small(row, *cold);
     if (UNLIKELY(small)) {
-        if (!mv.own_physics) own = phys::living_kind(ents_.type[row]);
+        if (!mvp->own_physics) own = phys::living_kind(ents_.type[row]);
         const PoseSize size = size_of_ageable(row);
         own.width = size.width, own.height = size.height, own.eye_height = size.eyes;
     }
-    const phys::Kind& kind = UNLIKELY(mv.own_physics || small) ? own : phys::living_kind(ents_.type[row]);
-    const bool first_tick = mv.body.first_tick;
+    const phys::Kind& kind = UNLIKELY(mvp->own_physics || small) ? own : phys::living_kind(ents_.type[row]);
+    const bool first_tick = mvp->body.first_tick;
     // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
     // the effects - which comes after the move here, before it in vanilla - will leave them.
-    if (UNLIKELY((ents_.effects.mask(slot) & entity::kMovingEffects) || mv.body.levitation || mv.body.slow_falling ||
-                 mv.body.dolphins_grace || mv.body.weaving || mv.body.jump_boost)) {
+    if (UNLIKELY((ents_.effects.mask(slot) & entity::kMovingEffects) || mvp->body.levitation || mvp->body.slow_falling ||
+                 mvp->body.dolphins_grace || mvp->body.weaving || mvp->body.jump_boost)) {
         const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot));
-        mv.body.levitation = moving.levitation, mv.body.slow_falling = moving.slow_falling;
-        mv.body.dolphins_grace = moving.dolphins_grace, mv.body.weaving = moving.weaving;
-        mv.body.jump_boost = moving.jump_boost;
+        mvp->body.levitation = moving.levitation, mvp->body.slow_falling = moving.slow_falling;
+        mvp->body.dolphins_grace = moving.dolphins_grace, mvp->body.weaving = moving.weaving;
+        mvp->body.jump_boost = moving.jump_boost;
     }
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
-    if (UNLIKELY(cold != nullptr)) mv.body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
+    if (UNLIKELY(cold != nullptr)) mvp->body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
     // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
     // it is put - in the air too - and the blocks it is in still do to it what they do.
-    const bool put = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mv.kind == gp::kMoverLiving;
+    const bool put = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mvp->kind == gp::kMoverLiving;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // Standing still already? Then what it was is kept, to see whether this tick changes any of it.
-    const bool still = (mv.body.on_ground || put) && m.vel[0] == 0 && m.vel[2] == 0;
+    const bool still = (mvp->body.on_ground || put) && m.vel[0] == 0 && m.vel[2] == 0;
     phys::Motion motion_before;
     phys::Body body_before;
-    if (still) motion_before = m, body_before = mv.body;
+    if (still) motion_before = m, body_before = mvp->body;
     bool wants = false;  // its mind steers it, or is about to: it does not rest
     phys::Fate fate;
     if (mind) {
-        fate = phys::living_begin(w, kind, m, mv.body);
+        // What its class does before anything else of its tick (Creeper.tick: the fuse) - it may be gone of it.
+        if (!thought && UNLIKELY(mobs::kMobs[mobs::kMobOf[ents_.type[row]]].classes & mobs::kClassMonster)) {
+            if (!mob_before(slot, row, *mind)) return;
+            mvp = &movers_[slot];
+        }
+        fate = phys::living_begin(w, kind, m, mvp->body);
         if (LIKELY(fate == phys::Fate::kStays)) {
             float yaw = ents_.yaw[row];
             if (!thought) {
                 ambient_sound(row, *mind);
-                MobTick t{*this,    slot, row, *mind, mobs::kMobs[mobs::kMobOf[ents_.type[row]]], self_of(slot, row, kind),
-                          nav_env()};
+                // What a thought does to its mob's velocity - a leap, a blow that throws it back - it does to the
+                // entity's: which is, for the length of the thought, what its base tick left of it.
+                ents_.vx[row] = m.vel[0], ents_.vy[row] = m.vel[1], ents_.vz[row] = m.vel[2];
+                MobTick t = tick_of(slot, row, *mind, kind);
                 think(t);
+                if (UNLIKELY((row = t.row) == kNone)) return;
+                mvp = &movers_[slot];
+                m.vel[0] = ents_.vx[row], m.vel[1] = ents_.vy[row], m.vel[2] = ents_.vz[row];
                 store_self(row, t.self);
                 wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
                 yaw = t.self.yaw;
             }
             if (UNLIKELY(put)) {
-                phys::living_stay(w, kind, m, mv.body);
+                phys::living_stay(w, kind, m, mvp->body);
             } else {
-                phys::living_move(w, kind, m, mv.body, mind->steer, yaw);
+                phys::living_move(w, kind, m, mvp->body, mind->steer, yaw);
                 wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
                          mind->move_op != ai::kMoveWait;
             }
         }
     } else if (put) {
-        fate = phys::living_begin(w, kind, m, mv.body);
-        if (LIKELY(fate == phys::Fate::kStays)) phys::living_stay(w, kind, m, mv.body);
+        fate = phys::living_begin(w, kind, m, mvp->body);
+        if (LIKELY(fate == phys::Fate::kStays)) phys::living_stay(w, kind, m, mvp->body);
     } else {
-        fate = phys::living_tick(w, kind, m, mv.body);
+        fate = phys::living_tick(w, kind, m, mvp->body);
     }
     if (UNLIKELY(fate == phys::Fate::kGone)) {
         remove_entity(slot);
         return;
     }
-    const bool same = still && phys::same_state(motion_before, body_before, m, mv.body);
-    store_motion(row, m, mv.body);
+    const bool same = still && phys::same_state(motion_before, body_before, m, mvp->body);
+    store_motion(row, m, mvp->body);
     // BodyRotationControl (Mob.tickHeadTurn, at the tail of LivingEntity.tick): the body follows where it walks.
     if (mind) {
         ai::Self self{};
@@ -429,19 +441,19 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     if (UNLIKELY(first_tick))
         change_attribute(row, entity::attr::kMovementSpeed,
                          [](entity::Attributes& at, u32 s) { at.touch(s, entity::attr::kMovementSpeed); });
-    const Burnt burnt = took_fire(row, mv.body, before, true);
+    const Burnt burnt = took_fire(row, mvp->body, before, true);
     move_in_push_grid(slot, m.pos[0], m.pos[2]);
     // Its health: what the tick took of it, the hits it counts down, its breath, its death. One
     // that all of this leaves alone - nearly every one, nearly always - is asked no more than this.
     bool hurting = false;
-    if (UNLIKELY(burnt.any() || mv.body.hurts || mv.body.landed || mv.body.freezes || mv.body.melted || mv.body.stepped ||
-                 !mv.vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
-        const bool holds_breath =
-            (mv.body.hurts & phys::kEyesInWater) && !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
-        hurting = burnt.any() || (mv.body.hurts & ~phys::kEyesInWater) || mv.body.landed || !mv.vitals.at_rest() ||
-                  holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mv.body.freezes ||
-                  mv.body.melted || mv.body.stepped || ents_.frozen(row) > 0 || ents_.effects.any(slot);
-        if (hurting && !tick_health(row, mv.body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
+    if (UNLIKELY(burnt.any() || mvp->body.hurts || mvp->body.landed || mvp->body.freezes || mvp->body.melted ||
+                 mvp->body.stepped || !mvp->vitals.at_rest() || ents_.cold(row) != nullptr || ents_.effects.any(slot))) {
+        const bool holds_breath = (mvp->body.hurts & phys::kEyesInWater) &&
+                                  !(gen::damage::kEntity[ents_.type[row]].flags & gen::damage::kBreathesWater);
+        hurting = burnt.any() || (mvp->body.hurts & ~phys::kEyesInWater) || mvp->body.landed || !mvp->vitals.at_rest() ||
+                  holds_breath || ents_.air(row) != ents_.max_air(row) || dead_or_dying(row) || mvp->body.freezes ||
+                  mvp->body.melted || mvp->body.stepped || ents_.frozen(row) > 0 || ents_.effects.any(slot);
+        if (hurting && !tick_health(row, mvp->body, burnt, m.pos[1] + static_cast<double>(kind.eye_height), false)) return;
         movers_[slot].body.hurts = 0;
     }
     // (A hit may have made entities - what it dropped - and moved the Movers: `mv` is not used from here on.)
@@ -454,6 +466,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         own_step(row, *mind);
         wants = true;
+    }
+    // ...and Mob's own, of a monster: the sun on what burns in it; then what its class does behind its tick (a
+    // spider is at a wall or is not).
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(mobs::kMobs[mobs::kMobOf[mind->type]].classes & mobs::kClassMonster)) {
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        wants |= mob_after(slot, row, *mind);
     }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
     // will too.
@@ -564,7 +582,9 @@ bool Game::push_entities(u32 row, float width, float height) {
             w = player_width(ents_.pose[other]), h = player_height(ents_.pose[other]);
         } else {
             if (movers_[slot].kind != gp::kMoverLiving) continue;  // LivingEntity.isPushable; an armor stand is not
-            w = entity_type::kInfo[ents_.type[other]].width, h = entity_type::kInfo[ents_.type[other]].height;
+            if (UNLIKELY(movers_[slot].body.climbs)) continue;     // "... && !onClimbable()": a spider at a wall
+            const PoseSize size = size_of(other);                  // (a young one is the box it is now)
+            w = size.width, h = size.height;
         }
         if (!world::intersects(box, world::entity_box(ents_.x[other], ents_.y[other], ents_.z[other], w, h))) continue;
         if (UNLIKELY(dead_or_dying(other))) continue;  // isPushable: "isAlive() && ..."
@@ -581,7 +601,7 @@ bool Game::push_entities(u32 row, float width, float height) {
         push_scratch_.assign(cram_scratch_.begin(), cram_scratch_.end());
     }
     bool pushed = false;
-    const bool pushable = !dead_or_dying(row);
+    const bool pushable = !dead_or_dying(row) && !movers_[self].body.climbs;
     for (usize i = 0; i < touching; ++i) {
         const u32 slot = push_scratch_[i];
         const u32 other = ents_.by_slot(slot);
@@ -606,6 +626,7 @@ void Game::enter_push_grid(u32 slot, double x, double z, float width) {
     mv.gx = push_cell_of(x), mv.gz = push_cell_of(z);
     mv.cell = push_grid_.add(mv.gx, mv.gz, slot);
     mv.in_grid = true;
+    count_type(ents_.type[ents_.by_slot(slot)], 1);
     push_half_width_ = std::max(push_half_width_, width / 2.0f);
 }
 
@@ -615,6 +636,7 @@ void Game::leave_push_grid(u32 slot) {
     const u32 filler = push_grid_.remove(mv.gx, mv.gz, mv.cell);
     if (filler != ~0u) movers_[filler].cell = mv.cell;
     mv.in_grid = false;
+    if (const u32 row = ents_.by_slot(slot); row != kNone) count_type(ents_.type[row], -1);
 }
 
 void Game::move_in_push_grid(u32 slot, double x, double z) {

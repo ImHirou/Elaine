@@ -247,7 +247,10 @@ set(MC_GAME_SOURCES
   src/server/mobs.cpp
   src/server/goals_idle.cpp
   src/server/goals_animals.cpp
+  src/server/goals_attack.cpp
+  src/server/goals_target.cpp
   src/server/mob_animals.cpp
+  src/server/mob_monsters.cpp
   src/server/interact.cpp
   src/server/players.cpp
   src/server/saved_tags.cpp

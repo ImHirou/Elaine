@@ -258,8 +258,14 @@ FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the
 # and the wither fall slowly, a bat hangs, a vex passes through walls, a spider climbs what it
 # runs into). Their types are left where they are put, as before there was physics.
 OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Camel", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Shulker", "Squid",
-                "SulfurCube", "AbstractFish", "Blaze", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss", "Spider",
+                "SulfurCube", "AbstractFish", "Blaze", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss",
                 "Strider", "Turtle", "Player"}
+# ...and the one that climbs what it runs into, which is ported with its mind (gen_mobs.PORTED_MOBS: Spider).
+# Spider.onClimbable answers by a flag of its own - "setClimbing(horizontalCollision)" at the end of its tick - where
+# LivingEntity's asks the block it is in; and its makeStuckInBlock lets a cobweb be. phys::Body::climbs is that
+# flag, the game's to set (Game::spider_climbs); what LivingEntity.travel does of it is ported (handleOnClimbable,
+# and the 0.2 up at what it runs into), and recorded: a spider's walks up a wall (mob_probe.py walks()).
+WALL_CLIMBERS = {"Spider"}
 # ...and the one whose way is a line of its aiStep behind LivingEntity's, which is ported with it: what a tick
 # leaves of a fall. Chicken.aiStep: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
 # 0.6, 1.0))" - the class is entered in gen_mobs.PORTED_MOBS (its aiStep: "ported"), and the fall is recorded: a
@@ -664,11 +670,12 @@ struct Shape {
         threshold = float(eye) if set(chain) & EYE_HIGH_JUMP_THRESHOLD else (0.4 if float(eye) >= 0.4 else 0.0)
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
         kept = next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0)
+        climber = bool(set(chain) & WALL_CLIMBERS)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
-                                                   control, splash, source, kept)
+                                                   control, splash, source, kept, climber)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -695,6 +702,7 @@ struct Shape {
     double control_in_water;    // ...while it is in water (a frog floats up)
     double control_off_ground;  // ...while it is not on the ground (a drowned sinks, and falls faster)
     double fall_kept;      // what its aiStep leaves of the speed it falls with, a tick (a chicken: 0.6); 1: all of it
+    bool wall_climber;     // a Spider: it climbs what it ran into (its own onClimbable), and no cobweb holds it
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -702,10 +710,10 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept = rows[i]
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept, climber = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept)}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept)}, {'true' if climber else 'false'}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Following a path: net.minecraft.world.entity.ai.navigation of 26.3 - PathNavigation, and the kind
-// nearly every mob has, GroundPathNavigation - as arithmetic over a mob's mind (ai::Nav). No object a
-// kind: asking for a path, taking one, walking along it, giving it up.
+// nearly every mob has, GroundPathNavigation, with a spider's WallClimberNavigation, which is that one and three
+// lines - as arithmetic over a mob's mind (ai::Nav). No object a kind: asking for a path, taking one, walking
+// along it, giving it up. (WallClimberNavigation.moveTo(entity, speed), which goes for an entity it has no path
+// to, is not here: no goal of a spider asks it - an attack's is moveTo(entity, reach, speed).)
 // docs/conventions/pathfinding.md, "A path, and whose it is" and "Following one", is the rule of this file.
 //
 // Which path a mob keeps is vanilla's rule and is seen: asked again for where it is already going it is
@@ -21,6 +23,9 @@ struct NavEnv {
     PathPool& pool;
     i64 game_time;         // Level.getGameTime()
     bool capture = false;  // an operator is subscribed to entity_paths: a search keeps what it looked at (Path::debug)
+    // Level.canSeeSky(pos), for a navigation that avoids the sun (GroundPathNavigation.trimPath): the game's to answer.
+    bool (*sees_sky)(void* ctx, proto::BlockPos pos) = nullptr;
+    void* ctx = nullptr;
 };
 
 // What a search is told of the mob (NodeEvaluator's fields): its body, and what its navigation allows.
@@ -33,9 +38,16 @@ void nav_init(Nav& nav, double follow_range_base);
 void nav_update_max_visited(Nav& nav, const Self& self);
 // stop()
 ALWAYS_INLINE void nav_stop(Nav& nav, PathPool& pool) {
-    pool.drop(nav.path);
+    if (LIKELY(nav.path != nav.lent)) pool.drop(nav.path);  // (one a goal holds for its start is that goal's now)
     nav.path = nullptr;
 }
+// A goal keeps the path createPath answered it with until its start, which follows in the same look of its
+// selector (MeleeAttackGoal.path, AvoidEntityGoal.path): `path` may be the navigation's own, and the goals that
+// stop for this one must not give it back. nav_take: start has it - the navigation's to take or to drop.
+ALWAYS_INLINE void nav_lend(Nav& nav, Path* path) { nav.lent = path && path == nav.path ? path : nullptr; }
+ALWAYS_INLINE void nav_take(Nav& nav) { nav.lent = nullptr; }
+// PathNavigation.setSpeedModifier
+ALWAYS_INLINE void nav_set_speed(Nav& nav, double speed_modifier) { nav.speed_modifier = speed_modifier; }
 
 // GroundPathNavigation.createPath(pos, reachRange) - and of an entity: of the block it is in. Null where the
 // target's chunk is not loaded, the mob is below the world, or it cannot ask now (in the air). The path it
@@ -54,7 +66,9 @@ void nav_recompute(Mind& m, const Self& self, NavEnv& env);
 // shouldRecomputePath(pos): a block changed there - is that near the way it has left?
 bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos);
 // tick(): the recomputation that was put off, a node passed or the path given up (followThePath,
-// doStuckDetection), and the place to walk to handed to the move control.
+// doStuckDetection), and the place to walk to handed to the move control. A wall climber whose path is done
+// goes on for the place it was last asked a path to (WallClimberNavigation.tick), up whatever is in its way -
+// and that is all of its tick then.
 void nav_tick(Mind& m, const Self& self, NavEnv& env);
 // isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
 bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
