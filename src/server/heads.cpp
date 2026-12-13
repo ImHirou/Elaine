@@ -172,7 +172,9 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
     }
     // DecoratedPotBlockEntity.collectImplicitComponents: its sherds (and what it holds, below).
     if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) return read(kept_entry(keep, "sherds", doc));
-    if ((container || kind == block_kind::kBeacon) && type == comp::kCustomName) return read(kept_entry(keep, "CustomName", doc));
+    // (BeaconBlockEntity's and EnchantingTableBlockEntity's: its name)
+    if ((container || kind == block_kind::kBeacon || kind == block_kind::kEnchantingTable) && type == comp::kCustomName)
+        return read(kept_entry(keep, "CustomName", doc));
     if (kind == block_kind::kBeacon && type == comp::kLock) return read(kept_entry(keep, "lock", doc));
     // BaseContainerBlockEntity.collectImplicitComponents besides: its lock, if it has one ("lockKey.equals(NO_LOCK)":
     // none), and what it holds - ItemContainerContents.fromItems: up to the last stack that is one, the slots

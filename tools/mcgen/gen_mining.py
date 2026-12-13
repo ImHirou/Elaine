@@ -1241,6 +1241,12 @@ class LootCompiler:
         for k in range(0, len(mends), 24):
             o.append("    " + ", ".join(map(str, mends[k:k + 24])) + ",\n")
         o.append("};\n")
+        # EnchantmentMenu.getEnchantmentList: what an enchanting table offers out of - the tag
+        # EnchantmentTags.IN_ENCHANTING_TABLE in its order (selectEnchantment walks it so).
+        self.where = "the enchanting table"
+        table = self.enchantment_list("#minecraft:in_enchanting_table")
+        o.append(f"// EnchantmentTags.IN_ENCHANTING_TABLE in its order, as a row of kLists: what an enchanting table chooses from.\n"
+                 f"inline constexpr unsigned short kInEnchantingTable = {table};\n")
         return "".join(o)
 
     def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, entity_most: int, cfloat32, interact: dict,

@@ -847,6 +847,12 @@ PORTED_BLOCKS = {
     "PotentSulfurBlock": ("kPotentSulfur", "kPlaceRedstone", {
         "getMenuProvider", "onPlace", "triggerEvent", "updateShape", "animateTick", "createBlockStateDefinition",
         "getStateForPlacement"}),
+    # ---- the enchanting table (server/enchanting.cpp): its menu (useWithoutItem: EnchantmentMenu), whose offers are
+    # drawn from its player's seed and the bookshelves around it. Its block entity holds its name; the book that
+    # turns is the client's (getTicker). getMenuProvider and triggerEvent are BaseEntityBlock's.
+    "EnchantingTableBlock": ("kEnchantingTable", "kPlaceDefault", {
+        "getMenuProvider", "getShape", "isPathfindable", "triggerEvent", "useShapeForLightOcclusion", "useWithoutItem",
+        "animateTick"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -937,7 +943,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
-               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock"]
+               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1312,7 +1318,9 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.potent_sulfur.geyser_eruption", "block.potent_sulfur.geyser_continuous_eruption", "block.bell.use",
           "block.beacon.activate", "block.beacon.ambient", "block.beacon.deactivate", "block.beacon.power_select",
           "block.vault.insert_item", "block.vault.insert_item_fail", "block.vault.reject_rewarded_player",
-          "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item"]
+          "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item",
+          # (the enchanting table)
+          "block.enchantment_table.use"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 

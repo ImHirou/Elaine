@@ -1202,9 +1202,9 @@ def placement_rules(srv: Server):
     expect_ack(a, seq)
     assert mc.parse_section_blocks_update(b.expect("section_blocks_update")) == back
 
-    # A block whose placement needs behaviour that is not written yet (an enchanting table: its menu, its
-    # bookshelves) is not placed at all; the client is told what is really there.
-    give(a, 39, mc.ITEM["kEnchantingTable"])
+    # A block whose placement needs behaviour that is not written yet (a sculk shrieker: its game events, its
+    # warden) is not placed at all; the client is told what is really there.
+    give(a, 39, mc.ITEM["kSculkShrieker"])
     a.send("set_carried_item", struct.pack(">h", 3))
     seq += 1
     click(a, (8, -61, 12), 1, seq=seq)
@@ -6715,6 +6715,73 @@ def beacon_gives_effects(srv: Server):
 
 
 @test()
+def an_enchanting_table_enchants(srv: Server):
+    """An enchanting table's menu offers nothing for nothing, three costs and what each would give for an item that
+    may be enchanted - drawn from the seed of its player, which is nought for one that is new - more for the
+    bookshelves around it; an offer taken enchants the item, a book becoming an enchanted book, and costs a level and
+    a lapis a place of the offer, and the seed is another from then on (EnchantmentMenu, Player.enchantmentSeed)."""
+    a, put, hit, hold = block_start(srv)
+    table = (8, -60, 12)
+    put(table, "enchanting_table")
+    hold(0, "kDiamondSword", 1)
+    hold(1, "kLapisLazuli", 5)
+    hold(2, "kBook", 1)
+    change_mode(a, "gamemode survival")
+    run_command(a, "experience add Alice 30 levels")
+
+    def seed() -> str:
+        since = len(srv.read_log())
+        srv.console("data get entity Alice XpSeed")
+        head = "Alice has the following entity data: "
+        return srv.wait_log(head, since=since)[since:].split(head, 1)[1].splitlines()[0]
+    assert seed() == "0"
+    hit(table)
+    assert a.window and a.window["type"] == "kEnchantment" and a.window["title"] == {"translate": "container.enchant"}, a.window
+    nothing = {0: 0, 1: 0, 2: 0, 3: 0, 4: -1, 5: -1, 6: -1, 7: -1, 8: -1, 9: -1}
+    assert a.window["data"] == nothing, a.window["data"]
+    menu_click(a, 29, 0, QUICK_MOVE)        # the sword onto the table
+    menu_click(a, 30, 0, QUICK_MOVE)        # the lapis beside it
+    settle(a, ticks=2)
+    assert a.window["slots"][0] == plain("kDiamondSword") and a.window["slots"][1] == plain("kLapisLazuli", 5), a.window["slots"][:2]
+    offered = dict(a.window["data"])
+    assert offered[0] >= 1 and offered[4] >= 0 and offered[7] >= 1, offered   # (the first offer is never none)
+    # More shelves, more levels: the sword out and in again, for the menu to count them.
+    for x, z in ((6, 10), (7, 10), (8, 10), (9, 10), (10, 10), (6, 14), (7, 14), (8, 14), (9, 14), (10, 14)):
+        put((x, -60, z), "bookshelf")
+        put((x, -59, z), "bookshelf")
+    menu_click(a, 0, 0, QUICK_MOVE)         # (into the inventory from its far end: the last of the hotbar)
+    settle(a, ticks=2)
+    assert a.window["data"] == nothing and a.window["slots"][37] == plain("kDiamondSword"), a.window
+    menu_click(a, 37, 0, QUICK_MOVE)
+    settle(a, ticks=2)
+    assert a.window["data"][2] >= 30, a.window["data"]            # (fifteen shelves: the third costs thirty at least)
+    # The first offer: a level, a lapis, the sword enchanted - and the menu offers nothing for an enchanted sword.
+    a.send("container_button_click", varint(a.window["id"]) + varint(0))
+    settle(a, ticks=2)
+    sword = a.window["slots"][0]
+    assert sword[0] == I["kDiamondSword"] and sword[2], sword
+    assert a.window["slots"][1] == plain("kLapisLazuli", 4), a.window["slots"][1]
+    assert a.xp is not None and a.xp[2] == 29, a.xp
+    assert a.window["data"][0] == 0 and a.window["data"][4] == -1, a.window["data"]
+    assert seed() != "0"
+    # A book: an enchanted book, which stores what it was given.
+    menu_click(a, 0, 0, QUICK_MOVE)
+    menu_click(a, 31, 0, QUICK_MOVE)
+    settle(a, ticks=2)
+    assert a.window["data"][0] >= 1, a.window["data"]
+    a.send("container_button_click", varint(a.window["id"]) + varint(0))
+    settle(a, ticks=2)
+    book = a.window["slots"][0]
+    assert book[0] == I["kEnchantedBook"] and book[2], book
+    # A button the menu has none of does nothing; the menu gives what lies in it back as it closes.
+    a.send("container_button_click", varint(a.window["id"]) + varint(5))
+    close_window(a)
+    settle(a, ticks=2)
+    held = [s for s in a.slots[36:45] if s]
+    assert plain("kLapisLazuli", 3) in held and any(s[0] == I["kEnchantedBook"] for s in held), held
+
+
+@test()
 def vault_rewards_a_key(srv: Server):
     """A vault wakes for a player who comes near and shows an item of its table; its trial key is taken for what
     its table gives, which it throws out an item at a time; it rewards nobody twice, and goes back to sleep when
@@ -7414,8 +7481,8 @@ def command_blocks(srv: Server):
     assert run_command(a, "setblock 8 -60 11")["said"] == [failure(tr("command.unknown.command")), here("setblock 8 -60 11", 17)]
     assert run_command(a, "setblock 8 999 11 stone")["said"] == [failure(tr("argument.pos.outofworld"))]
     assert run_command(a, "setblock 100000 -60 11 stone")["said"] == [failure(tr("argument.pos.unloaded"))]
-    got = run_command(a, "setblock 8 -60 11 enchanting_table")
-    assert got["said"] == [failure("The block minecraft:enchanting_table is not supported by this server yet")] and not got["blocks"]
+    got = run_command(a, "setblock 8 -60 11 sculk_shrieker")
+    assert got["said"] == [failure("The block minecraft:sculk_shrieker is not supported by this server yet")] and not got["blocks"]
 
     # /fill: a 5 x 3 x 3 box, east of Alice.
     lo, hi = (10, -60, 10), (14, -58, 12)
@@ -13472,6 +13539,8 @@ def the_world_is_kept():
         srv.console('setblock 60 -60 40 structure_block[mode=save]{name:"house",mode:"SAVE",sizeX:4,author:"Alice"}')
         srv.console('setblock 62 -60 40 beacon{primary_effect:"minecraft:speed"}')
         srv.console('setblock 64 -60 40 vault{server_data:{rewarded_players:[[I;1,2,3,4]]}}')
+        # An enchanting table with a name.
+        srv.console('setblock 66 -60 40 enchanting_table{CustomName:"Desk"}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13563,6 +13632,7 @@ def the_world_is_kept():
         assert block_data(srv, (60, -60, 40), "name") == '"minecraft:house"' and block_data(srv, (60, -60, 40), "sizeX") == "4"
         assert block_data(srv, (62, -60, 40), "primary_effect") == '"minecraft:speed"'
         assert block_data(srv, (64, -60, 40), "server_data.rewarded_players") == "[[I; 1, 2, 3, 4]]"
+        assert block_data(srv, (66, -60, 40), "CustomName") == '"Desk"'
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.

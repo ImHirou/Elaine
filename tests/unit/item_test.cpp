@@ -1246,12 +1246,15 @@ TEST(ComponentCodec, StacksInStacksAndTheRestOfTheData) {
     EXPECT_EQ(through(comp::kLock, "{items:\"#no_such_tag\"}"), "malformed");
     EXPECT_EQ(through(comp::kLock, "{components:{damage:-1}}"), "malformed");
     EXPECT_EQ(through(comp::kLock, "{predicates:{damage:{}}}"), "unsupported");
+    // enchantable: {value: a positive int} - what an enchanting table asks of an item.
+    EXPECT_EQ(through(comp::kEnchantable, "{value:5}"), "{value:5}");
+    EXPECT_EQ(through(comp::kEnchantable, "{value:0}"), "malformed");
     // How many of the 122 are read (docs/architecture.md says so too).
     {
         base::ByteBuf scratch;
         u32 read = 0;
         for (u32 type = 0; type < comp::kCount; ++type) read += item::check_value(type, {}, scratch) != Verdict::kUnsupported;
-        EXPECT_EQ(read, 94u);
+        EXPECT_EQ(read, 95u);
     }
     // The three that only travel are no part of a tag.
     EXPECT_FALSE(item::has_codec(comp::kCreativeSlotLock) || item::has_codec(comp::kAdditionalTradeCost) ||

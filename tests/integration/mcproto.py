@@ -1131,7 +1131,8 @@ WINDOW_SLOTS = {"kGeneric9x3": 27, "kGeneric9x6": 54, "kFurnace": 3, "kSmoker": 
                 "kStonecutter": 2, "kLoom": 4, "kGrindstone": 3, "kSmithing": 4, "kCartographyTable": 3,
                 "kBrewingStand": 5,     # (BrewingStandMenu: three bottles, the reagent, the fuel)
                 "kLectern": 1,          # (LecternMenu: the book - and no slots of the inventory: NO_INVENTORY)
-                "kBeacon": 1}           # (BeaconMenu: the payment)
+                "kBeacon": 1,           # (BeaconMenu: the payment)
+                "kEnchantment": 2}      # (EnchantmentMenu: the item, the lapis)
 NO_INVENTORY = {"kLectern"}
 
 

@@ -206,6 +206,7 @@ set(MC_GAME_SOURCES
   src/server/game_master.cpp
   src/server/beacons.cpp
   src/server/vaults.cpp
+  src/server/enchanting.cpp
   src/server/cauldrons.cpp
   src/server/anvil.cpp
   src/server/brushing.cpp
@@ -448,6 +449,7 @@ if(MC_TESTS)
       tests/unit/physics_test.cpp
       tests/unit/path_test.cpp
       tests/unit/walk_test.cpp
+      tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp

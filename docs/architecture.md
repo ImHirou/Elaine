@@ -771,7 +771,7 @@ what it cannot vouch for. Read today:
   effects, fireworks and firework explosions, instruments, painting variants, banner patterns,
   the song of a disc (all four by registry reference only), block state, tooltip display, dyed colour, map id, item
   model, tooltip style, note block sound, ominous bottle amplifier, glider, waxed, the dye and
-  collar colours;
+  collar colours, what an item is worth to an enchanting table (`enchantable`);
 - text: custom name, item name, lore, the pages and title of books, the lines of a sign - each
   a text component, read and written by `text::transcode` (below);
 - tags: custom data, bucket entity data, entity data and block entity data - compounds, kept as
@@ -800,7 +800,7 @@ what it cannot vouch for. Read today:
   read by a port of their Codec and kept as that Codec and vanilla's tag writer put them out
   again (`item::tag_component`: every compound in the order of its HashMap).
 
-That is 94 of the 122. Not read: the behaviour components - what an item *does* (food,
+That is 95 of the 122. Not read: the behaviour components - what an item *does* (food,
 consumable, tool, weapon, equippable, attribute modifiers - an item's own of these, and of what a
 spear and a shield are made of, are tables the server reads, a stack's own is refused; death
 protection, what it may be placed on or break, what it is as fuel or compost...) - which wait for the behaviour; a registry

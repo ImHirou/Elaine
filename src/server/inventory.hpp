@@ -169,6 +169,8 @@ class Menu {
         kBrewing,
         kLectern,  // (LecternMenu: one slot, the book, and no slots of the inventory at all)
         kBeacon,   // (BeaconMenu: the payment - the menu's own, as a station's inputs are - and the beacon's three numbers)
+        // (EnchantmentMenu: the item and the lapis - the menu's own - and ten numbers of its own: server/enchanting.hpp)
+        kEnchantment,
         kStonecutter,
         kLoom,
         kGrindstone,
@@ -183,6 +185,7 @@ class Menu {
         Containers c = {};
         i32 level = 0;  // Player.experienceLevel: what an anvil's result may cost
         const MenuWorld* w = nullptr;
+        u32 shelves = 0;  // of an open EnchantmentMenu: the bookshelves around its table (Game::enchanting_shelves)
     };
 
     Inventory inv;
@@ -217,6 +220,19 @@ class Menu {
     }
     // BeaconMenu.paymentSlot: what was paid with, while the menu is open.
     ItemStack& payment() { return table_[0]; }
+    // An EnchantmentMenu that opens: its seed is the player's, and nothing is offered yet (its costs 0, its clues
+    // -1: the DataSlots as the constructor leaves them).
+    void open_enchantment(i32 seed);
+    // ...its two slots (the item, the lapis) and its ten numbers (enchanting::kCost ..).
+    ItemStack& enchant_slot(u32 i) { return table_[i]; }
+    i32* enchant_numbers() { return enchant_; }
+    // Container.setItem of its two: the stack, then slotsChanged.
+    void set_enchant_slot(u32 i, ItemStack s, const Ctx& cx) {
+        table_[i] = std::move(s);
+        enchant_changed(cx);
+    }
+    // EnchantmentMenu.slotsChanged: what the item in it is offered now (server/enchanting.hpp).
+    void enchant_changed(const Ctx& cx);
     static constexpr u32 kCrafterData = 10;
     // ServerPlayer.doCloseContainer: AbstractContainerMenu.removed of the open menu - the cursor
     // (and a crafting grid) go back into the inventory, or out into the world - after which the
@@ -304,7 +320,9 @@ class Menu {
         kReagent,
         kBrewFuel,
         kBook,
-        kPayment  // BeaconMenu.PaymentSlot
+        kPayment,      // BeaconMenu.PaymentSlot
+        kEnchantItem,  // EnchantmentMenu's first slot: one item - its container's setChanged is the menu's slotsChanged
+        kLapis         // ...and its second: lapis lazuli
     };
 
     // What one AbstractContainerMenu has of its own: what its client holds, where it is in a
@@ -381,6 +399,7 @@ class Menu {
     // A station's one DataSlot: the recipe chosen at a stonecutter, the pattern at a loom (-1: none), whether a
     // smithing table's three make nothing (hasRecipeError). A DataSlot begins at 0.
     i32 data_ = 0;
+    i32 enchant_[10] = {};                       // an open EnchantmentMenu's ten DataSlots (enchanting::kCost ..)
     u16 station_item_ = 0;                       // StonecutterMenu.input: the item its recipes were listed for
     u16 patterns_[item::kMaxLoomPatterns] = {};  // LoomMenu.selectablePatterns
     u8 pattern_count_ = 0;

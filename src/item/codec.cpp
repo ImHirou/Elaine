@@ -903,6 +903,12 @@ Verdict from(u32 type, Tag t, Out& out) {
             out.varint(static_cast<u32>(v));
             return kOk;
         }
+        case component::kEnchantable: {  // Enchantable.CODEC: {value: ExtraCodecs.POSITIVE_INT}
+            i32 v;
+            if (t.type != nbt::kCompound || !as_int(t.get("value"), v) || v <= 0) return kBad;
+            out.varint(static_cast<u32>(v));
+            return kOk;
+        }
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed: return t.type == nbt::kCompound ? kOk : kBad;  // Unit.CODEC: a map, of whatever
@@ -1390,6 +1396,11 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         case component::kRepairCost:
         case component::kOminousBottleAmplifier:
         case component::kMapId: w.put_int(name, static_cast<i32>(in.varint())); break;
+        case component::kEnchantable:
+            w.begin_compound(name);
+            w.put_int("value", static_cast<i32>(in.varint()));
+            w.end_compound();
+            break;
         case component::kUnbreakable:
         case component::kGlider:
         case component::kWaxed:

@@ -68,6 +68,9 @@ MENU = {"container_set_content", "container_set_slot", "set_cursor_item", "set_p
         "container_set_data", "open_screen"}
 # What a chest of any kind and a barrel are heard as: at a pitch that is drawn.
 LID_SOUNDS = {v for k, v in mc.SOUND.items() if k.startswith(("kBlockChest", "kBlockCopperChest", "kBlockBarrel", "kBlockEnderChest"))}
+# ...and an enchanting table that is used: "level.getRandom().nextFloat() * 0.1f + 0.9f".
+RANDOM_PITCH = LID_SOUNDS | {mc.SOUND["kBlockEnchantmentTableUse"]}
+ENCHANTMENT_MENU = mc.MENUS["kEnchantment"]
 WORLD = {"block_update", "section_blocks_update", "block_event", "sound", "explode", "block_entity_data", "level_event"}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "move_entity_pos", "move_entity_pos_rot", "entity_position_sync",
           "set_entity_motion", "swing_animation", "bundle_delimiter"}
@@ -75,7 +78,8 @@ TNT, ITEM_ENTITY = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"]
 
 
 class Prober(Actor):
-    logged = MENU | WORLD | ENTITY | {"disconnect", "update_recipes"}
+    # (system_chat: what /data says of a bot's enchanting seed, for the vectors - not compared)
+    logged = MENU | WORLD | ENTITY | {"disconnect", "update_recipes", "system_chat"}
 
     def __init__(self, port: int, name: str):
         super().__init__(port, name)
@@ -411,7 +415,77 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         step("...and haste besides, with nothing paid: the screen of no vanilla client sends it - B is sent away",
              lambda: b.c.send("set_beacon", effect("kHaste") + b"\x01" + varint(mc.EFFECT["kHaste"])), ticks=3)
 
-    parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern, "beacon": beacon}
+    def enchanting() -> None:
+        # Two bots that are new: the seed of each is nought on either server (Player's constructor), and so are the
+        # offers - for every item and every count of bookshelves - and the one enchantment each makes. What the seed
+        # is after that is each server's own draw: the steps behind it are vectors, not compared (emit-enchanting).
+        table = at(0, 1, 3)
+        console = lambda line: lock.console(line)   # noqa: E731
+        setblock = lambda dx, dy, dz, what: console("setblock {} {} {} minecraft:{}".format(*at(dx, dy, dz), what))  # noqa: E731
+        items = ["kDiamondSword", "kBow", "kIronPickaxe", "kGoldenHelmet", "kTrident", "kCrossbow", "kBook", "kStick"]
+
+        def take() -> None:
+            for bot in (a, b):
+                for slot in range(9, 45):
+                    bot.give(slot, None)
+            for i, item in enumerate(items):
+                b.give(36 + i, item)
+            b.give(44, "kLapisLazuli", 2)
+            a.give(36, "kBook")
+            a.give(37, "kLapisLazuli", 3)
+        step("the console sets an enchanting table; the bots take what they enchant",
+             lambda: (setblock(0, 1, 3, "enchanting_table"), take()))
+        # (Thirty-one: a fifth level is heard - if the player is a hundred of its ticks older than its last one, which
+        # under the lockstep is each server's.)
+        step("both in survival with thirty-one levels", lambda: [console(line) for line in (
+            f"gamemode survival {name_b}", f"gamemode survival {name_a}", f"experience add {name_b} 31 levels",
+            f"experience add {name_a} 31 levels")])
+        step("B opens the table: nothing offered, its seed nought", lambda: (b.select(0), b.use(table)), ticks=3)
+        for i, item in enumerate(items):
+            step(f"B shift-clicks its {item[1:]} onto the table: what it is offered", lambda i=i: b.wclick(29 + i, 0, QUICK_MOVE))
+            step("...and back", lambda: b.wclick(0, 0, QUICK_MOVE))
+        step("a stick that is not there to shift-click: the table takes one item at a time", lambda: b.wclick(36, 0, QUICK_MOVE))
+
+        def shelves(n: int) -> None:
+            # The far row at the bottom, the far row at the top, then the sides - as many as `n`.
+            places = [(x, 1, 5) for x in range(-2, 3)] + [(x, 2, 5) for x in range(-2, 3)] + \
+                     [(x, y, z) for z in (2, 3, 4) for x in (-2, 2) for y in (1, 2)]
+            for k, (x, y, z) in enumerate(places):
+                setblock(x, y, z, "bookshelf" if k < n else "air")
+        for n in (1, 6, 15, 22):
+            step(f"{n} bookshelves; the sword back onto the table", lambda n=n: (shelves(n), b.wclick(29, 0, QUICK_MOVE)))
+            step(f"...the book with {n}", lambda: (b.wclick(0, 0, QUICK_MOVE), b.wclick(35, 0, QUICK_MOVE)))
+            step("...and the book back", lambda: b.wclick(0, 0, QUICK_MOVE))
+        step("a torch between a shelf and the table: that shelf is no shelf", lambda: (
+            setblock(-1, 1, 4, "torch"), b.wclick(29, 0, QUICK_MOVE)))
+        step("...and it gone", lambda: (b.wclick(0, 0, QUICK_MOVE), setblock(-1, 1, 4, "air"), b.wclick(29, 0, QUICK_MOVE)))
+        step("B takes the third offer without lapis: nothing", lambda: button(2))
+        step("B shift-clicks its two lapis beside the sword", lambda: b.wclick(37, 0, QUICK_MOVE))
+        step("...the third offer wants three: nothing", lambda: button(2))
+        step("...an offer there is none of: nothing", lambda: button(3))
+        step("B takes the second offer: two levels, two lapis, the sword enchanted, the table heard", lambda: button(1))
+        step("A opens the table too, and lays its book and lapis on it", lambda: (
+            a.select(0), a.use(table), lock.sync(), a.wclick(29, 0, QUICK_MOVE), a.wclick(30, 0, QUICK_MOVE)), ticks=3)
+        step("A takes the first offer: its book becomes an enchanted book", lambda: a.c.send(
+            "container_button_click", varint(a.window) + varint(0)))
+        step("both close: what is on their tables comes back", lambda: (a.close(), b.close()))
+        # ---- vectors: B, an operator in creative mode now, asks its seed and takes an offer, again and again. The
+        # offers and what they give are drawn from a seed each server draws for itself: not compared - what vanilla
+        # did is what tests/unit/enchanting_test.cpp holds this server's arithmetic to (emit-enchanting).
+        step("vectors: B an operator in creative", lambda: (console(f"op {name_b}"), console(f"gamemode creative {name_b}")))
+        step("vectors: B opens the table", lambda: b.use(table), ticks=3)
+        cases = [("kDiamondSword", 0, 0), ("kBook", 0, 1), ("kBow", 22, 2), ("kIronPickaxe", 3, 1), ("kGoldenHelmet", 8, 2),
+                 ("kTrident", 15, 0), ("kCrossbow", 22, 1), ("kBook", 22, 2), ("kDiamondChestplate", 5, 2),
+                 ("kFishingRod", 12, 1), ("kBook", 7, 0), ("kNetheriteAxe", 22, 2), ("kGoldenSword", 22, 1),
+                 ("kBook", 15, 1), ("kMace", 10, 2), ("kLeatherBoots", 2, 0), ("kDiamondHoe", 22, 2), ("kBook", 4, 2)]
+        for item, n, option in cases:
+            step(f"vectors: {item} {n} {option}", lambda item=item, n=n, option=option: (
+                shelves(n), b.give(36, item), b.give(37, None), b.c.send("chat_command", mc.mc_str("data get entity @s XpSeed")),
+                lock.sync(), b.wclick(29, 0, QUICK_MOVE), lock.sync(), button(option), lock.sync(), b.wclick(0, 0, QUICK_MOVE)))
+        step("vectors: B closes", b.close)
+
+    parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern, "beacon": beacon,
+             "enchanting": enchanting}
     if only:                    # the parts that are played by themselves, where the bots stand
         for word, part in parts.items():
             if any(word in asked for asked in only):
@@ -618,6 +692,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
     kinds: dict[int, str] = {}     # entity id -> "tnt1", "item3"
     counts = {"tnt": 0, "item": 0}
     out = {}
+    menu = None     # the type of the menu open last
     for st in rec["steps"]:
         rows = []
         blocks, items = {}, []
@@ -625,7 +700,16 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
             r = mc.Reader(bytes.fromhex(hexdata))
             if name in ("container_set_content", "container_set_slot", "set_cursor_item", "set_player_inventory"):
                 rows.append((name, _stacks(name, r)))
-            elif name in ("container_close", "container_set_data", "open_screen"):
+            elif name == "open_screen":
+                r.varint()
+                menu = r.varint()
+                rows.append((name, hexdata))
+            elif name == "container_set_data":
+                window, index, value = r.varint(), r.i16(), r.i16()
+                # An enchanting table's seed, once its player has enchanted something: each server's draw.
+                drawn = menu == ENCHANTMENT_MENU and index == 3 and value != 0
+                rows.append((name, f"{window} {index} {'(drawn)' if drawn else value}"))
+            elif name == "container_close":
                 rows.append((name, hexdata))
             elif name == "block_update":
                 pos, state = mc.parse_block_update(r)
@@ -640,7 +724,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 sound, source = r.varint() - 1, r.varint()
                 pos = tuple(v / 8 - o for v, o in zip((r.i32(), r.i32(), r.i32()), origin))
                 volume, pitch = r.f32(), r.f32()
-                random_pitch = sound in LID_SOUNDS
+                random_pitch = sound in RANDOM_PITCH
                 text = f"{sound} source {source} at {pos} volume {volume} pitch {'0.9..1' if random_pitch and 0.9 <= pitch < 1 else pitch}"
                 # Only the sounds this server makes at all: a flat world is full of slimes, players
                 # have footsteps, and a placed block is heard (docs/architecture.md lists those).
@@ -736,6 +820,8 @@ def diff(path_ref: str, path_ours: str) -> int:
         print(f"################ what {who} is told (left: {path_ref}, right: {path_ours})")
         left, right = _normalise(ref, who), _normalise(ours, who)
         for step in left:
+            if step.startswith("vectors:"):     # (each server's own seeds: emit-enchanting)
+                continue
             x, y = left[step], right.get(step, [])
             notes = [r[1] for r in x + y if r[0] == "  (not compared)"]
             x = [r for r in x if r[0] != "  (not compared)"]
@@ -752,7 +838,62 @@ def diff(path_ref: str, path_ours: str) -> int:
     return different
 
 
+def emit_enchanting(path_ref: str, out_path: str) -> None:
+    """What a vanilla server's enchanting table offered and gave for the seeds it drew: the steps "vectors: <item>
+    <shelves> <option>" of B. Each: the seed /data said, then the ten numbers of the menu as they stood when the item
+    lay on the table, then the stack the offer made of it. (A number is sent when it changes: what B's screen holds is
+    every one sent before.)"""
+    rec = json.load(open(path_ref))
+    out = bytearray(b"ENCHVEC1")
+    cases = []
+    data: dict[int, int] = {}       # B's screen: the numbers as they stand
+    for st in rec["steps"]:
+        vector = st["step"].startswith("vectors: ") and not st["step"].endswith(("creative", "table", "closes"))
+        seed, offered, made = None, None, None
+        item = shelves = option = None
+        if vector:
+            item, shelves, option = st["step"][len("vectors: "):].split()
+        for name, hexdata in st["B"]:
+            r = mc.Reader(bytes.fromhex(hexdata))
+            if name == "open_screen":
+                data = {}
+            elif name == "system_chat" and vector and seed is None:
+                said = r.nbt()      # ("[Server: Changed the block ...]" too: B is an operator)
+                if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
+                    value = said["with"][1]     # NbtUtils.toPrettyComponent: the number, gold, in a text of nothing
+                    seed = int(value["extra"][0]["text"] if isinstance(value, dict) else value)
+            elif name == "container_set_data":
+                r.varint()
+                index, value = r.i16(), r.i16()
+                data[index] = value
+            elif name == "container_set_slot" and vector:
+                r.varint(), r.varint()
+                slot = r.i16()
+                stack = mc.read_item(r)
+                # The item enchanted (or a book made an enchanted book): what was offered stood just before.
+                if slot == 0 and stack and offered is None and (stack[0] != ITEM[item] or stack[2]):
+                    offered = dict(data)
+                if slot == 0 and stack and stack[2]:
+                    made = stack
+        if not vector:
+            continue
+        if seed is None or made is None or offered is None:
+            raise SystemExit(f"{st['step']}: no seed, no offer or no enchanted stack was recorded")
+        enchantments = made[2].get("kStoredEnchantments") or made[2].get("kEnchantments") or {}
+        cases.append((seed, ITEM[item], int(shelves), int(option), [offered.get(i, 0) for i in range(10)], enchantments))
+    out += struct.pack("<I", len(cases))
+    for seed, item, shelves, option, numbers, enchantments in cases:
+        out += struct.pack("<iHBB", seed, item, shelves, option) + struct.pack("<10i", *numbers)
+        out += struct.pack("<B", len(enchantments)) + b"".join(struct.pack("<HB", e, lv) for e, lv in sorted(enchantments.items()))
+    Path(out_path).write_bytes(out)
+    print(f"{len(cases)} enchantings, {len(out)} bytes -> {out_path}")
+
+
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "emit-enchanting":
+        root = Path(__file__).resolve().parents[2]
+        emit_enchanting(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else str(root / "tests" / "unit" / "data" / "enchanting.bin"))
+        return 0
     if len(sys.argv) >= 4 and sys.argv[1] == "record":
         if len(sys.argv) < 7:
             raise SystemExit("record <port> <out.json> <name A> <name B> <console>: the console keeps the servers in step - compare.py has one")

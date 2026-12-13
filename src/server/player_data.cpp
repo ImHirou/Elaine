@@ -76,6 +76,7 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         item::write_untrusted(out, pearl.item);
     }
     for (const ItemStack& s : d.ender) item::write_untrusted(out, s);
+    out.commit(proto::put_be32(out.reserve(4), static_cast<u32>(d.enchant_seed)));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -234,6 +235,7 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
             if (v == item::Verdict::kUnsupported) s = {};
         }
     }
+    out.enchant_seed = version >= 11 ? static_cast<i32>(r.be32()) : 0;
     return r.done();
 }
 

@@ -277,6 +277,9 @@ class Game {
         static constexpr i32 kXpUnsent = -1;
         i32 sent_xp = -99999999;
         u8 take_xp_delay = 0;  // Player.takeXpDelay: the ticks until it takes another orb
+        // Player.enchantmentSeed (XpSeed): what an enchanting table's offers are drawn from - 0 for a player that is
+        // new, another of its random source's after every enchantment (server/enchanting.cpp).
+        i32 enchant_seed = 0;
         // ---- its arm (server/combat.cpp). Player.attackStrengthTicker is `ticks - attack_reset`: the
         // tick the arm last began to rest in - a punch, a hit, another item in the hand.
         u32 attack_reset = 0;
@@ -572,7 +575,9 @@ class Game {
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {
-        return {players_[pi].instabuild(), effects_, containers(players_[pi]), players_[pi].xp.level, &menu_world_};
+        const Player& p = players_[pi];
+        return {p.instabuild(), effects_,     containers(p),
+                p.xp.level,     &menu_world_, p.menu.kind() == Menu::Kind::kEnchantment ? enchanting_shelves(p.open_pos) : 0u};
     }
     // Something changed, or may have, in a player's inventory.
     void touch_inventory(u32 pi) { dirty_[pi] |= kMenuDirty | kEquipDirty; }
@@ -1430,7 +1435,8 @@ class Game {
                kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kSculkCatalyst ||
                kind == proto::gen::block_kind::kBrushable || kind == proto::gen::block_kind::kPotentSulfur ||
                kind == proto::gen::block_kind::kBell || kind == proto::gen::block_kind::kBeacon ||
-               kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind);
+               kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind) ||
+               kind == proto::gen::block_kind::kEnchantingTable;
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1961,6 +1967,14 @@ class Game {
     void tick_beacons();
     Used use_beacon(u32 pi, proto::BlockPos pos, u32 hand);
     void on_set_beacon(u32 pi, const proto::sb::SetBeacon& s);
+    // ---- the enchanting table (server/enchanting.cpp): a Gadget whose kept tag is its name
+    u32 enchanting_shelves(proto::BlockPos pos) const;
+    Used use_enchanting_table(u32 pi, proto::BlockPos pos, u32 hand);
+    void enchanting_table_from_stack(proto::BlockPos pos, const ItemStack& stack);
+    void enchant_button(u32 pi, i32 id);
+    // EnchantingTableBlockEntity.loadAdditional: its name, and its components (`with_components`; else `components`).
+    static bool read_enchanting_tag(nbt::Tag tag, bool with_components, nbt::Tag components, base::ByteBuf& keep,
+                                    std::string& why);
     std::vector<Beacon> beacons_;  // every beacon in the world: walked every tick (kNone: one that is gone)
     // ---- the vault (server/vaults.cpp): a Gadget, and an entry of vaults_
     Vault* vault_of(u32 gadget);
@@ -2564,7 +2578,7 @@ class Game {
     std::vector<u8> title_stations_[kStationCount];
     std::vector<u8> title_chest_, title_double_chest_, title_furnace_, title_crafting_, title_anvil_, title_barrel_,
         title_smoker_, title_blast_furnace_, title_hopper_, title_dropper_, title_dispenser_, title_crafter_, title_shulker_box_,
-        title_ender_chest_, title_brewing_, title_lectern_, title_beacon_;
+        title_ender_chest_, title_brewing_, title_lectern_, title_beacon_, title_enchanting_;
     base::ByteBuf recipes_frame_;
 
     // Primed TNT, by slot: what an explosion looks through for others to push.

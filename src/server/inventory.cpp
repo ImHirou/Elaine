@@ -8,6 +8,7 @@
 #include "item/recipes.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
+#include "server/enchanting.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -158,10 +159,11 @@ i32 Menu::inventory_base() const {
         case Kind::kCartography: return 3;
         case Kind::kLoom:
         case Kind::kSmithing: return 4;
-        case Kind::kBrewing: return 5;  // BrewingStandMenu.INV_SLOT_START
-        case Kind::kLectern: return 1;  // (LecternMenu has no inventory slots: slot_count)
-        case Kind::kBeacon: return 1;   // BeaconMenu.INV_SLOT_START
-        default: return 10;             // CraftingMenu.INV_SLOT_START
+        case Kind::kBrewing: return 5;      // BrewingStandMenu.INV_SLOT_START
+        case Kind::kLectern: return 1;      // (LecternMenu has no inventory slots: slot_count)
+        case Kind::kBeacon: return 1;       // BeaconMenu.INV_SLOT_START
+        case Kind::kEnchantment: return 2;  // (EnchantmentMenu: its two, then the inventory's)
+        default: return 10;                 // CraftingMenu.INV_SLOT_START
     }
 }
 
@@ -183,6 +185,7 @@ Menu::SlotKind Menu::kind_of(i32 slot) const {
     if (kind_ == Kind::kBrewing) return slot < 3 ? SlotKind::kBottle : slot == 3 ? SlotKind::kReagent : SlotKind::kBrewFuel;
     if (kind_ == Kind::kLectern) return SlotKind::kBook;
     if (kind_ == Kind::kBeacon) return SlotKind::kPayment;
+    if (kind_ == Kind::kEnchantment) return slot == 0 ? SlotKind::kEnchantItem : SlotKind::kLapis;
     if (kind_ == Kind::kFurnace)
         return slot == static_cast<i32>(Furnace::kInput)  ? SlotKind::kInput
                : slot == static_cast<i32>(Furnace::kFuel) ? SlotKind::kFuel
@@ -212,6 +215,7 @@ ItemStack& Menu::at(i32 slot) {
         case Kind::kBrewing:
         case Kind::kLectern: return c_.chest[0][slot];
         case Kind::kBeacon: return table_[0];
+        case Kind::kEnchantment: return table_[slot];
         case Kind::kCrafting: return slot == 0 ? table_result_ : table_[slot - 1];
         default: return slot == inventory_base() - 1 ? table_result_ : table_[slot];  // a station: its inputs, its result
     }
@@ -227,7 +231,10 @@ i32 Menu::slot_of(u32 index) {
 // (ArmorSlot, and BrewingStandMenu.PotionSlot: one to a slot.)
 u32 Menu::slot_limit(i32 slot) const {
     const SlotKind kind = kind_of(slot);
-    return kind == SlotKind::kArmor || kind == SlotKind::kBottle || kind == SlotKind::kPayment ? 1 : kContainerLimit;
+    // (EnchantmentMenu's first slot: "getMaxStackSize() { return 1; }")
+    return kind == SlotKind::kArmor || kind == SlotKind::kBottle || kind == SlotKind::kPayment || kind == SlotKind::kEnchantItem
+               ? 1
+               : kContainerLimit;
 }
 
 u32 Menu::max_for(i32 slot, const ItemStack& s) const {
@@ -262,6 +269,7 @@ bool Menu::may_place(i32 slot, const ItemStack& s) const {
         case SlotKind::kArmor: return s.equip_slot() == armor_slot(slot) && s.players_may_wear();
         case SlotKind::kFuel: return item::is_fuel(s) || s.item() == gen::item::kBucket;  // FurnaceFuelSlot
         case SlotKind::kPayment: return item::is_beacon_payment(s.item());                // BeaconMenu.PaymentSlot
+        case SlotKind::kLapis: return s.item() == gen::item::kLapisLazuli;                // "itemStack.is(Items.LAPIS_LAZULI)"
         case SlotKind::kBottle: return item::potion_input(s);         // PotionSlot: PotionIngredient.isPotionInput
         case SlotKind::kReagent: return item::brewing_reagent(s);     // IngredientsSlot: RecipePropertySet.BREWING_REAGENTS
         case SlotKind::kBrewFuel: return item::brewing_fuel(s) != 0;  // FuelSlot: "itemStack.has(BREWING_FUEL)"
@@ -315,6 +323,11 @@ void Menu::set(i32 slot, ItemStack s, const Ctx& cx) {
             at(slot) = std::move(s);
             station_changed(cx);
             break;
+        case SlotKind::kEnchantItem:
+        case SlotKind::kLapis:  // ...and EnchantmentMenu's
+            at(slot) = std::move(s);
+            enchant_changed(cx);
+            break;
         case SlotKind::kStationOut:
             at(slot) = std::move(s);
             // Slot.set ends in container.setChanged(), and two result containers tell their menus: a smithing
@@ -351,6 +364,7 @@ ItemStack Menu::remove(i32 slot, u32 amount, const Ctx& cx) {
     if (kind == SlotKind::kCraft && !taken.empty()) grid_changed(cx);         // TransientCraftingContainer.removeItem
     if (kind == SlotKind::kCombine && !taken.empty()) anvil_changed(cx);      // SimpleContainer.removeItem: setChanged
     if (kind == SlotKind::kStationIn && !taken.empty()) station_changed(cx);  // ...of a station's inputs as well
+    if ((kind == SlotKind::kEnchantItem || kind == SlotKind::kLapis) && !taken.empty()) enchant_changed(cx);
     return taken;
 }
 
@@ -526,6 +540,7 @@ bool Menu::move_to(ItemStack& stack, i32 first, i32 end, bool backwards, const C
             // setChanged does nothing).
             if (grew && kind_of(dest) == SlotKind::kCombine) anvil_changed(cx);
             if (grew && kind_of(dest) == SlotKind::kStationIn) station_changed(cx);
+            if (grew && (kind_of(dest) == SlotKind::kEnchantItem || kind_of(dest) == SlotKind::kLapis)) enchant_changed(cx);
         }
     }
     if (!stack.empty()) {  // ...then into the first empty slot that takes it
@@ -624,6 +639,22 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
             else
                 moved = move_to(stack, 1, hotbar, false, cx);
             break;
+        case Kind::kEnchantment:
+            // EnchantmentMenu.quickMoveStack: its two out into the inventory from the far end; lapis onto the lapis;
+            // anything else one at a time onto the table, where nothing lies - and nowhere else.
+            if (slot < 2) {
+                moved = move_to(stack, base, end, true, cx);
+            } else if (stack.item() == gen::item::kLapisLazuli) {
+                moved = move_to(stack, 1, 2, true, cx);
+            } else if (table_[0].empty() && may_place(0, stack)) {
+                ItemStack single = stack.with_count(1);
+                stack.shrink(1);
+                set_by_player(0, std::move(single), cx);
+                moved = true;
+            } else {
+                moved = false;
+            }
+            break;
         case Kind::kAnvil:  // ItemCombinerMenu: the result and what is on the anvil into the inventory, the rest onto it
             if (slot == 2)
                 moved = move_to(stack, base, end, true, cx);
@@ -687,6 +718,8 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
         anvil_changed(cx);  // "slot.setChanged()"
     } else if (kind_of(slot) == SlotKind::kStationIn) {
         station_changed(cx);  // "slot.setChanged()"
+    } else if (kind_of(slot) == SlotKind::kEnchantItem || kind_of(slot) == SlotKind::kLapis) {
+        enchant_changed(cx);
     }
     if (kind_ == Kind::kChest) return clicked;
     if (left == clicked.count()) return {};
@@ -995,6 +1028,22 @@ void Menu::cartography_changed(const Ctx& cx) {
     if (!matches(result, table_result_)) table_result_ = std::move(result);
 }
 
+// ---------------------------------------------------------------------------- the enchanting table
+
+void Menu::open_enchantment(i32 seed) {
+    for (u32 i = 0; i < 3; ++i)
+        enchant_[enchanting::kCost + i] = 0, enchant_[enchanting::kClue + i] = -1, enchant_[enchanting::kClueLevel + i] = -1;
+    enchant_[enchanting::kSeed] = seed;
+}
+
+// EnchantmentMenu.slotsChanged: of its container, whichever of the two changed. (Its broadcastChanges, in the branch of
+// an item that may be enchanted, finds nothing to send that the click or the button would not send anyway: a click
+// holds it back, and the button's slotsChanged are of an item enchanted already - Game::enchant_button.)
+void Menu::enchant_changed(const Ctx& cx) {
+    if (kind_ != Kind::kEnchantment) return;
+    enchanting::offers(table_[0], enchant_[enchanting::kSeed], cx.shelves, enchant_);
+}
+
 bool Menu::button(i32 id, const Ctx& cx) {
     c_ = cx.c;
     if (kind_ == Kind::kStonecutter) {
@@ -1065,6 +1114,9 @@ void Menu::close(const Ctx& cx) {
         for (ItemStack& in : anvil_) inv.place_back(in.take(), cx.creative, cx.fx);
         anvil_result_ = {};
     }
+    // EnchantmentMenu.removed: clearContainer(enchantSlots) - the item and the lapis back into the inventory.
+    if (kind_ == Kind::kEnchantment)
+        for (u32 k = 0; k < 2; ++k) inv.place_back(table_[k].take(), cx.creative, cx.fx);
     // BeaconMenu.removed: "player.drop(paymentSlot.remove(...), false)" - the payment is thrown out, not put back.
     if (kind_ == Kind::kBeacon && !table_[0].empty()) cx.fx.push_back(Effect::drop(table_[0].take(), false, false));
     // inventoryMenu.transferState(containerMenu): both menus show the inventory's 36 slots, and
@@ -1101,6 +1153,7 @@ void Menu::leave(Effects& fx) {
         anvil_result_ = {};
     }
     if (kind_ == Kind::kBeacon) drop(table_[0]);
+    if (kind_ == Kind::kEnchantment) drop(table_[0]), drop(table_[1]);
     kind_ = Kind::kInventory;
     open_ = Sync{};
 }
@@ -1197,6 +1250,13 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
         open_.remote_data[0] = data_;
         write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(data_)});
     }
+    if (kind_ == Kind::kEnchantment) {  // (EnchantmentMenu's ten, in the order it adds them)
+        for (u32 i = 0; i < std::size(enchant_); ++i) {
+            open_.remote_data[i] = enchant_[i];
+            write_packet(out, threshold,
+                         cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(enchant_[i])});
+        }
+    }
     // (BrewingStandMenu's four numbers, LecternMenu's page.)
     for (u32 i = 0; i < numbers_shown(); ++i) {
         open_.remote_data[i] = c.numbers[i];
@@ -1248,6 +1308,14 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
     if (has_data() && data_ != s.remote_data[0]) {
         s.remote_data[0] = data_;
         write_packet(out, threshold, cb::ContainerSetData{container_id(), 0, static_cast<i16>(data_)});
+    }
+    if (kind_ == Kind::kEnchantment) {
+        for (u32 i = 0; i < std::size(enchant_); ++i) {
+            if (enchant_[i] == s.remote_data[i]) continue;
+            s.remote_data[i] = enchant_[i];
+            write_packet(out, threshold,
+                         cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(enchant_[i])});
+        }
     }
     if (kind_ != Kind::kFurnace) return;
     for (u32 i = 0; i < Furnace::kDataCount; ++i) {  // synchronizeDataSlotToRemote

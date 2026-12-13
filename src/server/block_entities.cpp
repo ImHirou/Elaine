@@ -140,6 +140,7 @@ void Game::init_titles() {
     title_brewing_ = translatable("container.brewing");
     title_lectern_ = translatable("container.lectern");
     title_beacon_ = translatable("container.beacon");
+    title_enchanting_ = translatable("container.enchant");  // EnchantingTableBlockEntity.DEFAULT_NAME
 }
 
 // ---------------------------------------------------------------------------- blocks changing
@@ -462,7 +463,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         block_kind_now != block_kind::kDropper && block_kind_now != block_kind::kDispenser &&
         block_kind_now != block_kind::kShulkerBox && !station_kind(block_kind_now) &&
         block_kind_now != block_kind::kBrewingStand && block_kind_now != block_kind::kLectern &&
-        block_kind_now != block_kind::kBeacon)
+        block_kind_now != block_kind::kBeacon && block_kind_now != block_kind::kEnchantingTable)
         return Used::kPass;
     switch (block_kind_now) {
         case block_kind::kTnt:  // TntBlock.useItemOn: lit by flint and steel or a fire charge, in either hand
@@ -534,6 +535,7 @@ Game::Used Game::use_block(u32 pi, BlockPos pos, BlockState state, const ItemSta
         case block_kind::kLectern: return use_lectern(pi, pos, state, held, hand);          // server/lecterns.cpp
         case block_kind::kBell: return use_bell(pos, state, hand);                          // server/bells.cpp
         case block_kind::kBeacon: return use_beacon(pi, pos, hand);                         // server/beacons.cpp
+        case block_kind::kEnchantingTable: return use_enchanting_table(pi, pos, hand);      // server/enchanting.cpp
         case block_kind::kVault: return use_vault(pi, pos, state, held, hand);              // server/vaults.cpp
         case block_kind::kJigsaw:
         case block_kind::kStructureBlock:
@@ -947,7 +949,8 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     // (A conduit takes nothing of the stack itself - no applyImplicitComponents - and the components a stack of it
     // carries besides, which a vanilla one keeps as they are, are not kept here; nor a comparator's or a daylight
     // detector's.)
-    if (kind == block_kind::kBeacon) return beacon_from_stack(pos, stack);  // server/beacons.cpp
+    if (kind == block_kind::kBeacon) return beacon_from_stack(pos, stack);                     // server/beacons.cpp
+    if (kind == block_kind::kEnchantingTable) return enchanting_table_from_stack(pos, stack);  // server/enchanting.cpp
     if (kind == block_kind::kConduit || gadget_kind(kind)) return;
     // ---- updateBlockEntityComponents: BlockEntity.applyComponents. What the block entity takes
     // for itself (applyImplicitComponents): its name, its lock, what it holds...
@@ -1121,6 +1124,10 @@ bool Game::menu_still_valid(u32 pi) {
         case Menu::Kind::kFurnace: return within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kBrewing:  // Container.stillValidBlockEntity
             return chests_[p.open_data[0]].alive && within_reach(pi, p.open_pos, kMenuReach);
+        case Menu::Kind::kEnchantment:  // "stillValid(access, player, Blocks.ENCHANTING_TABLE)"
+            return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind ==
+                       block_kind::kEnchantingTable &&
+                   within_reach(pi, p.open_pos, kMenuReach);
         case Menu::Kind::kBeacon:  // "stillValid(access, player, Blocks.BEACON)"
             return world::block_info_of(world_.block(p.open_pos.x, p.open_pos.y, p.open_pos.z)).kind == block_kind::kBeacon &&
                    within_reach(pi, p.open_pos, kMenuReach);

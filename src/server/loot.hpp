@@ -98,6 +98,27 @@ void fill(const Context& ctx, u32 table, item::ItemStack* slots, u32 n);
 // ...and such a table as what table_loot takes (LootTable.getRandomItems: what a brush brings out of a block).
 u32 chest_table_row(u32 index);
 
+// ---- choosing enchantments (EnchantmentHelper): a table's function, an enchanting table
+// EnchantmentInstance: an enchantment and its level.
+struct Chosen {
+    u16 enchantment;
+    u8 level;
+};
+inline constexpr u32 kMostChosen = 64;  // (a map of every enchantment there is, at most)
+// The random source it draws from: a loot table's, an enchanting table's.
+struct Draws {
+    void* user;
+    i32 (*next_int)(void* user, i32 bound);  // RandomSource.nextInt(bound)
+    float (*next_float)(void* user);         // RandomSource.nextFloat
+};
+// EnchantmentHelper.selectEnchantment(random, stack, cost, options): what an `item` whose ENCHANTABLE is worth `value`
+// (0: it has none - nothing, and no draw) gets for `cost` levels, out of gen::loot::kLists[`list`] in its order.
+// How many of `out` (kMostChosen at the most), the first chosen first.
+u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, u32 list, Chosen* out);
+// ItemStack.enchant: the higher of the level the stack has of it and this one (a book that is enchanted keeps them as
+// its STORED_ENCHANTMENTS).
+void enchant_stack(item::ItemStack& s, u32 enchantment, i32 level);
+
 // ---- what an anvil asks of an enchantment (Enchantment.definition), and of an item
 bool enchantment_supports(u32 enchantment, u32 item);  // Enchantment.canEnchant: supportedItems has the item
 bool enchantments_compatible(u32 a, u32 b);            // Enchantment.areCompatible: false of one and itself

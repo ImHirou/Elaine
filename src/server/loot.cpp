@@ -157,6 +157,71 @@ bool compatible(u32 a, u32 b) {
     return !(xa != rows::kNone && in_set(xa, b)) && !(xb != rows::kNone && in_set(xb, a));
 }
 
+}  // namespace
+
+// EnchantmentHelper.selectEnchantment: the enchantments an item whose ENCHANTABLE is worth `value` gets for so many
+// levels, out of `options` in their order.
+u32 select_enchantments(const Draws& r, u32 item, u32 value, i32 cost, u32 list, Chosen* results) {
+    if (value == 0) return 0;  // no ENCHANTABLE: nothing, and no draw
+    const rows::List& options = rows::kLists[list];
+    const i32 first = r.next_int(r.user, static_cast<i32>(value / 4 + 1));
+    const i32 second = r.next_int(r.user, static_cast<i32>(value / 4 + 1));
+    cost = cost + ((1 + first) + second);
+    const float a = r.next_float(r.user);
+    const float b = r.next_float(r.user);
+    const float span = ((a + b) - 1.0f) * 0.15f;
+    cost = std::clamp(java_round(static_cast<float>(cost) + static_cast<float>(cost) * span), 1, INT32_MAX);
+    // getAvailableEnchantmentResults: of each that is for the item (isPrimaryItem) - any, for a
+    // book - the highest level this cost buys
+    const bool book = item == gen::item::kBook;
+    Chosen available[kMostChosen];
+    u32 n = 0;
+    for (u32 k = 0; k < options.n && n < kMostChosen; ++k) {
+        const u16 e = rows::kRefs[options.first + k];
+        const rows::Enchantment& info = rows::kEnchantments[e];
+        const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
+        if (!primary && !book) continue;
+        for (i32 lv = info.max_level; lv >= 1; --lv) {
+            if (cost < info.min_base + info.min_per * (lv - 1) || cost > info.max_base + info.max_per * (lv - 1)) continue;
+            available[n++] = {e, static_cast<u8>(lv)};
+            break;
+        }
+    }
+    if (n == 0) return 0;
+    u32 made_here = 0;
+    // WeightedRandom.getRandomItem
+    const auto pick = [&] {
+        i32 total = 0;
+        for (u32 k = 0; k < n; ++k) total += rows::kEnchantments[available[k].enchantment].weight;
+        if (total == 0) return;
+        i32 index = r.next_int(r.user, total);
+        for (u32 k = 0; k < n; ++k) {
+            index -= rows::kEnchantments[available[k].enchantment].weight;
+            if (index < 0) {
+                results[made_here++] = available[k];
+                return;
+            }
+        }
+    };
+    pick();
+    while (r.next_int(r.user, 50) <= cost) {
+        if (made_here != 0) {  // filterCompatibleEnchantments: what does not go with the last one is out
+            const u32 last = results[made_here - 1].enchantment;
+            n = static_cast<u32>(
+                std::remove_if(available, available + n, [&](const Chosen& c) { return !compatible(last, c.enchantment); }) -
+                available);
+        }
+        if (n == 0 || made_here == kMostChosen) break;
+        pick();
+        cost /= 2;
+    }
+    return made_here;
+}
+
+void enchant_stack(ItemStack& s, u32 enchantment, i32 level) { enchant(s, enchantment, level); }
+
+namespace {
+
 struct Run {
     const Context& ctx;
     Drop* out;
@@ -367,8 +432,11 @@ struct Run {
                 }
                 case rows::func::kEnchantWithLevels: {  // EnchantWithLevelsFunction, EnchantmentHelper.enchantItem
                     const i32 cost = f.how == rows::number::kUniform ? next_between(f.a, f.b) : f.a;
-                    Chosen chosen[Enchantments::kMost];
-                    const u32 n = select_enchantments(d.item, cost, rows::kLists[f.c], chosen);
+                    Chosen chosen[kMostChosen];
+                    const Draws draws{this, [](void* u, i32 bound) { return static_cast<Run*>(u)->next_int(bound); },
+                                      [](void* u) { return static_cast<Run*>(u)->next_float(); }};
+                    const u32 value = d.item < std::size(rows::kEnchantable) ? rows::kEnchantable[d.item] : 0;
+                    const u32 n = select_enchantments(draws, d.item, value, cost, f.c, chosen);
                     ItemStack stack = take(d);
                     if (d.item == gen::item::kBook) {
                         stack = ItemStack(gen::item::kEnchantedBook, 1);
@@ -478,69 +546,6 @@ struct Run {
     static item::PatchId retained(item::PatchId id) {
         if (id) item::patches().retain(id);
         return id;
-    }
-
-    // EnchantmentHelper.selectEnchantment: the enchantments a table gives an item for so many
-    // levels - by what the item's ENCHANTABLE is worth, out of `options` in their order.
-    struct Chosen {
-        u16 enchantment;
-        u8 level;
-    };
-    u32 select_enchantments(u32 item, i32 cost, const rows::List& options, Chosen* results) {
-        const i32 value = item < std::size(rows::kEnchantable) ? rows::kEnchantable[item] : 0;
-        if (value == 0) return 0;  // no ENCHANTABLE: nothing, and no draw
-        const i32 first = next_int(value / 4 + 1);
-        const i32 second = next_int(value / 4 + 1);
-        cost = cost + ((1 + first) + second);
-        const float a = next_float();
-        const float b = next_float();
-        const float span = ((a + b) - 1.0f) * 0.15f;
-        cost = std::clamp(java_round(static_cast<float>(cost) + static_cast<float>(cost) * span), 1, INT32_MAX);
-        // getAvailableEnchantmentResults: of each that is for the item (isPrimaryItem) - any, for a
-        // book - the highest level this cost buys
-        const bool book = item == gen::item::kBook;
-        Chosen available[Enchantments::kMost];
-        u32 n = 0;
-        for (u32 k = 0; k < options.n && n < Enchantments::kMost; ++k) {
-            const u16 e = rows::kRefs[options.first + k];
-            const rows::Enchantment& info = rows::kEnchantments[e];
-            const bool primary = in_set(info.supported, item) && (info.primary == rows::kNone || in_set(info.primary, item));
-            if (!primary && !book) continue;
-            for (i32 lv = info.max_level; lv >= 1; --lv) {
-                if (cost < info.min_base + info.min_per * (lv - 1) || cost > info.max_base + info.max_per * (lv - 1)) continue;
-                available[n++] = {e, static_cast<u8>(lv)};
-                break;
-            }
-        }
-        if (n == 0) return 0;
-        u32 made_here = 0;
-        // WeightedRandom.getRandomItem
-        const auto pick = [&] {
-            i32 total = 0;
-            for (u32 k = 0; k < n; ++k) total += rows::kEnchantments[available[k].enchantment].weight;
-            if (total == 0) return;
-            i32 index = next_int(total);
-            for (u32 k = 0; k < n; ++k) {
-                index -= rows::kEnchantments[available[k].enchantment].weight;
-                if (index < 0) {
-                    results[made_here++] = available[k];
-                    return;
-                }
-            }
-        };
-        pick();
-        while (next_int(50) <= cost) {
-            if (made_here != 0) {  // filterCompatibleEnchantments: what does not go with the last one is out
-                const u32 last = results[made_here - 1].enchantment;
-                n = static_cast<u32>(
-                    std::remove_if(available, available + n, [&](const Chosen& c) { return !compatible(last, c.enchantment); }) -
-                    available);
-            }
-            if (n == 0 || made_here == Enchantments::kMost) break;
-            pick();
-            cost /= 2;
-        }
-        return made_here;
     }
 
     // A stack is made: through the functions it is behind, the nearest first, and out.

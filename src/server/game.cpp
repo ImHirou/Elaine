@@ -595,8 +595,10 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     set_health(pi, saved && saved->health >= 0.0f ? saved->health : max_health(pi));
     if (health(pi) <= 0.0f) p.dead = true;
     if (saved) p.food = saved->food;  // FoodData.readAdditionalSaveData
-    if (saved) {                      // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, Score
+    if (saved) {                      // Player.readAdditionalSaveData: XpP, XpLevel, XpTotal, XpSeed, Score
         p.xp.level = saved->xp_level, p.xp.progress = saved->xp_progress, p.xp.total = saved->xp_total;
+        // "if (enchantmentSeed == 0) enchantmentSeed = random.nextInt()" - of a file; a player that is new has 0
+        p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
         ents_.set_score(pi, saved->score);
     }
     if (saved) {  // Player.readAdditionalSaveData: SleepTimer; ServerPlayer's: respawn
@@ -967,6 +969,7 @@ void Game::save_player(u32 pi) {
     d.absorption = ents_.absorption(pi);
     d.sleep_counter = p.sleep_counter;
     d.xp_level = p.xp.level, d.xp_progress = p.xp.progress, d.xp_total = p.xp.total, d.score = ents_.score(pi);
+    d.enchant_seed = p.enchant_seed;
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;

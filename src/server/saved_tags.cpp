@@ -531,6 +531,27 @@ bool Game::read_beacon_tag(nbt::Tag tag, bool with_components, nbt::Tag componen
     return true;
 }
 
+// EnchantingTableBlockEntity.loadAdditional: its name (parseCustomNameSafe) - and no lock, which it has none of.
+bool Game::read_enchanting_tag(nbt::Tag tag, bool with_components, nbt::Tag components, base::ByteBuf& keep, std::string& why) {
+    ContainerTag read;
+    if (!read_container_tag(tag, gen::block_kind::kEnchantingTable, 0, true, false, false, with_components, components, read,
+                            why))
+        return false;
+    nbt::Writer w(keep);
+    w.root(nbt::kCompound);
+    u32 entries = 0;
+    nbt::Doc rest;
+    if (read.rest.len && rest.parse({read.rest.data, read.rest.len}, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
+        for (const nbt::Tag e : rest.root().entries()) {
+            if (e.name() != "CustomName" && e.name() != "components") continue;
+            w.put_raw(e.name(), e.type, e.bytes());
+            ++entries;
+        }
+    w.end_compound();
+    if (!entries) keep.clear();
+    return true;
+}
+
 nbt::Tag Game::kept_entry(u32 keep, std::string_view name, nbt::Doc& doc) const {
     if (keep == kNone || doc.parse(opaque_[keep], nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return {};
     return doc.root().get(name);
@@ -559,6 +580,10 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
     if (kind == gen::block_kind::kBeacon) {
         base::ByteBuf keep;
         return read_beacon_tag(tag, true, {}, keep, why);
+    }
+    if (kind == gen::block_kind::kEnchantingTable) {
+        base::ByteBuf keep;
+        return read_enchanting_tag(tag, true, {}, keep, why);
     }
     if (kind == gen::block_kind::kVault) {  // (a stack of its this server does not read: refused)
         Vault v;
@@ -692,17 +717,18 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         if (changed) world_.mark_dirty(pos.x, pos.z);
         return Loaded::kOk;
     }
-    if (kind == gen::block_kind::kBeacon) {  // BeaconBlockEntity.loadAdditional
+    if (kind == gen::block_kind::kBeacon || kind == gen::block_kind::kEnchantingTable) {  // BeaconBlockEntity.loadAdditional
         Gadget& g = gadgets_[ref->data];
         base::ByteBuf keep, before, after;
         nbt::Doc old;
-        if (!read_beacon_tag(tag, with_components, with_components ? nbt::Tag{} : kept_entry(g.keep, "components", old), keep,
-                             why))
+        const nbt::Tag components = with_components ? nbt::Tag{} : kept_entry(g.keep, "components", old);
+        if (kind == gen::block_kind::kBeacon ? !read_beacon_tag(tag, with_components, components, keep, why)
+                                             : !read_enchanting_tag(tag, with_components, components, keep, why))
             return Loaded::kRefused;
         save_block_entity(pos.x, pos.y, pos.z, before);
         drop_kept(g.keep);
         g.keep = keep_tag({keep.data, keep.len});
-        show_beacon(pos);
+        if (kind == gen::block_kind::kBeacon) show_beacon(pos);  // (an enchanting table shows nothing: no update tag)
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -893,10 +919,13 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
-    if (info.kind == gen::block_kind::kBeacon) {  // a beacon of a vanilla world gives what it gave
+    if (info.kind == gen::block_kind::kBeacon || info.kind == gen::block_kind::kEnchantingTable) {
+        // a beacon of a vanilla world gives what it gave; an enchanting table is named as it was
         base::ByteBuf keep;
         std::string why;
-        if (!read_beacon_tag(doc.root(), true, {}, keep, why)) return false;
+        if (info.kind == gen::block_kind::kBeacon ? !read_beacon_tag(doc.root(), true, {}, keep, why)
+                                                  : !read_enchanting_tag(doc.root(), true, {}, keep, why))
+            return false;
         const u32 data = new_gadget(pos);
         gadgets_[data].keep = keep_tag({keep.data, keep.len});
         world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
@@ -1069,6 +1098,10 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         if (kind == gen::block_kind::kPotentSulfur) w.put_int("countdown", g.value);  // PotentSulfurBlockEntity.saveAdditional
         if (game_master_kind(kind)) write_game_master(kind, g, world_.block(x, y, z), w);  // server/game_master.cpp
         if (kind == gen::block_kind::kBeacon) write_beacon(ref->data, w);                  // server/beacons.cpp
+        if (kind == gen::block_kind::kEnchantingTable) {                                   // EnchantingTableBlockEntity's
+            nbt::Doc kept;
+            if (const nbt::Tag name = kept_entry(g.keep, "CustomName", kept)) w.put_raw("CustomName", name.type, name.bytes());
+        }
         if (const Vault* v = kind == gen::block_kind::kVault ? vault_of(ref->data) : nullptr) write_vault(*v, w, false);
         if (kind == gen::block_kind::kSculkCatalyst) save_sculk_cursors(g, w);  // SculkCatalystBlockEntity.saveAdditional
         if (decor_kind(kind)) write_decor_entries(kind, g.keep, w);  // SkullBlockEntity / BannerBlockEntity.saveAdditional
@@ -1466,10 +1499,11 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
             w.end_compound();
         }
         w.put_int("SelectedItemSlot", inv.selected);
-        // Player.addAdditionalSaveData: its experience and its score. (XpSeed is the enchanting table's: there is none.)
+        // Player.addAdditionalSaveData: its experience, the enchanting table's seed and its score
         w.put_float("XpP", p.xp.progress);
         w.put_int("XpLevel", p.xp.level);
         w.put_int("XpTotal", p.xp.total);
+        w.put_int("XpSeed", p.enchant_seed);
         w.put_int("Score", ents_.score(row));
         // FoodData.addAdditionalSaveData
         w.put_int("foodLevel", p.food.level);
