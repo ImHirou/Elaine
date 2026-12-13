@@ -6,6 +6,8 @@
 #include <filesystem>
 #include <thread>
 
+#include "ai/navigation.hpp"
+#include "base/aligned.hpp"
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "proto/packets.hpp"
@@ -14,6 +16,7 @@
 
 #include PROTO_GEN_BLOBS_HPP
 #include PROTO_GEN_DIMENSION_TYPES_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
 
@@ -187,6 +190,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
 
 Game::~Game() {
     for (base::ByteBuf* b : out_) delete b;
+    for (ai::Mind* m : minds_) ai::nav_stop(m->nav, path_pool_);
+    for (u8* block : mind_blocks_) base::aligned_delete(block);
 }
 
 void Game::post(u32 ri, const OutMsg& m) {
@@ -295,6 +300,8 @@ void Game::run(const std::atomic<bool>& stop) {
             if (UNLIKELY(!moving_order_.empty())) tick_moving_pistons();
             if (UNLIKELY(!editing_signs_.empty())) tick_signs();
         }
+        // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
+        if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         tick_players();
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
@@ -1230,6 +1237,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                 p.moved_this_tick = false;
             }
             break;
+        case sbid::kDebugSubscriptionRequest: {
+            const auto r = sb::DebugSubscriptionRequest::decode(rd, gen::debug_subscription::kCount);
+            if (rd.done() && r.ok) on_debug_subscription_request(pi, r);
+            break;
+        }
         case sbid::kAttack: {
             const auto a = sb::Attack::decode(rd);
             if (rd.done()) on_attack(pi, a);  // (may kick: nothing of `p` after this)

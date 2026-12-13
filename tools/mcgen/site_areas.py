@@ -140,27 +140,34 @@ def block_entities(blocks: list, game: dict, placeable: dict[str, bool]) -> list
 # ---------------------------------------------------------------------------------------------------- mobs
 
 # Every entity type that is a Mob, by its category. A mob is done when it does everything vanilla's does - walks,
-# fights, spawns, breeds, answers a click - and then it is entered here. None is yet: no mob has a mind (of what
-# one thinks with, the path search is there: docs/conventions/mob-ai.md).
+# fights, spawns, breeds, answers a click - and then it is entered in MOBS_DONE. None is yet. One that thinks and
+# is not done (gen_mobs.PORTED_MOBS: something of its classes is left out) is in MOBS_PART, with what it does
+# and what it does not (docs/conventions/mob-ai.md).
 MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Water", {"water_creature", "water_ambient", "underground_water_creature"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
 MOBS_DONE: set[str] = set()
+MOBS_PART = {
+    "cow": "Walks, strolls, follows wheat, runs when hit and swims. Does not breed or give milk yet.",
+    "pig": "Walks, strolls, follows a carrot, runs when hit and swims. Does not breed, and cannot be ridden yet.",
+}
 
 
 def mobs(game: dict) -> list:
     types = game["entities"]["types"]
     types = types.items() if isinstance(types, dict) else [(t["name"], t) for t in types]
     mob = sorted((n, t) for n, t in types if "Mob" in t["class"])
-    unknown = sorted(MOBS_DONE - {n.split(":", 1)[1] for n, _ in mob})
+    unknown = sorted((MOBS_DONE | set(MOBS_PART)) - {n.split(":", 1)[1] for n, _ in mob})
     if unknown:
-        die(f"site_areas.MOBS_DONE names what is no mob of the jar: {unknown}")
+        die(f"site_areas.MOBS_DONE / MOBS_PART name what is no mob of the jar: {unknown}")
     lost = sorted(n for n, t in mob if not any(t["category"] in cats for _, cats in MOB_GROUPS))
     if lost:
         die(f"mobs of a category no group of site_areas.MOB_GROUPS takes: {lost}")
     groups = []
     for gtitle, cats in MOB_GROUPS:
-        rows = [[title(n), DONE if n.split(":", 1)[1] in MOBS_DONE else TODO, ""] for n, t in mob if t["category"] in cats]
+        short = lambda n: n.split(":", 1)[1]    # noqa: E731
+        rows = [[title(n), DONE if short(n) in MOBS_DONE else PART if short(n) in MOBS_PART else TODO, MOBS_PART.get(short(n), "")]
+                for n, t in mob if t["category"] in cats]
         if rows:
             groups.append([gtitle, rows])
     return groups
@@ -474,8 +481,8 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
     for aid, (atitle, summary, groups) in generated.items():
         out.append({"id": aid, "title": atitle, "summary": summary, "groups": groups})
     out.append({"id": "mobs", "title": "Mobs",
-                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does; none thinks "
-                           "yet. The path search they will find their way by is there, and finds the paths a vanilla "
-                           "server finds, node for node.",
+                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does. The first two "
+                           "think - cows and pigs find their way as a vanilla server's do, node for node, and walk it "
+                           "step for step - and none is done yet.",
                 "groups": mobs(game)})
     return {"version": version, "areas": out}

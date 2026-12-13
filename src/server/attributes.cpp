@@ -42,7 +42,7 @@ namespace {
 constexpr u64 kPhysics = (1ull << attr::kGravity) | (1ull << attr::kStepHeight) | (1ull << attr::kFrictionModifier) |
                          (1ull << attr::kAirDragModifier) | (1ull << attr::kBounciness) |
                          (1ull << attr::kWaterMovementEfficiency) | (1ull << attr::kMovementEfficiency) |
-                         (1ull << attr::kBurningTime);
+                         (1ull << attr::kBurningTime) | (1ull << attr::kJumpStrength);
 
 // Identifier.parse of a tag's string, as Identifier.toString writes it; false: none.
 bool identifier_of(nbt::Tag tag, std::string& out) {
@@ -75,7 +75,8 @@ phys::AttributeValues Game::physics_values(u32 slot) const {
             a.value(slot, attr::kBounciness),
             a.value(slot, attr::kWaterMovementEfficiency),
             a.value(slot, attr::kMovementEfficiency),
-            a.value(slot, attr::kBurningTime)};
+            a.value(slot, attr::kBurningTime),
+            a.value(slot, attr::kJumpStrength)};
 }
 
 // An attribute of the entity in `row` was written (or its instance made): what follows.
@@ -92,7 +93,9 @@ void Game::attribute_changed(u32 row, u32 a) {
         return;
     }
     const bool physics = (kPhysics >> a) & 1;
-    if (!physics && a != attr::kMaxHealth && a != attr::kMaxAbsorption) return;
+    // (FOLLOW_RANGE and TEMPT_RANGE: Mob.onAttributeUpdated - what its navigation may look at: mind_attributes.)
+    if (!physics && a != attr::kMaxHealth && a != attr::kMaxAbsorption && a != attr::kFollowRange && a != attr::kTemptRange)
+        return;
     if (slot < movers_.size() && (movers_[slot].kind == gp::kMoverLiving || movers_[slot].kind == gp::kMoverArmorStand)) {
         Mover& mv = movers_[slot];
         if (physics)
@@ -121,6 +124,7 @@ void Game::set_health(u32 row, float health) { ents_.set_health(row, std::clamp(
 void Game::refresh_attributes(u32 row) {
     const u32 slot = ents_.slot[row];
     if (slot < movers_.size()) movers_[slot].attr_update = false;
+    mind_attributes(row);
     const float most = max_health(row);
     if (health(row) > most) set_health(row, most);
     // "else if (attribute.is(Attributes.MAX_ABSORPTION)) { if (getAbsorptionAmount() > max) setAbsorptionAmount(max); }"

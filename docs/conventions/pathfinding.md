@@ -1,11 +1,12 @@
 # Pathfinding
 
-**The search is built (2026-12-13); following a path is designed, not built.** `net.minecraft.world.level.pathfinder`
-of 26.3 is ported - the search, the type of a cell, the walking evaluator, the recordings that hold them to a vanilla
-server, the benchmark - and nothing in the game asks it yet. `net.minecraft.world.entity.ai.navigation` ("A path, and
-whose it is" from its second point on, "Following one", "What an operator is shown") is the plan its port is written
-by. A part that is built keeps its paragraph as its rule; what building it shows to be otherwise is changed here in
-the same commit. Who asks for a path, and what moves a mob along one, is `docs/conventions/mob-ai.md`.
+**Built (2026-12-13): the search, and following a path on the ground.** `net.minecraft.world.level.pathfinder` of
+26.3 is ported - the search, the type of a cell, the walking evaluator - and of
+`net.minecraft.world.entity.ai.navigation` `PathNavigation` and `GroundPathNavigation`; each is held to a vanilla
+server by recordings (the paths it found, the walks its cows took). The other kinds of navigation and their
+evaluators are not built: each comes with its first mob. A part that is built keeps its paragraph as its rule;
+what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what moves a
+mob along one, is `docs/conventions/mob-ai.md`.
 
 **A path is vanilla's, node for node.** Which way a zombie takes round a fence is seen, and farms are built on it.
 `ai::find_path` gives the nodes `PathFinder.findPath` gives for the same blocks, the same mob and the same targets -
@@ -59,13 +60,15 @@ clock - so it runs in a unit test, as `src/phys` does.
 | `path_type.hpp`, `path_type.cpp` | `PathType`; the type of a cell (`cell_type`, `slow::cell_type`), the blocks a search reads (`Cells`) |
 | `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls, the type of a mob's box at a cell. `AmphibiousNodeEvaluator` will be this one with a flag (it extends it) |
 | `swim_nodes.cpp`, `fly_nodes.cpp` | not there: `SwimNodeEvaluator`, `FlyNodeEvaluator` - with the first mob that needs one |
-| `navigation.hpp`, `navigation.cpp` | not there: `PathNavigation` and its kinds: asking for a path, following one, giving one up |
+| `navigation.hpp`, `navigation.cpp` | `PathNavigation` and `GroundPathNavigation` over `ai::Nav` (a mind's: `mind.hpp`): asking for a path, taking one, following it, giving it up |
 
 The tables are `tools/mcgen/gen_mobs.py`'s (`mobs.hpp`): `path::kState` (`state_path.bin`), `path::kFloor`
 (`state_floor.bin`), `PathType`'s constants and maluses, and `mobs::kMalus` - what a path type costs each entity type.
 The generator holds the port to the jar it was read from: `PORTED` has the digest of the bytecode of every class
 src/ai is a port of (`PathFinder`, `BinaryHeap`, `Node`, `Target`, `Path`, `NodeEvaluator`, `WalkNodeEvaluator`,
-`PathfindingContext`), and a class that reads otherwise stops `generate` with the word to read it again.
+`PathfindingContext`; `PathNavigation`, `GroundPathNavigation` and the four controls), and a class that reads
+otherwise stops `generate` with the word to read it again. `path::kWalk` (`state_walk.bin`) is what following a
+path asks of a state: is its block a door, a fence, a cauldron.
 
 ## A search is a pure function
 
@@ -139,17 +142,22 @@ that cannot move a step gets the node it stands in.
 - A `Path` is its nodes (position and type - what following reads), its target, whether that was reached, how far
   off it ended (`distToTarget`), and how far along its mob is (`nextNodeIndex`). It lives in `PathPool` (by size:
   no allocation a search) and belongs to one navigation or one goal at a time; whoever drops it gives it back
-  (`PathPool::drop`). `Path::same_as` is `Path.sameAs`. (Built to here; the rest of this section is the plan.)
-- **Which path a mob keeps is vanilla's rule and is seen**: `createPath` hands back the path it has while that is
-  not done and leads to one of the targets asked for; `moveTo(path)` keeps the old one - and how far along it is -
-  when the new one has the same nodes (`Path.sameAs`). A port that always takes the new path starts every mob over
-  at each recalculation.
-- `trimPath` (a cauldron in the way; with `avoidSun`, the first node under the sky), `truncateNodes`,
-  `replaceNode` write a path in place, as vanilla's do.
+  (`PathPool::drop`). `Path::same_as` is `Path.sameAs`.
+- **Which path a mob keeps is vanilla's rule and is seen**: `nav_create_path` hands back the path it has while that
+  is not done and leads to the target asked for; `nav_move_to(path)` keeps the old one - and how far along it is -
+  when the new one has the same nodes (`Path.sameAs`), and gives the new one back. A port that always takes the
+  new path starts every mob over at each recalculation. (A path a goal keeps beside its navigation's - an
+  attack's - is the same path there: who owns it is to be said with the first goal that does.)
+- `trimPath` writes a path in place, as vanilla's does: a node in a cauldron is the cell over it. With `avoidSun`,
+  the first node under the sky ends it (`truncateNodes`): not built - it comes with what burns in the sun.
+- **What a search looked at** (`PathDebug`) is its path's own (`Path::debug`), kept only while an operator is told
+  of paths (`NavEnv::capture`: `PathFinder.captureDebug`), and gone with the path.
 
 ## Following one (`ai::Nav`)
 
-`PathNavigation` is state of the mob's mind and arithmetic over it - no object a kind, a kind is a byte:
+`PathNavigation` is state of the mob's mind and arithmetic over it (`nav_*` in `navigation.hpp`, over a `Mind`, a
+`Self` - what it reads of its mob - and a `NavEnv`: the blocks, the scratch, the pool, the game time) - no object a
+kind, a kind is a byte:
 
 - **Kinds**: ground (`GroundPathNavigation`, nearly every mob), wall climber (spiders), water bound (fish, dolphin,
   guardian), amphibious (drowned, axolotl, turtle, frog), flying (parrot, bee, allay, the wither). Ground is built
@@ -171,19 +179,22 @@ that cannot move a step gets the node it stands in.
   and `maxPathLength` times 16 from the first time `FOLLOW_RANGE` or `TEMPT_RANGE` changes
   (`Mob.onAttributeUpdated` -> `updatePathfinderMaxVisitedNodes`: `Game::refresh_attributes`).
 - **A block that changes asks the paths near it** (`ServerLevel.sendBlockUpdated`): where the collision shape is
-  another (`Shapes.joinIsNotEmpty(old, new, NOT_SAME)`), every navigation in progress whose
-  `shouldRecomputePath(pos)` says so recomputes - then and there, at most once in 20 ticks, else at its next tick
-  (`hasDelayedRecomputation`). That is `Game::set_block`'s to call, after the change, under the flags vanilla sends
-  a block update with; the minds with a path in progress are a list of their own, so a block set where nobody
-  walks costs one test.
+  another (`Shapes.joinIsNotEmpty(old, new, NOT_SAME)`: another shape of the tables, or one that is its block
+  entity's), every navigation in progress whose `shouldRecomputePath(pos)` says so recomputes - then and there,
+  at most once in 20 ticks, else at its next tick (`hasDelayedRecomputation`). `Game::set_block` calls it
+  (`paths_near`), after the change, under the flag vanilla sends a block update with; the minds with a path in
+  progress are a list of their own (`walkers_`), so a block set where nobody walks costs one test.
 
 ## What an operator is shown
 
 A vanilla server tells an operator who asks (`debug_subscription_request`) what its mobs think:
 `debug_entity_value` with `entity_paths` - the path, its nodes with their types and maluses, the open set as the
 heap holds it, the closed set, the targets (`Path.DEBUG_STREAM_CODEC`, kept only while somebody is subscribed:
-`PathFinder.captureDebug`) - whenever it changes. This server sends the same (`PathDebug`), for two reasons: it is
-what vanilla does on the wire, and it is how a path is compared.
+`PathFinder.captureDebug`) - whenever it changes. This server sends the same (`PathDebug`, `Game::tell_minds`),
+for two reasons: it is what vanilla does on the wire, and it is how a path is compared. "Changes" is
+`Path.equals`: another search, or the same one further along (`nextNodeIndex`) - and
+`getMaxDistanceToWaypoint`, which its first tick of following sets: a path is told twice as it begins. A path
+that is over is told as no value.
 
 ## Tests, probes, speed
 
@@ -211,10 +222,15 @@ what vanilla does on the wire, and it is how a path is compared.
   to cut the corners of, a hill, a target on a pillar and one in the air, two posts a chicken gets between; a mob
   that begins in water, at the bottom of it, and with its middle over an edge; a follow range of 24, whose search
   is stopped at the 384 nodes it may look at. `-k <word>` records the scenarios whose names hold the word.
-- **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script - once this server tells
-  an operator its paths (`mob-ai.md`, step 4). Until then it shows none and every scenario differs.
+- **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script: the same for every mob
+  that thinks here (a cow, a pig: 51 scenarios), and no path for the others until they do (a chicken, a horse,
+  an iron golem).
+- **Following one** is held by the walks (`mob-ai.md`, "Tests and probes"): `tests/unit/walk_test.cpp` replays 22
+  of them - a slab, a block to jump, stairs, a drop, a fence, ice, soul sand, honey, slime, corners to cut, a
+  maze - and `compare.py mob_probe -k walk` walks them on both servers.
 - **Speed**: `bench 'ai: paths'` - 256 searches of a cow over a flat world, by length and by ground. On a laptop
   that was busy (2026-12-13, i5-9300H; read ten per cent either way): 4 us for six blocks in the open, 9 for
   fourteen; fourteen blocks through clutter 70 us (178 nodes), among ponds 140 (223 nodes: every cell beside
-  water reads the 24 around it), among cactus 80, with a wall right across 40. What following costs a tick, and
-  `tools/vanilla/mob_perf.py` - the same herd on both servers under `/tick sprint` - come with the navigation.
+  water reads the 24 around it), among cactus 80, with a wall right across 40. What following costs a tick:
+  `bench 'ai: walk'` (`mob-ai.md`). `tools/vanilla/mob_perf.py` - the same herd on both servers under `/tick
+  sprint` - is not built.

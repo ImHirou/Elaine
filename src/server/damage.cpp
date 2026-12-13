@@ -342,6 +342,7 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     // "if (source.is(DamageTypeTags.IS_FIRE) && hasEffect(MobEffects.FIRE_RESISTANCE)) return false"
     if (UNLIKELY(ents_.effects.has(ents_.slot[row], fx::kFireResistance)) && source.is(dmg::kTagIsFire)) return false;
     if (UNLIKELY(player && sleeping(row))) stop_sleep_in_bed(row, true, true);  // "if (isSleeping()) stopSleeping()"
+    if (!player) mind_hurt(row);                                                // "noActionTime = 0"
     if (damage < 0.0f) damage = 0.0f;
     // applyItemBlocking: what it holds up takes of the hit what it can - "itemInUse" is the stack
     // as it was held when the hit came, whatever the hit then did to it.
@@ -414,6 +415,12 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
                 send(row, cb::HurtAnimation{ents_.net_id(row), dir});
             }
         }
+    }
+    // "lastDamageSource = source; lastDamageStamp = level().getGameTime()", of a hit that came through: what a
+    // PanicGoal asks for forty ticks.
+    if (!blocked || damage > 0.0f) {
+        entity::Vitals& v = vitals_of(row);
+        v.has_last_damage = true, v.last_damage_type = source.type, v.last_damage_stamp = time_;
     }
     if (dead_or_dying(row)) {
         // "if (!checkTotemDeathProtection(source)) { if (flag) makeSound(getDeathSound()); die(source); }"

@@ -3524,7 +3524,7 @@ def crops_grow_on_farmland(srv: Server):
     assert seen.get((7, -61, 6), farmland + 7) == farmland + 7, seen
     # A cow that comes down on farmland from three blocks up tramples it (a fall of 1.5 and more always does).
     becomes((6, -61, 4), farmland + 7, put((6, -61, 4), "farmland"))
-    becomes((6, -61, 4), soil, run_command(a, "summon cow 6.5 -57 4.5")["blocks"])
+    becomes((6, -61, 4), soil, run_command(a, "summon cow 6.5 -57 4.5 {" + NO_SPEED + "}")["blocks"])
 
 
 @test(random_tick_speed=4096, simulation_distance=2)
@@ -5795,7 +5795,7 @@ def attribute_command(srv: Server):
     assert collect(a).get((8, -60, 19)) == mc.BLOCK["kStone"]
 
     # A mob: its health under the most it may have, once it has ticked (LivingEntity.onAttributeUpdated).
-    run_command(a, 'summon pig 10.5 -60 8.5 {Tags:["probe"]}')
+    run_command(a, 'summon pig 10.5 -60 8.5 {Tags:["probe"],' + NO_SPEED + '}')
     pig, health = "@e[tag=probe,limit=1]", tr("attribute.name.max_health")
     assert said(f"attribute {pig} minecraft:max_health base set 4")["translate"] == "commands.attribute.base_value.set.success"
     settle(a, ticks=3)
@@ -6463,12 +6463,14 @@ def afloat(srv: Server):
 
     # A pig in the lava: it burns - the flag everyone is shown - and goes on burning; in the water it is put out.
     # (One that nothing hurts: what the lava takes of a pig is the_world_hurts' to tell.)
-    run_command(a, "summon pig -992.5 -45.0 1016.5 {Invulnerable:1b}")
+    run_command(a, "summon pig -992.5 -45.0 1016.5 {Invulnerable:1b," + NO_SPEED + "}")
     step_game(a, 3)
     pig = next(iter(of_type(a, "kPig").values()))
-    assert pig.data[D_FLAGS] == (BYTE, 0x01) and data("@e[type=pig,limit=1]", "Fire") == [300], pig.data
+    assert pig.data[D_FLAGS] == (BYTE, 0x01) and data("@e[type=pig,limit=1]", "Fire") == [300], (pig.data, data("@e[type=pig,limit=1]", "Fire"), data("@e[type=pig,limit=1]", "Pos"))
     step_game(a, 40)
-    assert data("@e[type=pig,limit=1]", "Fire") == [300] and of_type(a, "kPig")
+    # (It keeps itself up - FloatGoal - and a jump may have it out of the lava for a tick or two: its fire is the
+    # three hundred ticks the lava lit it for, or a few less.)
+    assert 280 <= data("@e[type=pig,limit=1]", "Fire")[0] <= 300 and of_type(a, "kPig")
     assert not a.sounds
     run_command(a, "tp @e[type=pig] -1000.5 -44.5 992.5")
     step_game(a, 2)
@@ -7295,7 +7297,9 @@ def command_teleport_give_summon(srv: Server):
     # (The stand is gone at once; the cow dies of it, as of any hit - twenty ticks: a_mob_dies.)
     assert got["said"] == [tr("commands.kill.success.multiple", 2)] and not of_type(a, "kArmorStand")
     settle(a, b, ticks=24)
-    assert not of_type(a, "kCow") and set(b.entities) == {ida}
+    # (What the cow left lies where it died - it may have walked off since it was summoned, out of the players' reach.)
+    left = {e.type for e in b.entities.values() if e.id != ida}
+    assert not of_type(a, "kCow") and left <= {mc.ENTITY_TYPE["kItem"], mc.ENTITY_TYPE["kExperienceOrb"]}, left
     line = "summon nonsense"
     assert run_command(a, line)["said"] == [failure(tr("argument.resource.not_found", "minecraft:nonsense", "minecraft:entity_type")), here(line, 15)]
     assert run_command(a, "summon player")["said"] == [failure(tr("entity.not_summonable", "minecraft:player"))]
@@ -7408,7 +7412,7 @@ def things_fall(srv: Server):
     # ---- a cow put where the two of them stand, a little to the side: each of them pushes it
     # (and it pushes itself off them) until nothing touches - a cow is 0.9 wide, a player 0.6.
     before = set(a.entities)
-    run_command(a, "summon cow 8.9 -60 8.5")
+    run_command(a, "summon cow 8.9 -60 8.5 {" + NO_SPEED + "}")
     settle(a, b, ticks=40)
     (eid,) = set(a.entities) - before
     x, y, z = a.entities[eid].pos
@@ -9307,7 +9311,7 @@ def what_flies(srv: Server):
 
     # ---- an arrow and what stands in its way: a pig two blocks off, hit in the arrow's second tick - as hard as
     # the arrow is fast then: ceil(|(1.485, -0.05, 0)| * 2) = 3 of its ten.
-    said("summon pig ~5 ~ ~ {NoAI:1b}")
+    said("summon pig ~5 ~ ~ {" + NO_SPEED + "}")
     (pig,) = seen("kPig")
     said("summon arrow ~3 ~0.5 ~ {Motion:[1.5d,0.0d,0.0d]}")
     (arrow,) = seen("kArrow")
@@ -9326,7 +9330,7 @@ def what_flies(srv: Server):
     # A snowball takes nothing of it, and throws it all the same.
     said("kill @e[type=pig]")
     step_game(a, 25)
-    said("summon pig ~5 ~ ~ {NoAI:1b}")
+    said("summon pig ~5 ~ ~ {" + NO_SPEED + "}")
     said("summon snowball ~3 ~0.5 ~ {Motion:[1.5d,0.0d,0.0d]}")
     (pig,), (ball,) = seen("kPig"), seen("kSnowball")
     step_game(a, 2)
@@ -9556,7 +9560,7 @@ def a_bow_shoots(srv: Server):
     def pig(extra: str = "") -> int:
         run_command(a, "kill @e[type=pig]")
         step(22)
-        said_one(a, f'summon pig {bx + 3} {by} {bz} {{NoAI:1b,Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}}]{extra}}}')
+        said_one(a, f'summon pig {bx + 3} {by} {bz} {{Health:100f,attributes:[{{id:"minecraft:max_health",base:100d}},{NO_SPEED_ATTRIBUTE}]{extra}}}')
         settle(a, b)
         (pig,) = of_type(a, "kPig")
         return pig
@@ -9718,7 +9722,9 @@ def a_bow_shoots(srv: Server):
     assert told == [(6, 0.0)], told
     b.ignore = b.ignore | {"game_event"}
     settle(a, b, ticks=3)
-    assert a.damage_events[hits:][0][:3] == (ida, mc.DAMAGE_TYPE["minecraft:arrow"], idb) and 10.0 <= a.health <= 14.0, (a.damage_events[hits:], a.health)
+    # (Six points of a full draw - seven where what is drawn for its aim left it a little faster than three blocks
+    # a tick: the damage is the ceiling of twice its speed - and up to four more for a critical one.)
+    assert a.damage_events[hits:][0][:3] == (ida, mc.DAMAGE_TYPE["minecraft:arrow"], idb) and 9.0 <= a.health <= 14.0, (a.damage_events[hits:], a.health)
     assert a.own_data[ARROWS] == (INT, 1) and b.entities[ida].data[ARROWS] == (INT, 1)
 
 
@@ -10206,6 +10212,12 @@ def hit_damage(base: float, ticker: int, attack_speed: float, magic: float = 0.0
 
 SWORD_SPEED = 4.0 + f32(-2.4)      # the attribute's 4 and what a sword takes off it (a float's -2.4)
 PIG_AT = (SPAWN[0] + 2, SPAWN[1], SPAWN[2] + 1.5)
+# A mob that a scenario only wants to stand there - to be hit, thrown, burnt, dropped on something: it has a mind
+# now, so its tag says that it has no speed. It turns and looks about, and goes nowhere. (The tag used to say
+# NoAI, which a vanilla server takes for more: such a mob is not moved at all - it neither falls nor is thrown
+# (LivingEntity.aiStep travels only what "isEffectiveAi") - and so it is here: a_mob_that_does_not_think.)
+NO_SPEED_ATTRIBUTE = '{id:"minecraft:movement_speed",base:0d}'
+NO_SPEED = "attributes:[" + NO_SPEED_ATTRIBUTE + "]"
 
 
 def fight_start(srv: Server, *weapons: str) -> tuple:
@@ -10217,7 +10229,7 @@ def fight_start(srv: Server, *weapons: str) -> tuple:
     b.send("move_player_rot", struct.pack(">ffB", 0.0, 0.0, 1))
     a.send("move_player_status_only", b"\x01")     # (Alice stands on the ground, and says so)
     hold(b, 8)
-    srv.console("summon pig {} {} {} {{Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}}]}}".format(*PIG_AT))
+    srv.console("summon pig {} {} {} {{Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}},{}]}}".format(*PIG_AT, NO_SPEED_ATTRIBUTE))
     settle(a, b, ticks=30)
     (pig,) = of_type(a, "kPig")
     return a, b, ida, idb, pig
@@ -10427,8 +10439,8 @@ def an_enchanted_weapon(srv: Server):
     # Sweeping edge III: who stands beside the victim takes 1 + 3/4 of the six.
     again(srv, a, b, 3)
     assert b.own_attributes[mc.ATTRIBUTE["kSweepingDamageRatio"]] == (0.0, [("minecraft:enchantment.sweeping_edge/mainhand", 0.75, 0)])
-    srv.console("summon pig {} {} {} {{Tags:[\"side\"],Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}}]}}".format(
-        PIG_AT[0] + 1.0, PIG_AT[1], PIG_AT[2]))
+    srv.console("summon pig {} {} {} {{Tags:[\"side\"],Health:200f,attributes:[{{id:\"minecraft:max_health\",base:200d}},{}]}}".format(
+        PIG_AT[0] + 1.0, PIG_AT[1], PIG_AT[2], NO_SPEED_ATTRIBUTE))
     settle(a, b, ticks=30)
     (other,) = (i for i in of_type(a, "kPig") if i != pig)
     left = pig_health()
@@ -10615,7 +10627,7 @@ def a_mace_smashes(srv: Server):
     settle(a, b, ticks=24)
     assert b.health == 18.0, b.health
     # ---- who stands within three and a half blocks of the victim is thrown away from it, and up
-    srv.console("summon pig {} {} {} {{Tags:[\"side\"]}}".format(PIG_AT[0] + 2.0, PIG_AT[1], PIG_AT[2]))
+    srv.console("summon pig {} {} {} {{Tags:[\"side\"],{}}}".format(PIG_AT[0] + 2.0, PIG_AT[1], PIG_AT[2], NO_SPEED))
     settle(a, b, ticks=20)
     (other,) = (i for i in of_type(a, "kPig") if i != pig)
     mark = len(a.entity_log)
@@ -10991,7 +11003,7 @@ def a_mob_dies(srv: Server):
 
     def pig(tag: str) -> tuple:
         before = set(of_type(a, "kPig"))
-        said(f"summon pig ~ ~ ~3 {{NoAI:1b,Tags:[\"{tag}\"]}}")
+        said(f"summon pig ~ ~ ~3 {{Tags:[\"{tag}\"],{NO_SPEED}}}")
         settle(a)
         (eid,) = set(of_type(a, "kPig")) - before
         return eid, entity_name(a.entities[eid], "entity.minecraft.pig", "minecraft:pig")
@@ -11029,7 +11041,7 @@ def a_mob_dies(srv: Server):
     run_command(a, "kill @e[tag=i]")
     step_game(a, 21)
     assert eid not in a.entities
-    said('summon pig ~ ~ ~3 {NoAI:1b,Invulnerable:1b,Tags:["v"]}')
+    said('summon pig ~ ~ ~3 {Invulnerable:1b,Tags:["v"],' + NO_SPEED + '}')
     assert said("damage @e[tag=v,limit=1] 1") == failure(tr("commands.damage.invulnerable"))
     assert said("damage @e[tag=v,limit=1] 1 minecraft:out_of_world")["translate"] == "commands.damage.success"
     # ---- what does not live
@@ -11065,7 +11077,7 @@ def the_world_hurts(srv: Server):
 
     def pig(tag: str, x: int, y: float, more: str = "") -> int:
         before = set(of_type(a, "kPig"))
-        assert said(f'summon pig {x}.5 {y} 20.5 {{Tags:["{tag}"]{more}}}')["translate"] == "commands.summon.success"
+        assert said(f'summon pig {x}.5 {y} 20.5 {{Tags:["{tag}"],{NO_SPEED}{more}}}')["translate"] == "commands.summon.success"
         settle(a)
         (eid,) = set(of_type(a, "kPig")) - before
         return eid
@@ -11104,7 +11116,8 @@ def the_world_hurts(srv: Server):
     run_command(a, "kill @e[tag=lava]")
 
     # ---- its breath: with five ticks of air, hurt twenty ticks after the last is gone - and again twenty on
-    run_command(a, "fill 25 -60 19 27 -59 21 stone")
+    # (A pig keeps itself up in water - FloatGoal - so the water has a lid: it rises, and its eyes stay under.)
+    run_command(a, "fill 25 -60 19 27 -58 21 stone")
     run_command(a, "fill 26 -60 20 26 -59 20 water")
     eid = pig("wet", 26, -60.0, ",Air:5")
     step_game(a, 24)
@@ -11905,7 +11918,7 @@ def a_crowd_crushes(srv: Server):
     run_command(a, "fill 19 -60 19 21 -58 21 stone")
     run_command(a, "fill 20 -60 20 20 -58 20 air")
     for _ in range(27):
-        run_command(a, 'summon pig 20.5 -60 20.5 {Tags:["crowd"]}', ticks=1)
+        run_command(a, 'summon pig 20.5 -60 20.5 {Tags:["crowd"],' + NO_SPEED + '}', ticks=1)
     settle(a)
     assert len(of_type(a, "kPig")) == 27 and not a.damage_events
     step_game(a, 200)
@@ -11951,7 +11964,7 @@ def frost():
             return eid
 
         # ---- a pig in the snow: a tick of frost a tick, shown to who sees it, and slower for it
-        pig = summoned("kPig", 'summon pig 6.5 -60 6.5 {Tags:["cold"]}')
+        pig = summoned("kPig", 'summon pig 6.5 -60 6.5 {Tags:["cold"],' + NO_SPEED + '}')
         step_game(a, 70)
         assert a.entities[pig].data[D_FROZEN] == (INT, 70) and number("data get entity @e[tag=cold,limit=1] TicksFrozen") == 70
         slow = said_one(a, "attribute @e[tag=cold,limit=1] minecraft:movement_speed modifier value get minecraft:powder_snow")
@@ -11979,7 +11992,7 @@ def frost():
         assert D_FROZEN not in a.entities[stray].data
 
         # ---- what burns in it melts it, and burns no more
-        hot = summoned("kPig", 'summon pig 12.5 -60 6.5 {Fire:205s,Tags:["hot"]}')
+        hot = summoned("kPig", 'summon pig 12.5 -60 6.5 {Fire:205s,Tags:["hot"],' + NO_SPEED + '}')
         got = step_game(a, 3)
         assert got.get((12, -60, 6)) == 0, got
         assert not a.entities[hot].data[D_FLAGS][1] & 0x01 and a.entities[hot].data.get(D_FROZEN, (INT, 0)) == (INT, 0)
@@ -12489,7 +12502,7 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon cow 8.5 -60 14.5 {Age:-100}")
+        got = run_command(a, "summon cow 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
         assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
@@ -12720,10 +12733,10 @@ def pick_entity(srv: Server):
     c.send("player_loaded")
     settle(c)
     make_op(srv, c, "Alice")
-    run_command(c, "summon pig 8.5 -60 11.5")
+    run_command(c, "summon pig 8.5 -60 11.5 {" + NO_SPEED + "}")
     run_command(c, "summon armor_stand 10.5 -60 8.5")
     run_command(c, 'summon item 6.5 -60 8.5 {Item:{id:"diamond",count:1},PickupDelay:32767}')
-    run_command(c, "summon pig 8.5 -60 20.5")        # twelve blocks away: out of reach
+    run_command(c, "summon pig 8.5 -60 20.5 {" + NO_SPEED + "}")        # twelve blocks away: out of reach
     settle(c)
     pigs = sorted(of_type(c, "kPig").values(), key=lambda e: e.spawned[0][2])
     near, far = pigs[0].id, pigs[1].id
@@ -14159,7 +14172,7 @@ def what_is_in_a_fire_burns(srv: Server):
 
     def pig(tag: str, x: int) -> int:
         before = set(of_type(a, "kPig"))
-        assert said_one(a, f'summon pig {x}.5 -60 20.5 {{Tags:["{tag}"]}}')["translate"] == "commands.summon.success"
+        assert said_one(a, f'summon pig {x}.5 -60 20.5 {{Tags:["{tag}"],{NO_SPEED}}}')["translate"] == "commands.summon.success"
         settle(a)
         (eid,) = set(of_type(a, "kPig")) - before
         return eid
@@ -14273,11 +14286,11 @@ def a_sculk_catalyst_blooms_for_the_dead(srv: Server):
     assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
     assert setblock(a, catalyst, "sculk_catalyst")[catalyst] == B["kSculkCatalyst"]
     # Out of earshot: nine blocks.
-    run_command(a, 'summon pig 8.5 -60 23.5 {Tags:["far"]}')
+    run_command(a, 'summon pig 8.5 -60 23.5 {Tags:["far"],' + NO_SPEED + '}')
     run_command(a, "kill @e[tag=far]")
     assert catalyst not in step_game(a, 3)
     # Within it: the catalyst blooms, and the ground the pig died on turns.
-    run_command(a, 'summon pig 8.5 -60 18.5 {Tags:["near"]}')
+    run_command(a, 'summon pig 8.5 -60 18.5 {Tags:["near"],' + NO_SPEED + '}')
     a.sounds.clear()
     a.particles.clear()
     got = run_command(a, "kill @e[tag=near]", ticks=1)["blocks"]
@@ -14527,8 +14540,8 @@ def campfire(srv: Server):
     assert shown(done) == []
     # What lives is burnt: one point every half second by a campfire, two by a soul campfire.
     put((12, -60, 14), "soul_campfire")
-    srv.console('summon pig 8.5 -59.5 14.5 {CustomName:"Warm"}')
-    srv.console('summon pig 12.5 -59.5 14.5 {CustomName:"Hot"}')
+    srv.console('summon pig 8.5 -59.5 14.5 {CustomName:"Warm",' + NO_SPEED + '}')
+    srv.console('summon pig 12.5 -59.5 14.5 {CustomName:"Hot",' + NO_SPEED + '}')
     settle(a, ticks=25)
     health = {}
     for name in ("Warm", "Hot"):
@@ -14923,7 +14936,7 @@ def a_shelf_mushroom_and_infested_deepslate(srv: Server):
     assert hit(at).get(at) == B["kShelfMushroom"] + 4
     assert hit(at).get(at, B["kShelfMushroom"] + 4) == B["kShelfMushroom"] + 4
     a.sounds.clear()
-    run_command(a, "summon pig 8.5 -57.0 12.5 {NoAI:1b}")
+    run_command(a, "summon pig 8.5 -57.0 12.5 {" + NO_SPEED + "}")
     until(a, lambda c: S["kBlockShelfMushroomBounce"] in [s[0] for s in a.sounds], ticks=40)
     assert put((8, -60, 13), "air").get(at) == AIR
     # Infested deepslate (`axis` x, y, z): the axis of the face that was clicked.
@@ -16538,7 +16551,7 @@ def pointed_dripstone(srv: Server):
     # A pig that comes down three blocks onto a tip: (3 + 2.5) x 2 - 3 points, and a sting it is.
     put((4, -60, 11), "pointed_dripstone")
     hits = len(a.damage_events)
-    run_command(a, "summon pig 4.5 -56 11.5 {NoAI:1b}")
+    run_command(a, "summon pig 4.5 -56 11.5 {" + NO_SPEED + "}")
     if len(a.damage_events) == hits:
         until(a, lambda ch: len(a.damage_events) > hits, ticks=40)
     (pig,) = of_type(a, "kPig")
@@ -17404,6 +17417,180 @@ def cartography_table(srv: Server):
     close_window(c)
     settle(c)
     assert a_map(2, 2) in server_menu(c) and plain("kMap", 2) in server_menu(c)
+
+
+# ----------------------------------------------------------------------------- mobs that think
+
+def _mob(a: Client, kind: str, line: str):
+    """Summons a mob and hands back the entity the client was shown for it."""
+    before = set(of_type(a, kind))
+    assert run_command(a, line)["said"][0]["translate"] == "commands.summon.success", line
+    (eid,) = set(of_type(a, kind)) - before
+    return a.entities[eid]
+
+
+def _flat_distance(e, x: float, z: float) -> float:
+    return math.hypot(e.pos[0] - x, e.pos[2] - z)
+
+
+@test()
+def a_cow_comes_to_wheat(srv: Server):
+    """A cow follows a player who holds wheat (TemptGoal): it finds its way there (GroundPathNavigation), walks it
+    (MoveControl) and stands two and a half blocks off, looking at the player. An operator who asks is told what it
+    thinks - which of its goals run (goal_selectors: every goal of its class, in the order registerGoals adds them),
+    and the path it follows with the search that found it (entity_paths) - as a vanilla server tells it."""
+    a = wet_start(srv)
+    GOALS, PATHS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"], mc.DEBUG_SUBSCRIPTION["kEntityPaths"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths", "kGoalSelectors"))
+    settle(a)
+    cow = _mob(a, "kCow", f'summon cow {SPAWN[0] + 7} {SPAWN[1]} {SPAWN[2]} {{Tags:["c"]}}')
+    step_game(a, 3)
+    names = ["FloatGoal", "PanicGoal", "BreedGoal", "TemptGoal", "FollowParentGoal", "WaterAvoidingRandomStrollGoal",
+             "LookAtPlayerGoal", "RandomLookAroundGoal"]
+    told = a.debug_values[(cow.id, GOALS)]
+    assert [(priority, name) for priority, _, name in told] == list(enumerate(names)), told
+    assert not any(runs for _, runs, name in told if name in ("TemptGoal", "BreedGoal", "FollowParentGoal", "FloatGoal", "PanicGoal"))
+    assert a.debug_values.get((cow.id, PATHS)) is None      # (no path, and none told)
+
+    # Wheat in a hand: within its tempt range (ten blocks) it comes.
+    give(a, 36, I["kWheat"])
+    hold(a, 0)
+    settle(a)
+    mark = len(a.entity_log)
+    step_game(a, 8)
+    running = [name for _, runs, name in a.debug_values[(cow.id, GOALS)] if runs]
+    assert "TemptGoal" in running and "WaterAvoidingRandomStrollGoal" not in running, running
+    path = a.debug_values[(cow.id, PATHS)]
+    # The path: from the block it stands in to the player's, reached with a block to spare (reach 1), every node
+    # WALKABLE on the grass - and what the search looked at beside it.
+    assert path is not None and path["reached"] and path["target"] == (math.floor(SPAWN[0]), -60, math.floor(SPAWN[2])), path
+    assert path["nodes"][0]["pos"] == (math.floor(SPAWN[0]) + 7, -60, math.floor(SPAWN[2])) and len(path["nodes"]) == 7, path["nodes"]
+    assert all(n["type"] == mc.PATH_TYPE["kWalkable"] for n in path["nodes"]) and path["closed"] and len(path["targets"]) == 1
+    assert path["nodes"][-1]["pos"] == (math.floor(SPAWN[0]) + 1, -60, math.floor(SPAWN[2]))
+    step_game(a, 100)
+    # It stands two and a half blocks off (TemptGoal stops its navigation there, and what speed it had carries it a
+    # little further), is turned to the player - west - and its path is told to be gone.
+    far = _flat_distance(cow, SPAWN[0], SPAWN[2])
+    assert 1.6 < far < 2.5 and abs(cow.pos[2] - SPAWN[2]) < 0.2, cow.pos
+    assert abs((cow.yaw - 90.0 + 180.0) % 360.0 - 180.0) < 15.0, cow.yaw
+    assert a.debug_values[(cow.id, PATHS)] is None
+    assert any(name == "rotate_head" and eid == cow.id for name, eid, _ in a.entity_log[mark:])
+    was = cow.pos
+    step_game(a, 40)
+    assert cow.pos == was
+
+    # The wheat put away: it follows no more (and may not be tempted again for a hundred ticks: calmDown).
+    hold(a, 1)
+    settle(a)
+    step_game(a, 4)
+    assert "TemptGoal" not in [name for _, runs, name in a.debug_values[(cow.id, GOALS)] if runs]
+
+
+@test()
+def a_mob_that_does_not_think(srv: Server):
+    """NoAI: a mob whose tag says so is not asked what it wants, and is not moved at all - it does not fall, and a
+    hit throws it nowhere (LivingEntity.aiStep travels only what "isEffectiveAi"). It is hurt all the same. A pig
+    without the tag falls beside it."""
+    a = wet_start(srv)
+    still = _mob(a, "kPig", f"summon pig {SPAWN[0] + 3} {SPAWN[1] + 3} {SPAWN[2]} {{NoAI:1b}}")
+    falls = _mob(a, "kPig", f"summon pig {SPAWN[0] + 3} {SPAWN[1] + 3} {SPAWN[2] + 3} {{{NO_SPEED}}}")
+    step_game(a, 30)
+    assert still.pos == (SPAWN[0] + 3, SPAWN[1] + 3, SPAWN[2]), still.pos
+    assert falls.pos == (SPAWN[0] + 3, SPAWN[1], SPAWN[2] + 3), falls.pos
+    # One on the ground that is hit: hurt, and where it was.
+    low = _mob(a, "kPig", f"summon pig {SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2]} {{NoAI:1b}}")
+    hits = len(a.damage_events)
+    a.send_together(("attack", varint(low.id)), ("punch",))
+    settle(a)
+    step_game(a, 10)
+    assert len(a.damage_events) == hits + 1 and a.damage_events[-1][0] == low.id, a.damage_events[hits:]
+    assert low.pos == (SPAWN[0] + 2, SPAWN[1], SPAWN[2]), low.pos
+
+
+@test()
+def a_cow_keeps_itself_up(srv: Server):
+    """FloatGoal: a mob in water deeper than it may stand in jumps - four ticks in five - and so comes up and
+    stays up; one that is hit runs (PanicGoal), and is told to be running."""
+    a = wet_start(srv)
+    GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    x, z = int(SPAWN[0]) + 6, int(SPAWN[2])
+    run_command(a, f"fill {x - 1} -64 {z - 1} {x + 1} -61 {z + 1} stone")
+    run_command(a, f"fill {x} -63 {z} {x} -61 {z} water")
+    cow = _mob(a, "kCow", f"summon cow {x + 0.5} -63 {z + 0.5} {{{NO_SPEED}}}")
+    step_game(a, 80)
+    # (The water's surface is eight ninths up the top block, at -60.11. A cow jumps while the water stands deeper over
+    # its feet than its threshold - 0.4 - and sinks while it does not: it floats about there.)
+    assert -60.9 < cow.pos[1] < -60.15, cow.pos
+    # (It runs while the water is deep enough over the cow's feet, and so on and off.)
+    assert any(eid == cow.id and any(runs and name == "FloatGoal" for _, runs, name in value) for eid, _, value in a.debug_log)
+
+    # A cow on the grass that is hit: it panics, and runs from where it stood.
+    hit = _mob(a, "kCow", f"summon cow {SPAWN[0] + 2} {SPAWN[1]} {SPAWN[2] + 3}")
+    step_game(a, 2)
+    a.send_together(("attack", varint(hit.id)), ("punch",))
+    settle(a)
+    step_game(a, 36)
+    # (It asks for a place to run to with every look for the forty ticks the hit is remembered, and most places
+    # that are drawn will not do: when it starts is drawn too.)
+    assert any(eid == hit.id and any(runs and name == "PanicGoal" for _, runs, name in value) for eid, _, value in a.debug_log)
+    # (Where to is drawn - a place within five blocks: it is not where it stood.)
+    assert math.hypot(hit.pos[0] - (SPAWN[0] + 2), hit.pos[2] - (SPAWN[2] + 3)) > 0.5, hit.pos
+
+
+@test()
+def a_herd_strolls(srv: Server):
+    """Cows with nothing to do: now and then one walks somewhere (WaterAvoidingRandomStrollGoal: one look in sixty
+    while a player is near), looks at a player or about (LookAtPlayerGoal, RandomLookAroundGoal), says something
+    (Mob.playAmbientSound) - and none leaves the ground or the world. Sixty of them for four hundred ticks: how
+    often is drawn, so what is asked is that each of these happens, and to more than one."""
+    a = wet_start(srv)
+    GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    for i in range(60):
+        run_command(a, f"summon cow {SPAWN[0] + 4 + i % 10 * 2} {SPAWN[1]} {SPAWN[2] - 9 + i // 10 * 3}", ticks=1)
+    settle(a)
+    cows = of_type(a, "kCow")
+    assert len(cows) == 60
+    start = {eid: e.pos for eid, e in cows.items()}
+    ran: dict = {}
+    for _ in range(20):
+        step_game(a, 20)
+        for (eid, sub), value in a.debug_values.items():
+            if sub == GOALS and value:
+                for _, runs, name in value:
+                    if runs:
+                        ran.setdefault(name, set()).add(eid)
+    assert len(ran.get("WaterAvoidingRandomStrollGoal", ())) > 5, {k: len(v) for k, v in ran.items()}
+    assert len(ran.get("LookAtPlayerGoal", ())) > 1 and len(ran.get("RandomLookAroundGoal", ())) > 1, {k: len(v) for k, v in ran.items()}
+    assert not set(ran) - {"WaterAvoidingRandomStrollGoal", "LookAtPlayerGoal", "RandomLookAroundGoal"}, set(ran)
+    moved = [eid for eid, e in cows.items() if math.hypot(e.pos[0] - start[eid][0], e.pos[2] - start[eid][2]) > 1.0]
+    # (One that walked out of the view is where it was last shown: on the ground like the rest.)
+    assert len(moved) > 5 and all(e.pos[1] == SPAWN[1] for e in cows.values()), (len(moved), [e.pos for e in cows.values()][:5])
+    assert len(a.ambient_sounds) > 5 and {s[0] for s in a.ambient_sounds} == {mc.SOUND["kEntityCowAmbient"]}, (len(a.ambient_sounds), a.ambient_sounds[:3])
+
+
+@test(alone=True, slow=True)
+def a_herd_of_a_thousand(srv: Server):
+    """What a thousand cows cost a tick, with a player among them: every one thinks every tick - most of them
+    nothing much - some stroll, and each search for a way is a search. Six hundred ticks as fast as the server
+    goes (`/tick sprint`), and the server's own account of them: the herd keeps the tick with room to spare.
+    (The number is printed for docs/conventions/mob-ai.md; a vanilla server's, for the same herd:
+    tools/vanilla/mob_probe.py does not time - see "Speed" there.)"""
+    a = wet_start(srv)
+    for i in range(1000):
+        srv.console(f"summon cow {SPAWN[0] - 24 + i % 40 * 1.25} {SPAWN[1]} {SPAWN[2] - 24 + i // 40 * 2}")
+    settle(a, ticks=8)
+    step_game(a, 5)
+    mark = len(srv.read_log())
+    srv.console("tick sprint 600")
+    log = srv.wait_log("Sprint completed", timeout=120, since=mark)
+    report = re.search(r"Sprint completed with ([0-9.]+) ticks per second, or ([0-9.]+) ms per tick", log[mark:])
+    assert report, log[mark:][-400:]
+    print(f"            a thousand cows: {float(report.group(2)):.3f} ms a tick")
+    assert float(report.group(2)) < 10.0, report.group(0)
+    a.mark_chat_read()
+    settle(a)
 
 
 def main() -> int:

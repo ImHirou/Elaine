@@ -3401,8 +3401,10 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
     fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}
+    block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),
-                                cfloat32))
+                                flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
+                                flatten_tags(data.tags("item"), item_ids, "minecraft:item"), cfloat32))
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

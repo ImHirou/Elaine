@@ -57,6 +57,11 @@ struct Vitals {
     // this is the same number), and how long until the next of them falls out (removeArrowTime).
     u8 arrows = 0;
     i16 arrow_time = 0;
+    // LivingEntity.lastDamageSource - its damage type - and lastDamageStamp, the game time of it: what a
+    // PanicGoal asks for forty ticks (getLastDamageSource). Nothing counts them down: no part of at_rest().
+    bool has_last_damage = false;
+    u32 last_damage_type = 0;
+    u64 last_damage_stamp = 0;
     bool at_rest() const { return (cooldown | hurt_time | death_time | by_player_time | arrows) == 0 && !dead && by_player == 0; }
 };
 

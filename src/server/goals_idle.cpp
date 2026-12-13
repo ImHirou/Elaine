@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The goals of a mob that is after nothing (net.minecraft.world.entity.ai.goal, 26.3), each read from the jar:
+//   FloatGoal                         it keeps itself up in water and in lava
+//   PanicGoal                         hurt by what makes it panic, it runs - to water, if it burns
+//   TemptGoal                         it follows a player who holds what it likes
+//   WaterAvoidingRandomStrollGoal     now and then it walks somewhere (RandomStrollGoal), on land
+//   LookAtPlayerGoal                  now and then it looks at a player who is near
+//   RandomLookAroundGoal              ...or just about
+// and the table of every kind (kGoalOps). docs/conventions/mob-ai.md has the rules: a draw is made in the
+// form vanilla makes it and as often, and where in a function it is made is vanilla's place.
+#include <cmath>
+
+#include "server/goals.hpp"
+
+#include "ai/control.hpp"
+#include "world/block.hpp"
+
+#include PROTO_GEN_DAMAGE_HPP
+
+namespace server {
+
+using namespace proto;
+namespace dmg = proto::gen::damage;
+
+namespace {
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+// The goal objects' fields.
+struct PanicState {
+    double pos[3];  // posX, posY, posZ
+    bool running;   // isRunning
+};
+struct TemptState {
+    double p[3];    // px, py, pz: where the player stood as it began
+    u64 player;     // the player it follows (an entity handle)
+    i32 calm_down;  // calmDown: selector ticks until it may be tempted again
+    bool running;
+};
+struct StrollState {
+    double wanted[3];
+    bool force_trigger;
+};
+struct LookAtState {
+    u64 look_at;    // lookAt: an entity handle
+    i32 look_time;  // lookTime
+};
+struct LookAroundState {
+    double rel_x, rel_z;
+    i32 look_time;
+};
+
+// Entity.distanceToSqr(entity)
+ALWAYS_INLINE double distance_sqr(const ai::Self& self, double x, double y, double z) {
+    const double dx = self.x - x, dy = self.y - y, dz = self.z - z;
+    return dx * dx + dy * dy + dz * dz;
+}
+
+constexpr u32 kNone = entity::kNone;
+
+}  // namespace
+
+// What a place is worth to the mob that looks for one (PathfinderMob.getWalkTargetValue), and the question a
+// place is asked with.
+float Goals::walk_value(void* ctx, BlockPos pos) {
+    const T& t = *static_cast<const T*>(ctx);
+    return t.g.walk_target_value(t.type.walk_value, pos);
+}
+ai::PosAsk Goals::pos_ask(T& t) { return {t.env.blocks, t.self, t.mind.nav, t.random(), walk_value, &t}; }
+
+// ---------------------------------------------------------------------------- FloatGoal
+
+void Goals::float_made(ai::Mind& mind, const Row&) {
+    mind.nav.can_float = true;  // "mob.getNavigation().setCanFloat(true)"
+    mind.steer.floats = true;   // (what Mob.jumpInLiquid asks: phys::Steer)
+}
+
+// "mob.isInFluidDeeperThan(mob.getFluidJumpThreshold(), FluidTags.ENTITY_FLOATABLE) || mob.isInLava()"
+bool Goals::float_can_use(T& t, const Row&, void*) {
+    const phys::Body& body = t.g.movers_[t.slot].body;
+    return body.water_height > phys::living_kind(t.mind.type).jump_threshold || t.self.in_lava;
+}
+
+void Goals::float_tick(T& t, const Row&, void*) {
+    if (t.next_float() < 0.8f) ai::jump(t.mind);
+}
+
+// ---------------------------------------------------------------------------- PanicGoal
+
+bool Goals::panic_can_use(T& t, const Row&, void* state) {
+    PanicState& s = *static_cast<PanicState*>(state);
+    // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(DamageTypeTags.PANIC_CAUSES)" - what
+    // hurt it within the last forty ticks.
+    const entity::Vitals& v = t.g.movers_[t.slot].vitals;
+    if (!v.has_last_damage || t.g.time_ - v.last_damage_stamp > 40) return false;
+    if (!(dmg::kTypes[v.last_damage_type].tags & dmg::kTagPanicCauses)) return false;
+    const phys::Body& body = t.g.movers_[t.slot].body;
+    if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
+        // lookForWater(level, mob, 5): from a cell that is no block's, the nearest cell of water within five
+        // blocks and one up or down - nearest as BlockPos.withinBoxByManhattanDistance walks them.
+        const i32 ox = floor_i(t.self.x), oy = floor_i(t.self.y), oz = floor_i(t.self.z);
+        const world::Dimension& w = t.g.world_;
+        double top;
+        if (!ai::collision_top(w, ox, oy, oz, w.block(ox, oy, oz), top)) {
+            constexpr i32 kReachXz = 5, kReachY = 1, kDepth = kReachXz + kReachY + kReachXz;
+            for (i32 depth = 0; depth <= kDepth; ++depth) {
+                const i32 max_x = std::min(kReachXz, depth);
+                for (i32 x = -max_x; x <= max_x; ++x) {
+                    const i32 max_y = std::min(kReachY, depth - std::abs(x));
+                    for (i32 y = -max_y; y <= max_y; ++y) {
+                        const i32 z = depth - std::abs(x) - std::abs(y);
+                        if (z > kReachXz) continue;
+                        for (const i32 zz : {z, -z}) {
+                            if (world::holds_water(w.block(ox + x, oy + y, oz + zz))) {
+                                s.pos[0] = static_cast<double>(ox + x), s.pos[1] = static_cast<double>(oy + y);
+                                s.pos[2] = static_cast<double>(oz + zz);
+                                return true;
+                            }
+                            if (z == 0) break;  // (its mirror is itself)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // findRandomPosition: DefaultRandomPos.getPos(mob, 5, 4)
+    return ai::default_random_pos(pos_ask(t), 5, 4, s.pos);
+}
+
+void Goals::panic_start(T& t, const Row& row, void* state) {
+    PanicState& s = *static_cast<PanicState*>(state);
+    ai::nav_move_to(t.mind, t.self, t.env, s.pos[0], s.pos[1], s.pos[2], 1, static_cast<double>(row.f[0]));
+    s.running = true;
+}
+
+void Goals::panic_stop(T&, const Row&, void* state) { static_cast<PanicState*>(state)->running = false; }
+
+bool Goals::panic_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+
+// ---------------------------------------------------------------------------- TemptGoal
+
+// canUse - and canContinueToUse of a goal that cannot be scared, which is every one that is built
+// (canScare: only an ocelot's and a cat's).
+bool Goals::tempt_can_use(T& t, const Row& row, void* state) {
+    TemptState& s = *static_cast<TemptState*>(state);
+    if (s.calm_down > 0) {
+        --s.calm_down;
+        return false;
+    }
+    // "getNearestPlayer(targetingConditions.range(mob.getAttributeValue(TEMPT_RANGE)), mob)": TEMPT_TARGETING is
+    // forNonCombat().ignoreLineOfSight(), and its selector the player's hands (shouldFollow).
+    Game& g = t.g;
+    Game::Targeting how;
+    how.range = g.ents_.attrs.value(t.slot, entity::attr::kTemptRange);
+    how.line_of_sight = false;
+    const std::span<const unsigned short> items{mobs::kItems + row.items, row.item_count};
+    const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
+        for (const u32 hand : {item::equip::kMainhand, item::equip::kOffhand}) {
+            const ItemStack& held = g.equipment(pi, hand);
+            if (held.empty()) continue;
+            for (const unsigned short food : items)
+                if (held.item() == food) return true;
+        }
+        return false;
+    });
+    s.player = found == kNone ? 0 : g.ents_.handle(found);
+    return found != kNone;
+}
+
+void Goals::tempt_start(T& t, const Row&, void* state) {
+    TemptState& s = *static_cast<TemptState*>(state);
+    const u32 player = t.g.ents_.resolve(s.player);
+    if (player != kNone) s.p[0] = t.g.ents_.x[player], s.p[1] = t.g.ents_.y[player], s.p[2] = t.g.ents_.z[player];
+    s.running = true;
+}
+
+void Goals::tempt_stop(T& t, const Row&, void* state) {
+    TemptState& s = *static_cast<TemptState*>(state);
+    s.player = 0;
+    ai::nav_stop(t.mind.nav, t.env.pool);  // stopNavigation
+    s.calm_down = ai::reduced_tick_delay(100);
+    s.running = false;
+}
+
+void Goals::tempt_tick(T& t, const Row& row, void* state) {
+    TemptState& s = *static_cast<TemptState*>(state);
+    Game& g = t.g;
+    const u32 player = g.ents_.resolve(s.player);
+    if (player == kNone) return;  // (gone since the selector last asked: it asks again before the next tick)
+    const double px = g.ents_.x[player], py = g.ents_.y[player], pz = g.ents_.z[player];
+    // "getLookControl().setLookAt(player, getMaxHeadYRot() + 20, getMaxHeadXRot())"
+    ai::set_look_at(t.mind, px, g.eye_y(player), pz, static_cast<float>(t.self.max_head_y + 20),
+                    static_cast<float>(t.self.max_head_x));
+    constexpr double kStopDistance = 2.5;  // DEFAULT_STOP_DISTANCE: every TemptGoal that is built has it
+    if (distance_sqr(t.self, px, py, pz) < kStopDistance * kStopDistance)
+        ai::nav_stop(t.mind.nav, t.env.pool);
+    else  // navigateTowards: "getNavigation().moveTo(player, speedModifier)"
+        ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, static_cast<double>(row.f[0]));
+}
+
+// ---------------------------------------------------------------------------- WaterAvoidingRandomStrollGoal
+
+bool Goals::stroll_can_use(T& t, const Row&, void* state) {
+    StrollState& s = *static_cast<StrollState*>(state);
+    // RandomStrollGoal.canUse (nothing rides): not of a mob no player has been near for a hundred ticks, and one
+    // time in sixty of the selector's - "nextInt(reducedTickDelay(interval)) != 0", of the 120 it is made with.
+    if (!s.force_trigger) {
+        if (t.mind.no_action_time >= 100) return false;
+        if (t.next_int(static_cast<u32>(ai::reduced_tick_delay(120))) != 0) return false;
+    }
+    // WaterAvoidingRandomStrollGoal.getPosition: out of water, a place on land (or, one time in a thousand,
+    // anywhere: PROBABILITY); in water, land within fifteen blocks - or anywhere, if there is none.
+    const ai::PosAsk ask = pos_ask(t);
+    bool found;
+    if (t.self.in_water) {
+        found = ai::land_random_pos(ask, 15, 7, s.wanted) || ai::default_random_pos(ask, 10, 7, s.wanted);
+    } else if (t.next_float() >= 0.001f) {
+        found = ai::land_random_pos(ask, 10, 7, s.wanted);
+    } else {
+        found = ai::default_random_pos(ask, 10, 7, s.wanted);
+    }
+    if (!found) return false;
+    s.force_trigger = false;
+    return true;
+}
+
+bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.mind.nav.done(); }
+
+void Goals::stroll_start(T& t, const Row& row, void* state) {
+    const StrollState& s = *static_cast<StrollState*>(state);
+    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, static_cast<double>(row.f[0]));
+}
+
+void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
+
+// ---------------------------------------------------------------------------- LookAtPlayerGoal
+
+// (Of Player.class, which is every one that is built: another class looks through the entities about.)
+bool Goals::look_at_player_can_use(T& t, const Row& row, void* state) {
+    LookAtState& s = *static_cast<LookAtState*>(state);
+    if (t.next_float() >= 0.02f) return false;  // DEFAULT_PROBABILITY
+    // ("if (mob.getTarget() != null) lookAt = mob.getTarget()" - and then the nearest player takes its place.)
+    // "getNearestPlayer(lookAtContext, mob, mob.getX(), mob.getEyeY(), mob.getZ())": forNonCombat().range(lookDistance),
+    // and nobody that rides the mob (nothing rides).
+    Game::Targeting how;
+    how.range = static_cast<double>(row.f[0]);
+    const u32 found = t.g.nearest_player(t, how, t.self.x, t.self.eye_y(), t.self.z, [](u32) { return true; });
+    s.look_at = found == kNone ? 0 : t.g.ents_.handle(found);
+    return found != kNone;
+}
+
+bool Goals::look_at_player_can_continue(T& t, const Row& row, void* state) {
+    const LookAtState& s = *static_cast<LookAtState*>(state);
+    const u32 at = t.g.ents_.resolve(s.look_at);
+    if (at == kNone || !t.g.alive(at)) return false;  // "!lookAt.isAlive()"
+    const double far = static_cast<double>(row.f[0] * row.f[0]);
+    if (distance_sqr(t.self, t.g.ents_.x[at], t.g.ents_.y[at], t.g.ents_.z[at]) > far) return false;
+    return s.look_time > 0;
+}
+
+void Goals::look_at_player_start(T& t, const Row& row, void* state) {
+    // "lookTime = adjustedTickDelay(40 + mob.getRandom().nextInt(40))"
+    static_cast<LookAtState*>(state)->look_time =
+        ai::adjusted_tick_delay(40 + static_cast<i32>(t.next_int(40)), (row.bits & mobs::kRowEveryTick) != 0);
+}
+
+void Goals::look_at_player_stop(T&, const Row&, void* state) { static_cast<LookAtState*>(state)->look_at = 0; }
+
+void Goals::look_at_player_tick(T& t, const Row&, void* state) {
+    LookAtState& s = *static_cast<LookAtState*>(state);
+    const u32 at = t.g.ents_.resolve(s.look_at);
+    if (at == kNone || !t.g.alive(at)) return;
+    // (onlyHorizontal: of no goal that is built.) "getLookControl().setLookAt(lookAt.getX(), lookAt.getEyeY(), lookAt.getZ())"
+    const double eye = at < t.g.players_.size()
+                           ? t.g.eye_y(at)
+                           : t.g.ents_.y[at] + static_cast<double>(entity_type::kInfo[t.g.ents_.type[at]].eye_height);
+    ai::set_look_at(t.mind, t.self, t.g.ents_.x[at], eye, t.g.ents_.z[at]);
+    --s.look_time;
+}
+
+// ---------------------------------------------------------------------------- RandomLookAroundGoal
+
+bool Goals::look_around_can_use(T& t, const Row&, void*) { return t.next_float() < 0.02f; }
+
+bool Goals::look_around_can_continue(T&, const Row&, void* state) { return static_cast<LookAroundState*>(state)->look_time >= 0; }
+
+void Goals::look_around_start(T& t, const Row&, void* state) {
+    LookAroundState& s = *static_cast<LookAroundState*>(state);
+    const double angle = 6.283185307179586 * t.next_double();
+    s.rel_x = std::cos(angle);  // Math.cos, Math.sin: HotSpot's own - the last bit may be another, of a place to look at
+    s.rel_z = std::sin(angle);
+    s.look_time = 20 + static_cast<i32>(t.next_int(20));
+}
+
+void Goals::look_around_tick(T& t, const Row&, void* state) {
+    LookAroundState& s = *static_cast<LookAroundState*>(state);
+    --s.look_time;
+    ai::set_look_at(t.mind, t.self, t.self.x + s.rel_x, t.self.eye_y(), t.self.z + s.rel_z);
+}
+
+// ---------------------------------------------------------------------------- every kind
+
+const GoalOps kGoalOps[mobs::kGoalKinds] = {
+    /* kGoalFloat */ {Goals::float_can_use, nullptr, nullptr, nullptr, Goals::float_tick, 0, Goals::float_made},
+    /* kGoalPanic */
+    {Goals::panic_can_use, Goals::panic_can_continue, Goals::panic_start, Goals::panic_stop, nullptr, sizeof(PanicState),
+     nullptr},
+    /* kGoalTempt */
+    {Goals::tempt_can_use, nullptr, Goals::tempt_start, Goals::tempt_stop, Goals::tempt_tick, sizeof(TemptState), nullptr},
+    /* kGoalWaterAvoidingRandomStroll */
+    {Goals::stroll_can_use, Goals::stroll_can_continue, Goals::stroll_start, Goals::stroll_stop, nullptr, sizeof(StrollState),
+     nullptr},
+    /* kGoalLookAtPlayer */
+    {Goals::look_at_player_can_use, Goals::look_at_player_can_continue, Goals::look_at_player_start, Goals::look_at_player_stop,
+     Goals::look_at_player_tick, sizeof(LookAtState), nullptr},
+    /* kGoalRandomLookAround */
+    {Goals::look_around_can_use, Goals::look_around_can_continue, Goals::look_around_start, nullptr, Goals::look_around_tick,
+     sizeof(LookAroundState), nullptr},
+    /* kGoalBreed */ {},
+    /* kGoalFollowParent */ {},
+};
+static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
+              mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
+              mobs::kGoalBreed == 6 && mobs::kGoalFollowParent == 7 && mobs::kGoalKinds == 8);
+
+}  // namespace server

@@ -11,7 +11,9 @@
 //   FallingBlockEntity.tick (how it moves)                               ->  falling_move()
 //   ExperienceOrb.tick (how it moves), setUnderwaterMovement,
 //   followNearbyPlayer (the pull)                                        ->  orb_tick()
-//   LivingEntity.aiStep / travel / travelInAir, with nobody steering     ->  living_tick()
+//   LivingEntity.aiStep / travel / travelInAir, the jump (jumpFromGround,
+//   jumpInLiquid), moveRelative / getInputVector, getFrictionInfluencedSpeed ->  living_begin(), living_move();
+//                                                                            with nobody steering: living_tick()
 //   WebBlock / HoneyBlock.entityInside, SlimeBlock.stepOn                ->  inside the effects
 //   Entity.updateFluidInteraction, EntityFluidInteraction.update, CurrentAccumulator.applyTo,
 //   FlowingFluid.getFlow (world/fluid.*); ItemEntity.setFluidMovement; LivingEntity.travelInFluid,
@@ -35,15 +37,16 @@
 // A section without fluid costs none of that: World::wet says so before a cell is read.
 //
 // What is NOT here:
-//   * a float goal (a mob with a brain keeps itself up, here it sinks); swimming;
-//     what stands on a fluid (the strider is not moved at all);
+//   * what a mob wants: the input a tick moves it by is handed in (Steer - src/ai and the game write it);
+//     swimming; what stands on a fluid (the strider is not moved at all);
 //   * health: what a tick did to something that has it - it came down from a height, its head is
 //     in a wall, its eyes are under water, it stands on what burns or in what pricks, it is below
 //     the world - is said (Body::hurts, Body::landed), and no more: its keeper takes it from there;
 //   * sounds and vibrations of movement (footsteps), the honey block's slide sound and particles;
 //   * entity colliders (boats, shulkers), the world border, pistons, climbing;
-//   * a brain: living_tick() is LivingEntity.travel with no input. Types that move in a way of
-//     their own (gen_physics.OWN_MOVEMENT: what flies, swims, climbs or flops) are not moved.
+//   * a mind: living_tick() is LivingEntity.travel with no input, living_move() with the input it is
+//     handed. Types that move in a way of their own (gen_physics.OWN_MOVEMENT: what flies, swims,
+//     climbs or flops) are not moved.
 #pragma once
 
 #include "world/collide.hpp"
@@ -74,6 +77,7 @@ struct Kind {
     double water_efficiency = 0.0;     // travelInWater: how little water slows it
     double movement_efficiency = 0.0;  // getBlockSpeedFactor: how little a block's speed factor counts
     double burning_time = 1.0;         // LivingEntity.igniteForTicks: how long a fire that is lit lasts
+    float jump_strength = 0.42f;       // LivingEntity.getJumpPower: "(float) getAttributeValue(JUMP_STRENGTH)"
     // ---- what a tick asks about its head and its skin (a living entity's)
     float eye_height = 0.0f;        // EntityDimensions.eyeHeight: where its eyes are over its feet
     bool pricked_by_bushes = true;  // SweetBerryBushBlock.entityInside: all that lives but a fox and a bee
@@ -132,14 +136,15 @@ constexpr Kind living_kind(float width, float height, float step_height, double 
 // The attributes a tick of a living entity reads (LivingEntity.getAttributeValue, in travel, in
 // Entity.move and in what they call), as plain numbers: whose they are is not physics' business.
 struct AttributeValues {
-    double gravity;                    // GRAVITY: getDefaultGravity
-    double step_height;                // STEP_HEIGHT: maxUpStep
-    double friction_modifier;          // FRICTION_MODIFIER
-    double air_drag_modifier;          // AIR_DRAG_MODIFIER
-    double bounciness;                 // BOUNCINESS
-    double water_movement_efficiency;  // WATER_MOVEMENT_EFFICIENCY
-    double movement_efficiency;        // MOVEMENT_EFFICIENCY
-    double burning_time;               // BURNING_TIME
+    double gravity;                              // GRAVITY: getDefaultGravity
+    double step_height;                          // STEP_HEIGHT: maxUpStep
+    double friction_modifier;                    // FRICTION_MODIFIER
+    double air_drag_modifier;                    // AIR_DRAG_MODIFIER
+    double bounciness;                           // BOUNCINESS
+    double water_movement_efficiency;            // WATER_MOVEMENT_EFFICIENCY
+    double movement_efficiency;                  // MOVEMENT_EFFICIENCY
+    double burning_time;                         // BURNING_TIME
+    double jump_strength = 0.41999998688697815;  // JUMP_STRENGTH (what steers reads it: Steer)
     bool operator==(const AttributeValues&) const = default;
 };
 // ...of an entity type as it is made (DefaultAttributes).
@@ -191,7 +196,8 @@ struct Body {
     // amplifier and one - and 0 for none.
     u16 levitation = 0;
     bool slow_falling = false, dolphins_grace = false, weaving = false;
-    bool needs_sync = false;     // Entity.needsSync: set here; whoever tells the viewers takes it
+    u16 jump_boost = 0;       // ...and jump boost likewise: LivingEntity.getJumpBoostPower is a tenth of a block a tick a level
+    bool needs_sync = false;  // Entity.needsSync: set here; whoever tells the viewers takes it
     bool sync_position = false;  // Entity.syncPosition (a bounce): the same
     // ---- in a fluid: EntityFluidInteraction as of the entity's last look around it
     bool in_water = false;   // Entity.wasTouchingWater: isInWater()
@@ -218,9 +224,10 @@ struct Body {
     u8 fire_hurts = 0;
     u16 soul_fire = 0;
     // ---- what else a tick does to what has health (a living entity's), said likewise.
-    u8 hurts = 0;                 // kHurt*
-    bool eyes_in_water = false;   // EntityFluidInteraction: its eyes were in water when it last looked
-    bool in_powder_snow = false;  // Entity.isInPowderSnow, as this tick's blocks left it
+    u8 hurts = 0;                     // kHurt*
+    bool eyes_in_water = false;       // EntityFluidInteraction: its eyes were in water when it last looked
+    bool in_powder_snow = false;      // Entity.isInPowderSnow, as this tick's blocks left it
+    bool was_in_powder_snow = false;  // Entity.wasInPowderSnow: as the tick before left it
     bool leather_boots =
         false;  // set by its keeper: it wears leather boots, and walks on powder snow (canEntityWalkOnPowderSnow)
     // What powder snow and what lights a fire said of its frost, for its keeper to take (set here):
@@ -342,6 +349,38 @@ Fate orb_tick(World& w, Motion& m, Body& b, const double* toward, float (*random
 // off below 0.003, travelInAir (move, then gravity and friction) or travelInFluid - and the
 // blocks' effects. Not pushEntities: that takes the others (push_impulse below).
 Fate living_tick(World& w, const Kind& k, Motion& m, Body& b);
+
+// ---- what is steered (a Mob with a mind)
+//
+// A mob's tick is cut around its mind, as a projectile's is around who is in its way: living_begin
+// is the tick down to where LivingEntity.aiStep asks the mob what it wants (Mob.serverAiStep: src/ai
+// and the game, which write a Steer and turn the mob), living_move is the rest of it - the jump,
+// travel with that input, the blocks' effects. living_tick is the two with nothing wanted.
+
+// What a mind hands its body: LivingEntity's xxa, yya and zza (the input: sideways, up, ahead),
+// `speed` (what setSpeed wrote: the blocks a tick it walks at with an input of one), whether it
+// jumps, and the ticks until it may jump again.
+struct Steer {
+    float xxa = 0, yya = 0, zza = 0;
+    float speed = 0;
+    bool jumping = false;
+    bool floats = false;  // Mob.jumpInLiquid: "getNavigation().canFloat()" - else a jump in a fluid is 0.3 up, not 0.04
+    u8 no_jump_delay = 0;
+    // getInputVector: an input this short moves nothing ("lengthSqr() < 1.0E-7").
+    bool moves() const {
+        const double x = static_cast<double>(xxa), y = static_cast<double>(yya), z = static_cast<double>(zza);
+        return x * x + y * y + z * z >= 1.0e-7;
+    }
+};
+// LivingEntity.tick down to aiStep's "ai": Entity.baseTick and LivingEntity's (Body::hurts), and
+// the velocity cut off below 0.003. kGone: it fell out of the world.
+Fate living_begin(World& w, const Kind& k, Motion& m, Body& b);
+// ...and from aiStep's "jump" on: the jump (jumpFromGround, jumpInLiquid: Body::needs_sync),
+// travel(xxa, yya, zza) turned by `yaw` (Entity.yRot, degrees), applyEffectsFromBlocks.
+void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw);
+// ...of a Mob whose tag says NoAI: aiStep without travel (LivingEntity.isEffectiveAi answers no) - it is not
+// moved, and the blocks it is in still do to it what they do.
+void living_stay(World& w, const Kind& k, Motion& m, Body& b);
 
 // ---- what flies (Projectile)
 //

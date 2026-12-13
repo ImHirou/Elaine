@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A mob's mind with no game: GoalSelector over scripted goals, the controls' arithmetic, a place to go.
+//
+// What is held here is the jar's code, read (net.minecraft.world.entity.ai.goal.GoalSelector, WrappedGoal;
+// ai.control.LookControl, BodyRotationControl; ai.util.RandomPos, DefaultRandomPos, LandRandomPos): the cases
+// are worked by hand from it. What a vanilla server shows of a mind - which goals run, where a mob walks - is
+// compared by tools/vanilla/mob_probe.py, and the walks by tests/unit/walk_test.cpp.
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "ai/control.hpp"
+#include "ai/navigation.hpp"
+#include "ai/random_pos.hpp"
+#include "ai/selector.hpp"
+#include "proto/frame.hpp"
+#include "world/block.hpp"
+#include "world/dimension.hpp"
+
+#include "states.hpp"
+
+using namespace world;
+namespace blk = proto::gen::block;
+
+namespace {
+
+// Goals as a script: what each would answer, and what was done to it, in order.
+struct Script {
+    std::vector<bool> usable, going;
+    std::string log;
+    bool can_use(u32 r) {
+        log += "?" + std::to_string(r) + " ";
+        return usable[r];
+    }
+    bool can_continue(u32 r) {
+        log += "~" + std::to_string(r) + " ";
+        return going[r];
+    }
+    void start(u32 r) { log += "+" + std::to_string(r) + " "; }
+    void stop(u32 r) { log += "-" + std::to_string(r) + " "; }
+    void tick(u32 r) { log += "t" + std::to_string(r) + " "; }
+    std::string take() {
+        std::string out;
+        out.swap(log);
+        if (!out.empty()) out.pop_back();
+        return out;
+    }
+};
+
+struct Selector {
+    u32 running = 0;
+    u8 locked[4] = {ai::kNoRow, ai::kNoRow, ai::kNoRow, ai::kNoRow};
+    u8 disabled = 0;
+    std::vector<ai::SelectorRow> rows;
+    Script script;
+    std::string tick() {
+        ai::selector_tick(running, locked, disabled, rows, script);
+        return script.take();
+    }
+    std::string tick_running() {
+        ai::selector_tick_running(running, rows, false, script);
+        return script.take();
+    }
+};
+
+constexpr u8 kMove = ai::kFlagMove, kLook = ai::kFlagLook, kJump = ai::kFlagJump;
+
+}  // namespace
+
+// Goal.reducedTickDelay is "Mth.positiveCeilDiv(ticks, 2)": half, rounded up.
+static_assert(ai::reduced_tick_delay(100) == 50 && ai::reduced_tick_delay(41) == 21 && ai::reduced_tick_delay(1) == 1 &&
+              ai::reduced_tick_delay(0) == 0);
+static_assert(ai::adjusted_tick_delay(41, true) == 41 && ai::adjusted_tick_delay(41, false) == 21);
+
+// A goal is asked in row order, starts when it can be used, and is ticked in the tick it starts in.
+TEST(Mind, ASelectorStartsWhatCanBeUsedInRowOrder) {
+    Selector s;
+    s.rows = {{0, kJump}, {1, kMove}, {2, kLook}};
+    s.script.usable = {false, true, true};
+    s.script.going = {true, true, true};
+    EXPECT_EQ(s.tick(), "?0 ?1 +1 ?2 +2 t1 t2");
+    EXPECT_EQ(s.running, 0b110u);
+    EXPECT_EQ(s.locked[0], 1) << "MOVE";
+    EXPECT_EQ(s.locked[1], 2) << "LOOK";
+    // What runs is asked whether it goes on, what does not whether it can be used - and all that runs ticks.
+    EXPECT_EQ(s.tick(), "~1 ~2 ?0 t1 t2");
+}
+
+// A goal of a lower priority number takes a flag from one of a greater; not the other way round, and the one
+// that would not get the flag is not even asked (canUse draws: it is asked last).
+TEST(Mind, APriorityTakesAFlagFromALesserOne) {
+    Selector s;
+    s.rows = {{3, kMove | kLook}, {5, kMove}, {7, kMove | kLook}};
+    s.script.usable = {false, true, true};
+    s.script.going = {true, true, true};
+    EXPECT_EQ(s.tick(), "?0 ?1 +1 t1") << "row 2 wants MOVE, which row 1 holds with a lower number";
+    s.script.usable[0] = true;
+    EXPECT_EQ(s.tick(), "~1 ?0 -1 +0 t0") << "row 0 takes MOVE from row 1, which stops";
+    EXPECT_EQ(s.running, 0b001u);
+    EXPECT_EQ(s.tick(), "~0 t0") << "rows 1 and 2 cannot have MOVE: neither is asked";
+    s.script.going[0] = false;
+    EXPECT_EQ(s.tick(), "~0 -0 ?0 +0 t0") << "it stops, its flags are free, and it is the first to be asked again";
+    s.script.usable[0] = false;
+    s.script.going[0] = false;
+    EXPECT_EQ(s.tick(), "~0 -0 ?0 ?1 +1 t1") << "with nobody holding MOVE the next in the rows gets it - and row 2 does not";
+}
+
+// Two goals of one priority: the one that holds a flag keeps it ("goal.getPriority() < this.getPriority()").
+TEST(Mind, AnEqualPriorityDoesNotTakeAFlag) {
+    Selector s;
+    s.rows = {{4, kMove}, {4, kMove}};
+    s.script.usable = {false, true};
+    s.script.going = {true, true};
+    EXPECT_EQ(s.tick(), "?0 ?1 +1 t1");
+    s.script.usable[0] = true;
+    EXPECT_EQ(s.tick(), "~1 t1");
+}
+
+// A goal that may not be interrupted keeps its flag from any priority.
+TEST(Mind, AGoalThatMayNotBeInterruptedKeepsItsFlag) {
+    Selector s;
+    s.rows = {{1, kMove}, {6, kMove, false, false}};
+    s.script.usable = {false, true};
+    s.script.going = {true, true};
+    EXPECT_EQ(s.tick(), "?0 ?1 +1 t1");
+    s.script.usable[0] = true;
+    EXPECT_EQ(s.tick(), "~1 t1");
+}
+
+// A goal with no flag runs beside anything; one with a disabled flag stops and is not asked.
+TEST(Mind, FlagsThatAreDisabledStopWhatHasThem) {
+    Selector s;
+    s.rows = {{1, kMove}, {2, 0}, {3, kLook}};
+    s.script.usable = {true, true, true};
+    s.script.going = {true, true, true};
+    EXPECT_EQ(s.tick(), "?0 +0 ?1 +1 ?2 +2 t0 t1 t2");
+    s.disabled = kMove;
+    EXPECT_EQ(s.tick(), "-0 ~1 ~2 t1 t2") << "not asked whether it goes on: goalContainsAnyFlags comes first";
+    EXPECT_EQ(s.tick(), "~1 ~2 t1 t2");
+    s.disabled = 0;
+    EXPECT_EQ(s.tick(), "~1 ~2 ?0 +0 t0 t1 t2");
+}
+
+// The flag of a goal that was stopped by another in this look, and that the other did not take, stays its own
+// until the selector next looks: a third goal that wants it is held to the stopped goal's priority.
+TEST(Mind, AStoppedGoalsOtherFlagIsHeldUntilTheNextLook) {
+    Selector s;
+    s.rows = {{2, kMove}, {5, kMove | kLook}, {8, kLook}};
+    s.script.usable = {false, true, false};
+    s.script.going = {true, true, true};
+    EXPECT_EQ(s.tick(), "?0 ?1 +1 t1");
+    s.script.usable = {true, false, true};
+    // Row 0 stops row 1 for MOVE. LOOK is still locked by row 1 (priority 5): row 2 (8) may not have it now...
+    EXPECT_EQ(s.tick(), "~1 ?0 -1 +0 t0");
+    EXPECT_EQ(s.locked[1], 1);
+    // ...and gets it with the next look, when the lock of a goal that no longer runs is dropped.
+    // (Row 1 is not asked: MOVE is row 0's, whose number is lower.)
+    EXPECT_EQ(s.tick(), "~0 ?2 +2 t0 t2");
+}
+
+// On the ticks between two looks only the goals that ask for every tick are ticked.
+TEST(Mind, BetweenLooksOnlyGoalsOfEveryTickAreTicked) {
+    Selector s;
+    s.rows = {{0, kJump, true}, {1, kMove}};
+    s.script.usable = {true, true};
+    s.script.going = {true, true};
+    EXPECT_EQ(s.tick(), "?0 +0 ?1 +1 t0 t1");
+    EXPECT_EQ(s.tick_running(), "t0");
+}
+
+// A row of a kind that is not ported is there and never runs: it is not asked.
+TEST(Mind, ARowThatIsLeftOutNeverRuns) {
+    Selector s;
+    s.rows = {{2, kMove, false, true, true}, {5, kMove}};
+    s.script.usable = {true, true};
+    s.script.going = {true, true};
+    EXPECT_EQ(s.tick(), "?1 +1 t1");
+}
+
+// LookControl.tick: two ticks of looking for every wish - the head turns towards what it looks at by no more
+// than the speed it was given - then back to the body, ten degrees a tick.
+TEST(Mind, TheHeadLooksForTwoTicksAndGoesBack) {
+    ai::Mind m;
+    ai::Self self{};
+    self.x = 0.5, self.y = 0, self.z = 0.5, self.eye_height = 1.0f;
+    self.yaw = 0, self.head_yaw = 0;
+    m.body_yaw = 0;
+    // A place due west, at the height of its eyes: yRot 90.
+    ai::set_look_at(m, self, self.x - 4.0, self.eye_y(), self.z);
+    ai::look_control(m, self);
+    EXPECT_EQ(self.head_yaw, 10.0f) << "getHeadRotSpeed";
+    EXPECT_EQ(self.pitch, 0.0f);
+    ai::look_control(m, self);
+    EXPECT_EQ(self.head_yaw, 20.0f);
+    ai::look_control(m, self);  // the wish is over
+    EXPECT_EQ(self.head_yaw, 10.0f);
+    ai::look_control(m, self);
+    EXPECT_EQ(self.head_yaw, 0.0f);
+    // A place above: the pitch is nought again every tick, and then at most getMaxHeadXRot up.
+    ai::set_look_at(m, self, self.x, self.eye_y() + 100.0, self.z + 1.0);
+    ai::look_control(m, self);
+    EXPECT_EQ(self.pitch, -40.0f);
+}
+
+// BodyRotationControl: the body follows yRot while the mob moves, and the head once it has been still for ten
+// ticks - over ten more.
+TEST(Mind, TheBodyFollowsTheWalkAndThenTheHead) {
+    ai::Mind m;
+    ai::Self self{};
+    self.yaw = 90.0f, self.head_yaw = 30.0f;
+    m.body_yaw = 0.0f;
+    self.x = 1.0;
+    ai::body_rotation(m, self, 0.0, 0.0);  // it moved a block
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    EXPECT_EQ(self.head_yaw, 30.0f) << "within getMaxHeadYRot of the body";
+    EXPECT_EQ(m.last_stable_head, 30.0f);
+    // Still, the head held where it is: nothing for ten ticks...
+    for (int i = 0; i < 10; ++i) ai::body_rotation(m, self, 1.0, 0.0);
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    // ...then the body may be off by a tenth less of 75 degrees a tick: 60 off is within 67.5, not within 52.5.
+    ai::body_rotation(m, self, 1.0, 0.0);
+    EXPECT_EQ(m.body_yaw, 90.0f);
+    ai::body_rotation(m, self, 1.0, 0.0);
+    ai::body_rotation(m, self, 1.0, 0.0);
+    EXPECT_EQ(m.body_yaw, 30.0f + 52.5f);
+    for (int i = 0; i < 7; ++i) ai::body_rotation(m, self, 1.0, 0.0);
+    EXPECT_EQ(m.body_yaw, 30.0f);
+}
+
+namespace {
+
+// A RandomSource that says what it is told to, in order - and counts what was asked of it.
+struct Draws {
+    std::vector<u32> ints;
+    usize at = 0, asked = 0;
+    static u32 next_int(void* self, u32 bound) {
+        Draws& d = *static_cast<Draws*>(self);
+        ++d.asked;
+        const u32 v = d.at < d.ints.size() ? d.ints[d.at++] : 0;
+        return v % bound;
+    }
+    static float next_float(void*) { return 0.5f; }
+    static double next_double(void*) { return 0.5; }
+    ai::Random random() { return {this, next_int, next_float, next_double}; }
+};
+
+float grass_is_best(void* ctx, proto::BlockPos pos) {
+    const Dimension& dim = *static_cast<const Dimension*>(ctx);
+    return block_of(dim.block(pos.x, pos.y - 1, pos.z)) == block_of(blk::kGrassBlock) ? 10.0f : 0.0f;
+}
+
+}  // namespace
+
+// DefaultRandomPos / LandRandomPos: every try draws x, y and z - ten tries, thirty draws - whatever becomes of
+// the place; a place has to have a floor that is solid to the eye, and of two as good the first is taken.
+TEST(Mind, APlaceToGoIsTheBestOfTenTries) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    ai::Mind mind;
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.malus = proto::gen::mobs::kMalus[0];
+    Draws draws;
+    // Reach 10 and 7: x and z are a draw of 21 less ten, y a draw of 15 less seven. First try: (3, 0, -2), on the
+    // grass. Second: (1, 5, 1) - in the air, no floor. Third: (5, 0, 5): as good as the first, and later.
+    draws.ints = {13, 7, 8, 11, 12, 11, 15, 7, 15};
+    double out[3];
+    const ai::PosAsk ask{dim, self, mind.nav, draws.random(), grass_is_best, &dim};
+    // (The tries that are left draw noughts: (-10, -7, -10), under the ground - bedrock at -64 is no floor at -67.)
+    ASSERT_TRUE(ai::default_random_pos(ask, 10, 7, out));
+    EXPECT_EQ(draws.asked, 30u);
+    EXPECT_EQ(out[0], 3.5);
+    EXPECT_EQ(out[1], -60.0);
+    EXPECT_EQ(out[2], -1.5);
+
+    // A place inside solid blocks: DefaultRandomPos takes it as it is (in the dirt: its floor is dirt), and
+    // LandRandomPos the first cell over the blocks.
+    Draws under;
+    under.ints = {13, 5, 8};  // (3, -2, -2): two below the feet, in the dirt
+    const ai::PosAsk ask2{dim, self, mind.nav, under.random(), grass_is_best, &dim};
+    ASSERT_TRUE(ai::land_random_pos(ask2, 10, 7, out));
+    EXPECT_EQ(out[1], -60.0) << "moved up out of the ground";
+    EXPECT_EQ(out[0], 3.5);
+
+    // Water is no place on land, and costs a cow that looks for any place eight: neither takes it.
+    dim.set_block(3, -61, -2, state_of("minecraft:water"));
+    dim.set_block(3, -62, -2, state_of("minecraft:stone"));
+    dim.update_light();
+    dim.end_tick();
+    Draws wet;
+    wet.ints = {13, 6, 8};  // (3, -1, -2): the cell of water
+    const ai::PosAsk ask3{dim, self, mind.nav, wet.random(), grass_is_best, &dim};
+    const bool land = ai::land_random_pos(ask3, 10, 7, out);
+    EXPECT_TRUE(!land || out[0] != 3.5 || out[2] != -1.5);
+}
+
+// GroundPathNavigation.createPath: a target in the air is the ground below it, one in solid blocks the first
+// cell over them - and a mob that is asked again for where it is going is handed the path it has.
+TEST(Mind, ANavigationKeepsThePathItHas) {
+    FlatGenerator gen(-64, 24, FlatGenerator::default_layers(), 39);
+    Dimension dim(proto::reg::dimension_type::kOverworld, "minecraft:overworld", gen, proto::kNoCompression);
+    for (i32 cx = -2; cx <= 2; ++cx)
+        for (i32 cz = -2; cz <= 2; ++cz) dim.ticking(cx, cz);
+    ai::PathScratch scratch;
+    ai::PathPool pool;
+    ai::Mind mind;
+    ai::nav_init(mind.nav, 16.0);
+    EXPECT_EQ(mind.nav.max_visited, 256);
+    ai::Self self{};
+    self.x = 0.5, self.y = -60.0, self.z = 0.5;
+    self.width = 0.9f, self.height = 1.4f, self.max_up_step = 0.6f, self.follow_range = 16.0f;
+    self.on_ground = true, self.max_fall = 3;
+    self.malus = proto::gen::mobs::kMalus[0];
+    self.who.somebody = true, self.who.bottom = self.y;
+    ai::NavEnv env{dim, scratch, pool, 100};
+
+    // In the air it cannot ask.
+    self.on_ground = false;
+    EXPECT_EQ(ai::nav_create_path(mind, self, env, {6, -60, 0}, 1), nullptr);
+    self.on_ground = true;
+    // A target five blocks up in the air is the ground below it.
+    ai::Path* path = ai::nav_create_path(mind, self, env, {6, -55, 0}, 1);
+    ASSERT_NE(path, nullptr);
+    EXPECT_EQ(path->target.y, -60);
+    ASSERT_TRUE(ai::nav_move_to(mind, self, env, path, 1.25));
+    EXPECT_EQ(mind.nav.path, path);
+    // Asked again for the same place: the same path, and no search.
+    EXPECT_EQ(ai::nav_create_path(mind, self, env, {6, -55, 0}, 1), path);
+    // Along it: a tick hands the next node to the move control, and a new path of the same nodes does not start
+    // the mob over (Path.sameAs).
+    ai::nav_tick(mind, self, env);
+    EXPECT_EQ(mind.move_op, ai::kMoveTo);
+    path->next = 2;
+    mind.nav.has_target = false;  // (so that it searches again)
+    ai::Path* again = ai::nav_create_path(mind, self, env, {6, -55, 0}, 1);
+    ASSERT_NE(again, nullptr);
+    EXPECT_NE(again, path);
+    ASSERT_TRUE(ai::nav_move_to(mind, self, env, again, 1.25));
+    EXPECT_EQ(mind.nav.path, path);
+    EXPECT_EQ(path->next, 2u);
+    // A hundred ticks in which it does not move: the path is given up (doStuckDetection).
+    mind.steer.speed = 0.25f;
+    for (int i = 0; i < 102 && mind.nav.path; ++i) {
+        ++env.game_time;
+        ai::nav_tick(mind, self, env);
+    }
+    EXPECT_EQ(mind.nav.path, nullptr);
+    EXPECT_TRUE(mind.nav.done());
+}

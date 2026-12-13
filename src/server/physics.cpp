@@ -25,9 +25,10 @@
 // is ticked where chunks do not tick.
 //
 // What is NOT here (docs/architecture.md has the reasons):
-//   * a brain: a living entity is moved as LivingEntity.travel moves one that wants nothing -
-//     it falls, slides, is pushed and steps up, and that is all. Types that fly, swim, climb or
-//     hang (gen_physics.OWN_MOVEMENT) stay where they are put;
+//   * a mind: a mob whose type thinks is moved by what its mind wants (server/mobs.cpp: the thought is
+//     taken in the middle of its tick, here), any other living entity as LivingEntity.travel moves one
+//     that wants nothing - it falls, slides, is pushed and steps up, and that is all. Types that fly,
+//     swim, climb or hang (gen_physics.OWN_MOVEMENT) stay where they are put;
 //   * players: a player's own client moves it. A player pushes what it walks into and is not
 //     pushed back here (vanilla tells its viewers the velocity it gets);
 //   * cramming, vehicles, leashes, fluids, health (see phys/physics.hpp).
@@ -35,6 +36,9 @@
 #include <cmath>
 
 #include "server/game.hpp"
+
+#include "ai/control.hpp"
+#include "server/goals.hpp"
 
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -68,6 +72,8 @@ void Game::start_ticking(u32 slot, u8 mover) {
     const u32 row = ents_.by_slot(slot);
     mv.body.fire_immune = gp::kEntity[ents_.type[row]].fire_immune ||
                           (mover == gp::kMoverItem && ents_.item[row].resists(world::item_flag::kFireProof));
+    // Mob's constructor, of a type that thinks: its mind.
+    if (mover == gp::kMoverLiving && mobs::kMobOf[ents_.type[row]] != mobs::kNoMob) make_mind(slot);
 }
 
 // What a tick of physics reads beside the blocks: the dimension's.
@@ -132,6 +138,7 @@ i32 Game::fire_of(u32 row) const {
 // Entity.discard: out of the list at once. Its place stays (a hole) until the list is next packed.
 void Game::stop_ticking(u32 slot) {
     if (slot >= movers_.size() || movers_[slot].kind == gp::kMoverNone) return;
+    end_mind(slot);
     wake(slot);
     Mover& mv = movers_[slot];
     tick_order_[mv.order] = kNone;
@@ -152,14 +159,21 @@ void Game::tick_entities() {
     if (UNLIKELY(asleep_living_ != 0)) wake_at_players();
     for (u32 i = 0; i < n; ++i) {
         const u32 entry = tick_order_[i];
+        bool thinks = false;
         if (entry & kAsleep) {
             // A hole; or a living entity at rest, whose tick changes nothing; or an item at rest.
-            if (entry == kNone || !(entry & kAsleepItem)) continue;
-            rest_item(entry & kSlotMask);
-            continue;
+            if (entry == kNone || !(entry & (kAsleepItem | kAsleepThinks))) continue;
+            if (entry & kAsleepItem) {
+                rest_item(entry & kSlotMask);
+                continue;
+            }
+            thinks = true;  // ...or a mob at rest that has a mind: its tick is its thought
         }
-        const u32 slot = entry;
+        const u32 slot = entry & kSlotMask;
         const u32 row = ents_.by_slot(slot);
+        // Mob.checkDespawn: before the chunk is asked whether it ticks (ServerLevel.tick).
+        ai::Mind* const mind = slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr;
+        if (UNLIKELY(mind != nullptr) && !despawn_check(slot, row, *mind)) continue;
         // inEntityTickingRange: not in a chunk that is not loaded with its neighbours - there
         // would be nothing to stand on. (Vanilla draws that line at the simulation distance of
         // the nearest player; here a chunk ticks while every chunk around it is loaded and lit,
@@ -173,7 +187,11 @@ void Game::tick_entities() {
             if (UNLIKELY(!chunk)) world_.request(chunk_of(ents_.x[row]), chunk_of(ents_.z[row]));
             continue;
         }
-        if (kind == gp::kMoverItem)
+        if (thinks) {
+            if (LIKELY(!think_at_rest(slot))) continue;
+            wake(slot);  // the mind moves its body: the rest of this tick is a tick in full
+            tick_living(slot, row, true);
+        } else if (kind == gp::kMoverItem)
             tick_item(slot, row);
         else if (kind == gp::kMoverTnt)
             tick_tnt(slot, row);
@@ -319,9 +337,12 @@ void Game::push(u32 row, double x, double y, double z) {
 
 // ---------------------------------------------------------------------------- the living
 
-// LivingEntity.tick for what has no brain: aiStep's travel, then pushEntities.
-void Game::tick_living(u32 slot, u32 row) {
+// LivingEntity.tick: aiStep - with what its mind wants, if it has one (Mob.serverAiStep: Game::think) - then
+// pushEntities. `thought`: the mind has had its turn in this tick already (a mob at rest that its mind
+// moves: think_at_rest) - what is left is the body's.
+void Game::tick_living(u32 slot, u32 row, bool thought) {
     Mover& mv = movers_[slot];
+    ai::Mind* const mind = mind_of(slot);
     // What its attributes say of how it moves: its type's, for nearly every entity - a Kind that
     // was made once - or its own.
     phys::Kind own;
@@ -339,27 +360,69 @@ void Game::tick_living(u32 slot, u32 row) {
     // What its effects say of how it moves (levitation, slow falling...): as this tick's turn at
     // the effects - which comes after the move here, before it in vanilla - will leave them.
     if (UNLIKELY((ents_.effects.mask(slot) & entity::kMovingEffects) || mv.body.levitation || mv.body.slow_falling ||
-                 mv.body.dolphins_grace || mv.body.weaving)) {
+                 mv.body.dolphins_grace || mv.body.weaving || mv.body.jump_boost)) {
         const entity::Moving moving = entity::moving_after_tick(ents_.effects.list(slot));
         mv.body.levitation = moving.levitation, mv.body.slow_falling = moving.slow_falling;
         mv.body.dolphins_grace = moving.dolphins_grace, mv.body.weaving = moving.weaving;
+        mv.body.jump_boost = moving.jump_boost;
     }
     // PowderSnowBlock.canEntityWalkOnPowderSnow: "getItemBySlot(FEET).is(Items.LEATHER_BOOTS)".
     if (UNLIKELY(cold != nullptr)) mv.body.leather_boots = cold->worn[item::equip::kFeet].item() == gen::item::kLeatherBoots;
+    // A Mob whose tag says NoAI is not moved (LivingEntity.aiStep travels what "isEffectiveAi"): it stays where
+    // it is put - in the air too - and the blocks it is in still do to it what they do.
+    const bool put = UNLIKELY(cold != nullptr) && (cold->bits & entity::cold::kNoAi) && mv.kind == gp::kMoverLiving;
     phys::Motion m = motion_of(row);
     phys::World w = phys_world();
     const double before[3] = {m.pos[0], m.pos[1], m.pos[2]};
     // Standing still already? Then what it was is kept, to see whether this tick changes any of it.
-    const bool still = mv.body.on_ground && m.vel[0] == 0 && m.vel[2] == 0;
+    const bool still = (mv.body.on_ground || put) && m.vel[0] == 0 && m.vel[2] == 0;
     phys::Motion motion_before;
     phys::Body body_before;
     if (still) motion_before = m, body_before = mv.body;
-    if (UNLIKELY(phys::living_tick(w, kind, m, mv.body) == phys::Fate::kGone)) {
+    bool wants = false;  // its mind steers it, or is about to: it does not rest
+    phys::Fate fate;
+    if (mind) {
+        fate = phys::living_begin(w, kind, m, mv.body);
+        if (LIKELY(fate == phys::Fate::kStays)) {
+            float yaw = ents_.yaw[row];
+            if (!thought) {
+                ambient_sound(row, *mind);
+                MobTick t{*this,    slot, row, *mind, mobs::kMobs[mobs::kMobOf[ents_.type[row]]], self_of(slot, row, kind),
+                          nav_env()};
+                think(t);
+                store_self(row, t.self);
+                wants = std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
+                yaw = t.self.yaw;
+            }
+            if (UNLIKELY(put)) {
+                phys::living_stay(w, kind, m, mv.body);
+            } else {
+                phys::living_move(w, kind, m, mv.body, mind->steer, yaw);
+                wants |= mind->steer.moves() || mind->steer.jumping || mind->steer.no_jump_delay != 0 ||
+                         mind->move_op != ai::kMoveWait;
+            }
+        }
+    } else if (put) {
+        fate = phys::living_begin(w, kind, m, mv.body);
+        if (LIKELY(fate == phys::Fate::kStays)) phys::living_stay(w, kind, m, mv.body);
+    } else {
+        fate = phys::living_tick(w, kind, m, mv.body);
+    }
+    if (UNLIKELY(fate == phys::Fate::kGone)) {
         remove_entity(slot);
         return;
     }
     const bool same = still && phys::same_state(motion_before, body_before, m, mv.body);
     store_motion(row, m, mv.body);
+    // BodyRotationControl (Mob.tickHeadTurn, at the tail of LivingEntity.tick): the body follows where it walks.
+    if (mind) {
+        ai::Self self{};
+        self.x = m.pos[0], self.z = m.pos[2];
+        self.yaw = ents_.yaw[row], self.head_yaw = ents_.head_yaw[row];
+        self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
+        ai::body_rotation(*mind, self, before[0], before[2]);
+        ents_.head_yaw[row] = self.head_yaw;
+    }
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute
     // that is asked for is there from then on - told to whom it is told, and saved.
     if (UNLIKELY(first_tick))
@@ -385,8 +448,9 @@ void Game::tick_living(u32 slot, u32 row) {
     const bool pushed = movers_[slot].kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
     // LivingEntity.tick ends with refreshDirtyAttributes: what rests on an attribute that changed.
     if (UNLIKELY(movers_[slot].attr_update)) refresh_attributes(row);
-    // A tick that left every bit of it as it was, nobody pushing and nothing hurting: the next will too.
-    if (same && !pushed && !hurting) sleep(slot);
+    // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
+    // will too.
+    if (same && !pushed && !hurting && !wants) sleep(slot);
 }
 
 // At rest from now on: tick_entities() passes it by (a living entity) or gives it rest_item().
@@ -395,7 +459,8 @@ void Game::sleep(u32 slot) {
     DCHECK(!mv.asleep && mv.order != kNone);
     mv.asleep = true;
     const bool item = mv.kind == gp::kMoverItem;
-    tick_order_[mv.order] = slot | kAsleep | (item ? kAsleepItem : 0);
+    // (A mob with a mind goes on thinking: tick_entities gives it think_at_rest.)
+    tick_order_[mv.order] = slot | kAsleep | (item ? kAsleepItem : 0) | (!item && mind_of(slot) ? kAsleepThinks : 0);
     ++asleep_;
     asleep_living_ += !item;
 }

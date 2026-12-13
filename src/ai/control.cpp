@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ai/control.hpp"
+
+#include <cmath>
+
+#include "ai/navigation.hpp"
+#include "phys/mth.hpp"
+
+namespace ai {
+
+namespace {
+
+constexpr double kDegrees = 57.2957763671875;  // (double) (180.0f / (float) Math.PI), as the controls have it
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+// MoveControl.rotlerp: `a` turned towards `b` by at most `max`, and kept between 0 and 360.
+ALWAYS_INLINE float rotlerp(float a, float b, float max) {
+    float result = a + clamp_f(wrap_degrees(b - a), -max, max);
+    if (result < 0.0f)
+        result += 360.0f;
+    else if (result > 360.0f)
+        result -= 360.0f;
+    return result;
+}
+
+}  // namespace
+
+void move_control(Mind& m, Self& self, const world::Dimension& blocks) {
+    if (m.move_op == kMoveStrafe) {
+        const float speed = static_cast<float>(self.movement_speed);
+        const float modified = static_cast<float>(m.speed_modifier) * speed;
+        float xa = m.strafe_forwards, za = m.strafe_right;
+        float dist = std::sqrt(xa * xa + za * za);  // Mth.sqrt
+        if (dist < 1.0f) dist = 1.0f;
+        dist = modified / dist;
+        xa = xa * dist, za = za * dist;
+        const float sin = phys::mth_sin(static_cast<double>(self.yaw * 0.017453292f));
+        const float cos = phys::mth_cos(static_cast<double>(self.yaw * 0.017453292f));
+        const float dx = xa * cos - za * sin, dz = za * cos + xa * sin;
+        // isWalkable: "nodeEvaluator.getPathType(mob, BlockPos.containing(getX() + dx, getBlockY(), getZ() + dz)) != WALKABLE"
+        const PathType there = cell_type(blocks, floor_i(self.x + static_cast<double>(dx)), floor_i(self.y),
+                                         floor_i(self.z + static_cast<double>(dz)));
+        if (there != path::kWalkable) m.strafe_forwards = 1.0f, m.strafe_right = 0.0f;
+        set_speed(m, modified);
+        m.steer.zza = m.strafe_forwards;
+        m.steer.xxa = m.strafe_right;
+        m.move_op = kMoveWait;
+        return;
+    }
+    if (m.move_op == kMoveTo) {
+        m.move_op = kMoveWait;
+        const double xd = m.wanted[0] - self.x, zd = m.wanted[2] - self.z, yd = m.wanted[1] - self.y;
+        const double dd = xd * xd + yd * yd + zd * zd;
+        if (dd < 2.500000277905201E-7) {
+            m.steer.zza = 0.0f;
+            return;
+        }
+        const float yaw_wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+        const float yaw = rotlerp(self.yaw, yaw_wanted, 90.0f);
+        if (std::isfinite(yaw)) self.yaw = yaw;  // Entity.setYRot
+        set_speed(m, static_cast<float>(m.speed_modifier * self.movement_speed));
+        // "pos = mob.blockPosition(); shape = getBlockState(pos).getCollisionShape(level, pos)"
+        const i32 bx = floor_i(self.x), by = floor_i(self.y), bz = floor_i(self.z);
+        bool leap =
+            yd > static_cast<double>(self.max_up_step) && xd * xd + zd * zd < static_cast<double>(std::max(1.0f, self.width));
+        if (!leap) {
+            const world::BlockState in = blocks.block(bx, by, bz);
+            double top;
+            leap = !world::is_air(in) && collision_top(blocks, bx, by, bz, in, top) && self.y < top &&
+                   !(path::kWalk[in] & (path::kWalkDoors | path::kWalkFences));
+        }
+        if (leap) {
+            jump(m);
+            m.move_op = kMoveJumping;
+        }
+        return;
+    }
+    if (m.move_op == kMoveJumping) {
+        set_speed(m, static_cast<float>(m.speed_modifier * self.movement_speed));
+        // "if (mob.onGround() || mob.isInLiquid() && mob.isAffectedByFluids())"
+        if (self.on_ground || self.in_water || self.in_lava) m.move_op = kMoveWait;
+        return;
+    }
+    m.steer.zza = 0.0f;
+}
+
+void look_control(Mind& m, Self& self) {
+    self.pitch = 0.0f;  // resetXRotOnTick
+    if (m.look_cooldown > 0) {
+        --m.look_cooldown;
+        // getYRotD, getXRotD: none for what is this near in both.
+        const double xd = m.look[0] - self.x, yd = m.look[1] - self.eye_y(), zd = m.look[2] - self.z;
+        if (std::fabs(zd) > 9.999999747378752E-6 || std::fabs(xd) > 9.999999747378752E-6) {
+            const float wanted = static_cast<float>(phys::mth_atan2(zd, xd) * kDegrees) - 90.0f;
+            self.head_yaw = rotate_towards(self.head_yaw, wanted, m.look_yaw_speed);
+        }
+        const double sd = std::sqrt(xd * xd + zd * zd);
+        if (std::fabs(yd) > 9.999999747378752E-6 || std::fabs(sd) > 9.999999747378752E-6) {
+            const float wanted = static_cast<float>(-(phys::mth_atan2(yd, sd) * kDegrees));
+            const float pitch = rotate_towards(self.pitch, wanted, m.look_pitch_max);
+            if (std::isfinite(pitch)) self.pitch = phys::clamp_pitch(pitch);  // Entity.setXRot
+        }
+    } else {
+        self.head_yaw = rotate_towards(self.head_yaw, m.body_yaw, 10.0f);
+    }
+    // clampHeadRotationToBody
+    if (!m.nav.done()) self.head_yaw = rotate_if_necessary(self.head_yaw, m.body_yaw, static_cast<float>(self.max_head_y));
+}
+
+void body_rotation(Mind& m, Self& self, double xo, double zo) {
+    const double xd = self.x - xo, zd = self.z - zo;
+    const float most = static_cast<float>(self.max_head_y);
+    if (xd * xd + zd * zd > 2.500000277905201E-7) {  // isMoving
+        m.body_yaw = self.yaw;
+        self.head_yaw = rotate_if_necessary(self.head_yaw, m.body_yaw, most);  // rotateHeadIfNecessary
+        m.last_stable_head = self.head_yaw;
+        m.head_stable_time = 0;
+        return;
+    }
+    // (notCarryingMobPassengers: nothing rides.)
+    if (std::fabs(self.head_yaw - m.last_stable_head) > 15.0f) {
+        m.head_stable_time = 0;
+        m.last_stable_head = self.head_yaw;
+        m.body_yaw = rotate_if_necessary(m.body_yaw, self.head_yaw, most);  // rotateBodyIfNecessary
+        return;
+    }
+    if (++m.head_stable_time > 10) {
+        // rotateHeadTowardsFront: the angle the head may be off shrinks to nothing over ten ticks.
+        const float fraction = clamp_f(static_cast<float>(m.head_stable_time - 10) / 10.0f, 0.0f, 1.0f);
+        m.body_yaw = rotate_if_necessary(m.body_yaw, self.head_yaw, most * (1.0f - fraction));
+    }
+}
+
+}  // namespace ai

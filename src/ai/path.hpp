@@ -57,6 +57,7 @@ struct PathNode {
     i32 x, y, z;
     PathType type;
 };
+struct PathDebug;
 
 // Path: its nodes, where it leads, whether that was reached, and how far along it its mob is. It lives in
 // a PathPool and belongs to one navigation or one goal at a time; whoever drops it gives it back.
@@ -67,6 +68,9 @@ struct Path {
     float dist_to_target;    // getDistToTarget(): the last node's distanceManhattan to the target
     bool reached;            // canReach()
     u8 size_class;           // (the pool's)
+    // Path.debugData: what its search looked at, kept only while an operator is subscribed to entity_paths
+    // (PathFinder.captureDebug). The path's own: gone with it.
+    PathDebug* debug;
     PathNode* nodes() { return reinterpret_cast<PathNode*>(this + 1); }
     const PathNode* nodes() const { return reinterpret_cast<const PathNode*>(this + 1); }
     bool done() const { return next >= count; }  // isDone()
@@ -83,10 +87,12 @@ class PathPool {
     PathPool& operator=(const PathPool&) = delete;
     Path* make(u32 nodes);  // room for so many; count is set, the nodes are the caller's to write
     void drop(Path* p);     // null: nothing
+    u64 next_debug_id() { return ++debug_serial_; }
 
   private:
     static constexpr u32 kClasses = 9;  // 8, 16 ... 2048 nodes; a longer one is the heap's own
     std::vector<Path*> free_[kClasses];
+    u64 debug_serial_ = 0;
 };
 
 // What a vanilla server keeps of a search while an operator is subscribed to entity_paths
@@ -102,6 +108,8 @@ struct DebugNode {
 struct PathDebug {
     std::vector<DebugNode> nodes, open, closed;
     std::vector<proto::BlockPos> targets;
+    u64 id =
+        0;  // which search it is of, to whoever tells of it (PathPool::next_debug_id; Path.equals asks "debugData == debugData")
 };
 
 // ---------------------------------------------------------------------------------------- the search's own

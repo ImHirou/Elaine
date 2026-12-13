@@ -1243,3 +1243,88 @@ TEST(Packets, ContainerClickLayout) {
     EXPECT_EQ(pk.pos, (BlockPos{0, 5, 1}));
     EXPECT_TRUE(pk.include_data);
 }
+
+// What an operator is told of a mob's mind, and what it asks with (read from the 26.3 jar:
+// ServerboundDebugSubscriptionRequestPacket, ClientboundDebugEntityValuePacket, DebugSubscription.Update,
+// DebugGoalInfo, DebugPathInfo, Path.DEBUG_STREAM_CODEC, Node.DEBUG_STREAM_CODEC).
+TEST(Packets, DebugSubscriptionLayouts) {
+    // The request: a count and the ids of minecraft:debug_subscription - here goal_selectors (4) and entity_paths (5).
+    const u8 request[] = {0x02, 0x04, 0x05};
+    Reader rq(request, sizeof request);
+    const auto asked = sb::DebugSubscriptionRequest::decode(rq, 16);
+    EXPECT_TRUE(rq.done());
+    EXPECT_TRUE(asked.ok);
+    EXPECT_EQ(asked.subscriptions, 0x30u);
+    const u8 unknown[] = {0x01, 0x10};  // an id the registry has not: the codec throws
+    Reader ru(unknown, sizeof unknown);
+    EXPECT_FALSE(sb::DebugSubscriptionRequest::decode(ru, 16).ok);
+    const u8 many[] = {0x21};  // more than the 32 a set may hold
+    Reader rm(many, sizeof many);
+    EXPECT_FALSE(sb::DebugSubscriptionRequest::decode(rm, 16).ok);
+
+    // goal_selectors: the list of DebugGoal - priority, running, the class's simple name.
+    const cb::DebugGoal goals[] = {{0, false, "FloatGoal"}, {3, true, "TemptGoal"}, {300, false, "X"}};
+    u8 value[256];
+    const usize value_len = static_cast<usize>(cb::put_debug_goals(value, goals) - value);
+    EXPECT_LE(value_len, cb::debug_goals_bound(goals));
+    const cb::DebugEntityValue told{1000, 4, true, {value, value_len}};
+    u8 buf[512];
+    const usize n = static_cast<usize>(told.encode(buf) - buf);
+    EXPECT_LE(n, told.bound());
+    Reader r(buf, n);
+    EXPECT_EQ(r.varint(), 1000u);  // the entity
+    EXPECT_EQ(r.varint(), 4u);     // the subscription: the codec dispatches on it
+    EXPECT_EQ(r.u8v(), 1);         // Optional: a value follows
+    EXPECT_EQ(r.varint(), 3u);
+    EXPECT_EQ(r.varint(), 0u);
+    EXPECT_EQ(r.u8v(), 0);
+    EXPECT_EQ(r.str(255), "FloatGoal");
+    EXPECT_EQ(r.varint(), 3u);
+    EXPECT_EQ(r.u8v(), 1);
+    EXPECT_EQ(r.str(255), "TemptGoal");
+    EXPECT_EQ(r.varint(), 300u);
+    EXPECT_EQ(r.u8v(), 0);
+    EXPECT_EQ(r.str(255), "X");
+    EXPECT_TRUE(r.done());
+
+    // No value any more: the Optional is empty, and nothing follows it.
+    const cb::DebugEntityValue gone{7, 5, false, {}};
+    const usize gone_len = static_cast<usize>(gone.encode(buf) - buf);
+    EXPECT_EQ(gone_len, 3u);
+    EXPECT_EQ(buf[0], 7);
+    EXPECT_EQ(buf[1], 5);
+    EXPECT_EQ(buf[2], 0);
+
+    // entity_paths: reached, nextNodeIndex as an int, the target as a block position, then four lists of nodes -
+    // the path, the open set, the closed set, the targets - and the distance at which a node counts as passed.
+    const cb::DebugNode nodes[] = {{1, -60, 2, 0.0f, 0.0f, true, 2, 9.5f}, {2, -60, 2, 1.0f, 8.0f, false, 9, 12.25f}};
+    const cb::DebugNode target[] = {{7, -60, -3, 0.0f, 0.0f, false, 0, 0.0f}};
+    const cb::DebugPath path{true, 1, 7, -60, -3, nodes, {nodes + 1, 1}, {nodes, 1}, target, 0.45f};
+    const usize path_len = static_cast<usize>(path.encode(buf) - buf);
+    EXPECT_LE(path_len, path.bound());
+    Reader rp(buf, path_len);
+    EXPECT_EQ(rp.u8v(), 1);
+    EXPECT_EQ(rp.be32(), 1u);
+    EXPECT_EQ(proto::unpack_block_pos(rp.be64()), (BlockPos{7, -60, -3}));
+    const auto node = [&](const cb::DebugNode& want) {
+        EXPECT_EQ(static_cast<i32>(rp.be32()), want.x);
+        EXPECT_EQ(static_cast<i32>(rp.be32()), want.y);
+        EXPECT_EQ(static_cast<i32>(rp.be32()), want.z);
+        EXPECT_EQ(rp.f32(), want.walked);
+        EXPECT_EQ(rp.f32(), want.malus);
+        EXPECT_EQ(rp.u8v() != 0, want.closed);
+        EXPECT_EQ(rp.varint(), want.type);
+        EXPECT_EQ(rp.f32(), want.f);
+    };
+    EXPECT_EQ(rp.varint(), 2u);
+    node(nodes[0]);
+    node(nodes[1]);
+    EXPECT_EQ(rp.varint(), 1u);
+    node(nodes[1]);
+    EXPECT_EQ(rp.varint(), 1u);
+    node(nodes[0]);
+    EXPECT_EQ(rp.varint(), 1u);
+    node(target[0]);
+    EXPECT_EQ(rp.f32(), 0.45f);
+    EXPECT_TRUE(rp.done());
+}

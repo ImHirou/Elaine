@@ -61,7 +61,7 @@ src/crypto/    AES-CFB8, auth          src/net/   the reactor: shared logic, and
 src/nbt/       Doc, Writer, SNBT, ops  src/text/  text components
 src/item/      ItemStack, component patches, recipes, and what food, tools and weapons are (tables)
 src/phys/      entity physics: pure functions, vanilla's bits
-src/ai/        what a mob thinks with: the path search, vanilla's node for node (pure: blocks in, no game)
+src/ai/        what a mob thinks with: the path search, the navigation, the controls, the selector (pure: blocks in, no game)
 src/worldgen/  the overworld's generator, ported: noise, density, biomes, terrain, features, trees, structures
 src/entity/    the entity table (SoA), tracker, attributes, effects, damage arithmetic
 src/world/     sections, chunks, light, Dimension, scheduled ticks, fluids, region files, the generation pipeline
@@ -261,7 +261,7 @@ changing that area:
 | `physics.md` | `src/phys`, what is at rest, recordings |
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `projectiles.md` | what flies: the one way one is made, the order of its tick, blocks that answer a hit, the dispenser's table, the probe |
-| `mob-ai.md`, `pathfinding.md` | a mob's mind, designed and not built - the order of its tick, goals as generated rows, the Brain, the build order; the path search that is vanilla's node for node (built: `src/ai`), the navigation (not built), their probe |
+| `mob-ai.md`, `pathfinding.md` | a mob's mind - the order of its tick, mind and body, goals as generated rows (`gen_mobs.PORTED_MOBS`), what a goal may ask and do, the build order (the Brain: designed, not built); the path search and the navigation that are vanilla's node for node and step for step, their probe and recordings |
 | `world-generation.md` | `src/worldgen`: density, features, trees, templates, structures, the golden tests |
 | `block-updates.md`, `fluids.md`, `beds-and-sleep.md`, `mining-and-loot.md` | block hooks and their orders, porting a block class, loot tables |
 | `redstone.md` | signals as tables, the update order that is not improved, pistons, hoppers, rails, the probe sections and the benchmark |

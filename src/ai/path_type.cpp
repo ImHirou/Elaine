@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ai/path_type.hpp"
 
+#include <algorithm>
+
+#include "world/collide.hpp"
+
 namespace ai {
 
 namespace {
@@ -53,6 +57,29 @@ PathType cell_type(Cells& cells, i32 x, i32 y, i32 z) {
     if (own_type(block, cells.min_y(), x, y, z, t)) return t;
     if (!cells.danger_near(x, y, z)) return path::kWalkable;
     return check_neighbours(block, x, y, z);
+}
+
+bool collision_top(const world::Dimension& w, i32 x, i32 y, i32 z, world::BlockState s, double& top) {
+    const u32 f = path::kFloor[s];
+    if (LIKELY(f != path::kFloorAsk)) {
+        top = static_cast<double>(y) + path::kFloorTops[f];
+        return f != 0;  // (kFloorTops[0] is no shape at all: none has its top at nought)
+    }
+    // A shape that is its block entity's: what a piston is moving, a shulker box whose lid is not down.
+    double boxes[world::Dimension::kMovingBoxes][6];
+    const i32 n = w.moving_shape(x, y, z, s, boxes);
+    if (n == world::Dimension::kTableShape) {
+        bool dynamic;
+        double most = 0.0;
+        bool any = false;
+        for (const world::Box& b : world::collision_boxes(s, dynamic)) most = std::max(most, b.max[1]), any = true;
+        top = static_cast<double>(y) + most;
+        return any;
+    }
+    if (n == 0) return false;
+    top = boxes[0][4];
+    for (i32 i = 1; i < n; ++i) top = std::max(top, boxes[i][4]);
+    return true;  // (a moving shape is told in the world's coordinates)
 }
 
 namespace slow {

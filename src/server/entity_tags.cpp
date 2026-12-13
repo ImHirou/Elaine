@@ -316,6 +316,8 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
         tracker_.created_with_velocity(row);
     }
     if (t.has_rotation) ents_.yaw[row] = t.yaw, ents_.pitch[row] = t.pitch, ents_.head_yaw[row] = t.yaw;  // setYHeadRot
+    // A mob that thinks: its body is turned as it is (Entity.load: "setYBodyRot(getYRot())").
+    if (ai::Mind* mind = mind_of(slot)) mind->body_yaw = ents_.yaw[row];
     if (t.on_ground) ents_.flags[row] |= entity::flag::kOnGround;
     if (t.no_gravity) {  // ...and for what moves here, its body: Entity.getGravity is 0 for it
         ents_.set_no_gravity(row, true);

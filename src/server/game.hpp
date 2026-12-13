@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "ai/navigation.hpp"
 #include "base/buf.hpp"
 #include "base/workers.hpp"
 #include "crypto/cfb8.hpp"
@@ -128,6 +129,9 @@ class Game {
     // sent the tree again at the end of the tick in which it changed.
     cmd::Registry& commands() { return commands_; }
 
+    // One mob's tick, to its mind (server/goals.hpp): what a goal - the server's, later a plugin's - works on.
+    struct MobTick;
+
   private:
     struct Commands;  // the server's own commands (server/commands.cpp)
     struct Sculk;     // a charge of sculk as it spreads (server/sculk.cpp)
@@ -185,8 +189,10 @@ class Game {
         // Block actions are ignored until the client reports it finished loading, or this tick
         // (ServerGamePacketListenerImpl.clientLoadedTimeoutTimer).
         u64 loaded_at_tick = 0;
-        bool shift = false;   // sneak key held (player_input)
-        bool flying = false;  // Abilities.flying: in flight (player_abilities, and what its mode makes of it)
+        bool shift = false;           // sneak key held (player_input)
+        u32 debug_subscriptions = 0;  // ServerPlayer.requestedDebugSubscriptions: a bit a minecraft:debug_subscription
+        u32 debug_told = 0;           // ...and those it is told of (TrackingDebugSynchronizer.subscribedPlayers)
+        bool flying = false;          // Abilities.flying: in flight (player_abilities, and what its mode makes of it)
         // ServerPlayerGameMode: the game mode, and the one before it (-1: there was none).
         GameType mode = GameType::kCreative;
         i8 prev_mode = -1;
@@ -754,7 +760,8 @@ class Game {
     };
     // tick_order_ holds entity slots; the top bits say what is at rest, so that a pass over the
     // list does not have to look anything up to skip it. (kNone, a hole, has them all.)
-    static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kSlotMask = kAsleepItem - 1;
+    // (A living entity at rest that has a mind still thinks: kAsleepThinks - Game::think_at_rest.)
+    static constexpr u32 kAsleep = 1u << 31, kAsleepItem = 1u << 30, kAsleepThinks = 1u << 29, kSlotMask = kAsleepThinks - 1;
     // An item entity without a stack (/summon item): its first tick discards it.
     static constexpr u8 kMoverEmptyItem = 0xFF;
     void start_ticking(u32 slot, u8 mover);
@@ -771,7 +778,7 @@ class Game {
     i32 fire_of(u32 row) const;
     void stop_ticking(u32 slot);
     void tick_entities();
-    void tick_living(u32 slot, u32 row);
+    void tick_living(u32 slot, u32 row, bool thought = false);
     bool push_entities(u32 row, float width, float height);
     void sleep(u32 slot);
     void wake(u32 slot);
@@ -785,6 +792,86 @@ class Game {
     void leave_push_grid(u32 slot);
     void move_in_push_grid(u32 slot, double x, double z);
     static float random_float_of(void* game) { return static_cast<Game*>(game)->random_float(); }
+
+    // ---- a mob's mind (server/mobs.cpp; its goals: server/goals.hpp, goals_*.cpp). docs/conventions/mob-ai.md.
+    // A mob type whose classes are ported (gen::mobs::kMobOf) thinks as vanilla's does: a mind is made with
+    // its entity and gone with it. One whose tag says NoAI is not asked what it wants, and is not moved at all.
+    friend struct Goals;
+    ai::Mind* mind_of(u32 slot) const { return slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr; }
+    void make_mind(u32 slot);
+    void end_mind(u32 slot);
+    bool no_ai(u32 row) const {
+        const entity::Cold* c = ents_.cold(row);
+        return c && (c->bits & entity::cold::kNoAi);
+    }
+    ai::Self self_of(u32 slot, u32 row, const phys::Kind& kind) const;
+    ai::NavEnv nav_env();
+    bool despawn_check(u32 slot, u32 row, ai::Mind& mind);
+    void ambient_sound(u32 row, ai::Mind& mind);
+    void think(MobTick& t);
+    bool think_at_rest(u32 slot);
+    void store_self(u32 row, const ai::Self& self);
+    void mind_hurt(u32 row);
+    void mind_attributes(u32 row);
+    void paths_near(proto::BlockPos pos, world::BlockState old, world::BlockState now);
+    // Who is near (docs/conventions/mob-ai.md, "What a goal may ask"): the players within two chunks of a
+    // chunk - whoever is within 32 blocks of anything in it is one of them - found once a tick a chunk that
+    // asks, and whether any is within eight.
+    struct Near {
+        std::span<const u32> players;  // their rows
+        bool within8;
+    };
+    Near players_near(i32 cx, i32 cz);
+    // TargetingConditions, of what the goals that are built ask.
+    struct Targeting {
+        double range = -1.0;  // below nought: any
+        bool combat = false, line_of_sight = true, test_invisible = true;
+    };
+    bool can_target(const MobTick& t, u32 target, const Targeting& how);
+    bool has_line_of_sight(const MobTick& t, u32 target);
+    double visibility_percent(u32 target, u32 by_type) const;
+    template <class Selector>
+    u32 nearest_player(const MobTick& t, const Targeting& how, double x, double y, double z, Selector&& selector);
+    float walk_target_value(u32 mob, proto::BlockPos pos) const;
+    // What an operator who asked is told of minds (debug_subscription_request: goal_selectors, entity_paths).
+    void on_debug_subscription_request(u32 pi, const proto::sb::DebugSubscriptionRequest& r);
+    void tell_minds();
+    void tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bool value);
+    struct MindDebug {
+        u32 goals = 0;      // goal_selectors as last told: the rows that ran
+        u64 path = 0;       // entity_paths as last told: the search (PathDebug::id), 0 for none...
+        u32 path_next = 0;  // ...how far along it the mob was, and getMaxDistanceToWaypoint
+        float path_distance = 0;
+        u16 viewers = 0;          // who saw it at the last look
+        bool registered = false;  // LevelDebugSynchronizers.registerEntity: it is polled
+        bool goals_told = false;  // lastSyncedValue is there
+    };
+    std::vector<MindDebug> mind_debug_;  // by slot, while somebody is subscribed
+    u32 debug_enabled_ = 0;              // ServerDebugSubscribers.enabledSubscriptions: a bit a subscription
+    bool debug_asked_ = false;           // a player has asked for something (an operator or not: counted every loop)
+    bool debug_awake_ = false;           // LevelDebugSynchronizers.sleeping, negated
+    std::vector<ai::Mind*> mind_of_slot_;
+    std::vector<ai::Mind*> minds_;  // every mind, in no order that is kept (what an operator is told walks it)
+    std::vector<u8*> mind_blocks_;  // where minds are: blocks that never move (base::aligned_new)
+    usize mind_block_used_ = 0;
+    std::vector<std::vector<ai::Mind*>> mind_free_;  // by mob type: the places of minds that are gone
+    std::vector<u32> walkers_;                       // the slots of the minds that follow a path: a block that changes asks them
+    std::vector<u32> walker_scratch_;
+    base::ByteBuf debug_scratch_;
+    ai::PathScratch path_scratch_;
+    ai::PathPool path_pool_;
+    struct NearCell {
+        i32 cx = INT32_MIN, cz = 0;
+        u64 tick = ~0ull;
+        u32 first = 0;
+        u16 count = 0;
+        bool within8 = false;
+    };
+    static constexpr u32 kNearCells = 1024;
+    std::vector<NearCell> near_cells_;
+    std::vector<u32> near_players_;
+    u64 near_tick_ = ~0ull;
+    bool near_anybody_ = false;  // ...and whether there is a player at all that is no spectator
 
     // ---- health and damage (server/damage.cpp). Whatever takes health off anything takes it
     // through hurt(): what follows from a hit - who is told, what flinches, what dies - follows there.

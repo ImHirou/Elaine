@@ -112,5 +112,6 @@ int main(int argc, char** argv) {
     command_benchmarks();
     physics_benchmarks();
     path_benchmarks();
+    mind_benchmarks();
     return 0;
 }

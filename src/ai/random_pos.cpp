@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ai/random_pos.hpp"
+
+#include <cmath>
+#include <limits>
+
+#include "ai/navigation.hpp"
+#include "world/block.hpp"
+
+namespace ai {
+
+namespace {
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+// RandomPos.generateRandomDirection, then RandomPos.generateRandomPosTowardDirection of a mob with no home:
+// "BlockPos.containing(xt + mob.getX(), direction.getY() + mob.getY(), zt + mob.getZ())".
+proto::BlockPos random_place(const PosAsk& ask, i32 horizontal, i32 vertical) {
+    const u32 h = static_cast<u32>(2 * horizontal + 1), v = static_cast<u32>(2 * vertical + 1);
+    const i32 xt = static_cast<i32>(ask.random.int_below(h)) - horizontal;
+    const i32 yt = static_cast<i32>(ask.random.int_below(v)) - vertical;
+    const i32 zt = static_cast<i32>(ask.random.int_below(h)) - horizontal;
+    return {floor_i(static_cast<double>(xt) + ask.self.x), floor_i(static_cast<double>(yt) + ask.self.y),
+            floor_i(static_cast<double>(zt) + ask.self.z)};
+}
+// GoalUtils.isOutsideLimits: Level.isOutsideBuildHeight.
+ALWAYS_INLINE bool outside_limits(const world::Dimension& blocks, i32 y) {
+    return y < blocks.min_y() || y >= blocks.min_y() + static_cast<i32>(blocks.sections()) * 16;
+}
+// GoalUtils.hasMalus: "mob.getPathfindingMalus(WalkNodeEvaluator.getPathTypeStatic(mob, pos)) != 0"
+ALWAYS_INLINE bool has_malus(const PosAsk& ask, proto::BlockPos p) {
+    return ask.self.malus[cell_type(ask.blocks, p.x, p.y, p.z)] != 0.0f;
+}
+
+// RandomPos.generateRandomPos: ten tries, the best of what they give - the first of two as good.
+template <class Try>
+bool best_of_ten(const PosAsk& ask, double out[3], Try&& attempt) {
+    double best = -std::numeric_limits<double>::infinity();
+    bool found = false;
+    proto::BlockPos at{};
+    for (u32 i = 0; i < 10; ++i) {
+        proto::BlockPos p;
+        if (!attempt(p)) continue;
+        const double value = static_cast<double>(ask.value(ask.ctx, p));
+        if (value > best) best = value, at = p, found = true;
+    }
+    if (!found) return false;
+    out[0] = static_cast<double>(at.x) + 0.5, out[1] = static_cast<double>(at.y), out[2] = static_cast<double>(at.z) + 0.5;
+    return true;
+}
+
+}  // namespace
+
+bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]) {
+    // (GoalUtils.mobRestricted: no mob that is built has a home - a leash, a village's golem.)
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        p = random_place(ask, horizontal, vertical);
+        return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.blocks, p) && !has_malus(ask, p);
+    });
+}
+
+bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]) {
+    return best_of_ten(ask, out, [&](proto::BlockPos& p) {
+        p = random_place(ask, horizontal, vertical);
+        if (outside_limits(ask.blocks, p.y) || !nav_stable_destination(ask.blocks, p)) return false;
+        // movePosUpOutOfSolid: RandomPos.moveUpOutOfSolid(pos, level.getMaxY(), GoalUtils::isSolid)
+        if (world::is_solid(ask.blocks.block(p.x, p.y, p.z))) {
+            const i32 max_y = ask.blocks.min_y() + static_cast<i32>(ask.blocks.sections()) * 16 - 1;
+            do {
+                ++p.y;
+            } while (p.y <= max_y && world::is_solid(ask.blocks.block(p.x, p.y, p.z)));
+        }
+        return !world::holds_water(ask.blocks.block(p.x, p.y, p.z)) && !has_malus(ask, p);
+    });
+}
+
+}  // namespace ai

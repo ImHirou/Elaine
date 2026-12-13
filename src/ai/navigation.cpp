@@ -1,0 +1,308 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ai/navigation.hpp"
+
+#include <cmath>
+
+#include "ai/control.hpp"
+#include "world/block.hpp"
+
+#include PROTO_GEN_BLOCK_DATA_HPP
+
+namespace ai {
+
+namespace {
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }  // Mth.floor
+
+// getMaxPathLength: "Math.max((float) mob.getAttributeValue(FOLLOW_RANGE), requiredPathLength)"
+ALWAYS_INLINE float max_path_length(const Nav& nav, const Self& self) {
+    return std::max(self.follow_range, nav.required_path_length);
+}
+
+// GroundPathNavigation.canUpdatePath: on the ground or in a liquid (nothing rides).
+ALWAYS_INLINE bool can_update_path(const Self& self) { return self.on_ground || self.in_water || self.in_lava; }
+
+// GroundPathNavigation.getSurfaceY: where it is, to the half block - or, of what floats in water, the first
+// cell over it that holds none (sixteen up at most).
+i32 surface_y(const Nav& nav, const Self& self, const world::Dimension& blocks) {
+    if (!(self.in_water && nav.can_float)) return floor_i(self.y + 0.5);
+    const i32 x = floor_i(self.x), z = floor_i(self.z), by = floor_i(self.y);
+    i32 surface = by;
+    for (i32 steps = 0; world::holds_water(blocks.block(x, surface, z));) {  // FluidTags.ENTITY_FLOATABLE: #water
+        ++surface;
+        if (++steps > 16) return by;
+    }
+    return surface;
+}
+
+// Path.getEntityPosAtNode: the node, and half of the cells the mob is wide ("(int) (getBbWidth() + 1) * 0.5").
+ALWAYS_INLINE void entity_pos_at(const PathNode& n, const Self& self, double out[3]) {
+    const double half = static_cast<double>(static_cast<i32>(self.width + 1.0f)) * 0.5;
+    out[0] = static_cast<double>(n.x) + half, out[1] = static_cast<double>(n.y), out[2] = static_cast<double>(n.z) + half;
+}
+
+void reset_stuck_timeout(Nav& nav) {
+    nav.timeout_node[0] = nav.timeout_node[1] = nav.timeout_node[2] = 0;
+    nav.timeout_timer = 0;
+    nav.timeout_limit = 0;
+    nav.stuck = false;
+}
+
+// GroundPathNavigation.findSurfacePosition: a target in the air is the ground below it (or, with none, the
+// first block over it), one inside solid blocks the first cell over them.
+proto::BlockPos surface_position(const world::Dimension& blocks, proto::BlockPos pos) {
+    const i32 min_y = blocks.min_y(), max_y = min_y + static_cast<i32>(blocks.sections()) * 16 - 1;
+    Cells cells(blocks);
+    if (world::is_air(cells.block(pos.x, pos.y, pos.z))) {
+        i32 y = pos.y - 1;
+        while (y >= min_y && world::is_air(cells.block(pos.x, y, pos.z))) --y;
+        if (y >= min_y) return {pos.x, y + 1, pos.z};
+        y = pos.y + 1;
+        while (y <= max_y && world::is_air(cells.block(pos.x, y, pos.z))) ++y;
+        pos.y = y;
+    }
+    if (!world::is_solid(cells.block(pos.x, pos.y, pos.z))) return pos;
+    i32 y = pos.y + 1;
+    while (y <= max_y && world::is_solid(cells.block(pos.x, y, pos.z))) ++y;
+    return {pos.x, y, pos.z};
+}
+
+// PathNavigation.trimPath: a node in a cauldron is the cell over it, and so is the next, if that is no higher.
+void trim_path(Path& p, const world::Dimension& blocks) {
+    PathNode* nodes = p.nodes();
+    for (u32 i = 0; i < p.count; ++i) {
+        const PathNode node = nodes[i];
+        if (LIKELY(!(path::kWalk[blocks.block(node.x, node.y, node.z)] & path::kWalkCauldrons))) continue;
+        nodes[i].y = node.y + 1;
+        if (i + 1 < p.count && node.y >= nodes[i + 1].y) {
+            // "node.cloneAndMove(nextNode.x, node.y + 1, nextNode.z)": the node itself, moved - its type too.
+            const PathNode next = nodes[i + 1];
+            nodes[i + 1] = {next.x, node.y + 1, next.z, node.type};
+        }
+    }
+}
+
+// PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength), of one target.
+Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach) {
+    Nav& nav = m.nav;
+    if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
+    if (!can_update_path(self)) return nullptr;
+    if (nav.path && !nav.path->done() && nav.has_target && nav.target == pos) return nav.path;
+    const Walker who = walker_of(self, nav);
+    const PathAsk ask{max_path_length(nav, self), reach, nav.max_visited, nav.visited_multiplier};
+    PathDebug* debug = env.capture ? new PathDebug : nullptr;
+    if (debug) debug->id = env.pool.next_debug_id();
+    Path* found = find_path(env.blocks, who, {&pos, 1}, ask, env.scratch, env.pool, debug);
+    if (found) {
+        found->debug = debug;
+        nav.target = found->target, nav.has_target = true;
+        nav.reach = reach;
+        reset_stuck_timeout(nav);
+    } else {
+        delete debug;
+    }
+    return found;
+}
+
+// PathNavigation.shouldTargetNextNodeInDirection: near the node it walks to, and that node lying behind
+// the way to the one after it, it goes for the one after.
+bool should_target_next_node(const Nav& nav, const double mob[3]) {
+    const Path& p = *nav.path;
+    if (p.next + 1 >= p.count) return false;
+    const PathNode& cur = p.nodes()[p.next];
+    const double current[3] = {static_cast<double>(cur.x) + 0.5, static_cast<double>(cur.y), static_cast<double>(cur.z) + 0.5};
+    const double cx = current[0] - mob[0], cy = current[1] - mob[1], cz = current[2] - mob[2];
+    const double current_sqr = cx * cx + cy * cy + cz * cz;
+    if (!(current_sqr < 2.0 * 2.0)) return false;  // closerThan(currentNode, 2.0)
+    // (canMoveDirectly: never, of a navigation on the ground.)
+    const PathNode& nxt = p.nodes()[p.next + 1];
+    const double nx = static_cast<double>(nxt.x) + 0.5 - mob[0], ny = static_cast<double>(nxt.y) - mob[1],
+                 nz = static_cast<double>(nxt.z) + 0.5 - mob[2];
+    const double next_sqr = nx * nx + ny * ny + nz * nz;
+    if (!(next_sqr < current_sqr || current_sqr < 0.5)) return false;
+    // "mobToNext.normalize().dot(mobToCurrent.normalize()) < 0.0" - Vec3.normalize: nothing, of what is shorter than 1e-5.
+    const double cl = std::sqrt(current_sqr), nl = std::sqrt(next_sqr);
+    double c[3] = {0, 0, 0}, n[3] = {0, 0, 0};
+    if (!(cl < 9.999999747378752E-6)) c[0] = cx / cl, c[1] = cy / cl, c[2] = cz / cl;
+    if (!(nl < 9.999999747378752E-6)) n[0] = nx / nl, n[1] = ny / nl, n[2] = nz / nl;
+    return n[0] * c[0] + n[1] * c[1] + n[2] * c[2] < 0.0;
+}
+
+// PathNavigation.doStuckDetection: every hundred ticks, a path that has moved it less than a quarter of
+// what its speed walks in them is given up; and so is one whose node takes three times as long as the
+// way to it is.
+void stuck_detection(Mind& m, NavEnv& env, const double mob[3]) {
+    Nav& nav = m.nav;
+    const float speed = m.steer.speed;  // mob.getSpeed()
+    if (nav.tick - nav.last_stuck_check > 100) {
+        const float effective = speed >= 1.0f ? speed : speed * speed;
+        const float threshold = effective * 100.0f * 0.25f;
+        const double dx = mob[0] - nav.last_stuck_pos[0], dy = mob[1] - nav.last_stuck_pos[1],
+                     dz = mob[2] - nav.last_stuck_pos[2];
+        if (dx * dx + dy * dy + dz * dz < static_cast<double>(threshold * threshold)) {
+            nav.stuck = true;
+            nav_stop(nav, env.pool);
+        } else {
+            nav.stuck = false;
+        }
+        nav.last_stuck_check = nav.tick;
+        nav.last_stuck_pos[0] = mob[0], nav.last_stuck_pos[1] = mob[1], nav.last_stuck_pos[2] = mob[2];
+    }
+    if (nav.done()) return;
+    const PathNode& node = nav.path->nodes()[nav.path->next];
+    if (node.x == nav.timeout_node[0] && node.y == nav.timeout_node[1] && node.z == nav.timeout_node[2]) {
+        nav.timeout_timer = nav.timeout_timer + (env.game_time - nav.last_timeout_check);
+    } else {
+        nav.timeout_node[0] = node.x, nav.timeout_node[1] = node.y, nav.timeout_node[2] = node.z;
+        const double dx = mob[0] - (static_cast<double>(node.x) + 0.5), dy = mob[1] - static_cast<double>(node.y),
+                     dz = mob[2] - (static_cast<double>(node.z) + 0.5);
+        const double to_node = std::sqrt(dx * dx + dy * dy + dz * dz);
+        nav.timeout_limit = speed > 0.0f ? to_node / static_cast<double>(speed) * 20.0 : 0.0;
+    }
+    if (nav.timeout_limit > 0.0 && static_cast<double>(nav.timeout_timer) > nav.timeout_limit * 3.0) {
+        reset_stuck_timeout(nav);  // timeoutPath
+        nav_stop(nav, env.pool);
+    }
+    nav.last_timeout_check = env.game_time;
+}
+
+// PathNavigation.followThePath
+void follow_the_path(Mind& m, const Self& self, NavEnv& env) {
+    Nav& nav = m.nav;
+    const double mob[3] = {self.x, static_cast<double>(surface_y(nav, self, env.blocks)), self.z};  // getTempMobPos
+    nav.max_distance_to_waypoint = self.width > 0.75f ? self.width / 2.0f : 0.75f - self.width / 2.0f;
+    Path& p = *nav.path;
+    const PathNode& node = p.nodes()[p.next];
+    const double xd = std::fabs(self.x - (static_cast<double>(node.x) + 0.5));
+    const double yd = std::fabs(self.y - static_cast<double>(node.y));
+    const double zd = std::fabs(self.z - (static_cast<double>(node.z) + 0.5));
+    const double most = static_cast<double>(nav.max_distance_to_waypoint);
+    const bool close = xd < most && zd < most && yd < 1.0;  // getMaxVerticalDistanceToWaypoint
+    // canCutCorner: not by what burns or pricks, and not through a door.
+    const bool may_cut =
+        node.type != path::kFireInNeighbor && node.type != path::kDamagingInNeighbor && node.type != path::kWalkableDoor;
+    if (close || (may_cut && should_target_next_node(nav, mob))) ++p.next;
+    stuck_detection(m, env, mob);
+}
+
+}  // namespace
+
+Walker walker_of(const Self& self, const Nav& nav) {
+    Walker w{};
+    w.x = self.x, w.y = self.y, w.z = self.z;
+    w.box = world::entity_box(self.x, self.y, self.z, self.width, self.height);
+    w.width = self.width, w.height = self.height;
+    w.on_ground = self.on_ground;
+    w.in_floatable_fluid = self.in_water;
+    w.can_float = nav.can_float;
+    w.can_open_doors = nav.can_open_doors, w.can_pass_doors = nav.can_pass_doors;
+    w.can_walk_over_fences = nav.can_walk_over_fences;
+    w.max_up_step = self.max_up_step;
+    w.max_fall = self.max_fall;
+    w.malus = self.malus;
+    w.who = self.who;
+    return w;
+}
+
+void nav_init(Nav& nav, double follow_range_base) { nav.max_visited = floor_i(follow_range_base * 16.0); }
+
+void nav_update_max_visited(Nav& nav, const Self& self) {
+    nav.max_visited = static_cast<i32>(std::floor(max_path_length(nav, self) * 16.0f));  // Mth.floor(float)
+}
+
+Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach) {
+    if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
+    if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
+    return create_path(m, self, env, pos, reach);
+}
+
+bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier) {
+    Nav& nav = m.nav;
+    if (!path) {
+        nav_stop(nav, env.pool);
+        return false;
+    }
+    if (path != nav.path) {
+        // "if (!newPath.sameAs(this.path)) this.path = newPath": the one it has is kept - and how far along it
+        // the mob is - where the new one has the same nodes.
+        if (path->same_as(nav.path)) {
+            env.pool.drop(path);
+        } else {
+            env.pool.drop(nav.path);
+            nav.path = path;
+        }
+    }
+    if (nav.done()) return false;
+    trim_path(*nav.path, env.blocks);
+    if (nav.path->count == 0) return false;
+    nav.speed_modifier = speed_modifier;
+    nav.last_stuck_check = nav.tick;
+    nav.last_stuck_pos[0] = self.x, nav.last_stuck_pos[1] = static_cast<double>(surface_y(nav, self, env.blocks));
+    nav.last_stuck_pos[2] = self.z;
+    return true;
+}
+
+bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach, double speed_modifier) {
+    return nav_move_to(m, self, env, nav_create_path(m, self, env, {floor_i(x), floor_i(y), floor_i(z)}, reach), speed_modifier);
+}
+
+bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier) {
+    Path* path = nav_create_path(m, self, env, at, reach);
+    return path && nav_move_to(m, self, env, path, speed_modifier);
+}
+
+void nav_recompute(Mind& m, const Self& self, NavEnv& env) {
+    Nav& nav = m.nav;
+    if (env.game_time - nav.time_last_recompute > 20 && can_update_path(self)) {
+        if (!nav.has_target) return;
+        nav_stop(nav, env.pool);  // "this.path = null"
+        nav.path = nav_create_path(m, self, env, nav.target, nav.reach);
+        nav.time_last_recompute = env.game_time;
+        nav.delayed_recompute = false;
+    } else {
+        nav.delayed_recompute = true;
+    }
+}
+
+bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos) {
+    if (nav.delayed_recompute) return false;
+    if (nav.done() || nav.path->count == 0) return false;
+    const PathNode& end = nav.path->nodes()[nav.path->count - 1];
+    const double mid[3] = {(static_cast<double>(end.x) + self.x) / 2.0, (static_cast<double>(end.y) + self.y) / 2.0,
+                           (static_cast<double>(end.z) + self.z) / 2.0};
+    // "pos.closerToCenterThan(middlePos, nodeCount - nextNodeIndex)": from the middle of the block
+    const double dx = static_cast<double>(pos.x) + 0.5 - mid[0], dy = static_cast<double>(pos.y) + 0.5 - mid[1],
+                 dz = static_cast<double>(pos.z) + 0.5 - mid[2];
+    const double reach = static_cast<double>(static_cast<i32>(nav.path->count) - static_cast<i32>(nav.path->next));
+    return dx * dx + dy * dy + dz * dz < reach * reach;
+}
+
+void nav_tick(Mind& m, const Self& self, NavEnv& env) {
+    Nav& nav = m.nav;
+    ++nav.tick;
+    if (UNLIKELY(nav.delayed_recompute)) nav_recompute(m, self, env);
+    if (nav.done()) return;
+    if (can_update_path(self)) {
+        follow_the_path(m, self, env);
+    } else {
+        // In the air: a node it is falling past, in its column and below it, is passed.
+        double at[3];
+        entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
+        const double y = static_cast<double>(surface_y(nav, self, env.blocks));
+        if (y > at[1] && !self.on_ground && floor_i(self.x) == floor_i(at[0]) && floor_i(self.z) == floor_i(at[2]))
+            ++nav.path->next;
+    }
+    if (nav.done()) return;
+    double at[3];
+    entity_pos_at(nav.path->nodes()[nav.path->next], self, at);
+    // getGroundY: the floor of the cell it walks to, where there is one.
+    const i32 bx = floor_i(at[0]), by = floor_i(at[1]), bz = floor_i(at[2]);
+    const double ground = world::is_air(env.blocks.block(bx, by - 1, bz)) ? at[1] : floor_level(env.blocks, bx, by, bz);
+    set_wanted_position(m, at[0], ground, at[2], nav.speed_modifier);
+}
+
+bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {
+    return (proto::gen::state::kFaceFull[blocks.block(pos.x, pos.y - 1, pos.z)] & proto::gen::state::kSolidRender) != 0;
+}
+
+}  // namespace ai

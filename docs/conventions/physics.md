@@ -12,5 +12,10 @@ recorded; `record` stops if a block of such a plot changes), and who is recorded
 vanilla server with its speed set to nothing: a mob with a `FloatGoal` only where water is shallow, and a kind
 that cannot be recorded at all is not moved (`OWN_MOVEMENT` in gen_physics.py), never moved by guess. How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
-declares a fluid method it has no word for. `phys` says what a tick did to an entity's fire and what lava and fire
+declares a fluid method it has no word for. A mob with a mind is moved by what the mind wants: its tick is cut around the thought
+(`phys::living_begin`, then `living_move` with a `phys::Steer` - the input, the speed, the jump - and the mob's `yRot`;
+`living_tick` is the two with nothing wanted, and what the recordings above replay), and what a walk is - the input
+turned and scaled (`moveRelative`, `getFrictionInfluencedSpeed`), the jump and its ten ticks, a step - is held by
+the walks a vanilla server's cows took (`tests/unit/walk_test.cpp`, `docs/conventions/mob-ai.md`). A `Mob` whose tag
+says `NoAI` is not moved (`living_stay`): it neither falls nor is thrown. `phys` says what a tick did to an entity's fire and what lava and fire
 took of it (`Body::burned`, `lava_hurts`, `fire_hurts`: a block of fire it was in, `physics_probe.py`'s lot `block_fire_` and the `hurt_fire_block_` ones); whose health that is, is the game's business (`Game::took_fire`: an item's).

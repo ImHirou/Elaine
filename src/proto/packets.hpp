@@ -756,6 +756,78 @@ struct TeleportEntity {
     }
 };
 
+// debug/entity_value (ClientboundDebugEntityValuePacket): what an operator who asked is told of an entity
+// (debug_subscription_request). The entity's id, then a DebugSubscription.Update: the subscription's id in
+// minecraft:debug_subscription (a VarInt: the codec is a dispatch), whether there is a value (Optional), and
+// the value by the subscription's own codec - here as the bytes of it (put_debug_goals, DebugPath below).
+struct DebugEntityValue {
+    static constexpr u32 kId = ids::play::cb::kDebugEntityValue;
+    i32 id;
+    u32 subscription;
+    bool has_value;
+    std::span<const u8> value;
+    usize bound() const { return 5 + 5 + 1 + value.size(); }
+    u8* encode(u8* p) const {
+        p = put_bool(put_varint(put_varint(p, static_cast<u32>(id)), subscription), has_value);
+        if (has_value && !value.empty()) {
+            std::memcpy(p, value.data(), value.size());
+            p += value.size();
+        }
+        return p;
+    }
+};
+// ...the value of goal_selectors, DebugGoalInfo: a list of DebugGoal - the priority (VarInt), whether it runs,
+// and the simple name of the goal's class (a string of at most 255).
+struct DebugGoal {
+    u32 priority;
+    bool running;
+    std::string_view name;
+};
+inline usize debug_goals_bound(std::span<const DebugGoal> goals) {
+    usize n = 5;
+    for (const DebugGoal& g : goals) n += 5 + 1 + str_bound(g.name);
+    return n;
+}
+inline u8* put_debug_goals(u8* p, std::span<const DebugGoal> goals) {
+    p = put_varint(p, static_cast<u32>(goals.size()));
+    for (const DebugGoal& g : goals) p = put_str(put_bool(put_varint(p, g.priority), g.running), g.name);
+    return p;
+}
+// ...and the value of entity_paths, DebugPathInfo: the Path (Path.DEBUG_STREAM_CODEC: reached, nextNodeIndex as
+// an int, the target as a block position, the nodes, then Path.DebugData - the open set, the closed set, the
+// targets) and getMaxDistanceToWaypoint. A node is Node.DEBUG_STREAM_CODEC: x, y, z as ints, walkedDistance,
+// costMalus, closed, the PathType's id (a VarInt), f. (A Target's is the same.)
+struct DebugNode {
+    i32 x, y, z;
+    float walked, malus;
+    bool closed;
+    u32 type;
+    float f;
+};
+struct DebugPath {
+    bool reached;
+    i32 next;
+    i32 tx, ty, tz;
+    std::span<const DebugNode> nodes, open, closed, targets;
+    float max_node_distance;
+    static constexpr usize kNodeBound = 12 + 4 + 4 + 1 + 5 + 4;
+    usize bound() const {
+        return 1 + 4 + 8 + 4 * 5 + (nodes.size() + open.size() + closed.size() + targets.size()) * kNodeBound + 4;
+    }
+    static u8* put_nodes(u8* p, std::span<const DebugNode> list) {
+        p = put_varint(p, static_cast<u32>(list.size()));
+        for (const DebugNode& n : list) {
+            p = put_be32(put_be32(put_be32(p, static_cast<u32>(n.x)), static_cast<u32>(n.y)), static_cast<u32>(n.z));
+            p = put_f32(put_varint(put_bool(put_f32(put_f32(p, n.walked), n.malus), n.closed), n.type), n.f);
+        }
+        return p;
+    }
+    u8* encode(u8* p) const {
+        p = put_be64(put_be32(put_bool(p, reached), static_cast<u32>(next)), pack_block_pos(tx, ty, tz));
+        return put_f32(put_nodes(put_nodes(put_nodes(put_nodes(p, nodes), open), closed), targets), max_node_distance);
+    }
+};
+
 struct RotateHead {
     static constexpr u32 kId = ids::play::cb::kRotateHead;
     i32 id;
@@ -1601,6 +1673,30 @@ struct UseItem {  // ServerboundUseItemPacket: hand, sequence, the player's rota
         u.yaw = r.f32();
         u.pitch = r.f32();
         return u;
+    }
+};
+
+// debug_subscription_request (ServerboundDebugSubscriptionRequestPacket): the set of minecraft:debug_subscription
+// values a client wants to be told from now on - a count (at most 32: the codec's own limit) and their ids. As a
+// bit an id here; `ok` false: more than the limit, or an id the registry has not (the decoder throws).
+struct DebugSubscriptionRequest {
+    u32 subscriptions = 0;
+    bool ok = true;
+    static DebugSubscriptionRequest decode(Reader& r, u32 registry_size) {
+        DebugSubscriptionRequest out;
+        const u32 n = r.varint();
+        if (n > 32) {
+            out.ok = false;
+            return out;
+        }
+        for (u32 i = 0; i < n && r.ok; ++i) {
+            const u32 id = r.varint();
+            if (id >= registry_size || id >= 32)
+                out.ok = false;
+            else
+                out.subscriptions |= 1u << id;
+        }
+        return out;
     }
 };
 

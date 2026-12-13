@@ -98,6 +98,7 @@ Moving moving_after_tick(std::span<const Active> effects) {
             case fx::kLevitation: out.levitation = static_cast<u16>(then.amplifier + 1); break;
             case fx::kSlowFalling: out.slow_falling = true; break;
             case fx::kDolphinsGrace: out.dolphins_grace = true; break;
+            case fx::kJumpBoost: out.jump_boost = static_cast<u16>(then.amplifier + 1); break;
             default: out.weaving = true; break;
         }
     }

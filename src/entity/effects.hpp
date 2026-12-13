@@ -72,14 +72,15 @@ struct Active {
 };
 
 // What an entity's effects say of how it moves, for the tick that moves it (phys::Body has the
-// same four): levitation as its level - the amplifier and one, 0 for none - slow falling,
-// dolphin's grace, weaving (which a cobweb asks about).
+// same five): levitation as its level - the amplifier and one, 0 for none - slow falling,
+// dolphin's grace, weaving (which a cobweb asks about), and jump boost as its level (what jumps asks).
 struct Moving {
     u16 levitation = 0;
     bool slow_falling = false, dolphins_grace = false, weaving = false;
+    u16 jump_boost = 0;
 };
-inline constexpr u64 kMovingEffects =
-    (1ull << fx::kLevitation) | (1ull << fx::kSlowFalling) | (1ull << fx::kDolphinsGrace) | (1ull << fx::kWeaving);
+inline constexpr u64 kMovingEffects = (1ull << fx::kLevitation) | (1ull << fx::kSlowFalling) | (1ull << fx::kDolphinsGrace) |
+                                      (1ull << fx::kWeaving) | (1ull << fx::kJumpBoost);
 // ...as they will be when this tick's tickEffects has run. An entity's effects are ticked before
 // it moves (LivingEntity.baseTick, then aiStep): one in its last tick moves nothing any more, and
 // what comes up from under it moves by its own strength. The game ticks the effects after the

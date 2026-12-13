@@ -1378,9 +1378,27 @@ ALWAYS_INLINE void jump_out_of_fluid(World& w, const Kind& k, Motion& m, const B
         m.vel[1] = 0.30000001192092896;
 }
 
-// LivingEntity.travelInFluid with no input: travelInWater - or what its class has in its place -
-// and travelInLava.
-void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
+// Entity.moveRelative(speed, input): the input, at `speed` blocks a tick, turned the way the entity looks,
+// is added to its velocity - Vec3.ZERO for an input too short to move (getInputVector).
+ALWAYS_INLINE void move_relative(Motion& m, const Steer* s, float speed, float yaw) {
+    if (LIKELY(!s || !s->moves())) {
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.0, m.vel[2] = m.vel[2] + 0.0;
+        return;
+    }
+    double in[3] = {static_cast<double>(s->xxa), static_cast<double>(s->yya), static_cast<double>(s->zza)};
+    // "(length > 1 ? input.normalize() : input).scale(speed)"
+    if (in[0] * in[0] + in[1] * in[1] + in[2] * in[2] > 1.0) normalize(in);
+    const double scale = static_cast<double>(speed);
+    in[0] = in[0] * scale, in[1] = in[1] * scale, in[2] = in[2] * scale;
+    const double sin = static_cast<double>(mth_sin(static_cast<double>(yaw * 0.017453292f)));
+    const double cos = static_cast<double>(mth_cos(static_cast<double>(yaw * 0.017453292f)));
+    m.vel[0] = m.vel[0] + (in[0] * cos - in[2] * sin);
+    m.vel[1] = m.vel[1] + in[1];
+    m.vel[2] = m.vel[2] + (in[2] * cos + in[0] * sin);
+}
+
+// LivingEntity.travelInFluid: travelInWater - or what its class has in its place - and travelInLava.
+void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     const bool falling = !(m.vel[1] > 0);
     const double old_y = m.pos[1];
     const double gravity = effective_gravity(k, b, m.vel[1]);  // "baseGravity = getEffectiveGravity()": before it moves
@@ -1388,25 +1406,33 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
     // 0.5f" - on the ground or not as it is before it moves.
     float water_walker = static_cast<float>(k.water_efficiency);
     if (!b.on_ground) water_walker *= 0.5f;
-    // moveRelative adds Vec3.ZERO for no input.
-    m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.0, m.vel[2] = m.vel[2] + 0.0;
-    move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
     if (b.in_water) {
+        // "if (waterWalker > 0) { slowDown += (0.54600006f - slowDown) * waterWalker; speed += (getSpeed() -
+        // speed) * waterWalker; }" No climbing.
+        float slow_down = k.water_slow_down;
+        float speed = 0.02f;
+        if (water_walker > 0.0f) {
+            slow_down += (0.54600006f - slow_down) * water_walker;
+            speed += ((s ? s->speed : 0.0f) - speed) * water_walker;
+        }
+        if (UNLIKELY(b.dolphins_grace)) slow_down = 0.96f;  // "if (hasEffect(MobEffects.DOLPHINS_GRACE)) slowDown = 0.96f"
         if (k.water_travel != gp::kWaterDefault) {
-            // Axolotl, Frog, AbstractNautilus: nine tenths of it is left, and that is all.
+            // Axolotl, Frog, AbstractNautilus: "moveRelative(getSpeed(), input); move(...)" - and nine tenths of
+            // it is left, and that is all.
+            move_relative(m, s, s ? s->speed : 0.0f, yaw);
+            move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
             m.vel[0] = m.vel[0] * 0.9, m.vel[1] = m.vel[1] * 0.9, m.vel[2] = m.vel[2] * 0.9;
             return;
         }
-        // "if (waterWalker > 0) slowDown += (0.54600006f - slowDown) * waterWalker" (and a speed nobody
-        // steers with). No climbing.
-        float slow_down = k.water_slow_down;
-        if (water_walker > 0.0f) slow_down += (0.54600006f - slow_down) * water_walker;
-        if (UNLIKELY(b.dolphins_grace)) slow_down = 0.96f;  // "if (hasEffect(MobEffects.DOLPHINS_GRACE)) slowDown = 0.96f"
+        move_relative(m, s, speed, yaw);
+        move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
         const double slow = static_cast<double>(slow_down);
         const double y = m.vel[1] * 0.800000011920929;
         m.vel[0] = m.vel[0] * slow, m.vel[2] = m.vel[2] * slow;
         m.vel[1] = fluid_falling_adjusted(gravity, falling, y);
     } else {
+        move_relative(m, s, 0.02f, yaw);  // travelInLava
+        move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
         if (b.lava_height <= k.jump_threshold) {  // isInShallowFluid(FluidTags.LAVA)
             const double y = m.vel[1] * 0.800000011920929;
             m.vel[0] = m.vel[0] * 0.5, m.vel[2] = m.vel[2] * 0.5;
@@ -1419,43 +1445,67 @@ void travel_in_fluid(World& w, const Kind& k, Motion& m, Body& b) {
     jump_out_of_fluid(w, k, m, b, old_y);
 }
 
-}  // namespace
+// LivingEntity.aiStep's "jump", of a Mob: in water or lava that is deep enough it rises (Mob.jumpInLiquid: by
+// 0.04 a tick if its navigation floats, else by 0.3), on the ground - or in water no deeper than its
+// threshold - it jumps, and not again for ten ticks.
+void jump(const World& w, const Kind& k, Motion& m, Body& b, Steer& s) {
+    if (!s.jumping) {
+        s.no_jump_delay = 0;
+        return;
+    }
+    const bool lava = in_lava(b);
+    const double height = lava ? b.lava_height : b.water_height;
+    const bool water = b.in_water && height > 0.0;
+    if (water && (!b.on_ground || height > k.jump_threshold)) {
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + (s.floats ? 0.03999999910593033 : 0.3), m.vel[2] = m.vel[2] + 0.0;
+    } else if (lava && (!b.on_ground || b.lava_height > k.jump_threshold)) {
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + (s.floats ? 0.03999999910593033 : 0.3), m.vel[2] = m.vel[2] + 0.0;
+    } else if ((b.on_ground || (water && height <= k.jump_threshold)) && s.no_jump_delay == 0) {
+        // jumpFromGround. getJumpPower: "(float) JUMP_STRENGTH * getBlockJumpFactor() + getJumpBoostPower()" -
+        // the factor of the block it is in, or else of the one it stands on (honey).
+        const float here = material(block_at(w, {floor_i(m.pos[0]), floor_i(m.pos[1]), floor_i(m.pos[2])})).jump_factor;
+        const float factor =
+            static_cast<double>(here) == 1.0 ? material(block_at(w, on_pos(w, m, b, k.below_offset))).jump_factor : here;
+        const float power = k.jump_strength * 1.0f * factor + (b.jump_boost ? 0.1f * static_cast<float>(b.jump_boost) : 0.0f);
+        if (power > 1.0e-5f) {
+            m.vel[1] = std::max(static_cast<double>(power), m.vel[1]);  // (nothing here sprints)
+            b.needs_sync = true;
+        }
+        s.no_jump_delay = 10;
+    }
+}
 
-Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
-    look_around(w, k, m);
-    if (UNLIKELY(base_tick(w, k, m, b) == Fate::kGone)) return Fate::kGone;
-    // LivingEntity.baseTick, behind Entity's: is its head in a wall - and its eyes in water, as
-    // the look at the fluids just now found them (what follows looks again, where it has moved to).
-    if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
-    if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+// From "travel" on: travel(input), applyEffectsFromBlocks. `s`: null for what nobody steers.
+void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float yaw) {
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
-    // LivingEntity.aiStep: what is left of a velocity under 0.003 a tick is dropped.
-    if (std::fabs(m.vel[0]) < 0.003) m.vel[0] = 0;
-    if (std::fabs(m.vel[2]) < 0.003) m.vel[2] = 0;
-    if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
-    // Mob.serverAiStep, what of it is no brain: MoveControl.tick, which lets a frog float up in
-    // water and a drowned sink - every tick, whatever the mob is after.
-    if (UNLIKELY(k.control_in_water != 0) && b.in_water)
-        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + k.control_in_water, m.vel[2] = m.vel[2] + 0.0;
-    if (UNLIKELY(k.control_off_ground != 0) && !b.on_ground)
-        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + k.control_off_ground, m.vel[2] = m.vel[2] + 0.0;
-    if (UNLIKELY(w.wet)) look_around(w, k, m);  // (a current may have given it a velocity that reaches further)
     // "if (hasEffect(MobEffects.SLOW_FALLING) || hasEffect(MobEffects.LEVITATION)) resetFallDistance()", before it travels.
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
 
     // travel: in a fluid - LivingEntity.shouldTravelInFluid: it is in water or lava (nothing here
-    // stands on either) - travelInFluid; else travelInAir. With no input.
+    // stands on either) - travelInFluid; else travelInAir.
     if (UNLIKELY(b.in_water || in_lava(b))) {
-        travel_in_fluid(w, k, m, b);
+        travel_in_fluid(w, k, m, b, s, yaw);
         apply_effects_from_blocks(w, k, m, b, old_pos);
-        return Fate::kStays;
+        return;
     }
     const float block_friction = b.on_ground ? modified_friction(material(block_at(w, on_pos(w, m, b, k.below_offset))).friction,
                                                                  static_cast<float>(k.friction_modifier))
                                              : 1.0f;
-    // handleRelativeFrictionAndCalculateMovement: moveRelative adds Vec3.ZERO for no input.
-    m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + 0.0, m.vel[2] = m.vel[2] + 0.0;
+    // handleRelativeFrictionAndCalculateMovement: moveRelative(getFrictionInfluencedSpeed(friction), input) -
+    // on the ground its speed, more of it the less the block gives way ("getSpeed() * (0.21600002f /
+    // (friction * friction * friction))", of a friction over 0.6); in the air LivingEntity.getFlyingSpeed.
+    float speed = 0.02f;
+    if (s && b.on_ground)
+        speed = static_cast<double>(block_friction) > 0.6
+                    ? s->speed * (0.21600002f / (block_friction * block_friction * block_friction))
+                    : s->speed;
+    const bool jumping = s && s->jumping;
+    move_relative(m, s, speed, yaw);
     move(w, k, m, b, m.vel[0], m.vel[1], m.vel[2]);
+    // "if ((horizontalCollision || jumping) && (onClimbable() || wasInPowderSnow &&
+    // PowderSnowBlock.canEntityWalkOnPowderSnow(this))) movement = new Vec3(movement.x, 0.2, movement.z)" (nothing climbs).
+    if (UNLIKELY(b.was_in_powder_snow) && (b.horizontal_collision || jumping) && (k.snow_walker || b.leather_boots))
+        m.vel[1] = 0.2;
     double y = m.vel[1];
     // travelInAir: what levitates rises towards a twentieth of a block a tick a level, a fifth of
     // the way a tick - in the place of falling: "movementY += (0.05 * (amplifier + 1) - movement.y) * 0.2".
@@ -1471,6 +1521,54 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
     m.vel[1] = y * static_cast<double>(vertical);
     m.vel[2] = m.vel[2] * static_cast<double>(friction);
     apply_effects_from_blocks(w, k, m, b, old_pos);
+}
+
+}  // namespace
+
+Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
+    look_around(w, k, m);
+    b.was_in_powder_snow = b.in_powder_snow;
+    if (UNLIKELY(base_tick(w, k, m, b) == Fate::kGone)) return Fate::kGone;
+    // LivingEntity.baseTick, behind Entity's: is its head in a wall - and its eyes in water, as
+    // the look at the fluids just now found them (what follows looks again, where it has moved to).
+    if (UNLIKELY(!w.open) && in_wall(w, k, m, b)) b.hurts |= kHurtInWall;
+    if (UNLIKELY(b.eyes_in_water)) b.hurts |= kEyesInWater;
+    // LivingEntity.aiStep: what is left of a velocity under 0.003 a tick is dropped.
+    if (std::fabs(m.vel[0]) < 0.003) m.vel[0] = 0;
+    if (std::fabs(m.vel[2]) < 0.003) m.vel[2] = 0;
+    if (std::fabs(m.vel[1]) < 0.003) m.vel[1] = 0;
+    return Fate::kStays;
+}
+
+void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float yaw) {
+    // (LivingEntity.aiStep begins with it; nothing between there and here reads it.)
+    if (s.no_jump_delay > 0) --s.no_jump_delay;
+    jump(w, k, m, b, s);
+    // What it reads was looked at for the velocity it had: a jump and an input reach further.
+    Motion reach = m;
+    const double more = static_cast<double>(std::fabs(s.speed)) + 0.02;
+    reach.vel[0] = std::fabs(reach.vel[0]) + more, reach.vel[1] = std::fabs(reach.vel[1]) + more;
+    reach.vel[2] = std::fabs(reach.vel[2]) + more;
+    look_around(w, k, reach);
+    travel(w, k, m, b, &s, yaw);
+}
+
+void living_stay(World& w, const Kind& k, Motion& m, Body& b) {
+    const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
+    if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
+    apply_effects_from_blocks(w, k, m, b, old_pos);
+}
+
+Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
+    if (UNLIKELY(living_begin(w, k, m, b) == Fate::kGone)) return Fate::kGone;
+    // Mob.serverAiStep, what of it is no mind: MoveControl.tick, which lets a frog float up in
+    // water and a drowned sink - every tick, whatever the mob is after.
+    if (UNLIKELY(k.control_in_water != 0) && b.in_water)
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + k.control_in_water, m.vel[2] = m.vel[2] + 0.0;
+    if (UNLIKELY(k.control_off_ground != 0) && !b.on_ground)
+        m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + k.control_off_ground, m.vel[2] = m.vel[2] + 0.0;
+    if (UNLIKELY(w.wet)) look_around(w, k, m);  // (a current may have given it a velocity that reaches further)
+    travel(w, k, m, b, nullptr, 0.0f);
     return Fate::kStays;
 }
 
@@ -1575,7 +1673,7 @@ float drew(void* flag) {  // an item at rest draws no random number: only one st
 AttributeValues default_attributes(u32 type) {
     namespace attr = proto::gen::attribute;
     const u8 supplier = attr::kSupplierOf[type];
-    if (supplier == attr::kNoSupplier) return {0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0};  // (not alive: has none)
+    if (supplier == attr::kNoSupplier) return {0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0};  // (not alive: has none)
     const double* base = attr::kBase[supplier];
     return {base[attr::kGravity],
             base[attr::kStepHeight],
@@ -1584,7 +1682,8 @@ AttributeValues default_attributes(u32 type) {
             base[attr::kBounciness],
             base[attr::kWaterMovementEfficiency],
             base[attr::kMovementEfficiency],
-            base[attr::kBurningTime]};
+            base[attr::kBurningTime],
+            base[attr::kJumpStrength]};
 }
 
 Kind living_kind(u32 type, const AttributeValues& v) {
@@ -1604,6 +1703,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.water_efficiency = v.water_movement_efficiency;
     k.movement_efficiency = v.movement_efficiency;
     k.burning_time = v.burning_time;
+    k.jump_strength = static_cast<float>(v.jump_strength);
     k.eye_height = info.eye_height;
     k.pricked_by_bushes = type != proto::gen::entity_type::kFox && type != proto::gen::entity_type::kBee;
     for (const u16 walker : gp::kSnowWalkers) k.snow_walker |= walker == type;

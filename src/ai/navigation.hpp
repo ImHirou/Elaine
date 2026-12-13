@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Following a path: net.minecraft.world.entity.ai.navigation of 26.3 - PathNavigation, and the kind
+// nearly every mob has, GroundPathNavigation - as arithmetic over a mob's mind (ai::Nav). No object a
+// kind: asking for a path, taking one, walking along it, giving it up.
+// docs/conventions/pathfinding.md, "A path, and whose it is" and "Following one", is the rule of this file.
+//
+// Which path a mob keeps is vanilla's rule and is seen: asked again for where it is already going it is
+// handed the path it has (nav_create_path), and a new path of the same nodes does not start it over
+// (nav_move_to). The walk along one is held to walks a vanilla server's cows took
+// (tests/unit/walk_test.cpp).
+#pragma once
+
+#include "ai/mind.hpp"
+
+namespace ai {
+
+// What a navigation asks of the game beside its mob, for the length of one mob's tick.
+struct NavEnv {
+    const world::Dimension& blocks;
+    PathScratch& scratch;
+    PathPool& pool;
+    i64 game_time;         // Level.getGameTime()
+    bool capture = false;  // an operator is subscribed to entity_paths: a search keeps what it looked at (Path::debug)
+};
+
+// What a search is told of the mob (NodeEvaluator's fields): its body, and what its navigation allows.
+Walker walker_of(const Self& self, const Nav& nav);
+
+// PathNavigation's constructor: the search may look at sixteen nodes a block of the FOLLOW_RANGE its mob
+// is made with ("Mth.floor(getAttributeBaseValue(FOLLOW_RANGE) * 16.0)").
+void nav_init(Nav& nav, double follow_range_base);
+// updatePathfinderMaxVisitedNodes (Mob.onAttributeUpdated of FOLLOW_RANGE and TEMPT_RANGE; setRequiredPathLength).
+void nav_update_max_visited(Nav& nav, const Self& self);
+// stop()
+ALWAYS_INLINE void nav_stop(Nav& nav, PathPool& pool) {
+    pool.drop(nav.path);
+    nav.path = nullptr;
+}
+
+// GroundPathNavigation.createPath(pos, reachRange) - and of an entity: of the block it is in. Null where the
+// target's chunk is not loaded, the mob is below the world, or it cannot ask now (in the air). The path it
+// has, where that is not done and leads there already - else a new one, the caller's to hand to nav_move_to
+// or to drop.
+Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach);
+// moveTo(path, speedModifier): `path` is the navigation's from here on (or dropped). Null: it has none any more.
+bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier);
+// moveTo(x, y, z, reachRange, speedModifier): "moveTo(createPath(x, y, z, reachRange), speedModifier)" - no
+// path to there takes the one it has.
+bool nav_move_to(Mind& m, const Self& self, NavEnv& env, double x, double y, double z, i32 reach, double speed_modifier);
+// moveTo(entity, reachRange, speedModifier), of an entity in the block `at`: no path to it leaves the one it has.
+bool nav_move_to_entity(Mind& m, const Self& self, NavEnv& env, proto::BlockPos at, i32 reach, double speed_modifier);
+// recomputePath(): now, if the last time is more than twenty ticks ago and it can ask; else with a later tick.
+void nav_recompute(Mind& m, const Self& self, NavEnv& env);
+// shouldRecomputePath(pos): a block changed there - is that near the way it has left?
+bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos);
+// tick(): the recomputation that was put off, a node passed or the path given up (followThePath,
+// doStuckDetection), and the place to walk to handed to the move control.
+void nav_tick(Mind& m, const Self& self, NavEnv& env);
+// isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
+bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
+
+}  // namespace ai

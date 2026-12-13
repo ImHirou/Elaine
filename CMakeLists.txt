@@ -244,6 +244,8 @@ set(MC_GAME_SOURCES
   src/server/item_entities.cpp
   src/server/persist.cpp
   src/server/physics.cpp
+  src/server/mobs.cpp
+  src/server/goals_idle.cpp
   src/server/players.cpp
   src/server/saved_tags.cpp
   src/server/signs.cpp
@@ -319,6 +321,9 @@ add_library(core STATIC
   src/ai/path_type.cpp
   src/ai/path.cpp
   src/ai/walk_nodes.cpp
+  src/ai/navigation.cpp
+  src/ai/control.cpp
+  src/ai/random_pos.cpp
   src/item/components.cpp
   src/item/codec.cpp
   src/item/stack.cpp
@@ -431,6 +436,8 @@ if(MC_TESTS)
       tests/unit/redstone_test.cpp
       tests/unit/physics_test.cpp
       tests/unit/path_test.cpp
+      tests/unit/walk_test.cpp
+      tests/unit/mind_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/attributes_test.cpp
@@ -499,7 +506,7 @@ mc_lto_cache(structure_dump)
 
 if(MC_BENCH)
   add_executable(bench bench/bench.cpp bench/world_bench.cpp bench/entity_bench.cpp bench/item_bench.cpp
-    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp)
+    bench/nbt_bench.cpp bench/game_bench.cpp bench/command_bench.cpp bench/physics_bench.cpp bench/path_bench.cpp bench/mind_bench.cpp)
   target_link_libraries(bench PRIVATE core mc_core_flags OpenSSL::Crypto)
   mc_executable(bench)
   mc_needs_generated(bench)

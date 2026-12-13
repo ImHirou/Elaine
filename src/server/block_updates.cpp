@@ -100,6 +100,8 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     ++signal_serial_;            // (what dust was told so far it may be told again: wire_memo_)
     DCHECK(!expect_no_change_);  // a section that was counted as having nothing to do did something
     wake_near(pos);              // what lay at rest on it, or beside it
+    // ServerLevel.sendBlockUpdated: the mobs whose way goes by it look for their way again.
+    if (UNLIKELY(!walkers_.empty()) && (flags & kUpdateClients)) paths_near(pos, old, state);
     const u32 old_block = world::block_of(old), new_block = world::block_of(state);
     const world::BlockInfo& was = world::block_info(old_block);
     const world::BlockInfo& now = world::block_info(new_block);

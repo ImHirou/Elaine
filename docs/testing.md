@@ -17,6 +17,12 @@ The whole of them; AGENTS.md has the gate.
   `block_probe.py`) -
   and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):
   grass under a block that was placed dies whenever chance has it, and what a scenario is told must not depend on when.
+  A mob that thinks does what it likes: one that a scenario only wants to stand there - to be hit, thrown, burnt,
+  dropped on something - is summoned with no speed (`NO_SPEED` in run.py: it turns and looks about, and goes
+  nowhere), not with `NoAI`, which keeps a mob from being moved at all (it neither falls nor is thrown, as on a
+  vanilla server); it still keeps itself up in water (a `FloatGoal`: put a lid on the water of what is to drown).
+  What a mob says by itself now and then (`Mob.playAmbientSound`: a draw a tick) is not among a client's `sounds`
+  but in its `ambient_sounds`: a scenario that lists the sounds it expects is not asked to expect those.
   Its server ticks five times as fast as vanilla's (`tick-rate=100`, `TICK_RATE` in run.py): a scenario counts
   ticks, not seconds, so that is a fifth of the waiting. One that measures ticks or times something by the clock
   asks for vanilla's rate (`@test(tick_rate=20)`: the crowds, `heavy_stacks`), and a window in seconds is a number

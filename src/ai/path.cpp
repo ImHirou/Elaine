@@ -20,7 +20,7 @@ bool Path::same_as(const Path* o) const {
 
 PathPool::~PathPool() {
     for (auto& list : free_)
-        for (Path* p : list) std::free(p);
+        for (Path* p : list) std::free(p);  // (one that was dropped has no debug data any more)
 }
 
 Path* PathPool::make(u32 nodes) {
@@ -38,11 +38,16 @@ Path* PathPool::make(u32 nodes) {
     p->count = nodes;
     p->next = 0;
     p->size_class = static_cast<u8>(cls);
+    p->debug = nullptr;
     return p;
 }
 
 void PathPool::drop(Path* p) {
     if (!p) return;
+    if (UNLIKELY(p->debug != nullptr)) {
+        delete p->debug;
+        p->debug = nullptr;
+    }
     if (p->size_class < kClasses)
         free_[p->size_class].push_back(p);
     else

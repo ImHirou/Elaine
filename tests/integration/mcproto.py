@@ -90,6 +90,7 @@ ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("enti
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
 BLOCK_ENTITY = _constants("static_ids.hpp", "block_entity_type")
 SOUND = _constants("static_ids.hpp", "sound")           # the sounds the server sends by itself: SOUND["kBlockChestOpen"]
+AMBIENT_SOUNDS = {v for k, v in SOUND.items() if k.startswith("kEntity") and k.endswith("Ambient")}    # Mob.getAmbientSound, of the mobs that think
 PARTICLE = _constants("static_ids.hpp", "particle")
 EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effect ids: EFFECT["kSpeed"]
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
@@ -448,6 +449,13 @@ class Client:
         self.held_slot = None                  # from set_held_slot
         self.menu_log: list[tuple] = []        # (packet name, details) in arrival order
         self.sounds: list[tuple] = []          # (sound id, source, (x, y, z), volume, pitch)
+        # ...but for what a mob says now and then by itself (Mob.playAmbientSound: a draw a tick), which is here:
+        # a scenario that lists the sounds it expects is not asked to expect those.
+        self.ambient_sounds: list[tuple] = []
+        # What an operator who asked is told of entities (debug_subscription_request): (entity id, subscription id) ->
+        # the value it was last told, None for none any more - and every telling, in order.
+        self.debug_values: dict = {}
+        self.debug_log: list[tuple] = []
         self.entity_sounds: list[tuple] = []   # (sound id, source, entity id, volume, pitch): sound_entity
         # What a hit shows besides: the stars on what was hit (animate: entity id, action - 1 a
         # critical hit, 2 an enchanted one) and particles (level_particles: particle id, place,
@@ -590,6 +598,11 @@ class Client:
                 self.apply_tick_packet(name, r)
             elif name in HEALTH_PACKETS:
                 self.apply_health_packet(name, r)
+            elif name == "debug/entity_value":
+                eid, sub, value = read_debug_entity_value(r)
+                r.done()
+                self.debug_values[(eid, sub)] = value
+                self.debug_log.append((eid, sub, value))
             elif name not in self.ignore:
                 return name, r
 
@@ -1425,7 +1438,8 @@ def _apply_menu_packet(self: "Client", name: str, r: Reader) -> None:
         if holder == 0:
             sound = r.str()
             assert not r.bool(), "a sound event with a fixed range"
-        self.sounds.append((sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32()))
+        heard = (sound, r.varint(), (r.i32() / 8, r.i32() / 8, r.i32() / 8), r.f32(), r.f32())
+        (self.ambient_sounds if sound in AMBIENT_SOUNDS else self.sounds).append(heard)
         r.i64()  # seed
     elif name == "sound_entity":
         # ClientboundSoundEntityPacket: the holder as above (only sounds of the registry are sent so), the source,
