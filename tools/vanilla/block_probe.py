@@ -130,13 +130,14 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
          "block_event", "sound_entity"}
 # The mobs a block makes of itself (a step with `shown`): how many of each kind appeared, and in which cell.
-MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole", "kCopperGolem", "kHappyGhast")}
+MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole", "kCopperGolem", "kHappyGhast",
+                                                     "kBee")}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "bundle_delimiter", "move_entity_pos", "move_entity_pos_rot",
           "entity_position_sync", "set_entity_motion", "teleport_entity"}
 TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.ENTITY_TYPE["kFallingBlock"]
@@ -3017,6 +3018,50 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                                                   'loot_table:"minecraft:chests/trial_chambers/reward_ominous"}}'))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (console("kill @e[type=minecraft:item]"), fill(at(-2, 1, 1), at(4, 3, 5), "minecraft:air")))
+        speed(rest_speed)
+
+    section("hives")
+    if console and wanted():
+        # A hive full of honey with a bee in it that stays in (a hundred thousand ticks: vanilla's would leave on its
+        # own, ours only once a bee has a mind). What comes out is compared as it appears - vanilla's flies off
+        # after that, and is put away before the next step.
+        at = place(89)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
+        speed(0)
+        b.give(36, "kShears", 1)
+        b.give(37, "kGlassBottle", 16)
+        b.give(38, "kStone", 64)
+        idle(3)
+        hive = at(0, 1, 3)
+        bee = '{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:100000}'
+        full = f"minecraft:beehive[facing=north,honey_level=5]{{bees:[{bee}]}}"
+        put_away = lambda: (console("kill @e[type=minecraft:bee]"), console("kill @e[type=minecraft:item]"))  # noqa: E731
+        step("a comparator behind a beehive full of honey, with a bee: five", ticks=6, shown=True,
+             action=lambda: (setblock(at(0, 1, 4), "minecraft:comparator[facing=north]"), setblock(hive, full), lock.sync()))
+        step("B shears it: three combs, no honey - the bee comes out before its front", ticks=4, shown=True,
+             action=lambda: (b.select(0), b.use(hive, face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("a bee nest full again, a lit campfire two blocks under it: B's bottle takes its honey, the bee stays",
+             ticks=4, shown=True,
+             action=lambda: (put_away(), setblock(at(0, -1, 3), "minecraft:campfire[lit=true]"),
+                             setblock(at(0, 0, 3), "minecraft:air"),
+                             setblock(hive, full.replace("beehive", "bee_nest")), lock.sync(), b.select(1),
+                             b.use(hive, face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("...a stone between the campfire and the nest, honey again: the bottle, and the bee comes out", ticks=4,
+             shown=True,
+             action=lambda: (setblock(at(0, 0, 3), "minecraft:stone"), setblock(hive, full.replace("beehive", "bee_nest")),
+                             lock.sync(), b.use(hive, face=NORTH, cursor=(0.5, 0.5, 0.0))))
+        step("a hive with a bee and some honey, broken by B (creative): the hive as an item, its bee and honey in it",
+             ticks=6, shown=True,
+             action=lambda: (put_away(), setblock(hive, f"minecraft:beehive[facing=east,honey_level=3]{{bees:[{bee}]}}"),
+                             lock.sync(), b.dig(hive)))
+        step("a hive with nothing in it, broken: nothing is left", ticks=6, shown=True,
+             action=lambda: (put_away(), setblock(hive, "minecraft:beehive[facing=south]"), lock.sync(), b.dig(hive)))
+        step("fire beside a hive with a bee: the bee comes out", ticks=3, shown=True,
+             action=lambda: (put_away(), setblock(at(1, 0, 3), "minecraft:netherrack"),
+                             setblock(hive, f"minecraft:beehive[facing=north]{{bees:[{bee}]}}"),
+                             setblock(at(1, 1, 3), "minecraft:fire")))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (put_away(), fill(at(-1, -1, 2), at(1, 2, 4), "minecraft:air")))
         speed(rest_speed)
 
     section("tnt")

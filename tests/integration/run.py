@@ -6715,6 +6715,72 @@ def beacon_gives_effects(srv: Server):
 
 
 @test()
+def a_hive_gives_honey(srv: Server):
+    """A beehive full of honey: a comparator reads five; shears take three combs, a glass bottle a bottle of honey,
+    and either empties it - and lets its bees out, unless a lit campfire smokes under it. A bee comes out before its
+    front, hovering (it has no mind yet, and leaves on its own time only once it has one: it stays in, counting its
+    ticks). Broken by a survivor its bees come out; broken by a creative player it is left as an item that holds
+    them and its honey (BeehiveBlock, BeehiveBlockEntity)."""
+    a, put, hit, hold = block_start(srv)
+    bee = '{entity_data:{id:"minecraft:bee"},ticks_in_hive:0,min_ticks_in_hive:5}'
+    hive = (8, -60, 12)
+    # A bee whose time is up (five ticks) stays in: it has no mind to come back with. A comparator behind the hive
+    # reads its honey.
+    put((8, -60, 13), "comparator[facing=north]")
+    put(hive, f"beehive[facing=north,honey_level=5]{{bees:[{bee}]}}")
+    collect(a, ticks=12)
+    ticks = int(re.search(r"ticks_in_hive: (\d+)", block_data(srv, hive, "bees[0]")).group(1))
+    assert ticks >= 10, ticks
+    assert not of_type(a, "kBee")
+    assert block_data(srv, (8, -60, 13), "OutputSignal") == "5"
+    # Shears: three combs, no honey - and the bee out, before its front (north), hovering.
+    hold(0, "kShears", 1)
+    hit(hive, face=2, cursor=(0.5, 0.5, 0.0))
+    collect(a, ticks=4)
+    assert block_data(srv, hive, "bees") == "[]"
+    bees = of_type(a, "kBee")
+    assert len(bees) == 1, bees
+    (b,) = bees.values()
+    # (A bee is 0.55 wide and 0.5 high: half a block and half its width out of the front, its middle at the hive's.)
+    assert abs(b.pos[0] - 8.5) < 1e-6 and abs(b.pos[2] - (12.5 - 0.55 - 0.275)) < 1e-6 and abs(b.pos[1] - (-60 + 0.5 - 0.25)) < 1e-6, b.pos
+    assert b.data.get(mc.DATA["kNoGravity"], (None, False))[1], b.data
+    combs = [e for e in of_type(a, "kItem").values() if e.data.get(mc.ITEM_DATA["kItem"], (0, (0,)))[1][0] == I["kHoneycomb"]]
+    assert combs and sum(e.data[mc.ITEM_DATA["kItem"]][1][1] for e in combs) == 3, combs
+    assert block_data(srv, (8, -60, 13), "OutputSignal") == "0"
+    run_command(a, "kill @e[type=bee]")
+    run_command(a, "kill @e[type=item]")
+    # Smoke from a lit campfire under it: a bottle of honey, and the bee stays in.
+    put((8, -62, 12), "campfire[lit=true]")
+    put((8, -61, 12), "air")
+    put(hive, f"beehive[facing=north,honey_level=5]{{bees:[{bee}]}}")
+    hold(1, "kGlassBottle", 2)
+    hit(hive, face=1)
+    collect(a, ticks=4)
+    assert not of_type(a, "kBee")
+    assert "ticks_in_hive" in block_data(srv, hive, "bees")
+    held = [s for s in a.slots[36:45] if s]
+    assert plain("kHoneyBottle") in held and plain("kGlassBottle", 1) in held, held
+    # Broken by a creative player: the hive as an item, with its bee and no honey left to say.
+    run_command(a, "setblock 8 -60 12 beehive[facing=north,honey_level=3]" + f"{{bees:[{bee}]}}")
+    dig(a, hive, 99)
+    collect(a, ticks=4)
+    items = [e.data[mc.ITEM_DATA["kItem"]][1] for e in of_type(a, "kItem").values() if mc.ITEM_DATA["kItem"] in e.data]
+    hives = [it for it in items if it[0] == I["kBeehive"]]
+    assert len(hives) == 1 and "kBees" in hives[0][2] and hives[0][2]["kBlockState"] == {"honey_level": "3"}, items
+    assert not of_type(a, "kBee")
+    run_command(a, "kill @e[type=item]")
+    # Broken by a survivor with an empty hand: its bee comes out.
+    put(hive, f"beehive[facing=east]{{bees:[{bee}]}}")
+    change_mode(a, "gamemode survival")
+    hold(2)
+    dig(a, hive, 100)
+    mine_for(a, hive, 95)       # (0.6 to break, by hand: eighteen ticks - ninety off the ground, as the client may be)
+    dig(a, hive, 101, STOP_DESTROY)
+    collect(a, ticks=6)
+    assert len(of_type(a, "kBee")) == 1     # (out of a hive that is gone: the miner's client took it away itself)
+
+
+@test()
 def an_enchanting_table_enchants(srv: Server):
     """An enchanting table's menu offers nothing for nothing, three costs and what each would give for an item that
     may be enchanted - drawn from the seed of its player, which is nought for one that is new - more for the
@@ -13541,6 +13607,9 @@ def the_world_is_kept():
         srv.console('setblock 64 -60 40 vault{server_data:{rewarded_players:[[I;1,2,3,4]]}}')
         # An enchanting table with a name.
         srv.console('setblock 66 -60 40 enchanting_table{CustomName:"Desk"}')
+        # A beehive with a bee that stays long, and the flower it knows.
+        srv.console('setblock 68 -60 40 beehive{bees:[{entity_data:{id:"minecraft:bee",CustomName:"Maja"},ticks_in_hive:7,'
+                    'min_ticks_in_hive:900000}],flower_pos:[I;1,2,3]}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13633,6 +13702,9 @@ def the_world_is_kept():
         assert block_data(srv, (62, -60, 40), "primary_effect") == '"minecraft:speed"'
         assert block_data(srv, (64, -60, 40), "server_data.rewarded_players") == "[[I; 1, 2, 3, 4]]"
         assert block_data(srv, (66, -60, 40), "CustomName") == '"Desk"'
+        assert block_data(srv, (68, -60, 40), "bees[0].entity_data.CustomName") == '"Maja"'
+        assert block_data(srv, (68, -60, 40), "flower_pos") == "[I; 1, 2, 3]"
+        assert int(block_data(srv, (68, -60, 40), "bees[0].ticks_in_hive")) > 7
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.

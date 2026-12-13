@@ -202,8 +202,17 @@ void Game::live_end() {
         const u32 type = world::block_info_of(state).block_entity;
         const std::span<const u8> tag = region.block_entity_tag(pos.x, pos.y, pos.z);
         if (!tag.empty() && (world::flags_of(state) & st::kBlockEntity) && type < gen::block_entity_type::kCount &&
-            world_.block(pos.x, pos.y, pos.z) == state && !world_.block_entity(pos.x, pos.y, pos.z))
-            world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
+            world_.block(pos.x, pos.y, pos.z) == state) {
+            // A nest of the game's own (server/hives.cpp): the bees the feature put in it go into the one set_block made.
+            nbt::Doc doc;
+            const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
+            if (ref && !(ref->data & kOpaqueBlockEntity) && world::block_info_of(state).kind == block_kind::kBeehive &&
+                doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
+                if (Hive* h = hive_of(ref->data)) read_hive_tag(doc.root(), *h);
+            } else if (!ref) {
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, keep_opaque(tag));
+            }
+        }
     }
     lf.at.reset();
     for (world::GenChunk& g : lf.chunks) {

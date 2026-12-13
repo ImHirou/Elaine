@@ -495,6 +495,7 @@ BlockState Game::shape_beside(BlockState state, const world::BlockInfo& info, Bl
             return redstone_update(state, info, pos, dir, neighbour_pos, neighbour);  // server/diodes.cpp
         case block_kind::kChest: return chest_update_shape(state, dir, neighbour);
         case block_kind::kCampfire: return campfire_update_shape(state, dir, neighbour);  // server/campfires.cpp
+        case block_kind::kBeehive: return hive_update_shape(state, pos, neighbour);       // server/hives.cpp
         case block_kind::kSnowy:
         case block_kind::kSpreading:  // SnowyBlock: snowy while what lies on it is snow
             return dir == world::kUp ? info.alt[(world::block_info_of(neighbour).flags & block_flag::kSnowTag) ? 1 : 0] : state;

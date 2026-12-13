@@ -186,6 +186,7 @@ void Game::free_block_entity(u32 kind, u32 data) {
         if (kind == block_kind::kBrushable) brushable_freed(data);     // (how far it was brushed)
         if (kind == block_kind::kBeacon) beacon_freed(data);           // (and heard to go out)
         if (kind == block_kind::kVault) vault_freed(data);
+        if (kind == block_kind::kBeehive) hive_freed(data);
         if (kind == block_kind::kPotentSulfur)  // (tick_geysers takes the entry out)
             for (u32& entry : geysers_)
                 if (entry == data) entry = kNone;
@@ -262,6 +263,10 @@ void Game::write_block_entities(const world::Chunk& c, base::ByteBuf& out) const
         } else if (kind == block_kind::kSculkCatalyst) {  // (SculkCatalystBlockEntity.saveAdditional: the spreader's cursors)
             kept(gadgets_[be.data].keep);
             write_sculk_cursors(gadgets_[be.data], out);
+        } else if (kind == block_kind::kBeehive) {  // (its bees as they are now: they count their ticks in it)
+            out.commit(put_be32(out.reserve(4), 0));
+            hive_record(be.data, record_scratch_);
+            put_counted(out, {record_scratch_.data, record_scratch_.len});
         } else if (gadget_kind(kind)) {
             out.commit(put_be32(out.reserve(4), static_cast<u32>(gadgets_[be.data].value)));
             kept(gadgets_[be.data].keep);
@@ -489,6 +494,22 @@ void Game::read_block_entities(world::Chunk& c, std::span<const u8> bytes) {
             const std::span<const u8> tag = r.bytes(r.varint());
             if (!r.ok || !fits || !gadget_kind(kind)) continue;
             const u32 data = new_gadget(pos);
+            if (kind == block_kind::kBeehive) {  // its bees and its flower into its entry, its components kept
+                nbt::Doc doc;
+                if (doc.parse(tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone) {
+                    if (Hive* h = hive_of(data)) read_hive_tag(doc.root(), *h);
+                    if (const nbt::Tag components = doc.root().get("components"); components.type == nbt::kCompound) {
+                        base::ByteBuf kept_components;
+                        nbt::Writer w(kept_components);
+                        w.root(nbt::kCompound);
+                        w.put_raw("components", nbt::kCompound, components.bytes());
+                        w.end_compound();
+                        gadgets_[data].keep = keep({kept_components.data, kept_components.len});
+                    }
+                }
+                world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+                continue;
+            }
             gadgets_[data].value = value;
             gadgets_[data].keep = keep(tag);
             world_.add_block_entity(pos.x, pos.y, pos.z, type, data);

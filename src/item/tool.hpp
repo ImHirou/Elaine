@@ -35,6 +35,8 @@ bool ice_melts_over(u32 block);
 // EnchantmentHelper.hasTag(tool, PREVENTS_ICE_MELTING / PREVENTS_INFESTED_SPAWNS)
 bool prevents_ice_melting(const ItemStack& tool);
 bool prevents_infested_spawns(const ItemStack& tool);
+// BeehiveBlock.playerDestroy: "EnchantmentHelper.hasTag(tool, PREVENTS_BEE_SPAWNS_WHEN_MINING)" - silk touch keeps the bees in.
+bool prevents_bee_spawns(const ItemStack& tool);
 
 // Whether the stack has a TOOL component at all.
 bool has_tool(const ItemStack& stack);

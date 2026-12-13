@@ -170,6 +170,8 @@ bool Game::block_entity_component(BlockPos pos, u32 type, base::ByteBuf& out) co
             return true;
         }
     }
+    // BeehiveBlockEntity.collectImplicitComponents: its bees (server/hives.cpp).
+    if (kind == block_kind::kBeehive && type == comp::kBees) return hive_bees_component(pos, out);
     // DecoratedPotBlockEntity.collectImplicitComponents: its sherds (and what it holds, below).
     if (kind == block_kind::kDecoratedPot && type == comp::kPotDecorations) return read(kept_entry(keep, "sherds", doc));
     // (BeaconBlockEntity's and EnchantingTableBlockEntity's: its name)

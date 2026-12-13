@@ -63,6 +63,12 @@ bool prevents_infested_spawns(const ItemStack& tool) {
     return false;
 }
 
+bool prevents_bee_spawns(const ItemStack& tool) {
+    for (const u16 enchantment : mining::kPreventsBeeSpawns)
+        if (tool.enchantment_level(enchantment)) return true;
+    return false;
+}
+
 bool has_tool(const ItemStack& stack) { return &tool_of(stack) != &mining::kTools[0]; }
 
 // Tool.getMiningSpeed

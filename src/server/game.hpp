@@ -1436,7 +1436,7 @@ class Game {
                kind == proto::gen::block_kind::kBrushable || kind == proto::gen::block_kind::kPotentSulfur ||
                kind == proto::gen::block_kind::kBell || kind == proto::gen::block_kind::kBeacon ||
                kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind) ||
-               kind == proto::gen::block_kind::kEnchantingTable;
+               kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive;
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1967,6 +1967,37 @@ class Game {
     void tick_beacons();
     Used use_beacon(u32 pi, proto::BlockPos pos, u32 hand);
     void on_set_beacon(u32 pi, const proto::sb::SetBeacon& s);
+    // ---- the bee nest and the beehive (server/hives.cpp): a Gadget, and an entry of hives_
+    // BeehiveBlockEntity.BeeReleaseStatus
+    enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
+    Hive* hive_of(u32 gadget);
+    void new_hive(u32 gadget);
+    void hive_freed(u32 gadget);
+    void tick_hives();
+    Used use_hive(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);
+    bool smoky(proto::BlockPos pos) const;  // CampfireBlock.isSmokeyPos
+    // BeehiveBlockEntity.releaseAllOccupants (emptyAllLivingFromHive): who leaves leaves; how many did.
+    u32 release_bees(proto::BlockPos pos, world::BlockState state, Hive& hive, BeeRelease why);
+    bool release_bee(proto::BlockPos pos, world::BlockState state, const Hive::Bee& bee, BeeRelease why, const Hive& hive);
+    void hive_fire_near(proto::BlockPos pos);  // BeehiveBlockEntity.setChanged: fire about it lets the bees out
+    world::BlockState hive_update_shape(world::BlockState state, proto::BlockPos pos, world::BlockState neighbour);
+    void hive_from_stack(proto::BlockPos pos, const ItemStack& stack);
+    bool hive_bees_component(proto::BlockPos pos, base::ByteBuf& out) const;
+    void hive_will_be_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state);
+    void hive_destroyed(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& tool);
+    void hive_exploded(proto::BlockPos pos, world::BlockState state, u32 source);
+    // BeehiveBlockEntity.loadAdditional / saveAdditional: its bees and the flower it knows, as vanilla's tag.
+    static bool read_hive_tag(nbt::Tag tag, Hive& out);
+    void write_hive(const Hive& hive, nbt::Writer& w) const;
+    // The tag its record keeps: its bees, its flower and its components - written as it is now (the ticks its bees
+    // have been in change with every tick, and are written when the chunk is).
+    void hive_record(u32 gadget, base::ByteBuf& out) const;
+    std::vector<Hive> hives_;  // every nest and hive in the world, walked every tick (gadget ~0: a free entry)
+    std::vector<u32> hive_free_;
+    // The bees of a hive a player broke, between its removal and its playerDestroy (Game::destroy_block).
+    std::vector<Hive::Bee> hive_leaving_;
+    Hive hive_scratch_;
+    mutable base::ByteBuf record_scratch_;  // the tag of a block entity's record, as a chunk is written (hive_record)
     // ---- the enchanting table (server/enchanting.cpp): a Gadget whose kept tag is its name
     u32 enchanting_shelves(proto::BlockPos pos) const;
     Used use_enchanting_table(u32 pi, proto::BlockPos pos, u32 hand);

@@ -134,6 +134,23 @@ struct Vault {
     bool server_dirty = false, shared_dirty = false;  // isDirty, of each
 };
 
+// A bee nest or a beehive (BeehiveBlockEntity), beside its Gadget - whose `value` is its entry of Game::hives_ and
+// one, and whose kept tag holds its components (server/hives.cpp).
+struct Hive {
+    // BeehiveBlockEntity.BeeData: an occupant as the BEES component holds it (Bees.STREAM_CODEC) - its type and its
+    // tag without the id (TypedEntityData), as a tag of its own (the type byte, then the payload) - and the ticks it
+    // has been in, and is to be in at the least.
+    struct Bee {
+        u32 type = 0;
+        std::vector<u8> tag;
+        i32 ticks = 0, least = 0;
+    };
+    u32 gadget = ~0u;         // its Gadget; ~0: a free entry
+    std::vector<Bee> bees;    // three at the most from a bee; any number from a tag (vanilla reads them all)
+    bool has_flower = false;  // savedFlowerPos
+    i32 flower[3] = {0, 0, 0};
+};
+
 // SculkSpreader.ChargeCursor: a charge on its way through the sculk around a catalyst.
 struct SculkCursor {
     i32 x = 0, y = 0, z = 0;

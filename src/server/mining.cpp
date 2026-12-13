@@ -252,6 +252,11 @@ bool Game::destroy_block(u32 pi, BlockPos pos) {
     const bool dropped = double_plant(world::block_info_of(adjusted).kind);
     mined_.clear();
     if (can_destroy && !dropped) block_drops(adjusted, pos, destroyed_with, true, mined_);
+    // (BeehiveBlock.playerDestroy lets the bees of the block entity it was handed out: taken here, before it is gone.)
+    hive_leaving_.clear();
+    if (can_destroy && world::block_info_of(adjusted).kind == block_kind::kBeehive)
+        if (const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z); ref && !(ref->data & kOpaqueBlockEntity))
+            if (Hive* h = hive_of(ref->data)) hive_leaving_ = std::move(h->bees);
     // Level.removeBlock: what stays is the block of the fluid the state held (air for a dry one).
     const bool changed = remove_block(pos);
     // Block.destroy - MovingPistonBlock's alone: the base behind a block that was on its way goes with it.
@@ -294,6 +299,7 @@ BlockState Game::player_will_destroy(u32 pi, BlockPos pos, BlockState state) {
     // itself). Of air too, as vanilla sends it. (Piglins that guard it, the game event: neither is here.)
     if (world::block_info_of(state).kind == block_kind::kBed) bed_will_be_destroyed(pi, pos, state);
     if (world::block_info_of(state).kind == block_kind::kShulkerBox) shulker_will_be_destroyed(pi, pos, state);
+    if (world::block_info_of(state).kind == block_kind::kBeehive) hive_will_be_destroyed(pi, pos, state);  // server/hives.cpp
     if (world::block_info_of(state).kind == block_kind::kDecoratedPot) state = pot_will_be_destroyed(pi, pos, state);
     // PistonHeadBlock.playerWillDestroy: who gets no drop takes the base with the head, without one.
     if (world::block_info_of(state).kind == block_kind::kPistonHead && players_[pi].instabuild()) {
@@ -444,6 +450,8 @@ void Game::player_destroy(u32 pi, BlockPos pos, BlockState state, const ItemStac
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kIce && !item::prevents_ice_melting(tool) &&
         item::ice_melts_over(world::block_of(state_for_client({pos.x, pos.y - 1, pos.z}))))
         set_block(pos, static_cast<BlockState>(gen::block::kWater));
+    // BeehiveBlock: Block's, then its bees out (server/hives.cpp).
+    if (world::block_info_of(state).kind == block_kind::kBeehive) hive_destroyed(pi, pos, state, tool);
     // TurtleEggBlock: the block is gone, and what it held less one egg is there again (decreaseEggs).
     if (item::mining_hook_of(world::block_of(state)) == item::mining_hook::kTurtleEgg) decrease_eggs(state, pos);
 }

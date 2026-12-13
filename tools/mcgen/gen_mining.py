@@ -78,6 +78,11 @@ MINING_HOOKS = {
     ("playerWillDestroy", "BaseFireBlock"): "kNone",
     # TurtleEggBlock.playerDestroy: Block's, then one egg fewer where the eggs were (decreaseEggs).
     ("playerDestroy", "TurtleEggBlock"): "kTurtleEgg",
+    # BeehiveBlock.playerWillDestroy: who gets no drop is left the hive as an item all the same, with its bees and its
+    # honey, if it holds either; playerDestroy: Block's, then the bees out - unless the tool keeps them in
+    # (#prevents_bee_spawns_when_mining) - and the neighbours told (Game::player_will_destroy, Game::player_destroy).
+    ("playerWillDestroy", "BeehiveBlock"): "kNone",
+    ("playerDestroy", "BeehiveBlock"): "kNone",
 }
 # Item classes that answer for themselves what the TOOL component answers for the rest.
 #   DebugStickItem.canDestroyBlock: false, whoever holds it.
@@ -350,7 +355,8 @@ namespace proto::gen::mining {
              f"inline constexpr unsigned kLiquidSet = {liquids};  // BlockState.liquid()\n"
              "// Enchantment tags a block's hook asks the tool for (EnchantmentHelper.hasTag), as enchantment ids.\n"
              f"inline constexpr unsigned short kPreventsIceMelting[] = {{{enchantment_tag('prevents_ice_melting')}}};\n"
-             f"inline constexpr unsigned short kPreventsInfestedSpawns[] = {{{enchantment_tag('prevents_infested_spawns')}}};\n\n"
+             f"inline constexpr unsigned short kPreventsInfestedSpawns[] = {{{enchantment_tag('prevents_infested_spawns')}}};\n"
+             f"inline constexpr unsigned short kPreventsBeeSpawns[] = {{{enchantment_tag('prevents_bee_spawns_when_mining')}}};\n\n"
              "// Tool.Rule: `speed` 0 and `correct` -1 are a rule that does not say.\n"
              "struct Rule {\n    unsigned char set;\n    signed char correct;\n    float speed;\n};\n"
              "// Tool, and what the item's class adds: ShearsItem.mineBlock wears on anything but fire.\n"
@@ -435,9 +441,7 @@ namespace proto::gen::mining {
 # is ported); these are of block entities the game keeps as a tag it does not read - a nest with its bees -
 # and a block of theirs drops as a plain stack (docs/architecture.md, "Mining"). A set that is not
 # here stops the generator.
-UNREAD_COPIES = [
-    ["minecraft:bees"],                                                                                # bee nests, beehives
-]
+UNREAD_COPIES: list = []
 # ...and the sets of block entities the game reads (Game::block_entity_component): the components named go onto
 # the stack, each that the block entity has (kCopyComponents).
 READ_COPIES = [
@@ -446,12 +450,13 @@ READ_COPIES = [
      "minecraft:rarity"],                                                                              # banners
     ["minecraft:custom_name", "minecraft:container", "minecraft:lock", "minecraft:container_loot"],   # shulker boxes
     ["minecraft:profile", "minecraft:note_block_sound", "minecraft:custom_name"],                      # the player head
+    ["minecraft:bees"],                                                                                # bee nests, beehives
 ]
 # ...and CopyBlockState, which writes properties of the block into the stack's BLOCK_STATE: of blocks whose
 # class is not ported, by property.
-UNREAD_STATES = {"honey_level"}
+UNREAD_STATES: set = set()
 # ...and of the ones that are: the property goes into the stack's BLOCK_STATE as the state has it (kCopyState).
-READ_STATES = {"copper_golem_pose"}
+READ_STATES = {"copper_golem_pose", "honey_level"}
 # LootPoolEntries that are made by the block entity (DynamicLoot): the sherds of a decorated pot - a drop that is
 # marked (loot::Drop::dynamic), which Game::block_drops makes of the pot (server/decorated_pots.cpp).
 READ_DYNAMIC = {"minecraft:sherds"}

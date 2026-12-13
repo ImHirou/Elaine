@@ -850,6 +850,15 @@ PORTED_BLOCKS = {
     # ---- the enchanting table (server/enchanting.cpp): its menu (useWithoutItem: EnchantmentMenu), whose offers are
     # drawn from its player's seed and the bookshelves around it. Its block entity holds its name; the book that
     # turns is the client's (getTicker). getMenuProvider and triggerEvent are BaseEntityBlock's.
+    # ---- the bee nest and the beehive (server/hives.cpp): turned to who places them; full of honey, shears give its
+    # combs and a bottle its honey (useItemOn) - and the bees come out, angry, unless a campfire smokes under it; the
+    # bees in it come out when it is broken (playerDestroy, getDrops of an explosion), when fire is beside it
+    # (updateShape), and on their own when their time is up (its block entity's tick) - once a bee has a mind. A
+    # comparator reads its honey. Bees angered by an explosion (onExplosionHit) are bees with a mind: none yet.
+    "BeehiveBlock": ("kBeehive", "kPlaceRedstone", {
+        "getAnalogOutputSignal", "getCloneItemStack", "getDrops", "getMenuProvider", "hasAnalogOutputSignal", "mirror",
+        "onExplosionHit", "rotate", "triggerEvent", "updateShape", "useItemOn", "animateTick", "createBlockStateDefinition",
+        "getStateForPlacement", "playerDestroy", "playerWillDestroy"}),
     "EnchantingTableBlock": ("kEnchantingTable", "kPlaceDefault", {
         "getMenuProvider", "getShape", "isPathfindable", "triggerEvent", "useShapeForLightOcclusion", "useWithoutItem",
         "animateTick"}),
@@ -943,7 +952,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
-               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable"]
+               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1319,8 +1328,8 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.beacon.activate", "block.beacon.ambient", "block.beacon.deactivate", "block.beacon.power_select",
           "block.vault.insert_item", "block.vault.insert_item_fail", "block.vault.reject_rewarded_player",
           "block.vault.open_shutter", "block.vault.close_shutter", "block.vault.eject_item",
-          # (the enchanting table)
-          "block.enchantment_table.use"]
+          # (the enchanting table; the bee nest and the beehive)
+          "block.enchantment_table.use", "block.beehive.shear", "block.beehive.exit", "block.beehive.work"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
              "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 
@@ -1484,7 +1493,8 @@ UNPORTED_TRANSFORMERS: dict = {}
 # server has for each (gen::loot::k*; a transform names its own by its place here, from 1): shears on a
 # pumpkin, a hoe on rooted dirt.
 INTERACT_TABLES = {"kCarvePumpkin": "minecraft:carve/pumpkin", "kTillRootedDirt": "minecraft:till/rooted_dirt",
-                   "kHarvestCaveVine": "minecraft:harvest/cave_vine", "kHarvestSweetBerryBush": "minecraft:harvest/sweet_berry_bush"}
+                   "kHarvestCaveVine": "minecraft:harvest/cave_vine", "kHarvestSweetBerryBush": "minecraft:harvest/sweet_berry_bush",
+                   "kHarvestBeehive": "minecraft:harvest/beehive"}
 # ...and of those the ones that ask about the block that was clicked (match_block): the block it is, always.
 INTERACT_BLOCKS = {"minecraft:harvest/sweet_berry_bush": "minecraft:sweet_berry_bush"}
 

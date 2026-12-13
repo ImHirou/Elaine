@@ -762,6 +762,13 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
     if (block.kind == gen::block_kind::kDecoratedPot) return pick_item(pi, pot_item(pos));
     // CopperGolemStatueBlock.getCloneItemStack: the statue with what its block entity has, in its pose (server/statues.cpp).
     if (block.kind == gen::block_kind::kGolemStatue) return pick_item(pi, statue_item(pos, world_.block(pos.x, pos.y, pos.z)));
+    // BeehiveBlock.getCloneItemStack: the block - with its honey (BLOCK_STATE) for a creative player who asks for its data.
+    // (addBlockDataToItem, the block entity's own data with it: not here.)
+    if (block.kind == gen::block_kind::kBeehive) {
+        ItemStack stack(block.item, 1);
+        if (pk.include_data && p.instabuild()) copy_block_state(stack, world_.block(pos.x, pos.y, pos.z), 1);
+        return pick_item(pi, stack);
+    }
     // TestBlock.getCloneItemStack -> setModeOnStack: the test block in its mode (BLOCK_STATE).
     if (block.kind == gen::block_kind::kTestBlock) {
         ItemStack stack(block.item, 1);

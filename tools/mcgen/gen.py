@@ -2181,6 +2181,11 @@ namespace proto::gen {
             # (DecoratedPotBlock.getDrops offers its sherds as the dynamic drop "sherds", which its table asks for of a
             # cracked one: gen_mining.READ_DYNAMIC, loot::Drop::dynamic.)
             overridden = [h for h in overridden if (h, gb["hooks"][h]) != ("getDrops", "DecoratedPotBlock")]
+            # (BeehiveBlock.getDrops lets the bees out when what blew it up was TNT, a creeper, a wither or its skull, a
+            # minecart of TNT - Game::explode - and drops what its table says; its onExplosionHit is Block's, then the
+            # bees about it angered: bees with a mind, of which there are none.)
+            overridden = [h for h in overridden if (h, gb["hooks"][h]) not in (("getDrops", "BeehiveBlock"),
+                                                                                ("onExplosionHit", "BeehiveBlock"))]
             if overridden and cls != "TntBlock":
                 die(f"{name}: a placeable block that overrides {overridden}")
             # (TntBlock.dropFromExplosion is false: it is primed instead - wasExploded, in Game::explode.)

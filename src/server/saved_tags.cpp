@@ -585,6 +585,11 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         base::ByteBuf keep;
         return read_enchanting_tag(tag, true, {}, keep, why);
     }
+    if (kind == gen::block_kind::kBeehive) {  // (its bees as leniently as vanilla reads them: a list that does not read is none)
+        base::ByteBuf rest;
+        if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
+        return why.empty();
+    }
     if (kind == gen::block_kind::kVault) {  // (a stack of its this server does not read: refused)
         Vault v;
         base::ByteBuf rest;
@@ -712,6 +717,24 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
         v->parsed = true;
         store_vault(*vault_of(ref->data));
         show_vault(pos);
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kBeehive) {  // BeehiveBlockEntity.loadAdditional (server/hives.cpp)
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf rest, before, after;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        if (Hive* h = hive_of(ref->data)) read_hive_tag(tag, *h);
+        if (with_components) {
+            drop_kept(g.keep);
+            if (rest.len) g.keep = keep_tag({rest.data, rest.len});
+        }
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -919,6 +942,16 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
+    if (info.kind == gen::block_kind::kBeehive) {  // a nest of a tree, of a vanilla world: its bees in it
+        base::ByteBuf rest;
+        if (!read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        if (Hive* h = hive_of(data)) read_hive_tag(doc.root(), *h);
+        if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (info.kind == gen::block_kind::kBeacon || info.kind == gen::block_kind::kEnchantingTable) {
         // a beacon of a vanilla world gives what it gave; an enchanting table is named as it was
         base::ByteBuf keep;
@@ -1098,7 +1131,9 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
         if (kind == gen::block_kind::kPotentSulfur) w.put_int("countdown", g.value);  // PotentSulfurBlockEntity.saveAdditional
         if (game_master_kind(kind)) write_game_master(kind, g, world_.block(x, y, z), w);  // server/game_master.cpp
         if (kind == gen::block_kind::kBeacon) write_beacon(ref->data, w);                  // server/beacons.cpp
-        if (kind == gen::block_kind::kEnchantingTable) {                                   // EnchantingTableBlockEntity's
+        if (kind == gen::block_kind::kBeehive)  // BeehiveBlockEntity.saveAdditional (server/hives.cpp)
+            if (const Hive* h = hive_of(ref->data)) write_hive(*h, w);
+        if (kind == gen::block_kind::kEnchantingTable) {  // EnchantingTableBlockEntity's
             nbt::Doc kept;
             if (const nbt::Tag name = kept_entry(g.keep, "CustomName", kept)) w.put_raw("CustomName", name.type, name.bytes());
         }
