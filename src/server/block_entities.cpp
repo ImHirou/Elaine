@@ -1064,6 +1064,7 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
 
 Containers Game::containers(const Player& p) {
     Containers c;
+    c.world = &menu_world_;
     if (p.menu.kind() == Menu::Kind::kChest && p.open_ender) {
         c.chest[0] = const_cast<ItemStack*>(p.ender);  // PlayerEnderChestContainer: the player's own
     } else if (p.menu.kind() == Menu::Kind::kChest) {

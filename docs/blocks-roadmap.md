@@ -46,7 +46,7 @@ What the block classes lean on. A milestone below is workable once the systems i
 - [x] Item physics: dropped and spilled items fall and are pushed by explosions
 - [ ] What blocks do to entities inside them (`entityInside`): cobweb, honey, bubble columns, portals, pressure plates
 - [ ] The recipe book (`recipe_book_add`, `place_recipe`) and recipe unlocking
-- [ ] Special crafting recipes: dyed armour, banner and book copies, fireworks, map extending, repairing, shield decoration, tipped arrows, decorated pots
+- [x] Special crafting recipes: dyed armour, banner and book copies, fireworks, map extending, repairing, shield decoration, tipped arrows, decorated pots
 - [ ] Block entity names and locks (a chest named on an anvil), saved block entity data on placed items (ctrl + pick block)
 - [ ] Comparator output of containers (`getAnalogOutputSignal`)
 - [x] Persistence of block entities with their chunk

@@ -3504,7 +3504,7 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     item_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:item"]["entries"].items()}
     comp_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:data_component_type"]["entries"].items()}
     recipes = gen_game.Recipes(v, data, static_regs, flatten_tags(data.tags("item"), item_ids, "minecraft:item"), comp_ids,
-                              synced, flatten_tags)
+                              synced, flatten_tags, game)
     tables.update(recipes.emit(hdr, packets))
     stats.update(tables.pop("_stats"))
     tables["static_ids.hpp"] = gen_game.emit_static_ids(hdr, static_regs)

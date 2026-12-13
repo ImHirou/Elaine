@@ -42,7 +42,8 @@ RECIPE_GROUPS = [
 ]
 # What the generator turns into tables the server crafts and cooks with (gen_game.Recipes.build).
 RECIPES_MADE = {"minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:crafting_transmute", *gen_game.COOKING,
-                "minecraft:stonecutting", "minecraft:smithing_transform", "minecraft:smithing_trim", "minecraft:brewing"}
+                *gen_game.SPECIAL_CRAFTING, "minecraft:stonecutting", "minecraft:smithing_transform", "minecraft:smithing_trim",
+                "minecraft:brewing"}
 
 
 def recipes(vanilla) -> tuple[list[str], list[list]]:

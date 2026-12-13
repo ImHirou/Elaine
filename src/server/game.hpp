@@ -2373,7 +2373,7 @@ class Game {
     void map_crafted(ItemStack& stack);
     static bool menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& locked);
     static void menu_crafted(void* game, ItemStack& stack);
-    MenuWorld menu_world_{this, &Game::menu_map_facts, &Game::menu_crafted};
+    MenuWorld menu_world_{{this, &Game::menu_map_facts}, &Game::menu_crafted};
     u32 new_map(i32 x, i32 z, u32 scale);
     void load_maps();
     void save_maps();

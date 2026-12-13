@@ -1240,15 +1240,23 @@ something, and no item does yet.
 ### Recipes are tables (`src/item/recipes.*`)
 
 `mcgen` reduces `data/minecraft/recipe` to what matching needs: an ingredient is a sorted list
-of item ids (a tag is expanded), a recipe a few bytes. 1235 crafting recipes - shaped,
-shapeless, transmute - and 107 for the furnace, the smoker and the blast furnace; the 31 recipes that compute their result from
-components (dyed armour, fireworks, banner copies...) are not there, and a grid that holds one
-makes nothing.
+of item ids (a tag is expanded), a recipe a few bytes. 1266 crafting recipes - shaped,
+shapeless, transmute - and 107 for the furnace, the smoker and the blast furnace. 31 of the crafting recipes work their
+result out of what lies in the grid (`CustomRecipe`, and `DyeRecipe` and `ImbueRecipe`): a row of the same table each,
+of a kind of its own after `kTransmute`, whose ingredients are the fields its class reads (the dye recipe's target and
+dye, a firework star's shapes by `FireworkExplosion.Shape` and its trail, twinkle, fuel and dye) and whose matching and
+making is a function of `item/recipes.cpp` that does what the class's `matches` and `assemble` do; `mcgen` stops at a
+`crafting_*` type, or a field of one, that it does not know. What the grid leaves when its result is taken is the
+recipe's `getRemainingItems` (`item::remaining`): an item's crafting remainder, and of a banner or a book copied the one
+copied - a crafting table and a crafter ask it alike. A map made larger is marked (`map_post_processing`) and made by
+the game when the stack is taken (`MenuWorld::crafted`); whether there is a map to make larger is asked of the level
+(`item::CraftWorld`).
 
-The first recipe in id order that matches wins, as in `RecipeManager`. Trying 1235 in a row on
+The first recipe in id order that matches wins, as in `RecipeManager` - which is why `decorated_pot` and
+`firework_rocket` are tried before their `_simple` twins, and make the same. Trying 1266 in a row on
 every click would be the simple way; instead the recipes that name an item at all are listed
 per item, in order, and only the shortest of the grid's lists is walked - any recipe that
-matches is in every one of them. Cooking is one table load per item and kind of furnace: a
+matches is in every one of them (`repair_item`, which names none, is on every item's list). Cooking is one table load per item and kind of furnace: a
 furnace asks for its recipe every tick it burns. Fuel is an item component in 26.x
 (`cooking_fuel`, a provider that asks whether the block cooks fast); `mcgen` evaluates it for
 the furnace and for the two fast ones (above).
@@ -5046,7 +5054,7 @@ Roughly in dependency order:
    in one place cost 8 - 25 ms of AES per tick there (see "What a tick of this costs"). Encrypt on
    the reactors, or split the flush across workers.
 6. **Items**: the rest of the components (stacks in
-   stacks, the behaviour components), the crafting recipes that compute their result. Survival
+   stacks, the behaviour components). Survival
    needs none of that first, only a game mode.
    Text: selectors and the other contents that are not read. (The server's own components are
    built with `text::Text`.)

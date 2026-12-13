@@ -17,3 +17,12 @@ the game - a cartography table's maps - goes through `MenuWorld` in its `Ctx`, t
 station: a row in `kStations` (`server/stations.cpp`), a `Menu::Kind`, its cases in `inventory_base`,
 `may_place`, `station_changed`, `on_take` and `quick_move`, its steps in the probe's `stations` part
 (`compare.py container_probe -k stations`).
+
+A **crafting grid** - the inventory's, a crafting table's, a crafter's - asks `item::craft` what it makes and, when the
+result is taken, `item::remaining` what it leaves: both of the recipe that matches, looked up again as `ResultSlot` does.
+Never `crafting_remainder` alone - a recipe has its own `getRemainingItems` (a banner copied stays). A recipe type of the
+jar that works its result out (a `CustomRecipe`) is a `Kind` of `proto::gen::recipe` in `gen_game.SPECIAL_CRAFTING` (its
+fields as ingredients) and a function of `item/recipes.cpp` beside the others; what it asks of the level goes through
+`item::CraftWorld` (a `MenuWorld` is one), what taking its result does through `MenuWorld::crafted`. Its steps go into a
+part of `container_probe.py` of its group (`-k dyeing`, `banner_copy`, `assembled`, `book_copy`, `repair`, `fireworks`,
+`map_extend`; a crafter's into a barrel there, by `into_barrel`).

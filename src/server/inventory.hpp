@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "base/buf.hpp"
+#include "item/recipes.hpp"
 #include "item/stack.hpp"
 #include "item/stations.hpp"
 #include "server/block_entity.hpp"
@@ -144,13 +145,13 @@ struct Containers {
     // BrewingStandMenu, LecternMenu, BeaconMenu: the numbers the menu shows - of the block entity whose stacks chest[0]
     // is (Chest::num: a brewing stand's four, a lectern's page), of a beacon (Beacon::data: its levels and effects).
     const i32* numbers = nullptr;
+    const item::CraftWorld* world = nullptr;  // CrafterMenu: the level whose maps a crafter's grid may extend
 };
 
-// What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table.
-struct MenuWorld {
-    void* game = nullptr;
-    // MapItem.getSavedData(stack, level): false for a stack whose map there is none of.
-    bool (*map_facts)(void* game, const ItemStack& map, u8& scale, bool& locked) = nullptr;
+// What a menu asks of the world it is in (ContainerLevelAccess.execute): the maps of a cartography table and of a
+// crafting grid. item::CraftWorld's map_facts is MapItem.getSavedData(stack, level): false for a stack whose map there
+// is none of.
+struct MenuWorld : item::CraftWorld {
     // Item.onCraftedBy(stack, player) - MapItem's: the map a stack was marked to become (MAP_POST_PROCESSING).
     void (*crafted)(void* game, ItemStack& stack) = nullptr;
 };

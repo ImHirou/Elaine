@@ -20,13 +20,13 @@ is compared with a real vanilla server before it is called done.
 | ---------------------- | ---------------------- | -------------------- |
 | Protocol 26.3          | Blocks (1278/1286)     | Nether               |
 | Encryption             | Items (279/529)        | The End              |
-| Chunks & light         | Recipes (2011/2042)    | Vehicles             |
-| World saving           | Commands (36)          | Advancements         |
-| Anvil worldtype import | Block entities (41/49) | Secure chat          |
-| Physics                | Enchantments (32/43)   | Lua plugins          |
-| Entity tracking        | Projectiles (5/14)     | Proxy support        |
-| Inventory              | Weather (11/15)        | Whitelist & bans     |
-| Fluids                 | Mobs (0/90)            | RCON                 |
+| Chunks & light         | Commands (36)          | Vehicles             |
+| World saving           | Block entities (41/49) | Advancements         |
+| Anvil worldtype import | Enchantments (32/43)   | Secure chat          |
+| Physics                | Projectiles (5/14)     | Lua plugins          |
+| Entity tracking        | Weather (11/15)        | Proxy support        |
+| Inventory              | Mobs (0/90)            | Whitelist & bans     |
+| Fluids                 |                        | RCON                 |
 | Game modes             |                        |                      |
 | Combat                 |                        |                      |
 | Mob effects            |                        |                      |
@@ -38,6 +38,7 @@ is compared with a real vanilla server before it is called done.
 | Redstone               |                        |                      |
 | Health & hunger        |                        |                      |
 | Enchanting             |                        |                      |
+| Recipes                |                        |                      |
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). The areas in progress, with what is missing in each: the
 [website's roadmap](https://imhirou.github.io/Elaine/roadmap.html).

@@ -5,6 +5,7 @@ blast furnace, a barrel and chests of copper? Record it, on vanilla and on ours,
 
     tools/vanilla/compare.py container_probe [--noise]  # both servers, both recordings, the diff
     tools/vanilla/compare.py container_probe -k anvil   # the anvil alone (-k stations: the menus without a block entity)
+    tools/vanilla/compare.py container_probe -k dyeing  # one group of the crafting recipes that work out what they make
     container_probe.py record <port> <out.json> <nameA> <nameB> <console> [--only=anvil,stations]
     container_probe.py diff <vanilla.json> <ours.json>
 
@@ -118,7 +119,9 @@ ENCHANTMENT = {n: i for i, n in enumerate(mc.load_registry("enchantment"))}
 
 
 def record(port: int, out_path: str, name_a: str, name_b: str, console: str, only: set | None = None) -> None:
-    """`only`: the parts to play, by a word of their names - "anvil", "stations", "brewing", "lectern", "beacon"; the rest
+    """`only`: the parts to play, by a word of their names - "anvil", "stations", "brewing", "lectern", "beacon",
+    "enchanting", and the crafting recipes that work out what they make: "dyeing", "banner_copy", "assembled" (tipped
+    arrows, a shield, a pot), "book_copy", "repair", "fireworks", "map_extend" (played by themselves alone); the rest
     is one script."""
     steps: list[dict] = []
     lock = Lockstep(console_of(console))    # the game stands still but for the ticks of a step (pace.py)
@@ -484,8 +487,148 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 lock.sync(), b.wclick(29, 0, QUICK_MOVE), lock.sync(), button(option), lock.sync(), b.wclick(0, 0, QUICK_MOVE)))
         step("vectors: B closes", b.close)
 
+    # ---- the recipes that work out what they make, a part a group (alone: `-k dyeing`, ...). A crafting table at the
+    # stations' place; window slots: 0 the result, 1..9 the grid row by row, 10..36 the inventory, 37..45 the hotbar.
+    def table(what: str, stacks: list) -> None:
+        """B empties its inventory, takes a crafting table and `stacks` - (item, count[, components]) into the hotbar
+        after it, window slots 38.. - places the table and opens it."""
+        step(f"{what}: B takes a crafting table and what it crafts", lambda: (
+            [b.give(slot, None) for slot in range(9, 45)], b.give(36, "kCraftingTable"),
+            [b.give(37 + i, *s) for i, s in enumerate(stacks)]))
+        step(f"{what}: B places the crafting table", lambda: (b.select(0), b.use(at(0, 0, 2))))
+        step(f"{what}: B opens it", lambda: b.use(at(0, 1, 2)))
+
+    def lay(name: str, cells: dict) -> None:
+        """A step: of the stack in each window slot named, one into each cell named, the rest back where it was."""
+        def act():
+            for source, into in cells.items():
+                b.wclick(source, 0, PICKUP)
+                for cell in into:
+                    b.wclick(cell, 1, PICKUP)
+                b.wclick(source, 0, PICKUP)
+        step(name, act)
+
+    def table_done(what: str) -> None:
+        step(f"{what}: B closes the table - the grid comes back - and breaks it", lambda: (b.close(), b.dig(at(0, 1, 2))))
+
+    PATTERN = {n: i for i, n in enumerate(mc.load_registry("banner_pattern"))}
+    layers = lambda *pairs: varint(len(pairs)) + b"".join(varint(PATTERN["minecraft:" + p] + 1) + varint(c) for p, c in pairs)  # noqa: E731
+
+    def into_barrel(what: str, crafter_items: str) -> None:
+        """A crafter facing a barrel, with these stacks (SNBT); a signal makes it craft, and B looks into the barrel:
+        what the crafter put out - the result, then what the grid left - lies there in the order it came."""
+        crafter, barrel = at(-2, 1, 3), at(-1, 1, 3)
+        step(f"{what}: the console sets a crafter facing a barrel", lambda: (
+            lock.console("setblock %d %d %d minecraft:barrel" % barrel),
+            lock.console("setblock %d %d %d minecraft:crafter[orientation=east_up]{Items:[%s]}" % (*crafter, crafter_items))))
+        step(f"{what}: a signal: four ticks on, the crafter crafts", ticks=8,
+             action=lambda: lock.console("setblock %d %d %d minecraft:redstone_block" % at(-2, 2, 3)))
+        step(f"{what}: B opens the barrel", lambda: b.use(barrel), ticks=3)
+        # (Closed first: a barrel taken away under its screen is heard to shut or not by which comes first.)
+        step(f"{what}: B closes it", b.close, ticks=3)
+        step(f"{what}: the console takes all three away", lambda: [
+            lock.console("setblock %d %d %d minecraft:air" % p) for p in (at(-2, 2, 3), crafter, barrel)])
+
+    def dyeing() -> None:
+        w = "dyeing"
+        table(w, [("kLeatherHelmet",), ("kLeatherHelmet",), ("kRedDye", 3), ("kYellowDye", 2), ("kWolfArmor",), ("kWhiteDye",),
+                  ("kBlackDye",), ("kLeatherHorseArmor",)])
+        lay(f"{w}: a helmet and a red dye", {38: [1], 40: [2]})
+        step(f"{w}: B takes the red helmet and puts it into its inventory", lambda: (b.wclick(0, 0, PICKUP), b.wclick(10, 0, PICKUP)))
+        lay(f"{w}: the red helmet and a yellow dye, the other way round", {41: [1], 10: [5]})
+        step(f"{w}: B shift-clicks the helmet out", lambda: b.wclick(0, 0, QUICK_MOVE))
+        lay(f"{w}: the wolf's armour, a white and a black dye", {42: [1], 43: [2], 44: [3]})
+        step(f"{w}: B takes the armour and puts it into its inventory", lambda: (b.wclick(0, 0, PICKUP), b.wclick(11, 0, PICKUP)))
+        lay(f"{w}: a helmet, the horse's armour and a dye: nothing", {39: [1], 45: [2], 40: [3]})
+        table_done(w)
+
+    def banner_copy() -> None:
+        w = "banner_copy"
+        patterned = {"kBannerPatterns": layers(("stripe_bottom", 14), ("cross", 11))}
+        table(w, [("kWhiteBanner", 2, patterned), ("kWhiteBanner", 3), ("kBlackBanner",)])
+        lay(f"{w}: a banner with patterns and a plain one", {38: [1], 39: [5]})
+        step(f"{w}: B takes the copy - the banner with patterns stays", lambda: b.wclick(0, 0, PICKUP))
+        step(f"{w}: B puts the copy into its inventory", lambda: b.wclick(10, 0, PICKUP))
+        lay(f"{w}: two plain banners more, in one cell", {39: [5, 5]})
+        step(f"{w}: B shift-clicks: a copy for each", lambda: b.wclick(0, 0, QUICK_MOVE))
+        lay(f"{w}: a black banner beside it: nothing", {40: [2]})
+        table_done(w)
+        into_barrel(w, '{Slot:0b,id:"minecraft:white_banner",count:1,components:{"minecraft:banner_patterns":'
+                       '[{pattern:"minecraft:stripe_bottom",color:"red"}]}},{Slot:4b,id:"minecraft:white_banner",count:1}')
+
+    def assembled() -> None:
+        w = "assembled"
+        potion = {"kPotionContents": b"\x01" + varint(5) + b"\x00\x00\x00"}
+        table(w, [("kArrow", 8), ("kLingeringPotion", 1, potion), ("kShield",), ("kBlackBanner", 1, {"kBannerPatterns": layers(("cross", 0))}),
+                  ("kBrick", 2), ("kAnglerPotterySherd",), ("kArmsUpPotterySherd",), ("kRedBanner",)])
+        lay(f"{w}: eight arrows about a lingering potion", {38: [1, 2, 3, 4, 6, 7, 8, 9], 39: [5]})
+        step(f"{w}: B shift-clicks the tipped arrows", lambda: b.wclick(0, 0, QUICK_MOVE))
+        lay(f"{w}: a shield and a banner with patterns", {40: [1], 41: [5]})
+        step(f"{w}: B takes the shield and puts it into its inventory", lambda: (b.wclick(0, 0, PICKUP), b.wclick(10, 0, PICKUP)))
+        lay(f"{w}: the shield with patterns and a plain red banner: nothing", {10: [1], 45: [2]})
+        step(f"{w}: B shift-clicks the two out", lambda: (b.wclick(1, 0, QUICK_MOVE), b.wclick(2, 0, QUICK_MOVE)))
+        lay(f"{w}: bricks behind and to the right, sherds to the left and before", {42: [2, 6], 43: [4], 44: [8]})
+        step(f"{w}: B takes the pot", lambda: (b.wclick(0, 0, PICKUP), b.wclick(20, 0, PICKUP)))
+        table_done(w)
+
+    def book_copy() -> None:
+        w = "book_copy"
+        written = {"kWrittenBookContent": mc.mc_str("Title") + b"\x00" + mc.mc_str("Author") + varint(0) + varint(1) +
+                   mc.nbt("one") + b"\x00" + b"\x00"}
+        table(w, [("kWrittenBook", 1, written), ("kWritableBook",), ("kWritableBook",), ("kWritableBook",), ("kWritableBook",)])
+        lay(f"{w}: the book and two books and quills", {38: [1], 39: [2], 40: [3]})
+        step(f"{w}: B takes the two copies - the book stays - and puts them into its inventory",
+             lambda: (b.wclick(0, 0, PICKUP), b.wclick(20, 0, PICKUP)))
+        step(f"{w}: B shift-clicks the original out", lambda: b.wclick(1, 0, QUICK_MOVE))
+        lay(f"{w}: a copy and a book and quill", {20: [1], 41: [2]})
+        step(f"{w}: B takes the copy of the copy", lambda: (b.wclick(0, 0, PICKUP), b.wclick(21, 0, PICKUP)))
+        step(f"{w}: B shift-clicks the copy out: onto the other", lambda: b.wclick(1, 0, QUICK_MOVE))
+        lay(f"{w}: the copy of the copy and a book and quill: nothing", {21: [1], 42: [2]})
+        table_done(w)
+
+    def repair() -> None:
+        w = "repair"
+        # (One enchantment a stack: vanilla writes two in the order of a map by identity.)
+        table(w, [("kIronPickaxe", 1, {"kEnchantments": enchanted(vanishing_curse=1), "kDamage": varint(100)}),
+                  ("kIronPickaxe", 1, {"kEnchantments": enchanted(efficiency=3), "kDamage": varint(200)}), ("kStonePickaxe",)])
+        lay(f"{w}: two iron pickaxes", {38: [1], 39: [9]})
+        step(f"{w}: B takes the pickaxe and puts it into its inventory", lambda: (b.wclick(0, 0, PICKUP), b.wclick(10, 0, PICKUP)))
+        lay(f"{w}: the iron pickaxe and a stone one: nothing", {10: [1], 40: [2]})
+        table_done(w)
+
+    def fireworks() -> None:
+        w = "fireworks"
+        table(w, [("kGunpowder", 8), ("kRedDye", 2), ("kBlueDye", 2), ("kFireCharge",), ("kDiamond",), ("kGlowstoneDust",),
+                  ("kPaper", 3), ("kFeather",)])
+        lay(f"{w}: gunpowder and a red dye", {38: [1], 39: [2]})
+        step(f"{w}: B takes the star", lambda: (b.wclick(0, 0, PICKUP), b.wclick(10, 0, PICKUP)))
+        lay(f"{w}: a fire charge, a blue dye, gunpowder, a diamond, glowstone", {41: [1], 40: [2], 38: [3], 42: [4], 43: [5]})
+        step(f"{w}: B takes the large star", lambda: (b.wclick(0, 0, PICKUP), b.wclick(11, 0, PICKUP)))
+        lay(f"{w}: the red star and a blue dye", {10: [1], 40: [2]})
+        step(f"{w}: B takes the star that fades", lambda: (b.wclick(0, 0, PICKUP), b.wclick(12, 0, PICKUP)))
+        lay(f"{w}: paper, three gunpowder and the large star", {44: [1], 38: [2, 3, 4], 11: [5]})
+        step(f"{w}: B shift-clicks the rockets", lambda: b.wclick(0, 0, QUICK_MOVE))
+        lay(f"{w}: paper and gunpowder", {44: [1], 38: [2]})
+        step(f"{w}: B takes the rockets", lambda: (b.wclick(0, 0, PICKUP), b.wclick(13, 0, PICKUP)))
+        lay(f"{w}: two gunpowder, a red dye and a feather: nothing", {38: [1, 2], 39: [3], 45: [4]})
+        table_done(w)
+
+    def map_extend() -> None:
+        w = "map_extend"
+        table(w, [("kPaper", 8), ("kMap",)])
+        step(f"{w}: B uses an empty map: map 0, into the first free place of its hotbar", lambda: (
+            b.close(), b.select(2), setattr(b, "seq", getattr(b, "seq", 0) + 1),
+            b.c.send("use_item", varint(0) + varint(b.seq) + struct.pack(">ff", 0.0, 0.0))))
+        step(f"{w}: B opens the table again", lambda: (b.select(0), b.use(at(0, 1, 2))))
+        lay(f"{w}: the map amid eight paper", {40: [5], 38: [1, 2, 3, 4, 6, 7, 8, 9]})
+        step(f"{w}: B shift-clicks the larger map out: map 1", lambda: b.wclick(0, 0, QUICK_MOVE))
+        table_done(w)
+        into_barrel(w, '{Slot:4b,id:"minecraft:filled_map",count:1,components:{"minecraft:map_id":0}},' +
+                       ",".join('{Slot:%db,id:"minecraft:paper",count:1}' % s for s in (0, 1, 2, 3, 5, 6, 7, 8)))
+
     parts = {"anvil": anvil, "station": stations, "brewing": brewing, "lectern": lectern, "beacon": beacon,
-             "enchanting": enchanting}
+             "enchanting": enchanting, "dyeing": dyeing, "banner_copy": banner_copy, "assembled": assembled,
+             "book_copy": book_copy, "repair": repair, "fireworks": fireworks, "map_extend": map_extend}
     if only:                    # the parts that are played by themselves, where the bots stand
         for word, part in parts.items():
             if any(word in asked for asked in only):

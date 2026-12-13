@@ -1164,7 +1164,7 @@ void fake_crafted(void* game, ItemStack&) { ++static_cast<FakeMaps*>(game)->craf
 TEST(Stations, CartographyTableMarksWhatItsResultIsToBecome) {
     Fixture f;
     FakeMaps maps;
-    const server::MenuWorld world{&maps, &fake_map_facts, &fake_crafted};
+    const server::MenuWorld world{{&maps, &fake_map_facts}, &fake_crafted};
     const Menu::Ctx cx{false, f.fx, f.c, 0, &world};
     f.m.inv.items[0] = with(it::kFilledMap, {{comp::kMapId, {3}}});
     f.m.inv.items[1] = ItemStack(it::kPaper, 2);
@@ -1204,4 +1204,349 @@ TEST(Stations, CartographyTableMarksWhatItsResultIsToBecome) {
     EXPECT_EQ(f.at(2), kNothing);
     ASSERT_EQ(f.fx.size(), 1u);
     EXPECT_EQ(f.fx[0].kind, Effect::kTakeSound);
+}
+
+// ---------------------------------------------------------------------------- the recipes that work out what they make
+//
+// DyeRecipe, ImbueRecipe, BannerDuplicateRecipe, BookCloningRecipe, the three of fireworks, MapExtendingRecipe,
+// RepairItemRecipe, ShieldDecorationRecipe, DecoratedPotRecipe (26.3), worked out by hand. The colours are DyeColor's
+// textureDiffuseColor and fireworkColor; values are written out as their STREAM_CODECs write them.
+
+namespace {
+
+// A 3 x 3 grid of these stacks by cell (row by row); empty where none is given.
+struct Cells {
+    ItemStack cell[9];
+    Cells(std::initializer_list<std::pair<u32, ItemStack>> at = {}) {
+        for (const auto& [k, s] : at) cell[k] = s;
+    }
+};
+ItemStack made(const Cells& g, const item::CraftWorld* world = nullptr) { return item::craft(g.cell, 3, 3, world); }
+
+ItemStack without(const ItemStack& s, u32 type) {
+    item::PatchBuilder patch(s.patch());
+    patch.remove(type);
+    item::PatchId id = 0;
+    EXPECT_EQ(patch.build(id), item::Verdict::kOk);
+    return ItemStack(s.item(), s.count(), id);
+}
+
+Bytes varint_bytes(u32 v) {
+    Bytes out;
+    for (; v >= 0x80; v >>= 7) out.push_back(static_cast<u8>(v | 0x80));
+    out.push_back(static_cast<u8>(v));
+    return out;
+}
+
+// A level with one map in it, of this scale - or none at all.
+struct OneMap {
+    u8 scale = 1;
+    bool known = true;
+};
+bool one_map_facts(void* game, const ItemStack&, u8& scale, bool& locked) {
+    const OneMap& m = *static_cast<OneMap*>(game);
+    scale = m.scale;
+    locked = false;
+    return m.known;
+}
+
+}  // namespace
+
+TEST(SpecialRecipes, DyedArmour) {
+    item::load_defaults();
+    const ItemStack helmet(it::kLeatherHelmet, 1), red(it::kRedDye, 1), yellow(it::kYellowDye, 1);
+    // One red dye (0xB02E26): its colour as it is - its brightest channel is the mean of the brightest.
+    const ItemStack dyed = made({{0, helmet}, {4, red}});
+    EXPECT_EQ(is(dyed), is(it::kLeatherHelmet, 1));
+    EXPECT_EQ(value_of(dyed, comp::kDyedColor), (Bytes{0x00, 0xB0, 0x2E, 0x26}));
+    // Red and yellow (0xFED83D): (176 + 254) / 2, (46 + 216) / 2, (38 + 61) / 2 in integers - in any order.
+    EXPECT_EQ(value_of(made({{0, helmet}, {1, red}, {2, yellow}}), comp::kDyedColor), (Bytes{0x00, 0xD7, 0x83, 0x31}));
+    EXPECT_EQ(value_of(made({{0, yellow}, {1, helmet}, {8, red}}), comp::kDyedColor), (Bytes{0x00, 0xD7, 0x83, 0x31}));
+    // The colour a helmet has is one more to mix.
+    EXPECT_EQ(value_of(made({{0, dyed}, {1, yellow}}), comp::kDyedColor), (Bytes{0x00, 0xD7, 0x83, 0x31}));
+    // White (0xF9FFFE) and black (0x1D1D21): means 139, 142, 143 - scaled in float by 144 / 143 and cut: 139, 142, 144.
+    EXPECT_EQ(value_of(made({{0, helmet}, {1, ItemStack(it::kWhiteDye, 1)}, {2, ItemStack(it::kBlackDye, 1)}}), comp::kDyedColor),
+              (Bytes{0x00, 0x8B, 0x8E, 0x90}));
+    // A wolf's armour has a recipe of its own; what else a target has comes along.
+    EXPECT_EQ(is(made({{0, ItemStack(it::kWolfArmor, 1)}, {1, red}})), is(it::kWolfArmor, 1));
+    EXPECT_EQ(value_of(made({{0, with(it::kLeatherBoots, {{comp::kDamage, {5}}})}, {1, red}}), comp::kDamage), (Bytes{5}));
+    // Two targets, no dye, a stranger, a dye that has no DYE: nothing.
+    EXPECT_EQ(is(made({{0, helmet}, {1, helmet}, {2, red}})), kNothing);
+    EXPECT_EQ(is(made({{0, helmet}})), kNothing);
+    EXPECT_EQ(is(made({{0, helmet}, {1, red}, {2, ItemStack(it::kStick, 1)}})), kNothing);
+    EXPECT_EQ(is(made({{0, helmet}, {1, without(red, comp::kDye)}})), kNothing);
+}
+
+TEST(SpecialRecipes, BannerCopies) {
+    item::load_defaults();
+    // BannerPatternLayers: how many, then each layer's pattern (a holder: id + 1) and colour.
+    const ItemStack patterned = with(it::kWhiteBanner, {{comp::kBannerPatterns, {1, 1, 14}}});
+    const ItemStack plain(it::kWhiteBanner, 1);
+    const ItemStack copy = made({{0, patterned}, {5, plain}});
+    EXPECT_EQ(is(copy), is(it::kWhiteBanner, 1));
+    EXPECT_TRUE(item::same_item_same_components(copy, patterned));
+    EXPECT_EQ(is(made({{0, plain}, {5, patterned}})), is(it::kWhiteBanner, 1));
+    EXPECT_EQ(is(made({{0, patterned}, {1, patterned}})), kNothing);
+    EXPECT_EQ(is(made({{0, plain}, {1, plain}})), kNothing);
+    EXPECT_EQ(is(made({{0, patterned}, {1, ItemStack(it::kBlackBanner, 1)}})), kNothing);  // two colours
+    EXPECT_EQ(is(made({{0, patterned}, {1, plain}, {2, plain}})), kNothing);
+    // Six layers are copied, seven are not.
+    const ItemStack six = with(it::kWhiteBanner, {{comp::kBannerPatterns, {6, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14}}});
+    const ItemStack seven =
+        with(it::kWhiteBanner, {{comp::kBannerPatterns, {7, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14, 1, 14}}});
+    EXPECT_EQ(is(made({{0, six}, {1, plain}})), is(it::kWhiteBanner, 1));
+    EXPECT_EQ(is(made({{0, seven}, {1, plain}})), kNothing);
+}
+
+TEST(SpecialRecipes, TippedArrows) {
+    item::load_defaults();
+    // PotionContents: a potion (there, and its id), no colour, no effects of its own, no name.
+    const ItemStack potion = with(it::kLingeringPotion, {{comp::kPotionContents, {1, 9, 0, 0, 0}}});
+    Cells g;
+    for (u32 k = 0; k < 9; ++k) g.cell[k] = k == 4 ? potion : ItemStack(it::kArrow, 1);
+    const ItemStack tipped = made(g);
+    EXPECT_EQ(is(tipped), is(it::kTippedArrow, 8));
+    EXPECT_EQ(value_of(tipped, comp::kPotionContents), (Bytes{1, 9, 0, 0, 0}));
+    std::swap(g.cell[0], g.cell[4]);  // the potion in a corner
+    EXPECT_EQ(is(made(g)), kNothing);
+    std::swap(g.cell[0], g.cell[4]);
+    g.cell[8] = {};  // seven arrows
+    EXPECT_EQ(is(made(g)), kNothing);
+    g.cell[8] = ItemStack(it::kArrow, 1);
+    g.cell[4] = with(it::kSplashPotion, {{comp::kPotionContents, {1, 9, 0, 0, 0}}});
+    EXPECT_EQ(is(made(g)), kNothing);
+}
+
+TEST(SpecialRecipes, ShieldsAndPots) {
+    item::load_defaults();
+    const ItemStack shield(it::kShield, 1);
+    const ItemStack banner = with(it::kBlackBanner, {{comp::kBannerPatterns, {1, 1, 0}}});
+    const ItemStack decorated = made({{0, shield}, {4, banner}});
+    EXPECT_EQ(is(decorated), is(it::kShield, 1));
+    EXPECT_EQ(value_of(decorated, comp::kBannerPatterns), (Bytes{1, 1, 0}));
+    EXPECT_EQ(value_of(decorated, comp::kBaseColor), (Bytes{15}));  // DyeColor.BLACK
+    // A banner without patterns gives its colour; a shield that has patterns takes no more, one with a colour does.
+    const ItemStack red = made({{0, shield}, {1, ItemStack(it::kRedBanner, 1)}});
+    EXPECT_EQ(value_of(red, comp::kBaseColor), (Bytes{14}));
+    EXPECT_EQ(value_of(red, comp::kBannerPatterns), Bytes{});
+    EXPECT_EQ(is(made({{0, decorated}, {1, banner}})), kNothing);
+    EXPECT_EQ(value_of(made({{0, red}, {1, banner}}), comp::kBaseColor), (Bytes{15}));
+    EXPECT_EQ(is(made({{0, shield}, {1, banner}, {2, banner}})), kNothing);
+
+    // The pot: four in a diamond, each the side it lies towards, as a template of one with its components -
+    // back (1, 0), left (0, 1), right (2, 1), front (1, 2).
+    const ItemStack brick(it::kBrick, 1), angler(it::kAnglerPotterySherd, 3);
+    const ItemStack arms = with(it::kArmsUpPotterySherd, {{comp::kMaxStackSize, {16}}});
+    const ItemStack pot = made({{1, brick}, {3, angler}, {5, brick}, {7, arms}});
+    EXPECT_EQ(is(pot), is(it::kDecoratedPot, 1));
+    Bytes sides;
+    for (const auto& [what, patch] :
+         {std::pair{it::kBrick, Bytes{0, 0}}, std::pair{it::kAnglerPotterySherd, Bytes{0, 0}}, std::pair{it::kBrick, Bytes{0, 0}},
+          std::pair{it::kArmsUpPotterySherd, Bytes{1, 0, static_cast<u8>(comp::kMaxStackSize), 16}}}) {
+        sides.push_back(1);
+        const Bytes id = varint_bytes(what);
+        sides.insert(sides.end(), id.begin(), id.end());
+        sides.push_back(1);
+        sides.insert(sides.end(), patch.begin(), patch.end());
+    }
+    EXPECT_EQ(value_of(pot, comp::kPotDecorations), sides);
+    // Four bricks make the pot every pot is (PotDecorations.allBrick): nothing on it of its own.
+    const ItemStack bricks = made({{1, brick}, {3, brick}, {5, brick}, {7, brick}});
+    EXPECT_EQ(is(bricks), is(it::kDecoratedPot, 1));
+    EXPECT_FALSE(bricks.has_patch());
+    EXPECT_EQ(is(made({{0, angler}, {1, angler}, {3, angler}, {4, angler}})), kNothing);  // not in a diamond
+    EXPECT_EQ(is(made({{1, brick}, {3, brick}, {5, brick}})), kNothing);
+}
+
+TEST(SpecialRecipes, WrittenBookCopies) {
+    item::load_defaults();
+    // WrittenBookContent: the title "T" (as no filter left it), the author "A", the generation, no pages, not resolved.
+    const auto book = [](u8 generation) {
+        return with(it::kWrittenBook, {{comp::kWrittenBookContent, {1, 'T', 0, 1, 'A', generation, 0, 0}}});
+    };
+    const ItemStack quill(it::kWritableBook, 1);
+    const ItemStack two = made({{0, book(0)}, {1, quill}, {2, quill}});
+    EXPECT_EQ(is(two), is(it::kWrittenBook, 2));
+    EXPECT_EQ(value_of(two, comp::kWrittenBookContent), (Bytes{1, 'T', 0, 1, 'A', 1, 0, 0}));
+    EXPECT_EQ(value_of(made({{4, book(1)}, {8, quill}}), comp::kWrittenBookContent), (Bytes{1, 'T', 0, 1, 'A', 2, 0, 0}));
+    EXPECT_EQ(is(made({{0, book(2)}, {1, quill}})), kNothing);  // a copy of a copy is copied no further
+    EXPECT_EQ(is(made({{0, book(0)}, {1, book(0)}, {2, quill}})), kNothing);
+    EXPECT_EQ(is(made({{0, ItemStack(it::kWrittenBook, 1)}, {1, quill}})), kNothing);  // a book of nothing
+    EXPECT_EQ(is(made({{0, book(0)}})), kNothing);
+}
+
+TEST(SpecialRecipes, Repairs) {
+    item::load_defaults();
+    const ItemStack first = with(
+        it::kIronPickaxe, {{comp::kEnchantments, {2, ench::kEfficiency, 3, ench::kVanishingCurse, 1}}, {comp::kDamage, {100}}});
+    const ItemStack second =
+        with(it::kIronPickaxe, {{comp::kEnchantments, {1, ench::kBindingCurse, 1}}, {comp::kDamage, {0xC8, 0x01}}});  // 200
+    // 150 and 50 left, and a twentieth of 250: 38 short of whole; of the enchantments the curses of both.
+    const ItemStack repaired = made({{0, first}, {8, second}});
+    EXPECT_EQ(is(repaired), is(it::kIronPickaxe, 1));
+    EXPECT_EQ(value_of(repaired, comp::kDamage), (Bytes{38}));
+    EXPECT_EQ(value_of(repaired, comp::kEnchantments), (Bytes{2, ench::kBindingCurse, 1, ench::kVanishingCurse, 1}));
+    EXPECT_EQ(value_of(repaired, comp::kMaxDamage), Bytes{});  // the pickaxe's own
+    // A new stack: nothing else of the two comes along.
+    EXPECT_FALSE(
+        made({{0, with(it::kIronPickaxe, {{comp::kRepairCost, {3}}})}, {1, ItemStack(it::kIronPickaxe, 1)}}).has_patch());
+    // The greater durability of the two.
+    const ItemStack tough = with(it::kIronPickaxe, {{comp::kMaxDamage, {0xAC, 0x02}}});  // 300
+    EXPECT_EQ(value_of(made({{0, tough}, {1, ItemStack(it::kIronPickaxe, 1)}}), comp::kMaxDamage), (Bytes{0xAC, 0x02}));
+    // What wears by a patch of its own: 6 and 6 left of 10, and no twentieth - whole.
+    const ItemStack stick = with(it::kStick, {{comp::kMaxDamage, {10}}, {comp::kDamage, {4}}});
+    const ItemStack sticks = made({{0, stick}, {8, stick}});
+    EXPECT_EQ(is(sticks), is(it::kStick, 1));
+    EXPECT_EQ(value_of(sticks, comp::kMaxDamage), (Bytes{10}));
+    EXPECT_EQ(value_of(sticks, comp::kDamage), (Bytes{0}));
+    // Two of two items, a stack of two, what does not wear: nothing.
+    EXPECT_EQ(is(made({{0, first}, {1, ItemStack(it::kStonePickaxe, 1)}})), kNothing);
+    EXPECT_EQ(is(made({{0, ItemStack(it::kIronPickaxe, 2)}, {1, second}})), kNothing);
+    EXPECT_EQ(is(made({{0, ItemStack(it::kFlint, 1)}, {8, ItemStack(it::kFlint, 1)}})), kNothing);
+}
+
+TEST(SpecialRecipes, Fireworks) {
+    item::load_defaults();
+    const ItemStack powder(it::kGunpowder, 1), paper(it::kPaper, 1), red(it::kRedDye, 1), blue(it::kBlueDye, 1);
+    // A star: gunpowder and a red dye - a small ball of red (fireworkColor 0xB3312C).
+    const ItemStack red_star = made({{0, powder}, {1, red}});
+    EXPECT_EQ(is(red_star), is(it::kFireworkStar, 1));
+    EXPECT_EQ(value_of(red_star, comp::kFireworkExplosion), (Bytes{0, 1, 0x00, 0xB3, 0x31, 0x2C, 0, 0, 0}));
+    // A fire charge is a large ball, a diamond a trail, glowstone a twinkle; the dyes' colours in the grid's order
+    // (blue 0x253192, white 0xF0F0F0).
+    const ItemStack big = made({{0, ItemStack(it::kFireCharge, 1)},
+                                {1, blue},
+                                {2, powder},
+                                {3, ItemStack(it::kDiamond, 1)},
+                                {4, ItemStack(it::kGlowstoneDust, 1)},
+                                {5, ItemStack(it::kWhiteDye, 1)}});
+    EXPECT_EQ(value_of(big, comp::kFireworkExplosion), (Bytes{1, 2, 0x00, 0x25, 0x31, 0x92, 0x00, 0xF0, 0xF0, 0xF0, 0, 1, 1}));
+    EXPECT_EQ(is(made({{0, powder}, {1, powder}, {2, red}})), kNothing);
+    EXPECT_EQ(is(made({{0, powder}, {1, ItemStack(it::kFireCharge, 1)}, {2, ItemStack(it::kFeather, 1)}, {3, red}})), kNothing);
+    EXPECT_EQ(is(made({{0, powder}, {1, ItemStack(it::kFireCharge, 1)}})), kNothing);
+
+    // A rocket of paper and gunpowder flies for one - what a rocket does anyway (and what firework_rocket_simple,
+    // after it by id, would make).
+    const ItemStack plain = made({{0, paper}, {1, powder}});
+    EXPECT_EQ(is(plain), is(it::kFireworkRocket, 3));
+    EXPECT_FALSE(plain.has_patch());
+    // Three gunpowder, a star and a star of nothing: a flight of three, one explosion.
+    const ItemStack rocket =
+        made({{0, paper}, {1, powder}, {2, powder}, {3, powder}, {4, red_star}, {5, ItemStack(it::kFireworkStar, 1)}});
+    EXPECT_EQ(value_of(rocket, comp::kFireworks), (Bytes{3, 1, 0, 1, 0x00, 0xB3, 0x31, 0x2C, 0, 0, 0}));
+    EXPECT_EQ(is(made({{0, paper}, {1, powder}, {2, powder}, {3, powder}, {4, powder}})), kNothing);
+    EXPECT_EQ(is(made({{0, paper}, {1, paper}, {2, powder}})), kNothing);
+    EXPECT_EQ(is(made({{0, paper}, {1, red_star}})), kNothing);
+
+    // A star and a dye: the explosion fades to the dye; a star of nothing is a small ball that fades.
+    EXPECT_EQ(value_of(made({{0, red_star}, {1, blue}}), comp::kFireworkExplosion),
+              (Bytes{0, 1, 0x00, 0xB3, 0x31, 0x2C, 1, 0x00, 0x25, 0x31, 0x92, 0, 0}));
+    EXPECT_EQ(value_of(made({{0, ItemStack(it::kFireworkStar, 1)}, {1, blue}}), comp::kFireworkExplosion),
+              (Bytes{0, 0, 1, 0x00, 0x25, 0x31, 0x92, 0, 0}));
+    EXPECT_EQ(is(made({{0, red_star}, {1, red_star}, {2, blue}})), kNothing);
+}
+
+TEST(SpecialRecipes, MapsAreExtendedWhereTheLevelHasThem) {
+    item::load_defaults();
+    Cells g;
+    for (u32 k = 0; k < 9; ++k) g.cell[k] = k == 4 ? with(it::kFilledMap, {{comp::kMapId, {3}}}) : ItemStack(it::kPaper, 1);
+    OneMap level;
+    const item::CraftWorld world{&level, &one_map_facts};
+    const ItemStack larger = made(g, &world);
+    EXPECT_EQ(is(larger), is(it::kFilledMap, 1));
+    EXPECT_EQ(value_of(larger, comp::kMapId), (Bytes{3}));
+    EXPECT_EQ(value_of(larger, comp::kMapPostProcessing), (Bytes{1}));  // MapPostProcessing.SCALE: made larger when taken
+    EXPECT_EQ(is(made(g)), kNothing);                                   // no level to ask
+    level.scale = 4;
+    EXPECT_EQ(is(made(g, &world)), kNothing);  // as large as a map gets
+    level = {0, false};
+    EXPECT_EQ(is(made(g, &world)), kNothing);  // a map the level has no data of
+    level = {0, true};
+    g.cell[4] = ItemStack(it::kFilledMap, 1);  // no MAP_ID
+    EXPECT_EQ(is(made(g, &world)), kNothing);
+}
+
+// Recipe.getRemainingItems: the item's remainder by default; a banner copied and a book copied stay.
+TEST(SpecialRecipes, WhatIsLeftInTheGrid) {
+    item::load_defaults();
+    const auto left_of = [](const Cells& g) {
+        u32 recipe = item::kNoRecipe;
+        item::craft(g.cell, 3, 3, nullptr, &recipe);
+        EXPECT_NE(recipe, item::kNoRecipe);
+        std::vector<ItemStack> out(9);
+        item::remaining(g.cell, 3, 3, recipe, out.data());
+        return out;
+    };
+    const ItemStack milk(it::kMilkBucket, 1), sugar(it::kSugar, 1), wheat(it::kWheat, 1);
+    const std::vector<ItemStack> cake = left_of({{0, milk},
+                                                 {1, milk},
+                                                 {2, milk},
+                                                 {3, sugar},
+                                                 {4, ItemStack(it::kEgg, 1)},
+                                                 {5, sugar},
+                                                 {6, wheat},
+                                                 {7, wheat},
+                                                 {8, wheat}});
+    for (u32 k = 0; k < 9; ++k) EXPECT_EQ(is(cake[k]), k < 3 ? is(it::kBucket, 1) : kNothing) << k;
+
+    const ItemStack patterned = with(it::kWhiteBanner, {{comp::kBannerPatterns, {1, 1, 14}}}, 4);
+    const std::vector<ItemStack> banners = left_of({{2, ItemStack(it::kWhiteBanner, 1)}, {7, patterned}});
+    EXPECT_EQ(is(banners[2]), kNothing);
+    EXPECT_EQ(is(banners[7]), is(it::kWhiteBanner, 1));  // copyWithCount(1)
+    EXPECT_TRUE(item::same_item_same_components(banners[7], patterned));
+
+    const ItemStack book = with(it::kWrittenBook, {{comp::kWrittenBookContent, {1, 'T', 0, 1, 'A', 0, 0, 0}}});
+    const std::vector<ItemStack> books =
+        left_of({{0, ItemStack(it::kWritableBook, 1)}, {4, book}, {8, ItemStack(it::kWritableBook, 1)}});
+    EXPECT_EQ(is(books[0]), kNothing);
+    EXPECT_TRUE(item::same_item_same_components(books[4], book));
+    EXPECT_EQ(is(books[8]), kNothing);
+
+    // Where nothing is made: a copy of every cell (ResultSlot.copyAllInputItems).
+    const Cells stray{{0, ItemStack(it::kStone, 5)}};
+    ItemStack out[9];
+    item::remaining(stray.cell, 3, 3, item::kNoRecipe, out);
+    EXPECT_EQ(is(out[0]), is(it::kStone, 5));
+
+    // At a crafting table: the copy is taken, the banner with patterns stays in its cell, the plain one is used up.
+    Fixture f;
+    f.m.inv.items[0] = patterned;
+    f.m.inv.items[1] = ItemStack(it::kWhiteBanner, 1);
+    f.open_table();
+    EXPECT_TRUE(f.left(37));
+    EXPECT_TRUE(f.right(1));
+    EXPECT_TRUE(f.left(37));
+    EXPECT_TRUE(f.left(38));
+    EXPECT_TRUE(f.left(5));
+    EXPECT_EQ(f.at(0), is(it::kWhiteBanner, 1));
+    EXPECT_TRUE(f.left(0));
+    EXPECT_EQ(is(f.m.carried), is(it::kWhiteBanner, 1));
+    EXPECT_TRUE(item::same_item_same_components(f.m.carried, patterned));
+    EXPECT_EQ(f.at(1), is(it::kWhiteBanner, 1));
+    EXPECT_TRUE(item::same_item_same_components(f.m.at(1), patterned));
+    EXPECT_EQ(f.at(5), kNothing);
+    EXPECT_EQ(f.at(0), kNothing);
+}
+
+// A map made larger at a crafting table becomes that map when it is taken (ResultSlot.checkTakeAchievements) or
+// shift-clicked out (CraftingMenu.quickMoveStack: before it moves).
+TEST(SpecialRecipes, AnExtendedMapIsMadeWhenTaken) {
+    item::load_defaults();
+    Fixture f;
+    FakeMaps maps;
+    const server::MenuWorld world{{&maps, &fake_map_facts}, &fake_crafted};
+    const Menu::Ctx cx{false, f.fx, f.c, 0, &world};
+    f.m.inv.items[0] = with(it::kFilledMap, {{comp::kMapId, {3}}}, 2);
+    f.m.inv.items[1] = ItemStack(it::kPaper, 16);
+    f.open_table();
+    EXPECT_TRUE(f.m.click(37, 1, C::kPickup, cx));  // one of the two maps onto the cursor
+    EXPECT_TRUE(f.m.click(5, 1, C::kPickup, cx));
+    EXPECT_TRUE(f.m.click(38, 0, C::kPickup, cx));
+    for (const i32 cell : {1, 2, 3, 4, 6, 7, 8, 9}) EXPECT_TRUE(f.m.click(cell, 1, C::kPickup, cx));
+    EXPECT_EQ(f.at(0), is(it::kFilledMap, 1));
+    EXPECT_EQ(value_of(f.m.at(0), comp::kMapPostProcessing), (Bytes{1}));
+    EXPECT_TRUE(f.m.click(0, 0, C::kQuickMove, cx));
+    EXPECT_EQ(maps.crafted, 2u);  // the stack that moves, and the copy onQuickCraft is handed (a map vanilla makes too)
+    EXPECT_EQ(f.at(5), kNothing);
+    EXPECT_EQ(f.at(0), kNothing);
 }

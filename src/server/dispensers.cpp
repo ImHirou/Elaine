@@ -322,21 +322,21 @@ void Game::crafter_dispense(BlockState state, const BlockInfo& info, BlockPos po
     if (!ref || (ref->data & kOpaqueBlockEntity)) return;
     const u32 id = ref->data;
     if (has_loot_table(id) && !unpack_loot(id)) return;
-    ItemStack result = item::craft(chests_[id].items, 3, 3);
+    u32 recipe = item::kNoRecipe;
+    ItemStack result = item::craft(chests_[id].items, 3, 3, &menu_world_, &recipe);
     if (result.empty()) return level_event(kEventCraftFail, pos, 0);
     chests_[id].crafting = kMaxCraftingTicks;
     set_block(pos, static_cast<BlockState>(info.first_state + (state - info.first_state) % crafter::kCraftingStride),
               kUpdateClients);
     const u32 front = crafter_front(state, info);
-    // (What the ingredients leave is asked before any of them is used up, and follows the result out.)
-    u32 remainder[kGrid];
-    for (u32 i = 0; i < kGrid; ++i) {
-        const ItemStack& in = chests_[id].items[i];
-        remainder[i] = in.empty() ? 0 : item::crafting_remainder(in.item());
-    }
+    map_crafted(result);  // "results.onCraftedBySystem(level)": a map that was made larger becomes that map
     crafter_dispense_item(id, pos, front, std::move(result));
-    for (const u32 left : remainder)
-        if (left) crafter_dispense_item(id, pos, front, ItemStack(left, 1));
+    // pickedRecipe.getRemainingItems(craftInput): what the ingredients leave, before any of them is used up (a banner
+    // copied, a book copied, a bucket), out after the result
+    ItemStack remainder[kGrid];
+    item::remaining(chests_[id].items, 3, 3, recipe, remainder);
+    for (ItemStack& left : remainder)
+        if (!left.empty()) crafter_dispense_item(id, pos, front, std::move(left));
     for (u32 i = 0; i < kGrid; ++i) {
         ItemStack& in = chests_[id].items[i];
         if (in.empty()) continue;

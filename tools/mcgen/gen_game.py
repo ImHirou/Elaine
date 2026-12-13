@@ -1787,11 +1787,31 @@ def shrink(pattern: list[str]) -> list[str]:
 COOKING = {"minecraft:smelting": "kSmelting", "minecraft:smoking": "kSmoking", "minecraft:blasting": "kBlasting",
            "minecraft:campfire_cooking": "kCampfire"}
 
+# The crafting recipes whose result is worked out from what lies in the grid (the CustomRecipes, and DyeRecipe and
+# ImbueRecipe): type -> (recipe::Kind, the fields that are ingredients, in the order of Crafting::ing). What each
+# matches and makes is its class's, in item/recipes.cpp; a field the class does not read stops the generator.
+SPECIAL_CRAFTING = {
+    "minecraft:crafting_dye": ("kDye", ("target", "dye")),                               # DyeRecipe
+    "minecraft:crafting_imbue": ("kImbue", ("source", "material")),                      # ImbueRecipe
+    "minecraft:crafting_special_bannerduplicate": ("kBannerDuplicate", ("banner",)),     # BannerDuplicateRecipe
+    "minecraft:crafting_special_bookcloning": ("kBookCloning", ("source", "material")),  # BookCloningRecipe
+    "minecraft:crafting_special_firework_rocket": ("kFireworkRocket", ("shell", "fuel", "star")),
+    # FireworkStarRecipe: the five shapes by FireworkExplosion.Shape id (none: kNoIngredient), then these
+    "minecraft:crafting_special_firework_star": ("kFireworkStar", ("trail", "twinkle", "fuel", "dye")),
+    "minecraft:crafting_special_firework_star_fade": ("kFireworkStarFade", ("target", "dye")),
+    # MapExtendingRecipe: its constructor's pattern "###", "#x#", "###" - # the material, x the map
+    "minecraft:crafting_special_mapextending": ("kMapExtending", ("map", "material")),
+    "minecraft:crafting_special_repairitem": ("kRepairItem", ()),                        # RepairItemRecipe: any item
+    "minecraft:crafting_special_shielddecoration": ("kShieldDecoration", ("banner", "target")),
+    "minecraft:crafting_decorated_pot": ("kDecoratedPot", ("back", "left", "right", "front")),  # DecoratedPotRecipe
+}
+
 
 class Recipes:
     def __init__(self, v: dict, vanilla, static_regs: dict, item_tags: dict[str, list[int]], comp_ids: dict[str, int],
-                 synced: dict[str, dict[str, int]], flatten_tags):
+                 synced: dict[str, dict[str, int]], flatten_tags, game: dict):
         self.v = v
+        self.game = game
         self.synced = synced              # the synchronized registries: path -> name -> id
         self.flatten_tags = flatten_tags  # gen.flatten_tags
         self.slot_displays = {n: e["protocol_id"] for n, e in static_regs["minecraft:slot_display"]["entries"].items()}
@@ -1860,6 +1880,83 @@ class Recipes:
             added += _varint(self.comp_ids[name]) + _varint(len(value)) + value
         return bytes(_varint(len(comps)) + _varint(0) + added)
 
+    def special(self, name: str, kind: str, r: dict, where: str) -> tuple:
+        """A row of kCrafting for a recipe of SPECIAL_CRAFTING: its ingredients in the order the kind lists them, the
+        result's item and count. a, b: a book's generations that may be copied (BookCloningRecipe.allowedGenerations,
+        MinMaxBounds.Ints: 0 .. 1 when the recipe names none; the codec takes 0 .. 2); the width and height of the map's
+        pattern."""
+        kname, fields = SPECIAL_CRAFTING[kind]
+        extra = {"kFireworkStar": {"shapes"}, "kBookCloning": {"allowed_generations"}}.get(kname, set())
+        # (group, category, show_notification: what a recipe book shows - DyeRecipe's and ImbueRecipe's CommonInfo and
+        # CraftingBookInfo)
+        if not set(r) <= {"type", "result", "group", "category", "show_notification", *fields, *extra}:
+            die(f"{where}: fields {sorted(set(r) - {'type', 'result', *fields, *extra})} that mcgen does not read")
+        if set(fields) - set(r):
+            die(f"{where}: no {sorted(set(fields) - set(r))}")
+        ings = [self.ingredient(r[f], where) for f in fields]
+        a = b = 0
+        if kname == "kFireworkStar":
+            shapes = {c["serialized"]: c["id"] for c in self.game["enums"]["net.minecraft.world.item.component.FireworkExplosion$Shape"]}
+            if sorted(shapes.values()) != list(range(5)) or not set(r["shapes"]) <= set(shapes):
+                die(f"{where}: shapes {sorted(r['shapes'])} against FireworkExplosion.Shape {shapes}")
+            # findShape walks the recipe's map in its own order: shapes that share an item would make that order count
+            seen: set[int] = set()
+            for s in r["shapes"].values():
+                items = set(self.ingredient_items(s, where))
+                if items & seen:
+                    die(f"{where}: two shapes take one item - the order of FireworkStarRecipe.shapes matters now")
+                seen |= items
+            by_id = {shapes[s]: self.ingredient(ing, where) for s, ing in r["shapes"].items()}
+            ings = [by_id.get(i, 0xFFFF) for i in range(5)] + ings
+        elif kname == "kMapExtending":
+            m, x = ings[1], ings[0]
+            ings, a, b = [m, m, m, m, x, m, m, m, m], 3, 3
+        elif kname == "kBookCloning":
+            g = r.get("allowed_generations", {"min": 0, "max": 1})
+            g = {"min": g, "max": g} if isinstance(g, int) else g
+            a, b = g.get("min", 0), g.get("max", 2)  # (an open end: as far as the codec's range goes)
+            if not 0 <= a <= b <= 2:
+                die(f"{where}: allowed generations {g}")
+        if kname == "kRepairItem":
+            item, count = 0, 1
+        elif kname == "kMapExtending":
+            # TransmuteResult: no id - the map's own item
+            res = r["result"]
+            if not set(res) <= {"id", "count"}:
+                die(f"{where}: a map's result with {sorted(res)}")
+            item, count = (self.item_ids[res["id"]] if "id" in res else 0), res.get("count", 1)
+        else:
+            item, count, patch = self.result(r["result"], where)
+            if patch:
+                die(f"{where}: a result with components of its own, which item/recipes.cpp does not put on")
+        return (name, kname, a, b, 0, ings, item, count, 0)
+
+    def dye_tables(self) -> str:
+        """DyeColor's colours by id, and the colour of each BannerItem (AbstractBannerBlock.getColor)."""
+        colors = self.game["enums"]["net.minecraft.world.item.DyeColor"]
+        if [c["id"] for c in colors] != list(range(16)):
+            die("DyeColor is not sixteen colours by id")
+        by_name = {c["name"]: c["id"] for c in colors}
+        banners = []
+        for name, it in self.game["items"].items():
+            if it["class"][0] != "BannerItem":
+                continue
+            color = self.game["blocks"][it["block"]].get("fields", {}).get("color")
+            if color not in by_name:
+                die(f"banner {name}: its block has no colour")
+            banners.append((self.item_ids[name], by_name[color], name))
+        if len(banners) != 16:
+            die(f"{len(banners)} banner items: read ShieldDecorationRecipe and BannerDuplicateRecipe again")
+        banners.sort()
+        return ("// DyeColor.textureDiffuseColor (what DyedItemColor.applyDyes mixes) and fireworkColor (what a firework star's\n"
+                "// colours are), by DyeColor id.\n"
+                "inline constexpr unsigned kDyeDiffuse[16] = {" + ", ".join(hex(c["textureDiffuseColor"] & 0xFFFFFFFF) for c in colors) + "};\n"
+                "inline constexpr unsigned kDyeFirework[16] = {" + ", ".join(hex(c["fireworkColor"]) for c in colors) + "};\n"
+                "// BannerItem.getColor: each banner item's colour (DyeColor id), ascending by item.\n"
+                "struct BannerColor {\n    unsigned short item;\n    unsigned char color;\n};\n"
+                "inline constexpr BannerColor kBannerColors[16] = {\n"
+                + "".join(f"    {{{i}, {c}}},  // {n}\n" for i, c, n in banners) + "};\n\n")
+
     def build(self) -> dict:
         crafting = []   # (name, kind, a, b, extra, [ingredients], result, count, patch)
         cooking = []    # (name, type, ingredient, result, count, ticks, experience)
@@ -1915,6 +2012,10 @@ class Recipes:
                 ings = [self.ingredient(r["input"], where), self.ingredient(r["material"], where)]
                 crafting.append((name, "kTransmute", lo, hi, 1 if r.get("add_material_count_to_result") else 0,
                                  ings, item, count, 0))
+            elif kind in SPECIAL_CRAFTING:
+                crafting.append(self.special(name, kind, r, where))
+            elif kind.startswith("minecraft:crafting_"):
+                die(f"{where}: a crafting recipe of the type {kind}, which mcgen does not know: read its class in the jar")
             elif kind in cooking_sets:
                 items = self.ingredient_items(r["ingredient"], where)
                 sets[cooking_sets[kind]].update(items)
@@ -2059,15 +2160,25 @@ class Recipes:
 // Include from exactly one .cpp (item/recipes.cpp).
 namespace proto::gen::recipe {
 
-inline constexpr unsigned short kNoIngredient = 0xFFFF;  // an empty cell of a shaped pattern
-enum Kind : unsigned char { kShaped, kShapeless, kTransmute };
+inline constexpr unsigned short kNoIngredient = 0xFFFF;  // an empty cell of a shaped pattern, a field a recipe has not
+// The recipe's class. After kTransmute: the recipes whose result is worked out from the grid (item/recipes.cpp).
+enum Kind : unsigned char {
+    kShaped, kShapeless, kTransmute,
+    kDye, kImbue, kBannerDuplicate, kBookCloning, kFireworkRocket, kFireworkStar, kFireworkStarFade, kMapExtending,
+    kRepairItem, kShieldDecoration, kDecoratedPot,
+};
 
 struct Crafting {
     unsigned char kind;
-    unsigned char a, b;        // shaped: width, height. shapeless: ingredient count, -. transmute: min, max material count
+    unsigned char a, b;        // shaped: width, height. shapeless: ingredient count, -. transmute: min, max material count.
+                               // book cloning: the generations that may be copied, min and max. map extending: 3, 3
     unsigned char extra;       // transmute: 1 = the material count is added to the result's count
-    unsigned short ing[9];     // shaped: row by row. shapeless: the ingredients. transmute: input, material
-    unsigned short result;     // item id; transmute: 0 = the input's own item
+    // shaped and map extending: row by row. shapeless: the ingredients. transmute: input, material. dye: target, dye.
+    // imbue: source, material. banner duplicate: banner. book cloning: source, material. firework rocket: shell, fuel,
+    // star. firework star: the shapes by FireworkExplosion.Shape id, trail, twinkle, fuel, dye. firework star fade:
+    // target, dye. shield decoration: banner, target. decorated pot: back, left, right, front. Then kNoIngredient.
+    unsigned short ing[9];
+    unsigned short result;     // item id; transmute and map extending: 0 = the input's own item
     unsigned char count;
     unsigned char patch;       // the result's components: index into kPatchFirst + 1, 0 = none
 };
@@ -2108,7 +2219,7 @@ struct Cooking {
         o.append(f"inline constexpr unsigned kCraftingCount = {len(b['crafting'])};\n"
                  f"inline constexpr Crafting kCrafting[kCraftingCount] = {{\n")
         for name, kind, a, bb, extra, ing, item, count, patch in b["crafting"]:
-            cells = ", ".join("kNoIngredient" if i == 0xFFFF else str(i) for i in ing)
+            cells = ", ".join("kNoIngredient" if i == 0xFFFF else str(i) for i in ing + [0xFFFF] * (9 - len(ing)))
             o.append(f"    {{{kind}, {a}, {bb}, {extra}, {{{cells}}}, {item}, {count}, {patch}}},  // {name}\n")
         o.append(f"}};\n\ninline constexpr unsigned kCookingCount = {len(b['cooking'])};\n"
                  f"inline constexpr Cooking kCooking[kCookingCount] = {{\n")
@@ -2164,6 +2275,7 @@ struct Cooking {
                  f"inline constexpr unsigned short kSmithingSlots[3] = {{{slots['smithing_template']}, {slots['smithing_base']}, "
                  f"{slots['smithing_addition']}}};\n\n")
         o.append(stations)
+        o.append(self.dye_tables())
         o.append("}  // namespace proto::gen::recipe\n")
 
         # ClientboundUpdateRecipesPacket: Map<ResourceKey<RecipePropertySet>, RecipePropertySet>

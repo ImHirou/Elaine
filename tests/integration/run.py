@@ -16879,6 +16879,54 @@ def crafter_crafts_what_its_grid_makes(srv: Server):
     assert a.window["slots"][0] is None and a.window["slots"][45] is None, (a.window["slots"][0], a.window["slots"][45])
 
 
+@test()
+def a_banner_copy_leaves_the_banner_it_copies(srv: Server):
+    """BannerDuplicateRecipe: a banner with patterns and one of its colour without make a copy of the first, and the
+    first is left (Recipe.getRemainingItems) - in its cell of a crafting table's grid, and thrown out of a crafter
+    after the copy. (Compared with vanilla: container_probe's banner_copy, block_probe's crafter.)"""
+    a = wet_start(srv)
+    y = -60
+    table = (8, y, 10)
+    setblock(a, table, "crafting_table")
+    layers = varint(1) + varint(1) + varint(14)      # BannerPatternLayers: one layer - a pattern (holder: id + 1), red
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kWhiteBanner"], 2, {"kBannerPatterns": layers}))
+    give(a, 37, I["kWhiteBanner"])
+    settle(a)
+    click(a, table, 1, seq=1)
+    collect(a)
+    w = a.window
+    assert w and w["type"] == "kCrafting", w
+    patterned = w["slots"][37]
+    assert patterned[0] == I["kWhiteBanner"] and patterned[1] == 2 and patterned[2].get("kBannerPatterns"), patterned
+    one = (patterned[0], 1, patterned[2])
+    menu_click(a, 37, 0, PICKUP)                     # both onto the cursor, one into the grid, the other back
+    menu_click(a, 1, 1, PICKUP)
+    menu_click(a, 37, 0, PICKUP)
+    menu_click(a, 38, 0, PICKUP)                     # and the plain banner
+    menu_click(a, 5, 0, PICKUP)
+    settle(a)
+    assert w["slots"][0] == one, w["slots"][0]
+    menu_click(a, 0, 0, PICKUP)
+    settle(a)
+    assert a.cursor == one, a.cursor
+    assert w["slots"][1] == one and w["slots"][5] is None and w["slots"][0] is None, w["slots"][:6]
+    close_window(a)
+    settle(a)
+
+    # A crafter: the copy first, then the banner it was made of, before it.
+    crafter = (12, y, 12)
+    setblock(a, crafter, 'crafter[orientation=east_up]{Items:[{Slot:0b,id:"minecraft:white_banner",count:1,components:'
+                         '{"minecraft:banner_patterns":[{pattern:"minecraft:stripe_bottom",color:"red"}]}},'
+                         '{Slot:4b,id:"minecraft:white_banner",count:1}]}')
+    setblock(a, (12, y + 1, 12), "redstone_block")
+    step_game(a, 5)
+    settle(a)
+    banners = items_of(a, "kWhiteBanner")
+    assert len(banners) == 2 and all(b.data[D_ITEM][1][1] == 1 and b.data[D_ITEM][1][2].get("kBannerPatterns") for b in banners), \
+        [b.data[D_ITEM][1] for b in banners]
+    assert "white_banner" not in tag_of(a, crafter, "Items")      # one of each was used
+
+
 @test(random_tick_speed=4096, simulation_distance=2)
 def a_pitcher_crop_grows(srv: Server):
     """The pitcher crop: a pod on farmland is one block until its third age and two from there, grows no

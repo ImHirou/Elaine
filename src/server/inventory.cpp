@@ -397,7 +397,7 @@ ItemStack Menu::safe_take(i32 slot, u32 amount, u32 max_amount, const Ctx& cx) {
 // three of these.
 void Menu::grid_changed(const Ctx& cx) {
     const bool table = kind_ == Kind::kCrafting;
-    ItemStack made = table ? item::craft(table_, 3, 3) : item::craft(craft, 2, 2);
+    ItemStack made = table ? item::craft(table_, 3, 3, cx.w) : item::craft(craft, 2, 2, cx.w);
     (table ? table_result_ : result_) = made;
     remote_is(0, made);
     cx.fx.push_back(Effect::set_slot(container_id(), next_state_id(), std::move(made)));
@@ -465,12 +465,17 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
         return;
     }
     if (kind_of(slot) != SlotKind::kResult) return;
+    // ResultSlot.checkTakeAchievements: "carried.onCraftedBy(player, removeCount)" - a map that was made larger becomes
+    // that map. (Nothing else of it is done here: statistics, the recipes a player has used.)
+    if (taken && !taken->empty() && cx.w) cx.w->crafted(cx.w->game, *taken);
     const bool table = kind_ == Kind::kCrafting;
     ItemStack* grid = table ? table_ : craft;
-    const u32 n = table ? 9 : 4;
-    // getRemainingItems(input) is asked before anything is removed.
-    u32 remainder[9];
-    for (u32 k = 0; k < n; ++k) remainder[k] = grid[k].empty() ? 0 : item::crafting_remainder(grid[k].item());
+    const u32 side = table ? 3 : 2, n = side * side;
+    // getRemainingItems(input) - of the recipe the grid makes, looked up again - is asked before anything is removed.
+    u32 recipe = item::kNoRecipe;
+    item::craft(grid, side, side, cx.w, &recipe);
+    ItemStack remainder[9];
+    item::remaining(grid, side, side, recipe, remainder);
     // In the order of the positioned input: row by row. (Cells outside it are empty.)
     for (u32 k = 0; k < n; ++k) {
         ItemStack& cell = grid[k];
@@ -479,13 +484,13 @@ void Menu::on_take(i32 slot, const Ctx& cx, ItemStack* taken) {
             if (cell.empty()) cell = {};
             grid_changed(cx);
         }
-        if (!remainder[k]) continue;
-        ItemStack left(remainder[k], 1);
+        ItemStack& left = remainder[k];
+        if (left.empty()) continue;
         if (cell.empty()) {
             cell = std::move(left);
             grid_changed(cx);
-        } else if (same_item_same_components(cell, left)) {
-            cell.grow(1);
+        } else if (same_item_same_components(cell, left)) {  // "replacement.grow(itemStack.getCount())"
+            cell.grow(left.count());
             grid_changed(cx);
         } else if (!inv.add(-1, left, cx.creative)) {
             cx.fx.push_back(Effect::drop(std::move(left), false, true));
@@ -664,9 +669,18 @@ ItemStack Menu::quick_move(i32 slot, const Ctx& cx) {
                 moved = move_to(stack, 0, 2, false, cx);
             break;
         case Kind::kCrafting:
-            if (slot == 0)
+            if (slot == 0) {
+                // CraftingMenu.quickMoveStack: "stack.getItem().onCraftedBy(stack, player)" before it moves (a map
+                // that was made larger becomes that map). InventoryMenu's does not: its grid makes no such map.
+                if (cx.w) cx.w->crafted(cx.w->game, stack);
                 moved = move_to(stack, base, end, true, cx);
-            else if (slot < base)
+                // "slot.onQuickCraft(stack, clicked)": ResultSlot.checkTakeAchievements(clicked) - the copy made
+                // before, which is marked still: a map made larger is made once more, of the copy that is thrown away.
+                if (moved && cx.w) {
+                    ItemStack copy = clicked;
+                    cx.w->crafted(cx.w->game, copy);
+                }
+            } else if (slot < base)
                 moved = move_to(stack, base, end, false, cx);
             else  // into the grid first, then to the other half of the inventory
                 moved = move_to(stack, 1, base, false, cx) ||
@@ -1216,7 +1230,7 @@ static i32 crafter_data(const Chest& crafter, u32 i) { return i < 9 ? (crafter.d
 
 void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
     c_ = c;
-    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3);
+    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3, c.world);
     const i32 n = slot_count();
     ItemView items[menu_slot::kMax];
     for (i32 slot = 0; slot < n; ++slot) {
@@ -1274,7 +1288,7 @@ void Menu::send_all(base::ByteBuf& out, i32 threshold, const Containers& c) {
 void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) {
     c_ = c;
     Sync& s = sync();
-    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3);
+    if (crafter()) shown_ = item::craft(c.chest[0], 3, 3, c.world);
     const i32 n = slot_count();
     for (i32 slot = 0; slot < n; ++slot) {
         const ItemStack& now = at(slot);

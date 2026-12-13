@@ -5,13 +5,11 @@
 // the rules are vanilla's (26.3): RecipeManager.getRecipeFor - the first recipe, in id order, that
 // matches -, CraftingInput (the grid without its empty border), ShapedRecipePattern.matches (as
 // laid out, or mirrored), ShapelessRecipe.matches (every ingredient gets a cell of its own),
-// TransmuteRecipe (one input, some material; the result keeps the input's components).
-//
-// Not here: the recipe kinds that compute their result from components - dyed armour, banner
-// copies, book copies, fireworks, map extending, repairing, shield decoration, tipped arrows,
-// decorated pots (crafting_special_* and friends: 31 of the 1266 crafting recipes). A grid that
-// holds one of those makes nothing. And brewing. (Stonecutting and
-// smithing are item/stations.hpp, with what the other menus without a block entity make.)
+// TransmuteRecipe (one input, some material; the result keeps the input's components) - and the
+// recipes that work their result out from what lies in the grid, each as its class does (DyeRecipe,
+// ImbueRecipe, BannerDuplicateRecipe, BookCloningRecipe, the three of fireworks, MapExtendingRecipe,
+// RepairItemRecipe, ShieldDecorationRecipe, DecoratedPotRecipe: 31 of the 1266 crafting recipes).
+// (Stonecutting and smithing are item/stations.hpp, with what the other menus without a block entity make.)
 //
 // Lookup cost is what matters: a grid is matched on every change of it (a click), a furnace asks
 // for its recipe every tick it burns. So: cooking is one table load per item; crafting walks
@@ -82,9 +80,25 @@ inline bool is_fuel(const ItemStack& s) { return fuel_ticks(s) != 0; }
 // (a bucket for a lava bucket); 0 = nothing.
 inline u32 crafting_remainder(u32 item) { return world::item_info(item).remainder; }
 
+// What crafting asks of the level it is done in: MapExtendingRecipe extends only a map whose data the server has
+// (MapItem.getSavedData) and that is not yet as large as a map gets. Without it (nullptr) no map is extended.
+struct CraftWorld {
+    void* game = nullptr;
+    bool (*map_facts)(void* game, const ItemStack& map, u8& scale, bool& locked) = nullptr;
+};
+
+inline constexpr u32 kNoRecipe = ~0u;
+
 // RecipeManager.getRecipeFor(RecipeType.CRAFTING, CraftingInput.of(width, height, grid)) and
 // Recipe.assemble: what the grid - `width` x `height` cells, row by row - makes. Empty when no
-// recipe matches.
-ItemStack craft(const ItemStack* grid, u32 width, u32 height);
+// recipe matches. `recipe`: which one matched (for remaining), else kNoRecipe.
+ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* world = nullptr, u32* recipe = nullptr);
+
+// Recipe.getRemainingItems of `recipe` (as craft found it for this grid): what each cell leaves behind when one of
+// it is used, by cell (`out`: width x height). Mostly the item's crafting remainder (CraftingRecipe.
+// defaultCraftingReminder: a bucket of a milk bucket); BannerDuplicateRecipe's leaves the banner with patterns,
+// BookCloningRecipe's the book that was copied. kNoRecipe: a copy of every cell, as ResultSlot.getRemainingItems
+// has it where the grid makes nothing.
+void remaining(const ItemStack* grid, u32 width, u32 height, u32 recipe, ItemStack* out);
 
 }  // namespace item
