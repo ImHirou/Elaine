@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What the jar's loot tables put into a container: LootTable.fill of every table of the type `chest`, for a
-// run of seeds - the golden data of tests/unit/loot_test.cpp (`mcgen.py worldgen golden`, the file `loot`).
+// run of seeds - the golden data of tests/unit/chest_loot_test.cpp (`mcgen.py worldgen golden`, the file `loot`).
+// ...and of the type `archaeology`, the tables of what a brush brings out: the game takes one stack of what such
+// a table makes and fills nothing with it, but the generator makes a row of each beside the containers'
+// (gen_mining.CONTAINER_TYPES), and run this way a row is held to its table like any other.
 //
 // A table is run as RandomizableContainer.unpackLootTable runs it, by a source made of the seed
 // (LootContext.Builder.withOptionalRandomSeed), into a container of 27 empty slots - but without a place:
@@ -94,7 +97,8 @@ final class WorldgenLoot {
 
         Map<String, LootTable> tables = new TreeMap<>();
         lookup.lookupOrThrow(Registries.LOOT_TABLE).listElements().forEach(h -> {
-            if (h.value().getParamSet() == LootContextParamSets.CHEST) tables.put(h.key().identifier().toString(), h.value());
+            if (h.value().getParamSet() == LootContextParamSets.CHEST || h.value().getParamSet() == LootContextParamSets.ARCHAEOLOGY)
+                tables.put(h.key().identifier().toString(), h.value());
         });
         String texts = System.getenv("WORLDGEN_TEXTS");
         PrintWriter text = texts == null ? null : new PrintWriter(Path.of(texts).resolve("loot.txt").toFile(), StandardCharsets.UTF_8);

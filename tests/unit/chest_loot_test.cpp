@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a container's loot table puts into it, against the jar: tests/unit/data/worldgen_loot.bin is
-// LootTable.fill of every table of the type `chest`, for a run of seeds
-// (tools/mcgen/extract/WorldgenLoot.java, `WORLDGEN_GOLDEN=loot mcgen.py worldgen golden --emit`) -
-// per seed a number made of the 27 slots as text. LOOT_TEXTS=<directory> in the environment writes
-// the texts of this side to <directory>/loot.txt, as the script writes its own with WORLDGEN_TEXTS.
+// LootTable.fill of every table of the type `chest` - and `archaeology`: what a brush brings out, a row of the
+// generator like a container's - for a run of seeds (tools/mcgen/extract/WorldgenLoot.java,
+// `WORLDGEN_GOLDEN=loot mcgen.py worldgen golden`, then its loot.bin copied here: `--emit` copies every file
+// of the golden directory, as old as each is) - per seed a number made of the 27 slots as text. LOOT_TEXTS=<directory> in the
+// environment writes the texts of this side to <directory>/loot.txt, as the script writes its own with WORLDGEN_TEXTS.
 #include <gtest/gtest.h>
 
 #include <cstdio>
