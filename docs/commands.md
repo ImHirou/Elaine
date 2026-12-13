@@ -37,7 +37,7 @@ build/release/elaine --online-mode=false --server-port=25565   # run; any server
                                                            # that rule too - how many of a hundred must sleep for a night to pass)
                                                            # (`gamemode` and `force-gamemode`: what a newcomer is, and whether
                                                            # everyone who joins is; creative unless it is set)
-                                                           # (and `random-tick-speed`, `advance-time`, `advance-weather`, `water-source-conversion`,
+                                                           # (and `random-tick-speed`, `advance-time`, `advance-weather`, `spawn-mobs`, `spawn-monsters`, `water-source-conversion`,
                                                            # `lava-source-conversion` and `tick-rate`: game rules, and what
                                                            # `/tick rate` begins at, in vanilla)
                                                            # (`generation-cache-mb`: how much of what the generator made beyond

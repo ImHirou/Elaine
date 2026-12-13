@@ -113,6 +113,10 @@ bool set_key(Settings& s, std::string_view k, std::string_view v, std::string& e
         ok = parse_bool(v, s.advance_time);
     else if (k == "advance-weather")
         ok = parse_bool(v, s.advance_weather);
+    else if (k == "spawn-mobs")
+        ok = parse_bool(v, s.spawn_mobs);
+    else if (k == "spawn-monsters")
+        ok = parse_bool(v, s.spawn_monsters);
     else if (k == "water-source-conversion")
         ok = parse_bool(v, s.water_source_conversion);
     else if (k == "lava-source-conversion")

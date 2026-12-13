@@ -188,7 +188,7 @@ def run_vanilla(exe: str, seed: int, cases: list) -> dict:
 def run_ours(exe: str, seed: int, cases: list) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix="map-probe-"))
     log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=10",
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--spawn-mobs=false", "--view-distance=10",
                              "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}"],
                             stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
     try:

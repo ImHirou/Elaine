@@ -8,7 +8,7 @@ rest of the goal mobs are entered by family from here. Whoever enters the next m
 The plan the port is written by, from the 26.3 jar: what a mob thinks with, in which order, where that is kept, and
 how it is held to vanilla. A part that is built keeps its paragraph as its rule; what building it shows to be
 otherwise is changed here in the same commit, and what is done moves to `docs/status.md`. The pathfinder and the navigation are `docs/conventions/pathfinding.md`; how a body moves is
-`physics.md`; natural spawning is another area, and has no file yet.
+`physics.md`; natural spawning - that a mob comes by itself, and what it is made as in a group - is `spawning.md`.
 
 ## What vanilla has
 
@@ -490,7 +490,7 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    (`interact.cpp`); variants and sound variants; a chicken's fall and its eggs. Each of the five is still "in
    part": leashes and footsteps (every mob's), a pig's saddle, a chicken's jockey, lightning, a brown
    mooshroom's flower, a variant off a spawn egg's components - `gen_mobs.PORTED_MOBS` has each method with a
-   word. Natural spawning is another area.
+   word. Natural spawning is another area (`spawning.md`).
 6. **Monsters**: *the core and the four that bring a mechanism are done* - the target goals
    (`NearestAttackableTargetGoal`, `HurtByTargetGoal`), melee, `mob_attack`, the sun; the zombie (a baby, what it
    is made with), the creeper (its fuse and its blast), the spider (the wall climber, out of `OWN_MOVEMENT`), the

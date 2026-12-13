@@ -148,7 +148,7 @@ MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
 MOBS_DONE: set[str] = set()
 MOBS_PART = {
-    "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows. Cannot be leashed yet, and does not spawn by itself.",
+    "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows. Cannot be leashed yet.",
     "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning does not change it yet.",
     "pig": "Walks, strolls, follows a carrot, breeds. Cannot be saddled or ridden yet.",
     "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
@@ -490,6 +490,8 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
     out.append({"id": "mobs", "title": "Mobs",
                 "summary": "Every mob of the game. A mob is done when it does everything vanilla's does. The first five "
                            "think - cows, mooshrooms, pigs, sheep and chickens find their way as a vanilla server's do, "
-                           "node for node, walk it step for step, breed and answer a hand - and none is done yet.",
+                           "node for node, walk it step for step, breed and answer a hand - and none is done yet. "
+                           "A mob that thinks spawns by itself as vanilla's do: monsters in the dark up to the cap, "
+                           "animals on grass, and the herds a new chunk is made with.",
                 "groups": mobs(game)})
     return {"version": version, "areas": out}

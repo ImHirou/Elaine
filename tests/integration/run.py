@@ -93,12 +93,14 @@ class Server:
         # whenever chance has it, and what a scenario is told must not depend on when.
         # Nor does a player heal by itself (@test(natural_health_regeneration="true")): a health that a
         # scenario reads is the one a hit left, however many loops the server has had since.
+        # Nor do mobs spawn by themselves (@test(spawn_mobs="true")): a sheep that walks into a scenario is
+        # no part of it.
         # A flat world unless a scenario asks for terrain (the server's default, as vanilla's): what most
         # scenarios stand on and count is the flat world's ground.
         opts = {"server-ip": "127.0.0.1", "server-port": self.port, "online-mode": "false", "debug": "true",
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
                 "level-type": "minecraft:flat", "random-tick-speed": 0, "tick-rate": TICK_RATE,
-                "natural-health-regeneration": "false"}
+                "natural-health-regeneration": "false", "spawn-mobs": "false"}
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
         self.tick = 1.0 / float(opts["tick-rate"])   # seconds a tick
@@ -775,6 +777,47 @@ def potent_sulfur_of_a_spring_is_kept():
         srv = Server(EXE, world=world)
         assert "a new" not in srv.read_log(), srv.read_log()
         assert look("Alice", False) == kind
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test(heavy=True)
+def a_new_chunk_has_its_animals():
+    """A chunk is generated with animals (NaturalSpawner.spawnMobsForChunkGeneration): which, how many and where
+    is drawn from the seed and the chunk's place, so the herd is vanilla's - these seven cows were recorded on a
+    vanilla server in a world of this seed (tools/vanilla/structure_probe.py herds), each where it is here. They
+    are made when the chunk first ticks, in a game that stands still too, and once: the world comes back with
+    the same seven, and with none beside them."""
+    world = tempfile.mkdtemp(prefix="world-herd-")
+    at = (355, -1219)
+    herd = [(346.0, 64.0, -1198.0), (347.0, 64.0, -1197.0), (347.0, 64.0, -1197.0), (350.0, 64.0, -1196.0),
+            (355.0, 63.0, -1220.0), (355.0, 63.0, -1218.0), (356.0, 63.0, -1220.0)]
+    srv = None
+    try:
+        def look(name: str, new: bool) -> list:
+            srv.console("tick freeze")
+            srv.wait_log("The game is frozen")
+            c = srv.client()
+            j = join(c, name)
+            c.send("player_loaded")
+            if new:   # (who comes back stands where it stood)
+                c.send("move_player_pos", struct.pack(">dddB", at[0] + 0.5, 200.0, at[1] + 0.5, 0))
+            c.sync_chunks(j["view"], (at[0] >> 4, at[1] >> 4))
+            collect(c, ticks=4)
+            # (A view of two chunks shows what is within 32 blocks; the herd is nearer.)
+            return sorted(e.pos for e in of_type(c, "kCow").values() if math.hypot(e.pos[0] - at[0], e.pos[2] - at[1]) <= 30)
+
+        args = {"level_type": "minecraft:normal", "level_seed": 20261123, "generate_structures": "false", "spawn_mobs": "true"}
+        srv = Server(EXE, world=world, **args)
+        assert look("Alice", True) == herd
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world, spawn_mobs="true")
+        assert look("Alice", False) == herd
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
     finally:
@@ -18626,6 +18669,110 @@ def monster_start(srv: Server, night: bool = True) -> Client:
     settle(a)
     step_game(a, 24)
     return a
+
+
+MONSTERS_THAT_SPAWN = ("kZombie", "kSkeleton", "kSpider", "kCreeper")
+ANIMALS_THAT_SPAWN = ("kSheep", "kPig", "kChicken", "kCow")
+
+
+@test(spawn_mobs="true")
+def mobs_spawn_by_themselves(srv: Server):
+    """Natural spawning (NaturalSpawner): by night monsters come up in the dark, more than 24 blocks from
+    everybody, until there are seventy of them to the 289 chunks about a player - a cap that the tick which
+    reaches it may overshoot by a pack or two; by day none does, and on one tick in four
+    hundred the animals of the plain spawn on its grass, ten of them. Only what has a mind and its rules
+    entered: the slimes and endermen of the list are drawn and make nothing. The game rules spawn_mobs
+    and spawn_monsters, and peace. Ticks are counted: the game stands still and is stepped."""
+    a = srv.client()
+    join(a, "Alice", view=10)   # every chunk a mob may spawn in is one she is shown: within eight of hers
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    run_command(a, "difficulty normal")
+    rule = "gamerule minecraft:spawn_mobs"
+    assert run_command(a, rule)["said"] == [tr("commands.gamerule.query", "spawn_mobs", "true")]
+
+    def count(kinds: tuple) -> int:
+        return sum(len(of_type(a, kind)) for kind in kinds)
+
+    def clear() -> None:
+        """Nothing spawns, and what did is gone - its death played out."""
+        assert run_command(a, rule + " false")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "false")]
+        run_command(a, "kill @e[type=!player]")
+        step_game(a, 24)
+        run_command(a, "kill @e[type=!player]")     # (what it left lying)
+        settle(a)
+        assert count(MONSTERS_THAT_SPAWN + ANIMALS_THAT_SPAWN) == 0
+
+    # (An animal that spawned before the game stood still is none of the scenario's.)
+    clear()
+    assert run_command(a, rule + " false")["said"] == [failure(tr("commands.gamerule.not_set", "spawn_mobs", "false"))]
+
+    # ---- midnight: monsters, where it is dark - on the grass of the flat world, not near Alice.
+    run_command(a, "time set 18000")
+    assert run_command(a, rule + " true")["said"] == [tr("commands.gamerule.set", "spawn_mobs", "true")]
+    x, y, z = SPAWN
+    for tick in range(40):
+        step_game(a, 1)
+        if count(MONSTERS_THAT_SPAWN):
+            break
+    first = [e for kind in MONSTERS_THAT_SPAWN for e in of_type(a, kind).values()]
+    assert first, "no monster in forty ticks of a night"
+    for e in first:
+        # (Made this tick, and ticked once since: it may have taken a step.)
+        assert math.dist(e.pos, (x, y, z)) > 23.0 and abs(e.pos[1] - -60.0) < 0.01, e.pos
+    step_game(a, 60)
+    monsters = {kind: len(of_type(a, kind)) for kind in MONSTERS_THAT_SPAWN}
+    # MobCategory.MONSTER: seventy - and the last pack, and whoever stands in a chunk whose middle is over 128
+    # blocks from her: those count for the world's cap and not for hers, which is the one asked chunk by chunk.
+    assert 70 <= sum(monsters.values()) <= 80, monsters
+    assert all(monsters.values()), monsters                   # of each: 100, 90, 100 and 100 of the plain's 515
+    assert count(ANIMALS_THAT_SPAWN) == 0                     # (no tick of theirs was among these)
+    step_game(a, 40)
+    assert 70 <= count(MONSTERS_THAT_SPAWN) <= 80             # ...and no more: the cap holds
+
+    # ---- noon: no monster under the sky; the animals' tick - one in four hundred - fills their cap of ten.
+    clear()
+    run_command(a, "time set 6000")
+    run_command(a, rule + " true")
+
+    def animals_tick() -> None:
+        """Over the next tick whose game time is a multiple of four hundred."""
+        (said,) = run_command(a, "time query gametime")["said"]
+        step_game(a, 400 - int(said["with"][0]) % 400 + 1)
+
+    animals_tick()
+    animals = {kind: len(of_type(a, kind)) for kind in ANIMALS_THAT_SPAWN}
+    assert 10 <= sum(animals.values()) <= 16, animals
+    assert count(MONSTERS_THAT_SPAWN) == 0
+    for kind in ANIMALS_THAT_SPAWN:
+        for e in of_type(a, kind).values():
+            assert abs(e.pos[1] - -60.0) < 0.01, e.pos
+    animals_tick()
+    assert 10 <= count(ANIMALS_THAT_SPAWN) <= 16               # ...and no more the next time: the cap holds
+
+    # ---- spawn_monsters: the night without them. And peace: the same.
+    clear()
+    run_command(a, "time set 18000")
+    monsters_rule = "gamerule minecraft:spawn_monsters"
+    assert run_command(a, monsters_rule)["said"] == [tr("commands.gamerule.query", "spawn_monsters", "true")]
+    assert run_command(a, monsters_rule + " false")["said"] == [tr("commands.gamerule.set", "spawn_monsters", "false")]
+    run_command(a, rule + " true")
+    step_game(a, 60)
+    assert count(MONSTERS_THAT_SPAWN) == 0
+    assert run_command(a, monsters_rule + " true")["said"] == [tr("commands.gamerule.set", "spawn_monsters", "true")]
+    run_command(a, "difficulty peaceful")
+    step_game(a, 60)
+    assert count(MONSTERS_THAT_SPAWN) == 0
+    run_command(a, "difficulty normal")
+    step_game(a, 20)
+    assert count(MONSTERS_THAT_SPAWN) > 0
+
+    # ---- spawn_mobs: nothing at all.
+    clear()
+    step_game(a, 40)
+    assert count(MONSTERS_THAT_SPAWN + ANIMALS_THAT_SPAWN) == 0
 
 
 @test()

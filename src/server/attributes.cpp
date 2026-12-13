@@ -152,13 +152,17 @@ void Game::refresh_pending_attributes() {
 // Mob.finalizeSpawn, of what it does to attributes: the bonus on how far a mob follows. (Run for
 // a mob that is made without a tag - /summon without one, a spawn egg - and not for one that is
 // loaded: SummonCommand.createEntity, EntityType.create.)
-void Game::finalize_spawn(u32 slot) {
+// `group`: what the mobs that spawn together share (SpawnGroupData) - null for one that is made alone.
+void Game::finalize_spawn(u32 slot, SpawnGroup* group) {
     const u32 row = ents_.by_slot(slot);
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
-    finalize_animal(row);  // (the finalizeSpawn of its class - a variant, a sheep's colour - before Mob's)
+    SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
+    if (!group) group = &alone;
+    // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)
+    finalize_animal(row, *group);
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
-    // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow.)
-    if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now);
+    // (...and of a monster's, behind Mob's: a zombie's young and its attributes, a skeleton's bow, a spider's effect.)
+    if (const u32 now = ents_.by_slot(slot); now != kNone) finalize_monster(now, *group);
 }
 
 // LivingEntity.setSprinting: the flag, and "speed.removeModifier(SPRINTING_MODIFIER_ID); if

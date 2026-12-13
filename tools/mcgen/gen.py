@@ -34,6 +34,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       gives (gen_experience.py)
   mobs.hpp            what a mob's pathfinder reads: path types and what each costs an entity type, and a block
                       state's (state_path.bin, state_floor.bin) (gen_mobs.py)
+  spawning.hpp        what natural spawning reads: the categories, an entity type's rule and what its classes say
+                      of a place, what a biome spawns, and a block state's part (state_spawn.bin) (gen_spawning.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -67,6 +69,7 @@ import gen_commands
 import gen_game
 import gen_mining
 import gen_physics
+import gen_spawning
 import gen_worldgen
 import mcgen
 from mcgen import ROOT, die, javap, jar_for, vdir, version_info
@@ -3518,6 +3521,11 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
                                 flatten_tags(data.tags("item"), item_ids, "minecraft:item"), cfloat32, data,
                                 flatten_tags(data.tags("worldgen/biome"), {n: i for i, n in enumerate(data.entries("worldgen/biome"))},
                                              "minecraft:worldgen/biome")))
+    tables.update(gen_spawning.emit(hdr, version, game, static_regs, flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
+                                    flatten_tags(data.tags("worldgen/biome"),
+                                                 {n: i for i, n in enumerate(data.entries("worldgen/biome"))}, "minecraft:worldgen/biome"),
+                                    cfloat32, data))
+    stats.update(tables.pop("_stats"))
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))
@@ -3590,6 +3598,7 @@ def print_stats(out: Path, stats: dict) -> None:
           f"{stats['smithing']} smithing recipes ({stats['recipes_skipped']} of other kinds left out), "
           f"{stats['materials']} block materials, {stats['shapes_grid']} collision grids, "
           f"{stats['movers']} entity types that move, packet ids from {stats['packets']}")
+    print(f"mcgen: {stats['spawning']}")
     changed = stats["changed"]  # the rest was left as it was, so nothing that includes it is rebuilt
     print(f"mcgen: {len(changed)} of {stats['files']} files changed" + (f": {', '.join(changed)}" if changed else ""))
 

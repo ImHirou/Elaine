@@ -132,6 +132,7 @@ Chunk& Dimension::adopt(LoadedChunk& lc) {
         std::memcpy(c->keep.bytes, from.keep.bytes, from.keep.len);
     }
     c->post_listed = false;
+    c->spawn_listed = false;
     if (from.post_process.len) {
         c->post_process.bytes = static_cast<u8*>(std::malloc(from.post_process.len));
         if (UNLIKELY(!c->post_process.bytes)) std::abort();
@@ -185,6 +186,10 @@ void Dimension::status_changed(Chunk& c) {
     // ChunkMap.prepareTickingChunk: what generation left to do in the chunk is done - by the game,
     // which is handed the chunk (to_post_process) - and, ServerLevel.startTickingChunk, the ticks
     // it was loaded with count from now (LevelChunk.unpackTicks: the blocks', then the fluids').
+    if (c.ticking && c.spawn_pending && !c.spawn_listed) {
+        c.spawn_listed = true;
+        spawn_.push_back(&c);
+    }
     if (c.block_ticking()) {
         if (c.post_process.len && !c.post_listed) {
             c.post_listed = true;
@@ -360,6 +365,7 @@ void Dimension::unload(Chunk& c) {
     std::erase(ready_, &c);
     std::erase(stopped_, &c);
     if (c.post_listed) std::erase(post_process_, &c);
+    if (c.spawn_listed) std::erase(spawn_, &c);
     DCHECK(std::none_of(changes_.begin(), changes_.end(), [&](const BlockChange& b) { return b.chunk == &c; }));
     DCHECK(!c.light_listed);
     light_.unload_chunk(c);

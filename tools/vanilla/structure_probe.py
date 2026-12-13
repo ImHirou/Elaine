@@ -11,6 +11,7 @@
     structure_probe.py attempts <exe> <vanilla.json>                      # what src/worldgen would try to start, chunk by chunk
     structure_probe.py window <exe> <vanilla.json> <x,z> [--radius=8]     # around a chunk that differs: src/worldgen against the jar's classes
     structure_probe.py locate [-k WORD]... [--places=X:Y:Z,...] <exe>     # `/locate structure` on both servers, their answers
+    structure_probe.py herds [--places=X:Y:Z,...] [--keep=FILE | --theirs=FILE] <exe>   # the animals new chunks are made with, on both
 
 feature_probe.py with the world's structures in it (WorldOptions.generateStructures): the same
 world written by hand, the same flight recording, the same replay of the server's order - see
@@ -61,6 +62,11 @@ stand - and compares the two with each other, chunk by chunk, and each with the 
 two the same: src/worldgen does there what the game's code does in that order, and what the server
 has otherwise is the server's. The two apart: src/worldgen is wrong, and the chunk that differs first
 is where.
+
+`herds` compares the animals chunks are generated with (NaturalSpawner.spawnMobsForChunkGeneration;
+docs/conventions/spawning.md): both servers in a world of the seed without structures, the game frozen,
+a bot sent to a dozen places - what it is shown there of the types our server makes, each with its place
+and the way it looks, must be the same.
 
 `locate` asks both servers where the nearest of every structure and of every tag of structures is,
 from a few places far apart: a player who is an operator is taken there and types `/locate
@@ -744,7 +750,7 @@ def locate(exe: str, seed: int, words: list[str], places: list[tuple[int, int, i
     t1 = time.time()
     tmp = Path(tempfile.mkdtemp(prefix="structure-probe-"))
     log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=2",
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--spawn-mobs=false", "--view-distance=2",
                              "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}"],
                             stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
     try:
@@ -774,6 +780,133 @@ def locate(exe: str, seed: int, words: list[str], places: list[tuple[int, int, i
     found = sum("commands.locate.structure.success" in answer for answer in theirs.values())
     print(f"{len(theirs)} searches from {len(places)} places ({found} found something on vanilla; vanilla {t1 - t0:.0f} s, ours {time.time() - t1:.0f} s): "
           + (f"{len(differ)} answers DIFFER" if differ else "every answer the same"))
+    return 1 if differ or proc.returncode != 0 else 0
+
+
+# ---- herds: the animals a chunk is generated with (NaturalSpawner.spawnMobsForChunkGeneration), on both servers.
+# The game stands still, so each is where it was put; a bot is sent from place to place, and what it is shown
+# of the types our server makes in the chunks about it is compared - type, place and the way it looks, which
+# is the draw behind its place. (What a mob is made as - its colour, its young - is another random's.)
+# Where the seed has herds of what our server makes (found by asking ours; both servers are asked about all that
+# stands near each): a bot's view of two chunks shows it what is within 32 blocks, and what is within 30 is compared.
+HERD_PLACES = [(-1576, 200, -1202), (-1140, 200, -1170), (-1148, 200, -844), (-806, 200, -1171), (-844, 200, -1247), (-794, 200, -370),
+               (-765, 200, 817), (-742, 200, 1209), (-372, 200, -805), (3, 200, -1180), (37, 200, -1205), (53, 200, -760),
+               (18, 200, 1169), (355, 200, -1219), (406, 200, 787), (820, 200, -395), (830, 200, 1200), (1180, 200, 0),
+               (1253, 200, 828), (1610, 200, 790), (1650, 200, 354)]
+HERD_TYPES = ("kCow", "kPig", "kSheep", "kChicken", "kMooshroom")
+HERD_REACH = 30.0   # blocks, flat, from the bot
+
+
+def herds_seen(bot: Bot, console, places: list[tuple[int, int, int]], quiet: float) -> dict[str, list]:
+    """`console(line)` types on the server's console. By place, the animals shown in the chunks about it."""
+    kinds = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in HERD_TYPES}
+    bot.c.send("player_loaded")   # (a server takes no movement from a client that has not said so)
+    console(f"op {bot.name}")
+    console("tick freeze")
+    raw_pump(bot, 1.0)
+    seen = {}
+    for x, y, z in places:
+        console(f"tp {bot.name} {x} {y} {z}")
+        end = time.time() + 60
+        while time.time() < end and not any(kind == "player_position" for kind, _ in raw_pump(bot, 0.2)):
+            pass
+        # Until the chunks about it have come and nothing more has for a while: they are made, lit and sent, and
+        # what stands in them shown. Then the bot says where it stands, as a client does every second, and is
+        # waited for once more: a vanilla server looks again at what a player may be shown when the player moves
+        # (ChunkMap.move), not when a chunk goes out to it. (With the end of its tick: two positions in one are a kick.)
+        animals, chunks = [], 0
+        for moved in (False, True):
+            if moved:
+                bot.c.send("move_player_pos", struct.pack(">dddB", x + 0.5, float(y), z + 0.5, 0))
+                bot.c.send("client_tick_end")
+            last, begun = time.time(), time.time()
+            while (time.time() - last < quiet or chunks < 25) and time.time() - begun < 180:
+                for kind, data in raw_pump(bot, 0.5):
+                    if kind in ("level_chunk_with_light", "add_entity"):
+                        last = time.time()
+                    chunks += kind == "level_chunk_with_light"
+                    if kind != "add_entity":
+                        continue
+                    r = mc.Reader(data)
+                    r.varint(), r.uuid()
+                    etype, pos = r.varint(), (r.f64(), r.f64(), r.f64())
+                    mc.read_lp_vec3(r)
+                    r.i8()
+                    yaw = r.i8()
+                    if etype in kinds and math.hypot(pos[0] - (x + 0.5), pos[2] - (z + 0.5)) <= HERD_REACH:
+                        animals.append((kinds[etype], *pos, yaw))
+        seen[f"{x} {y} {z}"] = sorted(animals)
+        print(f"{x} {y} {z}: {len(animals)}", flush=True)
+    return seen
+
+
+def herds(exe: str, seed: int, places: list[tuple[int, int, int]], kept: str | None = None) -> int:
+    """`kept`: a file `--keep` wrote - vanilla's part is taken from it, and only ours is asked again."""
+    world = SERVER_DIR / WORLD
+    t0 = time.time()
+    if kept:
+        theirs = {place: [tuple(animal) for animal in animals] for place, animals in json.loads(Path(kept).read_text())["vanilla"].items()}
+        places = [tuple(int(v) for v in place.split()) for place in theirs]
+    else:
+        if world.exists():
+            shutil.rmtree(world)
+        try:
+            write_world(world, seed, pack=None, structures=False)
+            v = Vanilla(WORLD, Path(tempfile.gettempdir()) / "structure_probe_vanilla.log")
+            try:
+                v.until(r"Done \(")
+                bot = Bot(PORT, fresh_name("He"))
+                bot.join()
+                theirs = herds_seen(bot, v.cmd, places, 2.5)
+                bot.c.close()
+            finally:
+                v.stop()
+        finally:
+            shutil.rmtree(world, ignore_errors=True)
+    t1 = time.time()
+    tmp = Path(tempfile.mkdtemp(prefix="structure-probe-"))
+    log = open(tmp / "server.log", "w")
+    proc = subprocess.Popen([str(Path(exe).resolve()), "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=2",
+                             "--config=/nonexistent", f"--level-name={tmp / 'world'}", f"--level-seed={seed}", f"--ops-file={tmp / 'ops.json'}",
+                             "--generate-structures=false"],
+                            stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=tmp)
+    try:
+        end = time.time() + 120
+        while "the world begins at" not in (tmp / "server.log").read_text():
+            if proc.poll() is not None or time.time() > end:
+                raise SystemExit("our server did not start:\n" + (tmp / "server.log").read_text())
+            time.sleep(0.05)
+
+        def console(line: str) -> None:
+            proc.stdin.write((line + "\n").encode())
+            proc.stdin.flush()
+        bot = Bot(OUR_PORT, fresh_name("He"))
+        bot.join()
+        ours = herds_seen(bot, console, places, 1.5)
+        bot.c.close()
+    finally:
+        plat.ask_stop(proc)
+        proc.wait(timeout=60)
+        log.close()
+        if proc.returncode != 0:
+            print((tmp / "server.log").read_text()[-3000:])
+        shutil.rmtree(tmp, ignore_errors=True)
+    differ = 0
+    for place in theirs:
+        a, b = theirs[place], ours[place]
+        if a == b:
+            continue
+        differ += 1
+        print(f"at {place}: {len(a)} on vanilla, {len(b)} on ours")
+        for animal in sorted(set(a) - set(b))[:12]:
+            print(f"  vanilla only: {animal}")
+        for animal in sorted(set(b) - set(a))[:12]:
+            print(f"  ours only:    {animal}")
+    total = sum(len(a) for a in theirs.values())
+    print(f"{total} animals at {len(theirs)} places (vanilla {t1 - t0:.0f} s, ours {time.time() - t1:.0f} s): "
+          + (f"{differ} places DIFFER" if differ else "every one the same"))
+    if keep := next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--keep=")), None):
+        Path(keep).write_text(json.dumps({"seed": seed, "vanilla": theirs, "ours": ours}, indent=1))
     return 1 if differ or proc.returncode != 0 else 0
 
 
@@ -821,6 +954,9 @@ def main() -> int:
     elif len(args) >= 2 and args[0] == "locate":
         places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") else LOCATE_PLACES
         return locate(args[1], seed, words, places)
+    elif len(args) >= 2 and args[0] == "herds":
+        places = [tuple(int(v) for v in place.split(":")) for place in option("places").split(",")] if option("places") else HERD_PLACES
+        return herds(args[1], seed, places, option("theirs"))
     elif len(args) >= 3 and args[0] == "jar":
         record_jar(args[1], args[2])
     elif len(args) >= 3 and args[0] == "diff":

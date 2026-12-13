@@ -254,8 +254,8 @@ PORTED_MOBS = {
     "AgeableMob": {     # server/ageable.cpp
         "class": ENTITY + "AgeableMob",
         "declares": {
-            # (finalizeSpawn: a baby is drawn only into a group that spawns together - natural spawning's.)
-            "finalizeSpawn": "elsewhere", "getBreedOffspring": "engine", "mobInteract": "ported",
+            # (finalizeSpawn: a baby is drawn only into a group that spawns together - Game::finalize_animal's end.)
+            "finalizeSpawn": "ported", "getBreedOffspring": "engine", "mobInteract": "ported",
             "canUseGoldenDandelion": "ported", "setAgeLockedData": "ported", "setAgeLocked": "ported",
             "defineSynchedData": "elsewhere", "canBreed": "engine", "getAge": "ported", "ageUp": "ported",
             "setAge": "ported", "addAdditionalSaveData": "elsewhere", "canBeABaby": "elsewhere", "readAdditionalSaveData": "elsewhere",
@@ -512,7 +512,7 @@ PORTED_MOBS = {
             "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "playStepSound": "left out: footsteps", "onClimbable": "ported", "makeStuckInBlock": "ported", "canBeAffected": "elsewhere",
             "isClimbing": "ported", "setClimbing": "ported",
-            "finalizeSpawn": "left out: a jockey, and the effect one is made with on hard",
+            "finalizeSpawn": "left out: a jockey",
             "getVehicleAttachmentPoint": "left out: riding",
         },
     },

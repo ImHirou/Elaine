@@ -35,6 +35,7 @@
 
 #include "server/combat.hpp"
 
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -47,6 +48,7 @@ namespace ed = proto::gen::entity_data;
 namespace gp = proto::gen::physics;
 namespace it = proto::gen::item;
 namespace cold = entity::cold;
+namespace fx = proto::gen::effect;
 namespace attr = entity::attr;
 
 namespace {
@@ -180,7 +182,7 @@ void Game::set_baby_zombie(u32 row, bool baby) {
 
 // The finalizeSpawn of a monster's class, behind Mob's (Game::finalize_spawn): what one is made as where
 // nothing says - by `/summon` without a tag, by an egg.
-void Game::finalize_monster(u32 row) {
+void Game::finalize_monster(u32 row, SpawnGroup& group) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
     if (!m || !is_a(*m, mobs::kClassMonster)) return;
@@ -191,7 +193,9 @@ void Game::finalize_monster(u32 row) {
         // is a baby (getSpawnAsBabyOdds) - and one in twenty of those would ride a chicken that is near, or else
         // one in twenty a chicken of its own; "setCanBreakDoors(random.nextFloat() < difficultyModifier * 0.1f)".
         if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
-        if (random_float() < 0.05f) {
+        // (ZombieGroupData: the first of a group draws whether they are young, all of them.)
+        if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kZombie, group.baby = random_float() < 0.05f;
+        if (group.kind == SpawnGroup::kZombie && group.baby) {
             set_baby_zombie(row, true);
             if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
         }
@@ -239,6 +243,22 @@ void Game::finalize_monster(u32 row) {
         if ((row = ents_.by_slot(slot)) == kNone) return;
         reassess_weapon(row);
         if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
+    } else if (is_a(*m, mobs::kClassSpider)) {
+        // Spider.finalizeSpawn: one in a hundred carries a skeleton (not made: nothing rides); and where the game
+        // is hard the first of a group may draw an effect that all of them have, for good (SpiderEffectsGroupData).
+        (void)random_int(100);
+        if (group.kind == SpawnGroup::kNone) {
+            group.kind = SpawnGroup::kSpider;
+            if (difficulty_ == Difficulty::kHard && random_float() < 0.1f * special) {
+                const u32 drawn = random_int(5);
+                group.effect = static_cast<i16>(drawn <= 1   ? fx::kSpeed
+                                                : drawn <= 2 ? fx::kStrength
+                                                : drawn <= 3 ? fx::kRegeneration
+                                                             : fx::kInvisibility);
+            }
+        }
+        if (group.kind == SpawnGroup::kSpider && group.effect >= 0)
+            add_effect(row, entity::Effect{entity::Effect::kInfinite, static_cast<u8>(group.effect), 0});
     }
 }
 

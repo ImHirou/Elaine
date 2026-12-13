@@ -165,6 +165,14 @@ class Dimension {
         c.dirty = true;
     }
 
+    // Chunks that are lit and whose generation's mobs are still to be made (Chunk::spawn_pending): the game
+    // makes them and says so. A chunk that leaves is taken off the list, and keeps what is said of it.
+    std::vector<Chunk*>& to_spawn() { return spawn_; }
+    void spawned(Chunk& c) {
+        c.spawn_pending = c.spawn_listed = false;
+        c.dirty = true;
+    }
+
     bool persistent() const { return store_.persistent(); }
     ChunkStore& store() { return store_; }
     // Hand the chunk's bytes to the store, with the parts the game keeps in it.
@@ -347,7 +355,7 @@ class Dimension {
     u64 versions_ = 0;
     u64 tick_ = 0;
     std::vector<Adopted> adopted_;
-    std::vector<Chunk*> ready_, stopped_, post_process_;
+    std::vector<Chunk*> ready_, stopped_, post_process_, spawn_;
 };
 
 }  // namespace world

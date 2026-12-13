@@ -314,7 +314,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         print(f"{name}: A {len(a.log) - mark_a}, B {len(b.log) - mark_b} packets")
 
     # (Nothing spawns by itself while this records: a horse that walks by is a row of its own.
-    # The rule is put back at the end; ours has no such rule and says so on its console.)
+    # The rule is put back at the end.)
     type_on_console("gamerule minecraft:spawn_mobs false")
     type_on_console(f"op {name_a}")   # A is told its level and sent the commands that come with it
 

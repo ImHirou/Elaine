@@ -9,7 +9,7 @@ namespace world {
 namespace {
 
 constexpr u8 kVersion = 4, kVersionWithoutPostProcess = 3, kVersionWithoutFluidTicks = 2, kVersionWithoutTicks = 1;
-constexpr u8 kLit = 1, kModified = 2, kTerrain = 4;
+constexpr u8 kLit = 1, kModified = 2, kTerrain = 4, kSpawn = 8;
 enum : u8 { kAbsent = 0, kUniform = 1, kFolded = 2, kArray = 3 };
 
 void put_layer(base::ByteBuf& out, const LightLayer& l) {
@@ -91,7 +91,8 @@ bool post_process_valid(std::span<const u8> marks, u32 sections) {
 void encode_chunk(const Chunk& c, const ChunkParts& parts, base::ByteBuf& out) {
     u8* p = out.reserve(16);
     *p++ = kVersion;
-    *p++ = static_cast<u8>((c.status == ChunkStatus::Lit ? kLit : 0) | (c.modified ? kModified : 0) | kTerrain);
+    *p++ = static_cast<u8>((c.status == ChunkStatus::Lit ? kLit : 0) | (c.modified ? kModified : 0) | kTerrain |
+                           (c.spawn_pending ? kSpawn : 0));
     store_le<i32>(p, c.x);
     store_le<i32>(p + 4, c.z);
     p[8] = c.sections_count;
@@ -187,6 +188,7 @@ bool load_chunk(std::span<const u8> blob, i32 cx, i32 cz, const Layout& l, Chunk
         terrain = (flags & kTerrain) != 0;
         c.modified = (flags & kModified) != 0;
         c.loaded_lit = terrain && (flags & kLit) != 0;
+        c.spawn_pending = terrain && (flags & kSpawn) != 0;
     }
     if (!terrain) {
         if (gen.staged())

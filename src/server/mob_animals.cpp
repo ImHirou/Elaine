@@ -141,7 +141,7 @@ u8 Game::random_sheep_color(u32 climate) {
 // cow's, a pig's, a chicken's variant by it (VariantUtils.selectVariantToSpawn: of the variants whose
 // conditions hold, those of the highest priority - which is one, drawn all the same) and a sound variant
 // drawn from all there are. (What a tag said of it stays: a spawn egg's tag is on the entity already.)
-void Game::finalize_animal(u32 row) {
+void Game::finalize_animal(u32 row, SpawnGroup& group) {
     const mobs::Mob* mob = mob_of(ents_.type[row]);
     if (!mob || !(mob->classes & mobs::kClassAnimal)) return;
     const u16 biome = biome_at(floor_int(ents_.x[row]), floor_int(ents_.y[row]), floor_int(ents_.z[row]));
@@ -157,6 +157,13 @@ void Game::finalize_animal(u32 row) {
         const u32 sound = random_int(mob->sound_count);  // <Kind>SoundVariants.pickRandomSoundVariant: Registry.getRandom
         c = ents_.cold(row);
         if (!c || !c->sound) set_sound_variant(row, sound);
+    }
+    // AgeableMob.finalizeSpawn, behind its class's: of the animals that spawn together (AgeableMobGroupData),
+    // each one after the first is a young one on a draw in twenty.
+    if (group.kind == SpawnGroup::kNone) group.kind = SpawnGroup::kAgeable;
+    if (group.kind == SpawnGroup::kAgeable) {
+        if (group.size > 0 && random_float() <= 0.05f) set_age(row, kBabyAge);
+        if (group.size < 255) ++group.size;
     }
 }
 

@@ -17,6 +17,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.village.poi.PoiType;
 import net.minecraft.world.entity.ai.village.poi.PoiTypes;
 import net.minecraft.world.level.BlockGetter;
@@ -156,11 +157,17 @@ final class StateSection {
             "suffocating", "signal_source", "analog_output", "ignited_by_lava", "liquid", "requires_correct_tool",
             "terrain_particles", "respawn_in", "push_reaction", "instrument", "map_color", "path_type", "pathfindable",
             "heightmap_opaque", "fluid_state", "rotate_cw90", "rotate_180", "rotate_ccw90", "mirror_left_right", "mirror_front_back",
-            "poi_type", "block_entity_type",
+            "poi_type", "block_entity_type", "valid_spawn",
         };
         for (String name : ints) col.put(name, new int[n]);
         JsonArray destroySpeed = new JsonArray();
         floats.put("destroy_speed", destroySpeed);
+
+        // Which entity types a state lets spawn on it (BlockBehaviour.Properties.isValidSpawn - a predicate a block is
+        // given, or takes over from the block it copies): the distinct answers, "none", "all" or the types' names.
+        Map<String, Integer> spawnSets = new LinkedHashMap<>();
+        JsonArray spawnLegend = new JsonArray();
+        final int typeCount = BuiltInRegistries.ENTITY_TYPE.size();
 
         // A second position whose offset differs from the origin's, to tell shapes that move from ones that do not.
         BlockPos other = new BlockPos(5, 3, 11);
@@ -222,6 +229,23 @@ final class StateSection {
             if (s.hasBlockEntity() && type < 0) Dump.problem("state " + id + " (" + s + "): has a block entity of no registered type");
             col.get("block_entity_type")[id] = type;
             destroySpeed.add(s.getDestroySpeed(g, p));
+
+            List<String> on = new ArrayList<>();
+            for (EntityType<?> t : BuiltInRegistries.ENTITY_TYPE)
+                if (s.isValidSpawn(g, p, t)) on.add(BuiltInRegistries.ENTITY_TYPE.getKey(t).toString());
+            String key = on.isEmpty() ? "none" : on.size() == typeCount ? "all" : String.join(",", on);
+            Integer set = spawnSets.get(key);
+            if (set == null) {
+                spawnSets.put(key, set = spawnSets.size());
+                if (on.isEmpty() || on.size() == typeCount) {
+                    spawnLegend.add(key);
+                } else {
+                    JsonArray names = new JsonArray();
+                    for (String name : on) names.add(name);
+                    spawnLegend.add(names);
+                }
+            }
+            col.get("valid_spawn")[id] = set;
         }
 
         JsonObject root = new JsonObject();
@@ -235,6 +259,7 @@ final class StateSection {
         legend.add("path_type", names(PathType.values()));
         legend.add("pathfindable", names(pathKinds));  // bit i
         legend.add("heightmap_opaque", names(heightmaps));  // bit i
+        legend.add("valid_spawn", spawnLegend);
         JsonArray kinds = new JsonArray();
         for (String k : SHAPE_KINDS) kinds.add(k);
         legend.add("offset_shapes", kinds);  // bit i: that shape is stored at offset zero and moves by BlockState.getOffset(pos)

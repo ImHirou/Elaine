@@ -171,6 +171,11 @@ struct Chunk {
     bool loaded_lit = false;
     bool unloading = false;       // picked to leave the world in this pass (Dimension::unload)
     bool saved_entities = false;  // its copy on disk holds entities of the game's: one without them has to replace it
+    // The mobs a chunk is generated with are still to be made (ChunkStatus.SPAWN): they are put where the
+    // light lets them be, and a chunk is lit in the world - so the game makes them when it first ticks
+    // (Dimension::to_spawn), and until then the chunk is kept with this said of it.
+    bool spawn_pending = false;
+    bool spawn_listed = false;  // it is in Dimension::to_spawn()
     u32 frame_len = 0;
     u8* frame = nullptr;  // cached level_chunk_with_light packet, framed and compressed
     // Bumped whenever the frame goes stale; a frame that a worker compressed is taken only if it

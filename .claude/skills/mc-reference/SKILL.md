@@ -239,7 +239,7 @@ python3 tools/mcgen/mcgen.py data statics 'entity\.Avatar$'      # static tables
 
 | Section | One record is | Holds |
 |---|---|---|
-| `states` | a block state id (columns) | outline / collision / support / visual / interaction shape, sturdy faces per support type, redstone conductor, suffocating, signal source, push reaction, note block instrument, map colour, path type, heightmap predicates, fluid state, the state after each rotation and mirror, POI type, block entity type, destroy speed |
+| `states` | a block state id (columns) | outline / collision / support / visual / interaction shape, sturdy faces per support type, redstone conductor, suffocating, signal source, push reaction, note block instrument, map colour, path type, heightmap predicates, which entity types may spawn on it (`valid_spawn`), fluid state, the state after each rotation and mirror, POI type, block entity type, destroy speed |
 | `blocks` | a block | class chain, interfaces, `hooks` (which class overrides each `BlockBehaviour`/`Block` method), `properties` (order and stride: `state = first_state + sum(index * stride)`), `settings` (its `BlockBehaviour.Properties`), `fields` (what its own class holds: the fluid of a `LiquidBlock`, fire's burn odds), all five sounds, offset function samples |
 | `fluids` | a fluid, a fluid state | amount, height, source, the block state that holds it |
 | `items` | an item | class chain, `hooks` (overrides of `Item` methods), fields, crafting remainder. Default components are in `reports/item_components/` |

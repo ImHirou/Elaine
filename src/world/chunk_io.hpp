@@ -8,6 +8,7 @@
 //                 2 modified: something changed it since the generator made it
 //                 4 terrain: sections and light follow. Without: nothing was stored of its blocks
 //                   (an import that had only entities for it) - the generator makes them
+//                 8 spawn: the mobs it is generated with are still to be made (Chunk::spawn_pending)
 //   i32 x, z
 //   u8  sections, light sections
 //   per section       u8 bits: 0 (u16 state) | 1..8 (u16 n, n x u16 palette, 512 x bits bytes of

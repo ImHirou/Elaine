@@ -171,6 +171,7 @@ void Game::forget_view(i32 cx, i32 cz, i32 distance) {
 // run their scheduled ticks (block-ticking). Counted per chunk, a player at a time, when it
 // crosses into another chunk: nothing is worked out per tick.
 void Game::move_simulation(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz) {
+    move_spawn_area(had, old_cx, old_cz, has, cx, cz);  // (naturalSpawnChunkCounter: the same call's)
     const i32 r = static_cast<i32>(s_.simulation_distance);
     const auto visit = [&](i32 x0, i32 x1, i32 z0, i32 z1) {
         for (i32 z = z0; z <= z1; ++z) {
@@ -283,6 +284,9 @@ void Game::send_chunks() {
         write_packet(o, threshold, cb::ChunkBatchFinished{sent});
         cs.quota -= static_cast<float>(sent);
         cs.pending -= sent;
+        // What stands in those chunks may be shown to it now (ChunkMap.isChunkTracked): its row is looked at
+        // again - also of a player who stands still, and in a game that does.
+        ents_.flags[pi] |= entity::flag::kMoved;
     }
 }
 

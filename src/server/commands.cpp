@@ -2125,9 +2125,15 @@ struct Game::Commands {
         i32 Game::* field;
     };
     static constexpr BoolRule kBoolRules[] = {
-        {"command_blocks_work", &Game::command_blocks_work_}, {"command_block_output", &Game::command_block_output_},
-        {"log_admin_commands", &Game::log_admin_commands_},   {"send_command_feedback", &Game::send_command_feedback_},
+        {"command_blocks_work", &Game::command_blocks_work_},
+        {"command_block_output", &Game::command_block_output_},
+        {"log_admin_commands", &Game::log_admin_commands_},
+        {"send_command_feedback", &Game::send_command_feedback_},
         {"spawner_blocks_work", &Game::spawner_blocks_work_},
+        // Do mobs spawn by themselves - and, of them, the ones that are no friends (ServerLevel.isSpawningMonsters
+        // asks both: server/spawning.cpp)?
+        {"spawn_mobs", &Game::spawn_mobs_},
+        {"spawn_monsters", &Game::spawn_monsters_},
     };
     static constexpr IntRule kIntRules[] = {{"max_command_sequence_length", &Game::max_command_sequence_length_}};
     static i32 gamerule_bool(Invocation& in) {

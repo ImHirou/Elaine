@@ -267,7 +267,7 @@ def record_ours(exe: str, world: str, out: str) -> None:
     copy = tmp / "world"
     shutil.copytree(src, copy, ignore=shutil.ignore_patterns("session.lock"))
     log = open(tmp / "server.log", "w")
-    proc = subprocess.Popen([exe, "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--view-distance=2",
+    proc = subprocess.Popen([exe, "--server-ip=127.0.0.1", f"--server-port={OUR_PORT}", "--online-mode=false", "--spawn-mobs=false", "--view-distance=2",
                              "--config=/nonexistent", f"--level-name={copy}", f"--ops-file={tmp / 'ops.json'}"],
                             stdin=subprocess.PIPE, stdout=log, stderr=log)
     try:

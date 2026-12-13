@@ -262,6 +262,7 @@ changing that area:
 | `attributes.md`, `effects.md`, `damage.md`, `combat.md`, `hunger.md`, `experience.md` | the one writer of each, the order of a tick, their tables and probes |
 | `projectiles.md` | what flies: the one way one is made, the order of its tick, blocks that answer a hit, the dispenser's table, the probe |
 | `mob-ai.md`, `pathfinding.md` | a mob's mind - the order of its tick, mind and body, goals as generated rows (`gen_mobs.PORTED_MOBS`), what a goal may ask and do, the build order (the Brain: designed, not built); the path search and the navigation that are vanilla's node for node and step for step, their probe and recordings |
+| `spawning.md` | mobs that come by themselves: what makes a type spawn (a mind, and its rules entered in `gen_spawning.RULES`), the order of a tick, the caps, a new chunk's herds, the probe |
 | `world-generation.md` | `src/worldgen`: density, features, trees, templates, structures, the golden tests |
 | `block-updates.md`, `fluids.md`, `beds-and-sleep.md`, `mining-and-loot.md` | block hooks and their orders, porting a block class, loot tables |
 | `redstone.md` | signals as tables, the update order that is not improved, pistons, hoppers, rails, the probe sections and the benchmark |

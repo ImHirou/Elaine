@@ -41,6 +41,7 @@
 #include "server/prelogin.hpp"
 #include "server/settings.hpp"
 #include "server/sleep.hpp"
+#include "server/spawning.hpp"
 #include "server/tick_rate.hpp"
 #include "server/world_info.hpp"
 #include "world/collide.hpp"
@@ -848,7 +849,7 @@ class Game {
     void set_sound_variant(u32 row, u32 id);
     void set_wool(u32 row, u8 wool);
     u8 random_sheep_color(u32 climate);
-    void finalize_animal(u32 row);
+    void finalize_animal(u32 row, SpawnGroup& group);
     const proto::gen::mobs::SoundSet* sound_set(u32 row) const;
     void loot_who(u32 row, loot::Who& who) const;
     u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
@@ -896,7 +897,7 @@ class Game {
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
     bool mob_after(u32 slot, u32 row, ai::Mind& mind);
     void burn_undead(u32 row, ai::Mind& mind);
-    void finalize_monster(u32 row);
+    void finalize_monster(u32 row, SpawnGroup& group);
     bool baby_zombie(u32 row) const { return ents_.monster(row, entity::cold::kBabyZombie); }
     // Is it the body of a young one now - an AgeableMob below its age of nought, a Zombie whose DATA_BABY_ID says so?
     bool is_small(u32 row, const entity::Cold& cold) const {
@@ -949,6 +950,37 @@ class Game {
     template <class Selector>
     u32 nearest_player(const MobTick& t, const Targeting& how, double x, double y, double z, Selector&& selector);
     float walk_target_value(u32 mob, proto::BlockPos pos) const;
+    // ---- where a mob may spawn (server/spawn_rules.cpp; docs/conventions/spawning.md): SpawnPlacements and what
+    // a mob's classes say of a place, by the tables of its type.
+    bool spawn_position_ok(u32 type, proto::BlockPos pos) const;
+    proto::BlockPos top_spawn_pos(u32 type, const world::Chunk& c, i32 x, i32 z) const;
+    bool dark_enough_to_spawn(proto::BlockPos pos);
+    bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
+    bool spawn_box_free(u32 type, double x, double y, double z) const;
+    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z);
+    // ---- natural spawning (server/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
+    void tick_spawning();
+    void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
+    void spawn_pending_chunks();
+    void spawn_generation_mobs(world::Chunk& c);
+    void spawn_category_at(u32 category, world::Chunk& chunk, proto::BlockPos start);
+    void build_spawn_grid();
+    u32 spawn_grid_head(i32 gx, i32 gz) const;
+    void spawn_near(SpawnArea::Cell& cell);
+    double nearest_spawn_player(double x, double y, double z) const;
+    SpawnArea spawn_area_;
+    u64 spawn_pass_ = 0;  // the ticks that spawned: what the grid and the lists below are of
+    struct SpawnGridCell {
+        i32 gx = 0, gz = 0;
+        u32 head = 0;
+        u64 pass = ~0ull;
+    };
+    std::vector<SpawnGridCell> spawn_grid_;  // the players that count, by the 256 blocks square they are in...
+    std::vector<u32> spawn_next_;            // ...each cell a chain through here, by player
+    std::vector<u32> spawn_near_;            // the lists SpawnArea::Cell::near_first names, of this tick
+    std::vector<u16> spawn_local_;           // LocalMobCapCalculator: [player][category], of the categories that are open
+    // The game rules spawn_mobs and spawn_monsters (/gamerule).
+    bool spawn_mobs_ = true, spawn_monsters_ = true;
     template <class Selector>
     u32 nearest_of(const MobTick& t, std::span<const unsigned short> types, const world::Aabb& area, const Targeting& how,
                    double x, double y, double z, Selector&& selector);
@@ -1121,7 +1153,7 @@ class Game {
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);
     void refresh_pending_attributes();
-    void finalize_spawn(u32 slot);
+    void finalize_spawn(u32 slot, SpawnGroup* group = nullptr);
     void set_sprinting(u32 pi, bool on);
     void update_player_attributes(u32 pi);
     float max_health(u32 row) const;

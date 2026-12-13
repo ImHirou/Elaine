@@ -58,6 +58,7 @@ void finish_chunk(GenChunk& g, LoadedChunk& out) {
     // What is to be looked at when the chunk first ticks (Chunk::post_process): section by section,
     // each in the order its blocks were marked.
     c.post_process = {};
+    c.spawn_pending = true;  // (ChunkStatus.SPAWN is the game's, once the chunk is lit: Chunk::spawn_pending)
     if (!g.marks.empty()) {
         u32 first[kMaxSections + 1] = {};
         for (const u32 mark : g.marks) ++first[(mark >> 12) + 1];

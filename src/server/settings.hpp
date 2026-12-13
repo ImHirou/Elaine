@@ -64,6 +64,9 @@ struct Settings {
     // advance-weather: the game rule advance_weather - does the weather go through its cycle (and
     // clear when a night is slept through)? What /weather sets stands for good without it.
     bool advance_weather = true;
+    // spawn-mobs, spawn-monsters: the game rules spawn_mobs - do mobs spawn by themselves, in a chunk that
+    // ticks and in one that is new - and spawn_monsters: of them, those that are no friends.
+    bool spawn_mobs = true, spawn_monsters = true;
     // water-source-conversion: the game rule of that name - does water between two sources of
     // it, over solid ground or a third, become a source itself (FlowingFluid.getNewLiquid)?
     bool water_source_conversion = true;

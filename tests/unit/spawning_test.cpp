@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Natural spawning, of what asks no game: the table of the chunks about the players
+// (DistanceManager.naturalSpawnChunkCounter), and the generated rows against what the 26.3 jar says of a few
+// types and blocks (SpawnPlacements.<clinit>, MobCategory, Blocks.<clinit>, the biomes' files) - read there
+// by hand, not by the generator.
+#include <gtest/gtest.h>
+
+#include <map>
+#include <utility>
+
+#include "server/spawning.hpp"
+#include "world/block.hpp"
+
+#include PROTO_GEN_ENTITIES_HPP
+#include PROTO_GEN_SPAWNING_HPP
+
+namespace {
+
+namespace sp = proto::gen::spawning;
+namespace entity_type = proto::gen::entity_type;
+namespace block = proto::gen::block;
+
+TEST(Spawning, TheAreaCountsAChunkOnceHoweverManyPlayersHaveIt) {
+    server::SpawnArea area;
+    EXPECT_EQ(area.size(), 0u);
+    EXPECT_EQ(area.find(0, 0), nullptr);
+    for (i32 z = -8; z <= 8; ++z)
+        for (i32 x = -8; x <= 8; ++x) area.add(x, z);
+    EXPECT_EQ(area.size(), 289u);  // one player: NaturalSpawner.MAGIC_NUMBER
+    for (i32 z = -8; z <= 8; ++z)
+        for (i32 x = -4; x <= 12; ++x) area.add(x, z);  // a second, four chunks east
+    EXPECT_EQ(area.size(), 289u + 4 * 17);
+    ASSERT_NE(area.find(0, 0), nullptr);
+    EXPECT_EQ(area.find(0, 0)->players, 2u);
+    EXPECT_EQ(area.find(-8, 8)->players, 1u);
+    EXPECT_EQ(area.find(13, 0), nullptr);
+    for (i32 z = -8; z <= 8; ++z)
+        for (i32 x = -8; x <= 8; ++x) area.remove(x, z);
+    EXPECT_EQ(area.size(), 289u);
+    EXPECT_EQ(area.find(-8, 8), nullptr);
+    EXPECT_EQ(area.find(12, -8)->players, 1u);
+}
+
+// Against a map, through enough players that come, move and go for the table to grow and its holes to close.
+TEST(Spawning, TheAreaIsWhatAMapWouldBe) {
+    server::SpawnArea area;
+    std::map<std::pair<i32, i32>, u32> want;
+    u64 seed = 0x9E3779B97F4A7C15ull;
+    const auto draw = [&](u32 bound) {
+        seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+        return static_cast<u32>(seed >> 33) % bound;
+    };
+    struct At {
+        i32 x, z;
+        bool in;
+    } players[40] = {};
+    const auto square = [&](const At& p, bool add) {
+        for (i32 z = p.z - 8; z <= p.z + 8; ++z) {
+            for (i32 x = p.x - 8; x <= p.x + 8; ++x) {
+                if (add) {
+                    area.add(x, z);
+                    ++want[{x, z}];
+                } else {
+                    area.remove(x, z);
+                    if (--want[{x, z}] == 0) want.erase({x, z});
+                }
+            }
+        }
+    };
+    for (u32 step = 0; step < 600; ++step) {
+        At& p = players[draw(40)];
+        if (p.in) square(p, false);
+        p.in = draw(5) != 0;
+        if (p.in) {
+            p.x = static_cast<i32>(draw(200)) - 100, p.z = static_cast<i32>(draw(200)) - 100;
+            square(p, true);
+        }
+        ASSERT_EQ(area.size(), want.size()) << "step " << step;
+    }
+    for (const auto& [at, count] : want) {
+        server::SpawnArea::Cell* cell = area.find(at.first, at.second);
+        ASSERT_NE(cell, nullptr) << at.first << ", " << at.second;
+        EXPECT_EQ(cell->players, count);
+    }
+    u32 held = 0;
+    for (const server::SpawnArea::Cell& c : area.cells()) held += c.players != 0;
+    EXPECT_EQ(held, want.size());
+}
+
+TEST(Spawning, TheCategoriesAreMobCategorys) {
+    // "MONSTER = new MobCategory("MONSTER", 0, "monster", "MO", 70, false, false, 128)" and the others.
+    EXPECT_EQ(sp::kMonster, 0u);
+    EXPECT_EQ(sp::kCategory[sp::kMonster].max, 70);
+    EXPECT_FALSE(sp::kCategory[sp::kMonster].friendly);
+    EXPECT_FALSE(sp::kCategory[sp::kMonster].persistent);
+    EXPECT_EQ(sp::kCategory[sp::kCreature].max, 10);
+    EXPECT_TRUE(sp::kCategory[sp::kCreature].friendly);
+    EXPECT_TRUE(sp::kCategory[sp::kCreature].persistent);
+    EXPECT_EQ(sp::kCategory[sp::kAmbient].max, 15);
+    EXPECT_EQ(sp::kCategory[sp::kWaterAmbient].max, 20);
+    EXPECT_EQ(sp::kCategory[sp::kWaterAmbient].despawn_distance, 64);
+    EXPECT_EQ(sp::kCategory[sp::kMonster].despawn_distance, 128);
+    EXPECT_EQ(sp::kMisc, 7u);
+}
+
+TEST(Spawning, ATypeIsPutWhereSpawnPlacementsPutsIt) {
+    const sp::Type& zombie = sp::kTypes[entity_type::kZombie];
+    EXPECT_EQ(zombie.category, sp::kMonster);
+    EXPECT_EQ(zombie.placement, sp::kOnGround);
+    EXPECT_EQ(zombie.rule, sp::kRuleMonster);  // Monster::checkMonsterSpawnRules
+    EXPECT_EQ(zombie.walk, sp::kWalkMonster);  // Monster.getWalkTargetValue
+    EXPECT_EQ(zombie.cluster, 4);              // Mob.getMaxSpawnClusterSize
+    EXPECT_FALSE(zombie.flags & sp::kFar);     // a monster: not beyond its despawn distance
+    EXPECT_FALSE(zombie.flags & sp::kPeaceful);
+    EXPECT_TRUE(zombie.flags & sp::kNatural);
+    EXPECT_FLOAT_EQ(zombie.width, 0.6f);
+    EXPECT_FLOAT_EQ(zombie.height, 1.95f);
+
+    const sp::Type& cow = sp::kTypes[entity_type::kCow];
+    EXPECT_EQ(cow.category, sp::kCreature);
+    EXPECT_EQ(cow.rule, sp::kRuleBrightOn);  // Animal::checkAnimalSpawnRules: #animals_spawnable_on
+    ASSERT_EQ(cow.on_count, 1);
+    EXPECT_EQ(sp::kBlocks[cow.on], world::block_of(block::kGrassBlock));
+    EXPECT_EQ(cow.walk, sp::kWalkAnimal);
+    EXPECT_TRUE(cow.flags & sp::kFar);
+    EXPECT_TRUE(cow.flags & sp::kPeaceful);
+
+    const sp::Type& mooshroom = sp::kTypes[entity_type::kMooshroom];
+    ASSERT_EQ(mooshroom.on_count, 1);
+    EXPECT_EQ(sp::kBlocks[mooshroom.on], world::block_of(block::kMycelium));  // #mooshrooms_spawnable_on
+    EXPECT_EQ(mooshroom.walk, sp::kWalkMooshroom);
+
+    EXPECT_EQ(sp::kTypes[entity_type::kHusk].rule, sp::kRuleSurfaceMonster);
+    EXPECT_EQ(sp::kTypes[entity_type::kWolf].cluster, 8);   // Wolf.getMaxSpawnClusterSize
+    EXPECT_EQ(sp::kTypes[entity_type::kHorse].cluster, 6);  // AbstractHorse's
+    EXPECT_EQ(sp::kTypes[entity_type::kOcelot].heightmap, sp::kMotionBlocking);
+    EXPECT_EQ(sp::kTypes[entity_type::kSquid].placement, sp::kInWater);
+    // What is not entered spawns nowhere: a slime's rule (its chunks), a bat's (the date).
+    EXPECT_EQ(sp::kTypes[entity_type::kSlime].rule, sp::kRuleUnported);
+    EXPECT_FALSE(sp::kTypes[entity_type::kSlime].flags & sp::kNatural);
+    EXPECT_FALSE(sp::kTypes[entity_type::kBat].flags & sp::kNatural);
+    EXPECT_FALSE(sp::kTypes[entity_type::kEnderman].flags & sp::kNatural);  // Enderman.getWalkTargetValue
+    // No Mob at all.
+    EXPECT_EQ(sp::kTypes[entity_type::kItem].category, sp::kMisc);
+    EXPECT_FALSE(sp::kTypes[entity_type::kItem].flags & (sp::kMob | sp::kNatural));
+}
+
+TEST(Spawning, ABlockSaysWhoSpawnsOnItAndWhoMayStandInIt) {
+    const auto bits = [](world::BlockState s) { return sp::kState[s]; };
+    // The default: a sturdy top that gives little light - stone, grass. Bedrock, glass: "isValidSpawn(Blocks::never)".
+    EXPECT_EQ(bits(block::kStone) & sp::kSpawnSet, sp::kSetAll);
+    EXPECT_EQ(bits(block::kGrassBlock) & sp::kSpawnSet, sp::kSetAll);
+    EXPECT_EQ(bits(block::kBedrock) & sp::kSpawnSet, sp::kSetNone);
+    EXPECT_EQ(bits(block::kGlass) & sp::kSpawnSet, sp::kSetNone);
+    EXPECT_EQ(bits(block::kAir) & sp::kSpawnSet, sp::kSetNone);
+    EXPECT_EQ(bits(block::kGlowstone) & sp::kSpawnSet, sp::kSetNone);  // light 15
+    EXPECT_EQ(bits(block::kSoulSand) & sp::kSpawnSet, sp::kSetAll);    // "isValidSpawn(Blocks::always)"
+    // Leaves: an ocelot and a parrot ("Blocks::ocelotOrParrot"). Ice: a polar bear.
+    const auto set_of = [&](world::BlockState s) {
+        const sp::Span span = sp::kSpawnSets[bits(s) & sp::kSpawnSet];
+        return std::vector<u16>(sp::kSetTypes + span.first, sp::kSetTypes + span.first + span.count);
+    };
+    EXPECT_EQ(set_of(block::kOakLeaves), (std::vector<u16>{entity_type::kOcelot, entity_type::kParrot}));
+    EXPECT_EQ(set_of(block::kIce), (std::vector<u16>{entity_type::kPolarBear}));
+    // What a mob may be in: air, grass that is short - no stone, no water, no rail, no button's signal.
+    EXPECT_TRUE(bits(block::kAir) & sp::kEmpty);
+    EXPECT_TRUE(bits(block::kShortGrass) & sp::kEmpty);
+    EXPECT_FALSE(bits(block::kStone) & sp::kEmpty);
+    EXPECT_FALSE(bits(block::kWater) & sp::kEmpty);
+    EXPECT_FALSE(bits(block::kRail) & sp::kEmpty);           // #prevent_mob_spawning_inside
+    EXPECT_FALSE(bits(block::kRedstoneTorch) & sp::kEmpty);  // isSignalSource
+    // What burns, what hurts.
+    EXPECT_TRUE(bits(block::kFire) & sp::kBurning);
+    EXPECT_TRUE(bits(block::kLava) & sp::kBurning);
+    EXPECT_TRUE(bits(block::kMagmaBlock) & sp::kBurning);
+    EXPECT_TRUE(bits(block::kCampfire) & sp::kBurning);  // the default state: lit
+    EXPECT_FALSE(bits(block::kStone) & sp::kBurning);
+    EXPECT_TRUE(bits(block::kCactus) & sp::kHurting);
+    EXPECT_TRUE(bits(block::kSweetBerryBush) & sp::kHurting);
+    EXPECT_FALSE(bits(block::kAir) & (sp::kBurning | sp::kHurting));
+    // Where a start may not be, and what ON_GROUND steps down through.
+    EXPECT_TRUE(bits(block::kStone) & sp::kConductor);
+    EXPECT_FALSE(bits(block::kAir) & sp::kConductor);
+    EXPECT_FALSE(bits(block::kGlass) & sp::kConductor);
+    EXPECT_TRUE(bits(block::kShortGrass) & sp::kLandPath);
+    EXPECT_FALSE(bits(block::kStone) & sp::kLandPath);
+}
+
+// data/minecraft/worldgen/biome/plains.json and mushroom_fields.json, as they stand in the jar.
+TEST(Spawning, ABiomeSpawnsWhatItsFileSays) {
+    namespace biome = proto::gen::reg::worldgen_biome;
+    const sp::List& monsters = sp::kSpawns[biome::kPlains][sp::kMonster];
+    ASSERT_EQ(monsters.count, 9);
+    EXPECT_EQ(monsters.total, 100u + 90 + 5 + 5 + 100 + 100 + 100 + 10 + 5);
+    const sp::Entry* e = &sp::kEntries[monsters.first];
+    EXPECT_EQ(e[0].type, entity_type::kSpider);
+    EXPECT_EQ(e[0].weight, 100);
+    EXPECT_EQ(e[1].type, entity_type::kZombie);
+    EXPECT_EQ(e[1].weight, 90);
+    EXPECT_EQ(e[1].min, 4);
+    EXPECT_EQ(e[1].max, 4);
+    EXPECT_EQ(e[7].type, entity_type::kEnderman);  // "count": uniform 1 to 4
+    EXPECT_EQ(e[7].min, 1);
+    EXPECT_EQ(e[7].max, 4);
+    const sp::List& creatures = sp::kSpawns[biome::kPlains][sp::kCreature];
+    ASSERT_EQ(creatures.count, 6);
+    EXPECT_EQ(creatures.total, 12u + 10 + 10 + 8 + 5 + 1);
+    EXPECT_EQ(sp::kEntries[creatures.first].type, entity_type::kSheep);
+    EXPECT_EQ(sp::kEntries[creatures.first + 4].type, entity_type::kHorse);
+    EXPECT_EQ(sp::kEntries[creatures.first + 4].min, 2);
+    EXPECT_EQ(sp::kEntries[creatures.first + 4].max, 6);
+    // A mushroom field: mooshrooms, and no monster.
+    EXPECT_EQ(sp::kSpawns[biome::kMushroomFields][sp::kMonster].count, 0);
+    ASSERT_EQ(sp::kSpawns[biome::kMushroomFields][sp::kCreature].count, 1);
+    EXPECT_EQ(sp::kEntries[sp::kSpawns[biome::kMushroomFields][sp::kCreature].first].type, entity_type::kMooshroom);
+    // "gameplay/creature_world_gen_spawn_probability": 0.07 in a snowy plain, a tenth where nothing is said.
+    EXPECT_FLOAT_EQ(sp::kCreatureChance[biome::kPlains], 0.1f);
+    EXPECT_FLOAT_EQ(sp::kCreatureChance[biome::kSnowyPlains], 0.07f);
+    // The overworld: "monster_spawn_block_light_limit": 0, "monster_spawn_light_level": uniform 0 to 7.
+    EXPECT_EQ(sp::kMonsterBlockLightLimit, 0);
+    EXPECT_EQ(sp::kMonsterLightMin, 0);
+    EXPECT_EQ(sp::kMonsterLightMax, 7);
+}
+
+}  // namespace

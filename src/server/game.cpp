@@ -135,6 +135,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     sleeping_percentage_ = s.players_sleeping_percentage;
     random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
     advance_weather_ = s.advance_weather;
+    spawn_mobs_ = s.spawn_mobs, spawn_monsters_ = s.spawn_monsters;
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -228,6 +229,7 @@ void Game::run(const std::atomic<bool>& stop) {
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         if (UNLIKELY(!joining_.empty())) admit_joining();
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
+        if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
         // TickRateManager.tick, the first thing of tickServer: a `/tick freeze` among this tick's
         // packets holds this tick already, one from the console (below) the next. What a frozen
@@ -248,6 +250,7 @@ void Game::run(const std::atomic<bool>& stop) {
             handling_tick_ = true;
             run_block_ticks();
             run_fluid_ticks();
+            tick_spawning();       // (ServerChunkCache.tickChunks: the chunks that spawn, before the chunks' own ticks)
             tick_precipitation();  // (ServerLevel.tickChunk: "iceandsnow", then the random ticks)
             run_random_ticks();
         }

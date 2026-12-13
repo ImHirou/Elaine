@@ -264,6 +264,8 @@ set(MC_GAME_SOURCES
   src/server/saved_tags.cpp
   src/server/signs.cpp
   src/server/spawn_eggs.cpp
+  src/server/spawn_rules.cpp
+  src/server/spawning.cpp
   src/server/transformers.cpp
   src/server/time.cpp
   src/server/weather.cpp
@@ -463,6 +465,7 @@ if(MC_TESTS)
       tests/unit/food_test.cpp
       tests/unit/experience_test.cpp
       tests/unit/sleep_test.cpp
+      tests/unit/spawning_test.cpp
       tests/unit/combat_test.cpp
       tests/unit/loot_test.cpp
       tests/unit/chest_loot_test.cpp

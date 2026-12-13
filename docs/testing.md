@@ -17,6 +17,8 @@ The whole of them; AGENTS.md has the gate.
   `block_probe.py`) -
   and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):
   grass under a block that was placed dies whenever chance has it, and what a scenario is told must not depend on when.
+  Nor does anything spawn by itself (`spawn-mobs=false`; `@test(spawn_mobs="true")`), in a scenario or in a probe's
+  server of ours: a sheep that walks by is no part of what is recorded.
   A mob that thinks does what it likes: one that a scenario only wants to stand there - to be hit, thrown, burnt,
   dropped on something - is summoned with no speed (`NO_SPEED` in run.py: it turns and looks about, and goes
   nowhere), not with `NoAI`, which keeps a mob from being moved at all (it neither falls nor is thrown, as on a
