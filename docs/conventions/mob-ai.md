@@ -1,6 +1,7 @@
 # A mob's mind
 
-**Designed 2026-12-13, not built.** The plan the port is written by, from the 26.3 jar: what a mob thinks with, in
+**Designed 2026-12-13; steps 1 and 2 of the build order are built** (the probe's eyes and the path search:
+`pathfinding.md`), nothing of a mind is. The plan the port is written by, from the 26.3 jar: what a mob thinks with, in
 which order, where that is kept, and how it is held to vanilla. A part that is built keeps its paragraph as its
 rule; what building it shows to be otherwise is changed here in the same commit, and what is done moves to
 `docs/status.md`. The pathfinder and the navigation are `docs/conventions/pathfinding.md`; how a body moves is
@@ -33,8 +34,8 @@ A mob thinks as vanilla's does or not at all: a type has a mind when every class
 | `src/server/mobs.cpp` | the game's side: `tick_mob` and `think`, a mind made and ended with its entity, who is near, line of sight, despawning, what an operator is shown |
 | `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family; later `behaviors_*.cpp` |
 | `src/server/mob_<family>.cpp` | what a class does of its own: its step, its inner goals, what a player's hand does to it |
-| `tools/mcgen/gen_mobs.py` | `PORTED_MOBS`, `GOALS`, `NAVIGATIONS`, `CONTROLS`, each held to the bytecode -> `mobs.hpp`, `state_path.bin` |
-| `tools/vanilla/mob_probe.py` | the probe; `mob_perf.py` the comparison of speed |
+| `tools/mcgen/gen_mobs.py` | there: path types, a state's, the maluses of a type (`pathfinding.md`); to come: `PORTED_MOBS`, `GOALS`, `NAVIGATIONS`, `CONTROLS`, each held to the bytecode -> `mobs.hpp` |
+| `tools/vanilla/mob_probe.py` | the probe (there: `paths`); `mob_perf.py` the comparison of speed |
 
 ## The tick, in vanilla's order
 
@@ -288,9 +289,11 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
 
 Each step ends compared with vanilla and through `tools/check.py full`.
 
-1. **Eyes.** `debug_subscription_request` and `debug_entity_value` in `mcproto.py`; `mob_probe.py` records what a
-   vanilla server says of paths and goals; the path fixtures are recorded. Nothing of the server changes.
-2. **The pathfinder**: `gen_mobs.py` with `state_path.bin`, `ai/path*`, `walk_nodes.cpp`; `paths.bin` replays;
+1. **Eyes.** *Done.* `debug_subscription_request` and `debug_entity_value` in `mcproto.py`
+   (`debug_subscription_request()`, `read_debug_entity_value()`; the ids of `minecraft:debug_subscription` are in
+   `static_ids.hpp`); `mob_probe.py` records what a vanilla server says of paths and goals; the path fixtures are
+   recorded. Nothing of the server changes.
+2. **The pathfinder.** *Done.* `gen_mobs.py` with `state_path.bin`, `ai/path*`, `walk_nodes.cpp`; `paths.bin` replays;
    `bench 'ai: paths'`.
 3. **Steering**: `phys::Steer`, `living_begin` / `living_move`, the controls, the ground navigation; the `walk_`
    recordings replay.

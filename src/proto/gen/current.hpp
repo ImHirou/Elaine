@@ -34,6 +34,8 @@
 #define PROTO_GEN_EFFECTS_HPP "proto/gen/v777/effects.hpp"  // mob effects: what each is, who is immune, what a potion holds
 #define PROTO_GEN_EXPERIENCE_HPP \
     "proto/gen/v777/experience.hpp"  // what a mob that dies leaves, what a block that breaks gives (server/experience.cpp only)
+#define PROTO_GEN_MOBS_HPP \
+    "proto/gen/v777/mobs.hpp"  // what a mob's pathfinder reads off a block state and off its own type (world/chunk.cpp, src/ai)
 #define PROTO_GEN_LOOT_HPP "proto/gen/v777/loot.hpp"  // the loot tables of blocks (server/loot.cpp only)
 #define PROTO_GEN_WORLDGEN_HPP \
     "proto/gen/v777/worldgen.hpp"  // the overworld's generator: noises, density functions (src/worldgen only)

@@ -140,7 +140,8 @@ def block_entities(blocks: list, game: dict, placeable: dict[str, bool]) -> list
 # ---------------------------------------------------------------------------------------------------- mobs
 
 # Every entity type that is a Mob, by its category. A mob is done when it does everything vanilla's does - walks,
-# fights, spawns, breeds, answers a click - and then it is entered here. None is yet: no mob has a brain.
+# fights, spawns, breeds, answers a click - and then it is entered here. None is yet: no mob has a mind (of what
+# one thinks with, the path search is there: docs/conventions/mob-ai.md).
 MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Water", {"water_creature", "water_ambient", "underground_water_creature"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
@@ -473,7 +474,8 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
     for aid, (atitle, summary, groups) in generated.items():
         out.append({"id": aid, "title": atitle, "summary": summary, "groups": groups})
     out.append({"id": "mobs", "title": "Mobs",
-                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does; none has a "
-                           "brain yet.",
+                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does; none thinks "
+                           "yet. The path search they will find their way by is there, and finds the paths a vanilla "
+                           "server finds, node for node.",
                 "groups": mobs(game)})
     return {"version": version, "areas": out}

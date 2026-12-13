@@ -208,6 +208,10 @@ struct Chunk {
     // ...and, kept exact, the sections that hold a fluid (Section::fluids is not nothing: vanilla's
     // LevelChunkSection.hasFluid, which is what an entity asks before it looks for fluid around it).
     u32 fluid_sections = 0;
+    // ...and the sections that hold - or held: as the three above - what a path keeps away from and is no fluid:
+    // a cactus, a fire, a wither rose (path::kDanger; water and lava are fluid_sections'). What the search asks
+    // before it reads the cells around one (ai::cell_type).
+    u32 danger_sections = 0;
     // ---- block ticks. Which chunks are simulated is the game's to say, by the players' simulation
     // distance: how many of them have this chunk within it (random ticks: ChunkLevel.isEntityTicking),
     // and how many within one chunk more (scheduled ticks: isBlockTicking).

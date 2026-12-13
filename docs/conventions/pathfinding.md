@@ -1,9 +1,11 @@
 # Pathfinding
 
-**Designed 2026-12-13, not built.** The plan the port is written by: `net.minecraft.world.level.pathfinder` and
-`net.minecraft.world.entity.ai.navigation` of 26.3, as the jar has them. A part that is built keeps its paragraph as
-its rule; what building it shows to be otherwise is changed here in the same commit. Who asks for a path, and what
-moves a mob along one, is `docs/conventions/mob-ai.md`.
+**The search is built (2026-12-13); following a path is designed, not built.** `net.minecraft.world.level.pathfinder`
+of 26.3 is ported - the search, the type of a cell, the walking evaluator, the recordings that hold them to a vanilla
+server, the benchmark - and nothing in the game asks it yet. `net.minecraft.world.entity.ai.navigation` ("A path, and
+whose it is" from its second point on, "Following one", "What an operator is shown") is the plan its port is written
+by. A part that is built keeps its paragraph as its rule; what building it shows to be otherwise is changed here in
+the same commit. Who asks for a path, and what moves a mob along one, is `docs/conventions/mob-ai.md`.
 
 **A path is vanilla's, node for node.** Which way a zombie takes round a fence is seen, and farms are built on it.
 `ai::find_path` gives the nodes `PathFinder.findPath` gives for the same blocks, the same mob and the same targets -
@@ -35,8 +37,12 @@ It is the answer, as the order of dust is (`redstone.md`). Each of these decides
   whoever holds it, in the open set or not.
 - **The end**: of the targets reached, the path of fewest nodes; with none reached, to each target its best node
   (`Target.updateBest`: the least distance, not multiplied) and of those paths the least `distToTarget`, then the
-  fewest nodes. Several targets are a `HashMap` of `Target`s by that same hash (`java_hash_bucket`): its order
-  decides between equals. Nearly every search has one.
+  fewest nodes. Several targets are a `HashMap` of `Target`s by that same hash, and the ones reached a `HashSet` of
+  another size: their orders decide between equals (`map_order` in path.cpp). Nearly every search has one - and no
+  search of several is recorded: that part is the jar's, read and not compared.
+- **What a search leaves in a node is told**: `walkedDistance` is written to a neighbour whether it is taken or
+  not, and the evaluator writes a type and a malus over a node that is closed. An operator is shown the nodes as
+  they are when the search ends, so the closed set is listed then, not as nodes are taken off the heap.
 
 What is left out is work whose answer is known - how a cell is judged, below - never a node that vanilla would have
 looked at, and never another order among those it looks at.
@@ -49,34 +55,44 @@ clock - so it runs in a unit test, as `src/phys` does.
 
 | File | What |
 |---|---|
-| `path.hpp`, `path.cpp` | `Node`, the heap, `Path` and where paths are kept (`PathPool`), `find_path` |
-| `path_type.hpp`, `path_type.cpp` | `PathType`; the type of a cell and of a mob's box at a cell |
-| `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls. `AmphibiousNodeEvaluator` is this one with a flag (it extends it) |
-| `swim_nodes.cpp`, `fly_nodes.cpp` | `SwimNodeEvaluator`, `FlyNodeEvaluator` - with the first mob that needs one |
-| `navigation.hpp`, `navigation.cpp` | `PathNavigation` and its kinds: asking for a path, following one, giving one up |
+| `path.hpp`, `path.cpp` | `Walker`, `PathAsk`, `Node`, the heap and the tables of a search (`PathScratch`), `Path` and where paths are kept (`PathPool`), `PathDebug`, `find_path` |
+| `path_type.hpp`, `path_type.cpp` | `PathType`; the type of a cell (`cell_type`, `slow::cell_type`), the blocks a search reads (`Cells`) |
+| `walk_nodes.cpp` | `WalkNodeEvaluator`: the start, the neighbours, steps up and falls, the type of a mob's box at a cell. `AmphibiousNodeEvaluator` will be this one with a flag (it extends it) |
+| `swim_nodes.cpp`, `fly_nodes.cpp` | not there: `SwimNodeEvaluator`, `FlyNodeEvaluator` - with the first mob that needs one |
+| `navigation.hpp`, `navigation.cpp` | not there: `PathNavigation` and its kinds: asking for a path, following one, giving one up |
 
-The tables are `tools/mcgen/gen_mobs.py`'s (`mob-ai.md`): `state_path.bin`, and a row a mob type.
+The tables are `tools/mcgen/gen_mobs.py`'s (`mobs.hpp`): `path::kState` (`state_path.bin`), `path::kFloor`
+(`state_floor.bin`), `PathType`'s constants and maluses, and `mobs::kMalus` - what a path type costs each entity type.
+The generator holds the port to the jar it was read from: `PORTED` has the digest of the bytecode of every class
+src/ai is a port of (`PathFinder`, `BinaryHeap`, `Node`, `Target`, `Path`, `NodeEvaluator`, `WalkNodeEvaluator`,
+`PathfindingContext`), and a class that reads otherwise stops `generate` with the word to read it again.
 
 ## A search is a pure function
 
 ```cpp
-Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<const BlockPos> targets,
-                float max_length, i32 reach, float visited_multiplier, PathScratch& scratch, PathDebug* debug = nullptr);
+Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<const proto::BlockPos> targets,
+                const PathAsk& ask, PathScratch& scratch, PathPool& pool, PathDebug* debug = nullptr);
 ```
+
+`PathAsk` is what `findPath` is asked and what its `PathFinder` was made with: `max_length`, `reach`, `max_visited`
+(the navigation's count of nodes), `visited_multiplier`. The answer is never null for a target or more: a mob
+that cannot move a step gets the node it stands in.
 
 - **`Walker`** is what `NodeEvaluator` reads of its `mob`, as plain numbers made by whoever asks, for this one
   search: where it is, its box, whether it stands, whether it is in a fluid it floats in, its width and height
   (`entityWidth = floor(width + 1)`: a zombie is one cell by two, a spider two by one by two), `maxUpStep` (its
   attribute), `getMaxFallDistance()` (its health, its target and the difficulty are in that number), its malus for
-  each path type, `canFloat` / `canOpenDoors` / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`, and who it
-  is to a shape that asks (`world::Who`).
+  each path type (a row of `gen::mobs::kMalus` - what its classes' constructors set - or the mind's own, once a
+  goal has changed one), `canFloat` / `canOpenDoors` / `canPassDoors` / `canWalkOverFences`, `canStandOnFluid`
+  (a strider's, of lava), and who it is to a shape that asks (`world::Who`).
 - **The blocks are the world as it is** when the search is asked for. A chunk that is not loaded is air to it, and
   so is what lies above and below the world (`PathNavigationRegion`: `EmptyLevelChunk`). No entity is in a path's
   way (`getEntityCollisions` answers nothing there).
 - **`PathScratch`** is everything a search allocates - the node records, the table from key to node, the heap, the
-  two caches of a search (the type of a mob's box at a position: `pathTypesByPosCacheByMob`; whether a box
-  collides: `collisionCache`) - kept by the caller and reused: no allocation once it has grown, cleared by a
-  generation count, not by a sweep.
+  type of the mob's box by position (`pathTypesByPosCacheByMob`) - kept by the caller and reused: no allocation
+  once it has grown, cleared by a generation count, not by a sweep. A node is referred to by its index: making
+  another may move the records. Vanilla's other cache, whether a box collides (`collisionCache`), is not kept: a
+  box is asked once or twice a search, and here asking costs less than remembering.
 - **It runs where it is asked for, on the tick thread.** A goal asks in the middle of its mob's tick and the answer
   moves that mob in that same tick; the blocks may be other blocks a mob later. A path that comes back a tick late,
   or one searched in a world of a tick ago, is another path. (docs/architecture.md once sketched searches on
@@ -97,10 +113,12 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
   then z, the column itself left out) and the **first** it meets of `DAMAGING` (-> `DAMAGING_IN_NEIGHBOR`), `FIRE`
   or `LAVA` (-> `FIRE_IN_NEIGHBOR`), `WATER` (-> `WATER_BORDER`), `DAMAGE_CAUTIOUS` decides. The order is kept: a
   cell beside both water and a cactus is what the walk meets first.
-- **The 24 are not read where there is nothing to find**: a section knows whether it holds a state of one of those
-  five types (one more bit of `Dimension::holds`, kept as `fluid_sections` is), and a cell whose neighbourhood lies
-  in sections that hold none is `WALKABLE` at once. The long way is kept beside it (`ai::slow::cell_type`) and a
-  test throws random worlds at both, as `world::slow::` holds the collision shortcuts.
+- **The 24 are not read where there is nothing to find**: a section knows whether it holds a fluid - water and lava
+  are two of those five types, and the generator stops if a state of either holds none - and whether it has held
+  anything else of them (`Chunk::danger_sections`: set with such a block and never cleared, as `fall_sections`;
+  `Dimension::kDanger`, `Cells::danger_near`), and a cell whose neighbourhood lies in sections that say no is
+  `WALKABLE` at once. The long way is kept beside it (`ai::slow::cell_type`) and a test throws random worlds at
+  both (`Path.ACellIsTheTypeTheLongWayGives`), as `world::slow::` holds the collision shortcuts.
 - **`ai::box_type`** is `getPathTypeOfMob` over `getPathTypeWithinMobBB`: the types of the cells of the mob's box,
   as a set - a closed wooden door a `WALKABLE_DOOR` to who opens doors, an open door `BLOCKED` to who may not pass
   one, a rail `UNPASSABLE_RAIL` to who does not stand on one. Then the reduction, over that set in the enum's
@@ -109,8 +127,10 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
   which for what is more than a cell wide is `BIG_MOBS_CLOSE_TO_DANGER` where its own cell is cheaper, and for the
   rest is `OPEN` where its own cell is `OPEN` and the highest costs nothing.
 - **The floor** (`getFloorLevel`) is the top of the collision shape below, as the tables have it for nobody in
-  particular (`CollisionContext.empty()`); a shape that is its block entity's (`Dimension::moving_shape`) is asked
-  for. `hasCollisions` is `world::no_collision`.
+  particular (`CollisionContext.empty()`: `path::kFloor`, a byte a state); a shape that is its block entity's
+  (`Dimension::moving_shape`) is asked for. `hasCollisions` is `world::no_collision` with the walker's `Who`. Where
+  vanilla asks `FluidTags.ENTITY_FLOATABLE` the port asks for water (`world::holds_water`): the tag is `#water`, and
+  the generator stops when it is not.
 - **`PathType`** is vanilla's enum with its ids and default maluses; `gen_mobs.py` stops at a constant it does not
   know or a malus that has changed.
 
@@ -118,7 +138,8 @@ Path* find_path(const world::Dimension& blocks, const Walker& who, std::span<con
 
 - A `Path` is its nodes (position and type - what following reads), its target, whether that was reached, how far
   off it ended (`distToTarget`), and how far along its mob is (`nextNodeIndex`). It lives in `PathPool` (by size:
-  no allocation a search) and belongs to one navigation or one goal at a time; whoever drops it gives it back.
+  no allocation a search) and belongs to one navigation or one goal at a time; whoever drops it gives it back
+  (`PathPool::drop`). `Path::same_as` is `Path.sameAs`. (Built to here; the rest of this section is the plan.)
 - **Which path a mob keeps is vanilla's rule and is seen**: `createPath` hands back the path it has while that is
   not done and leads to one of the targets asked for; `moveTo(path)` keeps the old one - and how far along it is -
   when the new one has the same nodes (`Path.sameAs`). A port that always takes the new path starts every mob over
@@ -166,16 +187,34 @@ what vanilla does on the wire, and it is how a path is compared.
 
 ## Tests, probes, speed
 
-- **Recorded paths.** `tools/vanilla/mob_probe.py paths`: an operator bot subscribes, the game stands still, a
-  fixture is built and a mob is summoned with a tag (so nothing of it is drawn: `SummonCommand` skips
-  `finalizeSpawn`) where something leads it at once - a cow and a bot that holds wheat (`TemptGoal` draws nothing),
-  an iron golem and a zombie with `NoAI`. What comes back is the path vanilla found, with its open and closed
-  sets. `emit` writes fixtures and paths to `tests/unit/data/paths.bin`; `Path.FindsWhatAVanillaServerFound`
-  builds the same blocks and compares nodes and open set in order, the closed set as a set (it is a `HashSet`'s
-  order there). Mobs of every box that changes the search: under half a block wide, one cell, two cells, tall.
-- **Fixtures**: flat, a step, a jump, a drop within and beyond the fall a mob takes, water to cross and to go
-  round, a fence and a gate, doors, a trapdoor, rails, cactus and fire beside the way, honey, powder snow, a
-  target that cannot be reached (the search runs out), two equal ways round a block.
-- **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script.
-- **Speed**: `bench 'ai: paths'` - a search by length and by ground (open, cluttered, by water, no way) - and what
-  following costs a tick. `tools/vanilla/mob_perf.py` puts the same herd on both servers under `/tick sprint`.
+- **Recorded paths.** `tools/vanilla/mob_probe.py`, part `paths`: an operator bot subscribes to `entity_paths` and
+  `goal_selectors`, the game stands still, a fixture is built on a plot beside it and a mob is summoned with a tag
+  (so nothing of it is drawn: `SummonCommand` skips `finalizeSpawn`) where something leads it at once - a second
+  bot with the mob's food in its hand (`TemptGoal` draws nothing), or a husk with `NoAI` for an iron golem. The game
+  takes ticks until the operator is told a path: the first search of a mob that stands where it was summoned, with
+  its open and closed sets. Who asked is read off the goals that run then, and decides the reach and whether the
+  mob had a target (`ASKERS` in the probe); a path of any other goal is no recording and the scenario is played
+  again. A golem's attack asks in the tick it finds its target, one time in three, and only of a golem that stands
+  (it is summoned `OnGround`): played until it does.
+  `compare.py mob_probe -k paths --keep <dir>`, then `mob_probe.py emit <dir>/mob_probe.vanilla.json`, writes
+  fixtures and paths to `tests/unit/data/paths.bin`; `Path.FindsWhatAVanillaServerFound` builds the same blocks at
+  the same coordinates and compares the nodes and the open set in order - every float by its bits - and the closed
+  set as a set (it is a `HashSet`'s order there). 69 scenarios, all the same. What the probe says of a mob by hand,
+  until its goals are generated rows (`mob-ai.md`, step 4): what it follows, and that a `FloatGoal` made it float.
+- **Mobs** of every box that changes the search: a chicken (under half a block wide, and water costs it nothing),
+  a cow and a pig (one cell; a pig one cell tall), a horse (two cells wide, a step of one), an iron golem (two
+  wide, three tall, does not float, has a target: it takes a fall of 62 where a cow takes 3).
+- **Fixtures**: flat, a slab, a block to jump, walls with gaps near and far, stairs, drops of three and four,
+  ditches, water to wade and to go round, a lake too wide, deep water, fences, a gate open and shut, a wall of
+  cobblestone, doors of wood and iron, trapdoors, rails, a cactus, a berry bush, magma, fire, lava, honey, powder
+  snow in the floor and in the way, leaves, a wither rose, grass, a carpet and snow, a low ceiling, a maze, blocks
+  to cut the corners of, a hill, a target on a pillar and one in the air, two posts a chicken gets between; a mob
+  that begins in water, at the bottom of it, and with its middle over an edge; a follow range of 24, whose search
+  is stopped at the 384 nodes it may look at. `-k <word>` records the scenarios whose names hold the word.
+- **Compared live** by `compare.py mob_probe -k paths` on both servers, the same script - once this server tells
+  an operator its paths (`mob-ai.md`, step 4). Until then it shows none and every scenario differs.
+- **Speed**: `bench 'ai: paths'` - 256 searches of a cow over a flat world, by length and by ground. On a laptop
+  that was busy (2026-12-13, i5-9300H; read ten per cent either way): 4 us for six blocks in the open, 9 for
+  fourteen; fourteen blocks through clutter 70 us (178 nodes), among ponds 140 (223 nodes: every cell beside
+  water reads the 24 around it), among cactus 80, with a wall right across 40. What following costs a tick, and
+  `tools/vanilla/mob_perf.py` - the same herd on both servers under `/tick sprint` - come with the navigation.

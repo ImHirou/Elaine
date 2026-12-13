@@ -61,5 +61,6 @@ void nbt_benchmarks();      // bench/nbt_bench.cpp
 void game_benchmarks();     // bench/game_bench.cpp
 void command_benchmarks();  // bench/command_bench.cpp
 void physics_benchmarks();  // bench/physics_bench.cpp
+void path_benchmarks();     // bench/path_bench.cpp
 
 }  // namespace benchmark

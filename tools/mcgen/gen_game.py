@@ -2116,7 +2116,8 @@ def emit_static_ids(header: str, static_regs: dict) -> str:
     o = [header, "\n#include <string_view>\n\n// Ids of static registries (Mojang's registries.json) that the server names in packets.\n"
                  "namespace proto::gen {\n"]
     for ns, reg, names in (("menu", "menu", None), ("block_entity_type", "block_entity_type", None),
-                           ("sound", "sound_event", SOUNDS), ("particle", "particle_type", PARTICLES)):
+                           ("sound", "sound_event", SOUNDS), ("particle", "particle_type", PARTICLES),
+                           ("debug_subscription", "debug_subscription", None)):
         table = ids(reg)
         o.append(f"\nnamespace {ns} {{  // minecraft:{reg}\n")
         for name in sorted(table, key=table.get) if names is None else names:

@@ -95,6 +95,8 @@ EFFECT = _constants("effects.hpp", "proto::gen::effect")   # minecraft:mob_effec
 ARGUMENT = _constants("command_data.hpp", "argument")   # command argument types the server names: ARGUMENT["kVec3"]
 ATTRIBUTE = _constants("attributes.hpp", "proto::gen::attribute")   # minecraft:attribute ids: ATTRIBUTE["kGravity"]
 DAMAGE_TYPE = {name: i for i, name in enumerate(load_registry("damage_type"))}   # DAMAGE_TYPE["minecraft:fall"]: its id on the wire
+DEBUG_SUBSCRIPTION = _constants("static_ids.hpp", "debug_subscription")   # minecraft:debug_subscription ids: ["kEntityPaths"]
+PATH_TYPE = _constants("mobs.hpp", "proto::gen::path")    # PathType ids: PATH_TYPE["kWalkable"] (kTypeCount is among them)
 
 
 def load_item_table() -> dict[str, dict]:
@@ -1830,6 +1832,42 @@ def hashed_stack(stack) -> bytes:
     if stack is None:
         return b"\x00"
     return b"\x01" + varint(stack[0]) + varint(stack[1]) + varint(0) + varint(0)
+
+
+def debug_subscription_request(*names: str) -> bytes:
+    """ServerboundDebugSubscriptionRequestPacket: the set of minecraft:debug_subscription values the client wants
+    from now on - a count (at most 32) and their registry ids. A server tells them to an operator only
+    (ServerDebugSubscribers.hasRequiredPermissions), asked again with every use."""
+    return varint(len(names)) + b"".join(varint(DEBUG_SUBSCRIPTION[n]) for n in names)
+
+
+def _debug_node(r: Reader) -> dict:
+    """Node.DEBUG_STREAM_CODEC (a Target's is the same): x, y, z as ints, walkedDistance, costMalus, closed,
+    the PathType's id, f."""
+    return {"pos": (r.i32(), r.i32(), r.i32()), "walked": r.f32(), "malus": r.f32(), "closed": r.bool(), "type": r.varint(), "f": r.f32()}
+
+
+def read_debug_entity_value(r: Reader) -> tuple:
+    """ClientboundDebugEntityValuePacket: (entity id, subscription id, value) - the entity, then a
+    DebugSubscription.Update: the subscription's registry id, whether there is a value (Optional) and the value
+    by the subscription's own codec. None: the entity has none any more. Read here:
+      entity_paths    DebugPathInfo: the Path (Path.DEBUG_STREAM_CODEC: reached, nextNodeIndex as an int, the
+                      target as a block position, the nodes, then Path.DebugData - the open set as the heap held
+                      it, the closed set, the targets), then maxNodeDistance
+      goal_selectors  DebugGoalInfo: a list of (priority, running, the goal class's simple name)
+    Of any other subscription the value is what is left of the packet, as bytes."""
+    eid, sub = r.varint(), r.varint()
+    if not r.bool():
+        return eid, sub, None
+    if sub == DEBUG_SUBSCRIPTION["kEntityPaths"]:
+        value = {"reached": r.bool(), "next": r.i32(), "target": unpack_block_pos(r.u64())}
+        for part in ("nodes", "open", "closed", "targets"):
+            value[part] = [_debug_node(r) for _ in range(r.varint())]
+        value["max_node_distance"] = r.f32()
+        return eid, sub, value
+    if sub == DEBUG_SUBSCRIPTION["kGoalSelectors"]:
+        return eid, sub, [(r.varint(), r.bool(), r.str()) for _ in range(r.varint())]
+    return eid, sub, r.take(r.remaining())
 
 
 def parse_block_update(r: Reader) -> tuple[tuple[int, int, int], int]:

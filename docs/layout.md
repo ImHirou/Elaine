@@ -35,6 +35,11 @@ src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the
 src/phys/     physics.* (entity physics: Entity.move and the ticks of an item, a primed TNT, an experience orb, a living entity - in the
               air, in water and in lava, and the fire it is on - pure functions over a position, a velocity and a
               Body; what is at rest), mth.hpp (Mth.sin's table)
+src/ai/       what a mob thinks with, pure - blocks in, no game (docs/conventions/pathfinding.md, mob-ai.md): path.* (the path
+              search: PathFinder, BinaryHeap, Node and Path as vanilla has them - a Walker and what is asked, the scratch of a
+              search, the pool paths are kept in, what an operator is told of a search), path_type.* (PathType; the type of a
+              cell, by table and - `slow::` - the long way; the blocks a search reads), walk_nodes.cpp (WalkNodeEvaluator: where
+              a search begins, the neighbours of a node, the type of a mob's box at a cell). Nothing in the game asks it yet
 src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++, the 48-bit one, positional factories,
               WorldgenRandom; how a seed is read and what a client is told of it), noise.* (Perlin and smeared Perlin
               noise, stacks of them, every noise of a world made from its seed - sampled as a value and added to a
@@ -153,7 +158,7 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest;  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
 bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
-              fuel, the ported block classes; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
+              fuel, the ported block classes; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,
@@ -171,7 +176,9 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               both servers where the nearest of every structure is; shot_probe.py, which has a bot throw, shoot a bow and
               watch a dispenser and the blocks an arrow hits; loot_probe.py, which has a bot open a chest of every
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
-              that make maps: where a map leads and what it shows; site_numbers.py, which times both servers starting,
+              that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server
+              what its mobs think (debug subscriptions) and records the paths they find over a plot of fixtures - and
+              writes them as the vectors of tests/unit/path_test.cpp; site_numbers.py, which times both servers starting,
               and generating a player's view in new land, and weighs them (the numbers of site/index.html);
               docs/architecture.md  the design in depth;
               docs/blocks-roadmap.md  every block, done or to do (generated)

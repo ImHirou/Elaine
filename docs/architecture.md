@@ -707,10 +707,10 @@ For mobs the table and the tracker are ready (velocity, update intervals, plain 
 non-living things are ported and tested); nothing spawns them, and their type-specific data
 (health, variants) has no storage yet.
 
-### Mobs and AI (designed, not built)
+### Mobs and AI (designed; the path search is built)
 
 The design is `docs/conventions/mob-ai.md` and `docs/conventions/pathfinding.md`, written from the
-jar on 2026-12-13. What stands of the sketch that was here before the jar was read: a mob is a
+jar on 2026-12-13; of its build order the probe's eyes and the path search (`src/ai`) are there. What stands of the sketch that was here before the jar was read: a mob is a
 row after the players, what it thinks with is beside the table by slot, a type without an entry
 is inert, and everything a client can observe of a mob comes from the jar, per type. What does
 not:

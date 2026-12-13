@@ -20,7 +20,7 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
   block_tables.hpp    COLD per-block / per-item / collision-shape tables (include from one .cpp)
   recipes.hpp         crafting and cooking recipes (gen_game.py; include from one .cpp)
   update_recipes.bin  pre-serialized play `update_recipes` packet body (recipe property sets)
-  static_ids.hpp      menu and block entity type ids, the sounds and particles the server sends
+  static_ids.hpp      menu, block entity type and debug subscription ids, the sounds and particles the server sends
   command_data.hpp    what commands look up by name: argument type ids, block properties, item
                       names, which entities can be summoned (gen_commands.py; one .cpp includes it)
   lang.hpp            en_us.json's messages, for the console (gen_commands.py; one .cpp includes it)
@@ -32,6 +32,8 @@ Emitted files (all deterministic; none is in git - their lock is, see "the lock"
                       its air, the tags the hurt path asks about (gen_damage.py)
   experience.hpp      where experience comes from: what a mob that dies leaves, what a block that breaks
                       gives (gen_experience.py)
+  mobs.hpp            what a mob's pathfinder reads: path types and what each costs an entity type, and a block
+                      state's (state_path.bin, state_floor.bin) (gen_mobs.py)
   state_physics.bin   its per-state byte
 
 Inputs beyond the jar itself: `mcgen.py reports` (ids, tags, item components), `mcgen.py blockdata`
@@ -59,6 +61,7 @@ import gen_combat
 import gen_damage
 import gen_effects
 import gen_experience
+import gen_mobs
 import gen_food
 import gen_commands
 import gen_game
@@ -3397,6 +3400,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     tables["damage.hpp"] = gen_damage.emit(hdr, version, data, static_regs, game, flatten_tags)
     tables["effects.hpp"] = gen_effects.emit(hdr, version, d, data, static_regs, game, flatten_tags)
     tables["experience.hpp"] = gen_experience.emit(hdr, version, static_regs, game)
+    fluid_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:fluid"]["entries"].items()}
+    tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),
+                                cfloat32))
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))
