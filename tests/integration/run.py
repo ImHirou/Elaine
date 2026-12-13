@@ -12502,7 +12502,7 @@ def entity_tags():
 
         # ---- what this server cannot make is refused, and nothing appears.
         before = len(a.entities)
-        got = run_command(a, "summon cow 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
+        got = run_command(a, "summon horse 8.5 -60 14.5 {Age:-100," + NO_SPEED + "}")
         assert got["said"] == [failure("Mobs that are not grown up are not supported by this server yet")], got
         got = run_command(a, "summon armor_stand 8.5 -60 14.5 {Small:1b}")
         assert got["said"] == [failure("Armor stands that are small or markers are not supported by this server yet")], got
@@ -12666,8 +12666,9 @@ def spawn_eggs(srv: Server):
     egg('pig_spawn_egg[entity_data={id:"minecraft:cow"}]')
     assert one(use(a, (8, -61, 11), 1)).type == mc.ENTITY_TYPE["kCow"]
     run_command(a, "kill @e[type=cow]")
-    # ...none at all, a baby (another body to the physics), no place: nothing, and no swing.
-    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:pig",Age:-100}]',
+    # ...none at all, a baby of a kind whose young there are none of (another body to the physics), no place:
+    # nothing, and no swing.
+    for line in ("pig_spawn_egg[!entity_data]", 'pig_spawn_egg[entity_data={id:"minecraft:horse",Age:-100}]',
                  'pig_spawn_egg[entity_data={id:"minecraft:pig",Pos:[1d,2d]}]'):
         egg(line)
         mark = len(b.entity_log)
@@ -17568,6 +17569,350 @@ def a_herd_strolls(srv: Server):
     # (One that walked out of the view is where it was last shown: on the ground like the rest.)
     assert len(moved) > 5 and all(e.pos[1] == SPAWN[1] for e in cows.values()), (len(moved), [e.pos for e in cows.values()][:5])
     assert len(a.ambient_sounds) > 5 and {s[0] for s in a.ambient_sounds} == {mc.SOUND["kEntityCowAmbient"]}, (len(a.ambient_sounds), a.ambient_sounds[:3])
+
+
+def _use_on(c: Client, e, item: int | None, hand: int = 0) -> None:
+    """The right button on an entity, with an item in the hand."""
+    if item is not None:
+        give(c, 36, item)
+        hold(c, 0)
+    c.send("interact", mc.interact(e.id, hand))
+    settle(c)
+
+
+def _entity_tag(a: Client, selector: str, path: str) -> str:
+    """`/data get entity`: what an operator is told of a tag of the entity."""
+    got = run_command(a, f"data get entity {selector} {path}")["said"]
+    assert len(got) == 1 and got[0].get("translate") == "commands.data.entity.query", got
+    return shown(got[0]["with"][-1])
+
+
+@test()
+def animals_fall_in_love(srv: Server):
+    """Two cows that are fed wheat fall in love (Animal.mobInteract: hearts, six hundred ticks), go to each other
+    (BreedGoal) and have a calf where one of them stands - a baby of its kind, small, with a little experience -
+    and are not to be bred again for five minutes. The calf follows a grown one (FollowParentGoal), is a tenth
+    nearer to grown for every wheat it is fed, and sparkles for it. What was fed is used up - of who is not
+    creative."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+    one = _mob(a, "kCow", f'summon cow {x} {y} {z - 2} {{Tags:["one"]}}')
+    two = _mob(a, "kCow", f'summon cow {x} {y} {z + 3} {{Tags:["two"]}}')
+    # A survivor's wheat: one less for each cow, and hearts over both - shown to Bob, who only looks.
+    change_mode(a, "gamemode survival")
+    b.expect("player_info_update")
+    run_command(a, "give @s wheat 5")
+    hold(a, 0)
+    mark = len(b.entity_log)
+    _use_on(a, one, None)
+    _use_on(a, two, None)
+    settle(a, b)
+    hearts = [eid for name, eid, what in b.entity_log[mark:] if name == "entity_event" and what == 18]
+    assert sorted(hearts) == sorted([one.id, two.id]), b.entity_log[mark:]
+    assert server_menu(a)[36] == (I["kWheat"], 3, {}), server_menu(a)[36]
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "600"
+    # An arm swung for it: Alice's own client is shown too (SUCCESS_SERVER).
+    assert sum(1 for name, eid, _ in b.entity_log[mark:] if name == "swing_animation" and eid == a.entity_id) >= 1
+    # One that is in love is not fed again.
+    _use_on(a, one, None)
+    assert server_menu(a)[36] == (I["kWheat"], 3, {})
+    # They go to each other, and there is a calf: small, where a parent stands, with an orb beside it.
+    born, ran = None, set()
+    for _ in range(40):
+        step_game(a, 5)
+        ran |= {name for (eid, sub), value in a.debug_values.items() if sub == GOALS and value for _, runs, name in value if runs}
+        calves = [e for e in of_type(a, "kCow").values() if e.id not in (one.id, two.id)]
+        if calves:
+            born = calves[0]
+            break
+    assert born is not None, "no calf in two hundred ticks"
+    assert born.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), born.data
+    assert min(math.dist(born.spawned[0], one.pos), math.dist(born.spawned[0], two.pos)) < 1.5, (born.spawned, one.pos, two.pos)
+    orbs = of_type(a, "kExperienceOrb")
+    assert len(orbs) == 1 and 1 <= next(iter(orbs.values())).data[mc.ORB_DATA["kValue"]][1] <= 7, orbs
+    assert _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+    assert 5800 < int(_entity_tag(a, "@e[tag=one,limit=1]", "Age")) <= 6000
+    assert -24000 <= int(_entity_tag(a, "@e[type=cow,tag=!one,tag=!two,limit=1]", "Age")) < -23800
+    # A parent is not fed into love again (its age is not nought): nothing is used up.
+    _use_on(a, one, None)
+    assert server_menu(a)[36] == (I["kWheat"], 3, {}) and _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+    # The calf, fed: a tenth of what it lacks (two minutes of its twenty), counted as forced - and it sparkles.
+    age = int(_entity_tag(a, "@e[type=cow,tag=!one,tag=!two,limit=1]", "Age"))
+    del a.particles[:]
+    _use_on(a, born, None)
+    assert server_menu(a)[36] == (I["kWheat"], 2, {})
+    fed = int(_entity_tag(a, "@e[type=cow,tag=!one,tag=!two,limit=1]", "Age"))
+    assert fed == age + (-age // 20 // 10) * 20, (age, fed)
+    assert _entity_tag(a, "@e[type=cow,tag=!one,tag=!two,limit=1]", "ForcedAge") == str(fed - age)
+    step_game(a, 45)
+    assert sum(1 for p in a.particles if p[0] == mc.PARTICLE["kHappyVillager"]) == 10, a.particles
+    assert "BreedGoal" in ran, ran
+
+
+@test()
+def a_calf_follows(srv: Server):
+    """A young one keeps near a grown one of its kind (FollowParentGoal: it goes to the nearest that is three blocks
+    off or more), and what is young is small: a body its class says the size of, told to who sees it."""
+    a = wet_start(srv)
+    GOALS = mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
+    a.send("debug_subscription_request", mc.debug_subscription_request("kGoalSelectors"))
+    x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
+    cow = _mob(a, "kCow", f"summon cow {x} {y} {z - 3} {{{NO_SPEED}}}")
+    calf = _mob(a, "kCow", f'summon cow {x} {y} {z + 3} {{Age:-24000,Tags:["calf"]}}')
+    assert calf.data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+    began = False
+    for _ in range(30):
+        step_game(a, 5)
+        began |= any(runs and name == "FollowParentGoal" for _, runs, name in a.debug_values.get((calf.id, GOALS)) or [])
+        if began and _flat_distance(calf, cow.pos[0], cow.pos[2]) < 3.5:
+            break
+    assert began and _flat_distance(calf, cow.pos[0], cow.pos[2]) < 3.5, (began, calf.pos, cow.pos)
+    # A grown one follows nobody.
+    assert not any(runs and name == "FollowParentGoal" for _, runs, name in a.debug_values.get((cow.id, GOALS)) or [])
+    # A golden dandelion keeps it young - told, shown for forty ticks, and the mob is kept - and lets it grow again.
+    del a.particles[:]
+    _use_on(a, calf, I["kGoldenDandelion"])
+    assert calf.data[mc.AGEABLE_DATA["kAgeLocked"]] == (mc.SERIALIZER["kBoolean"], True), calf.data
+    assert _entity_tag(a, "@e[tag=calf,limit=1]", "AgeLocked") == "1b" and _entity_tag(a, "@e[tag=calf,limit=1]", "PersistenceRequired") == "1b"
+    step_game(a, 45)
+    assert sum(1 for p in a.particles if p[0] == mc.PARTICLE["kPauseMobGrowth"]) == 20, a.particles
+    assert _entity_tag(a, "@e[tag=calf,limit=1]", "Age") == "-24000"       # (kept: it does not count)
+    _use_on(a, calf, I["kGoldenDandelion"])
+    assert calf.data[mc.AGEABLE_DATA["kAgeLocked"]] == (mc.SERIALIZER["kBoolean"], False)
+    step_game(a, 10)
+    assert int(_entity_tag(a, "@e[tag=calf,limit=1]", "Age")) > -24000
+    # The egg of its kind, used on a cow: a calf where it stands.
+    give(a, 36, I["kCowSpawnEgg"])
+    hold(a, 0)
+    before = set(of_type(a, "kCow"))
+    a.send("interact", mc.interact(cow.id))
+    settle(a)
+    (young,) = set(of_type(a, "kCow")) - before
+    # (Where the cow stands - which the calf that came to it may have pushed, and a client knows to a 4096th.)
+    assert math.dist(a.entities[young].spawned[0], cow.pos) < 0.01 and a.entities[young].data[mc.AGEABLE_DATA["kBaby"]][1] is True
+
+
+@test()
+def a_sheep_is_shorn_and_dyed(srv: Server):
+    """A sheep's wool (Sheep.DATA_WOOL_ID): shears take one to three of its colour and leave it shorn - and wear a
+    survivor's shears; a dye gives it another colour, unless it is shorn; and what dies leaves wool of the colour
+    it had. Two sheep that are bred have a lamb of the colour their two dyes make."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    WOOL = mc.SHEEP_DATA["kWool"]
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+    sheep = _mob(a, "kSheep", f'summon sheep {x} {y} {z} {{{NO_SPEED},Color:4b,Tags:["s"]}}')
+    assert sheep.data[WOOL] == (mc.SERIALIZER["kByte"], 4), sheep.data
+    change_mode(a, "gamemode survival")
+    b.expect("player_info_update")
+    run_command(a, "give @s shears")
+    hold(a, 0)
+    mark = len(b.entity_sounds)
+    _use_on(a, sheep, None)
+    step_game(a, 2)
+    settle(a, b)
+    wool = [e for e in of_type(a, "kItem").values()]
+    assert 1 <= len(wool) <= 3 and all(e.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kYellowWool"], 1) for e in wool), [e.data for e in wool]
+    assert sheep.data[WOOL] == (mc.SERIALIZER["kByte"], 4 | 16) and _entity_tag(a, "@e[tag=s,limit=1]", "Sheared") == "1b"
+    assert any(s[0] == mc.SOUND["kEntitySheepShear"] and s[2] == sheep.id for s in b.entity_sounds[mark:]), b.entity_sounds[mark:]
+    assert server_menu(a)[36][2].get("kDamage") == 1, server_menu(a)[36]
+    # Shorn, it gives nothing more, and takes no dye.
+    _use_on(a, sheep, None)
+    step_game(a, 2)
+    assert set(of_type(a, "kItem")) <= {e.id for e in wool} and server_menu(a)[36][2].get("kDamage") == 1    # (no new wool)
+    change_mode(a, "gamemode creative")
+    b.expect("player_info_update")
+    _use_on(a, sheep, I["kRedDye"])
+    assert sheep.data[WOOL][1] == 4 | 16
+    # One with its wool takes the dye's colour - once: the same colour again is nothing.
+    other = _mob(a, "kSheep", f'summon sheep {x} {y} {z + 3} {{{NO_SPEED},Tags:["t"]}}')
+    assert WOOL not in other.data       # (white, and not shorn: what a sheep is made as)
+    mark = len(b.entity_sounds)
+    _use_on(a, other, I["kRedDye"])
+    settle(a, b)
+    assert other.data[WOOL] == (mc.SERIALIZER["kByte"], 14) and _entity_tag(a, "@e[tag=t,limit=1]", "Color") == "14b"
+    assert [s[0] for s in b.entity_sounds[mark:]] == [mc.SOUND["kItemDyeUse"]], b.entity_sounds[mark:]
+    _use_on(a, other, I["kRedDye"])
+    settle(a, b)
+    assert len(b.entity_sounds) == mark + 1
+    # A red sheep and a yellow one: an orange lamb.
+    run_command(a, "kill @e[type=item]")
+    red = other
+    yellow = _mob(a, "kSheep", f'summon sheep {x + 3} {y} {z + 3} {{Color:4b,Tags:["u"]}}')
+    _use_on(a, red, I["kWheat"])
+    _use_on(a, yellow, I["kWheat"])
+    give(a, 36, 0, 0)
+    lamb = None
+    for _ in range(40):
+        step_game(a, 5)
+        lambs = [e for e in of_type(a, "kSheep").values() if e.id not in (sheep.id, red.id, yellow.id)]
+        if lambs:
+            lamb = lambs[0]
+            break
+    assert lamb is not None and lamb.data[WOOL] == (mc.SERIALIZER["kByte"], 1), lamb and lamb.data
+
+
+@test()
+def a_chicken_lays_and_flutters(srv: Server):
+    """A chicken falls slowly (Chicken.aiStep: what is left of the speed it falls with is cut every tick) and lays
+    an egg when its time has come (the table of what a chicken lays: an egg of its variant's colour), which is
+    heard; a chick lays none."""
+    a = wet_start(srv)
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+    hen = _mob(a, "kChicken", f"summon chicken {x} {y + 8} {z} {{{NO_SPEED}}}")
+    cow = _mob(a, "kCow", f"summon cow {x} {y + 8} {z + 3} {{{NO_SPEED}}}")
+    step_game(a, 20)
+    # After twenty ticks a cow has fallen its eight blocks; the chicken, not three.
+    assert cow.pos[1] == y and y + 5.0 < hen.pos[1] < y + 8.0, (cow.pos, hen.pos)
+    step_game(a, 80)
+    assert hen.pos[1] == y
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 25)                            # (what they leave as they die is gone too)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 2)
+    layer = _mob(a, "kChicken", f'summon chicken {x} {y} {z} {{{NO_SPEED},EggLayTime:5,variant:"minecraft:warm",Tags:["h"]}}')
+    assert layer.data[mc.AGEABLE_DATA["kVariant"]][0] == mc.SERIALIZER["kChickenVariant"], layer.data
+    chick = _mob(a, "kChicken", f'summon chicken {x} {y} {z + 3} {{{NO_SPEED},EggLayTime:5,Age:-24000,Tags:["c"]}}')
+    mark = len(a.sounds)
+    step_game(a, 4)
+    assert not of_type(a, "kItem")
+    step_game(a, 2)
+    (egg,) = of_type(a, "kItem").values()
+    assert egg.data[mc.ITEM_DATA["kItem"]][1][:2] == (I["kBrownEgg"], 1), egg.data     # (a warm chicken's)
+    assert math.dist(egg.spawned[0], layer.pos) < 0.5
+    assert any(s[0] == mc.SOUND["kEntityChickenEgg"] for s in a.sounds[mark:]), a.sounds[mark:]
+    assert 6000 <= int(_entity_tag(a, "@e[tag=h,limit=1]", "EggLayTime")) < 12000
+    step_game(a, 20)
+    assert len(of_type(a, "kItem")) == 1 and _entity_tag(a, "@e[tag=c,limit=1]", "EggLayTime") == "5"
+
+
+@test()
+def a_cow_is_milked(srv: Server):
+    """A bucket on a cow is a bucket of milk (AbstractCow.mobInteract), a bowl on a mooshroom a mushroom stew; shears
+    make a cow of a mooshroom (Mob.convertTo) and leave five of its mushrooms; neither works on a young one. A
+    name tag names what it is used on."""
+    a = wet_start(srv)
+    b = srv.client()
+    join(b, "Bob")
+    a.expect("player_info_update")
+    b.send("player_loaded")
+    settle(a, b)
+    x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+    cow = _mob(a, "kCow", f"summon cow {x} {y} {z} {{{NO_SPEED}}}")
+    calf = _mob(a, "kCow", f"summon cow {x} {y} {z + 3} {{{NO_SPEED},Age:-24000}}")
+    change_mode(a, "gamemode survival")
+    b.expect("player_info_update")
+    run_command(a, "give @s bucket 2")
+    hold(a, 0)
+    mark = len(b.sounds)
+    _use_on(a, cow, None)
+    settle(a, b)
+    menu = server_menu(a)
+    assert menu[36] == (I["kBucket"], 1, {}) and (I["kMilkBucket"], 1, {}) in menu, menu[36:]
+    assert any(s[0] == mc.SOUND["kEntityCowMilk"] for s in b.sounds[mark:]), b.sounds[mark:]     # (heard by the others)
+    _use_on(a, calf, None)
+    assert server_menu(a)[36] == (I["kBucket"], 1, {})
+    # A mooshroom.
+    change_mode(a, "gamemode creative")
+    b.expect("player_info_update")
+    run_command(a, "clear @s")
+    moo = _mob(a, "kMooshroom", f'summon mooshroom {x + 3} {y} {z} {{{NO_SPEED},CustomName:"Moo",Tags:["m"]}}')
+    change_mode(a, "gamemode survival")
+    b.expect("player_info_update")
+    run_command(a, "give @s bowl")
+    hold(a, 0)
+    _use_on(a, moo, None)
+    assert server_menu(a)[36] == (I["kMushroomStew"], 1, {}), server_menu(a)[36]
+    change_mode(a, "gamemode creative")
+    b.expect("player_info_update")
+    mark = len(b.entity_sounds)
+    del a.particles[:]
+    _use_on(a, moo, I["kShears"])
+    step_game(a, 2)
+    settle(a, b)
+    assert not of_type(a, "kMooshroom")
+    made = [e for e in of_type(a, "kCow").values() if e.id not in (cow.id, calf.id)]
+    assert len(made) == 1 and made[0].spawned[0] == (x + 3, y, z), [e.spawned for e in made]
+    assert _entity_tag(a, "@e[tag=m,limit=1]", "CustomName") == '"Moo"'        # (what it was called, and its tags, go over)
+    mushrooms = [e.data[mc.ITEM_DATA["kItem"]][1][:2] for e in of_type(a, "kItem").values()]
+    assert mushrooms == [(I["kRedMushroom"], 1)] * 5, mushrooms
+    assert any(p[0] == mc.PARTICLE["kExplosion"] for p in a.particles)
+    assert any(s[0] == mc.SOUND["kEntityMooshroomShear"] for s in b.entity_sounds[mark:]), b.entity_sounds[mark:]
+    # A name tag with a name: the cow has it, and is kept.
+    a.send("set_creative_mode_slot", struct.pack(">h", 36) + mc.item_stack(I["kNameTag"], 1, {"kCustomName": mc.nbt("Elsie")}))
+    hold(a, 0)
+    a.send("interact", mc.interact(cow.id))
+    settle(a)
+    assert cow.data[mc.DATA["kCustomName"]][1] == "Elsie", cow.data
+    assert _entity_tag(a, "@e[name=Elsie,limit=1]", "PersistenceRequired") == "1b"
+
+
+@test()
+def animals_are_kept():
+    """What an animal is beside its goals is there when the server starts again: a sheep's colour and that it is
+    shorn, a cow's variant and the sound it has, the love it is in and whose hand it was, a calf that is kept
+    young, a chicken's egg and the tick it comes in."""
+    world = tempfile.mkdtemp(prefix="world-animals-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        x, y, z = SPAWN[0] + 3, SPAWN[1], SPAWN[2]
+        run_command(a, f'summon sheep {x} {y} {z} {{{NO_SPEED},Color:11b,Sheared:1b,Tags:["s"]}}')
+        cow = _mob(a, "kCow", f'summon cow {x} {y} {z + 3} {{{NO_SPEED},variant:"minecraft:warm",sound_variant:"minecraft:moody",Tags:["c"]}}')
+        run_command(a, f'summon chicken {x + 3} {y} {z} {{{NO_SPEED},EggLayTime:7000,Tags:["h"]}}')
+        run_command(a, f'summon pig {x + 3} {y} {z + 3} {{{NO_SPEED},Age:-9000,AgeLocked:1b,Tags:["p"]}}')
+        run_command(a, f'summon mooshroom {x + 6} {y} {z} {{{NO_SPEED},Type:"brown",Tags:["m"]}}')
+        _use_on(a, cow, I["kWheat"])
+        step_game(a, 10)
+        assert _entity_tag(a, "@e[tag=c,limit=1]", "InLove") == "590"
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol", view=3)
+        c.send("player_loaded")
+        settle(c)
+        make_op(srv, c, "Carol")
+        assert run_command(c, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        (sheep,) = of_type(c, "kSheep").values()
+        assert sheep.data[mc.SHEEP_DATA["kWool"]] == (mc.SERIALIZER["kByte"], 11 | 16), sheep.data
+        (cow,) = of_type(c, "kCow").values()
+        assert cow.data[mc.COW_DATA["kVariant"]][0] == mc.SERIALIZER["kCowVariant"] and cow.data[mc.COW_DATA["kSoundVariant"]][0] == \
+            mc.SERIALIZER["kCowSoundVariant"], cow.data
+        assert _entity_tag(c, "@e[tag=c,limit=1]", "variant") == '"minecraft:warm"'
+        assert _entity_tag(c, "@e[tag=c,limit=1]", "sound_variant") == '"minecraft:moody"'
+        love = int(_entity_tag(c, "@e[tag=c,limit=1]", "InLove"))
+        assert 400 < love <= 590, love       # (the game ran on a little as the one left and the other came)
+        assert _entity_tag(c, "@e[tag=c,limit=1]", "LoveCause").startswith("[I;")
+        assert 6800 < int(_entity_tag(c, "@e[tag=h,limit=1]", "EggLayTime")) <= 7000
+        assert _entity_tag(c, "@e[tag=p,limit=1]", "Age") == "-9000" and _entity_tag(c, "@e[tag=p,limit=1]", "AgeLocked") == "1b"
+        assert _entity_tag(c, "@e[tag=m,limit=1]", "Type") == '"brown"'
+        (moo,) = of_type(c, "kMooshroom").values()
+        assert moo.data[mc.MOOSHROOM_DATA["kType"]] == (mc.SERIALIZER["kInt"], 1), moo.data
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test(alone=True, slow=True)

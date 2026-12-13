@@ -246,6 +246,9 @@ set(MC_GAME_SOURCES
   src/server/physics.cpp
   src/server/mobs.cpp
   src/server/goals_idle.cpp
+  src/server/goals_animals.cpp
+  src/server/mob_animals.cpp
+  src/server/interact.cpp
   src/server/players.cpp
   src/server/saved_tags.cpp
   src/server/signs.cpp

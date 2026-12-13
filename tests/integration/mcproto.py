@@ -85,6 +85,9 @@ TNT_DATA = _constants("entities.hpp", "primed_tnt")     # entity-data accessors 
 FALLING_DATA = _constants("entities.hpp", "falling_block")   # ...of a falling block: FALLING_DATA["kStartPos"]
 ORB_DATA = _constants("entities.hpp", "experience_orb")      # ...of an experience orb: ORB_DATA["kValue"]
 AGEABLE_DATA = {**_constants("entities.hpp", "ageable_mob"), **_constants("entities.hpp", "chicken")}   # ...of what can be a baby, and a chicken
+COW_DATA = _constants("entities.hpp", "cow")              # ...of a cow: its variant, its sound variant
+MOOSHROOM_DATA = _constants("entities.hpp", "mushroom_cow")   # ...of a mooshroom: MOOSHROOM_DATA["kType"]
+SHEEP_DATA = _constants("entities.hpp", "sheep")          # ...of a sheep: SHEEP_DATA["kWool"] (a DyeColor, and 16 for one that is shorn)
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
@@ -1492,6 +1495,10 @@ def read_lp_vec3(r: Reader) -> tuple[float, float, float]:
     return (unpack(buffer >> 3) * scale, unpack(buffer >> 18) * scale, unpack(buffer >> 33) * scale)
 
 
+VARIANT_SERIALIZERS = {SERIALIZER[k] for k in ("kCowVariant", "kCowSoundVariant", "kPigVariant", "kPigSoundVariant", "kChickenVariant",
+                                               "kChickenSoundVariant")}
+
+
 def read_entity_data(r: Reader) -> dict[int, tuple]:
     """{accessor id: (serializer id, value)} up to the 0xFF end marker."""
     out = {}
@@ -1508,7 +1515,9 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.bool()
         elif ser == SERIALIZER["kInt"]:                 # (a VarInt of an int: a score may be less than nothing)
             value = r.svarint()
-        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kChickenVariant"]):   # (the last: a registry id)
+        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"]):
+            value = r.varint()
+        elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:
             value = read_item(r)
@@ -1846,6 +1855,12 @@ def hashed_stack(stack) -> bytes:
     if stack is None:
         return b"\x00"
     return b"\x01" + varint(stack[0]) + varint(stack[1]) + varint(0) + varint(0)
+
+
+def interact(entity_id: int, hand: int = 0, secondary: bool = False) -> bytes:
+    """ServerboundInteractPacket: the right button on an entity - its id, the hand (InteractionHand), where on the
+    entity (Vec3.LP_STREAM_CODEC: one zero byte for no offset from it), and whether the player crouches."""
+    return varint(entity_id) + varint(hand) + b"\x00" + (b"\x01" if secondary else b"\x00")
 
 
 def debug_subscription_request(*names: str) -> bytes:

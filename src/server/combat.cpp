@@ -169,16 +169,6 @@ void Game::on_attack(u32 pi, const sb::Attack& a) {
     attack(pi, row);
 }
 
-// handleInteract: the right button on an entity. What an entity does about that is its class's
-// (Entity.interact: a name tag, shears, a saddle, an armor stand's slots) and none of it is here
-// yet; what the packet says of the player itself is.
-void Game::on_interact(u32 pi, const sb::Interact& i) {
-    Player& p = players_[pi];
-    if (!client_loaded(p)) return;
-    p.shift = i.secondary;  // "player.setShiftKeyDown(packet.usingSecondaryAction())"
-    ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);
-}
-
 // ---------------------------------------------------------------------------- the hit
 
 // ItemStack.getDamageSource(attacker): the stack's DAMAGE_TYPE (a spear's), else what its class

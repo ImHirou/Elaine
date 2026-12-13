@@ -183,8 +183,22 @@ void Game::tick_dried_ghast(BlockState state, BlockPos pos) {
 // ServerLevel.playSound(except, entity, sound, source, volume, pitch): a sound that goes where the entity goes
 // (ClientboundSoundEntityPacket), to who is within its range. A client that has not been told of the entity
 // plays nothing: it is sent once the tracker has shown the entity to who sees it (Game::tick).
-void Game::entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch) {
-    entity_sounds_.push_back({ents_.handle(ents_.by_slot(slot)), sound, source, volume, pitch});
+void Game::entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch, u32 but) {
+    entity_sounds_.push_back(
+        {ents_.handle(ents_.by_slot(slot)), sound, source, volume, pitch, but == kNone ? 0 : ents_.handle(but)});
+}
+
+// ...and of an entity that is about to be gone, at once: to who is within the sound's range and sees it.
+void Game::entity_sound_now(u32 row, u32 sound, u32 source, float volume, float pitch) {
+    scratch_.clear();
+    write_packet(scratch_, s_.compression_threshold,
+                 cb::SoundEntity{sound, source, static_cast<u32>(ents_.net_id(row)), volume, pitch, random()});
+    const double range = volume > 1.0f ? 16.0 * static_cast<double>(volume) : 16.0;
+    const u32 n = static_cast<u32>(players_.size());
+    for (u32 i = 0; i < n; ++i) {
+        const double dx = ents_.x[row] - ents_.x[i], dy = ents_.y[row] - ents_.y[i], dz = ents_.z[row] - ents_.z[i];
+        if (dx * dx + dy * dy + dz * dz < range * range && tracker_.sees(i, row)) out(i).append(scratch_.data, scratch_.len);
+    }
 }
 
 void Game::send_entity_sounds() {
@@ -196,7 +210,9 @@ void Game::send_entity_sounds() {
                      cb::SoundEntity{s.sound, s.source, static_cast<u32>(ents_.net_id(row)), s.volume, s.pitch, random()});
         const double range = s.volume > 1.0f ? 16.0 * static_cast<double>(s.volume) : 16.0;
         const u32 n = static_cast<u32>(players_.size());
+        const u32 but = s.but ? ents_.resolve(s.but) : kNone;
         for (u32 i = 0; i < n; ++i) {
+            if (i == but) continue;
             const double dx = ents_.x[row] - ents_.x[i], dy = ents_.y[row] - ents_.y[i], dz = ents_.z[row] - ents_.z[i];
             if (dx * dx + dy * dy + dz * dz < range * range) out(i).append(scratch_.data, scratch_.len);
         }

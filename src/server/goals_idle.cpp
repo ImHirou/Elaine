@@ -129,7 +129,7 @@ bool Goals::panic_can_use(T& t, const Row&, void* state) {
 
 void Goals::panic_start(T& t, const Row& row, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.pos[0], s.pos[1], s.pos[2], 1, static_cast<double>(row.f[0]));
+    ai::nav_move_to(t.mind, t.self, t.env, s.pos[0], s.pos[1], s.pos[2], 1, row.speed);
     s.running = true;
 }
 
@@ -195,7 +195,7 @@ void Goals::tempt_tick(T& t, const Row& row, void* state) {
     if (distance_sqr(t.self, px, py, pz) < kStopDistance * kStopDistance)
         ai::nav_stop(t.mind.nav, t.env.pool);
     else  // navigateTowards: "getNavigation().moveTo(player, speedModifier)"
-        ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, static_cast<double>(row.f[0]));
+        ai::nav_move_to_entity(t.mind, t.self, t.env, {floor_i(px), floor_i(py), floor_i(pz)}, 1, row.speed);
 }
 
 // ---------------------------------------------------------------------------- WaterAvoidingRandomStrollGoal
@@ -228,7 +228,7 @@ bool Goals::stroll_can_continue(T& t, const Row&, void*) { return !t.mind.nav.do
 
 void Goals::stroll_start(T& t, const Row& row, void* state) {
     const StrollState& s = *static_cast<StrollState*>(state);
-    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, static_cast<double>(row.f[0]));
+    ai::nav_move_to(t.mind, t.self, t.env, s.wanted[0], s.wanted[1], s.wanted[2], 1, row.speed);
 }
 
 void Goals::stroll_stop(T& t, const Row&, void*) { ai::nav_stop(t.mind.nav, t.env.pool); }
@@ -316,11 +316,18 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalRandomLookAround */
     {Goals::look_around_can_use, Goals::look_around_can_continue, Goals::look_around_start, nullptr, Goals::look_around_tick,
      sizeof(LookAroundState), nullptr},
-    /* kGoalBreed */ {},
-    /* kGoalFollowParent */ {},
+    // (goals_animals.cpp: the sizes of their states are that file's)
+    /* kGoalBreed */
+    {Goals::breed_can_use, Goals::breed_can_continue, nullptr, Goals::breed_stop, Goals::breed_tick, Goals::kBreedState, nullptr},
+    /* kGoalFollowParent */
+    {Goals::follow_parent_can_use, Goals::follow_parent_can_continue, Goals::follow_parent_start, Goals::follow_parent_stop,
+     Goals::follow_parent_tick, Goals::kFollowParentState, nullptr},
+    /* kGoalEatBlock */
+    {Goals::eat_block_can_use, Goals::eat_block_can_continue, Goals::eat_block_start, Goals::eat_block_stop,
+     Goals::eat_block_tick, Goals::kEatBlockState, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
-              mobs::kGoalBreed == 6 && mobs::kGoalFollowParent == 7 && mobs::kGoalKinds == 8);
+              mobs::kGoalBreed == 6 && mobs::kGoalFollowParent == 7 && mobs::kGoalEatBlock == 8 && mobs::kGoalKinds == 9);
 
 }  // namespace server

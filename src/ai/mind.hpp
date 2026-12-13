@@ -69,6 +69,9 @@ inline constexpr u8 kNoRow = 0xFF;
 inline constexpr u8 kFlagMove = 1, kFlagLook = 2, kFlagJump = 4, kFlagTarget = 8;
 // Mind::bits
 inline constexpr u8 kJumpWish = 1;  // JumpControl.jump: for the tick it was asked in
+// ...and of what its classes keep (the game's: server/goals.hpp), what a tick with nothing to do must not go and read:
+inline constexpr u8 kOwnStep = 2;  // a class of it counts something down, tick by tick (AgeableMob's forty ticks of particles)
+inline constexpr u8 kInLove = 4;   // Animal.inLove was above nought when it was last set or asked
 
 struct Mind {
     // ---- what a tick with nothing to do reads and writes

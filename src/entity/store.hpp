@@ -126,8 +126,12 @@ struct Cold {
     // far below is counted from that tick (Game::age_of).
     i32 age = 0, forced_age = 0;
     u64 grows_at = kNotGrowing;  // the pass over the entities in which a baby is grown; kNotGrowing: it does not age
-    u8 variant = 0;              // a chicken's variant (Chicken.DATA_VARIANT_ID): its id and one; 0: its kind's own
-    u8 arrows = 0;               // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
+    // What a farm animal is one of, as its id and one - 0: what its kind is made as. `variant`: a cow's, a pig's, a
+    // chicken's of their registries (DATA_VARIANT_ID), a mooshroom's (MushroomCow.Variant: DATA_TYPE); `sound`: the
+    // sound variant of the three (DATA_SOUND_VARIANT_ID). `wool`: Sheep.DATA_WOOL_ID as it is - a DyeColor in the
+    // low four bits, 16 for one that is shorn.
+    u8 variant = 0, sound = 0, wool = 0;
+    u8 arrows = 0;  // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one

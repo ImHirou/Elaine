@@ -85,7 +85,8 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
               mth.hpp (Mth's and Java's arithmetic, as written)
 src/entity/   store.* (the entity table: SoA columns, slots, handles), tracker.* (who sees whom + the per-tick
-              encode-once fan-out, equipment, attributes), visibility.hpp (its SIMD kernel), grid.hpp (entities by cell: 64 blocks for
+              encode-once fan-out, equipment, attributes), variants.hpp (what a farm animal is one of: the accessor, the serializer and the
+              names of its variant and its sound variant), visibility.hpp (its SIMD kernel), grid.hpp (entities by cell: 64 blocks for
               the tracker, 2 for the game's items), attributes.* (AttributeMap by slot: which instances exist, the ones that are
               an entity's own, what each is worth - the sums in the order of fastutil's map; what is kept of them),
               effects.* (mob effects by slot: which an entity has, MobEffectInstance's arithmetic - what lies under what - what they
@@ -109,8 +110,12 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               physics.cpp (the entities' own tick in vanilla's order, what is at rest and what wakes it, who pushes whom,
               what a tick said of fire), mobs.cpp (a mob's mind in the game: made and ended with its entity, its thought,
               who is near, whom it may take, despawning, its ambient sound, what an operator is told of it), goals.hpp
-              (a kind of goal as plain functions over a MobTick; the table of kinds) and goals_idle.cpp (FloatGoal,
-              PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal), attributes.cpp (the one way an attribute is written, and what follows from it; the
+              (a kind of goal as plain functions over a MobTick; what a mob's classes keep behind its mind), goals_idle.cpp
+              (FloatGoal, PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal; the
+              table of kinds) and goals_animals.cpp (BreedGoal, FollowParentGoal, EatBlockGoal), mob_animals.cpp (what an
+              animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
+              a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
+              button on an entity: a name tag, the egg of a mob's kind, a dye - and then the mob's own answer), attributes.cpp (the one way an attribute is written, and what follows from it; the
               writers vanilla has by itself; a tag's `attributes`; what a stack's enchantments give its holder),
               effects.cpp (mob effects, the game's side: given, taken, ticked; their modifiers, who is told, what the data shows;
               what is eaten gives of them, a potion, a totem; what the infested, the weaving and the wind charged leave),
@@ -121,7 +126,8 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               mending - and where experience comes from: a block, a mob, a furnace),
               projectiles.cpp (what flies: an arrow, a snowball, an egg, a pearl - made, ticked around who is in its way,
               what it does to what it hits, block or entity; thrown, shot by a bow, picked up),
-              ageable.cpp (a baby: its age, its size, the tick it is grown at - and the chick an egg hatches),
+              ageable.cpp (an age: a baby's size, the tick it is grown at, one that is fed, one that was bred - and the
+              chick an egg hatches),
               mining.* (a player breaks a block: ServerPlayerGameMode's count, the cracks, destroyBlock, the tool's wear;
               how fast, as pure functions), loot.* (a loot table, run: what a block drops for a tool - and Block.dropResources - what a mob
               that dies leaves, and what a container is filled with: LootTable.fill),
@@ -185,7 +191,8 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               loot table on both servers, and map_probe.py, which does that in two worlds of one seed for the tables
               that make maps: where a map leads and what it shows; mob_probe.py, which has an operator bot ask a server
               what its mobs think (debug subscriptions) and records the paths they find over a plot of fixtures, the
-              walks they take, which of their goals run when and how often a herd does what - and writes the paths and
+              walks they take, which of their goals run when, how often a herd does what, and what comes of feeding,
+              shearing and milking the farm animals - and writes the paths and
               the walks as the vectors of tests/unit/path_test.cpp and walk_test.cpp; site_numbers.py, which times both servers starting,
               and generating a player's view in new land, and weighs them (the numbers of site/index.html);
               docs/architecture.md  the design in depth;

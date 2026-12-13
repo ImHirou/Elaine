@@ -234,6 +234,7 @@ struct Run {
             case rows::cond::kSlimeSize:
             case rows::cond::kSheep:
             case rows::cond::kFrogVariant:
+            case rows::cond::kVariant:
             case rows::cond::kMainhandEnchanted: {  // EntityPredicate.matches: of nobody, never
                 const Who* who = ctx.who[c.n];
                 if (!who) return false;
@@ -250,6 +251,7 @@ struct Run {
                     case rows::cond::kSheep:
                         return (c.a == rows::kNone || who->sheep_color == c.a) && (c.b == 2 || who->sheared == (c.b != 0));
                     case rows::cond::kFrogVariant: return who->frog_variant == c.a;
+                    case rows::cond::kVariant: return who->variant == c.a;
                     case rows::cond::kMainhandEnchanted: {  // ItemEnchantmentsPredicate: any of the set, at any level
                         if (!who->mainhand) return false;
                         const rows::ItemSet& set = rows::kItemSets[c.a];
@@ -826,8 +828,8 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 //
 // The draws are the game's, not a sequence by the world's seed and the table's name
 // (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
-// What nothing here keeps is as an entity is made: a slime is the smallest, a sheep white and
-// unshorn, a frog temperate; nothing rides, nobody leads a raid; a chance to drop is the default's.
+// What nothing here keeps is as an entity is made: a slime is the smallest, a frog temperate;
+// nothing rides, nobody leads a raid; a chance to drop is the default's.
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     namespace dmg = gen::damage;
     const u32 np = static_cast<u32>(players_.size());
@@ -853,6 +855,7 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
         const entity::Cold* c = ents_.cold(r);
         w.on_fire = fire_of(r) > 0 && !gen::physics::kEntity[w.type].fire_immune;  // Entity.isOnFire
         w.baby = c && c->age < 0;
+        loot_who(r, w);  // (a sheep's colour and whether it is shorn, a chicken's variant, a mooshroom's)
         held[i] = r < np ? players_[r].menu.inv.selected_item() : c ? c->worn[item::equip::kMainhand] : ItemStack();
         w.mainhand = &held[i];
         return &w;

@@ -23,6 +23,7 @@ using namespace proto;
 using entity::Store;
 using entity::Tracker;
 namespace flag = entity::flag;
+namespace cold = entity::cold;
 namespace cbid = ids::play::cb;
 namespace et = proto::entity_type;
 namespace ed = proto::entity_data;
@@ -114,6 +115,12 @@ struct Client {
                 into[accessor] = r.f32();
             else if (ser == ed::serializer::kPose || ser == ed::serializer::kHumanoidArm || ser == ed::serializer::kInt)
                 into[accessor] = r.varint();
+            // A farm animal's variant and sound variant: a registry id (CowVariant.STREAM_CODEC ...: holderRegistry) -
+            // kept here with its serializer, so that a value under the wrong one is seen.
+            else if (ser == ed::serializer::kCowVariant || ser == ed::serializer::kCowSoundVariant ||
+                     ser == ed::serializer::kPigVariant || ser == ed::serializer::kPigSoundVariant ||
+                     ser == ed::serializer::kChickenVariant || ser == ed::serializer::kChickenSoundVariant)
+                into[accessor] = ser * 100.0 + r.varint();
             else
                 FAIL() << "serializer " << ser;
         }
@@ -1276,6 +1283,54 @@ TEST(Tracker, AnOrbCarriesItsValueAndAPlayerItsScore) {
     const u32 c = w.add_player(1.5, 64, 0.5, 10);
     w.tick();
     EXPECT_EQ(w.view(c, b).data, (std::map<u32, double>{{kHealth, 20.0}, {ed::player::kScore, 100.0}}));
+}
+
+TEST(Tracker, AFarmAnimalIsShownAsWhatItIsOneOf) {
+    // What a tag, a spawn or a hand made of an animal - entity::Cold - is its synchronized data: nothing where it
+    // is what its kind is made as, and else the value under its class's accessor and serializer.
+    namespace reg = proto::reg;
+    World w;
+    const u32 a = w.add_player(0.5, 64, 0.5, 10);
+    w.ticks(2);
+    take(w.client(a).log);
+    const u32 plain = w.add(et::kCow, 2, 64, 2);
+    const u32 cow = w.add(et::kCow, 3, 64, 2), pig = w.add(et::kPig, 4, 64, 2), hen = w.add(et::kChicken, 5, 64, 2);
+    const u32 sheep = w.add(et::kSheep, 2, 64, 4), moo = w.add(et::kMooshroom, 3, 64, 4), calf = w.add(et::kCow, 4, 64, 4);
+    w.store.make_cold(cow).variant = reg::cow_variant::kWarm + 1;
+    w.store.make_cold(cow).sound = reg::cow_sound_variant::kMoody + 1;
+    w.store.make_cold(pig).variant = reg::pig_variant::kCold + 1;
+    w.store.make_cold(pig).sound = reg::pig_sound_variant::kBig + 1;
+    w.store.make_cold(hen).variant = reg::chicken_variant::kTemperate + 1;  // (what a chicken is anyway: not told)
+    w.store.make_cold(hen).sound = reg::chicken_sound_variant::kPicky + 1;
+    w.store.make_cold(sheep).wool = 14 | 16;  // red, and shorn
+    w.store.make_cold(moo).variant = 2;       // MushroomCow.Variant.BROWN
+    w.store.make_cold(calf).age = -100;
+    w.store.make_cold(calf).bits |= cold::kAgeLocked;
+    w.tick();
+    const auto as = [](u32 serializer, u32 id) { return serializer * 100.0 + id; };
+    EXPECT_TRUE(w.view(a, plain).data.empty());
+    EXPECT_EQ(
+        w.view(a, cow).data,
+        (std::map<u32, double>{{ed::cow::kVariant, as(ed::serializer::kCowVariant, reg::cow_variant::kWarm)},
+                               {ed::cow::kSoundVariant, as(ed::serializer::kCowSoundVariant, reg::cow_sound_variant::kMoody)}}));
+    EXPECT_EQ(
+        w.view(a, pig).data,
+        (std::map<u32, double>{{ed::pig::kVariant, as(ed::serializer::kPigVariant, reg::pig_variant::kCold)},
+                               {ed::pig::kSoundVariant, as(ed::serializer::kPigSoundVariant, reg::pig_sound_variant::kBig)}}));
+    EXPECT_EQ(w.view(a, hen).data, (std::map<u32, double>{{ed::chicken::kSoundVariant, as(ed::serializer::kChickenSoundVariant,
+                                                                                          reg::chicken_sound_variant::kPicky)}}));
+    EXPECT_EQ(w.view(a, sheep).data, (std::map<u32, double>{{ed::sheep::kWool, 30.0}}));
+    EXPECT_EQ(w.view(a, moo).data, (std::map<u32, double>{{ed::mushroom_cow::kType, 1.0}}));
+    EXPECT_EQ(w.view(a, calf).data, (std::map<u32, double>{{ed::ageable_mob::kBaby, 1.0}, {ed::ageable_mob::kAgeLocked, 1.0}}));
+    take(w.client(a).log);
+    // A value that changes is told to who sees it: a sheep that is dyed, a calf that may grow again.
+    w.store.make_cold(sheep).wool = 11;
+    w.store.dirty[sheep] |= 1u << ed::sheep::kWool;
+    w.store.make_cold(calf).bits &= static_cast<u16>(~cold::kAgeLocked);
+    w.store.dirty[calf] |= 1u << ed::ageable_mob::kAgeLocked;
+    w.tick();
+    EXPECT_EQ(w.view(a, sheep).data.at(ed::sheep::kWool), 11.0);
+    EXPECT_EQ(w.view(a, calf).data.at(ed::ageable_mob::kAgeLocked), 0.0);
 }
 
 TEST(Grid, SmallCellsForSmallQuestions) {

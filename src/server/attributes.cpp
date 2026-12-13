@@ -155,6 +155,7 @@ void Game::refresh_pending_attributes() {
 void Game::finalize_spawn(u32 slot) {
     const u32 row = ents_.by_slot(slot);
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
+    finalize_animal(row);  // (the finalizeSpawn of its class - a variant, a sheep's colour - before Mob's)
     change_attribute(row, attr::kFollowRange, [](entity::Attributes& at, u32 s) { at.give_spawn_bonus(s); });
 }
 

@@ -152,6 +152,7 @@ void Game::tick_entities() {
     const u32 n = static_cast<u32>(tick_order_.size());  // what is created during the pass ticks from the next one on
     entities_ticked_ = true;
     if (UNLIKELY(!growing_.empty())) grow_up_due();
+    if (UNLIKELY(!laying_.empty())) lay_eggs_due();
     refresh_pending_attributes();
     tick_untickable_vitals();
     tick_untickable_effects();
@@ -448,6 +449,12 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
     const bool pushed = movers_[slot].kind == gp::kMoverLiving && push_entities(row, kind.width, kind.height);
     // LivingEntity.tick ends with refreshDirtyAttributes: what rests on an attribute that changed.
     if (UNLIKELY(movers_[slot].attr_update)) refresh_attributes(row);
+    // The aiStep of its classes, behind LivingEntity's: what one of them counts down tick by tick.
+    if (UNLIKELY(mind != nullptr) && UNLIKELY(mind->bits & ai::kOwnStep)) {
+        if ((row = ents_.by_slot(slot)) == kNone) return;
+        own_step(row, *mind);
+        wants = true;
+    }
     // A tick that left every bit of it as it was, nobody pushing, nothing hurting and nothing wanted: the next
     // will too.
     if (same && !pushed && !hurting && !wants) sleep(slot);

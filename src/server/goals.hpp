@@ -63,6 +63,49 @@ u32 Game::nearest_player(const MobTick& t, const Targeting& how, double x, doubl
     }
     return found;
 }
+// ---- what a mob's classes keep beside its goals (Animal.inLove, Chicken.eggTime): plain data behind the mind,
+// before the states of its rows, in the order of kOwnStates for the ported classes of its type's chain. Zeroed
+// with the mind; what a class makes of it then is Game::mob_made.
+struct AgeableOwn {       // AgeableMob
+    u8 forced_age_timer;  // forcedAgeTimer: the forty ticks a baby that was fed sparkles for
+    u8 age_lock_timer;    // ageLockParticleTimer: ...and one a golden dandelion was used on (and its cooldown)
+};
+struct AnimalOwn {    // Animal
+    u64 love_until;   // inLove, as the pass over the entities in which it is over (the mind's kInLove says: look)
+    Uuid love_cause;  // loveCause: the player whose hand it was
+    bool has_cause;
+};
+struct ChickenOwn {  // Chicken
+    u64 egg_at;      // eggTime, as the pass over the entities in which it lays; kNever while it is not counted (a baby)
+    i32 egg_time;    // ...and what was left of it when the count stopped
+};
+struct OwnState {
+    u32 cls;  // gen::mobs::kClass*
+    u16 size;
+};
+inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(AgeableOwn)},
+                                          {mobs::kClassAnimal, sizeof(AnimalOwn)},
+                                          {mobs::kClassChicken, sizeof(ChickenOwn)}};
+// Where a class's state is behind a mind of a type of these classes; with no class: where the rows' states begin.
+constexpr u32 own_offset(u32 classes, u32 cls = 0) {
+    u32 at = 0;
+    for (const OwnState& s : kOwnStates) {
+        if (s.cls == cls) return at;
+        if (classes & s.cls) at += (s.size + 7u) & ~7u;
+    }
+    return at;
+}
+template <class T>
+ALWAYS_INLINE T& own(ai::Mind& mind, u32 cls) {
+    return *reinterpret_cast<T*>(mind.state() + own_offset(mobs::kMobs[mobs::kMobOf[mind.type]].classes, cls));
+}
+template <class T>
+ALWAYS_INLINE const T& own(const ai::Mind& mind, u32 cls) {
+    return own<T>(const_cast<ai::Mind&>(mind), cls);
+}
+// Whether a mind is one of a type that has this class in its chain.
+ALWAYS_INLINE bool is_a(const ai::Mind& mind, u32 cls) { return (mobs::kMobs[mobs::kMobOf[mind.type]].classes & cls) != 0; }
+
 struct GoalOps {
     using Row = mobs::GoalRow;
     bool (*can_use)(Game::MobTick& t, const Row& row, void* state) = nullptr;
@@ -108,6 +151,22 @@ struct Goals {
     static bool look_around_can_continue(T& t, const Row& row, void* state);
     static void look_around_start(T& t, const Row& row, void* state);
     static void look_around_tick(T& t, const Row& row, void* state);
+    // ---- goals_animals.cpp: what an animal does for being one
+    static bool breed_can_use(T& t, const Row& row, void* state);
+    static bool breed_can_continue(T& t, const Row& row, void* state);
+    static void breed_stop(T& t, const Row& row, void* state);
+    static void breed_tick(T& t, const Row& row, void* state);
+    static bool follow_parent_can_use(T& t, const Row& row, void* state);
+    static bool follow_parent_can_continue(T& t, const Row& row, void* state);
+    static void follow_parent_start(T& t, const Row& row, void* state);
+    static void follow_parent_stop(T& t, const Row& row, void* state);
+    static void follow_parent_tick(T& t, const Row& row, void* state);
+    static bool eat_block_can_use(T& t, const Row& row, void* state);
+    static bool eat_block_can_continue(T& t, const Row& row, void* state);
+    static void eat_block_start(T& t, const Row& row, void* state);
+    static void eat_block_stop(T& t, const Row& row, void* state);
+    static void eat_block_tick(T& t, const Row& row, void* state);
+    static const u16 kBreedState, kFollowParentState, kEatBlockState;  // the sizes of their states (kGoalOps)
 };
 
 }  // namespace server

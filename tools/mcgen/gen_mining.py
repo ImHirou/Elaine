@@ -421,6 +421,7 @@ namespace proto::gen::mining {
     types = {t["name"]: t for t in game["entities"]["types"]}
     entity_tables = [loot.entity_table(types[name].get("loot_table")) for name in sorted(entity_ids, key=entity_ids.get)]
     interact = {k: loot.interact_table(name) for k, name in gen_game.INTERACT_TABLES.items()}
+    interact.update({k: loot.mob_table(name, kind) for k, (name, kind) in MOB_TABLES.items()})
     entity_most = max(loot.most.values())
     chests = loot.chest_tables()
     return {"mining.hpp": "".join(o),
@@ -459,7 +460,7 @@ COND_KINDS = ["kAllOf", "kAnyOf", "kInverted", "kSurvivesExplosion", "kMatchBloc
               "kRandomChance", "kLocationCheck", "kEntity",
               # ...and what the tables of entities ask: of the one that died, of who killed it and with what
               "kKilledByPlayer", "kChanceEnchanted", "kEntityType", "kEntityFlag", "kEntityNever", "kSlimeSize", "kSheep",
-              "kFrogVariant", "kMainhandEnchanted", "kDamageTag",
+              "kFrogVariant", "kVariant", "kMainhandEnchanted", "kDamageTag",
               # ...and a container's: of the place it stands at
               "kBiome"]
 FUNC_KINDS = ["kSetCount", "kApplyBonus", "kLimitCount", "kExplosionDecay", "kCopyName", "kCopyUnread",
@@ -473,6 +474,12 @@ NAME_TARGETS = {"item_name": "minecraft:item_name", "custom_name": "minecraft:cu
 # The types a table that another names may be of, by the type of the table that names it.
 NESTED_TYPES = {"minecraft:entity": ("minecraft:entity", "minecraft:fishing"),     # (a guardian gives what is fished: a table of fish)
                 "minecraft:chest": ("minecraft:chest",)}
+# The tables the game's code names for what a mob gives while it lives (BuiltInLootTables: LivingEntity.
+# dropFromShearingLootTable, dropFromGiftLootTable), by the constant server/loot.hpp has them under: the table
+# and its type - which is the type of a table it names, too.
+MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
+              "kShearMooshroom": ("minecraft:shearing/mooshroom", "minecraft:shearing"),
+              "kChickenLay": ("minecraft:gameplay/chicken_lay", "minecraft:gift")}
 # The tables a block entity names and is filled from: a container's, and what a brush brings out of a
 # BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
 CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")
@@ -767,6 +774,18 @@ class LootCompiler:
             if variant not in FROGS:
                 die(f"{self.where}: a frog that is {variant} (FROGS)")
             term("kFrogVariant", FROGS.index(variant))
+        # A variant that is the entity's own (loot::Who::variant): a chicken's, by its registry's id; a mooshroom's.
+        if "minecraft:chicken/variant" in components:
+            variant = components.pop("minecraft:chicken/variant")
+            if variant not in self.vanilla.entries("chicken_variant"):
+                die(f"{self.where}: a chicken that is {variant}")
+            term("kVariant", self.vanilla.entries("chicken_variant").index(variant))
+        if "minecraft:mooshroom/variant" in components:
+            variant = components.pop("minecraft:mooshroom/variant")
+            kinds = {v["serialized"]: v["id"] for v in self.game["enums"]["net.minecraft.world.entity.animal.cow.MushroomCow$Variant"]}
+            if variant not in kinds:
+                die(f"{self.where}: a mooshroom that is {variant}")
+            term("kVariant", kinds[variant])
         if components:
             die(f"{self.where}: an entity's components {sorted(components)}")
         if "minecraft:equipment" in p:
@@ -1134,6 +1153,11 @@ class LootCompiler:
             self.table_ids[name] = self.pools_of(t)
         return self.table_ids[name]
 
+    def mob_table(self, name: str, kind: str) -> int:
+        """A table the game's code names for what a mob gives while it lives (MOB_TABLES): shears, a gift."""
+        self.nested = (kind,)
+        return self.named_table(name, self.nested)
+
     def makes_maps(self, table: int, seen: tuple = ()) -> bool:
         """Whether a function of the table - or of a table it names - is an exploration_map."""
         if table in seen:
@@ -1254,7 +1278,7 @@ inline constexpr unsigned kMaxPoolEntries = %d;  // the most entries one roll of
 // kFloats[`b` + 1] + kFloats[`b` + 2] for each level past the first. kEntityType: its type is in set `a`
 // (kItemSets, of entity types). kEntityFlag: flag `a` (0 on fire, 1 a baby) is `b`. kEntityNever: what nothing
 // here is (a rider, a raid's captain). kSlimeSize: from `a` to `b` (0xFFFF: no end). kSheep: of colour `a`
-// (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold).
+// (DyeColor; 0xFFFF: any), sheared as `b` says (2: either). kFrogVariant: `a` (0 temperate, 1 warm, 2 cold). kVariant: its own variant is `a` (a chicken's registry id, a mooshroom's id).
 // kMainhandEnchanted: what it holds has an enchantment of set `a`. kDamageTag: the damage type has tag bit `a`
 // (damage.hpp: 1 << a) or, with `b` 0, has it not. kBiome: the container stands in biome `a` (worldgen/biome, by
 // name) - and nowhere, never.
@@ -1390,8 +1414,9 @@ struct Chest {
             o.append("    " + ", ".join(map(str, entity_tables[k:k + 24])) + ",\n")
         o.append("};\n// The tables the game's code names for what a click on a block gives (BuiltInLootTables), as rows of kTables.\n")
         o.extend(f"inline constexpr unsigned short {k} = {at};\n" for k, at in interact.items())
+        blocks = [at for k, at in interact.items() if k not in MOB_TABLES]
         o.append(f"// ...and by their place in gen_game.INTERACT_TABLES, from 1 (BlockTransform::loot).\n"
-                 f"inline constexpr unsigned short kInteractTables[{len(interact) + 1}] = {{0, {', '.join(map(str, interact.values()))}}};\n")
+                 f"inline constexpr unsigned short kInteractTables[{len(blocks) + 1}] = {{0, {', '.join(map(str, blocks))}}};\n")
         # Mob.dropCustomDeathLoot: what the enchantments say of the chance that something a mob wears drops - the two
         # effect components EnchantmentHelper asks for there, each of one enchantment in the jar.
         drops, keeps = [], []

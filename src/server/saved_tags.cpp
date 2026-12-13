@@ -20,11 +20,12 @@
 #include <bit>
 #include <cstring>
 
+#include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
-#include "server/game.hpp"
+#include "server/goals.hpp"
 #include "server/persist.hpp"
 #include "text/component.hpp"
 
@@ -1150,8 +1151,31 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_int("ForcedAge", c.forced_age);
         w.put_byte("AgeLocked", (c.bits & cold::kAgeLocked) != 0);
     }
-    if (type == gen::entity_type::kChicken)  // ---- Chicken: VariantUtils.writeVariant (what else it saves, nothing here has)
-        w.put_string("variant", reg::chicken_variant::kNames[c.variant ? c.variant - 1 : reg::chicken_variant::kTemperate]);
+    // ---- Animal: its love; then Cow, Pig, Chicken: VariantUtils.writeVariant and the sound variant; MushroomCow: its
+    // colour; Sheep: its wool; Chicken: its egg. (LoveCause is there only while someone's hand is remembered.)
+    if (const ai::Mind* m = mind_of(slot); m && is_a(*m, mobs::kClassAnimal)) {
+        w.put_int("InLove", love_time(row));
+        if (Uuid cause; love_cause(row, cause)) {
+            const i32 parts[4] = {
+                static_cast<i32>(static_cast<u32>(cause.hi >> 32)), static_cast<i32>(static_cast<u32>(cause.hi)),
+                static_cast<i32>(static_cast<u32>(cause.lo >> 32)), static_cast<i32>(static_cast<u32>(cause.lo))};
+            w.put_int_array("LoveCause", parts);  // EntityReference.store: UUIDUtil.CODEC
+        }
+    }
+    if (const entity::Variants v = entity::variants_of(type); v.data != entity::kNoData) {
+        const bool mooshroom = type == gen::entity_type::kMooshroom;
+        const u32 variant = c.variant ? c.variant - 1u : v.standard;
+        if (variant < v.names.size()) w.put_string(mooshroom ? "Type" : "variant", v.names[variant]);
+        const u32 sound = c.sound ? c.sound - 1u : v.sound_standard;
+        if (v.sound_data != entity::kNoData && sound < v.sound_names.size()) w.put_string("sound_variant", v.sound_names[sound]);
+    }
+    if (type == gen::entity_type::kSheep) {
+        w.put_byte("Sheared", (c.wool & 16) != 0);
+        w.put_byte("Color", static_cast<i8>(c.wool & 15));
+    } else if (type == gen::entity_type::kChicken) {
+        w.put_byte("IsChickenJockey", 0);
+        w.put_int("EggLayTime", egg_time(row));
+    }
     if (is_item) {  // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);

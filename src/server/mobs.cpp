@@ -60,7 +60,7 @@ struct Layout {
         }
         for (usize t = 0; t < kTypes; ++t) {
             const mobs::Mob& m = mobs::kMobs[t];
-            usize at = 0;
+            usize at = own_offset(m.classes);  // (behind what its classes keep of their own: goals.hpp)
             const auto lay = [&](u32 first, u32 count) {
                 for (u32 i = first; i < first + count; ++i) {
                     offset[i] = static_cast<u16>(at);
@@ -148,6 +148,7 @@ void Game::make_mind(u32 slot) {
     m->index = static_cast<u32>(minds_.size());
     minds_.push_back(m);
     mind_of_slot_[slot] = m;
+    mob_made(*m);  // (what its classes' constructors do: server/mob_animals.cpp)
     wake(slot);
 }
 
@@ -240,7 +241,7 @@ void Game::think(MobTick& t) {
             ai::selector_tick_running(m.running[sel], rows, false, host);
     }
     ai::nav_tick(m, t.self, t.env);
-    // (customServerAiStep: an Animal's is its love - gen_mobs.PORTED_MOBS.)
+    // (customServerAiStep: an Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
     ai::move_control(m, t.self, world_);
     ai::look_control(m, t.self);
     ai::jump_control(m);
@@ -278,8 +279,9 @@ bool Game::think_at_rest(u32 slot) {
     MobTick t{*this, slot, row, m, mobs::kMobs[mobs::kMobOf[ents_.type[row]]], self_of(slot, row, *kind), nav_env()};
     const float yaw = t.self.yaw;
     think(t);
+    // (...or its class counts something down that is shown: that is its tick's, behind the move.)
     const bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || m.move_op != ai::kMoveWait ||
-                       std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw);
+                       std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep);
     if (!wakes) ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
     store_self(row, t.self);
     return wakes;
@@ -293,7 +295,10 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     if (LIKELY(drawn >= m.ambient_sound_time++)) return;
     const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
     m.ambient_sound_time = -static_cast<i32>(type.ambient_interval);  // resetAmbientSoundTime
-    if (type.ambient_sound != mobs::kNoSound) make_sound(row, type.ambient_sound);
+    // getAmbientSound: its class's - or its sound variant's, a young one's where the variant has those.
+    const mobs::SoundSet* set = sound_set(row);
+    const u32 sound = set ? set->ambient : type.ambient_sound;
+    if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
 // ---------------------------------------------------------------------------- who is near
@@ -420,8 +425,10 @@ bool Game::can_target(const MobTick& t, u32 target, const Targeting& how) {
 // PathfinderMob.getWalkTargetValue(pos): what a place is worth to a mob that looks for one. An Animal's: grass
 // below is ten, and else the light there ("level.getPathfindingCostFromLightLevels(pos)").
 float Game::walk_target_value(u32 kind, BlockPos pos) const {
-    if (kind != mobs::kWalkValueAnimal) return 0.0f;
-    if (world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(gen::block::kGrassBlock)) return 10.0f;
+    if (kind == mobs::kWalkValueNone) return 0.0f;
+    // (MushroomCow.getWalkTargetValue: mycelium, where another animal has grass.)
+    const world::BlockState good = kind == mobs::kWalkValueMooshroom ? gen::block::kMycelium : gen::block::kGrassBlock;
+    if (world::block_of(world_.block(pos.x, pos.y - 1, pos.z)) == world::block_of(good)) return 10.0f;
     // LevelReader.getLightLevelDependentMagicValue: "v = getMaxLocalRawBrightness(pos) / 15f; curved = v / (4 -
     // 3 * v); Mth.lerp(dimensionType().ambientLight(), curved, 1)" - the overworld's ambient light is nought.
     const float v = static_cast<float>(raw_brightness(pos)) / 15.0f;

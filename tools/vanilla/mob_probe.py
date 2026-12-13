@@ -35,6 +35,14 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             the goals a mob has, whether it is tempted, where it stands; of what a draw gates, whether it happened.
   idle      a herd of forty cows for six hundred ticks: how often one begins a stroll, looks at a player, looks
             about, says something. Counts of what is drawn: they are the same when they are within a third.
+  breed     love and what comes of it: B feeds two cows (the hearts, the six hundred ticks), they go to each other
+            and a calf is there - the tick, the place to the bit, how old the three are, the orb; a parent fed
+            again; a calf beside a cow (it follows); a calf led by wheat, tick by tick; a calf fed (a tenth of the
+            way, forty ticks of sparkles); a golden dandelion; the egg of its kind on a cow.
+  farm      what the farm animals do of their own and to a hand: a sheep shorn and dyed, the lamb of a red and a
+            yellow one, how often twelve lambs eat; a chicken's fall tick by tick, its egg in the tick it is due;
+            a bucket on a cow, a bowl and shears on a mooshroom; what spawns in a plain; a name tag.
+            (B's hand is empty again before a tick runs: nothing is tempted by what it fed.)
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -48,6 +56,9 @@ Reading the diff:
   * Use names vanilla has not seen.
   * A summoned mob has a tag, so nothing of it is drawn (SummonCommand skips finalizeSpawn): no follow range of
     its own, nothing in a hand.
+  * This server gives an entity the id of one that is gone; vanilla never does. What is new is what was shown
+    since a mark (Watcher.added) - and what was put out of the world dies there and drops what it has: items
+    are counted near the plot.
   * An iron golem takes its target one time in three it looks (NearestAttackableTargetGoal's interval), and what
     asks first for a path then is its attack (the tick it found the target in) or its walk towards it, to a place
     that is drawn: a scenario of a golem says who asked, and on two servers that may be two answers - "drawn".
@@ -71,7 +82,9 @@ from pace import Lockstep, console_of  # noqa: E402
 from inventory_probe import Actor  # noqa: E402
 
 LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_update", "level_chunk_with_light", "debug/entity_value",
-          "system_chat", "sound", "disconnect"}
+          "system_chat", "sound", "disconnect",
+          # (the parts of what an animal is: hearts, what is shown of it, what it drops and gives)
+          "entity_event", "set_entity_data", "level_particles", "sound_entity", "container_set_slot"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
 FLOOR = -60             # where one stands in a flat world: the grass is the block below
@@ -99,7 +112,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm"}
 WALK_TICKS = 260        # the most a walk is recorded for; it ends ten ticks after the mob has come to stand
 
 
@@ -114,6 +127,11 @@ class Watcher(Actor):
         self.values: dict = {}      # (entity id, subscription) -> its last value
         self.started: dict = {}     # (entity id, the goal's name) -> how often it was told to have begun running
         self.sounds: list = []      # the ids of the sounds heard
+        self.events: list = []      # (entity id, event): entity_event
+        self.data: dict = {}        # entity id -> {accessor: value}: set_entity_data
+        self.particles: list = []   # the ids of the particles shown
+        self.slots: dict = {}       # slot of the inventory menu -> (item id, count) or None, as last told
+        self.added: list = []       # every entity that was shown, in order: its id (an id may come again, on a server that reuses them)
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -132,6 +150,8 @@ class Watcher(Actor):
                 eid = r.varint()
                 r.take(16)
                 self.mobs[eid] = (r.varint(), (r.f64(), r.f64(), r.f64()))
+                self.added.append(eid)
+                self.data.pop(eid, None)
             elif name == "remove_entities":
                 for eid in [r.varint() for _ in range(r.varint())]:
                     self.mobs.pop(eid, None)
@@ -143,9 +163,21 @@ class Watcher(Actor):
                         if runs and name not in before:
                             self.started[(eid, name)] = self.started.get((eid, name), 0) + 1
                 self.values[(eid, sub)] = value
-            elif name == "sound":
+            elif name in ("sound", "sound_entity"):
                 holder = r.varint()
                 self.sounds.append(holder - 1 if holder else r.str())
+            elif name == "entity_event":
+                self.events.append((r.i32(), r.u8()))
+            elif name == "set_entity_data":
+                eid = r.varint()
+                self.data.setdefault(eid, {}).update({k: v[1] for k, v in mc.read_entity_data(r).items()})
+            elif name == "level_particles":     # (the particle's id first; none of those an animal shows has options)
+                self.particles.append(r.varint())
+            elif name == "container_set_slot":
+                window, _, slot = r.varint(), r.varint(), r.i16()
+                if window == 0:
+                    stack = mc.read_item(r)
+                    self.slots[slot] = stack[:2] if stack else None
         del self.log[:]
 
     def block(self, x: int, y: int, z: int) -> int:
@@ -308,6 +340,12 @@ def walks() -> list[dict]:
     add("walk: a pig, flat", mob="pig")
     add("walk: a pig and a block to jump", across(6, 0, 0, "stone"), mob="pig")
     add("walk: a pig under a low ceiling", across(6, 1, 1, "stone"), mob="pig")
+    # A chicken: what is left of its fall is cut every tick it is in the air (Chicken.aiStep).
+    add("walk: a chicken, flat", mob="chicken")
+    add("walk: a chicken and a block to jump", across(6, 0, 0, "stone"), mob="chicken")
+    add("walk: a chicken off a drop of three", ((1, 0, 7), (3, 2, 9), "stone"), start=(2, 3, 8), mob="chicken")
+    add("walk: a chicken down stairs", ((1, 0, 6), (5, 1, 10), "stone"), ((6, 1, 8), "oak_stairs[facing=west]"), ((6, 0, 8), "stone"),
+        ((7, 0, 8), "oak_stairs[facing=west]"), start=(3, 2, 8), mob="chicken")
     return out
 
 
@@ -616,8 +654,343 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("tp @e[tag=mp] %d -300 %d" % (ox, oz))
         return out
 
+    ITEM_NAME = {v: k for k, v in mc.ITEM.items()}
+    TYPE = mc.ENTITY_TYPE
+
+    def away() -> None:
+        """Everything that is no player, out of the world - what was bred and dropped has no tag to find it by."""
+        lock.console("tp @e[type=!player] %d -300 %d" % (ox, oz))
+        lock.sync()
+        a.absorb()
+        b.absorb()
+
+    def query(selector: str, path: str = "") -> str | None:
+        """`/data get entity <selector> <path>` as an operator is answered: the tag, printed."""
+        mark = len(a.log)
+        a.c.send("chat_command", mc.mc_str(f"data get entity {selector} {path}".rstrip()))
+        lock.sync()
+        for kind, data in a.log[mark:]:
+            if kind == "system_chat":
+                said = mc.Reader(bytes.fromhex(data)).nbt()
+                if isinstance(said, dict) and said.get("translate") == "commands.data.entity.query":
+                    return _plain(said["with"][-1])
+        return None
+
+    def of_tag(tag: str, path: str) -> str | None:
+        return query(f"@e[tag={tag},limit=1]", path)
+
+    def use_on(eid: int, item: str | None) -> None:
+        """B's right button on an entity, with the item in its hand - and the hand empty again before a tick is run:
+        nothing is tempted by what it held."""
+        b.give(36, item)
+        b.select(0)
+        lock.sync()
+        b.c.send("interact", mc.interact(eid))
+        b.c.send("punch", b"")      # (the swing a client sends with it)
+        lock.sync()
+        b.give(36, None)
+        lock.sync()
+        a.absorb()
+        b.absorb()
+
+    def new_of(kind: str, known: int) -> list:
+        """The entities of a kind that were shown since `known` (a place in the list of those shown) and still are."""
+        return sorted(eid for eid in set(a.added[known:]) if eid in a.mobs and a.mobs[eid][0] == TYPE[kind])
+
+    def items_of(known: int) -> list:
+        """What lies about that did not before: the names of the items, sorted."""
+        out = []
+        for eid in new_of("kItem", known):
+            if a.mobs[eid][1][1] < FLOOR - 8:       # (what died out of the world left it there)
+                continue
+            stack = a.data.get(eid, {}).get(mc.ITEM_DATA["kItem"])
+            out.append(ITEM_NAME.get(stack[0], stack[0]) if stack else None)
+        return sorted(out, key=str)
+
+    def breed_part() -> list:
+        """Love and what comes of it, step by step: (name, {fact: value})."""
+        out = []
+        clear_plot()
+        away()
+        b.give(36, None)
+        b.select(0)
+        bx, by, bz = w((6, 0, 5))
+        lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r}")
+        lock.sync()
+        # ---- two cows five blocks apart, each fed: hearts, and six hundred ticks of love
+        (x1, y1, z1), (x2, _, z2) = w((4, 0, 8)), w((9, 0, 8))
+        one, tag1 = summon_even("cow", x1 + 0.5, float(y1), z1 + 0.5)
+        two, tag2 = summon_even("cow", x2 + 0.5, float(y1), z2 + 0.5)
+        del a.events[:]
+        use_on(one, "kWheat")
+        use_on(two, "kWheat")
+        out.append(("two cows fed", {"hearts": sorted(eid in (one, two) and event for eid, event in a.events),
+                                     "in love": [of_tag(tag1, "InLove"), of_tag(tag2, "InLove")]}))
+        # ---- they go to each other, and a calf is there: where the one that had it stood, to the bit
+        known = len(a.added)
+        born = None
+        for tick in range(1, 160):
+            lock.run(1)
+            a.absorb()
+            if new_of("kCow", known):
+                born = tick
+                break
+        calf = new_of("kCow", known)
+        facts = {"born after": born, "calves": len(calf), "at": calf and tuple(a.mobs[calf[0]][1]),
+                 "orbs": len(new_of("kExperienceOrb", known)),
+                 "went": sorted(name for (eid, name), n in a.started.items() if eid in (one, two) and n and name == "BreedGoal"),
+                 "parents": [of_tag(tag1, "Age"), of_tag(tag2, "Age"), of_tag(tag1, "InLove"), of_tag(tag2, "InLove")],
+                 "calf": query("@e[type=cow,tag=!mp,limit=1]", "Age"), "small": calf and a.data.get(calf[0], {}).get(
+                     mc.AGEABLE_DATA["kBaby"])}
+        out.append(("a calf", facts))
+        # ---- one that was bred is not fed into love again
+        del a.events[:]
+        use_on(one, "kWheat")
+        out.append(("a parent fed again", {"hearts": len(a.events), "in love": of_tag(tag1, "InLove")}))
+        away()
+        # ---- a calf beside a cow that cannot walk: it follows (FollowParentGoal has no flag: it may stroll too)
+        lock.console(f'summon minecraft:cow {x1 + 0.5!r} {y1} {z1 + 0.5!r} {{Tags:["mp"],PersistenceRequired:1b,'
+                     'attributes:[{id:"minecraft:movement_speed",base:0d}]}')
+        young, tag = summon_even("cow", x2 + 2.5, float(y1), z2 + 0.5, ",Age:-24000")
+        lock.run(8)
+        a.absorb()
+        followed = a.started.get((young, "FollowParentGoal"), 0) > 0
+        lock.run(100)
+        a.absorb()
+        state = asked(tag)
+        out.append(("a calf and a cow", {"follows": followed, "near": bool(state and math.hypot(state["pos"][0] - x1 - 0.5,
+                                                                                               state["pos"][2] - z1 - 0.5) < 4.5),
+                                         "small": a.data.get(young, {}).get(mc.AGEABLE_DATA["kBaby"])}))
+        away()
+        # ---- a calf led by wheat: a smaller body, walked tick by tick
+        young, tag = summon_even("cow", x1 + 0.5, float(y1), z1 + 0.5, ",Age:-24000")
+        b.give(36, "kWheat")
+        lock.console(f"tp {name_b} {x2 + 2.5!r} {y1} {z2 + 0.5!r}")
+        lock.sync()
+        states = []
+        for _ in range(60):
+            lock.run(1)
+            states.append(asked(tag))
+        out.append(("a calf led by wheat", {f"tick {i + 1}": st and (tuple(st["pos"]), tuple(st["vel"]), tuple(st["rot"]), st["ground"])
+                                            for i, st in enumerate(states)}))
+        b.give(36, None)
+        lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r}")
+        lock.sync()
+        away()
+        # ---- a calf fed: a tenth of the way to grown, and it sparkles for forty ticks
+        young, tag = summon_even("cow", x1 + 0.5, float(y1), z1 + 0.5, ',Age:-24000,attributes:[{id:"minecraft:movement_speed",base:0d}]')
+        use_on(young, "kWheat")
+        facts = {"age": of_tag(tag, "Age"), "forced": of_tag(tag, "ForcedAge")}
+        del a.particles[:]
+        lock.run(45)
+        a.absorb()
+        facts["sparkles"] = sum(1 for kind in a.particles if kind == mc.PARTICLE["kHappyVillager"])
+        facts["older"] = of_tag(tag, "Age")
+        out.append(("a calf fed", facts))
+        # ---- a golden dandelion: it is kept young, and shows it; again, and it grows
+        del a.particles[:]
+        del a.sounds[:]
+        use_on(young, "kGoldenDandelion")
+        facts = {"locked": of_tag(tag, "AgeLocked"), "age": of_tag(tag, "Age"), "kept": of_tag(tag, "PersistenceRequired"),
+                 "heard": sorted(set(a.sounds))}
+        use_on(young, "kGoldenDandelion")       # (within its forty ticks: nothing)
+        facts["at once again"] = of_tag(tag, "AgeLocked")
+        lock.run(45)
+        a.absorb()
+        facts["shown"] = sum(1 for kind in a.particles if kind == mc.PARTICLE["kPauseMobGrowth"])
+        facts["still"] = of_tag(tag, "Age")
+        use_on(young, "kGoldenDandelion")
+        facts["unlocked"] = of_tag(tag, "AgeLocked")
+        out.append(("a golden dandelion", facts))
+        away()
+        # ---- the egg of its kind on a cow: a calf where it stands
+        grown, tag = summon_even("cow", x1 + 0.5, float(y1), z1 + 0.5, ',attributes:[{id:"minecraft:movement_speed",base:0d}]')
+        known = len(a.added)
+        use_on(grown, "kCowSpawnEgg")
+        calf = new_of("kCow", known)
+        out.append(("its egg on a cow", {"calves": len(calf), "at": calf and tuple(a.mobs[calf[0]][1]),
+                                         "age": query("@e[type=cow,tag=!mp,limit=1]", "Age")}))
+        away()
+        clear_plot()
+        return out
+
+    def farm_part() -> list:
+        """What the farm animals do of their own, and what a hand does to them."""
+        out = []
+        clear_plot()
+        away()
+        b.give(36, None)
+        b.select(0)
+        bx, by, bz = w((6, 0, 5))
+        lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r}")
+        lock.sync()
+        (x1, y1, z1), (x2, _, z2) = w((5, 0, 8)), w((8, 0, 8))
+        still = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        wool = mc.SHEEP_DATA["kWool"]
+        # ---- a sheep shorn: one to three of its wool, and it is shorn; again: nothing
+        sheep, tag = summon_even("sheep", x1 + 0.5, float(y1), z1 + 0.5, still + ",Color:4b")
+        known = len(a.added)
+        del a.sounds[:]
+        use_on(sheep, "kShears")
+        lock.run(1)
+        a.absorb()
+        got = items_of(known)
+        facts = {"wool": sorted(set(got)), "some": 1 <= len(got) <= 3, "shorn": of_tag(tag, "Sheared"), "shown": a.data.get(sheep, {}).get(wool),
+                 "heard": mc.SOUND["kEntitySheepShear"] in a.sounds}
+        known = len(a.added)
+        use_on(sheep, "kShears")
+        lock.run(1)
+        a.absorb()
+        facts["again"] = items_of(known)
+        out.append(("a sheep shorn", facts))
+        away()
+        # ---- a sheep dyed; a shorn one is not
+        sheep, tag = summon_even("sheep", x1 + 0.5, float(y1), z1 + 0.5, still)
+        del a.sounds[:]
+        use_on(sheep, "kRedDye")
+        facts = {"color": of_tag(tag, "Color"), "shown": a.data.get(sheep, {}).get(wool), "heard": mc.SOUND["kItemDyeUse"] in a.sounds}
+        use_on(sheep, "kRedDye")
+        shorn, tag = summon_even("sheep", x2 + 0.5, float(y1), z2 + 0.5, still + ",Sheared:1b,Color:14b")
+        use_on(shorn, "kBlueDye")
+        facts["shorn, dyed"] = of_tag(tag, "Color")
+        out.append(("a sheep dyed", facts))
+        away()
+        # ---- a red sheep and a yellow one: their lamb is orange (what the two dyes make in a crafting grid)
+        one, tag1 = summon_even("sheep", x1 + 0.5, float(y1), z1 + 0.5, ",Color:14b")
+        two, tag2 = summon_even("sheep", x2 + 0.5, float(y1), z2 + 0.5, ",Color:4b")
+        use_on(one, "kWheat")
+        use_on(two, "kWheat")
+        known = len(a.added)
+        for _ in range(160):
+            lock.run(1)
+            a.absorb()
+            if new_of("kSheep", known):
+                break
+        out.append(("a lamb of red and yellow", {"lambs": len(new_of("kSheep", known)), "color": query("@e[type=sheep,tag=!mp,limit=1]", "Color")}))
+        away()
+        # ---- lambs on grass: now and then one eats it (a draw: counts)
+        clear_plot()
+        for i in range(12):
+            x, _, z = w((2 + i % 4 * 3, 0, 3 + i // 4 * 4))
+            lock.console(f'summon minecraft:sheep {x + 0.5!r} {FLOOR} {z + 0.5!r} {{Tags:["mp"],PersistenceRequired:1b,Age:-24000}}')
+        lock.sync()
+        a.absorb()
+        del a.events[:]
+        a.changed.clear()
+        for _ in range(4):
+            lock.run(100)
+            a.absorb()
+        out.append(("lambs on grass", {"eats": sum(1 for _, event in a.events if event == 10),
+                                       "bare": sum(1 for state in a.changed.values() if state == mc.BLOCK["kDirt"])}))
+        away()
+        clear_plot()
+        # ---- a chicken that falls: what is left of its fall is cut, tick by tick
+        hen, tag = summon_even("chicken", x1 + 0.5, float(y1) + 6.0, z1 + 0.5, still)
+        states = []
+        for _ in range(45):
+            lock.run(1)
+            states.append(asked(tag))
+        out.append(("a chicken falls", {f"tick {i + 1}": st and (tuple(st["pos"]), tuple(st["vel"]), st["ground"], st["fall"])
+                                        for i, st in enumerate(states)}))
+        away()
+        # ---- a chicken lays: an egg, when its time has come
+        hen, tag = summon_even("chicken", x1 + 0.5, float(y1), z1 + 0.5, still + ",EggLayTime:6")
+        known = len(a.added)
+        del a.sounds[:]
+        laid = None
+        for tick in range(1, 12):
+            lock.run(1)
+            a.absorb()
+            if items_of(known):
+                laid = tick
+                break
+        left = of_tag(tag, "EggLayTime")
+        out.append(("a chicken lays", {"after": laid, "what": items_of(known), "heard": mc.SOUND["kEntityChickenEgg"] in a.sounds,
+                                       "next": bool(left and 5990 <= int(left) < 12000)}))
+        chick, tag = summon_even("chicken", x2 + 0.5, float(y1), z2 + 0.5, still + ",Age:-24000,EggLayTime:3")
+        known = len(a.added)
+        lock.run(8)
+        a.absorb()
+        out.append(("a chick does not lay", {"what": items_of(known), "left": of_tag(tag, "EggLayTime")}))
+        away()
+        # ---- a cow milked; a calf is not
+        cow, tag = summon_even("cow", x1 + 0.5, float(y1), z1 + 0.5, still)
+        b.slots.clear()
+        use_on(cow, "kBucket")
+        facts = {"milk": sorted(ITEM_NAME.get(s[0], s[0]) for s in b.slots.values() if s and s[0] == mc.ITEM["kMilkBucket"])}
+        calf, tag = summon_even("cow", x2 + 0.5, float(y1), z2 + 0.5, still + ",Age:-24000")
+        lock.console(f"clear {name_b}")
+        lock.sync()
+        b.absorb()
+        b.slots.clear()
+        use_on(calf, "kBucket")
+        facts["of a calf"] = sorted(ITEM_NAME.get(s[0], s[0]) for s in b.slots.values() if s and s[0] == mc.ITEM["kMilkBucket"])
+        out.append(("a cow milked", facts))
+        away()
+        lock.console(f"clear {name_b}")
+        # ---- a mooshroom: a bowl of its stew; shears make a cow of it, and five mushrooms
+        moo, tag = summon_even("mooshroom", x1 + 0.5, float(y1), z1 + 0.5, still)
+        b.slots.clear()
+        use_on(moo, "kBowl")
+        facts = {"stew": sorted(ITEM_NAME.get(s[0], s[0]) for s in b.slots.values() if s and s[0] == mc.ITEM["kMushroomStew"])}
+        known = len(a.added)
+        del a.sounds[:]
+        del a.particles[:]
+        use_on(moo, "kShears")
+        lock.run(1)
+        a.absorb()
+        cows = new_of("kCow", known)
+        facts.update({"cows": len(cows), "at": cows and tuple(a.mobs[cows[0]][1]), "gone": a.mobs.get(moo, (None,))[0] != TYPE["kMooshroom"],
+                      "dropped": items_of(known),
+                      "puff": mc.PARTICLE["kExplosion"] in a.particles, "heard": mc.SOUND["kEntityMooshroomShear"] in a.sounds,
+                      "its tag": '"mp"' in (query("@e[type=cow,limit=1]", "Tags") or "")})
+        out.append(("a mooshroom", facts))
+        away()
+        lock.console(f"clear {name_b}")
+        # ---- what a cow, a pig, a chicken and a sheep are one of where they spawn with nothing said (plains)
+        kinds = {}
+        for kind in ("cow", "pig", "chicken"):
+            seen, sounds = set(), set()
+            for i in range(6):
+                lock.console(f"summon minecraft:{kind} {x1 + 0.5!r} {y1} {z1 + 0.5!r}")
+                lock.sync()
+                seen.add(query(f"@e[type={kind},limit=1,sort=nearest]", "variant"))
+                sounds.add(query(f"@e[type={kind},limit=1,sort=nearest]", "sound_variant"))
+                away()
+            kinds[kind] = sorted(seen, key=str)
+            kinds[kind + " sounds are of its registry"] = all(s and s.startswith('"minecraft:') for s in sounds)
+        out.append(("what spawns in a plain", kinds))
+        # ---- a name tag: its name, and the mob is kept
+        known = len(a.added)
+        lock.console(f'summon minecraft:cow {x1 + 0.5!r} {y1} {z1 + 0.5!r} {{Tags:["mp","named"]}}')
+        lock.sync()
+        a.absorb()
+        cow, tag = new_of("kCow", known)[0], "named"
+        b.give(36, "kNameTag", 1, {"kCustomName": mc.nbt("Elsie")})
+        b.select(0)
+        lock.sync()
+        b.c.send("interact", mc.interact(cow))
+        lock.sync()
+        b.give(36, None)
+        lock.sync()
+        out.append(("a name tag", {"name": of_tag(tag, "CustomName"), "kept": of_tag(tag, "PersistenceRequired")}))
+        away()
+        clear_plot()
+        return out
+
     recorded, walked = [], []
     told_goals, idle = [], {}
+    bred, farm = [], []
+    if not only & PARTS or "breed" in only:
+        lock.console("difficulty peaceful")
+        bred = breed_part()
+        for name, facts in bred:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    if not only & PARTS or "farm" in only:
+        lock.console("difficulty peaceful")
+        farm = farm_part()
+        for name, facts in farm:
+            print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
     if not only & PARTS or "goals" in only:
         lock.console("difficulty peaceful")
         told_goals = goals_part()
@@ -663,7 +1036,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console(f"deop {name_a}")
     lock.sync()
     lock.close()
-    json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle}, open(out_path, "w"))
+    json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm},
+              open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
 
@@ -690,6 +1064,9 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
+    for part in ("breed", "farm"):
+        for name, facts in rec.get(part, []):
+            out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):
         # Counts of what is drawn (ABOUT): compared as numbers, by `_same`.
         out["idle: a herd of forty for six hundred ticks"] = [(key, json.dumps(value)) for key, value in sorted(rec["idle"].items())]
@@ -701,7 +1078,8 @@ def _normalise(rec: dict) -> dict[str, list]:
     return out
 
 
-ABOUT = {"strolls", "looks at a player", "looks about", "sounds"}     # counts of what is drawn
+ABOUT = {"strolls", "looks at a player", "looks about", "sounds", "eats", "bare"}     # counts of what is drawn
+ABOUT_WIDE = {"looks at a player"}      # ...and of what depends on where the herd went as well
 
 
 def _same(x: list, y: list) -> bool:
@@ -714,7 +1092,13 @@ def _same(x: list, y: list) -> bool:
             return False
         if key in ABOUT and left != right:
             p, q = json.loads(left), json.loads(right)
-            if abs(p - q) > max(8, max(p, q) / 3):
+            # (How often a cow looks at a player is how many of the herd strolled to within six blocks of one: on
+            # one server it is 18 in one recording and 41 in the next. It is held to having happened, and to no more
+            # than three times as often.)
+            if key in ABOUT_WIDE:
+                if min(p, q) < 5 or max(p, q) > 3 * min(p, q):
+                    return False
+            elif abs(p - q) > max(8, max(p, q) / 3):
                 return False
         elif left != right:
             return False

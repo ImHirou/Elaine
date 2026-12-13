@@ -10,7 +10,11 @@ read wakes it (`Game::wake`, `wake_near`, `wake_touching`): a tick that is skipp
 A fixture of fluid in `physics_probe.py` is the fluid as it stands when it has run out (the game ticks while it is
 recorded; `record` stops if a block of such a plot changes), and who is recorded in it is what stands still on a
 vanilla server with its speed set to nothing: a mob with a `FloatGoal` only where water is shallow, and a kind
-that cannot be recorded at all is not moved (`OWN_MOVEMENT` in gen_physics.py), never moved by guess. How a type
+that cannot be recorded at all is not moved (`OWN_MOVEMENT` in gen_physics.py), never moved by guess. A class that
+is taken out of that set is taken out with what it does to its body, as a factor of `phys::Kind` its `gen::physics::kEntity`
+row gives (a chicken: `fall_kept`, the line of `Chicken.aiStep` behind `LivingEntity`'s - `gen_physics.FALL_KEPT`), and with
+a recording that holds it: of a mob that thinks, its walks (`docs/conventions/mob-ai.md`: a chicken's four, off a drop and
+down stairs, replayed by `tests/unit/walk_test.cpp`). How a type
 moves in a fluid is a row of `gen::physics::kEntity`, read off its classes; the generator stops at a class that
 declares a fluid method it has no word for. A mob with a mind is moved by what the mind wants: its tick is cut around the thought
 (`phys::living_begin`, then `living_move` with a `phys::Steer` - the input, the speed, the jump - and the mob's `yRot`;

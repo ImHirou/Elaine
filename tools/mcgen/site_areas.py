@@ -148,8 +148,11 @@ MOB_GROUPS = [("Monsters", {"monster"}), ("Animals", {"creature", "axolotls"}),
               ("Ambient", {"ambient"}), ("Golems and villagers", {"misc"})]
 MOBS_DONE: set[str] = set()
 MOBS_PART = {
-    "cow": "Walks, strolls, follows wheat, runs when hit and swims. Does not breed or give milk yet.",
-    "pig": "Walks, strolls, follows a carrot, runs when hit and swims. Does not breed, and cannot be ridden yet.",
+    "cow": "Walks, strolls, follows wheat, breeds, gives milk; a calf follows and grows. Cannot be leashed yet, and does not spawn by itself.",
+    "mooshroom": "As a cow; gives stew to a bowl, and shears make a cow of it. Lightning does not change it yet.",
+    "pig": "Walks, strolls, follows a carrot, breeds. Cannot be saddled or ridden yet.",
+    "sheep": "Walks, strolls, breeds, eats grass; can be shorn and dyed, and a lamb has its parents' colours. Cannot be leashed yet.",
+    "chicken": "Walks, flutters down, breeds and lays eggs. No jockey rides it yet.",
 }
 
 
@@ -481,8 +484,8 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
     for aid, (atitle, summary, groups) in generated.items():
         out.append({"id": aid, "title": atitle, "summary": summary, "groups": groups})
     out.append({"id": "mobs", "title": "Mobs",
-                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does. The first two "
-                           "think - cows and pigs find their way as a vanilla server's do, node for node, and walk it "
-                           "step for step - and none is done yet.",
+                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does. The first five "
+                           "think - cows, mooshrooms, pigs, sheep and chickens find their way as a vanilla server's do, "
+                           "node for node, walk it step for step, breed and answer a hand - and none is done yet.",
                 "groups": mobs(game)})
     return {"version": version, "areas": out}

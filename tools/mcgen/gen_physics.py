@@ -254,12 +254,18 @@ SOUND_AS_ENTITY = {"Rabbit"}
 EYE_HIGH_JUMP_THRESHOLD = {"Breeze"}
 FLUID_AS_LIVING = {"Drowned", "MagmaCube", "Mob", "Bee"}   # (declare one of the fluid methods, and move as LivingEntity does)
 # Classes that move in a way of their own - by one of the methods above, or by writing their
-# velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, Blaze, Chicken
+# velocity in tick / aiStep / customServerAiStep (AbstractFish and Dolphin flop, Blaze
 # and the wither fall slowly, a bat hangs, a vex passes through walls, a spider climbs what it
 # runs into). Their types are left where they are put, as before there was physics.
 OWN_MOVEMENT = {"Allay", "Bat", "Bee", "Camel", "Creaking", "Ghast", "HappyGhast", "Mannequin", "Parrot", "Phantom", "Shulker", "Squid",
-                "SulfurCube", "AbstractFish", "Blaze", "Chicken", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss", "Spider",
+                "SulfurCube", "AbstractFish", "Blaze", "Dolphin", "EnderDragon", "Guardian", "Vex", "WitherBoss", "Spider",
                 "Strider", "Turtle", "Player"}
+# ...and the one whose way is a line of its aiStep behind LivingEntity's, which is ported with it: what a tick
+# leaves of a fall. Chicken.aiStep: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
+# 0.6, 1.0))" - the class is entered in gen_mobs.PORTED_MOBS (its aiStep: "ported"), and the fall is recorded: a
+# chicken's walks off a drop and down stairs (mob_probe.py walks() -> tests/unit/data/walks.bin), and its fall tick
+# by tick on both servers (mob_probe.py, the part `farm`).
+FALL_KEPT = {"Chicken": 0.6}
 # Entity.getMoveSimulationType(): the classes that declare it, and those of them that answer
 # SERVER_AND_CLIENT - what a client moves by itself between the server's updates. (The dragon
 # does while it dies; a player answers AUTHORITATIVE_SIDE_AND_SERVER.)
@@ -657,11 +663,12 @@ struct Shape {
         # Entity.getFluidJumpThreshold: (double) eyeHeight >= 0.4 ? 0.4 : 0.0 - Breeze's: its eye height
         threshold = float(eye) if set(chain) & EYE_HIGH_JUMP_THRESHOLD else (0.4 if float(eye) >= 0.4 else 0.0)
         control = next((MOVE_CONTROL[c] for c in chain if c in MOVE_CONTROL), (0.0, 0.0))
+        kept = next((FALL_KEPT[c] for c in chain if c in FALL_KEPT), 1.0)
         splash = next((SPLASH[c] for c in chain if c in SPLASH), "kSplashGeneric")
         source = next((SOUND_SOURCE[c] for c in chain if c in SOUND_SOURCE), 6)
         rows[entity_ids[name.split(":", 1)[1]]] = (name, mover, bool(set(chain) & CLIENT_SIMULATED),
                                                    t["fire_immune"], not (set(chain) & NOT_PUSHED_BY_FLUID), water, slow, threshold,
-                                                   control, splash, source)
+                                                   control, splash, source, kept)
     if sorted(rows) != list(range(len(entity_ids))):
         die("gamedata/entities.json does not list every entity type")
     o.append("""
@@ -687,6 +694,7 @@ struct Shape {
     // What its MoveControl adds to its vertical velocity every tick, before it travels:
     double control_in_water;    // ...while it is in water (a frog floats up)
     double control_off_ground;  // ...while it is not on the ground (a drowned sinks, and falls faster)
+    double fall_kept;      // what its aiStep leaves of the speed it falls with, a tick (a chicken: 0.6); 1: all of it
     // ---- what is heard of it
     unsigned char splash;        // kSplash*: Entity.getSwimSplashSound()
     unsigned char sound_source;  // Entity.getSoundSource(): a SoundSource, by ordinal
@@ -694,10 +702,10 @@ struct Shape {
 """)
     o.append(f"inline constexpr EntityPhysics kEntity[entity_type::kCount] = {{\n")
     for i in range(len(rows)):
-        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source = rows[i]
+        name, mover, simulated, fire_immune, pushed, water, slow, threshold, control, splash, source, kept = rows[i]
         o.append(f"    {{{mover}, {'true' if simulated else 'false'}, "
                  f"{'true' if fire_immune else 'false'}, {'true' if pushed else 'false'}, {water}, {cfloat32(slow)}, "
-                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {splash}, {source}}},  "
+                 f"{cdouble(threshold)}, {cdouble(control[0])}, {cdouble(control[1])}, {cdouble(kept)}, {splash}, {source}}},  "
                  f"// {name.split(':', 1)[1]}\n")
     # PowderSnowBlock.canEntityWalkOnPowderSnow: the types of #powder_snow_walkable_mobs.
     with zipfile.ZipFile(jar_for(version, client=False)) as z:

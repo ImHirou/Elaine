@@ -1,7 +1,8 @@
 # A mob's mind
 
-**Designed 2026-12-13; steps 1 to 4 of the build order are built** - the probe's eyes, the path search
-(`pathfinding.md`), steering, and the mind in the game: cows and pigs think, with the goals that draw on nothing else.
+**Designed 2026-12-13; steps 1 to 5 of the build order are built** - the probe's eyes, the path search
+(`pathfinding.md`), steering, the mind in the game, and the farm animals: cows, mooshrooms, pigs, sheep and chickens
+think, fall in love, have young and answer a hand. Whoever enters the next mob: "Entering a mob", at the end.
 The plan the port is written by, from the 26.3 jar: what a mob thinks with, in which order, where that is kept, and
 how it is held to vanilla. A part that is built keeps its paragraph as its rule; what building it shows to be
 otherwise is changed here in the same commit, and what is done moves to `docs/status.md`. The pathfinder and the navigation are `docs/conventions/pathfinding.md`; how a body moves is
@@ -32,10 +33,11 @@ A mob thinks as vanilla's does or not at all: a type has a mind when every class
 |---|---|
 | `src/ai/` | the engine, pure (`pathfinding.md` has its other files): `mind.hpp` (`Mind`: what `Mob` keeps that its AI reads and writes; `Self`: what it reads of its body), `selector.hpp` (`GoalSelector`'s algorithm), `control.*` (the four controls), `navigation.*`, `random_pos.*`, later `brain.*` (memories, a behaviour's status and time, sensors' turns) |
 | `src/server/mobs.cpp` | the game's side: `think` and `think_at_rest`, a mind made and ended with its entity, who is near, line of sight, despawning, the ambient sound, what an operator is shown. Whose turn it is, is `tick_living`'s (server/physics.cpp) |
-| `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family (`goals_idle.cpp` is there); later `behaviors_*.cpp` |
-| `src/server/mob_<family>.cpp` | not there: what a class does of its own - its step, its inner goals, what a player's hand does to it |
-| `tools/mcgen/gen_mobs.py` | path types, a state's, the maluses of a type (`pathfinding.md`); `PORTED_MOBS` and `GOALS`, each held to the bytecode -> `mobs.hpp`. To come: `NAVIGATIONS`, `CONTROLS`, with the first mob that has one of its own |
-| `tools/vanilla/mob_probe.py` | the probe: `paths`, `walk`, `goals`, `idle`; `mob_perf.py`, the comparison of speed, is not there |
+| `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family (`goals_idle.cpp`: what is after nothing, and the table of every kind; `goals_animals.cpp`: breeding, a young one's following, a sheep's eating); what a mob's classes keep behind its mind (`AnimalOwn` ...); later `behaviors_*.cpp` |
+| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`); an age is `ageable.cpp`'s |
+| `src/server/interact.cpp` | the right button on an entity: `handleInteract`, `Player.interactOn`, `Mob.interact` and what comes before a mob's own answer (a name tag, the egg of its kind), an item's `interactLivingEntity` (a dye) |
+| `tools/mcgen/gen_mobs.py` | path types, a state's, the maluses of a type (`pathfinding.md`); `PORTED_MOBS` and `GOALS`, each held to the bytecode -> `mobs.hpp`: rows, a bit a ported class (`kClass*`), and what a class says of itself - its food, its young, its sounds, how large a young one is. To come: `NAVIGATIONS`, `CONTROLS`, with the first mob that has one of its own |
+| `tools/vanilla/mob_probe.py` | the probe: `paths`, `walk`, `goals`, `idle`, `breed`, `farm`; `mob_perf.py`, the comparison of speed, is not there |
 
 ## The tick, in vanilla's order
 
@@ -62,8 +64,11 @@ phys::living_move(steer)      the jump (jumpFromGround / jumpInLiquid, noJumpDel
 ai::body_rotation             the tail of LivingEntity.tick: tickHeadTurn -> BodyRotationControl (a body's
                                 rotation asks only where the mob was and is: its place among what follows changes nothing)
 health, pushEntities          as tick_living has them
-the class's aiStep            Mob.aiStep: burnUndead (#burn_in_daylight), what it picks up; then its own (none is built)
 refresh_attributes            ...and Mob.onAttributeUpdated: the navigation's count of nodes (mind_attributes)
+the class's aiStep            Mob.aiStep: burnUndead (#burn_in_daylight), what it picks up (neither is built); then its
+                                own - Game::own_step, for the ticks a class counts something down that is shown
+                                (the mind's kOwnStep). What a class counts over minutes is not counted tick by
+                                tick: "A class's own code".
 every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no flag is ever disabled)
 ```
 
@@ -105,8 +110,8 @@ every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no fl
 - **At rest, with a mind.** A mob that stands is not ticked in full (`physics.md`), and that stays: a tick of
   `think` alone (`Game::think_at_rest`) - despawn, the ambient sound, the selectors, the controls, the body's
   rotation. It is woken, and the rest of that same tick run, when the mind gives an input that moves
-  (`getInputVector`: `xxa^2 + yya^2 + zza^2 >= 1e-7`), jumps, counts a jump's delay down, or turns `yRot`. A
-  head that turns wakes nothing. `tick_order_` carries a bit for "at rest and thinks" (`kAsleepThinks`), so the
+  (`getInputVector`: `xxa^2 + yya^2 + zza^2 >= 1e-7`), jumps, counts a jump's delay down, turns `yRot`, or has
+  a class that counts something down this tick (`kOwnStep`). A head that turns wakes nothing. `tick_order_` carries a bit for "at rest and thinks" (`kAsleepThinks`), so the
   pass looks nothing up for what does neither. (What it reads of its body - on the ground, in water - it still
   reads from its `Mover`: a thought that touches the mind alone is `bench`'s to ask for.)
 
@@ -122,7 +127,7 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
     float body_yaw, last_stable_head; i32 head_stable_time;   // yBodyRot, BodyRotationControl
     phys::Steer steer;
     // ---- the second: the navigation (ai::Nav - a tick with no path touches its first sixteen bytes), the target
-    // ---- then: what the controls want, whose mind it is, and behind it the state of its rows
+    // ---- then: what the controls want, whose mind it is, and behind it what its classes keep, then the state of its rows
 };
 ```
 
@@ -138,6 +143,14 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   so that the pass is a walk down the minds, is what the design asked for and `bench` has not yet: the engine's
   share of an idle tick is 37 ns - `bench 'ai: idle'`, a busy i5-9300H; it was 90 before the fields a tick with
   nothing to do touches were put on two lines and an angle under a turn stopped calling `fmod`.)
+- **What a mob's classes keep** - `Animal.inLove` and whose hand it was, `Chicken.eggTime`, `AgeableMob`'s forty
+  ticks of particles - is behind the mind, before the states of its rows: a struct a class (`goals.hpp`:
+  `AgeableOwn`, `AnimalOwn`, `ChickenOwn`, in `kOwnStates`), laid out by the ported classes of the type's chain
+  (`gen::mobs::Mob::classes`, a bit a class: `kClass*`), reached by `own<AnimalOwn>(mind, mobs::kClassAnimal)`.
+  A tick with nothing to do must not go and read it: what such a tick would ask is a bit of the mind's first
+  line (`Mind::bits`: `kInLove` - `BreedGoal.canUse` is one test for an animal that is not in love - and
+  `kOwnStep`). What a class **shows** is not the mind's: a variant, a sheep's wool, whether it is a baby are the
+  entity's (`entity::Cold`), set through setters that mark them dirty (`set_variant`, `set_wool`, `set_age`).
 - **A mind does not move while entities tick**: a goal may make a mob (a baby, a reinforcement) and with it a mind;
   minds are in blocks, an append moves none of them.
 - **Rows move** (`projectiles.md`: "a hit may move rows"). A goal works on a `MobTick` - the game, the slot, the
@@ -157,8 +170,10 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   them in (`ObjectLinkedOpenHashSet`), not by priority. `PORTED_MOBS` enters them by class, by hand - with the
   constructor's arguments as the bytecode has them, and what the port makes of them - and the generator reads that
   class's `registerGoals` and stops at another sequence of selector, priority and class, or another argument. A
-  lambda is entered by its body (`return i.is(ItemTags.COW_FOOD);`) and what it means beside it (`items`); what a
-  class calls from `registerGoals` (`addBehaviourGoals`, the super's) comes with the first class that does.
+  lambda is entered by its body (`return i.is(ItemTags.COW_FOOD);`) and what it means beside it (`items`); a goal
+  the class keeps in a field (`this.eatBlockGoal = new EatBlockGoal(this)`) is read where it is added; what a
+  class calls from `registerGoals` (`addBehaviourGoals`, the super's) comes with the first class that does. A
+  speed modifier is the row's `speed`, a double as the classes have it (a float of 1.1 is another speed).
 - **A kind of goal** is entered once (`gen_mobs.GOALS`): its flags (`setFlags`), whether it asks for every tick
   (`requiresUpdateEveryTick`), and the methods of `Goal` its classes declare - each read off the class, and held to
   the digest of the bytecode its functions were written from: a class that reads otherwise stops the generator.
@@ -168,8 +183,10 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   `start`, `stop`, `tick`, over a `MobTick`, its row and its own state - a POD behind the mind, laid out by the size
   each kind says (`GoalOps::state_size`), zeroed when the mind is made. One table by kind (`kGoalOps`), one
   indirect call a goal that is asked. Goals of a family share a file (`server/goals_idle.cpp`:
-  strolls, looks, floating; `goals_target.cpp`; `goals_attack.cpp`; `goals_breed.cpp` ...); a goal that is an inner
-  class of a mob is in that mob's file.
+  strolls, looks, floating; `goals_animals.cpp`: `BreedGoal`, `FollowParentGoal`, `EatBlockGoal`; to come:
+  `goals_target.cpp`, `goals_attack.cpp` ...); a goal that is an inner class of a mob is in that mob's file. The
+  table of every kind (`kGoalOps`) is at the end of `goals_idle.cpp`: a kind of another file gives the size of
+  its state as a constant of `Goals` (`kBreedState`).
 - **The selector is `GoalSelector`, method for method** (`ai/selector.hpp`):
   1. every running goal that has a disabled flag, or whose `canContinueToUse` says no, stops;
   2. flags whose holder no longer runs are free;
@@ -199,9 +216,11 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   a longer range, and a mob that may be gone for being far, walk the players. (Counts kept as a player's chunk
   changes - the design's first word - are what comes if the walk shows in a profile.)
 - **The living near** are `push_grid_`'s (and `still_grid_`'s, until every type moves): `getEntitiesOfClass` is a
-  box over it and a bit of the type (`gen::mobs::kIs`: is it an `Animal`, an `Enemy`, a `Player`... - the classes
-  goals ask for). Items are `item_grid_`'s. The nearest is the nearest; of two as near, the first the grid gives,
-  where vanilla has the first of its sections - as `pushEntities` differs.
+  box over it (`push_grid_.for_each` over the cells the box touches, no list made) and a test of the type - its
+  own type where a goal asks for "its class" (`BreedGoal`, `FollowParentGoal`: the classes that are built are a
+  type each), `gen::mobs::Mob::classes` where it asks for a class several types share. Items are `item_grid_`'s.
+  The nearest is the nearest; of two as near, the first the grid gives, where vanilla has the first of its
+  sections - as `pushEntities` differs.
 - **Whether it may be a target** is one function for everybody (`Game::can_target`: `TargetingConditions.test`):
   the range times `getVisibilityPercent` (sneaking, invisible) and never under 2, line of sight. Built for what
   is no fight (`forNonCombat`); combat - `canAttack`, allies, peaceful, creative - and a head that is worn
@@ -233,12 +252,41 @@ A mob class overrides more than `registerGoals`: `customServerAiStep`, `aiStep`,
 methods it declares**, each with a word for what was done about it - ported, a table, left out and why - and the
 generator compares that with the class (as `gen_physics.LIVING_DECLARES` does for movement): a method nobody
 entered stops it, and so does a version that adds one. The code of a class is `server/mob_<family>.cpp`
-(`mob_animals.cpp`: love, breeding, food; `mob_zombie.cpp`; ...), reached by a hook bit of the type - one bit test
-where a class has none.
+(`mob_animals.cpp`: love, breeding, food, wool, eggs, milk; `mob_zombie.cpp`; ...), reached by a bit of the type
+(`gen::mobs::Mob::classes & mobs::kClassSheep`) - one bit test where a class has none.
 
 What the engine asks of a class is a table, not a call: its navigation and its options, its maluses
 (`setPathfindingMalus` in constructors), `getMaxHeadXRot` / `getMaxHeadYRot` / `getHeadRotSpeed`, its ambient sound
-and interval, `removeWhenFarAway`, `getWalkTargetValue`, `getMaxFallDistance`.
+and interval, `removeWhenFarAway`, `getWalkTargetValue`, `getMaxFallDistance` - and, of an animal, its food (an
+item tag), the type of its young, how large a young one is (`BABY_DIMENSIONS`), the registry its sounds are of.
+Each of these is entered beside the class and held to the method it is read from (`gen_mobs._check_facts`).
+
+How a class's own code is built (`mob_animals.cpp` is the model):
+
+- **A hand on a mob** is `Game::on_interact` -> `interact_on` (`Player.interactOn`) -> what `Mob.interact` asks
+  first (a name tag, the egg of its kind) -> `mob_interact`: one function, the classes of the mob from the
+  nearest up, each `return super.mobInteract(...)` the next paragraph - then the item's own
+  `interactLivingEntity`. Its answer is a `Used` (`InteractionResult`): `kSuccess` swings the arm for the others,
+  `kSuccessServer` for the player too, `kConsume` and `kPass` for nobody. What a hand gives or takes is the
+  inventory's ways (`consume`, `filled_result`, `hurt_and_break`): a creative player keeps what it held.
+- **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept
+  as the pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference -
+  an animal that stands costs nothing for being in love or about to lay. What happens when such a count is over
+  is a heap (`growing_`, `laying_`), looked at as a pass begins. (Vanilla counts where an entity ticks; here one
+  in a chunk that is loaded and does not tick is counted all the same.) Whether this tick's count is in is part
+  of a result that is compared: a parent's age after it was bred is 5999 for the one whose `aiStep` is still to
+  come in the pass, 6000 for one that has had it (`Game::breed`).
+- **What a class counts over a second, and shows, is counted** (`own_step`: forty ticks of particles) - under the
+  mind's `kOwnStep`, which keeps the mob awake for as long.
+- **What a class is made as** where it spawns with nothing said (`finalizeSpawn`: a sheep's colour and a cow's
+  variant by the biome, a sound variant drawn) is `finalize_animal`, before `Mob`'s part of `finalize_spawn` -
+  of `/summon` without a tag and of a spawn egg, not of what a tag describes, and not of what is bred.
+- **Its sounds** are its type's (`ambient`), or - where its class takes them from a sound variant - a row of
+  `gen::mobs::kSoundSets` by the variant it has and by whether it is young (`Game::sound_set`: the ambient
+  sound, what it says when hurt and dying, when eating); a young one's voice is half as high again.
+- **A table the game names** for what a mob gives while it lives - shears, an egg - is entered in
+  `gen_mining.MOB_TABLES` and run by `Game::mob_loot`, which tells it what it asks of the mob (`loot_who`).
+- **One mob that becomes another** is `Game::convert_mob` (`Mob.convertTo`, `ConversionType.SINGLE`).
 
 ## The Brain
 
@@ -275,8 +323,11 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   in the same tick is not seen). One test a loop when nobody asks.
 - **On disk and in a tag**: nothing of a goal or a path (vanilla saves none; a mob that comes back starts over).
   What vanilla does save is `Mob`'s and the class's - `PersistenceRequired`, `LeftHanded`, `CanPickUpLoot`, the
-  home, love and anger, a brain's memories - by `what-is-kept-on-disk.md`: a new version of the entity record
-  when a port adds one.
+  home, love and anger, a brain's memories - and it is a key of the entity's tag: read in `read_entity_tag`
+  (into `entity::Cold`, or into `EntityTag` for what is behind the mind: `in_love`, `egg_time`), put on the
+  entity in `apply_entity_tag`, written by `write_cold_tag` (the chunk's bytes: only what is not what the type
+  is made as) and by `saved_tags.cpp` (what `/data get` shows: every key vanilla writes). A mob that keeps
+  something behind its mind and nothing else says so (`Game::has_own_tag`), or it would be saved without it.
 - **A plugin's goal** is registered as the server's own: a kind is its functions and the size of its state, a row
   is added to a type; the selector does not know who entered a row (`docs/plugins.md`).
 
@@ -288,9 +339,21 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   `/data get` prints it - the same to the bit on both servers), `goals` (what runs when: nobody about, wheat in
   a hand, the wheat put away, a hit, deep water, `NoAI` - the goals by name, and where the cow stands), `idle`
   (a herd of forty for six hundred ticks: how often a stroll, a look at a player, a look about, a sound - counts
-  of what is drawn, the same when within a third: 108 / 113, 24 / 29, 114 / 95, 103 / 107 the day it was built),
-  then a part a family (`breed`, `fight`...). All four parts: 0 steps differ (2026-12-13) but for the paths of
-  the mobs that do not think yet (a chicken, a horse, an iron golem).
+  of what is drawn, the same when within a third: 108 / 113, 24 / 29, 114 / 95, 103 / 107 the day it was built -
+  but the looks at a player, which are as many as cows strolled to within six blocks of one, 18 to 41 on one
+  server from one recording to the next: held to having happened, and to no more than three times as often),
+  then a part a family: `breed` (two cows fed - hearts, six hundred ticks of love - and their calf: the tick it
+  is born in and the place, to the bit, both parents' ages; a parent that is fed again; a calf that follows; a
+  calf led by wheat, tick by tick - a smaller body; a calf fed, and its forty ticks of sparkles; a golden
+  dandelion; the egg of its kind on a cow), `farm` (a sheep shorn, dyed, the lamb of a red and a yellow one;
+  how often twelve lambs eat in four hundred ticks; a chicken's fall tick by tick, and its egg in the tick it
+  is due; milk, a mooshroom's stew and what shears leave of it; what spawns in a plain; a name tag), `fight`
+  to come. All six parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think yet (a
+  horse, an iron golem).
+- **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a
+  vanilla server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen. What is
+  put out of the world (`tp ... -300`) dies there when ticks run, and what it drops is shown: items are counted
+  near the plot. There is no `/data merge` here: a state a step needs is summoned with it.
 - **What is exact and what is drawn.** A path is exact. A walk is exact from the tick it begins. Which goal runs
   is exact where nothing is drawn before it (`TemptGoal`; that `FloatGoal` and `PanicGoal` start, not when the
   one jumps or where the other runs to) and `chance=True` where a draw gates it; which tick a mob thinks on is
@@ -300,17 +363,25 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   emit-walks`) -> `tests/unit/data/walks.bin` -> `Steering.ReplaysTheWalksAVanillaServerRecorded`
   (`tests/unit/walk_test.cpp`): the navigation, the controls and `living_move` replayed with no game - the test
   plays `TemptGoal`'s part (it asks the navigation every other tick and stops 2.5 blocks off), and the recording
-  carries the mob's id, whose parity says which ticks those are (the probe summons until it is even). 22 walks,
-  1749 ticks, every double by its bits: this is what holds `Steer`, the controls and following a path to vanilla.
-  No water: a mob that floats draws for every jump.
+  carries the mob's id, whose parity says which ticks those are (the probe summons until it is even). 26 walks,
+  2049 ticks, every double by its bits: this is what holds `Steer`, the controls and following a path to vanilla -
+  and, with a chicken's four (flat, a block to jump, off a drop of three, down stairs), what its class does to
+  its fall (`phys::Kind::fall_kept`). The speed a mob is led at is its `TemptGoal` row's. No water: a mob that
+  floats draws for every jump.
 - **Unit** (`tests/unit/mind_test.cpp`): the selector over scripted goals (priorities, flags, a goal that may not
   be interrupted, a disabled flag, a stopped goal's flag held until the next look, a row that is left out), the
   head and the body's arithmetic, `random_pos` against its draws, a navigation that keeps the path it has;
   `ai::slow::` beside every shortcut.
 - **Scenarios** (run.py, "mobs that think"): they freeze the game and count ticks - a cow comes to wheat and
   stands, and an operator is told its goals and its path; a mob whose tag says `NoAI` hangs where it is put; a
-  cow in deep water keeps itself up, one that is hit runs; a herd strolls, looks and is heard; `--slow`: a herd
+  cow in deep water keeps itself up, one that is hit runs; a herd strolls, looks and is heard; two cows that
+  are fed have a calf, and a survivor's wheat is used up (`animals_fall_in_love`); a calf follows, is kept young
+  by a golden dandelion, comes of an egg (`a_calf_follows`); a sheep is shorn and dyed, and a red and a yellow
+  one have an orange lamb; a chicken flutters down and lays; a cow is milked, a mooshroom shorn, a cow named;
+  what an animal is and counts is there after a restart (`animals_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
+  Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`), what shears and a hen
+  give (`Loot.WhatAMobGivesWhileItLives`).
 - **Speed**: `bench 'ai: idle'` (the engine's share of a mind with nothing to do: 27 M minds a second, 37 ns
   each, a busy i5-9300H - of a budget of 50 ns a tick with the game's share, which only a server with a herd
   far from every player measures: not measured), `'ai: walk'` (a cow led along a line: 1.3 M ticks a second,
@@ -333,8 +404,41 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    cow and the pig, "in part": what is left out is in their entries), the queries, despawn, ambient sounds, the
    debug values on this server; the goals that draw on nothing else - float, panic, tempt, stroll, look at a
    player, look around. `NoAI` stops moving.
-5. **Farm animals**: `Animal` (love, breeding, a baby follows), cow, pig, sheep, chicken - the first types done.
-   (With them: the mooshroom, what a class says of its sounds and variants, `mob_<family>.cpp`.)
+5. **Farm animals.** *Done.* `Animal` (love, breeding, a baby follows, what is fed to a young one), `AgeableMob`
+   (an age above nought, the golden dandelion), cow, mooshroom, pig, sheep, chicken; the hand on an entity
+   (`interact.cpp`); variants and sound variants; a chicken's fall and its eggs. Each of the five is still "in
+   part": leashes and footsteps (every mob's), a pig's saddle, a chicken's jockey, lightning, a brown
+   mooshroom's flower, a variant off a spawn egg's components - `gen_mobs.PORTED_MOBS` has each method with a
+   word. Natural spawning is another area.
 6. **Monsters**: the target goals, melee, `mob_attack`; zombie, creeper, spider (the wall climber), skeleton (a
    bow), then the rest of the goal mobs by family, each navigation kind with its first mob.
 7. **Brains**: the engine, then its mobs from the simplest; villagers and the warden are areas of their own.
+
+## Entering a mob
+
+What a mob type needs before it thinks, in the order that keeps every step compared (the farm animals were entered
+so; `gen_mobs.py` stops at whatever is missing):
+
+1. **Read every class of its chain below `Mob`** (`mcgen.py pseudo <class>`; its chain: `mcgen.py data entities
+   '^minecraft:<type>$' --field class`). Not from memory, and not from another version.
+2. **Its movement.** A class of `gen_physics.OWN_MOVEMENT` is not moved, and gets no mind before it is: port
+   what it does to its body (a factor of `phys::Kind`, as a chicken's `fall_kept`), take it out of the set, and
+   record walks of it (`mob_probe.py walks()`, then `compare.py mob_probe -k walk --keep <dir>` and `mob_probe.py
+   emit-walks`: `walk_test.cpp` replays them).
+3. **Its goals.** A kind that is new: its class's methods as functions (`goals_<family>.cpp`, `Goals` in
+   `goals.hpp`, a row of `kGoalOps`, the `static_assert` under it), entered in `gen_mobs.GOALS` with its flags,
+   what it declares and the digest `generate` names. A draw in the form and the place vanilla has it; a delay
+   through `ai::adjusted_tick_delay`; after anything that may make or remove an entity, the row again by slot.
+4. **Its classes**, each in `gen_mobs.PORTED_MOBS`: the rows of `registerGoals` as the bytecode has them, every
+   declared method with its word, and the facts it says of itself. A method that is not done is `left out: why`.
+5. **Its own code**, `server/mob_<family>.cpp` ("A class's own code"): what it counts, what a hand does to it,
+   what it is made as, what it saves (three places: `read_entity_tag`, `write_cold_tag`, `saved_tags.cpp`), its
+   synchronized values (`gen.ENTITY_DATA_CLASSES`, the tracker, `mcproto.py`'s reader).
+6. **The scenarios that used it as something that stands**: a type that begins to think strolls, panics, floats
+   and is heard (`grep "summon <type>" tests/integration/run.py`: give them `NO_SPEED`, or another type).
+7. **Compared**: steps in the probe part of its family - what nothing draws exactly, what a draw gates as "did
+   it happen" or as a count (`ABOUT`) - until `compare.py mob_probe -k <part>` says 0 steps differ; then
+   scenarios in run.py for what a client sees, a line in a restart scenario for what is kept, unit tests for a
+   new table or packet value.
+8. **Said**: its row of `docs/status.md`, its entry of `site_areas.MOBS_PART` (or `MOBS_DONE`), `roadmap.py`,
+   and this file where building it showed the design to be otherwise.

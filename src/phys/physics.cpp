@@ -1525,6 +1525,17 @@ void travel(World& w, const Kind& k, Motion& m, Body& b, const Steer* s, float y
 
 }  // namespace
 
+namespace {
+
+// Chicken.aiStep, behind LivingEntity's: "if (!onGround() && movement.y < 0.0) setDeltaMovement(movement.multiply(1.0,
+// 0.6, 1.0))" - what is left of the tick's fall is cut, every tick it is in the air.
+ALWAYS_INLINE void flutter(const Kind& k, Motion& m, const Body& b) {
+    if (LIKELY(k.fall_kept == 1.0) || b.on_ground || !(m.vel[1] < 0.0)) return;
+    m.vel[0] = m.vel[0] * 1.0, m.vel[1] = m.vel[1] * k.fall_kept, m.vel[2] = m.vel[2] * 1.0;
+}
+
+}  // namespace
+
 Fate living_begin(World& w, const Kind& k, Motion& m, Body& b) {
     look_around(w, k, m);
     b.was_in_powder_snow = b.in_powder_snow;
@@ -1551,12 +1562,14 @@ void living_move(World& w, const Kind& k, Motion& m, Body& b, Steer& s, float ya
     reach.vel[2] = std::fabs(reach.vel[2]) + more;
     look_around(w, k, reach);
     travel(w, k, m, b, &s, yaw);
+    flutter(k, m, b);
 }
 
 void living_stay(World& w, const Kind& k, Motion& m, Body& b) {
     const double old_pos[3] = {m.pos[0], m.pos[1], m.pos[2]};
     if (UNLIKELY(b.slow_falling || b.levitation)) b.fall_distance = 0;
     apply_effects_from_blocks(w, k, m, b, old_pos);
+    flutter(k, m, b);
 }
 
 Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
@@ -1569,6 +1582,7 @@ Fate living_tick(World& w, const Kind& k, Motion& m, Body& b) {
         m.vel[0] = m.vel[0] + 0.0, m.vel[1] = m.vel[1] + k.control_off_ground, m.vel[2] = m.vel[2] + 0.0;
     if (UNLIKELY(w.wet)) look_around(w, k, m);  // (a current may have given it a velocity that reaches further)
     travel(w, k, m, b, nullptr, 0.0f);
+    flutter(k, m, b);
     return Fate::kStays;
 }
 
@@ -1697,6 +1711,7 @@ Kind living_kind(u32 type, const AttributeValues& v) {
     k.jump_threshold = how.jump_threshold;
     k.control_in_water = how.control_in_water;
     k.control_off_ground = how.control_off_ground;
+    k.fall_kept = how.fall_kept;
     k.friction_modifier = v.friction_modifier;
     k.air_drag_modifier = v.air_drag_modifier;
     k.bounciness = v.bounciness;

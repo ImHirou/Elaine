@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 #include "base/aligned.hpp"
+#include "entity/variants.hpp"
 #include "entity/visibility.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
@@ -279,10 +280,18 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->posed & (1u << i)) mask |= bit_of(ed::armor_stand::kHeadPose + i);
         } else if (entity_type::kInfo[s_.type[e]].mob) {
             if (c->bits & (cold::kNoAi | cold::kLeftHanded)) mask |= bit_of(ed::mob::kMobFlags);
-            // AgeableMob.DATA_BABY_ID, and a chicken's variant where it is not its kind's own (temperate).
-            if (c->age < 0 && entity_type::kInfo[s_.type[e]].ageable) mask |= bit_of(ed::ageable_mob::kBaby);
-            if (c->variant && s_.type[e] == entity_type::kChicken && c->variant - 1u != proto::reg::chicken_variant::kTemperate)
-                mask |= bit_of(ed::chicken::kVariant);
+            // AgeableMob.DATA_BABY_ID and AGE_LOCKED, and what a farm animal is one of where that is not what its
+            // kind is made as (a variant, a sound variant, a sheep's wool).
+            if (entity_type::kInfo[s_.type[e]].ageable) {
+                if (c->age < 0) mask |= bit_of(ed::ageable_mob::kBaby);
+                if (c->bits & cold::kAgeLocked) mask |= bit_of(ed::ageable_mob::kAgeLocked);
+            }
+            if (c->variant | c->sound | c->wool) {
+                const Variants v = variants_of(s_.type[e]);
+                if (c->variant && v.data != kNoData && c->variant - 1u != v.standard) mask |= bit_of(v.data);
+                if (c->sound && v.sound_data != kNoData && c->sound - 1u != v.sound_standard) mask |= bit_of(v.sound_data);
+                if (c->wool && s_.type[e] == entity_type::kSheep) mask |= bit_of(ed::sheep::kWool);
+            }
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -366,12 +375,21 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 p = cb::put_entity_byte(
                     p, ed::mob::kMobFlags,
                     static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0)));
-            // AgeableMob: is it a baby. Chicken: its variant, a registry id (ChickenVariant.STREAM_CODEC: holderRegistry).
-            if ((mask & bit_of(ed::ageable_mob::kBaby)) && entity_type::kInfo[s_.type[e]].ageable)
-                p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
-            if ((mask & bit_of(ed::chicken::kVariant)) && s_.type[e] == entity_type::kChicken)
-                p = cb::put_entity_varint(p, ed::chicken::kVariant, ed::serializer::kChickenVariant,
-                                          c->variant ? c->variant - 1u : proto::reg::chicken_variant::kTemperate);
+            // AgeableMob: is it a baby, is it kept one. A farm animal: its variant and its sound variant, each a
+            // registry id (CowVariant.STREAM_CODEC ...: holderRegistry) - a mooshroom's an int - and a sheep's wool.
+            if (entity_type::kInfo[s_.type[e]].ageable) {
+                if (mask & bit_of(ed::ageable_mob::kBaby)) p = cb::put_entity_bool(p, ed::ageable_mob::kBaby, c->age < 0);
+                if (mask & bit_of(ed::ageable_mob::kAgeLocked))
+                    p = cb::put_entity_bool(p, ed::ageable_mob::kAgeLocked, (c->bits & cold::kAgeLocked) != 0);
+            }
+            if (const Variants v = variants_of(s_.type[e]); v.data != kNoData) {
+                if (mask & bit_of(v.data))
+                    p = cb::put_entity_varint(p, v.data, v.serializer, c->variant ? c->variant - 1u : v.standard);
+                if (v.sound_data != kNoData && (mask & bit_of(v.sound_data)))
+                    p = cb::put_entity_varint(p, v.sound_data, v.sound_serializer, c->sound ? c->sound - 1u : v.sound_standard);
+            }
+            if ((mask & bit_of(ed::sheep::kWool)) && s_.type[e] == entity_type::kSheep)
+                p = cb::put_entity_byte(p, ed::sheep::kWool, c->wool);
             return p;
         }
     }

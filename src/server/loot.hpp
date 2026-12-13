@@ -22,7 +22,8 @@ struct Who {
     i32 slime_size = 1;                  // AbstractCubeMob.getSize, of what has one
     u8 sheep_color = 0;                  // DyeColor, by id
     bool sheared = false;
-    u8 frog_variant = 0;                        // 0 temperate, 1 warm, 2 cold
+    u8 frog_variant = 0;  // 0 temperate, 1 warm, 2 cold
+    u8 variant = 0;       // its own variant: a chicken's (its registry's id), a mooshroom's (red 0, brown 1)
     const item::ItemStack* mainhand = nullptr;  // what it holds: asked for its enchantments
 };
 

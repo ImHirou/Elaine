@@ -46,6 +46,7 @@
 #include "world/block.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -108,6 +109,8 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
     if (row < players_.size()) return death ? e.death : dmg::kEffectSound[source.kind().effects];
+    // A cow's, a pig's, a chicken's: its sound variant's (AbstractCow.getHurtSound: "getSoundSet().hurtSound()").
+    if (const proto::gen::mobs::SoundSet* set = sound_set(row); UNLIKELY(set != nullptr)) return death ? set->death : set->hurt;
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
@@ -135,11 +138,12 @@ void Game::make_sound(u32 row, u32 sound) {
     const u32 type = ents_.type[row];
     const dmg::Entity& e = dmg::kEntity[type];
     float pitch = 1.0f;
-    if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch; a bat's is 0.95 of it
-        pitch = (random_float() - random_float()) * 0.2f + 1.0f;
+    const entity::Cold* cold = ents_.cold(row);
+    if (e.pitch != dmg::kPitchOne) {  // LivingEntity.getVoicePitch: a baby's is half as high again; a bat's is 0.95 of it
+        const bool baby = UNLIKELY(cold != nullptr) && cold->age < 0 && entity_type::kInfo[type].ageable;
+        pitch = (random_float() - random_float()) * 0.2f + (baby ? 1.5f : 1.0f);
         if (e.pitch == dmg::kPitchBat) pitch = pitch * 0.95f;
     }
-    const entity::Cold* cold = ents_.cold(row);
     if (cold && (cold->bits & entity::cold::kSilent)) return;
     const bool player = row < players_.size();
     play_sound(sound, gp::kEntity[type].sound_source, ents_.x[row], ents_.y[row], ents_.z[row], e.volume, pitch,
@@ -594,6 +598,7 @@ float Game::after_magic(u32 row, const DamageSource& source, float damage) const
 // LivingEntity.actuallyHurt: what armor, resistance and the enchantments leave of a hit comes off
 // the hits it has in store (absorption) first, and off its health then.
 void Game::actually_hurt(u32 row, const DamageSource& source, float damage) {
+    animal_hurt(row);  // Animal.actuallyHurt: "resetLove()", before LivingEntity's
     damage = after_armor(row, source, damage);
     damage = after_magic(row, source, damage);
     const bool player = row < players_.size();

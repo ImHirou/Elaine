@@ -796,8 +796,7 @@ void Game::on_pick_entity(u32 pi, const sb::PickItemFromEntity& pk) {
 
 // Player.isWithinEntityInteractionRange(entity, buffer): from the eyes to the entity's box.
 bool Game::within_entity_reach(u32 pi, u32 row, double buffer) const {
-    const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
-    const world::Aabb box = world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], info.width, info.height);
+    const world::Aabb box = box_of(row);
     const double eye[3] = {ents_.x[pi], ents_.y[pi] + static_cast<double>(crouching(players_[pi]) ? kEyeCrouching : kEyeStanding),
                            ents_.z[pi]};
     double d2 = 0;

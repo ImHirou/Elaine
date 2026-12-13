@@ -18,6 +18,7 @@
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_ENTITIES_HPP
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_LOOT_HPP
 
 using item::ItemStack;
 using server::loot::Drop;
@@ -308,6 +309,47 @@ TEST(Loot, AMobDropsWhatItsTableGives) {
     EXPECT_EQ(dies(et::kBat), Drops{});
     EXPECT_EQ(dies(et::kArmorStand), Drops{});
     EXPECT_EQ(dies(et::kItem), Drops{});
+}
+
+TEST(Loot, WhatAMobGivesWhileItLives) {
+    // The tables the game names for it (BuiltInLootTables): asked of the mob - its colour, its variant - and no more.
+    namespace rows = proto::gen::loot;
+    const auto gives = [](u32 table, Who who, World w) {
+        static const ItemStack nothing;
+        server::loot::Context ctx{world::kAir, &nothing, true, &w, block_above, next_float, next_int};
+        ctx.who[0] = &who;
+        Drop out[server::loot::kMaxDrops];
+        const u32 n = server::loot::table_loot(ctx, table, out);
+        Drops drops;
+        for (u32 i = 0; i < n; ++i)
+            if (out[i].count > 0) drops.emplace_back(out[i].item, out[i].count);
+        EXPECT_EQ(w.int_at, w.ints.size()) << "int draws that were not made";
+        return drops;
+    };
+    // Shears on a sheep: the table of its colour - one to three rolls, a wool each - and nothing of one that is shorn.
+    Who sheep;
+    sheep.type = et::kSheep;
+    sheep.sheep_color = 4;
+    EXPECT_EQ(gives(rows::kShearSheep, sheep, drawn({2})),
+              (Drops{{it::kYellowWool, 1}, {it::kYellowWool, 1}, {it::kYellowWool, 1}}));
+    EXPECT_EQ(gives(rows::kShearSheep, sheep, drawn({0})), (Drops{{it::kYellowWool, 1}}));
+    sheep.sheared = true;
+    EXPECT_EQ(gives(rows::kShearSheep, sheep, {}), Drops{});
+    // ...on a mooshroom: five mushrooms of its colour (MushroomCow.Variant: red 0, brown 1).
+    Who moo;
+    moo.type = et::kMooshroom;
+    EXPECT_EQ(gives(rows::kShearMooshroom, moo, {}), Drops(5, {it::kRedMushroom, 1}));
+    moo.variant = 1;
+    EXPECT_EQ(gives(rows::kShearMooshroom, moo, {}), Drops(5, {it::kBrownMushroom, 1}));
+    // What a chicken lays: an egg of its variant's colour (the registry's ids: cold, temperate, warm).
+    Who hen;
+    hen.type = et::kChicken;
+    hen.variant = proto::reg::chicken_variant::kTemperate;
+    EXPECT_EQ(gives(rows::kChickenLay, hen, {}), (Drops{{it::kEgg, 1}}));
+    hen.variant = proto::reg::chicken_variant::kWarm;
+    EXPECT_EQ(gives(rows::kChickenLay, hen, {}), (Drops{{it::kBrownEgg, 1}}));
+    hen.variant = proto::reg::chicken_variant::kCold;
+    EXPECT_EQ(gives(rows::kChickenLay, hen, {}), (Drops{{it::kBlueEgg, 1}}));
 }
 
 TEST(Loot, WhoKilledItDecidesWhatAMobGives) {

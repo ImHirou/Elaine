@@ -24,6 +24,7 @@ stops it, with the word to read the class again.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import zipfile
 
@@ -131,13 +132,23 @@ GOALS = {
     "RandomLookAroundGoal": {"flags": "MOVE LOOK", "every_tick": True,
                              "declares": {"canUse", "canContinueToUse", "start", "requiresUpdateEveryTick", "tick"},
                              "digest": {"RandomLookAroundGoal": "615607c12fe5"}},
-    # ...and the kinds that are rows and never run: an operator is still told of them (goal_selectors).
-    "BreedGoal": {"flags": "MOVE LOOK", "left_out": "animals do not fall in love yet (mob-ai.md, step 5)"},
-    "FollowParentGoal": {"flags": "", "left_out": "a baby does not follow yet (mob-ai.md, step 5)"},
+    "BreedGoal": {"flags": "MOVE LOOK", "declares": {"canUse", "canContinueToUse", "stop", "tick"}, "digest": {"BreedGoal": "ca527ce24d5d"}},
+    "FollowParentGoal": {"flags": "", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                         "digest": {"FollowParentGoal": "40b168c4a302"}},
+    "EatBlockGoal": {"flags": "MOVE LOOK JUMP", "declares": {"canUse", "canContinueToUse", "start", "stop", "tick"},
+                     "digest": {"EatBlockGoal": "a36c52bedd29"}},
 }
+# (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
+# `left_out` and why in the place of its digest: there is none now.)
 # What reads a place to go to (src/ai/random_pos.cpp), the conditions a target is held to and how a selector
 # picks (src/ai/selector.hpp, server/mobs.cpp): held to their bytecode like PORTED.
 PORTED_MIND = {
+    # ...and what an animal is made of where it spawns and is bred (server/mob_animals.cpp)
+    "net.minecraft.world.entity.animal.sheep.SheepColorSpawnRules": "ea5f2163e11c",
+    "net.minecraft.world.entity.variant.VariantUtils": "34787242b5c0",
+    "net.minecraft.world.entity.variant.PriorityProvider": "b28dc73ad141",
+    "net.minecraft.world.entity.ConversionType": "77717155b737",
+    "net.minecraft.world.entity.ConversionType$1": "101788253ad3",
     GOAL + "GoalSelector": "9a1e7e9e20c4",
     GOAL + "WrappedGoal": "0d5a1ef0479b",
     GOAL + "Goal": "7d80d19b70bf",
@@ -152,96 +163,121 @@ PORTED_MIND = {
 # ---- the mob classes that are ported: a type thinks when every class of its chain below Mob is entered here.
 #   goals     the rows registerGoals adds, in its order: (selector, priority, class, the constructor's arguments
 #             behind `this` as the bytecode has them, what the port makes of them). The generator reads the
-#             class's registerGoals and stops where the two differ. A lambda is entered by its body.
+#             class's registerGoals and stops where the two differ. A lambda is entered by its body; a goal
+#             the class keeps in a field ("this.eatBlockGoal = new EatBlockGoal(this)") is read where it is added.
 #   declares  every method the class declares, with a word for what was done about it:
 #               "ported"        written here, where the comment says
 #               "engine"        answered by a table of the type, or by what every mob's tick does
 #               "elsewhere"     not a mind's: the game has it already, or it is another area's (what is saved, shown, bred)
 #               "left out: ..." not done, and why - a type with one of these thinks "in part"
 #               "client"        nothing a server does
-#   and of a class that says them: ambient (its ambient sound), interval (getAmbientSoundInterval),
-#   stays (removeWhenFarAway answers false), walk_value (getWalkTargetValue: "animal"), volume (getSoundVolume).
+#   and of a class that says them (each held to the method it is read from):
+#     ambient     its ambient sound (getAmbientSound: a field of SoundEvents)
+#     sounds      the registry of sound variants its sounds are of (getSoundSet), `sound_variants` True where an
+#                 entity has one of its own (DATA_SOUND_VARIANT_ID) and False where it is the classic one's
+#     interval    getAmbientSoundInterval          stays    removeWhenFarAway answers false
+#     walk_value  getWalkTargetValue: "animal" (grass below), "mooshroom" (mycelium below)
+#     volume      getSoundVolume
+#     food        Animal.isFood: an item tag       offspring  getBreedOffspring: the entity type it makes
+#     baby        its BABY_DIMENSIONS: (width, height, eye height)
+#     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 ENTITY = "net.minecraft.world.entity."
+VARIANTS = "left out: a variant off the components of a stack (a spawn egg that names one)"
 PORTED_MOBS = {
     "PathfinderMob": {
         "class": ENTITY + "PathfinderMob",
         "declares": {
-            "getWalkTargetValue": "engine", "checkSpawnRules": "elsewhere", "isPathFinding": "engine", "isPanicking": "engine",
+            "getWalkTargetValue": "engine", "checkSpawnRules": "elsewhere", "isPathFinding": "engine", "isPanicking": "ported",
             "shouldStayCloseToLeashHolder": "left out: leashes", "closeRangeLeashBehaviour": "left out: leashes",
             "whenLeashedTo": "left out: leashes", "followLeashSpeed": "left out: leashes",
         },
     },
-    "AgeableMob": {
+    "AgeableMob": {     # server/ageable.cpp
         "class": ENTITY + "AgeableMob",
         "declares": {
-            "finalizeSpawn": "elsewhere", "getBreedOffspring": "left out: breeding (step 5)", "mobInteract": "elsewhere",
-            "canUseGoldenDandelion": "elsewhere", "setAgeLockedData": "elsewhere", "setAgeLocked": "elsewhere",
-            "defineSynchedData": "elsewhere", "canBreed": "left out: breeding (step 5)", "getAge": "elsewhere", "ageUp": "elsewhere",
-            "setAge": "elsewhere", "addAdditionalSaveData": "elsewhere", "canBeABaby": "elsewhere", "readAdditionalSaveData": "elsewhere",
-            "onSyncedDataUpdated": "elsewhere", "aiStep": "elsewhere", "canAgeUp": "elsewhere", "makeAgeLockedParticle": "elsewhere",
-            "ageBoundaryReached": "elsewhere", "getBabyStartAge": "elsewhere", "isBaby": "elsewhere", "setBaby": "elsewhere",
-            "getSpeedUpSecondsWhenFeeding": "elsewhere", "getForcedAge": "elsewhere", "getForcedAgeTimer": "elsewhere",
-            "isAgeLocked": "elsewhere",
+            # (finalizeSpawn: a baby is drawn only into a group that spawns together - natural spawning's.)
+            "finalizeSpawn": "elsewhere", "getBreedOffspring": "engine", "mobInteract": "ported",
+            "canUseGoldenDandelion": "ported", "setAgeLockedData": "ported", "setAgeLocked": "ported",
+            "defineSynchedData": "elsewhere", "canBreed": "engine", "getAge": "ported", "ageUp": "ported",
+            "setAge": "ported", "addAdditionalSaveData": "elsewhere", "canBeABaby": "elsewhere", "readAdditionalSaveData": "elsewhere",
+            "onSyncedDataUpdated": "elsewhere", "aiStep": "ported", "canAgeUp": "ported", "makeAgeLockedParticle": "ported",
+            "ageBoundaryReached": "left out: riding (a boat that a grown one no longer fits)", "getBabyStartAge": "engine",
+            "isBaby": "ported", "setBaby": "ported", "getSpeedUpSecondsWhenFeeding": "ported", "getForcedAge": "ported",
+            "getForcedAgeTimer": "ported", "isAgeLocked": "ported",
         },
     },
-    "Animal": {
+    "Animal": {         # server/mob_animals.cpp
         "class": ENTITY + "animal.Animal",
         "interval": 120, "stays": True, "walk_value": "animal",
         "declares": {
-            "createAnimalAttributes": "engine", "customServerAiStep": "left out: love (step 5)", "aiStep": "left out: love (step 5)",
-            "actuallyHurt": "left out: love (step 5)", "getWalkTargetValue": "ported", "addAdditionalSaveData": "left out: love (step 5)",
-            "readAdditionalSaveData": "left out: love (step 5)", "checkAnimalSpawnRules": "elsewhere", "isBrightEnoughToSpawn": "elsewhere",
+            "createAnimalAttributes": "engine", "customServerAiStep": "ported", "aiStep": "ported",
+            "actuallyHurt": "ported", "getWalkTargetValue": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "checkAnimalSpawnRules": "elsewhere", "isBrightEnoughToSpawn": "elsewhere",
             "getAmbientSoundInterval": "engine", "removeWhenFarAway": "engine", "getBaseExperienceReward": "elsewhere",
-            "isFood": "left out: love (step 5)", "mobInteract": "left out: love (step 5)", "playEatingSound": "left out: love (step 5)",
-            "canFallInLove": "left out: love (step 5)", "setInLove": "left out: love (step 5)", "setInLoveTime": "left out: love (step 5)",
-            "getInLoveTime": "left out: love (step 5)", "getLoveCause": "left out: love (step 5)", "isInLove": "left out: love (step 5)",
-            "resetLove": "left out: love (step 5)", "canMate": "left out: love (step 5)",
-            "spawnChildFromBreeding": "left out: love (step 5)", "finalizeSpawnChildFromBreeding": "left out: love (step 5)",
+            "isFood": "engine", "mobInteract": "ported", "playEatingSound": "engine",
+            "canFallInLove": "ported", "setInLove": "ported", "setInLoveTime": "ported",
+            "getInLoveTime": "ported", "getLoveCause": "ported", "isInLove": "ported",
+            "resetLove": "ported", "canMate": "ported",
+            "spawnChildFromBreeding": "ported", "finalizeSpawnChildFromBreeding": "ported",
             "handleEntityEvent": "client", "getDismountLocationForPassenger": "left out: riding",
         },
     },
     "AbstractCow": {
         "class": ENTITY + "animal.cow.AbstractCow",
-        "ambient": "entity.cow.ambient", "volume": 0.4,
+        "sounds": "cow_sound_variant", "sound_variants": False, "volume": 0.4, "food": "#cow_food",
         "goals": [
             ("goal", 0, "FloatGoal", "", {}),
             ("goal", 1, "PanicGoal", "2.0d", {"speed": 2.0}),
-            ("goal", 2, "BreedGoal", "1", {}),
+            ("goal", 2, "BreedGoal", "1", {"speed": 1.0}),
             ("goal", 3, "TemptGoal", "1.25d, &AbstractCow.lambda$registerGoals$0, 0", {"speed": 1.25, "items": "#cow_food"}),
-            ("goal", 4, "FollowParentGoal", "1.25d", {}),
+            ("goal", 4, "FollowParentGoal", "1.25d", {"speed": 1.25}),
             ("goal", 5, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("goal", 6, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
             ("goal", 7, "RandomLookAroundGoal", "", {}),
         ],
         "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.COW_FOOD);"},
         "declares": {
-            "registerGoals": "ported", "isFood": "left out: love (step 5)", "createAttributes": "engine", "getAmbientSound": "engine",
-            "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "playStepSound": "left out: footsteps",
-            "getSoundVolume": "engine", "getSoundSet": "left out: sound variants (every cow has the classic set)",
-            "mobInteract": "left out: milking", "getDefaultDimensions": "elsewhere",
+            "registerGoals": "ported", "isFood": "engine", "createAttributes": "engine", "getAmbientSound": "engine",
+            "getHurtSound": "engine", "getDeathSound": "engine", "playStepSound": "left out: footsteps",
+            "getSoundVolume": "engine", "getSoundSet": "engine",
+            "mobInteract": "ported", "getDefaultDimensions": "engine",
         },
     },
     "Cow": {
         "class": ENTITY + "animal.cow.Cow",
+        "sounds": "cow_sound_variant", "sound_variants": True, "variants": "cow_variant", "offspring": "cow", "baby": (0.45, 0.7, 0.69),
         "declares": {
-            "defineSynchedData": "left out: variants", "addAdditionalSaveData": "left out: variants",
-            "readAdditionalSaveData": "left out: variants", "getBreedOffspring": "left out: breeding (step 5)",
-            "finalizeSpawn": "left out: variants", "setVariant": "left out: variants", "getVariant": "left out: variants",
-            "getSoundVariant": "left out: variants", "setSoundVariant": "left out: variants", "getSoundSet": "left out: variants",
-            "getDefaultDimensions": "elsewhere", "get": "left out: variants", "applyImplicitComponents": "left out: variants",
-            "applyImplicitComponent": "left out: variants",
+            "defineSynchedData": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "getBreedOffspring": "ported",
+            "finalizeSpawn": "ported", "setVariant": "ported", "getVariant": "ported",
+            "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
+            "getDefaultDimensions": "engine", "get": VARIANTS, "applyImplicitComponents": VARIANTS,
+            "applyImplicitComponent": VARIANTS,
+        },
+    },
+    "MushroomCow": {
+        "class": ENTITY + "animal.cow.MushroomCow",
+        "walk_value": "mooshroom", "offspring": "mooshroom", "baby": (0.45, 0.7, 0.69),
+        "declares": {
+            "getWalkTargetValue": "ported", "checkMushroomSpawnRules": "elsewhere", "thunderHit": "left out: lightning",
+            "defineSynchedData": "ported", "mobInteract": "ported", "shear": "ported", "readyForShearing": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "getEffectsFromItemStack": "ported",
+            "setVariant": "ported", "getVariant": "ported", "get": VARIANTS, "applyImplicitComponents": VARIANTS,
+            "applyImplicitComponent": VARIANTS, "getDefaultDimensions": "engine", "getBreedOffspring": "ported",
+            "getOffspringVariant": "ported",
         },
     },
     "Pig": {
         "class": ENTITY + "animal.pig.Pig",
-        "ambient": "entity.pig.ambient",
+        "sounds": "pig_sound_variant", "sound_variants": True, "variants": "pig_variant", "food": "#pig_food", "offspring": "pig",
+        "baby": (0.45, 0.45, 0.40625),
         "goals": [
             ("goal", 0, "FloatGoal", "", {}),
             ("goal", 1, "PanicGoal", "1.25d", {"speed": 1.25}),
-            ("goal", 3, "BreedGoal", "1", {}),
+            ("goal", 3, "BreedGoal", "1", {"speed": 1.0}),
             ("goal", 4, "TemptGoal", "1.2d, &Pig.lambda$registerGoals$0, 0", {"speed": 1.2, "items": "carrot_on_a_stick"}),
             ("goal", 4, "TemptGoal", "1.2d, &Pig.lambda$registerGoals$1, 0", {"speed": 1.2, "items": "#pig_food"}),
-            ("goal", 5, "FollowParentGoal", "1.1d", {}),
+            ("goal", 5, "FollowParentGoal", "1.1d", {"speed": 1.1}),
             ("goal", 6, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
             ("goal", 7, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
             ("goal", 8, "RandomLookAroundGoal", "", {}),
@@ -250,20 +286,76 @@ PORTED_MOBS = {
                     "lambda$registerGoals$1": "return i.is(ItemTags.PIG_FOOD);"},
         "declares": {
             "registerGoals": "ported", "createAttributes": "engine", "getControllingPassenger": "left out: riding",
-            "onSyncedDataUpdated": "left out: riding", "defineSynchedData": "left out: variants, the boost",
-            "addAdditionalSaveData": "left out: variants", "readAdditionalSaveData": "left out: variants",
-            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "playEatingSound": "left out: love (step 5)", "playStepSound": "left out: footsteps",
-            "mobInteract": "left out: the saddle", "canUseSlot": "left out: the saddle",
+            "onSyncedDataUpdated": "left out: riding", "defineSynchedData": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "getAmbientSound": "engine", "getHurtSound": "engine", "getDeathSound": "engine",
+            "playEatingSound": "ported", "playStepSound": "left out: footsteps",
+            "mobInteract": "left out: the saddle (what is fed to it is Animal's, and is there)", "canUseSlot": "left out: the saddle",
             "canDispenserEquipIntoSlot": "left out: the saddle", "getEquipSound": "left out: the saddle",
             "thunderHit": "left out: lightning", "tickRidden": "left out: riding", "getRiddenInput": "left out: riding",
-            "getRiddenSpeed": "left out: riding", "boost": "left out: riding", "getDefaultDimensions": "elsewhere",
-            "getBreedOffspring": "left out: breeding (step 5)", "isFood": "left out: love (step 5)",
-            "getLeashOffset": "client", "setVariant": "left out: variants", "getVariant": "left out: variants",
-            "getSoundVariant": "left out: variants", "setSoundVariant": "left out: variants",
-            "getSoundSet": "left out: sound variants (every pig has the classic set)", "get": "left out: variants",
-            "applyImplicitComponents": "left out: variants", "applyImplicitComponent": "left out: variants",
-            "finalizeSpawn": "left out: variants",
+            "getRiddenSpeed": "left out: riding", "boost": "left out: riding", "getDefaultDimensions": "engine",
+            "getBreedOffspring": "ported", "isFood": "engine",
+            "getLeashOffset": "client", "setVariant": "ported", "getVariant": "ported",
+            "getSoundVariant": "ported", "setSoundVariant": "ported",
+            "getSoundSet": "engine", "get": VARIANTS,
+            "applyImplicitComponents": VARIANTS, "applyImplicitComponent": VARIANTS,
+            "finalizeSpawn": "ported",
+        },
+    },
+    "Sheep": {
+        "class": ENTITY + "animal.sheep.Sheep",
+        "ambient": "entity.sheep.ambient", "food": "#sheep_food", "offspring": "sheep", "baby": (0.45, 0.65, 0.65625),
+        "goals": [
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "PanicGoal", "1.25d", {"speed": 1.25}),
+            ("goal", 2, "BreedGoal", "1", {"speed": 1.0}),
+            ("goal", 3, "TemptGoal", "1.1d, &Sheep.lambda$registerGoals$0, 0", {"speed": 1.1, "items": "#sheep_food"}),
+            ("goal", 4, "FollowParentGoal", "1.1d", {"speed": 1.1}),
+            ("goal", 5, "EatBlockGoal", "", {}),
+            ("goal", 6, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+            ("goal", 7, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.SHEEP_FOOD);"},
+        "declares": {
+            "registerGoals": "ported", "isFood": "engine", "customServerAiStep": "client", "aiStep": "client",
+            "createAttributes": "engine", "defineSynchedData": "ported", "handleEntityEvent": "client",
+            "getHeadEatPositionScale": "client", "getHeadEatAngleScale": "client", "mobInteract": "ported", "shear": "ported",
+            "readyForShearing": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "playStepSound": "left out: footsteps", "getColor": "ported", "setColor": "ported", "get": "elsewhere",
+            "applyImplicitComponents": VARIANTS, "applyImplicitComponent": VARIANTS, "isSheared": "ported", "setSheared": "ported",
+            "getRandomSheepColor": "ported", "getDefaultDimensions": "engine", "getBreedOffspring": "ported", "ate": "ported",
+            "finalizeSpawn": "ported",
+        },
+    },
+    "Chicken": {
+        "class": ENTITY + "animal.chicken.Chicken",
+        "sounds": "chicken_sound_variant", "sound_variants": True, "variants": "chicken_variant", "food": "#chicken_food",
+        "offspring": "chicken", "baby": (0.3, 0.4, 0.28125),
+        "goals": [
+            ("goal", 0, "FloatGoal", "", {}),
+            ("goal", 1, "PanicGoal", "1.4d", {"speed": 1.4}),
+            ("goal", 2, "BreedGoal", "1", {"speed": 1.0}),
+            ("goal", 3, "TemptGoal", "1, &Chicken.lambda$registerGoals$0, 0", {"speed": 1.0, "items": "#chicken_food"}),
+            ("goal", 4, "FollowParentGoal", "1.1d", {"speed": 1.1}),
+            ("goal", 5, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+            ("goal", 6, "LookAtPlayerGoal", "Player.class, 6.0f", {"distance": 6.0}),
+            ("goal", 7, "RandomLookAroundGoal", "", {}),
+        ],
+        "lambdas": {"lambda$registerGoals$0": "return i.is(ItemTags.CHICKEN_FOOD);"},
+        "declares": {
+            "registerGoals": "ported", "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
+            "getDefaultDimensions": "engine", "createAttributes": "engine",
+            # aiStep: what it does to its fall is the physics' (gen_physics: kFlutters); its eggs are the game's.
+            "aiStep": "ported", "isFlapping": "client", "onFlap": "client", "getAmbientSound": "engine", "getHurtSound": "engine",
+            "getDeathSound": "engine", "playStepSound": "left out: footsteps", "getBreedOffspring": "ported",
+            "finalizeSpawn": "ported", "isFood": "engine",
+            "getBaseExperienceReward": "left out: a jockey", "defineSynchedData": "ported", "readAdditionalSaveData": "ported",
+            "addAdditionalSaveData": "ported", "setVariant": "ported", "getVariant": "ported", "get": "elsewhere",
+            "applyImplicitComponents": "elsewhere", "applyImplicitComponent": "elsewhere",
+            "removeWhenFarAway": "left out: a jockey", "positionRider": "left out: a jockey", "isChickenJockey": "left out: a jockey",
+            "setChickenJockey": "left out: a jockey",
         },
     },
 }
@@ -271,8 +363,14 @@ PORTED_MOBS = {
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
-                "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10}
-WALK_VALUES = ["none", "animal"]
+                "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
+                "offspring": None, "baby": None, "variants": None}
+WALK_VALUES = ["none", "animal", "mooshroom"]
+# The keys of a sound variant's set (CowSoundVariant; PigSoundVariant.PigSoundSet has them all), in the order of
+# gen::mobs::SoundSet; and which biomes give a farm animal its warm and its cold variant (the `spawn_conditions`
+# of its variants: one of priority 1 a biome tag, the temperate one of priority 0 with no condition).
+SOUND_KEYS = ("ambient_sound", "hurt_sound", "death_sound", "step_sound", "eat_sound")
+VARIANT_BIOMES = {"warm": "#minecraft:spawns_warm_variant_farm_animals", "cold": "#minecraft:spawns_cold_variant_farm_animals"}
 
 
 def _digest(version: str, cls: str) -> str:
@@ -324,6 +422,49 @@ def _methods(version: str, cls: str) -> dict[str, list[str]]:
     return out
 
 
+def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list[str]]) -> None:
+    """What PORTED_MOBS says of a class - its food, its young, its sounds - against the method that says it."""
+    where = f"gen_mobs.PORTED_MOBS[{die_at}]"
+
+    def first(method: str) -> str:
+        return (methods.get(method) or [""])[0]
+
+    def says(key: str, method: str, expected) -> None:
+        if (key in entry) != bool(methods.get(method)):       # (a method with no body is abstract: not this class's to say)
+            die(f"{where}: `{key}` and {entry['class']}.{method} - one is there without the other")
+        if key in entry and first(method) != expected:
+            die(f"{where}.{key}: {entry['class']}.{method} reads {first(method)!r}, not {expected!r}")
+
+    food = entry.get("food", "#")
+    says("food", "isFood", f"return itemStack.is(ItemTags.{food[1:].upper()});")
+    young = entry.get("offspring", "")
+    if ("offspring" in entry) != (f"= EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
+        die(f"{where}.offspring: {entry['class']}.getBreedOffspring begins {first('getBreedOffspring')!r}")
+    ambient = entry.get("ambient", "")
+    if "getAmbientSound" in methods and "sounds" not in entry:
+        if first("getAmbientSound") != f"return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};":
+            die(f"{where}.ambient: {entry['class']}.getAmbientSound reads {first('getAmbientSound')!r}")
+    if "sounds" in entry:
+        # getSoundSet: the entity's own variant (a class with DATA_SOUND_VARIANT_ID), or the classic one of the registry.
+        body = " ".join(methods.get("getSoundSet", []))
+        own = "this.getSoundVariant()" in body or "getSoundVariant" in methods
+        if "getSoundSet" not in methods or own != entry["sound_variants"]:
+            die(f"{where}.sounds: {entry['class']}.getSoundSet reads {body!r}")
+        for method in ("getAmbientSound", "getHurtSound", "getDeathSound"):
+            if method in methods and "this.getSoundSet()." not in first(method):
+                die(f"{where}.sounds: {entry['class']}.{method} reads {first(method)!r}, not its sound set")
+    text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=True)
+    m = re.search(r"^    BABY_DIMENSIONS = (.*);$", text, re.M)
+    if "baby" in entry:
+        w, h, eye = entry["baby"]
+        if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
+            die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
+    elif m and die_at != "AbstractCow":     # (AbstractCow's are nobody's: both classes below it have their own)
+        die(f"{where}: {entry['class']} has BABY_DIMENSIONS ({m.group(1)}) and no `baby`")
+    if "variants" in entry and "DATA_VARIANT_ID" not in text:
+        die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
+
+
 def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     """The goals of a class as its registerGoals adds them, held to the entry: (selector, priority, class, kind's params)."""
     methods = _methods(version, entry["class"])
@@ -340,11 +481,19 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
         if methods.get(name) != [body]:
             die(f"{entry['class']}.{name} reads {methods.get(name)}, gen_mobs.PORTED_MOBS[{die_at}] has {body!r}")
     read = []
+    kept: dict[str, tuple] = {}     # a goal the class keeps in a field: the field -> (its class, its arguments)
     for line in methods.get("registerGoals", []):
+        if m := re.fullmatch(r"this\.(\w+) = new ([\w$]+)\(this(?:, (.*))?\);", line):
+            kept[m.group(1)] = (m.group(2), m.group(3) or "")
+            continue
+        if (m := re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), this\.(\w+)\);", line)) and m.group(3) in kept:
+            read.append((m.group(1), int(m.group(2)), *kept[m.group(3)]))
+            continue
         m = re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), new ([\w$]+)\(this(?:, (.*))?\)\);", line)
         if not m:
             die(f"{entry['class']}.registerGoals has a line gen_mobs cannot read: {line}")
         read.append((m.group(1), int(m.group(2)), m.group(3), m.group(4) or ""))
+    _check_facts(version, die_at, entry, methods)
     entered = [(sel, prio, cls, args) for sel, prio, cls, args, _ in entry.get("goals", [])]
     if read != entered:
         diff = next((f"{a} in the jar, {b} entered" for a, b in zip(read + [None] * len(entered), entered + [None] * len(read)) if a != b), "")
@@ -381,8 +530,79 @@ def _check_goals(version: str) -> None:
                 f"       read it again (mcgen.py pseudo {cls}), port what changed, then enter {now}")
 
 
-def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict, block_tags: dict, item_tags: dict, cfloat32) -> dict:
-    """`fluid_tags`, `block_tags`, `item_tags`: the tags of fluids, blocks and items, flattened to ids."""
+def _sound_sets(data, registry: str, sound_ids: dict) -> tuple[list[tuple], int, bool]:
+    """The sets of a registry of sound variants, in the order of its ids: (the rows, the classic one's id, whether a
+    variant has a set for the grown and one for the young - then two rows a variant, the grown one's first)."""
+    names = data.entries(registry)
+    rows, young = [], None
+    for name in names:
+        v = json.loads(data.zip.read(f"data/minecraft/{registry}/{name.split(':', 1)[1]}.json"))
+        sets = [v["adult_sounds"], v["baby_sounds"]] if "adult_sounds" in v else [v]
+        if set(v) not in ({"adult_sounds", "baby_sounds"}, set(SOUND_KEYS[:4])) or young not in (None, len(sets) == 2):
+            die(f"{registry}/{name}: not the sounds gen_mobs knows a variant to have ({sorted(v)})")
+        young = len(sets) == 2
+        for one in sets:
+            if not set(SOUND_KEYS[:4]) <= set(one) <= set(SOUND_KEYS):
+                die(f"{registry}/{name}: a sound set of {sorted(one)}")
+            rows.append(tuple(sound_ids[one[k]] if k in one else None for k in SOUND_KEYS))
+    if "minecraft:classic" not in names:
+        die(f"{registry}: no classic variant (what an entity is made with)")
+    return rows, names.index("minecraft:classic"), bool(young)
+
+
+def _climates(data, biome_tags: dict, biome_count: int) -> tuple[list[int], dict[str, int]]:
+    """Which of a farm animal's variants a biome gives it - 0 temperate, 1 warm, 2 cold - and the ids of those in
+    the three registries (which must agree: one table serves the cow, the pig and the chicken)."""
+    ids = None
+    for registry in ("cow_variant", "pig_variant", "chicken_variant"):
+        names = data.entries(registry)
+        for name in names:
+            short = name.split(":", 1)[1]
+            v = json.loads(data.zip.read(f"data/minecraft/{registry}/{short}.json"))
+            want = [{"priority": 0}] if short == "temperate" else \
+                [{"condition": {"type": "minecraft:biome", "biomes": VARIANT_BIOMES.get(short)}, "priority": 1}]
+            if v.get("spawn_conditions") != want:
+                die(f"{registry}/{short}: spawns where {v.get('spawn_conditions')} - VariantUtils.selectVariantToSpawn "
+                    "is ported for a temperate variant anywhere and a warm and a cold one by a biome tag (gen_mobs._climates)")
+        here = {short: names.index("minecraft:" + short) for short in ("temperate", "warm", "cold")}
+        if len(names) != 3 or (ids is not None and here != ids):
+            die(f"{registry}: its variants are not the three, in the order, of the other farm animals' ({names})")
+        ids = here
+    climate = [0] * biome_count
+    for which, (short, tag) in enumerate(VARIANT_BIOMES.items(), start=1):
+        for biome in biome_tags[tag[1:]]:
+            if climate[biome]:
+                die(f"a biome is in both {list(VARIANT_BIOMES.values())}: which variant spawns there is a draw nobody ported")
+            climate[biome] = which
+    return climate, ids
+
+
+def _dye_mix(data, colors: list[str]) -> list[list[int]]:
+    """DyeColor.findColorMixInRecipes: what two dyes make in a crafting grid - the shapeless recipes of exactly two
+    dyes whose result is a dye. [a][b]: the colour's id, -1 where there is no such recipe."""
+    dye = {f"minecraft:{c}_dye": i for i, c in enumerate(colors)}
+    mix = [[-1] * len(colors) for _ in colors]
+    for path in data.names:
+        if not path.startswith("data/minecraft/recipe/"):
+            continue
+        r = json.loads(data.zip.read(path))
+        if r.get("type") != "minecraft:crafting_shapeless" or len(r.get("ingredients", [])) != 2:
+            continue
+        if not all(isinstance(i, str) and i in dye for i in r["ingredients"]):
+            if any(isinstance(i, str) and i in dye for i in r["ingredients"]) and r["result"].get("id") in dye:
+                die(f"{path}: a dye of a dye and something gen_mobs._dye_mix does not read")
+            continue
+        if r["result"].get("id") not in dye:
+            continue
+        x, y = (dye[i] for i in r["ingredients"])
+        mix[x][y] = mix[y][x] = dye[r["result"]["id"]]
+    return mix
+
+
+def emit(hdr: str, version: str, game: dict, static_regs: dict, fluid_tags: dict, block_tags: dict, item_tags: dict, cfloat32,
+         data, biome_tags: dict) -> dict:
+    """`fluid_tags`, `block_tags`, `item_tags`, `biome_tags`: the tags of fluids, blocks, items and biomes, flattened to
+    ids (a biome's: its place among the names, sorted). `data`: the jar's data (gen.VanillaData)."""
     entity_ids = {name.split(":", 1)[1]: e["protocol_id"] for name, e in static_regs["minecraft:entity_type"]["entries"].items()}
     block_ids = static_regs["minecraft:block"]["entries"]
     block_names = sorted(block_ids, key=lambda name: block_ids[name]["protocol_id"])
@@ -541,7 +761,37 @@ inline constexpr unsigned char kFloor[] = {
     categories = {c["serialized"]: c for c in game["enums"]["net.minecraft.world.entity.MobCategory"]}
     kinds = list(GOALS)
     rows_by_class = {name: _mob_rows(version, name, entry) for name, entry in PORTED_MOBS.items()}
+    class_names = list(PORTED_MOBS)
+    if len(class_names) > 32:
+        die("gen::mobs::Mob::classes is thirty-two bits")
+    colors = [c["serialized"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]]
+    if len(colors) != 16 or [c["id"] for c in game["enums"]["net.minecraft.world.item.DyeColor"]] != list(range(16)):
+        die("DyeColor is not sixteen colours by id: a sheep keeps its wool's in four bits")
+    biome_names = data.entries("worldgen/biome")
+    climate, climate_ids = _climates(data, biome_tags, len(biome_names))
+    dye_mix = _dye_mix(data, colors)
+    if "minecraft:edible_for_sheep" not in block_tags:
+        die("the block tag #edible_for_sheep is gone: EatBlockGoal asked it - read it again")
+    edible = sorted(block_tags["minecraft:edible_for_sheep"])
+    unlockable = data.tags("entity_type").get("minecraft:cannot_be_age_locked")
+    if not unlockable or any(not isinstance(v, str) or v.startswith("#") or v.split(":", 1)[1] not in entity_ids for v in unlockable):
+        die(f"the entity type tag #cannot_be_age_locked is {unlockable}: gone, or with a tag or a type that is none in it")
+    unlockable = sorted(entity_ids[v.split(":", 1)[1]] for v in unlockable)
+    sound_sets: list[tuple] = []
+    sets_of: dict[str, tuple] = {}      # a registry of sound variants -> (its first set, the classic one's id, a set for the young)
     items: list[int] = []
+    foods: dict[str, tuple] = {}
+
+    def item_list(what: str, who: str) -> tuple[int, int]:
+        """An item ("carrot_on_a_stick") or an item tag ("#cow_food") as a run of gen::mobs::kItems."""
+        if what not in foods:
+            members = item_tags.get("minecraft:" + what[1:]) if what.startswith("#") else [item_ids.get("minecraft:" + what)]
+            if not members or None in members:
+                die(f"{who}: {what} is no item or item tag")
+            foods[what] = (len(items), len(members))
+            items.extend(members)
+        return foods[what]
+
     rows_out: list[str] = []
     mobs_out: list[str] = []
     mob_of = [0xFF] * len(entity_ids)
@@ -573,19 +823,16 @@ inline constexpr unsigned char kFloor[] = {
                 flag_bits = sum({"MOVE": 1, "LOOK": 2, "JUMP": 4, "TARGET": 8}[f] for f in kind["flags"].split())
                 bits = (1 if kind.get("every_tick") else 0) | (2 if "left_out" in kind else 0)
                 f = [0.0, 0.0, 0.0]
+                speed = 0.0
                 item_first = item_count = 0
-                if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal"):
-                    f[0] = params["speed"]
+                if cls in ("PanicGoal", "TemptGoal", "WaterAvoidingRandomStrollGoal", "BreedGoal", "FollowParentGoal"):
+                    speed = params["speed"]
                 if cls == "LookAtPlayerGoal":
                     f[0] = params["distance"]
                 if cls == "TemptGoal":
-                    what = params["items"]
-                    members = item_tags.get("minecraft:" + what[1:]) if what.startswith("#") else [item_ids.get("minecraft:" + what)]
-                    if not members or None in members:
-                        die(f"{t['name']}: what a TemptGoal follows, {what}, is no item or item tag")
-                    item_first, item_count = len(items), len(members)
-                    items += members
-                rows_out.append(f"    {{kGoal{cls.removesuffix('Goal')}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, {item_first}, {item_count}, "
+                    item_first, item_count = item_list(params["items"], t["name"])
+                rows_out.append(f"    {{kGoal{cls.removesuffix('Goal')}, {prio}, {flag_bits}, {bits}, {{{', '.join(cfloat32(v) for v in f)}}}, "
+                                f"{float(speed)!r}, {item_first}, {item_count}, "
                                 f"\"{cls}\"}},  // {t['name'].split(':', 1)[1]}\n")
                 count[selector] += 1
             if count[selector] > 32:
@@ -595,15 +842,40 @@ inline constexpr unsigned char kFloor[] = {
             die(f"{t['name']}: no sound event {ambient}")
         category = categories[t["category"]]
         short = t["name"].split(":", 1)[1]
+        # Its sounds, where a sound variant names them: the sets of the registry, and whether it has one of its own.
+        sounds = sound_default = sound_count = 0
+        young_sounds = False
+        ambient_id = sound_ids["minecraft:" + ambient] if ambient else None
+        if facts["sounds"]:
+            if facts["sounds"] not in sets_of:
+                rows, classic, young = _sound_sets(data, facts["sounds"], sound_ids)
+                sets_of[facts["sounds"]] = (len(sound_sets), classic, young, len(rows) // (2 if young else 1))
+                sound_sets.extend(rows)
+            sounds, sound_default, young_sounds, sound_count = sets_of[facts["sounds"]]
+            ambient_id = sound_sets[sounds + sound_default * (2 if young_sounds else 1)][0]
+            if not facts["sound_variants"]:     # (the classic one's, whatever the registry holds)
+                sounds, sound_default, sound_count = sounds + sound_default * (2 if young_sounds else 1), 0, 1
+        food = item_list(facts["food"], t["name"]) if facts["food"] else (0, 0)
+        if facts["offspring"] and facts["offspring"] not in entity_ids:
+            die(f"{t['name']}: its offspring, {facts['offspring']}, is no entity type")
+        if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and facts["baby"]):
+            die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
+        baby = facts["baby"] or (0.0, 0.0, 0.0)
+        variants = {None: "kVariantsNone", "cow_variant": "kVariantsCow", "pig_variant": "kVariantsPig",
+                    "chicken_variant": "kVariantsChicken"}[facts["variants"]]
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
             f"    {{{first['goal']}, {first['target']}, {count['goal']}, {count['target']}, kNavGround, {facts['max_head_x']}, "
             f"{facts['max_head_y']}, {facts['head_rot_speed']}, {facts['interval']}, "
-            f"{sound_ids['minecraft:' + ambient] if ambient else 'kNoSound'}, {cfloat32(facts['volume'])}, "
+            f"{ambient_id if ambient_id is not None else 'kNoSound'}, {cfloat32(facts['volume'])}, "
             f"kWalkValue{facts['walk_value'].capitalize()}, {'true' if facts['stays'] else 'false'}, "
             f"{'true' if t['allowed_in_peaceful'] else 'false'}, {category['despawnDistance']}, {category['noDespawnDistance']}, "
-            f"{'true' if in_part else 'false'}}},  // {short}\n")
+            f"{'true' if in_part else 'false'},\n     "
+            + " | ".join(f"kClass{c}" for c in reversed(own)) + f", {food[0]}, {food[1]}, "
+            f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
+            f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
+            f"{'true' if young_sounds else 'false'}, {variants}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{name.removesuffix('Goal')} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -612,12 +884,14 @@ inline constexpr unsigned char kFloor[] = {
 inline constexpr unsigned char kFlagMove = 1, kFlagLook = 2, kFlagJump = 4, kFlagTarget = 8;
 inline constexpr unsigned char kRowEveryTick = 1;  // Goal.requiresUpdateEveryTick
 inline constexpr unsigned char kRowLeftOut = 2;    // its kind is not ported: the row is there, and never runs
-// A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)). `f`: what its constructor was given,
-// by kind - a speed modifier (PanicGoal, TemptGoal, WaterAvoidingRandomStrollGoal), the distance it looks over
+// A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
+// kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
+// WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal). `f`: its floats - the distance it looks over
 // (LookAtPlayerGoal). `items`: what a TemptGoal follows, kItems[items .. items + item_count).
 struct GoalRow {
     unsigned char kind, priority, flags, bits;
     float f[3];
+    double speed;
     unsigned short items, item_count;
     const char* name;  // the class's simple name: what an operator is told (goal_selectors)
 };
@@ -628,7 +902,36 @@ inline constexpr GoalRow kRows[] = {
 // ---- a mob type that thinks: its rows, and what the engine asks of its classes.
 inline constexpr unsigned char kNavGround = 0;  // GroundPathNavigation
 inline constexpr unsigned short kNoSound = 0xFFFF;
-""" + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """struct Mob {
+""" + "".join(f"inline constexpr unsigned char kWalkValue{name.capitalize()} = {i};\n" for i, name in enumerate(WALK_VALUES)) + """
+// The mob classes that are ported (gen_mobs.PORTED_MOBS), a bit each: Mob::classes has those of a type's chain.
+""" + "".join(f"inline constexpr unsigned kClass{name} = 1u << {i};\n" for i, name in enumerate(class_names)) + """
+// What a mob sounds like, where a sound variant says (CowSoundVariant; PigSoundVariant.PigSoundSet): sound events,
+// kNoSound for one the set has not.
+struct SoundSet {
+    unsigned short ambient, hurt, death, step, eat;
+};
+inline constexpr SoundSet kSoundSets[] = {
+""" + "".join("    {" + ", ".join("kNoSound" if v is None else str(v) for v in row) + "},\n" for row in sound_sets) + """};
+inline constexpr unsigned short kNoOffspring = 0xFFFF;
+// BlockTags.EDIBLE_FOR_SHEEP: the blocks an EatBlockGoal eats where its mob stands in one (by block id).
+inline constexpr unsigned short kEdibleForSheep[] = {""" + ", ".join(str(b) for b in edible) + """};
+// EntityTypeTags.CANNOT_BE_AGE_LOCKED: the types a golden dandelion does nothing to (AgeableMob.canUseGoldenDandelion).
+inline constexpr unsigned short kCannotBeAgeLocked[] = {""" + ", ".join(str(t) for t in unlockable) + """};
+// Which registry a type's model variant is of (Cow.DATA_VARIANT_ID ...): the three hold a cold, a temperate and a
+// warm one, under the same ids - what a biome gives an animal that spawns in it is kClimate, by worldgen/biome's id
+// (VariantUtils.selectVariantToSpawn over their spawn_conditions; SheepColorSpawnRules asks the same two tags).
+inline constexpr unsigned char kVariantsNone = 0, kVariantsCow = 1, kVariantsPig = 2, kVariantsChicken = 3;
+inline constexpr unsigned char kTemperate = 0, kWarm = 1, kCold = 2;
+inline constexpr unsigned char kVariantOf[3] = {""" + ", ".join(str(climate_ids[k]) for k in ("temperate", "warm", "cold")) + """};  // by climate
+inline constexpr unsigned char kClimate[""" + str(len(climate)) + """] = {
+""" + "".join("    " + ", ".join(str(c) for c in climate[i:i + 32]) + ",\n" for i in range(0, len(climate), 32)) + """};
+// DyeColor.getMixedColor, of what the recipes say: the colour two dyes make in a crafting grid, by the two
+// colours' ids; kNoMix where no recipe takes the two (then it is one of them, by a draw).
+inline constexpr unsigned char kNoMix = 0xFF;
+inline constexpr unsigned char kDyeMix[16][16] = {
+""" + "".join("    {" + ", ".join("kNoMix" if c < 0 else str(c) for c in row) + "},\n" for row in dye_mix) + """};
+
+struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
     unsigned char nav;                       // kNav*: its PathNavigation
@@ -641,6 +944,17 @@ inline constexpr unsigned short kNoSound = 0xFFFF;
     bool peaceful;                           // EntityType.isAllowedInPeaceful
     int despawn_distance, no_despawn_distance;  // its MobCategory's
     bool in_part;                            // a goal or a method of its classes is left out (gen_mobs.PORTED_MOBS)
+    unsigned classes;                        // kClass*: the ported classes of its chain
+    unsigned short food, food_count;         // Animal.isFood: kItems[food .. food + food_count)
+    unsigned short offspring;                // getBreedOffspring: the entity type of its young; kNoOffspring
+    float baby[3];                           // its BABY_DIMENSIONS: width, height, eye height
+    // Its sounds by sound variant: kSoundSets[sounds + variant * (young_sounds ? 2 : 1) + (young_sounds && it is a
+    // baby)], of `sound_count` variants (0: its sounds are no variant's; 1: the classic one's, and no entity has its
+    // own), `sound_default` the one it is made with.
+    unsigned short sounds;
+    unsigned char sound_count, sound_default;
+    bool young_sounds;
+    unsigned char variants;                  // kVariants*
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};

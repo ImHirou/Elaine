@@ -68,6 +68,8 @@ struct Kind {
     // What its MoveControl adds to its vertical velocity every tick, whatever it wants:
     double control_in_water = 0.0;    // ...while it is in water (a frog: up)
     double control_off_ground = 0.0;  // ...while it is not on the ground (a drowned: down)
+    // What its class's aiStep, behind LivingEntity's, leaves of the speed it falls with (a chicken: 0.6 - it flutters).
+    double fall_kept = 1.0;
     // ---- what its attributes say, as getAttributeValue answers (AttributeValues): a living
     // entity's own. What is not alive has none, and is moved as by these - which are the values
     // that change nothing.

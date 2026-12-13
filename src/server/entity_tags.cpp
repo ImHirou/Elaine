@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "entity/variants.hpp"
 #include "item/codec.hpp"
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
@@ -160,20 +161,41 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.age = number(tag, "Age", 0);
         c.forced_age = number(tag, "ForcedAge", 0);
         if (flag(tag, "AgeLocked")) c.bits |= cold::kAgeLocked;
-        // A baby is smaller, which is another body to the physics: of a kind it moves there is none. (A chicken
-        // it does not move, and an egg hatches one: server/ageable.cpp.)
+        // A baby is smaller, which is another body to the physics: of the kinds whose class says how large one
+        // is (server/ageable.cpp).
         if (c.age < 0 && !can_be_baby(type)) {
             why = "Mobs that are not grown up";
             return false;
         }
-    }
-    if (type == entity_type::kChicken) {  // Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name
-        if (const nbt::Tag variant = tag.get("variant"); variant.type == nbt::kString) {
-            std::string id = nbt::to_utf8(variant.str());
-            if (id.find(':') == std::string::npos) id.insert(0, "minecraft:");
-            for (u32 i = 0; i < reg::chicken_variant::kCount; ++i)
-                if (reg::chicken_variant::kNames[i] == id) c.variant = static_cast<u8>(i + 1);
+        // Animal.readAdditionalSaveData: "InLove", and who it was that fed it ("LoveCause": EntityReference - four ints).
+        out.in_love = number(tag, "InLove", 0);
+        if (const nbt::Tag cause = tag.get("LoveCause"); cause.type == nbt::kIntArray && cause.size() == 4) {
+            u32 parts[4], i = 0;
+            for (const nbt::Tag part : cause.elements()) parts[i++] = static_cast<u32>(part.as_int());
+            out.love_cause = {static_cast<u64>(parts[0]) << 32 | parts[1], static_cast<u64>(parts[2]) << 32 | parts[3]};
+            out.has_love_cause = true;
         }
+    }
+    // Cow, Pig, Chicken.readAdditionalSaveData: VariantUtils.readVariant - "variant", by name - and "sound_variant";
+    // MushroomCow's: "Type", by its Variant's name. A name the registry has not is as none.
+    if (const entity::Variants v = entity::variants_of(type); v.data != entity::kNoData) {
+        const auto named = [&](std::string_view key, std::span<const std::string_view> names, bool ids) -> u8 {
+            const nbt::Tag t = tag.get(key);
+            if (t.type != nbt::kString) return 0;
+            std::string id = nbt::to_utf8(t.str());
+            if (ids && id.find(':') == std::string::npos) id.insert(0, "minecraft:");
+            for (u32 i = 0; i < names.size(); ++i)
+                if (names[i] == id) return static_cast<u8>(i + 1);
+            return 0;
+        };
+        const bool mooshroom = type == entity_type::kMooshroom;
+        c.variant = named(mooshroom ? "Type" : "variant", v.names, !mooshroom);
+        if (v.sound_data != entity::kNoData) c.sound = named("sound_variant", v.sound_names, true);
+    }
+    if (type == entity_type::kSheep) {  // Sheep.readAdditionalSaveData: "Sheared", "Color" (DyeColor.LEGACY_ID_CODEC: a byte)
+        c.wool = static_cast<u8>((number(tag, "Color", 0) & 15) | (flag(tag, "Sheared") ? 16 : 0));
+    } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
+        if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
     }
     // ---- the kinds that are something of their own
     if (type == entity_type::kArmorStand) {
@@ -303,7 +325,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
-                   c.absorption != 0.0f ||
+                   c.sound || c.wool || c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -350,6 +372,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     }
     // "activeEffects.put(...)" of each, with no hook: their modifiers came with the attributes.
     std::vector<entity::Active> effects = std::move(t.effects);
+    // What its classes keep behind its mind: Animal.inLove, Chicken.eggTime.
+    if (t.in_love > 0 || t.has_love_cause) set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr);
+    if (t.has_egg_time) set_egg_time(row, t.egg_time);
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
         return;
@@ -358,14 +383,19 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     entity::Cold& c = ents_.make_cold(row);
     c = std::move(t.cold);
     if (healthy) c.health = health;  // (as it is made: whoever comes to see it is shown it with the entity)
-    // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on - and a chicken's variant.
-    if (c.age < 0) {
+    // AgeableMob.readAdditionalSaveData: "setAge(...)" - a baby grows up from here on, one that was bred counts
+    // down - and what a farm animal is one of, to whoever sees it already.
+    if (c.age != 0) {
         const i32 age = c.age;
         c.age = 0;
         set_age(row, age);
     }
-    if (c.variant && c.variant - 1u != reg::chicken_variant::kTemperate)
-        ents_.dirty[row] |= 1u << proto::gen::entity_data::chicken::kVariant;
+    if (const entity::Cold& now = *ents_.cold(row); now.variant | now.sound | now.wool) {
+        const entity::Variants v = entity::variants_of(ents_.type[row]);
+        if (now.variant && v.data != entity::kNoData) ents_.dirty[row] |= 1u << v.data;
+        if (now.sound && v.sound_data != entity::kNoData) ents_.dirty[row] |= 1u << v.sound_data;
+        if (now.wool) ents_.dirty[row] |= 1u << proto::gen::entity_data::sheep::kWool;
+    }
     // LivingEntity.detectEquipmentUpdates: what it wears, to whoever sees it (nobody yet: it is
     // part of how the entity appears).
     if (worn) {
@@ -437,6 +467,17 @@ u32 Game::summon(u32 type, double x, double y, double z, nbt::Tag tag, std::stri
 void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (const i32 fire = fire_of(row)) w.put_short("Fire", static_cast<i16>(fire));
     const entity::Cold* c = ents_.cold(row);
+    // What its classes keep behind its mind (Animal: "InLove", "LoveCause"; Chicken: "EggLayTime").
+    if (const i32 love = love_time(row); love > 0) {
+        w.put_int("InLove", love);
+        if (Uuid cause; love_cause(row, cause)) {
+            const i32 parts[4] = {
+                static_cast<i32>(static_cast<u32>(cause.hi >> 32)), static_cast<i32>(static_cast<u32>(cause.hi)),
+                static_cast<i32>(static_cast<u32>(cause.lo >> 32)), static_cast<i32>(static_cast<u32>(cause.lo))};
+            w.put_int_array("LoveCause", parts);
+        }
+    }
+    if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);
     write_effects_tag(row, w);
@@ -475,7 +516,16 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     if (c->bits & cold::kLeftHanded) w.put_byte("LeftHanded", 1);
     if (c->bits & cold::kPickUpLoot) w.put_byte("CanPickUpLoot", 1);
     if (c->age) w.put_int("Age", age_of(row));
-    if (c->variant) w.put_string("variant", reg::chicken_variant::kNames[c->variant - 1]);
+    if (c->variant | c->sound) {
+        const entity::Variants v = entity::variants_of(ents_.type[row]);
+        if (c->variant && c->variant <= v.names.size())
+            w.put_string(ents_.type[row] == entity_type::kMooshroom ? "Type" : "variant", v.names[c->variant - 1u]);
+        if (c->sound && c->sound <= v.sound_names.size()) w.put_string("sound_variant", v.sound_names[c->sound - 1u]);
+    }
+    if (c->wool) {
+        w.put_byte("Color", static_cast<i8>(c->wool & 15));
+        if (c->wool & 16) w.put_byte("Sheared", 1);
+    }
     if (c->forced_age) w.put_int("ForcedAge", c->forced_age);
     if (c->bits & cold::kAgeLocked) w.put_byte("AgeLocked", 1);
     if (c->bits & cold::kShowArms) w.put_byte("ShowArms", 1);

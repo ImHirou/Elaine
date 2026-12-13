@@ -3,7 +3,7 @@
 // phys::living_move, replayed with no game.
 //
 // tests/unit/data/walks.bin is what tools/vanilla/mob_probe.py recorded on a vanilla 26.3 server (`compare.py
-// mob_probe -k walk --keep <dir>`, then `mob_probe.py emit-walks`): a cow (a pig) on a plot of a flat world, a
+// mob_probe -k walk --keep <dir>`, then `mob_probe.py emit-walks`): a cow (a pig, a chicken) on a plot of a flat world, a
 // fixture in its way - a slab, a block to jump, a fence, ice, honey, a maze - and a player with its food in
 // a hand at the other end. A TemptGoal draws nothing, so the walk is a function of the blocks: where the mob
 // is, how fast and how turned, after every tick, as `/data get entity` printed it - the doubles bit for bit.
@@ -194,9 +194,18 @@ TEST(Steering, ReplaysTheWalksAVanillaServerRecorded) {
         ai::nav_init(mind.nav, base[entity::attr::kFollowRange]);
         mind.nav.can_float = true;  // (a FloatGoal: it has one)
         mind.steer.floats = true;
-        bool tempted = false;                                                    // TemptGoal runs
-        const double speed_modifier = walk.mob == "minecraft:pig" ? 1.2 : 1.25;  // Cow / Pig.registerGoals
-        const double eye = walk.lure[1] + static_cast<double>(1.62f);            // the player's getEyeY()
+        bool tempted = false;  // TemptGoal runs
+        // The speed its TemptGoal is made with (<Mob>.registerGoals: a cow's 1.25, a pig's 1.2, a chicken's 1.0).
+        double speed_modifier = 0.0;
+        {
+            namespace mobs = proto::gen::mobs;
+            ASSERT_NE(mobs::kMobOf[type], mobs::kNoMob) << walk.mob;
+            const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[type]];
+            for (u32 r = mob.goals; r < static_cast<u32>(mob.goals) + mob.goal_count && speed_modifier == 0.0; ++r)
+                if (mobs::kRows[r].kind == mobs::kGoalTempt) speed_modifier = mobs::kRows[r].speed;
+            ASSERT_NE(speed_modifier, 0.0) << walk.mob;
+        }
+        const double eye = walk.lure[1] + static_cast<double>(1.62f);  // the player's getEyeY()
         const proto::BlockPos lure_block{static_cast<i32>(std::floor(walk.lure[0])), static_cast<i32>(std::floor(walk.lure[1])),
                                          static_cast<i32>(std::floor(walk.lure[2]))};
         std::string diff;

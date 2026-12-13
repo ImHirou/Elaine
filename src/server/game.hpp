@@ -49,7 +49,14 @@
 #include "world/generator.hpp"
 #include "worldgen/generator.hpp"
 
+namespace proto::gen::mobs {
+struct SoundSet;
+}
 namespace server {
+namespace loot {
+struct Who;
+struct Drop;
+}  // namespace loot
 
 // StringUtil.isAllowedChatCharacter for every character of a line: no control characters, no
 // section sign (server/chat.cpp).
@@ -689,13 +696,16 @@ class Game {
     void move_in_still_grid(u32 slot, double x, double z);
 
     // ---- what is not grown up (server/ageable.cpp): AgeableMob's age, of the kinds that can be a baby here
-    static bool can_be_baby(u32 type) {
-        return type == proto::gen::entity_type::kChicken || type == proto::gen::entity_type::kTurtle ||
-               type == proto::gen::entity_type::kSniffer || type == proto::gen::entity_type::kHappyGhast;
-    }
+    static bool can_be_baby(u32 type);
     PoseSize size_of_ageable(u32 row) const;
+    PoseSize size_of(u32 row) const;  // Entity.getDimensions of anything: a player's pose, a young one's size, its type's
+    // The pass over the entities that what is set now is first counted in: this one's, if none is under way.
+    u64 next_pass() const { return entity_tick_ + (entities_ticked_ ? 1 : 0); }
     i32 age_of(u32 row) const;
     void set_age(u32 row, i32 age);
+    void grown(u32 row, PoseSize small);
+    void age_up(u32 row, i32 seconds, bool forced);
+    bool can_age_up(u32 row) const;
     void grow_up_due();
     bool fudge_position(double pos[3], float old_width, float old_height, float new_width, float new_height);
     bool find_free_position(const double centre[3], const double reach[3], const double size[3], double to[3]);
@@ -810,6 +820,52 @@ class Game {
     void ambient_sound(u32 row, ai::Mind& mind);
     void think(MobTick& t);
     bool think_at_rest(u32 slot);
+    // ---- what an animal is beside its goals (server/mob_animals.cpp): love, breeding, what a hand does to one,
+    // what it is one of and sounds like, a sheep's wool, a chicken's eggs
+    void mob_made(ai::Mind& mind);
+    void own_step(u32 row, ai::Mind& mind);
+    bool in_love(u32 row);
+    i32 love_time(u32 row) const;
+    bool love_cause(u32 row, Uuid& cause) const;
+    void set_love_time(u32 row, i32 ticks, const Uuid* cause = nullptr);
+    void set_in_love(u32 row, u32 pi);
+    void reset_love(u32 row);
+    bool panicking(u32 row) const;
+    struct Offspring {
+        u8 variant = 0, wool = 0;  // entity::Cold's, of the young one
+    };
+    Offspring offspring_of(u32 row, u32 partner);
+    u32 spawn_offspring(u32 type, double x, double y, double z, Offspring young);
+    void breed(MobTick& t, u32 partner);
+    void mob_ate(u32 row);
+    void animal_hurt(u32 row);
+    void set_variant(u32 row, u32 id);
+    void set_sound_variant(u32 row, u32 id);
+    void set_wool(u32 row, u8 wool);
+    u8 random_sheep_color(u32 climate);
+    void finalize_animal(u32 row);
+    const proto::gen::mobs::SoundSet* sound_set(u32 row) const;
+    void loot_who(u32 row, loot::Who& who) const;
+    u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
+    u32 convert_mob(u32 row, u32 type);
+    void shear_sheep(u32 row, const ItemStack& tool);
+    void shear_mooshroom(u32 row, const ItemStack& tool);
+    Used mob_interact(u32 pi, u32 row, u32 hand);
+    bool has_own_tag(u32 row) const;
+    void set_egg_time(u32 row, i32 ticks);
+    i32 egg_time(u32 row) const;
+    void age_changed(u32 row, bool was_baby);
+    void lay_eggs_due();
+    struct Due {
+        u64 at;  // the pass over the entities it is due in, as it was when this was entered
+        entity::Handle who;
+    };
+    std::vector<Due> laying_;  // the chickens that count towards an egg: a heap, the soonest first
+    // ---- a hand on an entity (server/interact.cpp)
+    Used interact_on(u32 pi, u32 row, u32 hand);
+    Used name_with_tag(u32 pi, u32 row, u32 hand);
+    Used egg_on_mob(u32 pi, u32 row, u32 hand);
+    Used dye_sheep(u32 pi, u32 row, u32 hand);
     void store_self(u32 row, const ai::Self& self);
     void mind_hurt(u32 row);
     void mind_attributes(u32 row);
@@ -1144,6 +1200,9 @@ class Game {
     struct EntityTag {
         entity::Cold cold;
         bool has_cold = false;
+        i32 in_love = 0, egg_time = 0;  // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
+        bool has_love_cause = false, has_egg_time = false;
+        Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`
         std::vector<entity::Active> effects;   // `active_effects`
         bool has_health = false;               // `Health`, as the tag has it: what it may be is the attribute's to say
@@ -1424,9 +1483,11 @@ class Game {
         entity::Handle who;
         u32 sound, source;
         float volume, pitch;
+        entity::Handle but = 0;  // the player that is not told: its client made the sound itself
     };
     std::vector<EntitySound> entity_sounds_;
-    void entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch);
+    void entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch, u32 but = kNone);
+    void entity_sound_now(u32 row, u32 sound, u32 source, float volume, float pitch);
     void send_entity_sounds();
     // ---- cauldrons (server/cauldrons.cpp)
     Used use_cauldron(u32 pi, proto::BlockPos pos, world::BlockState state, const ItemStack& held, u32 hand);

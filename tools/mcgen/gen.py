@@ -3049,9 +3049,14 @@ ENTITY_DATA_CLASSES = [
     ("mob", "net.minecraft.world.entity.Mob", "living_entity"),
     ("ageable_mob", "net.minecraft.world.entity.AgeableMob", "mob"),
     ("armor_stand", "net.minecraft.world.entity.decoration.ArmorStand", "living_entity"),
-    # A chicken: what an egg hatches is of the egg's variant. (PathfinderMob, between Mob and AgeableMob, and
-    # Animal, between AgeableMob and it, define nothing: ENTITY_DATA_NONE.)
+    # The farm animals: a variant of the model and of the sounds, a sheep's wool, a mooshroom's colour.
+    # (PathfinderMob, between Mob and AgeableMob, Animal, between AgeableMob and them, and AbstractCow define
+    # nothing: ENTITY_DATA_NONE.)
     ("chicken", "net.minecraft.world.entity.animal.chicken.Chicken", "ageable_mob"),
+    ("cow", "net.minecraft.world.entity.animal.cow.Cow", "ageable_mob"),
+    ("mushroom_cow", "net.minecraft.world.entity.animal.cow.MushroomCow", "ageable_mob"),
+    ("pig", "net.minecraft.world.entity.animal.pig.Pig", "ageable_mob"),
+    ("sheep", "net.minecraft.world.entity.animal.sheep.Sheep", "ageable_mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),
@@ -3059,7 +3064,8 @@ ENTITY_DATA_CLASSES = [
     ("arrow", "net.minecraft.world.entity.projectile.arrow.Arrow", "abstract_arrow"),
 ]
 ENTITY_DATA_NONE = ["net.minecraft.world.entity.projectile.Projectile", "net.minecraft.world.entity.projectile.ThrowableProjectile",
-                    "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal"]
+                    "net.minecraft.world.entity.PathfinderMob", "net.minecraft.world.entity.animal.Animal",
+                    "net.minecraft.world.entity.animal.cow.AbstractCow"]
 # Entity.isPickable - what a look, and what flies, can hit (Entity.canBeHitByProjectile): the classes that say,
 # as of the version the port was written against, and what each says. A class that appears here or goes stops
 # the generator: read it. (An armor stand that is a marker and a player that is a spectator are not: the game
@@ -3404,7 +3410,9 @@ def generate_into(version: str, out: Path, reports: Path | None = None) -> dict:
     block_ids = {n: e["protocol_id"] for n, e in static_regs["minecraft:block"]["entries"].items()}
     tables.update(gen_mobs.emit(hdr, version, game, static_regs, flatten_tags(data.tags("fluid"), fluid_ids, "minecraft:fluid"),
                                 flatten_tags(data.tags("block"), block_ids, "minecraft:block"),
-                                flatten_tags(data.tags("item"), item_ids, "minecraft:item"), cfloat32))
+                                flatten_tags(data.tags("item"), item_ids, "minecraft:item"), cfloat32, data,
+                                flatten_tags(data.tags("worldgen/biome"), {n: i for i, n in enumerate(data.entries("worldgen/biome"))},
+                                             "minecraft:worldgen/biome")))
     tables.update(gen_mining.emit(hdr, data, game, static_regs,
                                   lambda name: json.loads((comp_dir / (name.split(":", 1)[1] + ".json")).read_text())["components"],
                                   placeable, flatten_tags, cfloat32, dict(regs)["enchantment"]))

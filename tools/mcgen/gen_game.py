@@ -1248,9 +1248,13 @@ SOUNDS = ["ui.stonecutter.take_result", "ui.loom.take_result", "ui.cartography_t
           "block.chiseled_bookshelf.insert", "block.chiseled_bookshelf.insert.enchanted", "block.chiseled_bookshelf.pickup",
           "block.chiseled_bookshelf.pickup.enchanted", "block.ender_chest.open", "block.ender_chest.close",
           # (a book laid on a lectern)
-          "item.book.put"]
+          "item.book.put",
+          # (the farm animals: what a hand does to one - server/mob_animals.cpp - and what the tests hear of them)
+          "entity.cow.milk", "entity.sheep.shear", "entity.sheep.ambient", "entity.mooshroom.shear", "entity.mooshroom.milk",
+          "entity.chicken.egg", "entity.chicken.ambient", "entity.baby_chicken.ambient", "entity.pig.eat",
+          "item.golden_dandelion.use", "item.golden_dandelion.unuse"]
 PARTICLES = ["dust_plume", "explosion", "explosion_emitter", "poof", "smoke", "sweep_attack", "damage_indicator", "gust_emitter_small",
-             "gust_emitter_large", "sculk_soul", "note"]
+             "gust_emitter_large", "sculk_soul", "note", "happy_villager", "pause_mob_growth", "reset_mob_growth"]
 
 
 def load_gamedata(d) -> dict:
