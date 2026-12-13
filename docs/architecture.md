@@ -707,22 +707,24 @@ For mobs the table and the tracker are ready (velocity, update intervals, plain 
 non-living things are ported and tested); nothing spawns them, and their type-specific data
 (health, variants) has no storage yet.
 
-### Mobs and AI (a sketch, not built)
+### Mobs and AI (designed, not built)
 
-- A mob is a row after the players. Movement, visibility and the wire are done by the passes
-  above; a mob costs the tracker 64 bytes and, while it stands still, a few nanoseconds per tick.
-- Behaviour state goes into side tables, one per kind of brain, dense and iterated in bulk:
-  `struct Wander { u32 slot; float tx, tz; u16 cooldown; }` in a vector, and a system that walks
-  the vector and writes `x/z/yaw` through `slot -> row`. A mob with no brain table entry is inert.
-- Level of detail by distance: vanilla only ticks entities near players. Keep the awake mobs as
-  a prefix of the mob rows (the same trick as the player prefix), so "tick the awake ones" is a
-  range and the sleeping ones cost nothing.
-- Senses and collisions need small-radius queries; those want chunk-sized buckets (and the chunk
-  already exists as an object), separate from the tracker's coarse grid.
-- Pathfinding is the part that goes to workers: a request and a result through SPSC rings, the
-  world read from a snapshot.
-- Everything a client can observe about a mob comes from the jar, per type - which is why none
-  can be spawned until its behaviour is ported.
+The design is `docs/conventions/mob-ai.md` and `docs/conventions/pathfinding.md`, written from the
+jar on 2026-12-13. What stands of the sketch that was here before the jar was read: a mob is a
+row after the players, what it thinks with is beside the table by slot, a type without an entry
+is inert, and everything a client can observe of a mob comes from the jar, per type. What does
+not:
+
+- **No pass over "all minds of a kind".** Vanilla ticks a mob whole - its goals, its move, its
+  push - before the next one, and what one mob does to another within a tick depends on that
+  order. A mind is ticked inside its entity's tick; what is saved is the body of a mob that
+  stands (it is at rest, as now) and the work of asking who is near.
+- **No search on a worker.** A goal asks for a path in the middle of its mob's tick and the
+  answer moves the mob in that tick; a path that arrives a tick later, or was found in the
+  world of a tick ago, is another path. The search is made cheap instead - a cell's type is a
+  table - and keeps vanilla's order of nodes.
+- **No prefix of awake mobs.** Which mobs tick is which chunks tick; how near a player is - what
+  `checkDespawn` and most goals ask first - is a count a chunk.
 
 ## Items (src/item/, src/server/inventory.*, inventory_actions.cpp, item_entities.cpp)
 
