@@ -24,6 +24,13 @@ touched slot to hold; a server then only corrects what it disagrees with. B repo
 (no changed slots, an empty cursor), so the server has to describe the whole outcome of every
 click - which is the thing to compare. One step reports a correct prediction, to see silence.
 
+The part "hashed" (`compare.py inventory_probe -k hashed` records it alone) is about that
+prediction where a stack has components: a client sends a hash of each (HashOps: mcproto.hash_ops
+computes them from the values spelled out here, as their Codecs encode them), and a server that
+makes the same hash of what it holds says nothing. A step of it that draws a packet from the
+vanilla server has its value spelled wrongly - `record` says so; one that draws a packet from
+ours alone is a hash ours makes wrongly.
+
 Reading the diff:
   * Use names vanilla has not seen: it saves players, inventory included.
   * Vanilla throws a dropped item and lets it fall; ours hangs where it was dropped and says so
@@ -179,9 +186,92 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
             b.tick_end()
             lock.mark()     # (one move a loop of the server: more of them at once are too fast for vanilla)
 
+    def finish():
+        step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
+        lock.close()
+        with open(out_path, "w") as f:
+            json.dump({"ids": {"A": a.entity_id, "B": b.entity_id}, "steps": steps}, f, indent=1)
+        a.c.close()
+        print(f"wrote {out_path}: A is entity {a.entity_id}, B is {b.entity_id}")
+
+    # ---- stacks with components, taken and put down with the prediction reported: item, count, and of every
+    # component its hash. Each case: the item, its components as set_creative_mode_slot carries them, and the
+    # same values as their Codecs encode them.
+    def hashed():
+        C = mc.COMPONENT
+        utf8 = lambda s: varint(len(s.encode())) + s.encode()   # noqa: E731
+        enchantment = {name: i for i, name in enumerate(mc.load_registry("enchantment"))}
+        effect_name = {i: "minecraft:" + "".join("_" + ch.lower() if ch.isupper() else ch for ch in k[1:]).lstrip("_")
+                       for k, i in mc.EFFECT.items()}
+        ench = sorted((enchantment["minecraft:" + n], lvl) for n, lvl in (("sharpness", 5), ("unbreaking", 3)))
+        # an effect: id, then amplifier, duration, ambient, show particles, show icon, no hidden effect
+        effects = varint(0) + varint(2) + varint(600) + b"\x01\x00\x01\x00" + varint(3) + varint(0) + varint(0) + b"\x00\x01\x01\x00"
+        data = {"a": mc.Byte(1), "l": [1, "x"], "s": mc.Short(3), "d": 1.5, "f": mc.Float(0.5), "n": mc.Long(-2),
+                "ia": mc.IntArray((1, -2)), "ba": mc.ByteArray(b"\x01\xff"), "la": mc.LongArray((5,)), "in": {"deep": mc.Byte(0)}, "e": []}
+        worn = varint(1) + varint(0) + varint(C["kDamage"]) + varint(7)
+        cases = [
+            ("damage", "kDiamondSword", {"kDamage": varint(3)}, {"kDamage": 3}),
+            ("enchantments", "kDiamondSword", {"kEnchantments": varint(2) + b"".join(varint(i) + varint(lvl) for i, lvl in ench)},
+             {"kEnchantments": {"minecraft:sharpness": 5, "minecraft:unbreaking": 3}}),
+            ("a name", "kStick", {"kCustomName": mc.nbt("Sting")}, {"kCustomName": "Sting"}),
+            ("a name with a style", "kStick", {"kCustomName": mc.nbt({"text": "S", "color": "red", "italic": mc.Byte(0)})},
+             {"kCustomName": {"text": "S", "color": "red", "italic": False}}),
+            ("lore of two kinds of line", "kStick", {"kLore": varint(2) + mc.nbt("a") + mc.nbt({"text": "b", "bold": mc.Byte(1)})},
+             {"kLore": ["a", {"text": "b", "bold": True}]}),
+            ("unbreakable, a glint, and all three at once", "kDiamondSword",
+             {"kUnbreakable": b"", "kEnchantmentGlintOverride": b"\x01", "kDamage": varint(9)},
+             {"kUnbreakable": {}, "kEnchantmentGlintOverride": True, "kDamage": 9}),
+            ("a dyed helmet", "kLeatherHelmet", {"kDyedColor": struct.pack(">i", 0xFF8000)}, {"kDyedColor": 0xFF8000}),
+            ("a potion: colour, effects, a name", "kPotion",
+             {"kPotionContents": b"\x00\x01" + struct.pack(">i", 0x123456) + varint(2) + effects + b"\x01" + utf8("probe")},
+             {"kPotionContents": {"custom_color": 0x123456, "custom_name": "probe", "custom_effects": [
+                 {"id": effect_name[0], "amplifier": mc.Byte(2), "duration": 600, "ambient": True, "show_particles": False, "show_icon": True},
+                 {"id": effect_name[3], "show_icon": True}]}}),
+            ("a rocket", "kFireworkRocket", {"kFireworks": varint(2) + varint(0)}, {"kFireworks": {"flight_duration": mc.Byte(2)}}),
+            ("data of its own", "kStick", {"kCustomData": mc.nbt(data)}, {"kCustomData": data}),
+            ("what a tooltip hides", "kStick", {"kTooltipDisplay": b"\x01" + varint(2) + varint(C["kLore"]) + varint(C["kDamage"])},
+             {"kTooltipDisplay": {"hide_tooltip": True, "hidden_components": ["minecraft:lore", "minecraft:damage"]}}),
+            ("a bundle with a worn sword in it", "kBundle", {"kBundleContents": varint(1) + varint(ITEM["kDiamondSword"]) + varint(1) + worn},
+             {"kBundleContents": [{"id": "minecraft:diamond_sword", "components": {"minecraft:damage": 7}}]}),
+            ("a shulker box with stone in its second slot", "kShulkerBox",
+             {"kContainer": varint(2) + b"\x00\x01" + varint(ITEM["kStone"]) + varint(5) + varint(0) + varint(0)},
+             {"kContainer": [{"slot": 1, "item": {"id": "minecraft:stone", "count": 5}}]}),
+            ("a furnace that is lit", "kFurnace", {"kBlockState": varint(2) + utf8("lit") + utf8("true") + utf8("facing") + utf8("north")},
+             {"kBlockState": {"lit": "true", "facing": "north"}}),
+            ("rarity and a model", "kStick", {"kRarity": varint(3), "kItemModel": utf8("minecraft:stone")},
+             {"kRarity": "epic", "kItemModel": "minecraft:stone"}),
+            ("a stew", "kSuspiciousStew", {"kSuspiciousStewEffects": varint(2) + varint(0) + varint(160) + varint(1) + varint(7)},
+             {"kSuspiciousStewEffects": [{"id": effect_name[0]}, {"id": effect_name[1], "duration": 7}]}),
+            ("a compass that points at a place", "kCompass",
+             {"kLodestoneTracker": b"\x01" + utf8("minecraft:overworld") + mc.pack_block_pos(1, 2, -3) + b"\x00"},
+             {"kLodestoneTracker": {"target": {"dimension": "minecraft:overworld", "pos": mc.IntArray((1, 2, -3))}, "tracked": False}}),
+            ("a map", "kFilledMap", {"kMapId": varint(7)}, {"kMapId": 7}),
+        ]
+        said = lambda mark: [name for name, _ in b.log[mark:] if name in MENU]   # noqa: E731
+        for label, item, wire, values in cases:
+            mark = len(b.log)
+            step(f"hashed: {label}: into slot 20, and taken with the prediction reported",
+                 lambda: (b.give(20, item, 1, wire), b.click(20, 0, PICKUP, changed={20: None}, carried=(ITEM[item], 1, values))))
+            step(f"hashed: {label}: put down in slot 21 with the prediction reported",
+                 lambda: b.click(21, 0, PICKUP, changed={21: (ITEM[item], 1, values)}, carried=None))
+            if said(mark):
+                print(f"!! hashed: {label}: the server answered {said(mark)} - it makes another hash of this")
+            step(f"hashed: {label}: slot 21 emptied", lambda: b.give(21, None))
+        # What silence is worth: the same with a hash that is wrong, and with a component too few.
+        step("hashed: a sword with damage 3 said to have 4: the cursor is told",
+             lambda: (b.give(20, "kDiamondSword", 1, {"kDamage": varint(3)}),
+                      b.click(20, 0, PICKUP, changed={20: None}, carried=(ITEM["kDiamondSword"], 1, {"kDamage": 4}))))
+        step("hashed: put down, said to have none: the slot is told",
+             lambda: b.click(21, 0, PICKUP, changed={21: (ITEM["kDiamondSword"], 1)}, carried=None))
+        step("hashed: slot 21 emptied", lambda: b.give(21, None))
+
     step("B joins", join_b, ticks=20)
     step("B walks to six blocks from A", stand_apart)
     step("B looks straight down", lambda: b.look(0.0, 90.0))
+    if any(arg.startswith("--only=") and "hashed" in arg for arg in sys.argv):
+        hashed()
+        finish()
+        return
 
     # ---- the creative inventory: slots, what is held, what is worn
     step("64 stone into hotbar slot 0", lambda: b.give(36, "kStone", 64))
@@ -275,19 +365,15 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str) -> 
     step("5 dirt into slot 20, then pick the dirt below the grass: fetched from the back", lambda: (b.give(20, "kDirt", 5), pick(-2)))
     step("pick the air", lambda: pick(1))
 
+    hashed()
+
     # ---- components
     potion = {"kPotionContents": b"\x01" + varint(7) + b"\x00" + varint(0) + b"\x00"}
     step("a potion into hotbar slot 3", lambda: b.give(39, "kPotion", 1, potion))
     step("select it", lambda: b.select(3))
     step("Q: drop it", lambda: b.action(DROP_ONE), ticks=8)
     step("wait: it comes back (nothing is left lying for the next run)", ticks=60)
-    step("B disconnects", lambda: b.c.close(), ticks=10, b_alive=False)
-
-    lock.close()
-    with open(out_path, "w") as f:
-        json.dump({"ids": {"A": a.entity_id, "B": b.entity_id}, "steps": steps}, f, indent=1)
-    a.c.close()
-    print(f"wrote {out_path}: A is entity {a.entity_id}, B is {b.entity_id}")
+    finish()
 
 
 # ----------------------------------------------------------------------------- diff

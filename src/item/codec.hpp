@@ -51,6 +51,18 @@ Verdict value_from_nbt(u32 type, nbt::Tag value, base::ByteBuf& out);
 // A stored value as the entry `name` of the compound that is open.
 void value_to_nbt(u32 type, std::span<const u8> value, nbt::Writer& w, std::string_view name);
 
+// What HashOps.CRC32C_INSTANCE makes of a stored value: the hash a client sends in place of the
+// component when it says what a click left in a slot (HashedPatchMap; ServerPlayer's
+// ContainerSynchronizer computes the same to compare). False: a component that has no Codec.
+bool value_hash(u32 type, std::span<const u8> value, u32& hash);
+// ...and of a tag as it travels - its type, its payload - whose every byte is a boolean.
+u32 hash_tag(std::span<const u8> tag);
+// HashedStack.ActualItem.matches, the components' part: `hashed` is a HashedPatchMap as
+// HashedPatchMap.STREAM_CODEC reads it (a map of types to hashes, a set of removed types), and it
+// names the stack's patch - the same types set, the same removed, every hash the server's own.
+// `differs`: left alone, or the one type whose hash was another when all else agreed.
+bool matches_hashed(const ItemStack& stack, std::span<const u8> hashed, u32* differs = nullptr);
+
 // DataComponentPatch.CODEC: a compound of "type": value and "!type": {}. `out` is the patch
 // (0 for an empty one), the caller's reference.
 // `partial`: as where vanilla goes on with what a failed decode left it (DataResult's partial

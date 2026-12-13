@@ -16,6 +16,7 @@
 #include <cmath>
 
 #include "base/log.hpp"
+#include "item/codec.hpp"
 #include "phys/mth.hpp"
 #include "server/game.hpp"
 
@@ -137,27 +138,33 @@ void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
         container_changed(p.open_pos);
     }
 
-    // The client says what its own prediction left in the slots it touched. Where that can be
-    // checked against a stack (no components: their hashes are not computed here yet) and it
-    // agrees, nothing has to be sent; everything else the client is told again.
-    const auto known = [](const sb::HashedStack& h, ItemStack& s) {
-        s = {};
-        if (!h.present) return true;
-        if (h.components || h.item == 0 || h.count < 1 || h.count > static_cast<i32>(item::kMaxCount)) return false;
-        s = ItemStack(h.item, static_cast<u32>(h.count));
-        return true;
+    // The client says what its own prediction left in the slots it touched: item and count, and of
+    // every component a hash (RemoteSlot.Synchronized.receive, then matches: HashedStack.matches).
+    // Where that is what the slot holds, nothing has to be sent; everything else the client is told
+    // again. (A cursor that is told for nothing is not harmless: set_cursor_item carries no state
+    // id, so one that arrives after the client's next click puts back what that click laid down,
+    // and nothing afterwards says otherwise.)
+    const auto agrees = [&](const sb::HashedStack& h, const ItemStack& now) {
+        if (!h.present || now.empty()) return !h.present && now.empty();
+        if (h.item != now.item() || h.count != static_cast<i32>(now.count())) return false;
+        u32 differs = item::kNoComponent;
+        const bool same = item::matches_hashed(now, {h.patch, h.patch_len}, &differs);
+        // Types and all agreed, one hash did not: the client mispredicted a value - or this server hashes it wrongly.
+        if (differs != item::kNoComponent)
+            LOG_DEBUG("%s: its hash of %s is not this server's", p.name.c_str(),
+                      std::string(item::component_name(differs)).c_str());
+        return same;
     };
-    ItemStack believed;
     for (u32 i = 0; i < c.changed_count; ++i) {
         const i32 slot = c.changed[i].slot;
         if (slot < 0 || slot >= slots) continue;  // setRemoteSlotUnsafe
-        if (known(c.changed[i].stack, believed))
-            menu.remote_is(slot, believed);
+        if (agrees(c.changed[i].stack, menu.at(slot)))
+            menu.remote_is(slot, menu.at(slot));
         else
             menu.remote_is_unknown(slot);
     }
-    if (known(c.carried, believed))
-        menu.remote_carried_is(believed);
+    if (agrees(c.carried, menu.carried))
+        menu.remote_carried_is(menu.carried);
     else
         menu.remote_carried_is_unknown();
     if (resync)

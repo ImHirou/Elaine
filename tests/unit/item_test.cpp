@@ -1403,3 +1403,117 @@ TEST(ComponentCodec, DefaultsAndWhatAPatchNeedNotSay) {
     EXPECT_EQ(item::book_title(stack("{id:\"written_book\",components:{written_book_content:{title:\"  \",author:\"A\"}}}")), "");
     EXPECT_EQ(item::patches().live(), held);
 }
+
+// ---------------------------------------------------------------------------- HashOps
+//
+// The numbers are what Guava's Hashing.crc32c() answered when it was fed, by hand, what HashOps
+// feeds it (jshell over the guava jar alone): the tags are written out here byte by byte.
+
+namespace {
+
+u32 hash_of(u8 type, const Bytes& payload) {
+    const Bytes tag = Bytes{type} + payload;
+    return item::hash_tag(tag);
+}
+// What HashOps makes of the component that `snbt` is read as.
+u32 component_hash(u32 type, std::string_view snbt) {
+    base::ByteBuf tag, wire;
+    nbt::SnbtError why;
+    EXPECT_TRUE(nbt::read_snbt_fully(snbt, tag, why)) << snbt;
+    nbt::Doc doc;
+    EXPECT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    EXPECT_EQ(item::value_from_nbt(type, doc.root(), wire), Verdict::kOk) << snbt;
+    u32 hash = 0;
+    EXPECT_TRUE(item::value_hash(type, {wire.data, wire.len}, hash));
+    return hash;
+}
+
+}  // namespace
+
+TEST(ComponentHash, TagsAsHashOpsHashesThem) {
+    EXPECT_EQ(hash_of(3, be32(5)), 0x2672e6efu);                         // createInt: 8, the int lowest byte first
+    EXPECT_EQ(hash_of(2, {1, 2}), 0xc1ba74feu);                          // createShort(258)
+    EXPECT_EQ(hash_of(4, {1, 2, 3, 4, 5, 6, 7, 8}), 0x5d79fceau);        // createLong
+    EXPECT_EQ(hash_of(5, f32(1.5f)), 0x9a13eb94u);                       // createFloat
+    EXPECT_EQ(hash_of(6, {0x3f, 0xf8, 0, 0, 0, 0, 0, 0}), 0xad470e4eu);  // createDouble(1.5)
+    EXPECT_EQ(hash_of(1, {1}), 0xc336cec2u);                             // a byte of a Codec is a boolean
+    EXPECT_EQ(hash_of(1, {0}), 0x315d4dc1u);
+    EXPECT_EQ(hash_of(8, n::str("h\xc3\xa9")), 0x300f0ef3u);  // createString: two UTF-16 units
+    // U+1F600 and U+0000 in modified UTF-8: two surrogates of three bytes, and c0 80.
+    EXPECT_EQ(hash_of(8, n::str(std::string_view("\xed\xa0\xbd\xed\xb8\x80\xc0\x80", 8))), 0xb66bee7cu);
+    EXPECT_EQ(hash_of(9, n::list(3, {be32(1), be32(2)})), 0xae1b0624u);  // createList: the elements' hashes
+    EXPECT_EQ(hash_of(9, n::list(0, {})), 0x8a1a0212u);
+    EXPECT_EQ(hash_of(11, be32(2) + be32(1) + be32(0xfffffffeu)), 0xfaff5235u);  // createIntList
+    EXPECT_EQ(hash_of(10, n::compound({})), 0xc574b4c8u);
+    // A map is hashed in the order of its entries' hashes, whatever order it was written in.
+    EXPECT_EQ(hash_of(10, n::compound({n::b("a", 1), n::i("bb", 7)})), 0xe1bf80c5u);
+    EXPECT_EQ(hash_of(10, n::compound({n::i("bb", 7), n::b("a", 1)})), 0xe1bf80c5u);
+    EXPECT_EQ(hash_of(10, n::compound({n::i("k5", 5), n::i("k1", 1), n::i("k4", 4), n::i("k2", 2), n::i("k3", 3)})), 0xa228f256u);
+    // ["a", {text: "b", bold: true}] as a list travels: the string in a wrapper, which is no part of it.
+    EXPECT_EQ(hash_of(9, n::list(10, {n::compound({n::s("", "a")}), n::compound({n::s("text", "b"), n::b("bold", 1)})})),
+              0xe50417e1u);
+}
+
+TEST(ComponentHash, ComponentsAsTheirCodecsEncodeThem) {
+    EXPECT_EQ(component_hash(comp::kDamage, "3"), 0xe237f49du);
+    EXPECT_EQ(component_hash(comp::kEnchantments, "{sharpness:5}"), 0x66a963efu);  // {"minecraft:sharpness": 5}
+    EXPECT_EQ(component_hash(comp::kUnbreakable, "{}"), 0xc574b4c8u);
+    EXPECT_EQ(component_hash(comp::kEnchantmentGlintOverride, "true"), 0xc336cec2u);
+    // ExtraCodecs.UNSIGNED_BYTE: a byte that is one, where every other byte of a Codec is a boolean.
+    EXPECT_EQ(component_hash(comp::kFireworks, "{flight_duration:2}"), 0x822950d0u);
+    // Codec.PASSTHROUGH: the tag type for type - {a: 1b} keeps its byte, the list its two kinds.
+    EXPECT_EQ(component_hash(comp::kCustomData, "{a:1b,l:[1,\"x\"]}"), 0x9b575913u);
+    // Lines of two kinds: no wrapper is hashed.
+    EXPECT_EQ(component_hash(comp::kLore, "[\"a\",{text:\"b\",bold:true}]"), 0xe50417e1u);
+}
+
+TEST(ComponentHash, AHashedPatchNamesAStacksPatch) {
+    const u32 held = item::patches().live();
+    {
+        base::ByteBuf tag;
+        nbt::SnbtError why;
+        ASSERT_TRUE(nbt::read_snbt_fully("{id:\"diamond_sword\",components:{damage:3,enchantments:{sharpness:5},\"!lore\":{}}}",
+                                         tag, why));
+        nbt::Doc doc;
+        ASSERT_EQ(doc.parse({tag.data, tag.len}, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+        ItemStack sword;
+        ASSERT_EQ(item::stack_from_nbt(doc.root(), sword, true), Verdict::kOk);
+        const auto hashed = [](std::initializer_list<std::pair<u32, u32>> added, std::initializer_list<u32> removed) {
+            Bytes out = vi(static_cast<u32>(added.size()));
+            for (const auto& [type, hash] : added) out = out + vi(type) + be32(hash);
+            out = out + vi(static_cast<u32>(removed.size()));
+            for (const u32 type : removed) out = out + vi(type);
+            return out;
+        };
+        const std::span<const item::Patches::Entry> entries = item::patches().entries(sword.patch());
+        const bool lore_removed = entries.size() == 3;  // (a sword has no lore of its own: the removal may be dropped)
+        const std::initializer_list<u32> gone = {comp::kLore}, none = {};
+        const auto& removed = lore_removed ? gone : none;
+        u32 differs = item::kNoComponent;
+        EXPECT_TRUE(item::matches_hashed(sword, hashed({{comp::kDamage, 0xe237f49d}, {comp::kEnchantments, 0x66a963ef}}, removed),
+                                         &differs));
+        EXPECT_TRUE(item::matches_hashed(
+            sword, hashed({{comp::kEnchantments, 0x66a963ef}, {comp::kDamage, 0xe237f49d}}, removed)));  // (asked again: kept)
+        EXPECT_EQ(differs, item::kNoComponent);
+        EXPECT_FALSE(item::matches_hashed(
+            sword, hashed({{comp::kDamage, 0xe237f49e}, {comp::kEnchantments, 0x66a963ef}}, removed), &differs));
+        EXPECT_EQ(differs, static_cast<u32>(comp::kDamage));
+        differs = item::kNoComponent;
+        EXPECT_FALSE(item::matches_hashed(sword, hashed({{comp::kDamage, 0xe237f49d}}, removed), &differs));  // one too few
+        EXPECT_FALSE(item::matches_hashed(
+            sword, hashed({{comp::kDamage, 0xe237f49d}, {comp::kEnchantments, 0x66a963ef}, {comp::kRepairCost, 1}}, removed),
+            &differs));
+        EXPECT_FALSE(item::matches_hashed(
+            sword, hashed({{comp::kDamage, 0xe237f49d}, {comp::kEnchantments, 0x66a963ef}}, {comp::kRarity}), &differs));
+        EXPECT_FALSE(item::matches_hashed(sword, hashed({}, {}), &differs));
+        EXPECT_EQ(differs, item::kNoComponent);  // not a hash that differed: the types did
+        const Bytes cut = {2, static_cast<u8>(comp::kDamage)};
+        EXPECT_FALSE(item::matches_hashed(sword, cut));
+        // A stack without a patch is named by an empty one only.
+        const ItemStack plain(it::kStone, 3);
+        EXPECT_TRUE(item::matches_hashed(plain, hashed({}, {})));
+        EXPECT_FALSE(item::matches_hashed(plain, hashed({{comp::kDamage, 0xe237f49d}}, {})));
+        EXPECT_FALSE(item::matches_hashed(plain, hashed({}, {comp::kLore})));
+    }
+    EXPECT_EQ(item::patches().live(), held);
+}

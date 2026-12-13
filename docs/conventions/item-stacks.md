@@ -7,7 +7,11 @@ a patch of its own with `item::PatchBuilder`. A new component gets a decoder in 
 written from both of its vanilla codecs (StreamCodec = layout, Codec = ranges) with a test of hand-written
 bytes, and its tag form both ways in `src/item/codec.cpp` (the Codec over NbtOps: what a command spells,
 what `/data get` shows) with its cases in `tools/vanilla/component_probe.py` - the probe asks a vanilla
-server for the tag of every stack it hands it. An item class whose use the server implements (beyond
+server for the tag of every stack it hands it. The same `to` is what a click's hash of the component is
+made of (`item::value_hash`: HashOps), and a tag says less than a Codec: a byte the Codec writes as a byte
+(not a boolean) is written with `put_real_byte`, a tag that is passed on as it is with `passed_on`, a list
+of things of different kinds with `put_tags` - and the component gets a case in `inventory_probe.py`'s part
+`hashed` (`compare.py inventory_probe -k hashed`), where a vanilla server says whether the hash is its own. An item class whose use the server implements (beyond
 placing a block) is entered in `PORTED_ITEMS` (gen_game.py) with every hook it overrides, as a block class
 is in `PORTED_BLOCKS`; `ItemInfo::kind` says which it is (`item_kind::kSpawnEgg`), and its `useOn` is a
 case where `Game::on_use_item_on` asks the item, its `use` one in `Game::on_use_item`. An item that acts by its

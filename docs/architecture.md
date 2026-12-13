@@ -898,9 +898,26 @@ out, the sound of armour going on, a `set_player_inventory`) comes back as a lis
 
 The client predicts its own clicks, so the server keeps what the client *is known to hold* per
 slot (`RemoteSlot`) and sends only differences. A click reports the client's prediction as item,
-count and one hash per component; this server does not compute those hashes yet (they are CRC32C
-over the component's `Codec` form, a second encoding of every component), so a slot predicted to
-hold a stack with components is always sent again. Correct, and a few bytes more than vanilla.
+count and one hash per component (`HashedStack`), and the server compares each with the hash it
+makes of its own value (`item::matches_hashed`): where all agree nothing is sent. The hash is what
+`HashOps.CRC32C_INSTANCE` returns when the component's `Codec` encodes into it - a `DynamicOps` whose
+values are CRC32Cs: a tag byte and the value for a number or a string (little-endian, UTF-16 units), the
+hashes of its elements for a list, of its entries in the order of those hashes for a map. A component's
+`Codec` form is what `item/codec.cpp` writes as a tag already (`to`), so the hash is made of that tag
+(`hash_payload`) - with the three things a tag does not say and `to` adds while it writes for a hash: which
+byte is a byte and no boolean (`ExtraCodecs.UNSIGNED_BYTE`), which tag is passed on as it is
+(`Codec.PASSTHROUGH`: `custom_data`, the data of an entity - there every byte is one), and that the
+elements of a list are of different kinds, where a tag would wrap them. A hash is kept with its patch
+(`Patches::keep_hash`): a click on a shulker box of books hashes it once.
+
+Not sending is not only the cheaper thing. `set_cursor_item` has no state id and a client takes it as
+it comes: one that says again what the cursor held, and arrives after the client's next click, puts
+back on the cursor what that click laid down. The server has the cursor empty, the next click says it
+is empty, and nothing takes the stack off the screen again. (That was every enchanted sword moved by
+a quick hand, while the hashes were not computed.) Where a hash cannot be made the same as vanilla's
+the slot is sent again as before - what is left of that: a `lock` whose predicate names `custom_data`
+or an effect's amplifier, a text component that shows an item with such a component, and whatever of
+`tools/vanilla/inventory_probe.py`'s part `hashed` has no case.
 
 Vanilla compares all 46 slots of every player every tick. Here a player whose inventory nothing
 touched costs one byte test per tick (`Game::dirty_`); one whose inventory was touched costs
@@ -5028,7 +5045,7 @@ Roughly in dependency order:
 5. **Encryption off the tick thread.** Needed, not optional, for crowds in online mode: 500 players
    in one place cost 8 - 25 ms of AES per tick there (see "What a tick of this costs"). Encrypt on
    the reactors, or split the flush across workers.
-6. **Items**: the component hashes of `container_click`, the rest of the components (stacks in
+6. **Items**: the rest of the components (stacks in
    stacks, the behaviour components), the crafting recipes that compute their result. Survival
    needs none of that first, only a game mode.
    Text: selectors and the other contents that are not read. (The server's own components are

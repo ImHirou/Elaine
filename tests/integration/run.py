@@ -2330,6 +2330,54 @@ def menu_clicks(srv: Server):
                                          37: plain("kStone", 10), 38: plain("kGlowstone", 5), 45: plain("kStone", 64)}, held
 
 
+@test()
+def menu_clicks_with_components(srv: Server):
+    """A click whose prediction is reported, on a stack with components: the client sends a hash of each
+    (HashedStack; mcproto.hash_ops makes them of the values as their Codecs encode them), and a server that
+    makes the same of what it holds says nothing. What it would say is not harmless: set_cursor_item has no
+    state id, so one that arrives after the client's next click puts back on the cursor what that click laid
+    down - a stack the server does not have, and that nothing takes off again."""
+    c = srv.client()
+    join(c, "Alice")
+    c.send("player_loaded")
+    sword = I["kDiamondSword"]
+    wire = {**enchantments(sharpness=5, unbreaking=3), "kDamage": varint(3), "kCustomName": mc.nbt({"text": "Sting", "italic": mc.Byte(0)}),
+            "kLore": varint(2) + mc.nbt("a") + mc.nbt({"text": "b", "bold": mc.Byte(1)})}
+    values = {"kEnchantments": {"minecraft:sharpness": 5, "minecraft:unbreaking": 3}, "kDamage": 3,
+              "kCustomName": {"text": "Sting", "italic": False}, "kLore": ["a", {"text": "b", "bold": True}]}
+    give_stack(c, 9, "kDiamondSword", wire)
+    settle(c)
+
+    def click(*args, **kw):
+        mark = len(c.menu_log)
+        menu_click(c, *args, **kw)
+        settle(c, ticks=2)
+        return c.menu_log[mark:]
+
+    # Taken and put down, each said as it is: silence.
+    assert click(9, 0, PICKUP, changed={9: None}, carried=(sword, 1, values)) == []
+    assert click(20, 0, PICKUP, changed={20: (sword, 1, values)}, carried=None) == []
+    # The three clicks of a quick hand, the second and third sent before the first was answered: taken, put
+    # down, put down elsewhere. Nothing comes back, and the server has the cursor empty as the client does.
+    mark = len(c.menu_log)
+    menu_click(c, 20, 0, PICKUP, changed={20: None}, carried=(sword, 1, values))
+    menu_click(c, 21, 0, PICKUP, changed={21: (sword, 1, values)}, carried=None)
+    menu_click(c, 22, 0, PICKUP, changed={22: None}, carried=None)
+    settle(c, ticks=2)
+    assert c.menu_log[mark:] == [], c.menu_log[mark:]
+    held = {i: st for i, st in enumerate(server_menu(c)) if st}
+    assert c.cursor is None and list(held) == [21] and set(held[21][2]) == set(wire), held
+    # One hash that is another's, a component too few, one too many, one said to be removed: each is put right.
+    told = [("set_cursor_item", held[21])]
+    assert click(21, 0, PICKUP, changed={21: None}, carried=(sword, 1, {**values, "kDamage": 4})) == told
+    assert click(21, 0, PICKUP, changed={21: (sword, 1, {k: v for k, v in values.items() if k != "kLore"})}) == [("container_set_slot", 21, held[21])]
+    assert click(21, 0, PICKUP, changed={21: None}, carried=(sword, 1, {**values, "kRepairCost": 1})) == told
+    assert click(21, 0, PICKUP, changed={21: (sword, 1, values, ("kRarity",))}) == [("container_set_slot", 21, held[21])]
+    assert click(21, 0, PICKUP, changed={21: None}, carried=(sword, 2, values)) == told
+    # ...and said as it is once more: silence.
+    assert click(21, 0, PICKUP, changed={21: (sword, 1, values)}, carried=None) == []
+
+
 # ----------------------------------------------------------------------------- chests, furnaces, crafting, TNT
 
 AIR = 0

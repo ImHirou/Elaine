@@ -1798,20 +1798,23 @@ struct SetCreativeModeSlot {
 };
 
 // HashedStack: what a client believes a slot holds after predicting its own click - item and
-// count in full, each component as a CRC32C of its value. Only the number of components is kept:
-// the server cannot compute those hashes yet, so a stack with components never counts as known.
+// count in full, each component as a CRC32C of its value (HashedPatchMap: item::matches_hashed
+// reads it, and compares). The patch is left in the packet's bytes, which outlive its handling.
 struct HashedStack {
     bool present = false;
     u32 item = 0;
     i32 count = 0;
-    u32 components = 0;    // added + removed entries
-    u32 highest_type = 0;  // the largest component type id among them
+    u32 components = 0;         // added + removed entries
+    u32 highest_type = 0;       // the largest component type id among them
+    const u8* patch = nullptr;  // HashedPatchMap.STREAM_CODEC: the map type -> hash, the set of removed types
+    u32 patch_len = 0;
     static HashedStack decode(Reader& r) {
         HashedStack h;
         h.present = r.boolean();
         if (!h.present) return h;
         h.item = r.varint();
         h.count = static_cast<i32>(r.varint());
+        h.patch = r.p;
         const u32 added = r.varint();  // map type -> int, at most 256
         if (added > 256) r.ok = false;
         for (u32 i = 0; i < added && r.ok; ++i) {
@@ -1822,6 +1825,7 @@ struct HashedStack {
         if (removed > 256) r.ok = false;
         for (u32 i = 0; i < removed && r.ok; ++i) h.highest_type = std::max(h.highest_type, r.varint());
         h.components = added + removed;
+        h.patch_len = static_cast<u32>(r.p - h.patch);
         return h;
     }
 };

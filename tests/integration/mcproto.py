@@ -1859,11 +1859,78 @@ def item_stack(item: int, count: int = 1, components: dict | None = None, remove
     return out
 
 
+# ---- HashOps (net.minecraft.util.HashOps over Guava's Hashing.crc32c()): what a client makes of a component
+# to say which value it holds without sending it. A Codec encodes the value into it, and every create* hashes a
+# tag byte and the value - numbers little-endian, a string as its UTF-16 units, a hash inside another as its four
+# bytes, lowest first. The value is spelled here as the Codec encodes it, with the classes a tag is spelled
+# with (nbt(), above) - but a bool is a boolean here and no byte: Codec.BOOL is not Codec.BYTE to HashOps. A
+# list is hashed element by element, whatever they are; a dict in the order of its entries' hashes.
+
+
+def _crc32c_table() -> list[int]:
+    table = []
+    for n in range(256):
+        for _ in range(8):
+            n = n >> 1 ^ 0x82F63B78 if n & 1 else n >> 1
+        table.append(n)
+    return table
+
+
+_CRC32C = _crc32c_table()
+
+
+def crc32c(data: bytes) -> int:
+    crc = 0xFFFFFFFF
+    for b in data:
+        crc = crc >> 8 ^ _CRC32C[(crc ^ b) & 0xFF]
+    return crc ^ 0xFFFFFFFF
+
+
+def hash_ops(v) -> int:
+    """The hash HashOps.CRC32C_INSTANCE makes of a value (above)."""
+    le = lambda h: struct.pack("<I", h)   # noqa: E731
+    if isinstance(v, bool):
+        return crc32c(bytes((13, v)))
+    if isinstance(v, Byte):
+        return crc32c(struct.pack("<Bb", 6, v))
+    if isinstance(v, Short):
+        return crc32c(struct.pack("<Bh", 7, v))
+    if isinstance(v, Long):
+        return crc32c(struct.pack("<Bq", 9, v))
+    if isinstance(v, int):
+        return crc32c(struct.pack("<Bi", 8, v))
+    if isinstance(v, Float):
+        return crc32c(struct.pack("<Bf", 10, v))
+    if isinstance(v, float):
+        return crc32c(struct.pack("<Bd", 11, v))
+    if isinstance(v, str):
+        units = v.encode("utf-16-le", "surrogatepass")
+        return crc32c(struct.pack("<Bi", 12, len(units) // 2) + units)
+    if isinstance(v, ByteArray):
+        return crc32c(b"\x0e" + bytes(b & 0xFF for b in v) + b"\x0f")
+    if isinstance(v, IntArray):
+        return crc32c(b"\x10" + b"".join(struct.pack("<i", i) for i in v) + b"\x11")
+    if isinstance(v, LongArray):
+        return crc32c(b"\x12" + b"".join(struct.pack("<q", i) for i in v) + b"\x13")
+    if isinstance(v, (list, tuple)):
+        return crc32c(b"\x04" + b"".join(le(hash_ops(e)) for e in v) + b"\x05")
+    if isinstance(v, dict):
+        entries = sorted((hash_ops(k), hash_ops(e)) for k, e in v.items())
+        return crc32c(b"\x02" + b"".join(le(k) + le(e) for k, e in entries) + b"\x03")
+    raise TypeError(f"no HashOps value: {v!r}")
+
+
 def hashed_stack(stack) -> bytes:
-    """HashedStack as container_click carries it, for a stack without components: (item, count) or None."""
+    """HashedStack as container_click carries it: None, (item, count), or (item, count, components, removed) -
+    `components` maps a component's name ("kDamage") to its value as its Codec encodes it (hash_ops: the client
+    sends the hash) or to the hash itself as bytes; `removed` names the components taken away."""
     if stack is None:
         return b"\x00"
-    return b"\x01" + varint(stack[0]) + varint(stack[1]) + varint(0) + varint(0)
+    item, count, components, removed = (*stack, {}, ())[:4]
+    out = b"\x01" + varint(item) + varint(count) + varint(len(components))
+    for name, value in components.items():
+        out += varint(COMPONENT[name]) + (value if isinstance(value, bytes) else struct.pack(">I", hash_ops(value)))
+    return out + varint(len(removed)) + b"".join(varint(COMPONENT[name]) for name in removed)
 
 
 def interact(entity_id: int, hand: int = 0, secondary: bool = False) -> bytes:

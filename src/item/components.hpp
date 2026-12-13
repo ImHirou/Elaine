@@ -69,6 +69,8 @@ class Patches {
         u16 type;
         bool removed;  // "!type": the item's default is taken away; no value
         u32 off, len;  // the value, inside the patch's wire bytes
+        u32 hash = 0;  // what HashOps makes of the value (item/codec.hpp: value_hash), once it was asked for
+        bool hashed = false;
     };
     enum class State : u8 { kInherit, kSet, kRemoved };
     struct Found {
@@ -96,6 +98,13 @@ class Patches {
     std::span<const u8> wire(PatchId id) const { return {slots_[id]->wire(), slots_[id]->wire_len}; }
     std::span<const Entry> entries(PatchId id) const { return {slots_[id]->index(), slots_[id]->entries}; }
     Found find(PatchId id, u32 type) const;
+
+    // Where value_hash keeps its answer: a patch never changes, and a click asks again and again.
+    void keep_hash(PatchId id, u32 entry, u32 hash) {
+        Entry& e = slots_[id]->index()[entry];
+        e.hash = hash;
+        e.hashed = true;
+    }
 
     u32 live() const { return live_; }  // distinct patches held by at least one stack
 

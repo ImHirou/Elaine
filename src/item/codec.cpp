@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/codec.hpp"
 
+#include <nmmintrin.h>
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -135,12 +137,37 @@ Stored take_tag(Reader& in) {
 }
 std::string_view take_str(Reader& in) { return in.str(~0u); }
 
+// A tag says less than the Codec that wrote it: a boolean is a byte in it, a list of different
+// things a list of wrappers. Who hashes a value as HashOps would (hash_payload, below) has to know
+// the difference, so `to` writes for it - while this is set - what no tag has:
+//   kRealByte    a byte that is one (Codec.BYTE); every other byte is a boolean (Codec.BOOL)
+//   kPassedOn    on a type: a tag that is passed on as it is (Codec.PASSTHROUGH: custom_data, the
+//                data of an entity) - all of its bytes are bytes
+//   kMixedList   as a list's element type: every element comes with its type, none is wrapped
+bool hash_form = false;
+constexpr u8 kRealByte = 0x41, kMixedList = 0x42, kPassedOn = 0x80;
+
+nbt::Type passed_on(nbt::Type t) { return hash_form ? static_cast<nbt::Type>(t | kPassedOn) : t; }
+// ExtraCodecs.UNSIGNED_BYTE
+void put_real_byte(nbt::Writer& w, std::string_view name, u32 v) {
+    w.entry(hash_form ? static_cast<nbt::Type>(kRealByte) : nbt::kByte, name);
+    w.put_byte(static_cast<i8>(v));
+}
+
 // A list of tags as ListTag.write writes it: of their one type, or - if they differ - of
 // compounds, with what is not one wrapped as {"": x}. (A text component is never a compound
 // that only holds a "", so none of them is taken for such a wrapper.)
 void put_tags(nbt::Writer& w, std::string_view name, std::span<const Stored> tags) {
     nbt::Type of = nbt::kEnd;
     for (const Stored& t : tags) of = of == nbt::kEnd || of == t.type ? t.type : nbt::kCompound;
+    if (hash_form) {
+        w.begin_list(name, static_cast<nbt::Type>(kMixedList), static_cast<u32>(tags.size()));
+        for (const Stored& t : tags) {
+            w.put_byte(static_cast<i8>(t.type));
+            w.put_raw(t.payload);
+        }
+        return;
+    }
     w.begin_list(name, of, static_cast<u32>(tags.size()));
     for (const Stored& t : tags) {
         if (of == nbt::kCompound && t.type != nbt::kCompound) {
@@ -696,7 +723,7 @@ void effect_details_to(Reader& in, nbt::Writer& w) {
     const u32 amplifier = in.varint();
     const i32 duration = static_cast<i32>(in.varint());
     const bool ambient = in.u8v(), particles = in.u8v(), icon = in.u8v(), hidden = in.u8v();
-    if (amplifier != 0) w.put_byte("amplifier", static_cast<i8>(amplifier));
+    if (amplifier != 0) put_real_byte(w, "amplifier", amplifier);
     if (duration != 0) w.put_int("duration", duration);
     if (ambient) w.put_byte("ambient", 1);
     if (!particles) w.put_byte("show_particles", 0);
@@ -1284,11 +1311,15 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
     }
     switch (type) {
         case component::kCustomName:
-        case component::kItemName:
+        case component::kItemName: {
+            const Stored t = take_tag(in);
+            w.put_raw(name, t.type, t.payload);
+            break;
+        }
         case component::kCustomData:
         case component::kBucketEntityData: {
             const Stored t = take_tag(in);
-            w.put_raw(name, t.type, t.payload);
+            w.put_raw(name, passed_on(t.type), t.payload);
             break;
         }
         case component::kLore: {
@@ -1299,7 +1330,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
         }
         case component::kEntityData:
         case component::kBlockEntityData:
-            w.entry(nbt::kCompound, name);
+            w.entry(passed_on(nbt::kCompound), name);
             typed_data_to(in, w, type == component::kEntityData);
             w.end_compound();
             break;
@@ -1434,7 +1465,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             break;
         case component::kFireworks: {
             w.begin_compound(name);
-            if (const u32 flight = in.varint()) w.put_byte("flight_duration", static_cast<i8>(flight));
+            if (const u32 flight = in.varint()) put_real_byte(w, "flight_duration", flight);
             if (const u32 n = in.varint()) {
                 w.begin_list("explosions", nbt::kCompound, n);
                 for (u32 i = 0; i < n; ++i) {
@@ -1512,7 +1543,7 @@ void to(u32 type, Reader& in, nbt::Writer& w, std::string_view name) {
             const u32 n = in.varint();
             w.begin_list(name, n ? nbt::kCompound : nbt::kEnd, n);
             for (u32 i = 0; i < n; ++i) {
-                w.begin_compound("entity_data");
+                w.entry(passed_on(nbt::kCompound), "entity_data");
                 typed_data_to(in, w, true);
                 w.end_compound();
                 w.put_int("ticks_in_hive", static_cast<i32>(in.varint()));
@@ -1662,6 +1693,217 @@ Verdict value_from_nbt(u32 type, Tag value, base::ByteBuf& out) {
 void value_to_nbt(u32 type, std::span<const u8> value, nbt::Writer& w, std::string_view name) {
     Reader in(value);
     to(type, in, w, name);
+}
+
+// ---------------------------------------------------------------------------- HashOps
+//
+// HashOps.CRC32C_INSTANCE is a DynamicOps whose values are hashes: a Codec that encodes into it
+// hashes what it would have written. Guava's hasher takes numbers little-endian, a string as its
+// UTF-16 units, and a hash that goes into another as its four bytes, lowest first.
+
+namespace {
+
+struct Crc {
+    u32 c = ~0u;  // CRC-32C is what the processor's instruction computes
+    Crc& u8v(u8 v) {
+        c = _mm_crc32_u8(c, v);
+        return *this;
+    }
+    Crc& le16(u16 v) {
+        c = _mm_crc32_u16(c, v);
+        return *this;
+    }
+    Crc& le32(u32 v) {
+        c = _mm_crc32_u32(c, v);
+        return *this;
+    }
+    Crc& le64(u64 v) {
+        c = static_cast<u32>(_mm_crc32_u64(c, v));
+        return *this;
+    }
+    u32 done() const { return ~c; }
+};
+
+// HashOps.createString: the length in UTF-16 units, then the units. Modified UTF-8 is those
+// units one by one, in one to three bytes each.
+u32 hash_string(std::string_view mutf8) {
+    Crc h;
+    h.u8v(12).le32(nbt::utf16_length(mutf8));
+    for (usize i = 0; i < mutf8.size();) {
+        const u8 b = static_cast<u8>(mutf8[i]);
+        const auto next = [&](usize k) { return i + k < mutf8.size() ? static_cast<u8>(mutf8[i + k]) & 0x3fu : 0u; };
+        if (b < 0x80) {
+            h.le16(b);
+            i += 1;
+        } else if ((b & 0xe0) == 0xc0) {
+            h.le16(static_cast<u16>((b & 0x1fu) << 6 | next(1)));
+            i += 2;
+        } else {
+            h.le16(static_cast<u16>((b & 0x0fu) << 12 | next(1) << 6 | next(2)));
+            i += 3;
+        }
+    }
+    return h.done();
+}
+
+u32 hash_payload(u8 type, const u8*& p, bool passed);
+
+// A compound from its first entry on. HashOps.hashMap: the entries in the order of their hashes,
+// key first, as unsigned numbers (HashCode.padToLong) - whatever order they were written in.
+u32 hash_compound(const u8*& p, bool passed) {
+    std::vector<std::pair<u32, u32>> entries;
+    while (const u8 type = *p++) {
+        const u16 len = load_be16(p);
+        const u32 key = hash_string({reinterpret_cast<const char*>(p + 2), len});
+        p += 2 + len;
+        entries.emplace_back(key, hash_payload(type, p, passed));
+    }
+    std::sort(entries.begin(), entries.end());
+    Crc h;
+    h.u8v(2);
+    for (const auto& [key, value] : entries) h.le32(key).le32(value);
+    return h.u8v(3).done();
+}
+
+// What HashOps makes of one tag, as the Codec that wrote it would have had it made (`passed`:
+// as NbtOps.convertTo has it made, type for type). `p` is left behind the payload.
+u32 hash_payload(u8 type, const u8*& p, bool passed) {
+    if (type & kPassedOn) {
+        passed = true;
+        type &= static_cast<u8>(~kPassedOn);
+    }
+    Crc h;
+    switch (type) {
+        case nbt::kByte:
+            if (!passed) return h.u8v(13).u8v(*p++ != 0).done();  // createBoolean
+            [[fallthrough]];
+        case kRealByte: return h.u8v(6).u8v(*p++).done();
+        case nbt::kShort: p += 2; return h.u8v(7).le16(load_be16(p - 2)).done();
+        case nbt::kInt:
+        case nbt::kFloat: p += 4; return h.u8v(type == nbt::kInt ? 8 : 10).le32(load_be32(p - 4)).done();
+        case nbt::kLong:
+        case nbt::kDouble: p += 8; return h.u8v(type == nbt::kLong ? 9 : 11).le64(load_be64(p - 8)).done();
+        case nbt::kString: {
+            const u16 len = load_be16(p);
+            p += 2 + len;
+            return hash_string({reinterpret_cast<const char*>(p - len), len});
+        }
+        case nbt::kByteArray: {
+            h.u8v(14);
+            for (u32 n = load_be32(p), i = 0; i < n; ++i) h.u8v(p[4 + i]);
+            p += 4 + load_be32(p);
+            return h.u8v(15).done();
+        }
+        case nbt::kIntArray: {
+            const u32 n = load_be32(p);
+            h.u8v(16);
+            for (u32 i = 0; i < n; ++i) h.le32(load_be32(p + 4 + 4 * i));
+            p += 4 + 4 * static_cast<usize>(n);
+            return h.u8v(17).done();
+        }
+        case nbt::kLongArray: {
+            const u32 n = load_be32(p);
+            h.u8v(18);
+            for (u32 i = 0; i < n; ++i) h.le64(load_be64(p + 4 + 8 * i));
+            p += 4 + 8 * static_cast<usize>(n);
+            return h.u8v(19).done();
+        }
+        case nbt::kList: {
+            const u8 of = *p;
+            const u32 n = load_be32(p + 1);
+            p += 5;
+            h.u8v(4);
+            for (u32 i = 0; i < n; ++i) {
+                if (of == kMixedList) {
+                    const u8 own = *p++;
+                    h.le32(hash_payload(own, p, passed));
+                } else if (of == nbt::kCompound && p[0] != nbt::kEnd && load_be16(p + 1) == 0) {
+                    // ListTag: {"": x} is how x travels in a list of compounds, and is x again once read.
+                    const u8* q = p + 3;
+                    const u32 inner = hash_payload(p[0], q, passed);
+                    if (*q == nbt::kEnd) {
+                        p = q + 1;
+                        h.le32(inner);
+                    } else {
+                        h.le32(hash_compound(p, passed));
+                    }
+                } else {
+                    h.le32(hash_payload(of, p, passed));
+                }
+            }
+            return h.u8v(5).done();
+        }
+        case nbt::kCompound: return hash_compound(p, passed);
+        default: return h.u8v(1).done();  // HashOps.empty
+    }
+}
+
+}  // namespace
+
+u32 hash_tag(std::span<const u8> tag) {
+    const u8* p = tag.data() + 1;
+    return hash_payload(tag[0], p, false);
+}
+
+bool value_hash(u32 type, std::span<const u8> value, u32& hash) {
+    if (!has_codec(type)) return false;  // (vanilla throws: TypedDataComponent.encodeValue has no codec to ask)
+    static base::ByteBuf tag;
+    tag.clear();
+    nbt::Writer w(tag);
+    Reader in(value);
+    hash_form = true;
+    to(type, in, w, {});  // the type, an empty name, the payload
+    hash_form = false;
+    const u8* p = tag.data + 3;
+    hash = hash_payload(tag.data[0], p, false);
+    return true;
+}
+
+bool matches_hashed(const ItemStack& stack, std::span<const u8> hashed, u32* differs) {
+    // (What a client sends is a HashMap and a HashSet: a type named twice counts once, its last hash.)
+    u32 want[component::kCount];
+    bool added[component::kCount] = {}, removed[component::kCount] = {};
+    u32 added_count = 0, removed_count = 0;
+    Reader r(hashed);
+    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
+        const u32 type = r.varint(), hash = r.be32();
+        if (type >= component::kCount) return false;
+        added_count += !added[type];
+        added[type] = true;
+        want[type] = hash;
+    }
+    for (u32 n = r.varint(); n > 0 && r.ok; --n) {
+        const u32 type = r.varint();
+        if (type >= component::kCount) return false;
+        removed_count += !removed[type];
+        removed[type] = true;
+    }
+    if (!r.ok) return false;
+    Patches& store = patches();
+    const std::span<const Patches::Entry> entries =
+        stack.patch() ? store.entries(stack.patch()) : std::span<const Patches::Entry>{};
+    u32 own_removed = 0;
+    for (const Patches::Entry& e : entries) {
+        own_removed += e.removed;
+        if (e.removed ? !removed[e.type] : !added[e.type]) return false;
+    }
+    if (own_removed != removed_count || entries.size() - own_removed != added_count) return false;
+    if (entries.empty()) return true;
+    const std::span<const u8> wire = store.wire(stack.patch());
+    for (u32 i = 0; i < entries.size(); ++i) {
+        const Patches::Entry& e = entries[i];
+        if (e.removed) continue;
+        u32 hash = e.hash;
+        if (!e.hashed) {
+            if (!value_hash(e.type, wire.subspan(e.off, e.len), hash)) return false;
+            store.keep_hash(stack.patch(), i, hash);
+        }
+        if (hash != want[e.type]) {
+            if (differs) *differs = e.type;
+            return false;
+        }
+    }
+    return true;
 }
 
 Verdict patch_from_nbt(Tag components, PatchId& out, bool partial) {
