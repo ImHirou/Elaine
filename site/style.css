@@ -330,23 +330,279 @@ li::before {
     max-width: none;
 }
 
-/* Roadmap: how far a counted item is. */
+.hero .note {
+    margin-top: 28px;
+}
+
+/* Roadmap (the lists roadmap.py writes): an area in progress is a row - its name, a bar of how far it is, what is
+   done in part hatched after what is done, its count and how many are done in part. On a narrow screen the counts
+   stand over and beside the bar, in a column of their own so that every bar is as long. */
+.wide {
+    margin-top: 28px;
+}
+
+.progress {
+    margin: 12px 0 0;
+}
+
+.progress li {
+    display: grid;
+    grid-template-columns: 15ch minmax(0, 1fr) 9ch 11ch;
+    column-gap: 16px;
+    align-items: center;
+    padding: 1px 0;
+}
+
+.progress .n,
+.progress .p {
+    text-align: right;
+}
+
+.progress .p {
+    color: var(--muted);
+}
+
+.progress li::before {
+    content: none;
+}
+
 .bar {
-    display: block;
-    height: 6px;
-    margin: 2px 0 8px;
+    display: flex;
+    height: 8px;
     background: var(--edge);
 }
 
-.bar i {
+.bar i,
+.bar b {
     display: block;
     height: 100%;
     background: var(--c);
 }
 
+.bar b,
+.legend.bars .part::before {
+    background: repeating-linear-gradient(90deg, var(--c) 0 2px, transparent 2px 4px);
+}
+
 .n {
     float: right;
     color: var(--muted);
+}
+
+.progress .n {
+    float: none;
+    color: var(--text);
+}
+
+/* The key of the bars: a piece of each kind of bar. */
+.legend.bars span {
+    display: inline-block;
+    padding-left: 24px;
+    white-space: nowrap;
+}
+
+.legend.bars span::before {
+    top: 7px;
+    width: 16px;
+    height: 8px;
+    border: 0;
+}
+
+.legend.bars .on::before {
+    background: var(--c);
+}
+
+.legend.bars .off::before {
+    background: var(--edge);
+}
+
+.card .why {
+    display: block;
+    color: var(--muted);
+}
+
+/* What was done lately: the day, the area, what. */
+.recent li {
+    display: grid;
+    grid-template-columns: 12ch 15ch minmax(0, 1fr);
+    column-gap: 16px;
+    padding: 6px 0;
+    border-bottom: 2px solid var(--edge);
+}
+
+.recent li::before {
+    content: none;
+}
+
+.recent time {
+    color: var(--muted);
+}
+
+@media (max-width: 640px) {
+    .progress li {
+        grid-template-columns: minmax(0, 1fr) 11ch;
+        column-gap: 12px;
+        padding-bottom: 6px;
+    }
+
+    .progress li > a {
+        grid-area: 1 / 1;
+    }
+
+    .progress .n {
+        grid-area: 1 / 2;
+    }
+
+    .progress .bar {
+        grid-area: 2 / 1;
+    }
+
+    .progress .p {
+        grid-area: 2 / 2;
+    }
+
+    .recent li {
+        grid-template-columns: 12ch minmax(0, 1fr);
+    }
+
+    .recent li > span:last-child {
+        grid-column: 1 / -1;
+    }
+}
+
+/* Design: the threads and the rings between them, and a tick's steps. On a narrow screen the boxes stand in a column,
+   joined by lines; on a wide one the players, the reactors and the tick thread are a row, and the workers hang under
+   the tick thread. */
+.flow {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 20px;
+}
+
+.link {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 56px;
+    line-height: 1.25;
+}
+
+.link::before {
+    content: "";
+    position: absolute;
+    top: 6px;
+    bottom: 6px;
+    left: 50%;
+    border-left: 2px dashed var(--edge-light);
+}
+
+.link span {
+    position: relative;
+    margin-left: calc(50% + 12px);
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.steps {
+    margin-top: 28px;
+}
+
+.steps ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+}
+
+.steps li {
+    counter-increment: step;
+    padding-left: 3ch;
+    color: var(--muted);
+}
+
+.steps li::before {
+    content: counter(step) ".";
+    top: 0;
+    width: auto;
+    height: auto;
+    left: 0;
+    background: none;
+    color: var(--c);
+}
+
+.steps b {
+    font-weight: normal;
+    color: #fff;
+}
+
+@media (min-width: 900px) {
+    .flow {
+        grid-template-columns: minmax(0, 1fr) 12ch minmax(0, 1.4fr) 12ch minmax(0, 1.4fr);
+        grid-template-rows: auto 64px auto;
+    }
+
+    .flow > :nth-child(1) {
+        grid-area: 1 / 1;
+    }
+
+    .flow > :nth-child(2) {
+        grid-area: 1 / 2;
+    }
+
+    .flow > :nth-child(3) {
+        grid-area: 1 / 3;
+    }
+
+    .flow > :nth-child(4) {
+        grid-area: 1 / 4;
+    }
+
+    .flow > :nth-child(5) {
+        grid-area: 1 / 5;
+    }
+
+    .flow > :nth-child(6) {
+        grid-area: 2 / 5;
+    }
+
+    .flow > :nth-child(7) {
+        grid-area: 3 / 5;
+    }
+
+    /* A tick's steps fill the corner under the players and the reactors. */
+    .flow > .steps {
+        grid-area: 2 / 1 / 4 / 4;
+        margin: 28px 0 0;
+        align-self: end;
+    }
+
+    .link:not(.down) {
+        min-height: 0;
+        justify-content: center;
+    }
+
+    .link:not(.down) span {
+        margin: 0 0 36px;
+    }
+
+    .link:not(.down)::before {
+        top: 50%;
+        bottom: auto;
+        left: 4px;
+        right: 4px;
+        border-left: 0;
+        border-top: 2px dashed var(--edge-light);
+    }
+}
+
+/* FAQ: a question, and its answer under it. */
+.faq h2 {
+    font-size: 18px;
+    margin: 32px 0 8px;
+}
+
+.faq code {
+    white-space: nowrap;
 }
 
 code,

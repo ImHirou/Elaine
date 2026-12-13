@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 name: Site
 
-# site/ is published as it is: plain HTML and CSS, nothing to build.
+# site/ is published as it is - plain HTML, CSS and scripts, nothing to build - but for one line: the
+# `<!-- published -->` in every page's footer becomes the commit the pages were published from.
 on:
   push:
     branches: [master]
@@ -27,6 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Stamp the pages with their commit
+        run: |
+          day=$(git log -1 --format=%cd --date=format:'%-d %B %Y')
+          link="<a href=\"https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}\">${GITHUB_SHA::7}</a>"
+          sed -i "s|<!-- published -->|<p>Published from ${link}, ${day}.</p>|" site/*.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

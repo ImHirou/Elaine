@@ -20,6 +20,7 @@
                 <a href="roadmap.html">Roadmap</a>
                 <a href="start.html">Get started</a>
                 <a href="design.html" aria-current="page">Design</a>
+                <a href="faq.html">FAQ</a>
                 <a href="contribute.html">Contribute</a>
             </nav>
             <div class="out">
@@ -31,6 +32,43 @@
     <main>
         <h1>Design</h1>
         <p class="lead">Performance is the product. When speed and elegance disagree, speed wins.</p>
+        <h2>How the threads meet</h2>
+        <div class="flow">
+            <div class="card c1">
+                <h3>Players</h3>
+                <p>Unmodified 26.3 clients.</p>
+            </div>
+            <div class="link"><span>TCP</span></div>
+            <div class="card c2">
+                <h3>net-1 … net-N</h3>
+                <p>One io_uring each. They own the sockets: what comes in is decrypted, split and inflated here, and
+                    what goes out is sent from here.</p>
+            </div>
+            <div class="link"><span>SPSC rings</span></div>
+            <div class="card c3">
+                <h3>Tick thread</h3>
+                <p>Owns all game state. Twenty times a second it reads the rings, runs the world in vanilla's order and
+                    writes one buffer per player.</p>
+            </div>
+            <div class="link down"><span>SPSC rings</span></div>
+            <div class="card c1">
+                <h3>work-1 … work-N</h3>
+                <p>Do what would hold up a tick: reading and writing region files, compressing, generating. Each is
+                    handed a whole thing and hands a whole thing back.</p>
+            </div>
+            <div class="card c2 steps">
+                <h3>One tick</h3>
+                <ol>
+                    <li><b>Read</b> the packets every reactor put in its ring since the last tick.</li>
+                    <li><b>Simulate</b> blocks, entities and players, in vanilla's order.</li>
+                    <li><b>Write</b> each player's packets into that player's one buffer. What many see is encoded once
+                        and copied.</li>
+                    <li><b>Encrypt</b> every buffer in one batch, eight streams interleaved.</li>
+                    <li><b>Send</b> each buffer to its reactor: one send per player per tick.</li>
+                </ol>
+            </div>
+        </div>
+        <h2>The rules</h2>
         <div class="grid">
             <div class="card c1">
                 <h3>Three kinds of threads</h3>
@@ -70,6 +108,7 @@
         <div>
             <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
             <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+            <!-- published -->
         </div>
     </footer>
 </body>

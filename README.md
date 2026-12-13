@@ -16,29 +16,33 @@ is compared with a real vanilla server before it is called done.
 
 ## Roadmap
 
-| ✅ Done                 | 🚧 In progress          | ⬜ Planned            |
-| ---------------------- | ---------------------- | -------------------- |
-| Protocol 26.3          | Blocks (1278/1286)     | Nether               |
-| Encryption             | Items (279/529)        | The End              |
-| Chunks & light         | Commands (36)          | Vehicles             |
-| World saving           | Block entities (41/49) | Advancements         |
-| Anvil worldtype import | Enchantments (32/43)   | Secure chat          |
-| Physics                | Projectiles (5/14)     | Lua plugins          |
-| Entity tracking        | Weather (11/15)        | Proxy support        |
-| Inventory              | Mobs (0/90)            | Whitelist & bans     |
-| Fluids                 |                        | RCON                 |
-| Game modes             |                        |                      |
-| Combat                 |                        |                      |
-| Mob effects            |                        |                      |
-| Attributes             |                        |                      |
-| Day & night            |                        |                      |
-| Chat                   |                        |                      |
-| Terrain generation     |                        |                      |
-| Experience             |                        |                      |
-| Redstone               |                        |                      |
-| Health & hunger        |                        |                      |
-| Enchanting             |                        |                      |
-| Recipes                |                        |                      |
+<!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
+
+| ✅ Done                 | 🚧 In progress                     | 🔜 Next   | ⬜ Later                               |
+| ---------------------- | --------------------------------- | -------- | ------------------------------------- |
+| Protocol 26.3          | Blocks (1278/1286)                | Nether   | Villagers & trading                   |
+| Encryption             | Items (279/529, 130 in part)      | The End  | Item frames, paintings & armor stands |
+| Chunks & light         | Commands (36/89)                  | Vehicles | Advancements & statistics             |
+| World saving           | Block entities (41/49, 1 in part) | Fishing  | Scoreboards, teams & boss bars        |
+| Anvil worldtype import | Enchantments (32/43, 2 in part)   |          | World border                          |
+| Physics                | Projectiles (5/14, 3 in part)     |          | Movement checks                       |
+| Entity tracking        | Weather (11/15)                   |          | Whitelist & bans                      |
+| Inventory              | Mobs (0/90, 9 in part)            |          | RCON                                  |
+| Fluids                 |                                   |          | Proxy support                         |
+| Game modes             |                                   |          | Secure chat                           |
+| Combat                 |                                   |          | 500 players in online mode            |
+| Mob effects            |                                   |          | Lua plugins                           |
+| Attributes             |                                   |          |                                       |
+| Day & night            |                                   |          |                                       |
+| Chat                   |                                   |          |                                       |
+| Terrain generation     |                                   |          |                                       |
+| Experience             |                                   |          |                                       |
+| Redstone               |                                   |          |                                       |
+| Health & hunger        |                                   |          |                                       |
+| Enchanting             |                                   |          |                                       |
+| Recipes                |                                   |          |                                       |
+
+<!-- End of what roadmap.py writes. -->
 
 Block by block: [docs/blocks-roadmap.md](docs/blocks-roadmap.md). The areas in progress, with what is missing in each: the
 [website's roadmap](https://imhirou.github.io/Elaine/roadmap.html).

@@ -51,7 +51,7 @@
         if (title) {
             const t = tally(rows);
             const h = el("h2", "", title);
-            h.append(el("small", "", `${t.done}/${t.of}`));
+            h.append(el("small", "", `${t.done}/${t.of}` + (t.half ? ` · ${t.half} in part` : "")));
             section.append(h);
         }
         // Parts with nothing to say of what is missing go in columns, as the Blocks page has them.

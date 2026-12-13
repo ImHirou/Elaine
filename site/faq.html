@@ -1,0 +1,105 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>FAQ - Elaine</title>
+    <meta name="description" content="What people ask first about Elaine: versions, plugins, worlds, platforms, speed.">
+    <meta name="theme-color" content="#0d0f14">
+    <link rel="icon" href="logo.svg" type="image/svg+xml">
+    <link rel="preload" href="fonts/Monocraft.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="top">
+        <div class="top-in">
+            <a class="brand" href="index.html"><img src="logo.svg" alt="" width="32" height="32">Elaine</a>
+            <nav>
+                <a href="index.html">Home</a>
+                <a href="roadmap.html">Roadmap</a>
+                <a href="start.html">Get started</a>
+                <a href="design.html">Design</a>
+                <a href="faq.html" aria-current="page">FAQ</a>
+                <a href="contribute.html">Contribute</a>
+            </nav>
+            <div class="out">
+                <a href="https://github.com/ImHirou/Elaine">GitHub</a>
+                <a href="https://ko-fi.com/mcelaine">Ko-fi</a>
+            </div>
+        </div>
+    </header>
+    <main class="faq">
+        <h1>FAQ</h1>
+        <p class="lead">What people ask first.</p>
+
+        <h2>Can I run a server on it now?</h2>
+        <p>Not a public one yet. A vanilla 26.3 client can join it and play, but parts of the game are still missing:
+            <a href="roadmap.html">the roadmap</a> says which, area by area.</p>
+
+        <h2>Which Minecraft version does it support?</h2>
+        <p>Java Edition 26.3, and only that one. The server follows one version at a time: when Mojang releases the
+            next, the server moves to it.</p>
+
+        <h2>Can Bedrock players join?</h2>
+        <p>No. Bedrock is not a goal, and neither are several client versions at once.</p>
+
+        <h2>Will my Paper plugins or Fabric mods work?</h2>
+        <p>No. Bukkit, Spigot and Paper plugins need the Java server they were written for, and so do the server
+            halves of Fabric and Forge mods. Plugins are planned in Lua (LuaJIT), running on the tick thread beside the
+            game.</p>
+
+        <h2>Can I bring my world?</h2>
+        <p>Yes. A vanilla 26.3 world put in <code>./world</code> is converted to the server's own format once, when the
+            server starts. Its players - their inventories and where they stood - are not brought over yet, and there
+            is no way back to vanilla's format yet. A world of an older version has to be opened in vanilla 26.3
+            first.</p>
+
+        <h2>What does it run on?</h2>
+        <p>Linux 6.0 or newer on x86-64 is what it is built, tested and measured on. Windows 10 or newer runs it, with
+            one network thread and no claims of speed. The processor needs AVX2 and AES-NI. Not macOS, not ARM.</p>
+
+        <h2>How fast is it?</h2>
+        <p>From launch to a player in the world takes about a tenth of a second, and a server nobody has joined holds
+            20 MB - against vanilla's 14 seconds and 640 MB (<a href="index.html">the home page</a> says how that was
+            measured). The goal is 500 players on one
+            machine. Full benchmarks come when more of the game is there: a server that does less is faster for free,
+            and that would not be a fair comparison.</p>
+
+        <h2>Online or offline mode?</h2>
+        <p>Both. With <code>online-mode=true</code>, the default as in vanilla, players are checked with Mojang and
+            the connection is encrypted; with <code>online-mode=false</code>, neither.</p>
+
+        <h2>Is there any of Mojang's code in it?</h2>
+        <p>No. It is written from scratch. The install script downloads Mojang's server jar under
+            <a href="https://aka.ms/MinecraftEULA">Mojang's terms</a>, and the tables the server needs - ids, block
+            states, recipes - are generated from it on your machine. None of it is in the repository.</p>
+
+        <h2>How do you know it behaves like vanilla?</h2>
+        <p>Packet layouts and ids are read from the official jar, never from a wiki. Behaviour is compared with a
+            vanilla server running beside it: the same steps on both, counted in ticks, and every difference is a bug.
+            <a href="design.html">Design</a> says more.</p>
+
+        <h2>Why C++?</h2>
+        <p>Performance is the product. The server lays out its own memory, uses SIMD and io_uring, and has no garbage
+            collector to pause it.</p>
+
+        <h2>What is the licence?</h2>
+        <p>GPL-3.0-or-later, with an additional permission (<a
+            href="https://github.com/ImHirou/Elaine/blob/master/PLUGIN-EXCEPTION">PLUGIN-EXCEPTION</a>): a plugin that
+            uses only the plugin interface may be under any licence.</p>
+
+        <h2>How can I help?</h2>
+        <p>Run it and tell us what differs from vanilla in <a href="https://github.com/ImHirou/Elaine/issues">an
+            issue</a>, take a block or a command from <a href="contribute.html">Contribute</a>, or support the project
+            on <a href="https://ko-fi.com/mcelaine">Ko-fi</a>.</p>
+    </main>
+    <footer>
+        <div>
+            <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+            <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+            <!-- published -->
+        </div>
+    </footer>
+</body>
+</html>

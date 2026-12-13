@@ -20,6 +20,7 @@
                 <a href="roadmap.html" aria-current="page">Roadmap</a>
                 <a href="start.html">Get started</a>
                 <a href="design.html">Design</a>
+                <a href="faq.html">FAQ</a>
                 <a href="contribute.html">Contribute</a>
             </nav>
             <div class="out">
@@ -30,10 +31,27 @@
     </header>
     <main>
         <h1>Roadmap</h1>
-        <p class="lead">Minecraft 26.3. A link leads to what is done in an area and what is not yet.</p>
+        <p class="lead">Minecraft 26.3. The goal: 500 players on one machine, and a client that cannot tell it from
+            vanilla. A link leads to what is done in an area and what is not yet.</p>
+        <!-- Written by tools/mcgen/roadmap.py from tools/mcgen/site_areas.py: change those, not this. -->
+        <div class="card c2 wide">
+            <h3>In progress <small>8</small></h3>
+            <p class="legend bars"><span class="on">done</span><span class="part">in part</span><span class="off">not yet</span></p>
+            <ul class="progress">
+                <li><a href="blocks.html">Blocks</a><span class="bar"><i style="width:99.4%"></i></span><span class="n">1278/1286</span></li>
+                <li><a href="items.html">Items</a><span class="bar"><i style="width:52.7%"></i><b style="width:24.6%"></b></span><span class="n">279/529</span><span class="p">130 in part</span></li>
+                <li><a href="commands.html">Commands</a><span class="bar"><i style="width:40.4%"></i></span><span class="n">36/89</span></li>
+                <li><a href="area.html?a=blockentities">Block entities</a><span class="bar"><i style="width:83.7%"></i><b style="width:2%"></b></span><span class="n">41/49</span><span class="p">1 in part</span></li>
+                <li><a href="area.html?a=enchantments">Enchantments</a><span class="bar"><i style="width:74.4%"></i><b style="width:4.7%"></b></span><span class="n">32/43</span><span class="p">2 in part</span></li>
+                <li><a href="area.html?a=projectiles">Projectiles</a><span class="bar"><i style="width:35.7%"></i><b style="width:21.4%"></b></span><span class="n">5/14</span><span class="p">3 in part</span></li>
+                <li><a href="area.html?a=weather">Weather</a><span class="bar"><i style="width:73.3%"></i></span><span class="n">11/15</span></li>
+                <li><a href="area.html?a=mobs">Mobs</a><span class="bar"><i style="width:0%"></i><b style="width:10%"></b></span><span class="n">0/90</span><span class="p">9 in part</span></li>
+            </ul>
+        </div>
         <div class="grid">
             <div class="card c1">
                 <h3>Done <small>21</small></h3>
+                <p>Each was compared with a vanilla server before it was called done.</p>
                 <ul>
                     <li>Protocol 26.3</li>
                     <li>Encryption</li>
@@ -58,34 +76,44 @@
                     <li>Recipes</li>
                 </ul>
             </div>
-            <div class="card c2">
-                <h3>In progress <small>8</small></h3>
-                <ul>
-                    <li><a href="blocks.html">Blocks</a> <span class="n">1278/1286</span><span class="bar"><i style="width:99%"></i></span></li>
-                    <li><a href="items.html">Items</a> <span class="n">279/529</span><span class="bar"><i style="width:53%"></i></span></li>
-                    <li><a href="commands.html">Commands</a> <span class="n">36</span></li>
-                    <li><a href="area.html?a=blockentities">Block entities</a> <span class="n">41/49</span><span class="bar"><i style="width:84%"></i></span></li>
-                    <li><a href="area.html?a=enchantments">Enchantments</a> <span class="n">32/43</span><span class="bar"><i style="width:74%"></i></span></li>
-                    <li><a href="area.html?a=projectiles">Projectiles</a> <span class="n">5/14</span><span class="bar"><i style="width:36%"></i></span></li>
-                    <li><a href="area.html?a=weather">Weather</a> <span class="n">11/15</span><span class="bar"><i style="width:73%"></i></span></li>
-                    <li><a href="area.html?a=mobs">Mobs</a> <span class="n">0/90</span><span class="bar"><i style="width:0%"></i></span></li>
-                </ul>
-            </div>
             <div class="card c3">
-                <h3>Planned <small>9</small></h3>
+                <h3>Next <small>4</small></h3>
+                <p>Decided, and up after what is being done.</p>
                 <ul>
                     <li>Nether</li>
                     <li>The End</li>
                     <li>Vehicles</li>
-                    <li>Advancements</li>
-                    <li>Secure chat</li>
-                    <li>Lua plugins</li>
-                    <li>Proxy support</li>
+                    <li>Fishing</li>
+                </ul>
+            </div>
+            <div class="card c3">
+                <h3>Later <small>12</small></h3>
+                <ul>
+                    <li>Villagers &amp; trading</li>
+                    <li>Item frames, paintings &amp; armor stands</li>
+                    <li>Advancements &amp; statistics</li>
+                    <li>Scoreboards, teams &amp; boss bars</li>
+                    <li>World border</li>
+                    <li>Movement checks</li>
                     <li>Whitelist &amp; bans</li>
                     <li>RCON</li>
+                    <li>Proxy support</li>
+                    <li>Secure chat</li>
+                    <li>500 players in online mode <span class="why">Encryption moves off the tick thread.</span></li>
+                    <li>Lua plugins</li>
                 </ul>
             </div>
         </div>
+        <h2>Recently done</h2>
+        <ul class="recent">
+            <li><time datetime="2026-12-14">14 Dec 2026</time><span>Recipes</span><span>Every recipe is made now: the 31 that work out what they make too - dyes, copies of banners and books, tipped arrows, shields, pots, repairs, fireworks, larger maps.</span></li>
+            <li><time datetime="2026-12-14">14 Dec 2026</time><span><a href="blocks.html">Blocks</a></span><span>The spawner, and the spawn rules of every mob.</span></li>
+            <li><time datetime="2026-12-14">14 Dec 2026</time><span><a href="area.html?a=mobs">Mobs</a></span><span>Mobs that think come by themselves: monsters in the dark up to the cap, animals on grass, and the herds a new chunk is made with.</span></li>
+            <li><time datetime="2026-12-14">14 Dec 2026</time><span><a href="blocks.html">Blocks</a></span><span>The command blocks: impulse, chain and repeating.</span></li>
+            <li><time datetime="2026-12-14">14 Dec 2026</time><span><a href="blocks.html">Blocks</a></span><span>The bee nest and the beehive: honey, shears, bottles and a campfire's smoke.</span></li>
+            <li><time datetime="2026-12-13">13 Dec 2026</time><span>Enchanting</span><span>The enchanting table: the same three offers as on a vanilla server, from the same seed.</span></li>
+        </ul>
+        <!-- End of what roadmap.py writes. -->
         <h2>Non-goals</h2>
         <p>Bukkit/Paper plugins, Bedrock, client mods, several client versions at once, gameplay changes
             (that is a plugin's job).</p>
@@ -94,6 +122,7 @@
         <div>
             <p>Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
             <p><a href="https://github.com/ImHirou/Elaine/blob/master/LICENSE">GPL-3.0-or-later</a>. "Minecraft" is a trademark of Mojang Synergies AB.</p>
+            <!-- published -->
         </div>
     </footer>
 </body>

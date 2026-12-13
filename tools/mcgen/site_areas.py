@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the website says about each area of the game: the Recipes and Items pages (their rows go into site/data.js)
-and the pages of the areas in progress and of the mobs (site/areas.js, drawn by site/area.js). Called by roadmap.py,
-which writes both files.
+"""What the website says about each area of the game: the Items page (its rows go into site/data.js), the pages of
+the areas in progress and of the mobs (site/areas.js, drawn by site/area.js), and the roadmap - what is done, in
+progress, next and later, and what was done lately (README.md's table and site/roadmap.html). Called by roadmap.py,
+which writes all of them.
 
 What can be read off the jar and the generator is read, not kept by hand:
-  recipes         every recipe of the jar, by where it is made; done when the generator emits its kind
-                  (gen_game: crafting_shaped / shapeless / transmute, COOKING)
+  recipes         every recipe of the jar is made (Recipes is done, so it has no page): one of a kind the generator
+                  does not emit (RECIPES_MADE) stops the script
   items           every item that is not a block, by the creative inventory's tabs; done by what its class, its
                   components, its block and the block it is made for are here (ITEM_CLASSES, ITEM_COMPONENTS, MADE_FOR)
   block entities  every block entity type; done when every block that has it can be placed (roadmap.py's rule)
   enchantments    every enchantment of the jar, each with a row below (a new one stops the script)
   mobs            every entity type that is a Mob; done when entered in MOBS_DONE
 What is not in the jar - which parts of an area in progress are done, what is missing - is AREAS below, written
-from docs/status.md and docs/conventions/: when a row there changes, the area here changes with it.
+from docs/status.md and docs/conventions/: when a row there changes, the area here changes with it. So are the lists
+of the roadmap (DONE_AREAS, IN_PROGRESS, NEXT, LATER, RECENT); its counts are the pages' own.
 """
 from __future__ import annotations
 
@@ -28,37 +30,22 @@ STATES = {"done": DONE, "part": PART, "todo": TODO}
 
 # ---------------------------------------------------------------------------------------------------- recipes
 
-# Where a recipe is made, by its type: (group, types). A type no group claims stops the script.
-RECIPE_GROUPS = [
-    ("Crafting", r"^crafting_(shaped|shapeless|transmute)$"),
-    ("Special crafting: dyeing, copies, fireworks, repairs", r"^crafting_(special_.*|dye|decorated_pot|imbue)$"),
-    ("Furnace", r"^smelting$"),
-    ("Blast furnace", r"^blasting$"),
-    ("Smoker", r"^smoking$"),
-    ("Campfire", r"^campfire_cooking$"),
-    ("Stonecutter", r"^stonecutting$"),
-    ("Smithing table", r"^smithing_.*$"),
-    ("Brewing stand", r"^brewing$"),
-]
 # What the generator turns into tables the server crafts and cooks with (gen_game.Recipes.build).
 RECIPES_MADE = {"minecraft:crafting_shaped", "minecraft:crafting_shapeless", "minecraft:crafting_transmute", *gen_game.COOKING,
                 *gen_game.SPECIAL_CRAFTING, "minecraft:stonecutting", "minecraft:smithing_transform", "minecraft:smithing_trim",
                 "minecraft:brewing"}
 
 
-def recipes(vanilla) -> tuple[list[str], list[list]]:
-    """Group titles, and a row per recipe: [name, done, group]."""
-    rows = []
+def unmade_recipes(vanilla) -> dict[str, int]:
+    """The kinds of recipe of the jar that the server does not make, each with how many recipes are of it."""
+    out: dict[str, int] = {}
     prefix = "data/minecraft/recipe/"
     for n in sorted(vanilla.names):
-        if not n.startswith(prefix):
-            continue
-        kind = json.loads(vanilla.zip.read(n))["type"]
-        group = next((i for i, (_, rx) in enumerate(RECIPE_GROUPS) if re.match(rx, kind.split(":", 1)[1])), None)
-        if group is None:
-            die(f"recipe type {kind} ({n}): no group of site_areas.RECIPE_GROUPS claims it")
-        rows.append([n[len(prefix):-5], int(kind in RECIPES_MADE), group])
-    return [title for title, _ in RECIPE_GROUPS], rows
+        if n.startswith(prefix):
+            kind = json.loads(vanilla.zip.read(n))["type"]
+            if kind not in RECIPES_MADE:
+                out[kind] = out.get(kind, 0) + 1
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------- enchantments
@@ -187,7 +174,7 @@ def mobs(game: dict) -> list:
 # first tab of the creative inventory that shows it, in the order the tab shows them. An item is done when everything
 # vanilla does with it is done here: what its class does (the hooks of Item it overrides: use, useOn,
 # interactLivingEntity...), what its own components do (food, tool, weapon, equippable...), the block it places, and
-# the block it is made for. What is crafted of it is the Recipes page's; what a mob or a dispenser makes of it, the
+# the block it is made for. What is crafted of it is the recipes'; what a mob or a dispenser makes of it, the
 # mob's and the dispenser's.
 
 # Hooks of Item that only a client runs: what a stack is called, its glint, its tooltip, its bar.
@@ -488,11 +475,103 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
     }
     for aid, (atitle, summary, groups) in generated.items():
         out.append({"id": aid, "title": atitle, "summary": summary, "groups": groups})
+    done = "none is yet" if not MOBS_DONE else "1 is" if len(MOBS_DONE) == 1 else f"{len(MOBS_DONE)} are"
     out.append({"id": "mobs", "title": "Mobs",
-                "summary": "Every mob of the game. A mob is done when it does everything vanilla's does. The first five "
-                           "think - cows, mooshrooms, pigs, sheep and chickens find their way as a vanilla server's do, "
-                           "node for node, walk it step for step, breed and answer a hand - and none is done yet. "
-                           "A mob that thinks spawns by itself as vanilla's do: monsters in the dark up to the cap, "
-                           "animals on grass, and the herds a new chunk is made with.",
+                "summary": f"Every mob of the game. A mob is done when it does everything vanilla's does: {done}. The "
+                           f"{len(MOBS_PART)} marked in part think already - they find their way, hunt or breed as on a "
+                           "vanilla server, node for node and step for step - and each says what it still lacks. A mob "
+                           "that thinks spawns by itself as vanilla's do: monsters in the dark up to the cap, animals on "
+                           "grass, and the herds a new chunk is made with.",
                 "groups": mobs(game)})
     return {"version": version, "areas": out}
+
+
+# ---------------------------------------------------------------------------------------------------- the roadmap
+
+# README.md's Roadmap table and site/roadmap.html, both written by roadmap.py from the lists below (docs/status.md says
+# the same for people who read the code). An area is done, in progress, next (decided, and up after what is being
+# done) or later. When one starts or ends, it moves here, and what a player would notice gets a line in RECENT.
+DONE_AREAS = [
+    "Protocol 26.3", "Encryption", "Chunks & light", "World saving", "Anvil worldtype import", "Physics",
+    "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
+    "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes",
+]
+# (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
+# areas() makes). How far each is, is never written by hand.
+IN_PROGRESS = [
+    ("Blocks", "blocks"), ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
+    ("Enchantments", "enchantments"), ("Projectiles", "projectiles"), ("Weather", "weather"), ("Mobs", "mobs"),
+]
+NEXT = ["Nether", "The End", "Vehicles", "Fishing"]
+LATER = [
+    "Villagers & trading", "Item frames, paintings & armor stands", "Advancements & statistics",
+    "Scoreboards, teams & boss bars", "World border", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
+    "Secure chat", "500 players in online mode", "Lua plugins",
+]
+# What a name of NEXT or LATER does not say by itself: shown under it on the site.
+ROADMAP_NOTES = {
+    "500 players in online mode": "Encryption moves off the tick thread.",
+}
+# What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
+# "" for an area that has none). The roadmap shows the first six.
+RECENT = [
+    ("2026-12-14", "Recipes", "Every recipe is made now: the 31 that work out what they make too - dyes, copies of "
+     "banners and books, tipped arrows, shields, pots, repairs, fireworks, larger maps.", ""),
+    ("2026-12-14", "Blocks", "The spawner, and the spawn rules of every mob.", "blocks.html"),
+    ("2026-12-14", "Mobs", "Mobs that think come by themselves: monsters in the dark up to the cap, animals on grass, and "
+     "the herds a new chunk is made with.", "area.html?a=mobs"),
+    ("2026-12-14", "Blocks", "The command blocks: impulse, chain and repeating.", "blocks.html"),
+    ("2026-12-14", "Blocks", "The bee nest and the beehive: honey, shears, bottles and a campfire's smoke.", "blocks.html"),
+    ("2026-12-13", "Enchanting", "The enchanting table: the same three offers as on a vanilla server, from the same seed.",
+     ""),
+    ("2026-12-13", "Blocks", "The bell, the beacon, the vault, potent sulfur and the blocks of a game master.",
+     "blocks.html"),
+    ("2026-12-13", "Mobs", "Zombies, creepers, spiders and skeletons hunt, hit, shoot and blow up.", "area.html?a=mobs"),
+    ("2026-12-13", "Mobs", "Cows, mooshrooms, pigs, sheep and chickens wander, follow food and breed.",
+     "area.html?a=mobs"),
+    ("2026-12-13", "Blocks", "The brewing stand, the lectern, the chiseled bookshelf, the ender chest, the jukebox and "
+     "campfires.", "blocks.html"),
+    ("2026-12-13", "Blocks", "The stonecutter, the loom, the grindstone, the smithing and cartography tables; the anvils "
+     "and the brush.", "blocks.html"),
+    ("2026-12-12", "Weather", "Rain and thunder come and go, every client sees the sky change, and rain puts out fire.",
+     "area.html?a=weather"),
+]
+# The site's lists, each a page of its own (blocks.html...); every other count is an area page, area.html?a=<id>.
+LISTS = ("blocks", "items", "commands")
+
+
+def page(key: str) -> str:
+    return f"{key}.html" if key in LISTS else f"area.html?a={key}"
+
+
+def roadmap(counts: dict[str, tuple[int, int, int]]) -> dict:
+    """The roadmap's lists, checked, with how far each area in progress is: counts holds (done, in part, of) of every
+    list and area page. Returns {"done": [title], "progress": [(title, page, done, part, of)], "next": [(title, note)],
+    "later": [(title, note)], "recent": [(date, area, what, page)]}."""
+    unknown = sorted(key for _, key in IN_PROGRESS if key not in counts)
+    if unknown:
+        die(f"site_areas.IN_PROGRESS counts by what is no list of the site and no area page: {unknown}")
+    unlisted = sorted(set(counts) - {key for _, key in IN_PROGRESS})
+    if unlisted:
+        die(f"pages of the site that site_areas.IN_PROGRESS does not list: {unlisted} - an area with a page is in "
+            "progress (a done one has none)")
+    titles = DONE_AREAS + [t for t, _ in IN_PROGRESS] + NEXT + LATER
+    twice = sorted({t for t in titles if titles.count(t) > 1})
+    if twice:
+        die(f"in two places of the roadmap (site_areas): {twice}")
+    lost = sorted(set(ROADMAP_NOTES) - set(NEXT + LATER))
+    if lost:
+        die(f"site_areas.ROADMAP_NOTES speaks of what is neither next nor later: {lost}")
+    pages = {page(key) for key in counts} | {""}
+    for i, (date, area, what, where) in enumerate(RECENT):
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date) or (i and date > RECENT[i - 1][0]):
+            die(f"site_areas.RECENT: {date} is no date, or not the newest first: {what}")
+        if area not in titles:
+            die(f"site_areas.RECENT names an area that is not on the roadmap: {area}")
+        if where not in pages:
+            die(f"site_areas.RECENT points at no page of the site: {where!r}")
+    return {"done": list(DONE_AREAS),
+            "progress": [(t, page(key), *counts[key]) for t, key in IN_PROGRESS],
+            "next": [(t, ROADMAP_NOTES.get(t, "")) for t in NEXT],
+            "later": [(t, ROADMAP_NOTES.get(t, "")) for t in LATER],
+            "recent": list(RECENT)}

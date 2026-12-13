@@ -1,7 +1,9 @@
 # Status (keep this true)
 
-What is there and what is not, by area. AGENTS.md points here; README.md's Roadmap table repeats it for people,
-and `site/roadmap.html` repeats that table: when a row changes here, move or add its cell in both, counts included.
+What is there and what is not, by area. AGENTS.md points here; README.md's Roadmap table and `site/roadmap.html` repeat it
+for people, both written by `roadmap.py` from the lists of `tools/mcgen/site_areas.py`: when an area starts or ends here,
+move it there (`DONE_AREAS`, `IN_PROGRESS`, `NEXT`, `LATER`) and give what a player would notice a line in `RECENT`; the
+counts are the pages' own.
 The site has a page for each area in progress and for the mobs (`area.html?a=<id>`; Blocks, Items, Recipes and Commands are
 lists of their own): what is done in it and what is missing. What the jar cannot tell is written in `tools/mcgen/site_areas.py`
 (`AREAS`, `ENCHANTMENTS`, `BLOCK_ENTITY_NOTES`, `MOBS_DONE`, and for items `ITEM_CLASSES`, `ITEM_COMPONENTS`, `MADE_FOR`) -

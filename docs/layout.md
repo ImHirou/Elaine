@@ -205,12 +205,14 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               docs/architecture.md  the design in depth;
               docs/blocks-roadmap.md  every block, done or to do (generated)
 .claude/skills/  task playbooks (below)
-site/         the website, published as it is by .github/workflows/pages.yml: one page a tab, style.css, no build;
-              fonts/ is Monocraft (SIL OFL, its licence beside it); roadmap.html repeats README.md's table by hand;
+site/         the website, published as it is by .github/workflows/pages.yml: one page a tab, style.css, no build but
+              the stamp of the commit (`<!-- published -->` in each footer); fonts/ is Monocraft (SIL OFL, its licence
+              beside it); roadmap.html's lists and README.md's Roadmap table are written by tools/mcgen/roadmap.py from
+              the lists of site_areas.py, between two marker lines; faq.html and design.html are written by hand;
               index.html has the numbers tools/vanilla/site_numbers.py took, written in by hand with their date;
-              blocks.html, items.html, commands.html and recipes.html are lists drawn by app.js from data.js, which
-              tools/mcgen/roadmap.py generates (every block, item that is no block, vanilla command and recipe, done or
-              not; the items by site_areas.py) and checks.sh holds to it - an item's icon is fetched by the browser from
+              blocks.html, items.html and commands.html are lists drawn by app.js from data.js, which
+              tools/mcgen/roadmap.py generates (every block, item that is no block and vanilla command, done or not;
+              the items by site_areas.py) and checks.sh holds to it - an item's icon is fetched by the browser from
               jsDelivr (the npm package minecraft-textures: Mojang's art stays out of the repository); area.html is the
               page of an area in progress or of the mobs (area.html?a=mobs), drawn by area.js from areas.js, which roadmap.py
               writes from tools/mcgen/site_areas.py: read off the jar where the generator says what is done (enchantments,

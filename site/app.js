@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Blocks, Commands, Items and Recipes pages: a list out of data.js, a search box and a filter over it.
+// The Blocks, Commands and Items pages: a list out of data.js, a search box and a filter over it.
 (() => {
     const list = document.getElementById("list");
     const count = document.getElementById("count");
@@ -15,8 +15,6 @@
         ? DATA.blocks.map(([name, done, milestone, cls]) => ({
               name, state: done * 2, group: milestone, hay: name + " " + DATA.classes[cls].toLowerCase(), tip: DATA.classes[cls],
           }))
-        : what === "recipes"
-        ? DATA.recipes.map(([name, done, group]) => ({name, state: done * 2, group, hay: name}))
         : what === "items"
         ? DATA.items.map(([name, state, group, note, title]) => ({
               name, state, group, hay: name + " " + norm(title), note: DATA.item_notes[note],
@@ -25,8 +23,7 @@
         : DATA.commands.map(([name, done, level, other]) => ({
               name: "/" + name, state: done * 2, group: 0, hay: [name, ...other].join(" "), other, level,
           }));
-    const titles = what === "blocks" ? DATA.milestones : what === "recipes" ? DATA.recipe_groups
-        : what === "items" ? DATA.item_groups : [""];
+    const titles = what === "blocks" ? DATA.milestones : what === "items" ? DATA.item_groups : [""];
 
     const groups = titles.map((title) => {
         const section = document.createElement("section");
@@ -82,8 +79,12 @@
         groups[e.group].ul.append(li);
         groups[e.group].of.push(e);
     }
-    for (const g of groups)
-        if (g.head) g.head.innerHTML = `${g.title} <small>${g.of.filter((e) => e.state === 2).length}/${g.of.length}</small>`;
+    for (const g of groups) {
+        if (!g.head) continue;
+        const half = g.of.filter((e) => e.state === 1).length;
+        g.head.innerHTML = `${g.title} <small>${g.of.filter((e) => e.state === 2).length}/${g.of.length}` +
+            (half ? ` · ${half} in part` : "") + "</small>";
+    }
 
     const empty = document.createElement("p");
     empty.className = "note";
