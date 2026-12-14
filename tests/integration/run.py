@@ -18962,8 +18962,8 @@ def a_zombie_comes_and_hits(srv: Server):
 @test()
 def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
-    something on its head, which wears for it; a skeleton burns too, a spider and a creeper do not. By night
-    nothing does."""
+    something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in
+    #burn_in_daylight) do not. By night nothing does."""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
     burning = lambda e: bool(e.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1)
@@ -18972,10 +18972,11 @@ def the_sun_burns_what_is_undead(srv: Server):
     bones = _mob(a, "kSkeleton", f"summon skeleton {x + 4} {y} {z - 3} {{{NO_SPEED}}}")
     spider = _mob(a, "kSpider", f"summon spider {x - 4} {y} {z} {{{NO_SPEED}}}")
     creeper = _mob(a, "kCreeper", f"summon creeper {x - 4} {y} {z + 3} {{{NO_SPEED}}}")
+    husk = _mob(a, "kHusk", f"summon husk {x - 4} {y} {z - 3} {{{NO_SPEED}}}")
     lit = set()
     for _ in range(40):
         step_game(a, 10)
-        lit |= {e.id for e in (bare, hat, bones, spider, creeper) if burning(e)}
+        lit |= {e.id for e in (bare, hat, bones, spider, creeper, husk) if burning(e)}
         if {bare.id, bones.id} <= lit:
             break
     assert lit == {bare.id, bones.id}, lit
@@ -18987,6 +18988,55 @@ def the_sun_burns_what_is_undead(srv: Server):
     dark = _mob(a, "kZombie", f"summon zombie {x + 4} {y} {z} {{{NO_SPEED}}}")
     step_game(a, 200)
     assert not burning(dark)
+
+
+@test()
+def a_husk_makes_hungry_and_drowns(srv: Server):
+    """A husk is a zombie of the desert: the sun does not burn it (the_sun_burns_what_is_undead), and with nothing in its
+    hand its blow makes hungry - seven seconds a whole step of how hard the place is (Husk.doHurtTarget: on normal, in
+    a world this young, one). Under water it counts six hundred ticks with its eyes in it, shakes for three hundred
+    (shown: Zombie.DATA_DROWNED_CONVERSION_ID) and is a zombie where it stood (ConversionTracker, heard: level event
+    1041) - a young one of a young one, with its name and its tags. One that does not think does not."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    change_mode(a, "gamemode survival")
+    husk = _mob(a, "kHusk", f"summon husk {x + 6} {y} {z} {{{_hurt_by('Alice')}}}")
+    had = a.health
+    for _ in range(60):
+        step_game(a, 1)
+        if a.health < had:
+            break
+    assert a.health == had - 3.0, (a.health, had)
+    hungry = [e for e in a.effect_log if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kHunger"]]
+    assert [e[3:5] for e in hungry] == [(0, 140)], a.effect_log
+    change_mode(a, "gamemode creative")
+    run_command(a, "kill @e[type=husk]")
+    step_game(a, 22)
+
+    # Three deep in water, on the bedrock: a husk, a young one, one that does not think.
+    fx, fz = math.floor(x) + 3, math.floor(z) - 3
+    run_command(a, f"fill {fx} -63 {fz} {fx + 6} -61 {fz + 6} water")
+    husk = _mob(a, "kHusk", f'summon husk {fx + 1.5} -63 {fz + 1.5} {{{NO_SPEED},Tags:["h"],CustomName:"Ra"}}')
+    young = _mob(a, "kHusk", f"summon husk {fx + 4.5} -63 {fz + 1.5} {{{NO_SPEED},IsBaby:1b}}")
+    idle = _mob(a, "kHusk", f"summon husk {fx + 1.5} -63 {fz + 4.5} {{NoAI:1b}}")
+    shaking = lambda e: e.data.get(mc.ZOMBIE_DATA["kDrownedConversion"], (0, False))[1]
+    step_game(a, 599)
+    assert not shaking(husk) and _entity_tag(a, "@e[tag=h,limit=1]", "InWaterTime") == "599"
+    step_game(a, 1)
+    assert shaking(husk) and shaking(young) and not shaking(idle), (husk.data, young.data, idle.data)
+    assert _entity_tag(a, "@e[tag=h,limit=1]", "DrownedConversionTime") == "300"
+    step_game(a, 300)
+    assert set(of_type(a, "kHusk")) == {husk.id, young.id, idle.id}
+    mark = len(a.level_events)
+    step_game(a, 1)
+    assert set(of_type(a, "kHusk")) == {idle.id}, of_type(a, "kHusk")
+    zombies = list(of_type(a, "kZombie").values())
+    assert sorted((z.pos[0], z.pos[2]) for z in zombies) == [(fx + 1.5, fz + 1.5), (fx + 4.5, fz + 1.5)], [z.pos for z in zombies]
+    assert sorted(kind for kind, _, _, _ in a.level_events[mark:]) == [1041, 1041], a.level_events[mark:]
+    (small,) = [z for z in zombies if z.pos[0] == fx + 4.5]
+    assert small.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), small.data
+    assert _entity_tag(a, "@e[tag=h,limit=1]", "CustomName") == '"Ra"'
+    assert _entity_tag(a, "@e[type=husk,limit=1]", "InWaterTime") == "0"
 
 
 @test()
@@ -19124,7 +19174,7 @@ def a_skeleton_shoots(srv: Server):
 @test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
-    charge and fuse, the bow a skeleton holds - and with it its bow goal."""
+    charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -19143,6 +19193,10 @@ def monsters_are_kept():
                        'equipment:{mainhand:{id:"minecraft:bow"}}}')
         # (...and a mob of which nothing is told but a fuse that is not thirty ticks: kept for that alone.)
         run_command(a, f'summon creeper {x + 3} {y} {z + 3} {{Fuse:44s}}')
+        # A husk that is drowning, in the water it drowns in: it goes on where it was.
+        hx, hz = math.floor(x) - 7, math.floor(z) - 7
+        run_command(a, f"fill {hx} -63 {hz} {hx + 2} -61 {hz + 2} water")
+        run_command(a, f'summon husk {hx + 1.5} -63 {hz + 1.5} {{{NO_SPEED},PersistenceRequired:1b,DrownedConversionTime:6000,Tags:["h"]}}')
         step_game(a, 5)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -19165,6 +19219,9 @@ def monsters_are_kept():
         assert creeper.data[mc.CREEPER_DATA["kIsPowered"]] == (mc.SERIALIZER["kBoolean"], True), creeper.data
         assert _entity_tag(c, "@e[tag=c,limit=1]", "Fuse") == "20s" and _entity_tag(c, "@e[tag=c,limit=1]", "ExplosionRadius") == "5b"
         (skeleton,) = of_type(c, "kSkeleton").values()
+        (husk,) = of_type(c, "kHusk").values()
+        assert husk.data[mc.ZOMBIE_DATA["kDrownedConversion"]] == (mc.SERIALIZER["kBoolean"], True), husk.data
+        assert 0 < int(_entity_tag(c, "@e[tag=h,limit=1]", "DrownedConversionTime")) < 5995
         step_game(c, 3)
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a monster is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): the light it stands
-// in and the sun over it, a zombie's young and what one is made with, a creeper's fuse, a spider's wall, a
-// skeleton's bow.
+// in and the sun over it, a zombie's young and what one is made with, a husk that drowns into a zombie, a
+// creeper's fuse, a spider's wall, a skeleton's bow.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Monster (aiStep: updateNoActionTime; getProjectile), Mob.aiStep (burnUndead, isSunBurnTick),
-//   Zombie (setBaby, finalizeSpawn, handleAttributes, getBaseExperienceReward, add / readAdditionalSaveData),
+//   Zombie (setBaby, finalizeSpawn, handleAttributes, getBaseExperienceReward, tick, add / readAdditionalSaveData),
+//   Husk (finalizeSpawn, convertsToWhenDrowning, getConversionSound; its doHurtTarget is mob_attack's),
+//   ConversionTracker (tick, startConversion, doConversion, add / readAdditionalSaveData),
 //   Creeper (tick, explodeCreeper, causeFallDamage, mobInteract, ignite, add / readAdditionalSaveData),
 //   Spider (tick: setClimbing; onClimbable is the physics': phys::Body::climbs),
 //   AbstractSkeleton (reassessWeaponGoal, performRangedAttack, getArrow, populateDefaultEquipmentSlots,
@@ -19,8 +21,9 @@
 // creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned, a skeleton in powder snow that becomes a stray
-//     (ConversionTracker); a zombie's reinforcements, the doors it breaks, the villager it turns, its jockey;
+//   * a zombie under water that becomes a drowned (the drowned does not think), a skeleton in powder snow that
+//     becomes a stray; a zombie's reinforcements, the doors it breaks, the villager it turns, its jockey - and a
+//     husk's, a camel husk with a parched on it (what decides it is drawn);
 //   * what a mob is made holding and wearing but a skeleton's bow (Mob.populateDefaultEquipmentSlots, the
 //     enchantments of it, a pumpkin on Halloween), and what it picks up;
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
@@ -59,6 +62,38 @@ const mobs::Mob& mob_of(const ai::Mind& m) { return mobs::kMobs[mobs::kMobOf[m.t
 
 }  // namespace
 
+// A ConversionTracker, as the constructor of its class makes it.
+struct Game::Conversion {
+    u32 cls;                 // the class it is of: its state is behind the mind (ConversionOwn)
+    i32 afflicted_for;       // totalAfflictionTime: the ticks it is afflicted for before it begins to convert
+    i32 converts_for;        // totalConversionTime: ...and the ticks it converts for, shaking
+    u32 into;                // convertsTo: the entity type it becomes
+    u32 sound;               // conversionSound: a level event, where the new one stands
+    u32 data;                // conversionId: the synchronized flag that it converts
+    bool zombie_attributes;  // postConversionStep: Zombie's, "converted.handleAttributes(..., CONVERSION)"
+    const char* afflicted_key;
+    const char* conversion_key;
+};
+
+namespace {
+
+// Zombie's drowningTracker, of a husk: "new ConversionTracker(this, DATA_DROWNED_CONVERSION_ID,
+// this::convertsToWhenDrowning, this::getConversionSound, () -> isEyeInFluid(FluidTags.WATER), "InWaterTime", 600,
+// "DrownedConversionTime", 300, (converted, level) -> converted.handleAttributes(...))" - and of a husk
+// convertsToWhenDrowning is EntityTypes.ZOMBIE, getConversionSound 1041. (A zombie's own makes a drowned, which does
+// not think: it does not convert.)
+constexpr Game::Conversion kHuskDrowns{.cls = mobs::kClassZombie,
+                                       .afflicted_for = 600,
+                                       .converts_for = 300,
+                                       .into = entity_type::kZombie,
+                                       .sound = 1041,
+                                       .data = ed::zombie::kDrownedConversion,
+                                       .zombie_attributes = true,
+                                       .afflicted_key = "InWaterTime",
+                                       .conversion_key = "DrownedConversionTime"};
+
+}  // namespace
+
 // ---------------------------------------------------------------------------- made, and read from a tag
 
 // The constructors of a monster's classes (make_mind): a creeper's fuse of thirty ticks and blast of three
@@ -72,37 +107,51 @@ void Game::monster_made(ai::Mind& m) {
 }
 
 // What a monster's class reads of its tag, once the entity is what the tag says (apply_entity_tag): a zombie
-// that is a baby is one in its speed too; a creeper's fuse; a skeleton looks at what it holds.
-void Game::monster_loaded(u32 row, u8 monster, i16 creeper_fuse, u8 creeper_radius) {
+// that is a baby is one in its speed too, and a husk's tracker is where its tag says; a creeper's fuse; a skeleton
+// looks at what it holds.
+void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
     if (!m) return;
     if (is_a(*m, mobs::kClassZombie)) {
-        if (monster & cold::kBabyZombie) {
-            ents_.make_cold(row).monster &= static_cast<u8>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
+        if (tag.monster & cold::kBabyZombie) {
+            ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: the speed goes with it)
             set_baby_zombie(row, true);
+        }
+        // ConversionTracker.readAdditionalSaveData: "afflictionTime = getIntOr(afflictionTimeTag, 0); conversionTime =
+        // getIntOr(conversionTimeTag, -1); if (conversionTime != -1) startConversion(conversionTime); else
+        // setConverting(false)".
+        if (is_a(*m, mobs::kClassHusk)) {
+            ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassZombie);
+            c.affliction = tag.affliction_time;
+            if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
+            ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::zombie::kDrownedConversion);
         }
     } else if (is_a(*m, mobs::kClassCreeper)) {
         CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
-        c.max_swell = creeper_fuse, c.radius = creeper_radius;
-        if (monster & cold::kPowered) ents_.dirty[row] |= 1u << ed::creeper::kIsPowered;
-        if (monster & cold::kIgnited) ents_.dirty[row] |= 1u << ed::creeper::kIsIgnited;
+        c.max_swell = tag.creeper_fuse, c.radius = tag.creeper_radius;
+        if (tag.monster & cold::kPowered) ents_.dirty[row] |= 1u << ed::creeper::kIsPowered;
+        if (tag.monster & cold::kIgnited) ents_.dirty[row] |= 1u << ed::creeper::kIsIgnited;
     }
     if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
 }
 
 // Zombie and Creeper.addAdditionalSaveData. `all`: every key, as a vanilla server writes them (what `/data get`
-// shows); else only what is not what the type is made as (a chunk's bytes).
+// shows); else only what is not what the type is made as (a chunk's bytes - where a husk's tracker is always
+// written: what it reads back without one is not what it was).
 void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
-    const ai::Mind* m = mind_of(ents_.slot[row]);
+    const u32 slot = ents_.slot[row];
+    const ai::Mind* m = mind_of(slot);
     if (!m || !is_a(*m, mobs::kClassMonster)) return;
     const entity::Cold* c = ents_.cold(row);
-    const u8 bits = c ? c->monster : 0;
+    const u16 bits = c ? c->monster : 0;
     if (is_a(*m, mobs::kClassZombie)) {
         if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
         if (all || (bits & cold::kBreaksDoors)) w.put_byte("CanBreakDoors", (bits & cold::kBreaksDoors) != 0);
-        // (ConversionTracker.addAdditionalSaveData: it never converts here.)
-        if (all) w.put_int("DrownedConversionTime", -1), w.put_int("InWaterTime", -1);
+        if (is_a(*m, mobs::kClassHusk))
+            write_conversion(row, *m, kHuskDrowns, movers_[slot].body.eyes_in_water, w);
+        else if (all)  // (a zombie's tracker: it never converts here)
+            w.put_int("DrownedConversionTime", -1), w.put_int("InWaterTime", -1);
     } else if (is_a(*m, mobs::kClassCreeper)) {
         const CreeperOwn& o = own<CreeperOwn>(*m, mobs::kClassCreeper);
         if (all || (bits & cold::kPowered)) w.put_byte("powered", (bits & cold::kPowered) != 0);
@@ -127,13 +176,18 @@ bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
 }
 
 // ...and behind it. Mob.aiStep: "if (is(EntityTypeTags.BURN_IN_DAYLIGHT)) burnUndead()"; Spider.tick:
-// "setClimbing(horizontalCollision)", as this tick's move left that.
-// True: its next tick reads something this one did not - it is not at rest.
+// "setClimbing(horizontalCollision)", as this tick's move left that; Zombie.tick: "if (convertsInWater())
+// drowningTracker.tick()", of a husk, its eyes in water as this tick last found them (a zombie's own is not: it
+// would make a drowned).
+// True: its next tick reads something this one did not - it is not at rest. (A husk that became a zombie is gone:
+// whoever called asks for its slot again.)
 bool Game::mob_after(u32 slot, u32 row, ai::Mind& m) {
     const mobs::Mob& type = mob_of(m);
     if (type.burns) burn_undead(row, m);
     if ((type.classes & mobs::kClassSpider) && (row = ents_.by_slot(slot)) != kNone)
         return spider_climbs(row, (ents_.flags[row] & entity::flag::kHorizontalCollision) != 0);
+    if ((type.classes & mobs::kClassHusk) && (row = ents_.by_slot(slot)) != kNone)
+        conversion_tick(slot, row, m, kHuskDrowns, movers_[slot].body.eyes_in_water);
     return false;
 }
 
@@ -180,9 +234,45 @@ void Game::set_baby_zombie(u32 row, bool baby) {
     wake(ents_.slot[row]);
 }
 
+// Zombie.handleAttributes(difficultyModifier, spawnReason): a chance of reinforcements of its own, a little weight,
+// a longer sight where the place is hard - and one in twenty of those places makes a leader: more reinforcements,
+// more health (all of it, but of one that another became) and the doors it breaks.
+void Game::zombie_attributes(u32 row, float special, SpawnReason reason) {
+    const double reinforcements = random_double() * 0.10000000149011612;  // randomizeReinforcementsChance
+    change_attribute(row, attr::kSpawnReinforcements,
+                     [&](entity::Attributes& a, u32 s) { a.set_base(s, attr::kSpawnReinforcements, reinforcements); });
+    const double weight = random_double() * 0.05000000074505806;
+    change_attribute(row, attr::kKnockbackResistance, [&](entity::Attributes& a, u32 s) {
+        a.remove_modifier(s, attr::kKnockbackResistance, "minecraft:random_spawn_bonus");
+        a.add_modifier(s, attr::kKnockbackResistance,
+                       entity::make_modifier("minecraft:random_spawn_bonus", weight, attr::kAddValue), true);
+    });
+    const double sight = random_double() * 1.5 * static_cast<double>(special);
+    if (sight > 1.0)
+        change_attribute(row, attr::kFollowRange, [&](entity::Attributes& a, u32 s) {
+            a.remove_modifier(s, attr::kFollowRange, "minecraft:zombie_random_spawn_bonus");
+            a.add_modifier(s, attr::kFollowRange,
+                           entity::make_modifier("minecraft:zombie_random_spawn_bonus", sight, attr::kAddMultipliedTotal), true);
+        });
+    if (!(random_float() < special * 0.05f)) return;
+    const double more = random_double() * 0.25 + 0.5, health_more = random_double() * 3.0 + 1.0;
+    change_attribute(row, attr::kSpawnReinforcements, [&](entity::Attributes& a, u32 s) {
+        a.remove_modifier(s, attr::kSpawnReinforcements, "minecraft:leader_zombie_bonus");
+        a.add_modifier(s, attr::kSpawnReinforcements,
+                       entity::make_modifier("minecraft:leader_zombie_bonus", more, attr::kAddValue), true);
+    });
+    change_attribute(row, attr::kMaxHealth, [&](entity::Attributes& a, u32 s) {
+        a.remove_modifier(s, attr::kMaxHealth, "minecraft:leader_zombie_bonus");
+        a.add_modifier(s, attr::kMaxHealth,
+                       entity::make_modifier("minecraft:leader_zombie_bonus", health_more, attr::kAddMultipliedTotal), true);
+    });
+    if (reason != SpawnReason::kConversion) set_health(row, max_health(row));  // (nor LOAD, DIMENSION_TRAVEL: not here)
+    ents_.make_cold(row).monster |= cold::kBreaksDoors;
+}
+
 // The finalizeSpawn of a monster's class, behind Mob's (Game::finalize_spawn): what one is made as where
-// nothing says - by `/summon` without a tag, by an egg.
-void Game::finalize_monster(u32 row, SpawnGroup& group) {
+// nothing says - by `/summon` without a tag, by an egg, by natural spawning (`reason`).
+void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
     if (!m || !is_a(*m, mobs::kClassMonster)) return;
@@ -201,40 +291,19 @@ void Game::finalize_monster(u32 row, SpawnGroup& group) {
         }
         if (random_float() < special * 0.1f) ents_.make_cold(row).monster |= cold::kBreaksDoors;
         // (populateDefaultEquipmentSlots, populateDefaultEquipmentEnchantments, a pumpkin on Halloween: not made.)
-        // handleAttributes: a chance of reinforcements of its own, a little weight, a longer sight where the place
-        // is hard - and one in twenty of those places makes a leader: more health, more reinforcements.
-        const double reinforcements = random_double() * 0.10000000149011612;
-        change_attribute(row, attr::kSpawnReinforcements,
-                         [&](entity::Attributes& a, u32 s) { a.set_base(s, attr::kSpawnReinforcements, reinforcements); });
-        const double weight = random_double() * 0.05000000074505806;
-        change_attribute(row, attr::kKnockbackResistance, [&](entity::Attributes& a, u32 s) {
-            a.remove_modifier(s, attr::kKnockbackResistance, "minecraft:random_spawn_bonus");
-            a.add_modifier(s, attr::kKnockbackResistance,
-                           entity::make_modifier("minecraft:random_spawn_bonus", weight, attr::kAddValue), true);
-        });
-        const double sight = random_double() * 1.5 * static_cast<double>(special);
-        if (sight > 1.0)
-            change_attribute(row, attr::kFollowRange, [&](entity::Attributes& a, u32 s) {
-                a.remove_modifier(s, attr::kFollowRange, "minecraft:zombie_random_spawn_bonus");
-                a.add_modifier(s, attr::kFollowRange,
-                               entity::make_modifier("minecraft:zombie_random_spawn_bonus", sight, attr::kAddMultipliedTotal),
-                               true);
-            });
-        if (random_float() < special * 0.05f) {
-            const double more = random_double() * 0.25 + 0.5, health_more = random_double() * 3.0 + 1.0;
-            change_attribute(row, attr::kSpawnReinforcements, [&](entity::Attributes& a, u32 s) {
-                a.remove_modifier(s, attr::kSpawnReinforcements, "minecraft:leader_zombie_bonus");
-                a.add_modifier(s, attr::kSpawnReinforcements,
-                               entity::make_modifier("minecraft:leader_zombie_bonus", more, attr::kAddValue), true);
-            });
-            change_attribute(row, attr::kMaxHealth, [&](entity::Attributes& a, u32 s) {
-                a.remove_modifier(s, attr::kMaxHealth, "minecraft:leader_zombie_bonus");
-                a.add_modifier(s, attr::kMaxHealth,
-                               entity::make_modifier("minecraft:leader_zombie_bonus", health_more, attr::kAddMultipliedTotal),
-                               true);
-            });
-            set_health(row, max_health(row));
-            ents_.make_cold(row).monster |= cold::kBreaksDoors;
+        zombie_attributes(row, special, reason);
+        if (is_a(*m, mobs::kClassHusk)) {
+            // Husk.finalizeSpawn, behind Zombie's: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"
+            // once more; and one that spawns naturally (HuskGroupData.triedToSpawnCamelHusk) where a camel husk would
+            // have room - "level.noCollision(EntityTypes.CAMEL_HUSK.getSpawnAABB(...))", at the middle of its block -
+            // rides one, "random.nextFloat() < 0.1f": an iron spear in its hand, and a parched on the camel behind it.
+            // (Drawn, and not made: nothing rides.)
+            entity::Cold& c = ents_.make_cold(row);
+            c.bits =
+                static_cast<u16>(random_float() < 0.55f * special ? c.bits | cold::kPickUpLoot : c.bits & ~cold::kPickUpLoot);
+            if (reason == SpawnReason::kNatural &&
+                spawn_box_free(entity_type::kCamelHusk, at.x + 0.5, static_cast<double>(at.y), at.z + 0.5))
+                (void)random_float();
         }
     } else if (is_a(*m, mobs::kClassAbstractSkeleton)) {
         // AbstractSkeleton.finalizeSpawn: populateDefaultEquipmentSlots - a bow, behind what Mob's would put on it
@@ -260,6 +329,49 @@ void Game::finalize_monster(u32 row, SpawnGroup& group) {
         if (group.kind == SpawnGroup::kSpider && group.effect >= 0)
             add_effect(row, entity::Effect{entity::Effect::kInfinite, static_cast<u8>(group.effect), 0});
     }
+}
+
+// ---------------------------------------------------------------------------- one that becomes another
+
+// ConversionTracker.tick, of one that lives and thinks: for as long as it is afflicted - a husk's eyes in water - it
+// counts, from the end of the count it converts for as long again (and is seen to: it shakes), and then it is
+// another (doConversion); a tick that it is not afflicted, the count is -1 and it converts no more.
+// False: it is another now, and gone.
+bool Game::conversion_tick(u32, u32 row, ai::Mind& m, const Conversion& how, bool afflicted) {
+    if (dead_or_dying(row) || no_ai(row)) return true;  // "mob.isAlive() && !mob.isNoAi()"
+    ConversionOwn& c = own<ConversionOwn>(m, how.cls);
+    if (!afflicted) {
+        c.affliction = -1;
+        ents_.set_monster(row, cold::kConverting, false, how.data);  // setConverting(false)
+        return true;
+    }
+    if (!ents_.monster(row, cold::kConverting)) {
+        if (++c.affliction >= how.afflicted_for) {  // startConversion(totalConversionTime)
+            c.conversion = how.converts_for;
+            ents_.set_monster(row, cold::kConverting, true, how.data);
+        }
+        return true;
+    }
+    if (--c.conversion >= 0) return true;
+    // doConversion: "mob.convertTo(convertsTo.get(), ConversionParams.single(mob, true, true), converted -> {
+    // postConversionStep.accept(converted, level); if (!converted.isSilent()) level.levelEvent(null, conversionSound,
+    // converted.blockPosition(), 0); })" - and where none could be made it stays, and tries again in its next tick.
+    const u32 made = convert_mob(row, how.into, true);
+    if (made == kNone) return true;
+    const u32 now = ents_.by_slot(made);
+    const BlockPos at{floor_i(ents_.x[now]), floor_i(ents_.y[now]), floor_i(ents_.z[now])};
+    if (how.zombie_attributes) zombie_attributes(now, special_multiplier(at), SpawnReason::kConversion);
+    const entity::Cold* quiet = ents_.cold(ents_.by_slot(made));
+    if (!(quiet && (quiet->bits & cold::kSilent))) level_event(how.sound, at, 0);
+    return false;
+}
+
+// ConversionTracker.addAdditionalSaveData: "putInt(conversionTimeTag, isConverting() ? conversionTime : -1);
+// putInt(afflictionTimeTag, isAfflicted() ? afflictionTime : -1)" - whether it is afflicted as its last tick found it.
+void Game::write_conversion(u32 row, const ai::Mind& m, const Conversion& how, bool afflicted, nbt::Writer& w) const {
+    const ConversionOwn& c = own<ConversionOwn>(m, how.cls);
+    w.put_int(how.conversion_key, ents_.monster(row, cold::kConverting) ? c.conversion : -1);
+    w.put_int(how.afflicted_key, afflicted ? c.affliction : -1);
 }
 
 // ---------------------------------------------------------------------------- a creeper

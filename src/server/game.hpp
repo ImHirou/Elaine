@@ -139,6 +139,8 @@ class Game {
 
     // One mob's tick, to its mind (server/goals.hpp): what a goal - the server's, later a plugin's - works on.
     struct MobTick;
+    // A ConversionTracker of a mob class: what it counts, and what it becomes (server/mob_monsters.cpp).
+    struct Conversion;
 
   private:
     struct Commands;  // the server's own commands (server/commands.cpp)
@@ -853,7 +855,7 @@ class Game {
     const proto::gen::mobs::SoundSet* sound_set(u32 row) const;
     void loot_who(u32 row, loot::Who& who) const;
     u32 mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop* out);
-    u32 convert_mob(u32 row, u32 type);
+    u32 convert_mob(u32 row, u32 type, bool keep = false);
     void shear_sheep(u32 row, const ItemStack& tool);
     void shear_mooshroom(u32 row, const ItemStack& tool);
     Used mob_interact(u32 pi, u32 row, u32 hand);
@@ -897,7 +899,10 @@ class Game {
     bool mob_before(u32 slot, u32& row, ai::Mind& mind);
     bool mob_after(u32 slot, u32 row, ai::Mind& mind);
     void burn_undead(u32 row, ai::Mind& mind);
-    void finalize_monster(u32 row, SpawnGroup& group);
+    void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
+    void zombie_attributes(u32 row, float special, SpawnReason reason);
+    bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
+    void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
     bool baby_zombie(u32 row) const { return ents_.monster(row, entity::cold::kBabyZombie); }
     // Is it the body of a young one now - an AgeableMob below its age of nought, a Zombie whose DATA_BABY_ID says so?
     bool is_small(u32 row, const entity::Cold& cold) const {
@@ -917,7 +922,14 @@ class Game {
     void mob_stop_using(u32 row, ai::Mind& mind);
     void write_monster_tag(u32 row, nbt::Writer& w, bool all) const;
     void monster_made(ai::Mind& mind);
-    void monster_loaded(u32 row, u8 monster, i16 creeper_fuse, u8 creeper_radius);
+    // What a monster's class reads of its tag (EntityTag's, copied before the rest of it is taken).
+    struct MonsterTag {
+        u16 monster = 0;
+        i16 creeper_fuse = 30;
+        u8 creeper_radius = 3;
+        i32 affliction_time = 0, conversion_time = -1;
+    };
+    void monster_loaded(u32 row, const MonsterTag& tag);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
@@ -1158,7 +1170,7 @@ class Game {
     phys::AttributeValues physics_values(u32 slot) const;
     void refresh_attributes(u32 row);
     void refresh_pending_attributes();
-    void finalize_spawn(u32 slot, SpawnGroup* group = nullptr);
+    void finalize_spawn(u32 slot, SpawnGroup* group = nullptr, SpawnReason reason = SpawnReason::kOther);
     void set_sprinting(u32 pi, bool on);
     void update_player_attributes(u32 pi);
     float max_health(u32 row) const;
@@ -1307,6 +1319,8 @@ class Game {
         i32 hurt_by_ticks = 0;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)
         u8 creeper_radius = 3;
+        // A ConversionTracker's (a husk's `InWaterTime` and `DrownedConversionTime`): readAdditionalSaveData's defaults.
+        i32 affliction_time = 0, conversion_time = -1;
         bool has_love_cause = false, has_egg_time = false;
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`

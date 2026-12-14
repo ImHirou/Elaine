@@ -208,13 +208,18 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
         if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
     }
-    // A monster's class (server/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors"; Creeper's "powered",
-    // "ignited", "Fuse" and "ExplosionRadius".
+    // A monster's class (server/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors" - and of a husk its
+    // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Creeper's "powered", "ignited", "Fuse" and
+    // "ExplosionRadius".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
         const u32 classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
             if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
             if (flag(tag, "CanBreakDoors")) c.monster |= cold::kBreaksDoors;
+            if (classes & mobs::kClassHusk) {  // ConversionTracker.readAdditionalSaveData: "getIntOr(..., 0)", "(..., -1)"
+                out.affliction_time = number(tag, "InWaterTime", 0);
+                out.conversion_time = number(tag, "DrownedConversionTime", -1);
+            }
         } else if (classes & mobs::kClassCreeper) {
             if (flag(tag, "powered")) c.monster |= cold::kPowered;
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;
@@ -412,14 +417,12 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
                     break;
                 }
     }
-    const u8 monster = t.cold.monster;
-    const i16 creeper_fuse = t.creeper_fuse;
-    const u8 creeper_radius = t.creeper_radius;
+    const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time};
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
         if (const ai::Mind* m = mind_of(slot); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassMonster))
-            monster_loaded(ents_.by_slot(slot), monster, creeper_fuse, creeper_radius);
+            monster_loaded(ents_.by_slot(slot), monster);
     };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));

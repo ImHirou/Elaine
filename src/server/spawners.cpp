@@ -454,7 +454,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
             spawner_delay(s, pos);
             return;
         }
-        if (mob && bare) finalize_spawn(slot);
+        if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
         if (mob) entity_event(ents_.by_slot(slot), kPoof);
         made = true;

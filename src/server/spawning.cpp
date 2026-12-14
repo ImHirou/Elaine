@@ -312,7 +312,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             if (!mob_may_spawn(type, SpawnReason::kNatural, xx, yy, zz)) continue;
             if (ents_.size() >= entity::kMaxEntities) return;
             const u32 slot = summon(type, xx, yy, zz, yaw);
-            finalize_spawn(slot, &data);
+            finalize_spawn(slot, &data, SpawnReason::kNatural);
             ++cluster;
             // SpawnState.afterSpawn: it counts for whoever is near the chunk it is in - from the next chunk on.
             if (SpawnArea::Cell* cell = spawn_area_.find(cx, cz)) {
@@ -386,7 +386,7 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                     const float yaw = random.next_float() * 360.0f;
                     if (mob_may_spawn(type, SpawnReason::kChunkGeneration, fx, fy, fz)) {
                         if (natural(type) && ents_.size() < entity::kMaxEntities)
-                            finalize_spawn(summon(type, fx, fy, fz, yaw), &data);
+                            finalize_spawn(summon(type, fx, fy, fz, yaw), &data, SpawnReason::kChunkGeneration);
                         made = true;
                     }
                 }

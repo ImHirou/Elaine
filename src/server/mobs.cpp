@@ -44,6 +44,7 @@
 #include PROTO_GEN_BLOCK_DATA_HPP
 #include PROTO_GEN_COMBAT_HPP
 #include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
@@ -866,10 +867,18 @@ bool Game::mob_attack(MobTick& t, u32 target) {
     // target.igniteForSeconds(2 * (int) difficulty)" - by how hard the place it stands in is.
     if ((t.type.classes & mobs::kClassZombie) && weapon.empty()) {
         const phys::Body& body = movers_[slot].body;
+        const BlockPos at{floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)};
         if (body.fire_ticks > 0 && !body.fire_immune) {
-            const float hard = effective_difficulty({floor_i(t.self.x), floor_i(t.self.y), floor_i(t.self.z)});
+            const float hard = effective_difficulty(at);
             if (random_float() < hard * 0.3f && (target = ents_.resolve(victim)) != kNone)
                 ignite(target, static_cast<float>(2 * static_cast<i32>(hard)));
+        }
+        // Husk.doHurtTarget, behind Zombie's: "if (result && getMainHandItem().isEmpty() && target instanceof LivingEntity)
+        // livingEntity.addEffect(new MobEffectInstance(MobEffects.HUNGER, 140 * (int) difficulty), this)" - seven seconds
+        // a whole step of the difficulty of where it stands (none at all where that is under one).
+        if ((t.type.classes & mobs::kClassHusk) && (target = ents_.resolve(victim)) != kNone && living(target)) {
+            const i32 ticks = 140 * static_cast<i32>(effective_difficulty(at));
+            add_effect(target, entity::Effect{ticks, static_cast<u8>(gen::effect::kHunger), 0}, slot);
         }
     }
     return true;

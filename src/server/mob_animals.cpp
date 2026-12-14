@@ -455,10 +455,15 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 
 // ---------------------------------------------------------------------------- one mob becomes another
 
-// Mob.convertTo(type, ConversionParams.single(this, false, false), ...): a new mob of `type` where this one is,
-// turned and moving as it does, with what ConversionType.convertCommon carries over - how old it is, its name,
-// what its tag said of it - and this one is gone. kNone: none could be made.
-u32 Game::convert_mob(u32 row, u32 type) {
+// Mob.convertTo(type, ConversionParams.single(this, keep, keep), ...): a new mob of `type` where this one is,
+// turned and moving as it does, with what ConversionType.SINGLE.convert and convertCommon carry over - how far it
+// fell, how it was last hurt, its absorption and its effects, how old it is (a zombie that is a baby is one still),
+// its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears (keepEquipment: its drop
+// chances are everybody's here) and whether it picks things up (preserveCanPickUpLoot) - and this one is gone.
+// kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
+// tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
+u32 Game::convert_mob(u32 row, u32 type, bool keep) {
+    namespace cold = entity::cold;
     if (ents_.size() >= entity::kMaxEntities) return kNone;
     const u32 old_slot = ents_.slot[row];
     const double fall = old_slot < movers_.size() ? movers_[old_slot].body.fall_distance : 0.0;
@@ -467,28 +472,55 @@ u32 Game::convert_mob(u32 row, u32 type) {
     const float body_yaw = mind_of(old_slot) ? mind_of(old_slot)->body_yaw : ents_.yaw[row];
     const u32 slot = summon(type, ents_.x[row], ents_.y[row], ents_.z[row], ents_.yaw[row]);
     row = ents_.by_slot(old_slot);
-    const u32 made = ents_.by_slot(slot);
+    u32 made = ents_.by_slot(slot);
     ents_.pitch[made] = ents_.pitch[row], ents_.head_yaw[made] = ents_.head_yaw[row];
     ents_.vx[made] = ents_.vx[row], ents_.vy[made] = ents_.vy[row], ents_.vz[made] = ents_.vz[row];
     if (slot < movers_.size() && movers_[slot].kind != gp::kMoverNone) {
         movers_[slot].body.fall_distance = fall;
         movers_[slot].body.on_ground = on_ground;
         movers_[slot].body.no_gravity = no_gravity;
+        // "to.lastHurtByPlayerMemoryTime = from.lastHurtByPlayerMemoryTime; to.hurtTime = from.hurtTime"
+        movers_[slot].vitals.hurt_time = movers_[old_slot].vitals.hurt_time;
+        movers_[slot].vitals.by_player_time = movers_[old_slot].vitals.by_player_time;
     }
     if (on_ground) ents_.flags[made] |= entity::flag::kOnGround;
     if (no_gravity) ents_.set_no_gravity(made, true);
     if (ai::Mind* m = mind_of(slot)) m->body_yaw = body_yaw;
+    // keepEquipment: "to.setItemSlot(slot, itemStack.copyAndClear())" in EquipmentSlot's order - what it holds is a
+    // weapon for a skeleton to choose its goal by (onEquipItem).
+    if (keep && ents_.cold(row) != nullptr) {
+        for (u32 s = 0; s < item::equip::kCount; ++s) {
+            const ItemStack held = ents_.cold(ents_.by_slot(old_slot))->worn[s];
+            if (held.empty()) continue;
+            set_mob_item(ents_.by_slot(slot), s, held);
+        }
+        row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    }
+    // "to.addEffect(new MobEffectInstance(effect))" of each it has - none of what lies under one.
+    if (ents_.effects.any(old_slot)) {
+        std::vector<entity::Effect> had;
+        for (const entity::Active& a : ents_.effects.list(old_slot)) had.push_back(a.now);
+        for (const entity::Effect& e : had) add_effect(ents_.by_slot(slot), e, kNone);
+        row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
+    }
     if (const entity::Cold* from = ents_.cold(row)) {
-        namespace cold = entity::cold;
         const i32 age = age_of(row);
+        const bool baby_zombie = (from->monster & cold::kBabyZombie) != 0, doors = (from->monster & cold::kBreaksDoors) != 0;
         entity::Cold& to = ents_.make_cold(made);
         from = ents_.cold(row);  // (a cold record that is made may move the others)
         to.name = from->name, to.data = from->data, to.tags = from->tags;
         to.absorption = from->absorption, to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
-                                 cold::kLeftHanded);
+                                 cold::kLeftHanded | (keep ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;
         if (entity_type::kInfo[type].ageable && age != 0) set_age(made, age);
+        // "if (from.isBaby()) to.setBaby(true)", of a zombie; and "if (from instanceof Zombie && fromZombie.canBreakDoors()
+        // && to instanceof Zombie) toZombie.setCanBreakDoors(true)".
+        const u8 mob = mobs::kMobOf[type];
+        if (mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassZombie)) {
+            if (baby_zombie) set_baby_zombie(made, true);
+            if (doors) ents_.make_cold(ents_.by_slot(slot)).monster |= cold::kBreaksDoors;
+        }
     }
     remove_entity(old_slot);  // "if (params.type().shouldDiscardAfterConversion()) discard()"
     return slot;
@@ -682,7 +714,8 @@ bool Game::has_own_tag(u32 row) const {
         const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
         return c.max_swell != 30 || c.radius != 3;
     }
-    return m && ((m->bits & ai::kInLove) || is_a(*m, mobs::kClassChicken));
+    // (A husk's tracker - InWaterTime, DrownedConversionTime - is always written: write_monster_tag.)
+    return m && ((m->bits & ai::kInLove) || is_a(*m, mobs::kClassChicken | mobs::kClassHusk));
 }
 
 }  // namespace server

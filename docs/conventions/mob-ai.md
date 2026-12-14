@@ -36,7 +36,7 @@ A mob thinks as vanilla's does or not at all: a type has a mind when every class
 | `src/ai/` | the engine, pure (`pathfinding.md` has its other files): `mind.hpp` (`Mind`: what `Mob` keeps that its AI reads and writes; `Self`: what it reads of its body), `selector.hpp` (`GoalSelector`'s algorithm), `control.*` (the four controls), `navigation.*`, `random_pos.*`, later `brain.*` (memories, a behaviour's status and time, sensors' turns) |
 | `src/server/mobs.cpp` | the game's side: `think` and `think_at_rest`, a mind made and ended with its entity, who is near, line of sight, despawning, the ambient sound, what an operator is shown - and `Mob`'s part of a fight: its target (`set_target`, `target_of`), whom it may attack, who hurt it, its reach, its blow (`mob_attack`), how hard a place is. Whose turn it is, is `tick_living`'s (server/physics.cpp) |
 | `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family (`goals_idle.cpp`: what is after nothing, and the table of every kind; `goals_animals.cpp`: breeding, a young one's following, a sheep's eating; `goals_target.cpp`: the target selector's - `TargetGoal` and the classes of it; `goals_attack.cpp`: melee, a creeper's swelling, a leap, a bow, keeping away, the sun); what a mob's classes keep behind its mind (`AnimalOwn`, `CreeperOwn` ...); later `behaviors_*.cpp` |
-| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`; `mob_monsters.cpp`: `Monster`, `Zombie`, `Creeper`, `Spider`, `AbstractSkeleton`, and the sun on what is undead); an age is `ageable.cpp`'s |
+| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`; `mob_monsters.cpp`: `Monster`, `Zombie`, `Husk`, `Creeper`, `Spider`, `AbstractSkeleton`, a `ConversionTracker`, and the sun on what is undead); an age is `ageable.cpp`'s |
 | `src/server/interact.cpp` | the right button on an entity: `handleInteract`, `Player.interactOn`, `Mob.interact` and what comes before a mob's own answer (a name tag, the egg of its kind), an item's `interactLivingEntity` (a dye) |
 | `tools/mcgen/gen_mobs.py` | path types, a state's, the maluses of a type (`pathfinding.md`); `PORTED_MOBS` and `GOALS`, each held to the bytecode -> `mobs.hpp`: rows, a bit a ported class (`kClass*`), and what a class says of itself - its food, its young, its sounds, how large a young one is. To come: `NAVIGATIONS`, `CONTROLS`, with the first mob that has one of its own |
 | `tools/vanilla/mob_probe.py` | the probe: `paths`, `walk`, `goals`, `idle`, `breed`, `farm`, `fight`; `mob_perf.py`, the comparison of speed, is not there |
@@ -73,7 +73,8 @@ the class's aiStep            its own - Game::own_step, for the ticks a class co
                                 (the mind's kOwnStep; what a class counts over minutes is not counted tick by
                                 tick: "A class's own code") - then, of a monster, mob_after: Mob.aiStep's burnUndead
                                 (#burn_in_daylight: a draw a tick in the light; what it picks up is not built),
-                                and what its class does behind its tick (Spider: is it at a wall)
+                                and what its class does behind its tick (Spider: is it at a wall; Zombie: a husk's
+                                drowningTracker - it may be another now, and gone)
 every 5th tick: control flags Mob.tick: updateControlFlags (nothing rides: no flag is ever disabled)
 ```
 
@@ -326,13 +327,22 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   mind's `kOwnStep`, which keeps the mob awake for as long.
 - **What a class is made as** where it spawns with nothing said (`finalizeSpawn`: a sheep's colour and a cow's
   variant by the biome, a sound variant drawn) is `finalize_animal`, before `Mob`'s part of `finalize_spawn` -
-  of `/summon` without a tag and of a spawn egg, not of what a tag describes, and not of what is bred.
+  of `/summon` without a tag and of a spawn egg, not of what a tag describes, and not of what is bred - and
+  `finalize_monster` behind it. `finalize_spawn` is told why (`SpawnReason`: natural, a new chunk, a spawner, or
+  another) where a class asks (a husk's camel husk is tried for one that spawns naturally).
 - **Its sounds** are its type's (`ambient`), or - where its class takes them from a sound variant - a row of
   `gen::mobs::kSoundSets` by the variant it has and by whether it is young (`Game::sound_set`: the ambient
   sound, what it says when hurt and dying, when eating); a young one's voice is half as high again.
 - **A table the game names** for what a mob gives while it lives - shears, an egg - is entered in
   `gen_mining.MOB_TABLES` and run by `Game::mob_loot`, which tells it what it asks of the mob (`loot_who`).
-- **One mob that becomes another** is `Game::convert_mob` (`Mob.convertTo`, `ConversionType.SINGLE`).
+- **One mob that becomes another** is `Game::convert_mob` (`Mob.convertTo`, `ConversionType.SINGLE`: with `keep`,
+  `ConversionParams.single(mob, true, true)` - what it holds and wears, and whether it picks things up). **One that
+  becomes another by itself** (`ConversionTracker`: a husk under water) has its tracker behind its mind
+  (`ConversionOwn`, by the class whose field it is) and its flag on the entity (`cold::kConverting`: the client
+  shakes it); `Game::conversion_tick` runs where its class's `tick` runs it - `mob_after` for `Zombie.tick` ("super.tick();
+  ... tick()"), `mob_before` for one that ticks it first - at rest too, and its tag is `write_conversion` and
+  `monster_loaded`'s. A conversion into a type that does not think is left out, and its tracker does not run (a
+  zombie's into a drowned).
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -406,14 +416,18 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   is due; milk, a mooshroom's stew and what shears leave of it; what spawns in a plain; a name tag), `fight`
   (a zombie: its goals, its walk to who hurt it tick by tick and the tick it hits in, a target that is given
   everything, a baby, a player on a fence post hit every twenty ticks, who it finds by itself and who not behind
-  a wall, one that is hit calling another, the sun and a helmet; a creeper: its walk, its swelling, the tick it is
-  gone in and what the blast leaves of the player's health - to the float -, a fuse that burns back, a flint and
+  a wall, one that is hit calling another, the sun and a helmet; a husk: its goals, its walk to the hit and the hunger it gives - the
+  effect's length as the player is told it -, the sun, and under water how far it has counted, the tick it shakes in
+  and the tick it is a zombie, where, a young one's, a husk that does not think; a creeper: its walk, its swelling,
+  the tick it is gone in and what the blast leaves of the player's health - to the float -, a fuse that burns back, a flint and
   steel, a charged one, a cat; a spider: by day, its walk, a wall - how fast it rises - and a leap; a skeleton:
   its goals with a bow and without, its approach, the tick of its first arrow and how many follow, its melee,
   the sun, a wolf). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
   yet (a horse, an iron golem).
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a
-  vanilla server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen. What is
+  vanilla server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen - and one that
+  is gone may be another by the same id in the same tick (two husks that become zombies together: the second zombie
+  has the first husk's id), so a mob that became another is found by its type. What is
   put out of the world (`tp ... -300`) dies there when ticks run, and what it drops is shown: items are counted
   near the plot. There is no `/data merge` here: a state a step needs is summoned with it.
 - **...of a fight.** A monster is after a player at once, and by no draw, when it is summoned as one that player
@@ -453,8 +467,9 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   by a golden dandelion, comes of an egg (`a_calf_follows`); a sheep is shorn and dyed, and a red and a yellow
   one have an orange lamb; a chicken flutters down and lays; a cow is milked, a mooshroom shorn, a cow named;
   what an animal is and counts is there after a restart (`animals_are_kept`); a zombie comes and hits, lets a
-  creative player be, finds one it sees, and a baby is there sooner (`a_zombie_comes_and_hits`); the sun
-  (`the_sun_burns_what_is_undead`); a creeper is lit, swells, blows up, and its fuse burns back
+  creative player be, finds one it sees, and a baby is there sooner (`a_zombie_comes_and_hits`); a husk's hit makes hungry, and
+  under water it shakes and is a zombie on the tick (`a_husk_makes_hungry_and_drowns`); the sun
+  (`the_sun_burns_what_is_undead`: and not a husk); a creeper is lit, swells, blows up, and its fuse burns back
   (`a_creeper_goes_off`); a spider goes over a wall (`a_spider_goes_up_a_wall`); a skeleton draws and shoots,
   and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
@@ -495,11 +510,12 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    (`NearestAttackableTargetGoal`, `HurtByTargetGoal`), melee, `mob_attack`, the sun; the zombie (a baby, what it
    is made with), the creeper (its fuse and its blast), the spider (the wall climber, out of `OWN_MOVEMENT`), the
    skeleton (a bow, goals that come and go) - each "in part": `gen_mobs.PORTED_MOBS` has every method with its
-   word. *To do*: the rest of the goal mobs by family (the husk, the drowned, the stray and the other classes of
-   these four first: each is a class entered, a row or two, and what its class overrides), each navigation kind
-   with its first mob; and of these four what is left out - what a mob is made holding and wearing and what it
-   picks up, `ConversionTracker` (a drowned, a stray), a zombie's reinforcements and doors (`BreakDoorGoal`: a row
-   that comes and goes), `SpearUseGoal`, `MoveThroughVillageGoal`, `RemoveBlockGoal`.
+   word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie). *To do*: the rest of the
+   goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
+   a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
+   left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned and
+   a skeleton's into a stray, a zombie's reinforcements and doors (`BreakDoorGoal`: a row that comes and goes),
+   `SpearUseGoal`, `MoveThroughVillageGoal`, `RemoveBlockGoal`.
 7. **Brains**: the engine, then its mobs from the simplest; villagers and the warden are areas of their own.
 
 ## Entering a mob

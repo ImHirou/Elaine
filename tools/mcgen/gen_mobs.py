@@ -237,7 +237,8 @@ PORTED_MIND = {
 #                 the mind says which are there. Held to the constructor that makes them.
 ENTITY = "net.minecraft.world.entity."
 VARIANTS = "left out: a variant off the components of a stack (a spawn egg that names one)"
-DROWNS = "left out: a zombie under water does not become a drowned yet (ConversionTracker)"
+DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
+          "is ported for a husk, which becomes a zombie)")
 FREEZES = "left out: a skeleton in powder snow does not become a stray yet (ConversionTracker)"
 DOORS = "left out: doors are not broken (BreakDoorGoal)"
 PICKS = "left out: a mob picks nothing up"
@@ -451,7 +452,9 @@ PORTED_MOBS = {
         ],
         "declares": {
             "registerGoals": "ported", "addBehaviourGoals": "ported", "createAttributes": "engine", "defineSynchedData": "ported",
-            "isUnderWaterConverting": DROWNS, "canBreakDoors": DOORS, "setCanBreakDoors": DOORS, "isBaby": "ported",
+            # (isUnderWaterConverting, setInWaterTime, setConversionTime: no class of the server calls them; the
+            # tracker's state they read and write is ported, a husk's.)
+            "isUnderWaterConverting": "ported", "canBreakDoors": DOORS, "setCanBreakDoors": DOORS, "isBaby": "ported",
             "getBaseExperienceReward": "ported", "setBaby": "ported", "onSyncedDataUpdated": "ported", "convertsInWater": DROWNS,
             "tick": DROWNS, "convertVillagerToZombieVillager": "left out: villagers", "isSunSensitive": "engine",
             "hurtServer": "left out: reinforcements (the rules of where a mob may spawn are natural spawning's)",
@@ -461,8 +464,21 @@ PORTED_MOBS = {
             "populateDefaultEquipmentSlots": HELD, "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "left out: villagers", "getDefaultDimensions": "engine", "canHoldItem": PICKS, "wantsToPickUp": PICKS,
             "finalizeSpawn": "left out: a jockey, a pumpkin on its head; what it holds and wears, and that it breaks doors",
-            "onOffspringSpawnedFromEgg": PICKS, "setInWaterTime": DROWNS, "setConversionTime": DROWNS,
+            "onOffspringSpawnedFromEgg": PICKS, "setInWaterTime": "ported", "setConversionTime": "ported",
             "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",
+        },
+    },
+    # A zombie of the desert: the sun does not burn it (it is not in #burn_in_daylight - isSunSensitive, which says
+    # so too, is asked by nobody), its empty hand makes hungry, and under water it becomes a zombie.
+    "Husk": {
+        "class": ENTITY + "monster.zombie.Husk",
+        "ambient": "entity.husk.ambient", "baby": (0.49, 0.98, 0.825),
+        "declares": {
+            "isSunSensitive": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getStepSound": "left out: footsteps", "doHurtTarget": "ported", "convertsInWater": "ported",
+            "getConversionSound": "ported", "convertsToWhenDrowning": "ported", "getDefaultDimensions": "engine",
+            "finalizeSpawn": "left out: the camel husk a natural one may ride, with a parched on it and a spear in its hand "
+                             "(a jockey: what decides it is drawn, and nothing is made)",
         },
     },
     "Creeper": {

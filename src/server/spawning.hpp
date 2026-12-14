@@ -14,6 +14,7 @@ enum class SpawnReason : u8 {
     kNatural,          // NaturalSpawner, a tick of a chunk
     kChunkGeneration,  // ...and what a chunk is made with
     kSpawner,          // a spawner (SPAWNER): no light is asked of a monster's place but what the block gives
+    kConversion,       // a mob that another became (CONVERSION: Mob.convertTo)
     kOther,            // a command, an egg, a block that makes one
 };
 

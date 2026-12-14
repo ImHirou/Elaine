@@ -112,9 +112,11 @@ inline constexpr u16 kSleeping = 16384;       // LivingEntity.SLEEPING_POS_ID is
 // Cold::monster: what a monster's class shows of it, or a tag says and saves. kAggressive is Mob's (the bit 4 of
 // DATA_MOB_FLAGS_ID: its arms are up); a zombie that is a baby (Zombie.DATA_BABY_ID) and one that breaks doors
 // (canBreakDoors: saved, and nothing more yet); a creeper that is charged (DATA_IS_POWERED), lit by a hand
-// (DATA_IS_IGNITED) and swelling (DATA_SWELL_DIR is 1, not -1); a spider at a wall (Spider.DATA_FLAGS_ID's bit 1).
-inline constexpr u8 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
-                    kClimbing = 64;
+// (DATA_IS_IGNITED) and swelling (DATA_SWELL_DIR is 1, not -1); a spider at a wall (Spider.DATA_FLAGS_ID's bit 1);
+// a zombie or a skeleton that is becoming another (ConversionTracker.isConverting: DATA_DROWNED_CONVERSION_ID,
+// DATA_STRAY_CONVERSION_ID - a client shakes it).
+inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowered = 8, kIgnited = 16, kSwelling = 32,
+                     kClimbing = 64, kConverting = 128;
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
@@ -137,8 +139,8 @@ struct Cold {
     // sound variant of the three (DATA_SOUND_VARIANT_ID). `wool`: Sheep.DATA_WOOL_ID as it is - a DyeColor in the
     // low four bits, 16 for one that is shorn.
     u8 variant = 0, sound = 0, wool = 0;
-    u8 arrows = 0;   // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
-    u8 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
+    u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
+    u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -327,14 +329,14 @@ class Store {
     }
     // What a monster shows - cold::kAggressive ... - and the synchronized value the bit is told with (`data`: an
     // accessor of its class), where it is another than it was.
-    bool monster(u32 ei, u8 bit) const {
+    bool monster(u32 ei, u16 bit) const {
         const Cold* c = cold(ei);
         return c && (c->monster & bit);
     }
-    void set_monster(u32 ei, u8 bit, bool on, u32 data) {
+    void set_monster(u32 ei, u16 bit, bool on, u32 data) {
         if (monster(ei, bit) == on) return;
         Cold& c = make_cold(ei);
-        c.monster = static_cast<u8>(on ? c.monster | bit : c.monster & ~bit);
+        c.monster = static_cast<u16>(on ? c.monster | bit : c.monster & ~bit);
         dirty[ei] |= 1u << data;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.

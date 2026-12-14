@@ -120,15 +120,20 @@ struct SkeletonOwn {     // AbstractSkeleton
     u8 using_hand;       // LivingEntity.useItem is of this hand, while it draws (the living flag says that it does)
     i32 use_since;       // ...and since this tick of its own: getTicksUsingItem is how many there were since
 };
+// A ConversionTracker: Zombie's drowningTracker (what a husk's eyes under water count to), Skeleton's
+// freezingTracker. Whether it converts now is shown, and is the entity's (cold::kConverting).
+struct ConversionOwn {
+    i32 affliction;  // afflictionTime: the ticks it has been afflicted for; -1 after a tick that it was not
+    i32 conversion;  // conversionTime: what is left of the conversion, while it converts
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
 };
-inline constexpr OwnState kOwnStates[] = {{mobs::kClassAgeableMob, sizeof(AgeableOwn)},
-                                          {mobs::kClassAnimal, sizeof(AnimalOwn)},
-                                          {mobs::kClassChicken, sizeof(ChickenOwn)},
-                                          {mobs::kClassCreeper, sizeof(CreeperOwn)},
-                                          {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)}};
+inline constexpr OwnState kOwnStates[] = {
+    {mobs::kClassAgeableMob, sizeof(AgeableOwn)}, {mobs::kClassAnimal, sizeof(AnimalOwn)},
+    {mobs::kClassChicken, sizeof(ChickenOwn)},    {mobs::kClassZombie, sizeof(ConversionOwn)},
+    {mobs::kClassCreeper, sizeof(CreeperOwn)},    {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where the rows' states begin.
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
     u32 at = 0;

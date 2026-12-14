@@ -84,7 +84,9 @@ from inventory_probe import Actor  # noqa: E402
 LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_update", "level_chunk_with_light", "debug/entity_value",
           "system_chat", "sound", "disconnect", "set_health",
           # (the parts of what an animal is: hearts, what is shown of it, what it drops and gives)
-          "entity_event", "set_entity_data", "level_particles", "sound_entity", "container_set_slot"}
+          "entity_event", "set_entity_data", "level_particles", "sound_entity", "container_set_slot",
+          # (...and of a monster: what its blow gives, what a level event says - a husk that became a zombie)
+          "update_mob_effect", "level_event"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
 FLOOR = -60             # where one stands in a flat world: the grass is the block below
@@ -135,6 +137,8 @@ class Watcher(Actor):
         self.added: list = []       # every entity that was shown, in order: its id (an id may come again, on a server that reuses them)
         self.kinds: list = []       # ...and its type
         self.health = None          # this bot's own, as it was last told (set_health)
+        self.effects: list = []     # (entity id, effect, amplifier, duration): update_mob_effect
+        self.level_events: list = []    # (type, (x, y, z), data): level_event
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -179,6 +183,11 @@ class Watcher(Actor):
                 self.data.setdefault(eid, {}).update({k: v[1] for k, v in mc.read_entity_data(r).items()})
             elif name == "level_particles":     # (the particle's id first; none of those an animal shows has options)
                 self.particles.append(r.varint())
+            elif name == "update_mob_effect":   # entity, effect, amplifier, duration, flags
+                self.effects.append((r.varint(), r.varint(), r.varint(), r.svarint()))
+            elif name == "level_event":         # int type, BlockPos, int data, boolean globalEvent
+                kind = r.i32()
+                self.level_events.append((kind, mc.unpack_block_pos(r.u64()), r.i32()))
             elif name == "container_set_slot":
                 window, _, slot = r.varint(), r.varint(), r.i16()
                 if window == 0:
@@ -1138,6 +1147,69 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         eid, tag = summon_even("zombie", sx + 0.5, float(sy), sz + 0.5, STILL)
         lock.run(200)
         out.append(("a zombie by night", {"fire": of_tag(tag, "Fire")}))
+
+        # ================================================================ a husk
+        begin("creative")
+        eid, tag = summon_even("husk", sx + 0.5, float(sy), sz + 0.5)
+        lock.run(4)
+        a.absorb()
+        out.append(("a husk", {"goals": goals(eid), "attacks": "ZombieAttackGoal" in running(eid)}))
+        # ---- one that B hurt comes and hits - and with nothing in its hand it makes B hungry, for seven seconds a
+        # whole step of how hard the place is (on normal, in a world this young: one)
+        begin("survival")
+        eid, tag = summon_even("husk", sx + 0.5, float(sy), sz + 0.5, HURT)
+        b.absorb()
+        del b.effects[:]
+        facts = walked(tag, 130, to_the_hit=True)
+        b.absorb()
+        facts["B is made"] = [(effect, amplifier, duration) for _, effect, amplifier, duration in b.effects
+                              if effect == mc.EFFECT["kHunger"]]
+        out.append(("a husk that was hurt", facts))
+        # ---- the sun does not burn it
+        begin("creative", time=6000)
+        eid, tag = summon_even("husk", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.run(200)
+        out.append(("a husk under the sun", {"fire": of_tag(tag, "Fire")}))
+        # ---- under water: six hundred ticks with its eyes in it, three hundred of shaking, and it is a zombie where
+        # it stood - a young one of a young one, with its tags; one that does not think counts nothing
+        begin("creative")
+        lock.console(f"fill {at((4, -3, 4))} {at((10, -1, 10))} minecraft:water")
+        px, py, pz = w((5, -3, 5))
+        eid, tag = summon_even("husk", px + 0.5, float(py), pz + 0.5, STILL)
+        young, young_tag = summon_even("husk", px + 4.5, float(py), pz + 0.5, STILL + ",IsBaby:1b")
+        idle, idle_tag = summon_even("husk", px + 0.5, float(py), pz + 4.5, ",NoAI:1b")
+        known = len(a.added)
+        del a.level_events[:]
+        shook, became, ticks = {}, {}, 0
+
+        def watch(until: int) -> None:
+            nonlocal ticks
+            while ticks < until:
+                lock.run(1)
+                ticks += 1
+                a.absorb()
+                for who in (eid, young):
+                    if who not in shook and a.data.get(who, {}).get(ZOMBIE_DATA["kDrownedConversion"]):
+                        shook[who] = ticks
+                    # (Gone, or another by the same id: this server hands the next one made the id of what went.)
+                    if who not in became and a.mobs.get(who, (None,))[0] != TYPE["kHusk"]:
+                        became[who] = ticks
+
+        lock.run(590)
+        ticks = 590
+        facts = {"counted": of_tag(tag, "InWaterTime"), "the young one counted": of_tag(young_tag, "InWaterTime"),
+                 "the idle one counted": of_tag(idle_tag, "InWaterTime")}
+        watch(610)
+        facts["left to convert"] = of_tag(tag, "DrownedConversionTime")
+        lock.run(285)
+        ticks += 285
+        watch(930)
+        zombies = new_of("kZombie", known)
+        facts.update({"shakes from": [shook.get(eid), shook.get(young)], "is a zombie from": [became.get(eid), became.get(young)],
+                      "zombies": sorted(a.mobs[z][1] for z in zombies), "young": of_tag(young_tag, "IsBaby"),
+                      "health": of_tag(tag, "Health"), "heard": [(kind, pos) for kind, pos, _ in a.level_events],
+                      "the idle one": idle in a.mobs, "it counted": of_tag(idle_tag, "InWaterTime")})
+        out.append(("husks under water", facts))
 
         # ================================================================ a creeper
         begin("creative")

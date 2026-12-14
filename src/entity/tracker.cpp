@@ -264,11 +264,12 @@ ALWAYS_INLINE u32 classes_of(u32 type) {
     return mob == mobs::kNoMob ? 0 : mobs::kMobs[mob].classes;
 }
 // Which synchronized values are not what a monster is made with: Cold::monster, by its class.
-u32 monster_data(u32 type, u8 monster) {
+u32 monster_data(u32 type, u16 monster) {
     u32 mask = (monster & cold::kAggressive) ? bit_of(ed::mob::kMobFlags) : 0;
     const u32 classes = classes_of(type);
     if (classes & mobs::kClassZombie) {
         if (monster & cold::kBabyZombie) mask |= bit_of(ed::zombie::kBaby);
+        if (monster & cold::kConverting) mask |= bit_of(ed::zombie::kDrownedConversion);
     } else if (classes & mobs::kClassCreeper) {
         if (monster & cold::kSwelling) mask |= bit_of(ed::creeper::kSwellDir);
         if (monster & cold::kPowered) mask |= bit_of(ed::creeper::kIsPowered);
@@ -414,6 +415,8 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
+                    if (mask & bit_of(ed::zombie::kDrownedConversion))
+                        p = cb::put_entity_bool(p, ed::zombie::kDrownedConversion, (c->monster & cold::kConverting) != 0);
                 } else if (classes & mobs::kClassCreeper) {
                     if (mask & bit_of(ed::creeper::kSwellDir))
                         p = cb::put_entity_varint(p, ed::creeper::kSwellDir, ed::serializer::kInt,
