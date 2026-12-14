@@ -28,6 +28,7 @@
 #include "proto/identifier.hpp"
 #include "server/game.hpp"
 
+#include PROTO_GEN_MOBS_HPP
 #include PROTO_GEN_PHYSICS_HPP
 
 namespace server {
@@ -35,6 +36,7 @@ namespace server {
 using namespace proto;
 namespace attr = entity::attr;
 namespace gp = proto::gen::physics;
+namespace mobs = proto::gen::mobs;
 
 namespace {
 
@@ -157,6 +159,9 @@ void Game::refresh_pending_attributes() {
 void Game::finalize_spawn(u32 slot, SpawnGroup* group, SpawnReason reason) {
     const u32 row = ents_.by_slot(slot);
     if (row == kNone || !entity_type::kInfo[ents_.type[row]].mob) return;
+    // CaveSpider.finalizeSpawn: "return groupData" - nothing of Spider's, nor of Mob's.
+    if (const u8 mob = mobs::kMobOf[ents_.type[row]]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassCaveSpider))
+        return;
     SpawnGroup alone;  // "groupData == null": the first of its group, or the only one
     if (!group) group = &alone;
     // (The finalizeSpawn of its class - a variant, a sheep's colour, the young of a herd - before Mob's.)

@@ -532,6 +532,15 @@ PORTED_MOBS = {
             "getVehicleAttachmentPoint": "left out: riding",
         },
     },
+    # A spider of the mines: smaller, its hit poisons, and it is made as nothing at all (its finalizeSpawn says
+    # "return groupData" - no spider's jockey or effect, and nothing of Mob's: no bonus of its sight, no hand).
+    "CaveSpider": {
+        "class": ENTITY + "monster.spider.CaveSpider",
+        "declares": {
+            "createCaveSpider": "engine", "doHurtTarget": "ported", "finalizeSpawn": "ported",
+            "getVehicleAttachmentPoint": "left out: riding",
+        },
+    },
     "AbstractSkeleton": {
         "class": ENTITY + "monster.skeleton.AbstractSkeleton",
         "goals": [

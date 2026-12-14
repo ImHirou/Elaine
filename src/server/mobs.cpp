@@ -881,6 +881,13 @@ bool Game::mob_attack(MobTick& t, u32 target) {
             add_effect(target, entity::Effect{ticks, static_cast<u8>(gen::effect::kHunger), 0}, slot);
         }
     }
+    // CaveSpider.doHurtTarget: "if (target instanceof LivingEntity) { poisonTime = NORMAL ? 7 : HARD ? 15 : 0; if
+    // (poisonTime > 0) addEffect(new MobEffectInstance(MobEffects.POISON, poisonTime * 20, 0), this) }" - by the
+    // world's difficulty, not the place's.
+    if ((t.type.classes & mobs::kClassCaveSpider) && (target = ents_.resolve(victim)) != kNone && living(target)) {
+        const i32 seconds = difficulty_ == Difficulty::kNormal ? 7 : difficulty_ == Difficulty::kHard ? 15 : 0;
+        if (seconds > 0) add_effect(target, entity::Effect{seconds * 20, static_cast<u8>(gen::effect::kPoison), 0}, slot);
+    }
     return true;
 }
 

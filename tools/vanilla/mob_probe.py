@@ -1335,6 +1335,55 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         out.append(("a spider three blocks off", {"leapt": started(eid, "LeapAtTargetGoal")}))
 
+        # ================================================================ a cave spider
+        begin("creative")
+        eid, tag = summon_even("cave_spider", sx + 0.5, float(sy), sz + 0.5)
+        lock.run(4)
+        a.absorb()
+        out.append(("a cave spider", {"goals": goals(eid)}))
+        # ---- one that B hurt comes, tick by tick while it is too far to leap; and its bite poisons - for seven seconds
+        # on normal (when it gets there is a leap's draw)
+        begin("survival", at=(13, 0, 8))
+        eid, tag = summon_even("cave_spider", sx + 0.5, float(sy), sz + 0.5, HURT)
+        b.absorb()
+        del b.effects[:]
+        facts = walked(tag, 30)
+        poison = mc.EFFECT["kPoison"]
+        for _ in range(200):
+            if any(effect == poison for _, effect, _, _ in b.effects):
+                break
+            lock.run(1)
+            b.absorb()
+        facts["B is made"] = [(effect, amplifier, duration) for _, effect, amplifier, duration in b.effects if effect == poison]
+        out.append(("a cave spider that was hurt", facts))
+        # ---- a wall: a body of one cell finds another way to it than a spider's, and goes up it as fast
+        begin("survival", at=(14, 0, 8))
+        lock.console(f"fill {at((7, 0, -1))} {at((7, 2, SIZE))} minecraft:stone")
+        eid, tag = summon_even("cave_spider", sx + 0.5, float(sy), sz + 0.5, HURT)
+        facts = walked(tag, 10)
+        rises, top, topped = {}, w((0, 3, 0))[1], False
+        for _ in range(200):
+            lock.run(1)
+            state = asked(tag)
+            if state is None:
+                break
+            if not state["ground"] and state["vel"][1] > 0.1:
+                rises[state["vel"][1]] = rises.get(state["vel"][1], 0) + 1
+            if state["pos"][1] >= top:
+                topped = True
+                break
+        facts["it rises by"] = max(rises, key=rises.get) if rises else None
+        facts["to the top"] = topped
+        out.append(("a cave spider and a wall", facts))
+        # ---- made with nothing said (no tag: finalizeSpawn): a spider has the bonus of its sight, a cave spider not
+        begin("creative")
+        lock.console(f"summon minecraft:spider {sx + 0.5!r} {sy} {sz + 0.5!r}")
+        lock.console(f"summon minecraft:cave_spider {sx + 0.5!r} {sy} {sz + 4.5!r}")
+        lock.sync()
+        out.append(("a spider and a cave spider made by a command", {
+            "the spider's bonus": "random_spawn_bonus" in (query("@e[type=spider,limit=1]", "attributes") or ""),
+            "the cave spider's bonus": "random_spawn_bonus" in (query("@e[type=cave_spider,limit=1]", "attributes") or "")}))
+
         # ================================================================ a skeleton
         BOW = ',equipment:{mainhand:{id:"minecraft:bow"}}'
         begin("creative")

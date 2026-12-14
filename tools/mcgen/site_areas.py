@@ -145,6 +145,7 @@ MOBS_PART = {
     "husk": "Hunts as a zombie does and the sun does not burn it; its hit makes hungry, and under water it becomes a zombie. No camel husk carries it yet; like a zombie it does not break doors, call reinforcements or pick things up.",
     "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it. Lightning does not charge it yet.",
     "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
+    "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
     "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves. Spawns with a bare bow, and does not freeze into a stray yet.",
 }
 
@@ -518,6 +519,7 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-14", "Mobs", "Cave spiders climb, leap and poison.", "area.html?a=mobs"),
     ("2026-12-14", "Mobs", "Husks: zombies of the desert that the sun does not burn - their hit makes hungry, and under "
      "water they become zombies.", "area.html?a=mobs"),
     ("2026-12-14", "Recipes", "Every recipe is made now: the 31 that work out what they make too - dyes, copies of "

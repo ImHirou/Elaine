@@ -420,7 +420,9 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   effect's length as the player is told it -, the sun, and under water how far it has counted, the tick it shakes in
   and the tick it is a zombie, where, a young one's, a husk that does not think; a creeper: its walk, its swelling,
   the tick it is gone in and what the blast leaves of the player's health - to the float -, a fuse that burns back, a flint and
-  steel, a charged one, a cat; a spider: by day, its walk, a wall - how fast it rises - and a leap; a skeleton:
+  steel, a charged one, a cat; a spider: by day, its walk, a wall - how fast it rises - and a leap; a cave
+  spider: its goals, its walk and the poison of its bite, a wall, and what a command makes of it with nothing said;
+  a skeleton:
   its goals with a bow and without, its approach, the tick of its first arrow and how many follow, its melee,
   the sun, a wolf). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
   yet (a horse, an iron golem).
@@ -470,7 +472,8 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   creative player be, finds one it sees, and a baby is there sooner (`a_zombie_comes_and_hits`); a husk's hit makes hungry, and
   under water it shakes and is a zombie on the tick (`a_husk_makes_hungry_and_drowns`); the sun
   (`the_sun_burns_what_is_undead`: and not a husk); a creeper is lit, swells, blows up, and its fuse burns back
-  (`a_creeper_goes_off`); a spider goes over a wall (`a_spider_goes_up_a_wall`); a skeleton draws and shoots,
+  (`a_creeper_goes_off`); a spider goes over a wall (`a_spider_goes_up_a_wall`); a cave
+  spider's bite poisons by the difficulty, and it is made as nothing (`a_cave_spider_poisons`); a skeleton draws and shoots,
   and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
@@ -510,7 +513,7 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    (`NearestAttackableTargetGoal`, `HurtByTargetGoal`), melee, `mob_attack`, the sun; the zombie (a baby, what it
    is made with), the creeper (its fuse and its blast), the spider (the wall climber, out of `OWN_MOVEMENT`), the
    skeleton (a bow, goals that come and go) - each "in part": `gen_mobs.PORTED_MOBS` has every method with its
-   word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie). *To do*: the rest of the
+   word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie), the cave spider. *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned and

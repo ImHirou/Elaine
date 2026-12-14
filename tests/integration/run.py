@@ -19133,6 +19133,41 @@ def a_spider_goes_up_a_wall(srv: Server):
 
 
 @test()
+def a_cave_spider_poisons(srv: Server):
+    """A cave spider is a spider (its goals, its wall) whose bite poisons, by the world's difficulty: seven seconds on
+    normal, fifteen on hard, none on easy (CaveSpider.doHurtTarget). Made with nothing said it is made as nothing at all
+    (CaveSpider.finalizeSpawn: "return groupData") - a spider has the bonus of its sight, a cave spider not."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    poisoned = lambda: [e[3:5] for e in a.effect_log if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kPoison"]]
+    change_mode(a, "gamemode survival")
+    for difficulty, ticks in (("normal", 140), ("hard", 300), ("easy", None)):
+        run_command(a, f"difficulty {difficulty}")
+        run_command(a, "effect clear @s")
+        run_command(a, "effect give @s instant_health 1 20 true")     # (whole again)
+        step_game(a, 2)
+        a.effect_log.clear()
+        had = a.health
+        _mob(a, "kCaveSpider", f"summon cave_spider {x + 4} {y} {z} {{{_hurt_by('Alice')}}}")
+        for _ in range(200):
+            step_game(a, 1)
+            if a.health < had:
+                break
+        # (The first bite's: another a second later makes the poison as long again.)
+        assert a.health < had and poisoned()[:1] == ([(0, ticks)] if ticks else []), (difficulty, a.health, a.effect_log)
+        run_command(a, "kill @e[type=cave_spider]")
+        step_game(a, 22)
+    change_mode(a, "gamemode creative")
+    run_command(a, "difficulty normal")
+    run_command(a, f"summon spider {x + 4} {y} {z + 3}")
+    run_command(a, f"summon cave_spider {x + 4} {y} {z - 3}")
+    bonus = "attribute @e[type={},limit=1] minecraft:follow_range modifier value get minecraft:random_spawn_bonus"
+    assert said_one(a, bonus.format("spider"))["translate"] == "commands.attribute.modifier.value.get.success"
+    none = said_one(a, bonus.format("cave_spider"))
+    assert none.get("extra", [{}])[0].get("translate") == "commands.attribute.failed.no_modifier", none
+
+
+@test()
 def a_skeleton_shoots(srv: Server):
     """A skeleton with a bow draws on its target for twenty ticks - shown - and shoots: an arrow that is nobody's to
     pick up, heard, and another every sixty ticks (RangedBowAttackGoal; on normal). One without a bow has its melee
