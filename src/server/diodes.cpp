@@ -372,9 +372,10 @@ u32 Game::new_gadget(BlockPos pos) {
     const u32 kind = world::block_info_of(world_.block(pos.x, pos.y, pos.z)).kind;
     if (kind == gen::block_kind::kSculkCatalyst) catalysts_.push_back(data);
     // Potent sulfur's ticks (server/geysers.cpp), and its countdown: none drawn yet ("waitingCountdown = -1").
-    if (kind == gen::block_kind::kBeacon) new_beacon(data);  // (server/beacons.cpp)
-    if (kind == gen::block_kind::kVault) new_vault(data);    // (server/vaults.cpp)
-    if (kind == gen::block_kind::kBeehive) new_hive(data);   // (server/hives.cpp)
+    if (kind == gen::block_kind::kBeacon) new_beacon(data);    // (server/beacons.cpp)
+    if (kind == gen::block_kind::kVault) new_vault(data);      // (server/vaults.cpp)
+    if (kind == gen::block_kind::kBeehive) new_hive(data);     // (server/hives.cpp)
+    if (kind == gen::block_kind::kSpawner) new_spawner(data);  // (server/spawners.cpp)
     if (kind == gen::block_kind::kCommandBlock) new_command_block(data, world_.block(pos.x, pos.y, pos.z));
     if (kind == gen::block_kind::kPotentSulfur) {
         gadgets_[data].value = -1;

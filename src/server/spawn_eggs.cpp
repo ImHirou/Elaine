@@ -8,8 +8,8 @@
 // variant, its equipment and whether it is left-handed, and the mob would make its ambient sound
 // as it appears; neither is done here (docs/architecture.md, "Spawn eggs").
 //
-// Not here: an egg on a spawner, whose block entity is the tag an imported world gave it; an
-// egg on a mob of its own kind (a baby).
+// Not here: an egg on a trial spawner, whose block entity is the tag it came with; an egg on a mob
+// of its own kind (a baby). (An egg on a spawner is server/spawners.cpp's.)
 #include <cmath>
 
 #include "base/log.hpp"
@@ -18,6 +18,7 @@
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
 
+#include PROTO_GEN_SPAWNING_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
 namespace server {
@@ -51,10 +52,15 @@ Game::Used Game::use_spawn_egg(u32 pi, const sb::UseItemOn& u, const ItemStack& 
     const BlockPos pos = u.pos;
     const BlockState clicked = world_.block(pos.x, pos.y, pos.z);
     const u32 holds = world::block_info_of(clicked).block_entity;
-    // A spawner would take the egg's type (BaseSpawner.setEntityId). Its block entity is the tag
-    // an imported world gave it, which nothing here reads: nothing happens, rather than a mob
-    // beside it.
-    if (holds == gen::block_entity_type::kMobSpawner || holds == gen::block_entity_type::kTrialSpawner) return Used::kPass;
+    // A spawner takes the egg's type (BaseSpawner.setEntityId: server/spawners.cpp) - after EntityType.canSpawn, which
+    // in peace is no monster's. A trial spawner's block entity is the tag it came with, which nothing here reads:
+    // nothing happens, rather than a mob beside it.
+    if (holds == gen::block_entity_type::kMobSpawner) {
+        if (!(gen::spawning::kTypes[egg.type].flags & gen::spawning::kPeaceful) && difficulty_ == Difficulty::kPeaceful)
+            return Used::kPass;
+        return use_egg_on_spawner(pi, pos, egg);
+    }
+    if (holds == gen::block_entity_type::kTrialSpawner) return Used::kPass;
 
     // Into the clicked block if nothing in it stops a body (getCollisionShape is empty; a shape
     // that depends on who asks asks nobody here), else against the face that was clicked.

@@ -135,11 +135,35 @@ TEST(Spawning, ATypeIsPutWhereSpawnPlacementsPutsIt) {
     EXPECT_EQ(sp::kTypes[entity_type::kHorse].cluster, 6);  // AbstractHorse's
     EXPECT_EQ(sp::kTypes[entity_type::kOcelot].heightmap, sp::kMotionBlocking);
     EXPECT_EQ(sp::kTypes[entity_type::kSquid].placement, sp::kInWater);
-    // What is not entered spawns nowhere: a slime's rule (its chunks), a bat's (the date).
-    EXPECT_EQ(sp::kTypes[entity_type::kSlime].rule, sp::kRuleUnported);
-    EXPECT_FALSE(sp::kTypes[entity_type::kSlime].flags & sp::kNatural);
-    EXPECT_FALSE(sp::kTypes[entity_type::kBat].flags & sp::kNatural);
-    EXPECT_FALSE(sp::kTypes[entity_type::kEnderman].flags & sp::kNatural);  // Enderman.getWalkTargetValue
+    // Every rule SpawnPlacements registers is entered (a slime's chunks, a bat's dark, a drowned's water, ...), and
+    // every class's answer of a place: what spawns where and how.
+    EXPECT_EQ(sp::kTypes[entity_type::kSlime].rule, sp::kRuleSlime);
+    EXPECT_EQ(sp::kTypes[entity_type::kBat].rule, sp::kRuleBat);
+    EXPECT_EQ(sp::kTypes[entity_type::kDrowned].rule, sp::kRuleDrowned);
+    EXPECT_EQ(sp::kTypes[entity_type::kSilverfish].rule, sp::kRuleAloneMonster);  // as an endermite's
+    EXPECT_EQ(sp::kTypes[entity_type::kEndermite].rule, sp::kRuleAloneMonster);
+    EXPECT_EQ(sp::kTypes[entity_type::kPillager].rule, sp::kRulePatrolling);
+    EXPECT_EQ(sp::kTypes[entity_type::kSulfurCube].rule, sp::kRuleNone);  // ("return 1;")
+    EXPECT_EQ(sp::kTypes[entity_type::kEnderman].walk, sp::kWalkNone);    // Enderman.getWalkTargetValue: nought
+    EXPECT_EQ(sp::kTypes[entity_type::kBee].walk, sp::kWalkBee);
+    EXPECT_EQ(sp::kTypes[entity_type::kStrider].walk, sp::kWalkStrider);
+    EXPECT_EQ(sp::kTypes[entity_type::kElderGuardian].walk, sp::kWalkGuardian);  // Guardian's, a class up
+    EXPECT_EQ(sp::kTypes[entity_type::kZombie].obstruction, sp::kObstructDefault);
+    EXPECT_EQ(sp::kTypes[entity_type::kZombifiedPiglin].obstruction, sp::kObstructDefault);  // the two the other way round
+    EXPECT_EQ(sp::kTypes[entity_type::kDolphin].obstruction, sp::kObstructUnobstructed);
+    EXPECT_EQ(sp::kTypes[entity_type::kIronGolem].obstruction, sp::kObstructIronGolem);
+    EXPECT_EQ(sp::kTypes[entity_type::kOcelot].obstruction, sp::kObstructOcelot);
+    EXPECT_EQ(sp::kTypes[entity_type::kRavager].obstruction, sp::kObstructNoLiquid);
+    EXPECT_EQ(sp::kTypes[entity_type::kWarden].obstruction, sp::kObstructWarden);
+    // A type's exact class: the boats of every wood are one Boat, a horse and a donkey are not one.
+    EXPECT_EQ(sp::kTypes[entity_type::kOakBoat].klass, sp::kTypes[entity_type::kBirchBoat].klass);
+    EXPECT_NE(sp::kTypes[entity_type::kOakBoat].klass, sp::kTypes[entity_type::kOakChestBoat].klass);
+    EXPECT_NE(sp::kTypes[entity_type::kHorse].klass, sp::kTypes[entity_type::kDonkey].klass);
+    // What is not entered spawns nowhere by itself: a school's size (AbstractSchoolingFish.getMaxSpawnClusterSize),
+    // a tropical fish's group (TropicalFish.isMaxGroupSizeReached).
+    EXPECT_FALSE(sp::kTypes[entity_type::kCod].flags & sp::kNatural);
+    EXPECT_FALSE(sp::kTypes[entity_type::kTropicalFish].flags & sp::kNatural);
+    EXPECT_TRUE(sp::kTypes[entity_type::kBat].flags & sp::kNatural);
     // No Mob at all.
     EXPECT_EQ(sp::kTypes[entity_type::kItem].category, sp::kMisc);
     EXPECT_FALSE(sp::kTypes[entity_type::kItem].flags & (sp::kMob | sp::kNatural));

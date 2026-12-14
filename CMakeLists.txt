@@ -265,6 +265,7 @@ set(MC_GAME_SOURCES
   src/server/signs.cpp
   src/server/spawn_eggs.cpp
   src/server/spawn_rules.cpp
+  src/server/spawners.cpp
   src/server/spawning.cpp
   src/server/transformers.cpp
   src/server/time.cpp

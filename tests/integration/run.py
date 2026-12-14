@@ -6855,6 +6855,56 @@ def a_command_block_is_set_from_its_screen(srv: Server):
 
 
 @test()
+def a_spawner_spawns(srv: Server):
+    """A spawner makes what its tag says while a player is near, at a place its tag gives (Pos), where the spawn
+    rules of what it makes hold: a zombie in the dark and not in peace, a pig on grass; then it waits (its least and
+    most delay), and draws what it makes next. One that sees as many as it may near makes none and waits; a spawn
+    egg makes it a spawner of the egg's mob - unless spawner_blocks_work is off (BaseSpawner, SpawnEggItem.useOn)."""
+    a, put, hit, hold = block_start(srv)
+    # A closed box of stone - dark inside - and a spawner whose zombie is put in it.
+    run_command(a, "fill 6 -61 14 8 -58 16 stone hollow")
+    collect(a, ticks=3)
+    tag = lambda entity, extra="": ("spawner{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s," + extra +  # noqa: E731
+                                    "SpawnData:{entity:" + entity + "}}")
+    zombie = '{id:"minecraft:zombie",Pos:[7.5d,-60.0d,15.5d]}'
+    run_command(a, "difficulty peaceful")
+    put((10, -61, 15), tag(zombie))
+    collect(a, ticks=6)
+    assert not of_type(a, "kZombie")
+    assert block_data(srv, (10, -61, 15), "Delay") == "0s"  # (it tries every tick, and waits for nothing)
+    run_command(a, "difficulty easy")
+    collect(a, ticks=4)
+    zombies = of_type(a, "kZombie")
+    assert len(zombies) == 1, zombies
+    (z,) = zombies.values()
+    assert tuple(z.pos) == (7.5, -60.0, 15.5), z.pos
+    assert 390 <= int(block_data(srv, (10, -61, 15), "Delay")[:-1]) <= 400  # (waiting: it counts down from 400)
+    # One that may see one zombie near makes none: it waits.
+    put((10, -61, 17), tag(zombie, "MaxNearbyEntities:1s,"))
+    collect(a, ticks=4)
+    assert len(of_type(a, "kZombie")) == 1
+    assert 390 <= int(block_data(srv, (10, -61, 17), "Delay")[:-1]) <= 400
+    # A pig on grass; and one on stone, which makes none.
+    put((12, -61, 12), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,12.5d]}'))
+    put((13, -61, 9), "stone")
+    put((12, -61, 9), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,9.5d]}'))
+    collect(a, ticks=5)
+    pigs = of_type(a, "kPig")
+    assert [tuple(p.pos) for p in pigs.values()] == [(13.5, -60.0, 12.5)], pigs
+    # An egg on a spawner: its mob is the egg's.
+    put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
+    run_command(a, "gamerule minecraft:spawner_blocks_work false")
+    hold(0, "kCowSpawnEgg", 1)
+    mark = len(a.chat)
+    hit((9, -61, 12))
+    assert ("system", tr("advMode.notEnabled.spawner"), False) in a.chat[mark:], a.chat[mark:]
+    assert '"minecraft:cow"' not in block_data(srv, (9, -61, 12))
+    run_command(a, "gamerule minecraft:spawner_blocks_work true")
+    hit((9, -61, 12))
+    assert block_data(srv, (9, -61, 12), "SpawnData.entity.id") == '"minecraft:cow"'
+
+
+@test()
 def a_hive_gives_honey(srv: Server):
     """A beehive full of honey: a comparator reads five; shears take three combs, a glass bottle a bottle of honey,
     and either empties it - and lets its bees out, unless a lit campfire smokes under it. A bee comes out before its
@@ -13753,6 +13803,10 @@ def the_world_is_kept():
         # A command block with a command, a name and what it said, automatic.
         srv.console('setblock 70 -60 40 chain_command_block{Command:"say x",CustomName:"Cb",SuccessCount:1,auto:1b,'
                     'LastOutput:"said"}')
+        # A spawner that waits for a player who never comes near, with its own rules and two things it may make.
+        srv.console('setblock 72 -60 40 spawner{Delay:7s,MinSpawnDelay:30s,MaxSpawnDelay:40s,RequiredPlayerRange:1s,'
+                    'SpawnData:{entity:{id:"minecraft:pig"},custom_spawn_rules:{block_light_limit:[2,9]}},'
+                    'SpawnPotentials:[{data:{entity:{id:"minecraft:cow"}},weight:3},{data:{entity:{id:"pig"}},weight:1}]}')
         # A sculk catalyst with two charges on their way - ones that wait so long that they change nothing here.
         srv.console('setblock 34 -60 40 sculk_catalyst{cursors:[{pos:[I;34,-59,44],charge:30,update_delay:1000000,'
                     'facings:["down","north"]},{pos:[I;36,-60,44],charge:1000,update_delay:1000000,decay_delay:0}]}')
@@ -13851,6 +13905,11 @@ def the_world_is_kept():
         assert block_data(srv, (70, -60, 40), "Command") == '"say x"' and block_data(srv, (70, -60, 40), "CustomName") == '"Cb"'
         assert block_data(srv, (70, -60, 40), "SuccessCount") == "1" and block_data(srv, (70, -60, 40), "auto") == "1b"
         assert block_data(srv, (70, -60, 40), "LastOutput") == '"said"'
+        assert block_data(srv, (72, -60, 40), "Delay") == "7s" and block_data(srv, (72, -60, 40), "MaxSpawnDelay") == "40s"
+        assert block_data(srv, (72, -60, 40), "SpawnData.entity.id") == '"minecraft:pig"'
+        assert block_data(srv, (72, -60, 40), "SpawnData.custom_spawn_rules.block_light_limit") == "[I; 2, 9]"
+        assert block_data(srv, (72, -60, 40), "SpawnPotentials[1].data.entity.id") == '"minecraft:pig"'
+        assert block_data(srv, (72, -60, 40), "SpawnPotentials[0].weight") == "3"
         song = block_data(srv, (52, -60, 40), "ticks_since_song_started")
         assert song.endswith("L") and 100 < int(song[:-1]) < 1000, song
         # The catalyst's charges are where they were, as much as they were, a few ticks nearer to their turn.

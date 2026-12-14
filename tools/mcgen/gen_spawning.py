@@ -44,6 +44,12 @@ PORTED = {
     "net.minecraft.world.entity.MobCategory": "0d073152b531",
     "net.minecraft.world.entity.AgeableMob$AgeableMobGroupData": "4fa8057f0fa4",
     "net.minecraft.world.entity.monster.spider.Spider$SpiderEffectsGroupData": "32dd1f86f162",
+    # the spawner (server/spawners.cpp), which asks the same rules
+    "net.minecraft.world.level.BaseSpawner": "17b0d50c05f8",
+    "net.minecraft.world.level.block.entity.SpawnerBlockEntity": "6a0c2569d997",
+    "net.minecraft.world.level.block.entity.SpawnerBlockEntity$1": "172772f40b1f",
+    "net.minecraft.world.level.SpawnData": "8e3b98a480d8",
+    "net.minecraft.world.level.SpawnData$CustomSpawnRules": "697c17a40f42",
 }
 
 # Methods of classes that are not ported whole: (class, method) -> a digest of its lines as `pseudo` prints them.
@@ -73,6 +79,19 @@ METHODS = {
     ("net.minecraft.server.level.ServerLevel", "isSpawningMonsters"): "c8bef6927ec7",
     ("net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator", "spawnOriginalMobs"): "56f8672170b9",
     ("net.minecraft.world.level.levelgen.FlatLevelSource", "spawnOriginalMobs"): "e3b0c44298fc",
+    # what the rules of RULES call
+    ("net.minecraft.world.level.LevelReader", "canSeeSkyFromBelowWater"): "c5fcdcf8ba6d",
+    ("net.minecraft.world.level.LevelReader", "getEffectiveSkyBrightness"): "1ac907ad39b3",
+    ("net.minecraft.world.level.EntityGetter", "getNearestPlayer"): "2e7d7a0f6bc4",
+    ("net.minecraft.world.level.EntityGetter", "hasNearbyAlivePlayer"): "b837b42bc3f7",
+    ("net.minecraft.world.level.levelgen.WorldgenRandom", "seedSlimeChunk"): "4c4b877c8660",
+    ("net.minecraft.world.entity.monster.zombie.Drowned", "isDeepEnoughToSpawn"): "4de087c6a64f",
+    ("net.minecraft.world.level.block.InfestedBlock", "isCompatibleHostBlock"): "2c3f873c07bb",
+    ("net.minecraft.world.level.NaturalSpawner", "isValidEmptySpawnBlock"): "eb9922cbcb38",
+    ("net.minecraft.world.level.block.state.BlockBehaviour$BlockStateBase", "entityCanStandOn"): "2cb2b709ecd0",
+    ("net.minecraft.util.random.WeightedList", "getRandom"): "109eecb2bce3",
+    ("net.minecraft.world.entity.Mob", "spawnAnim"): "25eab54ddbb9",
+    ("net.minecraft.world.item.SpawnEggItem", "useOn"): "b85d473eea4c",
 }
 
 # ---- the rules SpawnPlacements registers, by the method: (kind, what it asks, a digest of the method's lines).
@@ -82,6 +101,26 @@ METHODS = {
 #   monster                 dark enough (Monster.isDarkEnoughToSpawn: three draws), on a block that lets it spawn
 #   surface_monster         ...and under the sky
 #   mob                     on a block that lets it spawn (Mob.checkMobSpawnRules)
+#   on <block tag>          the block below is of the tag, whatever the light (Axolotl)
+#   bat                     under the surface, a coin, darker than a draw of four, on the tag, and a mob's
+#   surface_water           in water, from thirteen under the sea's level to it (WaterAnimal, AgeableWaterCreature)
+#   nautilus                in water, from twenty-five to five under the sea's level
+#   drowned                 water below (but for a spawner), a monster's light, water at its feet (likewise); then a
+#                           draw of fifteen where the biome is #more_frequent_drowned_spawns, else of forty under sea - 5
+#   alone_monster           a monster in any light with no player within five (none asked by a spawner): Endermite, Silverfish
+#   ghast                   a draw of twenty, and a mob's
+#   glow_squid              in water thirty-three under the sea's level at the least, where no light of the sky comes
+#   guardian                a draw of twenty or out of the sky's sight under water; water at its feet (but for a spawner) and below
+#   not_on_wart             not on a nether wart block (Hoglin, Piglin)
+#   not_peaceful            any place, but not in peace (MagmaCube)
+#   ocelot                  two draws in three
+#   patrolling              no more than eight of blocks' light, and a monster's in any light
+#   skeleton_horse          a spawner: the light; else an animal's
+#   slime                   a spawner: a mob's; else at the surface of a swamp by the moon, or under forty in a slime chunk
+#   stray                   a monster's, under the sky through powder snow (but for a spawner)
+#   strider                 up through lava to air
+#   tropical_fish           water below and a water block above; and a water animal's heights, but where the biome lets it be anywhere
+#   zombified_piglin        not in peace, not on a nether wart block
 RULES = {
     "Animal.checkAnimalSpawnRules": ("bright_on", "animals_spawnable_on", "508c902d0c4c"),
     "MushroomCow.checkMushroomSpawnRules": ("bright_on", "mooshrooms_spawnable_on", "b16b30657f43"),
@@ -99,21 +138,91 @@ RULES = {
     "Monster.checkSurfaceMonstersSpawnRules": ("surface_monster", None, "64cfa928d7e1"),
     "Monster.checkAnyLightMonsterSpawnRules": ("mob", None, "e82f4e25414f"),
     "Mob.checkMobSpawnRules": ("mob", None, "314f69db95cc"),
+    "SulfurCube.checkSulfurCubeSpawnRules": ("none", None, "f58b7c3af621"),  # ("return 1;")
+    "Axolotl.checkAxolotlSpawnRules": ("on", "axolotls_spawnable_on", "dc6ff04f9115"),
+    "Bat.checkBatSpawnRules": ("bat", "bats_spawnable_on", "170b1cfe2894"),
+    "WaterAnimal.checkSurfaceWaterAnimalSpawnRules": ("surface_water", None, "69deddf127d2"),
+    "AgeableWaterCreature.checkSurfaceAgeableWaterCreatureSpawnRules": ("surface_water", None, "69deddf127d2"),
+    "AbstractNautilus.checkNautilusSpawnRules": ("nautilus", None, "ddebe9f9780b"),
+    "Drowned.checkDrownedSpawnRules": ("drowned", None, "4ed187c1974c"),
+    "Endermite.checkEndermiteSpawnRules": ("alone_monster", None, "7a96b785cc0a"),
+    "Silverfish.checkSilverfishSpawnRules": ("alone_monster", None, "7a96b785cc0a"),
+    "Ghast.checkGhastSpawnRules": ("ghast", None, "9af22233c09c"),
+    "GlowSquid.checkGlowSquidSpawnRules": ("glow_squid", None, "ac0a97816e47"),
+    "Guardian.checkGuardianSpawnRules": ("guardian", None, "1f571e384e98"),
+    "Hoglin.checkHoglinSpawnRules": ("not_on_wart", None, "e3dc1e418273"),
+    "Piglin.checkPiglinSpawnRules": ("not_on_wart", None, "e3dc1e418273"),
+    "MagmaCube.checkMagmaCubeSpawnRules": ("not_peaceful", None, "a326cc032788"),
+    "Ocelot.checkOcelotSpawnRules": ("ocelot", None, "7eb59d6b9a4e"),
+    "PatrollingMonster.checkPatrollingMonsterSpawnRules": ("patrolling", None, "f44e18977230"),
+    "SkeletonHorse.checkSkeletonHorseSpawnRules": ("skeleton_horse", None, "35abeaca8c49"),
+    "Slime.checkSlimeSpawnRules": ("slime", None, "b75c310cbbf1"),
+    "Stray.checkStraySpawnRules": ("stray", None, "3a94cb302311"),
+    "Strider.checkStriderSpawnRules": ("strider", None, "fcc930777262"),
+    "TropicalFish.checkTropicalFishSpawnRules": ("tropical_fish", None, "3dea56edf369"),
+    "ZombifiedPiglin.checkZombifiedPiglinSpawnRules": ("zombified_piglin", None, "6cedc3eabae2"),
 }
-RULE_KINDS = ["none", "bright_on", "polar_bear", "turtle", "monster", "surface_monster", "mob", "unported"]
+RULE_KINDS = ["none", "bright_on", "polar_bear", "turtle", "monster", "surface_monster", "mob", "on", "bat", "surface_water",
+              "nautilus", "drowned", "alone_monster", "ghast", "glow_squid", "guardian", "not_on_wart", "not_peaceful", "ocelot",
+              "patrolling", "skeleton_horse", "slime", "stray", "strider", "tropical_fish", "zombified_piglin", "unported"]
 
 # ---- what a class answers of a place: getWalkTargetValue by the class that declares it (the nearest of a type's
 # chain decides) -> a kind of spawn_rules.cpp, and a digest of the method's lines.
 #   animal, mooshroom, monster   as gen_mobs.WALK_VALUES (Game::walk_target_value)
 #   turtle                       water or sand below is ten, else the light (it is never "going home" where it spawns)
+#   none                         nought (PathfinderMob's own, and the classes that say nought again)
+#   bee                          air is ten, else nought
+#   happy_ghast                  nought where it is not empty; ten over one empty block on something, else five
+#   giant                        the light (LevelReader.getPathfindingCostFromLightLevels)
+#   guardian                     water: ten and the light; else a monster's
+#   silverfish                   ten on a block an infested one is made of; else a monster's
+#   strider                      ten in lava; else nought (a new one is in no lava: Entity.isInLava is false on its first tick)
+#   hoglin                       ten on crimson nylium, else nought (a new one remembers no repellent)
 WALK = {
     "PathfinderMob": ("none", "c79af3738d5b"),
+    "Axolotl": ("none", "6be2e46a3d07"),
+    "Creaking": ("none", "6be2e46a3d07"),
+    "Enderman": ("none", "6be2e46a3d07"),
+    "AbstractNautilus": ("none", "6be2e46a3d07"),
+    "Pillager": ("none", "6be2e46a3d07"),
+    "Warden": ("none", "6be2e46a3d07"),
+    "Bee": ("bee", "cbd4201723a1"),
+    "HappyGhast": ("happy_ghast", "21b3300043aa"),
+    "Giant": ("giant", "150bdc1d7a69"),
+    "Guardian": ("guardian", "02375cf68944"),
+    "Silverfish": ("silverfish", "c1cffda1bd8d"),
+    "Strider": ("strider", "90b4a1a79d7f"),
+    "Hoglin": ("hoglin", "b413f548df8e"),
     "Animal": ("animal", "465c62106be2"),
     "MushroomCow": ("mooshroom", "6aca16a35992"),
     "Monster": ("monster", "69f8696abf9b"),
     "Turtle": ("turtle", "428fb231e362"),
 }
-WALK_KINDS = ["none", "animal", "mooshroom", "monster", "turtle", "unported"]
+WALK_KINDS = ["none", "animal", "mooshroom", "monster", "turtle", "bee", "happy_ghast", "giant", "guardian", "silverfish", "strider",
+              "hoglin", "unported"]
+# ---- Mob.checkSpawnObstruction, by the class that declares it -> a kind of spawn_rules.cpp, and a digest.
+#   default        no liquid in its box, nobody in the way (Mob's; ZombifiedPiglin asks the two the other way round)
+#   unobstructed   nobody in the way, whatever is in the water (what lives in water, lava or both)
+#   iron_golem     something to stand on, room for two blocks above, its own block empty but for a fluid, nobody in the way
+#   ocelot         nobody in the way, no liquid, at the sea's level or over, on grass or leaves
+#   no_liquid      no liquid in its box (Ravager)
+#   warden         Mob's, and no block in the box of its dimensions
+OBSTRUCTION = {
+    "Mob": ("default", "1d24003068ad"),
+    "ZombifiedPiglin": ("default", "c0ed87adb2c9"),
+    "Axolotl": ("unobstructed", "b1fc77016414"),
+    "WaterAnimal": ("unobstructed", "b1fc77016414"),
+    "AgeableWaterCreature": ("unobstructed", "b1fc77016414"),
+    "Drowned": ("unobstructed", "b1fc77016414"),
+    "Guardian": ("unobstructed", "b1fc77016414"),
+    "AbstractNautilus": ("unobstructed", "b1fc77016414"),
+    "Strider": ("unobstructed", "b1fc77016414"),
+    "IronGolem": ("iron_golem", "47f86097bfcc"),
+    "Ocelot": ("ocelot", "346ec562964e"),
+    "Ravager": ("no_liquid", "3eb515f826e4"),
+    "Warden": ("warden", "0ac9d2d88835"),
+}
+OBSTRUCTION_KINDS = ["default", "unobstructed", "iron_golem", "ocelot", "no_liquid", "warden"]
 # The methods a class may have of its own that decide whether, and how many of, its type spawn: one that is
 # declared below these classes and is not entered above takes the type out (kNatural).
 OWN = ("getWalkTargetValue", "checkSpawnObstruction", "checkSpawnRules", "getMaxSpawnClusterSize", "isMaxGroupSizeReached")
@@ -144,6 +253,10 @@ def _methods(version: str, cls: str) -> dict[str, list[str]]:
         if name and name != short and line.startswith("    "):
             out[name].append(line.strip())
     return out
+
+
+def camel(kind: str) -> str:
+    return "".join(w.capitalize() for w in kind.split("_"))
 
 
 def _lines_digest(lines: list[str]) -> str:
@@ -243,11 +356,14 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     hurting = {block_ids[f"minecraft:{b}"] for b in ("wither_rose", "sweet_berry_bush", "cactus", "powder_snow")}
     land = states["legend"]["pathfindable"].index("LAND")
     table = bytearray(n)
+    dry = [0] * ((n + 63) // 64)  # kEmpty but for the fluid: an iron golem asks it of its own block (IronGolem.checkSpawnObstruction)
     for s in range(n):
         b = cols["block"][s]
         bits = cols["valid_spawn"][s]
-        if not cols["collision_full_block"][s] and not cols["signal_source"][s] and cols["fluid_state"][s] == 0 and b not in inside:
-            bits |= 8
+        if not cols["collision_full_block"][s] and not cols["signal_source"][s] and b not in inside:
+            dry[s >> 6] |= 1 << (s & 63)
+            if cols["fluid_state"][s] == 0:
+                bits |= 8
         if b in fire or b in burning_blocks or (b in campfires and lit(s, block_of_id[b])):
             bits |= 16
         if b in hurting:
@@ -271,10 +387,11 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             rule_lines[name] = lines
             if lines is None or _lines_digest(lines) != RULES[name][2]:
                 problems.append(f'RULES["{name}"]: the method reads {_lines_digest(lines or [])}\n         ' + "\n         ".join(lines or []))
-    for cls, (_, want) in WALK.items():
-        lines = declared.get(cls, {}).get("getWalkTargetValue")
-        if lines is None or _lines_digest(lines) != want:
-            problems.append(f'WALK["{cls}"]: getWalkTargetValue reads {_lines_digest(lines or [])}\n         ' + "\n         ".join(lines or []))
+    for entered, label, method in ((WALK, "WALK", "getWalkTargetValue"), (OBSTRUCTION, "OBSTRUCTION", "checkSpawnObstruction")):
+        for cls, (_, want) in entered.items():
+            lines = declared.get(cls, {}).get(method)
+            if lines is None or _lines_digest(lines) != want:
+                problems.append(f'{label}["{cls}"]: {method} reads {_lines_digest(lines or [])}\n         ' + "\n         ".join(lines or []))
 
     lists: list[int] = []      # block ids, one list behind another
     spans: dict[tuple, tuple[int, int]] = {}
@@ -287,6 +404,7 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         return spans[key]
 
     rows, left_out = [], {}
+    classes: list[str] = []  # a type's exact class (EntityTypeTest.forExactClass): its first, by the order they come in
     for t in types:
         name = t["name"]
         chain = t["class"]
@@ -313,7 +431,13 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
             else:
                 walk = "unported"
                 why.append(f"{own['getWalkTargetValue']}.getWalkTargetValue")
-        for m in ("checkSpawnObstruction", "checkSpawnRules", "isMaxGroupSizeReached"):
+        obstruction = "default"
+        if own["checkSpawnObstruction"]:
+            if own["checkSpawnObstruction"] in OBSTRUCTION:
+                obstruction = OBSTRUCTION[own["checkSpawnObstruction"]][0]
+            else:
+                why.append(f"{own['checkSpawnObstruction']}.checkSpawnObstruction")
+        for m in ("checkSpawnRules", "isMaxGroupSizeReached"):
             if own[m] and own[m] != BASE[m] and own[m] != "Mob":
                 why.append(f"{own[m]}.{m}")
         cluster = 4
@@ -352,10 +476,12 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
         scale = t["fields"].get("spawnDimensionsScale")
         if scale is None:
             die(f"gen_spawning: {name} has no spawnDimensionsScale")
+        if chain[0] not in classes:
+            classes.append(chain[0])
         rows.append(f"    {{{CATEGORIES.index(t['category'])}, {PLACEMENTS.index(placement)}, {HEIGHTMAPS[heightmap]}, "
-                    f"kRule{''.join(w.capitalize() for w in kind.split('_'))}, kWalk{walk.capitalize()}, {cluster}, "
-                    f"{' | '.join(flags) or '0'}, {first}, {count}, {ifirst}, {icount}, {cfloat32(t['width'])}, {cfloat32(t['height'])}, "
-                    f"{cfloat32(scale)}}},  // {name.split(':', 1)[1]}")
+                    f"kRule{camel(kind)}, kWalk{camel(walk)}, kObstruct{camel(obstruction)}, {cluster}, "
+                    f"{' | '.join(flags) or '0'}, {first}, {count}, {ifirst}, {icount}, {classes.index(chain[0])}, "
+                    f"{cfloat32(t['width'])}, {cfloat32(t['height'])}, {cfloat32(scale)}}},  // {name.split(':', 1)[1]}")
 
     # ---- a biome
     biomes = data.entries("worldgen/biome")
@@ -417,6 +543,26 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     if light.get("type") != "minecraft:uniform":
         die(f"gen_spawning: the overworld's monster_spawn_light_level is not read: {light}")
 
+    # The surface slime chance: the attribute's default, no biome or dimension type that names it, and the timeline
+    # `moon` of the overworld's timelines - constant keyframes a day apart, taken as the most of them and the default.
+    for path in data.zip.namelist():
+        if (path.startswith("data/minecraft/worldgen/biome/") or path.startswith("data/minecraft/dimension_type/")) and \
+                b"surface_slime_spawn_chance" in data.zip.read(path):
+            die(f"gen_spawning: {path} sets the surface slime spawn chance, which only the timeline moon is read for")
+    timelines = [p for p in data.zip.namelist() if p.startswith("data/minecraft/timeline/") and b"surface_slime_spawn_chance" in data.zip.read(p)]
+    if timelines != ["data/minecraft/timeline/moon.json"]:
+        die(f"gen_spawning: the surface slime spawn chance is set by {timelines}, not the timeline moon alone")
+    if "minecraft:moon" not in json.loads(data.zip.read("data/minecraft/tags/timeline/in_overworld.json"))["values"]:
+        die("gen_spawning: the overworld's timelines do not name minecraft:moon")
+    moon = json.loads(data.zip.read("data/minecraft/timeline/moon.json"))
+    track = moon["tracks"]["minecraft:gameplay/surface_slime_spawn_chance"]
+    keys = track["keyframes"]
+    moon_period, moon_step = moon["period_ticks"], keys[1]["ticks"] - keys[0]["ticks"] if len(keys) > 1 else moon["period_ticks"]
+    if moon.get("clock") != "minecraft:overworld" or track.get("ease") != "constant" or track.get("modifier") != "maximum" or \
+            [k["ticks"] for k in keys] != list(range(0, moon_period, moon_step)) or min(k["value"] for k in keys) < 0:
+        die(f"gen_spawning: the timeline moon's surface slime spawn chance is not what Game::slime_surface_chance reads: {track}")
+    moon_values = [k["value"] for k in keys]
+
     if problems:
         die("gen_spawning: what was ported is not what the jar has - read it again (mcgen.py pseudo), then enter the digest:\n       "
             + "\n       ".join(problems))
@@ -444,6 +590,9 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
              "//   kLandPath   BlockState.isPathfindable(LAND)   kConductor  BlockState.isRedstoneConductor\n")
     o.append("inline constexpr unsigned char kSpawnSet = 7, kEmpty = 8, kBurning = 16, kHurting = 32, kLandPath = 64, kConductor = 128;\n")
     o.append("inline constexpr unsigned char kState[] = {\n#embed \"state_spawn.bin\"\n};\n")
+    o.append("// kEmpty, asked with no fluid (NaturalSpawner.isValidEmptySpawnBlock(..., Fluids.EMPTY.defaultFluidState(), ...)), a bit a state.\n")
+    o.append(f"inline constexpr unsigned long long kEmptyIfDry[{len(dry)}] = {{\n" +
+             "".join("    " + ", ".join(f"0x{w:X}ull" for w in dry[i:i + 8]) + ",\n" for i in range(0, len(dry), 8)) + "};\n")
     o.append(f"inline constexpr unsigned kSetNone = {none_set}, kSetAll = {all_set};  // nothing spawns on it; everything does\n")
     flat: list[int] = []
     set_rows = []
@@ -459,23 +608,33 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("inline constexpr unsigned char kNoRestrictions = 0, kInWater = 1, kInLava = 2, kOnGround = 3;\n")
     o.append("inline constexpr unsigned char kMotionBlockingNoLeaves = 0, kMotionBlocking = 1;\n")
     o.append("// The rule SpawnPlacements registers for it (gen_spawning.RULES), and its classes' getWalkTargetValue (WALK).\n")
-    o.append("inline constexpr unsigned char " + ", ".join(
-        f"kRule{''.join(w.capitalize() for w in k.split('_'))} = {i}" for i, k in enumerate(RULE_KINDS)) + ";\n")
-    o.append("inline constexpr unsigned char " + ", ".join(f"kWalk{k.capitalize()} = {i}" for i, k in enumerate(WALK_KINDS)) + ";\n")
+    o.append("inline constexpr unsigned char " + ", ".join(f"kRule{camel(k)} = {i}" for i, k in enumerate(RULE_KINDS)) + ";\n")
+    o.append("inline constexpr unsigned char " + ", ".join(f"kWalk{camel(k)} = {i}" for i, k in enumerate(WALK_KINDS)) + ";\n")
+    o.append("// Mob.checkSpawnObstruction of its classes (gen_spawning.OBSTRUCTION).\n")
+    o.append("inline constexpr unsigned char " + ", ".join(f"kObstruct{camel(k)} = {i}" for i, k in enumerate(OBSTRUCTION_KINDS)) + ";\n")
     o.append("//   kFar         EntityType.canSpawnFarFromPlayer   kPeaceful  isAllowedInPeaceful   kFireImmune  fireImmune\n"
              "//   kSummon      canSummon     kMob  it is a Mob    kPathfinder  a PathfinderMob: its walk value says where it may be\n"
              "//   kNatural     its rule and every method of its classes that says where and how many spawn are entered\n")
     o.append("inline constexpr unsigned char kFar = 1, kPeaceful = 2, kFireImmune = 4, kSummon = 8, kMob = 16, kPathfinder = 32, kNatural = 64;\n")
-    o.append("struct Type {\n    unsigned char category, placement, heightmap, rule, walk;\n"
+    o.append("struct Type {\n    unsigned char category, placement, heightmap, rule, walk, obstruction;\n"
              "    unsigned char cluster;             // Mob.getMaxSpawnClusterSize\n"
              "    unsigned char flags;\n"
              "    unsigned short on, on_count;       // the blocks its rule asks for below it: kBlocks[on .. on + on_count)\n"
              "    unsigned short immune, immune_count;  // EntityType.immuneTo, the same\n"
+             "    unsigned short klass;              // its exact class: two types of one class have one number (a spawner counts by it)\n"
              "    float width, height, scale;        // EntityType.getWidth, getHeight, spawnDimensionsScale\n};\n")
     o.append("inline constexpr Type kTypes[entity_type::kCount] = {\n" + "\n".join(rows) + "\n};\n")
     animals = span(tag("animals_spawnable_on"))
+    leaves = span(tag("leaves"))
+    # InfestedBlock.isCompatibleHostBlock: a block an infested one stands for (its hostBlock; BLOCK_BY_HOST_BLOCK).
+    hosts = sorted({block_ids[b["fields"]["hostBlock"]] for b in blocks.values() if "InfestedBlock" in b["class"]})
+    if len(hosts) < 7:
+        die(f"gen_spawning: the infested blocks' hosts were not read ({hosts})")
+    hosts_span = span(hosts)
     o.append(f"inline constexpr unsigned short kBlocks[{max(len(lists), 1)}] = {{{', '.join(map(str, lists)) or '0'}}};  // block ids\n")
-    o.append(f"inline constexpr Span kAnimalsOn = {{{animals[0]}, {animals[1]}}};  // #animals_spawnable_on, which a polar bear's rule falls back on\n\n")
+    o.append(f"inline constexpr Span kAnimalsOn = {{{animals[0]}, {animals[1]}}};  // #animals_spawnable_on, which a polar bear's rule falls back on\n")
+    o.append(f"inline constexpr Span kLeaves = {{{leaves[0]}, {leaves[1]}}};  // #leaves, which an ocelot spawns on (or grass)\n")
+    o.append(f"inline constexpr Span kInfestedHosts = {{{hosts_span[0]}, {hosts_span[1]}}};  // InfestedBlock.isCompatibleHostBlock\n\n")
 
     o.append("// ---- a biome, by its id (its place among the names, sorted): what spawns there, a category at a time -\n"
              "// MobSpawnSettings.SpawnerData in the order of the biome's file, which is the order a draw walks them in.\n")
@@ -489,10 +648,18 @@ def emit(hdr: str, version: str, game: dict, static_regs: dict, block_tags: dict
     o.append("// Biome tags, a bit a biome.\n")
     words = (len(biomes) + 63) // 64
     o.append(f"inline constexpr unsigned long long kPolarBearAlternate[{words}] = {{{biome_bits('polar_bears_spawn_on_alternate_blocks')}}};\n")
-    o.append(f"inline constexpr unsigned long long kReducedWaterAmbient[{words}] = {{{biome_bits('reduce_water_ambient_spawns')}}};\n\n")
+    o.append(f"inline constexpr unsigned long long kReducedWaterAmbient[{words}] = {{{biome_bits('reduce_water_ambient_spawns')}}};\n")
+    o.append(f"inline constexpr unsigned long long kMoreDrowned[{words}] = {{{biome_bits('more_frequent_drowned_spawns')}}};\n")
+    o.append(f"inline constexpr unsigned long long kSurfaceSlimes[{words}] = {{{biome_bits('allows_surface_slime_spawns')}}};\n")
+    o.append(f"inline constexpr unsigned long long kTropicalFishAnywhere[{words}] = "
+             f"{{{biome_bits('allows_tropical_fish_spawns_at_any_height')}}};\n\n")
     o.append("// ---- the overworld's dimension type: DimensionType.monsterSpawnBlockLightLimit, monsterSpawnLightTest (uniform).\n")
     o.append(f"inline constexpr int kMonsterBlockLightLimit = {overworld['monster_spawn_block_light_limit']};\n")
     o.append(f"inline constexpr int kMonsterLightMin = {light['min_inclusive']}, kMonsterLightMax = {light['max_inclusive']};\n\n")
+    o.append("// EnvironmentAttributes.SURFACE_SLIME_SPAWN_CHANCE in the overworld (a slime at a swamp's surface): nothing sets it but\n"
+             "// the timeline `moon`, a value a day of its period (the clock overworld), the most of that and the default.\n")
+    o.append(f"inline constexpr int kMoonPeriod = {moon_period}, kMoonDay = {moon_step};\n")
+    o.append(f"inline constexpr float kSurfaceSlimeChance[{len(moon_values)}] = {{{', '.join(cfloat32(v) for v in moon_values)}}};\n\n")
     o.append("}  // namespace proto::gen::spawning\n")
 
     in_biomes = sorted(name for name in left_out if name in spawned)

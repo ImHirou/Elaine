@@ -130,14 +130,14 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
          "block_event", "sound_entity"}
 # The mobs a block makes of itself (a step with `shown`): how many of each kind appeared, and in which cell.
 MOBS = {mc.ENTITY_TYPE[k]: k[1:].lower() for k in ("kWither", "kTurtle", "kSniffer", "kTadpole", "kCopperGolem", "kHappyGhast",
-                                                     "kBee")}
+                                                     "kBee", "kZombie", "kPig")}
 ENTITY = {"add_entity", "set_entity_data", "remove_entities", "bundle_delimiter", "move_entity_pos", "move_entity_pos_rot",
           "entity_position_sync", "set_entity_motion", "teleport_entity"}
 TNT, ITEM_ENTITY, FALLING = mc.ENTITY_TYPE["kTnt"], mc.ENTITY_TYPE["kItem"], mc.ENTITY_TYPE["kFallingBlock"]
@@ -3129,6 +3129,56 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
         console(f"deop {name_b}")
         speed(rest_speed)
 
+    section("spawners")
+    if console and wanted():
+        # Spawners whose mob is put where its tag says ("Pos") and that wait the same each time: what is made, where
+        # and when is the game's to say, not chance's. (A place a spawner draws is drawn from each server's random.)
+        # At(.., 0, ..) is the grass: what stands on it is at 1. Not in peace - the servers do not start alike there.
+        at = place(91)
+        speed = lambda n: (console(f"gamerule minecraft:random_tick_speed {n}"), idle(3))  # noqa: E731
+        speed(0)
+        console("difficulty easy")
+        b.give(36, "kPigSpawnEgg", 1)
+        idle(3)
+        x0, y0, z0 = at(0, 0, 0)
+        put = lambda dx, dy, dz: f"Pos:[{x0 + dx + 0.5}d,{float(y0 + dy)}d,{z0 + dz + 0.5}d]"  # noqa: E731
+
+        def spawner(entity: str, extra: str = "", rules: str = "") -> str:
+            return ("minecraft:spawner{Delay:1s,MinSpawnDelay:400s,MaxSpawnDelay:400s,SpawnCount:1s," + extra +
+                    "SpawnData:{entity:" + entity + rules + "}}")
+        zombie = lambda dx, dy, dz: '{id:"minecraft:zombie",' + put(dx, dy, dz) + "}"  # noqa: E731
+        step("a closed box of stone: dark inside", ticks=4,
+             action=lambda: fill(at(-1, 0, 2), at(1, 3, 4), "minecraft:stone hollow"))
+        step("a spawner of zombies that puts its zombie in the box: one zombie, and it waits", ticks=6, shown=True,
+             action=lambda: setblock(at(3, 0, 3), spawner(zombie(0, 1, 3))))
+        step("...one beside it that may see one zombie near: it waits, and makes none", ticks=6, shown=True,
+             action=lambda: setblock(at(2, 0, 5), spawner(zombie(0, 1, 3), "MaxNearbyEntities:1s,")))
+        step("a spawner of zombies that puts its zombie in the light: none, a try every tick", ticks=6, shown=True,
+             action=lambda: setblock(at(4, 0, 4), spawner(zombie(6, 1, 4))))
+        step("a spawner of pigs that puts its pig on grass: a pig", ticks=6, shown=True,
+             action=lambda: setblock(at(4, 0, 6), spawner('{id:"minecraft:pig",' + put(6, 1, 6) + "}")))
+        step("...its pig on stone: none", ticks=6, shown=True,
+             action=lambda: (setblock(at(6, 0, 8), "minecraft:stone"),
+                             setblock(at(4, 0, 8), spawner('{id:"minecraft:pig",' + put(6, 1, 8) + "}"))))
+        step("a spawner's own rules - a block light of nought - a zombie in the open: made", ticks=6, shown=True,
+             action=lambda: setblock(at(5, 0, 1), spawner(zombie(7, 1, 1), rules=",custom_spawn_rules:{block_light_limit:0}")))
+        step("...of five to six: none", ticks=6, shown=True,
+             action=lambda: setblock(at(5, 0, 2), spawner(zombie(7, 1, 2), rules=",custom_spawn_rules:{block_light_limit:[5,6]}")))
+        step("a spawner that wants a player within one block: it does nothing", ticks=6, shown=True,
+             action=lambda: setblock(at(1, 0, 1), spawner(zombie(7, 1, 5), "RequiredPlayerRange:1s,")))
+        step("spawner_blocks_work false: B's pig egg on it is refused", ticks=3, said=True,
+             action=lambda: (console("gamerule minecraft:spawner_blocks_work false"), lock.sync(), b.select(0),
+                             b.use(at(1, 0, 1), face=1)))
+        step("...true again: the egg makes it a spawner of pigs", ticks=3, shown=True,
+             action=lambda: (console("gamerule minecraft:spawner_blocks_work true"), lock.sync(), b.use(at(1, 0, 1), face=1)))
+        step("an empty spawner, and the egg: pigs, of nothing it had", ticks=3, shown=True,
+             action=lambda: (setblock(at(2, 0, 1), "minecraft:spawner{RequiredPlayerRange:1s}"), lock.sync(),
+                             b.use(at(2, 0, 1), face=1)))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-1, 1, 0), at(7, 4, 8), "minecraft:air"), fill(at(-1, 0, 0), at(7, 0, 8), "minecraft:grass_block"),
+                             console("kill @e[type=minecraft:zombie]"), console("kill @e[type=minecraft:pig]")))
+        speed(rest_speed)
+
     section("tnt")
     at = place(6)
     hotbar("kStone", "kTnt", "kRedstoneBlock")
@@ -3169,6 +3219,16 @@ def _rel(pos, origin) -> tuple:
 
 SOIL = (mc.BLOCK["kGrassBlock"], mc.BLOCK["kDirt"])
 OF_BLOCKS = {"block", "level_event", "add_transient_block", "sound", "blocks in the end"}
+
+
+def _rel_pos(tag, origin):
+    """A tag with the "Pos" of an entity in it (a spawner's SpawnData) - counted from the origin, as every place is."""
+    if isinstance(tag, dict):
+        return {k: ([v[i] - origin[i] for i in range(3)] if k == "Pos" and isinstance(v, list) and len(v) == 3
+                    else _rel_pos(v, origin)) for k, v in tag.items()}
+    if isinstance(tag, list):
+        return [_rel_pos(v, origin) for v in tag]
+    return tag
 
 
 def _normalise(rec: dict, who: str) -> dict[str, list]:
@@ -3294,7 +3354,7 @@ def _normalise(rec: dict, who: str) -> dict[str, list]:
                 if st.get("shown"):     # (a compound's entries come in the order of a hash map: sorted)
                     where = _rel(mc.unpack_block_pos(r.u64()), origin)
                     kind = r.varint()
-                    rows.append((name, f"{where} type {kind}: {json.dumps(r.nbt(), sort_keys=True)}"))
+                    rows.append((name, f"{where} type {kind}: {json.dumps(_rel_pos(r.nbt(), origin), sort_keys=True)}"))
             elif name == "sound":
                 sound = r.varint() - 1
                 if sound < 0:           # a sound that is named (a head on a note block): its name, and no fixed range

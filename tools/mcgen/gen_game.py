@@ -870,6 +870,11 @@ PORTED_BLOCKS = {
     "EnchantingTableBlock": ("kEnchantingTable", "kPlaceDefault", {
         "getMenuProvider", "getShape", "isPathfindable", "triggerEvent", "useShapeForLightOcclusion", "useWithoutItem",
         "animateTick"}),
+    # ---- the spawner (server/spawners.cpp): its block entity makes what its tag says while a player is near
+    # (BaseSpawner.serverTick), asking the spawn rules of what it makes (server/spawn_rules.cpp); block event 1 is
+    # its clients' (triggerEvent: BaseEntityBlock's, to SpawnerBlockEntity); broken, it drops experience
+    # (spawnAfterBreak: gen_mining.MINING_HOOKS). getMenuProvider is BaseEntityBlock's (none: it is no menu).
+    "SpawnerBlock": ("kSpawner", "kPlaceDefault", {"getMenuProvider", "spawnAfterBreak", "triggerEvent"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -960,7 +965,8 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kSoulFire", "kSculkCatalyst", "kEyeblossom", "kBigDripleaf", "kBigDripleafStem", "kDecoratedPot", "kAnvil",
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
-               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock"]
+               "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
+               "kSpawner"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",

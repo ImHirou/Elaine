@@ -957,7 +957,12 @@ class Game {
     bool dark_enough_to_spawn(proto::BlockPos pos);
     bool check_spawn_rules(u32 type, SpawnReason why, proto::BlockPos pos);
     bool spawn_box_free(u32 type, double x, double y, double z) const;
-    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z);
+    bool mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z, bool rules = true);
+    float spawn_walk_value(u32 type, proto::BlockPos at) const;
+    bool spawn_unobstructed(const world::Aabb& box);
+    bool sees_sky_from_below_water(proto::BlockPos pos) const;
+    bool survival_player_within(double x, double y, double z, double range) const;
+    float slime_surface_chance() const;
     // ---- natural spawning (server/spawning.cpp): NaturalSpawner, a tick - and a chunk that is new.
     void tick_spawning();
     void move_spawn_area(bool had, i32 old_cx, i32 old_cz, bool has, i32 cx, i32 cz);
@@ -1469,7 +1474,7 @@ class Game {
                kind == proto::gen::block_kind::kBell || kind == proto::gen::block_kind::kBeacon ||
                kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind) ||
                kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive ||
-               kind == proto::gen::block_kind::kCommandBlock;
+               kind == proto::gen::block_kind::kCommandBlock || kind == proto::gen::block_kind::kSpawner;
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1639,7 +1644,8 @@ class Game {
     // class's own): those, and a copper golem's statue - which shows nothing, an empty tag (show_decor).
     static bool shown_gadget(u32 kind) {
         return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable ||
-               kind == proto::gen::block_kind::kBeacon || kind == proto::gen::block_kind::kVault || game_master_kind(kind);
+               kind == proto::gen::block_kind::kBeacon || kind == proto::gen::block_kind::kVault || game_master_kind(kind) ||
+               kind == proto::gen::block_kind::kSpawner;
     }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
@@ -2000,6 +2006,24 @@ class Game {
     void tick_beacons();
     Used use_beacon(u32 pi, proto::BlockPos pos, u32 hand);
     void on_set_beacon(u32 pi, const proto::sb::SetBeacon& s);
+    // ---- the spawner (server/spawners.cpp): a Gadget, and an entry of spawners_ - BaseSpawner as SpawnerBlockEntity has it
+    SpawnerState* spawner_of(u32 gadget);
+    void new_spawner(u32 gadget);
+    void spawner_freed(u32 gadget);
+    void tick_spawners();
+    void spawner_tick(SpawnerState& s, proto::BlockPos pos);
+    void spawner_delay(SpawnerState& s, proto::BlockPos pos);
+    SpawnerState::Data& spawner_next(SpawnerState& s, proto::BlockPos pos);
+    void spawner_set_next(SpawnerState& s, proto::BlockPos pos, i32 next, SpawnerState::Data&& own = {});
+    u32 spawner_nearby(u32 type, proto::BlockPos pos, i32 range) const;
+    // BaseSpawner.load / save: as vanilla's tag. `update`: the tag a client is sent (getUpdateTag: no potentials).
+    void read_spawner_tag(nbt::Tag tag, SpawnerState& s, proto::BlockPos pos, bool in_world);
+    static bool spawner_tag_reads(nbt::Tag tag);
+    void write_spawner(const SpawnerState& s, nbt::Writer& w, bool update) const;
+    void spawner_record(u32 gadget, base::ByteBuf& out) const;
+    void show_spawner(proto::BlockPos pos);
+    std::vector<SpawnerState> spawners_;  // every spawner in the world, walked every tick (gadget ~0: a free entry)
+    std::vector<u32> spawner_free_;
     // ---- the bee nest and the beehive (server/hives.cpp): a Gadget, and an entry of hives_
     // BeehiveBlockEntity.BeeReleaseStatus
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };
@@ -2263,6 +2287,7 @@ class Game {
     };
     static EggType egg_type(const ItemStack& held);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
+    Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/spawners.cpp
     // ---- signs (server/signs.cpp)
     static bool sign_kind(u32 kind);
     static u32 sign_facing(world::BlockState s);    // of the two that hang on a wall: a Direction

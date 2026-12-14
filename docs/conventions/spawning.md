@@ -13,6 +13,7 @@ a mind's, and is there too.
 | `src/server/spawning.cpp` | the cycle: who counts (`SpawnArea`, the players' grid), a tick (`tick_spawning`, `spawn_category_at`), a new chunk (`spawn_generation_mobs`) |
 | `src/server/spawning.hpp` | `SpawnReason`, `SpawnGroup`, `SpawnArea` |
 | `Game::finalize_spawn` (`attributes.cpp`), `finalize_animal`, `finalize_monster` | `Mob.finalizeSpawn` and its classes', with the group a mob spawns in |
+| `src/server/spawners.cpp` | the spawner (`BaseSpawner`), which asks the same rules of what it makes (`SpawnReason::kSpawner`) |
 
 ## What spawns
 
@@ -75,6 +76,33 @@ long as every creature of the biome has its rules entered - a type that has not 
 and what follows it in that chunk is another draw than vanilla's. A type whose rules are entered and that has no mind
 (a horse) is drawn exactly and not made. A flat world has none (`FlatLevelSource.spawnOriginalMobs` is empty).
 
+## The rules, all of them
+
+Every rule `SpawnPlacements` registers (39 methods) is a kind of `gen_spawning.RULES`, every class's
+`getWalkTargetValue` one of `WALK` and every `checkSpawnObstruction` one of `OBSTRUCTION` - each held to the digest of
+its lines, and what one of them calls (`canSeeSkyFromBelowWater`, `getNearestPlayer`, `seedSlimeChunk`, ...) to
+`METHODS`. A new class or a changed method stops `mcgen.py generate` with its lines printed: read them, port the
+change in `spawn_rules.cpp` (`check_spawn_rules`, `spawn_walk_value`, `mob_may_spawn`), enter the digest. A kind
+draws what its method draws, in its order - a coin and a draw of four for a bat, fifteen or forty for a drowned, ten and
+the slime chunk's own `java.util.Random` for a slime. What a spawner does not ask is asked of `SpawnReason`: a spawner
+skips the block below (`checkMobSpawnRules`), the sky of a surface monster and of a stray, a drowned's and a
+guardian's water at its feet, an endermite's and a silverfish's player near, and a skeleton horse's grass.
+
+Some things a rule asks are of the game a mob is new in: a strider is in no lava on its first tick (`isInLava`), a
+hoglin remembers no repellent, a turtle is not going home. Natural spawning still makes only what has a mind - a rule
+entered is not a type that spawns (`mob-ai.md`).
+
+## The spawner (`server/spawners.cpp`)
+
+`BaseSpawner.serverTick` with the same rules: its mob is put where its tag says or at a place drawn about it (two
+`nextDouble`s, a `nextInt(3)`, two more), asked for room among the blocks, then `check_spawn_rules(type, kSpawner)` -
+or its own light (`custom_spawn_rules`: block and sky light within their ranges, and no monster in peace) - then how
+many of its exact class (`spawning::Type::klass`) are near, then a yaw (`nextFloat`), then `mob_may_spawn` (the walk
+value only without rules of its own). What it makes next may be one object with an entry of its potentials, as in
+vanilla (`SpawnerState::next`): an egg on it changes both. Its tag is written from its entry as vanilla's would be
+(`write_spawner`), and its clients are sent it, less the potentials, whenever what it makes next is set
+(`setNextSpawnData`: `sendBlockUpdated`) - built as it is set, which in vanilla's order of a tick is as it is sent.
+
 ## What a mob is made as
 
 `finalize_spawn(slot, group)`: `SpawnGroup` is `SpawnGroupData` - the first of a group decides for the rest (a herd's
@@ -102,6 +130,10 @@ Null for a mob that is made alone (`/summon`, an egg).
   go over), the distance, day and night, the rules, peace.
 - `a_new_chunk_has_its_animals`: seven cows recorded on a vanilla server, each where it is here - and a restart
   that makes none twice.
+- `a_spawner_spawns` (run.py) and `tools/vanilla/block_probe.py`, section `spawners` (`compare.py block_probe -k
+  spawners`): spawners whose mob is put where its tag says - the dark of a box, the light, peace, grass and stone, a
+  spawner's own rules, how many are near, a player's range, an egg; no step differs (2026-12-14). The probe's servers
+  start in peace on vanilla's side only: the section says `difficulty easy` on both.
 - `tools/vanilla/structure_probe.py herds <exe>`: the animals of new chunks on both servers, same seed, game frozen -
   type, place and the way each looks, compared at places that have herds. A bot with a view of two chunks is shown
   what is within 32 blocks, and a vanilla server shows a client that stands still nothing new: the bot stands on

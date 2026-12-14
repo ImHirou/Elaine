@@ -2,7 +2,7 @@
 
 Minecraft 26.3 has 1286 blocks in 268 block classes. The server holds a block only if it
 simulates everything vanilla would do with it - so the list of what can be **placed** is the list
-of what is **done**: 1277 blocks today. This file is that list, block class by block class,
+of what is **done**: 1278 blocks today. This file is that list, block class by block class,
 in the order the missing systems are meant to be built.
 
 **Generated** by `tools/mcgen/roadmap.py` from the jar's block classes (`mcgen.py gamedata`) and the
@@ -523,7 +523,7 @@ Needs: The chest's machinery again - a block entity with stacks, a menu, what th
 - [x] **TrappedChestBlock** (1, *block entity*) - `affectNeighborsAfterRemoval`, `getAnalogOutputSignal`, `getDirectSignal`, `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `hasAnalogOutputSignal`, `isSignalSource`, `ownSignal`, `tick`, `triggerEvent`, `updateShape`, `useWithoutItem`  
   trapped_chest
 
-## 10. Block entities: what a client is shown (126 of 132 blocks)
+## 10. Block entities: what a client is shown (127 of 132 blocks)
 
 Needs: Block entities whose data travels to the client: `getUpdateTag` in the chunk packet, `block_entity_data` on change (`nbt::Writer` is there), text through `text::transcode`.
 
@@ -573,7 +573,7 @@ Needs: Block entities whose data travels to the client: `getUpdateTag` in the ch
   sculk_sensor
 - [ ] **SculkShriekerBlock** (1, *block entity*) - `getFluidState`, `getMenuProvider`, `getStateForPlacement`, `spawnAfterBreak`, `stepOn`, `tick`, `triggerEvent`, `updateShape`  
   sculk_shrieker
-- [ ] **SpawnerBlock** (1, *block entity*) - `getMenuProvider`, `spawnAfterBreak`, `triggerEvent`  
+- [x] **SpawnerBlock** (1, *block entity*) - `getMenuProvider`, `spawnAfterBreak`, `triggerEvent`  
   spawner
 - [ ] **TrialSpawnerBlock** (1, *block entity*) - `getMenuProvider`, `triggerEvent`  
   trial_spawner
