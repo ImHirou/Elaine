@@ -209,8 +209,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
     }
     // A monster's class (server/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors" - and of a husk its
-    // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Creeper's "powered", "ignited", "Fuse" and
-    // "ExplosionRadius".
+    // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Skeleton's tracker; Bogged's "sheared"; Creeper's
+    // "powered", "ignited", "Fuse" and "ExplosionRadius".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
         const u32 classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
@@ -220,6 +220,11 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
                 out.affliction_time = number(tag, "InWaterTime", 0);
                 out.conversion_time = number(tag, "DrownedConversionTime", -1);
             }
+        } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
+            out.affliction_time = number(tag, "FreezingTime", 0);
+            out.conversion_time = number(tag, "StrayConversionTime", -1);
+        } else if (classes & mobs::kClassBogged) {  // Bogged.readAdditionalSaveData: "getBooleanOr("sheared", false)"
+            if (flag(tag, "sheared")) c.monster |= cold::kSheared;
         } else if (classes & mobs::kClassCreeper) {
             if (flag(tag, "powered")) c.monster |= cold::kPowered;
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;

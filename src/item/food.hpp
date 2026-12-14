@@ -57,6 +57,10 @@ bool patch_sets(const ItemStack& stack, u32 component);
 // custom ones - as they are, before the scale. And getOrDefault(POTION_DURATION_SCALE, 1.0f).
 void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out);
 float potion_duration_scale(const ItemStack& stack);
+// PotionContents.withEffectAdded(effect), of the stack's potion_contents - PotionContents.EMPTY where it has none:
+// the stack with the effect behind its custom ones (Arrow.addEffect: what a stray's, a bogged's and a parched's
+// arrows carry). The stack as it was where its contents are not what a stack keeps.
+ItemStack with_effect_added(const ItemStack& stack, const EffectInstance& effect);
 // Arrow.updateColor: "potionContents.equals(PotionContents.EMPTY) ? -1 : potionContents.getColor()" - the colour
 // of the potion a stack carries (its own, or its visible effects' mixed by their strength; -13083194 where it
 // has none of either), -1 for a stack that carries none.

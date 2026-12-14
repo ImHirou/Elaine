@@ -146,7 +146,9 @@ MOBS_PART = {
     "creeper": "Sneaks up, swells and blows up; flint and steel lights it, cats scare it. Lightning does not charge it yet.",
     "spider": "Hunts by night, climbs walls and leaps. No jockey rides it yet.",
     "cave_spider": "As a spider, and smaller; its bite poisons - seven seconds on normal, fifteen on hard. Nothing rides it yet.",
-    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves. Spawns with a bare bow, and does not freeze into a stray yet.",
+    "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bare bow.",
+    "stray": "Shoots as a skeleton does, and its arrows slow. Spawns with a bare bow.",
+    "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns with a bare bow.",
 }
 
 
@@ -519,6 +521,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-14", "Mobs", "Strays and boggeds: arrows that slow and that poison, shears for a bogged's mushrooms - and a "
+     "skeleton in powder snow becomes a stray.", "area.html?a=mobs"),
     ("2026-12-14", "Mobs", "Cave spiders climb, leap and poison.", "area.html?a=mobs"),
     ("2026-12-14", "Mobs", "Husks: zombies of the desert that the sun does not burn - their hit makes hungry, and under "
      "water they become zombies.", "area.html?a=mobs"),

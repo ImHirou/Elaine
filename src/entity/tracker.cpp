@@ -276,6 +276,10 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kIgnited) mask |= bit_of(ed::creeper::kIsIgnited);
     } else if (classes & mobs::kClassSpider) {
         if (monster & cold::kClimbing) mask |= bit_of(ed::spider::kFlags);
+    } else if (classes & mobs::kClassSkeleton) {
+        if (monster & cold::kConverting) mask |= bit_of(ed::skeleton::kStrayConversion);
+    } else if (classes & mobs::kClassBogged) {
+        if (monster & cold::kSheared) mask |= bit_of(ed::bogged::kSheared);
     }
     return mask;
 }
@@ -408,10 +412,12 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                     p, ed::mob::kMobFlags,
                     static_cast<u8>(((c->bits & cold::kNoAi) ? 1 : 0) | ((c->bits & cold::kLeftHanded) ? 2 : 0) |
                                     ((c->monster & cold::kAggressive) ? 4 : 0)));
-            // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby; a
-            // creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall.
+            // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
+            // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
+            // bogged that is shorn.
             if (const u32 classes = classes_of(s_.type[e]);
-                UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider))) {
+                UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
+                                    mobs::kClassBogged))) {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
@@ -425,8 +431,14 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                         p = cb::put_entity_bool(p, ed::creeper::kIsPowered, (c->monster & cold::kPowered) != 0);
                     if (mask & bit_of(ed::creeper::kIsIgnited))
                         p = cb::put_entity_bool(p, ed::creeper::kIsIgnited, (c->monster & cold::kIgnited) != 0);
-                } else if (mask & bit_of(ed::spider::kFlags)) {
-                    p = cb::put_entity_byte(p, ed::spider::kFlags, (c->monster & cold::kClimbing) ? 1 : 0);
+                } else if (classes & mobs::kClassSpider) {
+                    if (mask & bit_of(ed::spider::kFlags))
+                        p = cb::put_entity_byte(p, ed::spider::kFlags, (c->monster & cold::kClimbing) ? 1 : 0);
+                } else if (classes & mobs::kClassSkeleton) {
+                    if (mask & bit_of(ed::skeleton::kStrayConversion))
+                        p = cb::put_entity_bool(p, ed::skeleton::kStrayConversion, (c->monster & cold::kConverting) != 0);
+                } else if (mask & bit_of(ed::bogged::kSheared)) {
+                    p = cb::put_entity_bool(p, ed::bogged::kSheared, (c->monster & cold::kSheared) != 0);
                 }
                 return p;
             }

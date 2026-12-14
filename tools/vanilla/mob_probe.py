@@ -1436,6 +1436,98 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.run(40)
         a.absorb()
         out.append(("a skeleton and a wolf", {"runs": started(eid, "AvoidEntityGoal")}))
+
+        def shooting(mob: str, more: str = "") -> dict:
+            """One of the skeletons with a bow that B hurt, for a hundred and fifty ticks: the tick of its first arrow,
+            how many it shot, and what the first was shown as - the colour of what it carries (Arrow.ID_EFFECT_COLOR),
+            alight or not. (Whom an arrow hits is the spread's draw: not compared.)"""
+            begin("survival")
+            lock.console(f"effect give {name_b} minecraft:resistance 100 3 true")
+            summon_even(mob, sx + 0.5, float(sy), sz + 0.5, BOW + HURT + more)
+            known = len(a.added)
+            first, arrows, shown = None, 0, {}
+            for tick in range(1, 150):
+                lock.run(1)
+                a.absorb()
+                new = [eid for eid, kind in zip(a.added[known:], a.kinds[known:]) if kind == TYPE["kArrow"]]
+                known = len(a.added)
+                # (What the first is shown as is read in the tick it is: this server gives the id of one that is gone to
+                # the next one made, whose data is another's.)
+                if new and first is None:
+                    first, shown = tick, dict(a.data.get(new[0], {}))
+                arrows += len(new)
+            return {"first arrow after": first, "arrows": arrows, "colour": shown.get(mc.ARROW_DATA["kIdEffectColor"]),
+                    "alight": bool((shown.get(mc.DATA["kSharedFlags"]) or 0) & 1)}
+
+        # ================================================================ a stray
+        begin("creative")
+        eid, tag = summon_even("stray", sx + 0.5, float(sy), sz + 0.5, BOW)
+        lock.run(4)
+        a.absorb()
+        out.append(("a stray", {"goals": goals(eid)}))
+        # ---- with a bow, as a skeleton - and what it shoots slows (an arrow of a colour)
+        out.append(("a stray with a bow that was hurt", shooting("stray")))
+        # ---- a skeleton in powder snow: a hundred and forty ticks in it, three hundred of shaking, and it is a stray
+        # where it stood - with its bow, and the goal of it
+        begin("creative")
+        lock.console(f"fill {at((5, 0, 5))} {at((7, 1, 7))} minecraft:powder_snow")
+        px, py, pz = w((6, 0, 6))
+        eid, tag = summon_even("skeleton", px + 0.5, float(py), pz + 0.5, BOW + STILL)
+        known = len(a.added)
+        del a.level_events[:]
+        froze_at, stray_at, ticks = None, None, 0
+
+        def freeze(until: int) -> None:
+            nonlocal ticks, froze_at, stray_at
+            while ticks < until:
+                lock.run(1)
+                ticks += 1
+                a.absorb()
+                if froze_at is None and a.data.get(eid, {}).get(mc.SKELETON_DATA["kStrayConversion"]):
+                    froze_at = ticks
+                if stray_at is None and a.mobs.get(eid, (None,))[0] != TYPE["kSkeleton"]:
+                    stray_at = ticks
+
+        lock.run(130)
+        ticks = 130
+        facts = {"counted": of_tag(tag, "FreezingTime")}
+        freeze(150)
+        facts["left to convert"] = of_tag(tag, "StrayConversionTime")
+        lock.run(280)
+        ticks += 280
+        freeze(460)
+        strays = new_of("kStray", known)
+        lock.run(4)
+        a.absorb()
+        facts.update({"shakes from": froze_at, "is a stray from": stray_at, "strays": [a.mobs[s][1] for s in strays],
+                      "holds": of_tag(tag, "equipment.mainhand.id"), "goals": goals(strays[0]) if strays else None,
+                      "heard": [(kind, pos) for kind, pos, _ in a.level_events]})
+        out.append(("a skeleton in powder snow", facts))
+
+        # ================================================================ a bogged
+        begin("creative")
+        eid, tag = summon_even("bogged", sx + 0.5, float(sy), sz + 0.5, BOW)
+        lock.run(4)
+        a.absorb()
+        out.append(("a bogged", {"goals": goals(eid)}))
+        # ---- it shoots more slowly, and what it shoots poisons
+        out.append(("a bogged with a bow that was hurt", shooting("bogged")))
+        # ---- shears take two mushrooms off it, once: it is shown shorn, and is so in its tag (B within reach of it)
+        begin("creative")
+        eid, tag = summon_even("bogged", gx - 1.5, float(gy), gz + 0.5, STILL)
+        known = len(a.added)
+        use_on(eid, "kShears")
+        lock.run(2)
+        a.absorb()
+        shorn = items_of(known)
+        facts = {"drops": len(shorn), "mushrooms": bool(shorn) and all(name in ("kBrownMushroom", "kRedMushroom") for name in shorn),
+                 "shown": a.data.get(eid, {}).get(mc.BOGGED_DATA["kSheared"]), "its tag": of_tag(tag, "sheared")}
+        known = len(a.added)
+        use_on(eid, "kShears")
+        lock.run(2)
+        a.absorb()
+        facts["again"] = items_of(known)
+        out.append(("a bogged and shears", facts))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out

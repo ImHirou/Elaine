@@ -260,6 +260,32 @@ TEST(Food, WhatIsEatenIsTheItemsOwnComponents) {
         EXPECT_EQ(held[1].flags, 2 | 4);
         EXPECT_EQ(item::potion_duration_scale(stack), 0.25f);
     }
+    {  // PotionContents.withEffectAdded - what a stray puts on an arrow: of none, EMPTY with the one effect; of a potion,
+       // the effect behind the custom ones it had
+        const item::ItemStack plain = item::with_effect_added(
+            item::ItemStack(it::kArrow, 1), item::EffectInstance{static_cast<u8>(fx::kSlowness), 0, 2 | 4, 600});
+        ASSERT_TRUE(item::patch_sets(plain, proto::gen::component::kPotionContents));
+        std::vector<item::EffectInstance> carried;
+        item::potion_effects(plain, carried);
+        ASSERT_EQ(carried.size(), 1u);
+        EXPECT_EQ(carried[0].effect, fx::kSlowness);
+        EXPECT_EQ(carried[0].duration, 600);
+        EXPECT_EQ(carried[0].flags, 2 | 4);
+        EXPECT_NE(item::potion_color(plain), -1);
+        const u8 contents[] = {1, 18, 0, 1, static_cast<u8>(fx::kJumpBoost), 2, 0x90, 0x03, 0, 1, 1, 0, 0};
+        item::PatchBuilder patch(0);
+        patch.set(proto::gen::component::kPotionContents, contents);
+        item::PatchId id = 0;
+        ASSERT_EQ(patch.build(id), item::Verdict::kOk);
+        const item::ItemStack tipped = item::with_effect_added(item::ItemStack(it::kTippedArrow, 1, id),
+                                                               item::EffectInstance{static_cast<u8>(fx::kPoison), 0, 6, 100});
+        carried.clear();
+        item::potion_effects(tipped, carried);
+        ASSERT_EQ(carried.size(), 3u);  // (the potion's, its custom one, the new one)
+        EXPECT_EQ(carried[1].effect, fx::kJumpBoost);
+        EXPECT_EQ(carried[2].effect, fx::kPoison);
+        EXPECT_EQ(carried[2].duration, 100);
+    }
     // A totem keeps its holder from dying, and gives what its component says: every effect off, then three.
     std::span<const gf::Consumed> death;
     ASSERT_TRUE(item::death_protection(item::ItemStack(it::kTotemOfUndying, 1), death));

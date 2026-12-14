@@ -133,7 +133,8 @@ struct OwnState {
 inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassAgeableMob, sizeof(AgeableOwn)}, {mobs::kClassAnimal, sizeof(AnimalOwn)},
     {mobs::kClassChicken, sizeof(ChickenOwn)},    {mobs::kClassZombie, sizeof(ConversionOwn)},
-    {mobs::kClassCreeper, sizeof(CreeperOwn)},    {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)}};
+    {mobs::kClassCreeper, sizeof(CreeperOwn)},    {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
+    {mobs::kClassSkeleton, sizeof(ConversionOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where the rows' states begin.
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
     u32 at = 0;

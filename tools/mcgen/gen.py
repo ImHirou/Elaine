@@ -3158,6 +3158,7 @@ ENTITY_DATA_CLASSES = [
     ("creeper", "net.minecraft.world.entity.monster.Creeper", "mob"),
     ("spider", "net.minecraft.world.entity.monster.spider.Spider", "mob"),
     ("skeleton", "net.minecraft.world.entity.monster.skeleton.Skeleton", "mob"),
+    ("bogged", "net.minecraft.world.entity.monster.skeleton.Bogged", "mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),

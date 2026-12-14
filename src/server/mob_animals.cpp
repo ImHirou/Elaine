@@ -623,6 +623,12 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
             return Used::kSuccess;
         }
     }
+    // ---- Bogged.mobInteract: shears take its mushrooms - once ("readyForShearing: !isSheared()"; else Mob's: nothing)
+    if ((mob.classes & mobs::kClassBogged) && item == it::kShears && !ents_.monster(row, entity::cold::kSheared)) {
+        shear_bogged(row, held);
+        hurt_and_break(pi, hand, 1);  // (gameEvent SHEAR: nothing listens)
+        return Used::kSuccess;
+    }
     // ---- Sheep.mobInteract: shears
     if ((mob.classes & mobs::kClassSheep) && item == it::kShears) {
         const entity::Cold* c = ents_.cold(row);
@@ -714,8 +720,8 @@ bool Game::has_own_tag(u32 row) const {
         const CreeperOwn& c = own<CreeperOwn>(*m, mobs::kClassCreeper);
         return c.max_swell != 30 || c.radius != 3;
     }
-    // (A husk's tracker - InWaterTime, DrownedConversionTime - is always written: write_monster_tag.)
-    return m && ((m->bits & ai::kInLove) || is_a(*m, mobs::kClassChicken | mobs::kClassHusk));
+    // (A husk's tracker - InWaterTime, DrownedConversionTime - and a skeleton's are always written: write_monster_tag.)
+    return m && ((m->bits & ai::kInLove) || is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassSkeleton));
 }
 
 }  // namespace server

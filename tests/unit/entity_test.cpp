@@ -1289,7 +1289,7 @@ TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
     // What a monster shows of itself - entity::Cold::monster, set through Store::set_monster - is the synchronized
     // value of its class: Mob's flags (4: its arms are up), Zombie.DATA_BABY_ID and DATA_DROWNED_CONVERSION_ID (a husk
     // that shakes), a creeper's DATA_SWELL_DIR (an int: 1, where it is made with -1), DATA_IS_POWERED and
-    // DATA_IS_IGNITED, Spider.DATA_FLAGS_ID (1: at a wall).
+    // DATA_IS_IGNITED, Spider.DATA_FLAGS_ID (1: at a wall), Skeleton.DATA_STRAY_CONVERSION_ID, Bogged.DATA_SHEARED.
     World w;
     const u32 a = w.add_player(0.5, 64, 0.5, 10);
     w.ticks(2);
@@ -1297,8 +1297,11 @@ TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
     const u32 plain = w.add(et::kZombie, 2, 64, 2), baby = w.add(et::kZombie, 3, 64, 2);
     const u32 creeper = w.add(et::kCreeper, 4, 64, 2), spider = w.add(et::kSpider, 5, 64, 2),
               bones = w.add(et::kSkeleton, 6, 64, 2), husk = w.add(et::kHusk, 7, 64, 2);
+    const u32 freezing = w.add(et::kSkeleton, 8, 64, 2), shorn = w.add(et::kBogged, 9, 64, 2);
     w.store.set_monster(baby, cold::kBabyZombie, true, ed::zombie::kBaby);
     w.store.set_monster(husk, cold::kConverting, true, ed::zombie::kDrownedConversion);
+    w.store.set_monster(freezing, cold::kConverting, true, ed::skeleton::kStrayConversion);
+    w.store.set_monster(shorn, cold::kSheared, true, ed::bogged::kSheared);
     w.store.set_monster(baby, cold::kAggressive, true, ed::mob::kMobFlags);
     w.store.set_monster(creeper, cold::kPowered, true, ed::creeper::kIsPowered);
     w.store.set_monster(creeper, cold::kSwelling, true, ed::creeper::kSwellDir);
@@ -1311,6 +1314,8 @@ TEST(Tracker, AMonsterIsShownAsWhatItsClassSays) {
     EXPECT_EQ(w.view(a, spider).data, (std::map<u32, double>{{ed::spider::kFlags, 1.0}}));
     EXPECT_EQ(w.view(a, bones).data, (std::map<u32, double>{{ed::living_entity::kLivingEntityFlags, 1.0}}));
     EXPECT_EQ(w.view(a, husk).data, (std::map<u32, double>{{ed::zombie::kDrownedConversion, 1.0}}));
+    EXPECT_EQ(w.view(a, freezing).data, (std::map<u32, double>{{ed::skeleton::kStrayConversion, 1.0}}));
+    EXPECT_EQ(w.view(a, shorn).data, (std::map<u32, double>{{ed::bogged::kSheared, 1.0}}));
     take(w.client(a).log);
     // What changes is told to who sees it: a creeper whose fuse burns back (-1, as a VarInt of the int), one that
     // is lit, a spider that has left the wall, arms that come down.

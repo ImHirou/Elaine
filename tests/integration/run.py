@@ -19207,9 +19207,80 @@ def a_skeleton_shoots(srv: Server):
 
 
 @test()
+def strays_and_boggeds(srv: Server):
+    """A stray is a skeleton whose arrows slow (Arrow.addEffect: shown in the slowness's colour), and what a skeleton
+    becomes in powder snow: a hundred and forty ticks in it, three hundred of shaking (shown:
+    Skeleton.DATA_STRAY_CONVERSION_ID), and it is a stray where it stood, with its bow (ConversionTracker; heard: level
+    event 1048). A bogged's arrows poison, and it shoots less often (getAttackInterval: seventy ticks on normal, where
+    a skeleton's is forty); shears take two mushrooms off it, once (shown: Bogged.DATA_SHEARED)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    bow = 'equipment:{mainhand:{id:"minecraft:bow"}}'
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    shot = {}
+    for kind, name in (("kStray", "stray"), ("kBogged", "bogged")):
+        _mob(a, kind, f"summon {name} {x + 8} {y} {z} {{{bow},{_hurt_by('Alice')}}}")
+        mark, arrows = len(a.entity_log), []
+        for _ in range(150):
+            step_game(a, 1)
+            # (By what was added: this server gives an arrow that is gone's id to the next one.)
+            for packet, eid, _ in a.entity_log[mark:]:
+                e = a.entities.get(eid)
+                if packet == "add_entity" and e is not None and e.type == mc.ENTITY_TYPE["kArrow"]:
+                    arrows.append(e.data.get(mc.ARROW_DATA["kIdEffectColor"], (0, -1))[1])
+            mark = len(a.entity_log)
+        shot[name] = arrows
+        run_command(a, f"kill @e[type={name}]")
+        run_command(a, "kill @e[type=arrow]")
+        step_game(a, 22)
+    # (PotionContents.getColor of the one effect: its colour, opaque - 0x8BAFE0 slowness, 0x87A363 poison.)
+    assert shot["stray"] and set(shot["stray"]) == {-7622688}, shot
+    assert shot["bogged"] and set(shot["bogged"]) == {-7888029}, shot
+    assert len(shot["bogged"]) < len(shot["stray"]), shot
+
+    # A skeleton in powder snow, its bow in its hand.
+    change_mode(a, "gamemode creative")
+    fx, fz = math.floor(x) + 3, math.floor(z) - 4
+    run_command(a, f"fill {fx} -60 {fz} {fx + 2} -59 {fz + 2} powder_snow")
+    bones = _mob(a, "kSkeleton", f'summon skeleton {fx + 1.5} -60 {fz + 1.5} {{{NO_SPEED},{bow},Tags:["b"]}}')
+    shaking = lambda e: e.data.get(mc.SKELETON_DATA["kStrayConversion"], (0, False))[1]
+    step_game(a, 141)
+    assert not shaking(bones) and _entity_tag(a, "@e[tag=b,limit=1]", "FreezingTime") == "139"
+    step_game(a, 1)
+    assert shaking(bones) and _entity_tag(a, "@e[tag=b,limit=1]", "StrayConversionTime") == "300"
+    step_game(a, 300)
+    assert set(of_type(a, "kSkeleton")) == {bones.id}
+    mark = len(a.level_events)
+    step_game(a, 1)
+    assert not of_type(a, "kSkeleton")
+    (stray,) = of_type(a, "kStray").values()
+    assert (stray.pos[0], stray.pos[2]) == (fx + 1.5, fz + 1.5), stray.pos
+    assert [kind for kind, _, _, _ in a.level_events[mark:]] == [1048], a.level_events[mark:]
+    assert _entity_tag(a, "@e[tag=b,limit=1]", "equipment.mainhand.id") == '"minecraft:bow"'
+    run_command(a, "kill @e[type=stray]")
+    step_game(a, 22)
+
+    # Shears on a bogged: two mushrooms, once.
+    run_command(a, "kill @e[type=item]")
+    step_game(a, 2)
+    bogged = _mob(a, "kBogged", f'summon bogged {x + 2} {y} {z} {{{NO_SPEED},Tags:["g"]}}')
+    _use_on(a, bogged, I["kShears"])
+    step_game(a, 2)
+    mushrooms = [e.data[mc.ITEM_DATA["kItem"]][1][:2] for e in of_type(a, "kItem").values()]
+    assert len(mushrooms) == 2 and all(m in ((I["kBrownMushroom"], 1), (I["kRedMushroom"], 1)) for m in mushrooms), mushrooms
+    assert bogged.data[mc.BOGGED_DATA["kSheared"]] == (mc.SERIALIZER["kBoolean"], True), bogged.data
+    assert _entity_tag(a, "@e[tag=g,limit=1]", "sheared") == "1b"
+    _use_on(a, bogged, I["kShears"])
+    step_game(a, 2)
+    assert len(of_type(a, "kItem")) == 2
+
+
+@test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
-    charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie."""
+    charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a
+    skeleton a stray, a bogged that was shorn."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -19232,6 +19303,11 @@ def monsters_are_kept():
         hx, hz = math.floor(x) - 7, math.floor(z) - 7
         run_command(a, f"fill {hx} -63 {hz} {hx + 2} -61 {hz + 2} water")
         run_command(a, f'summon husk {hx + 1.5} -63 {hz + 1.5} {{{NO_SPEED},PersistenceRequired:1b,DrownedConversionTime:6000,Tags:["h"]}}')
+        # ...a skeleton that is freezing into a stray - one that does not think: a skeleton's tracker ticks before the
+        # rest of its tick, when it is in no powder snow as it is loaded, and of one that thinks there is nothing left
+        # after its first tick, here as in vanilla -; a bogged that was shorn.
+        run_command(a, f'summon skeleton {hx + 5.5} -60 {hz + 1.5} {{NoAI:1b,PersistenceRequired:1b,StrayConversionTime:6000,Tags:["f"]}}')
+        run_command(a, f'summon bogged {x - 3} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b,sheared:1b,Tags:["g"]}}')
         step_game(a, 5)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -19253,10 +19329,17 @@ def monsters_are_kept():
         (creeper,) = [e for e in creepers if e.data]
         assert creeper.data[mc.CREEPER_DATA["kIsPowered"]] == (mc.SERIALIZER["kBoolean"], True), creeper.data
         assert _entity_tag(c, "@e[tag=c,limit=1]", "Fuse") == "20s" and _entity_tag(c, "@e[tag=c,limit=1]", "ExplosionRadius") == "5b"
-        (skeleton,) = of_type(c, "kSkeleton").values()
+        (skeleton,) = [e for e in of_type(c, "kSkeleton").values() if mc.SKELETON_DATA["kStrayConversion"] not in e.data]
         (husk,) = of_type(c, "kHusk").values()
         assert husk.data[mc.ZOMBIE_DATA["kDrownedConversion"]] == (mc.SERIALIZER["kBoolean"], True), husk.data
         assert 0 < int(_entity_tag(c, "@e[tag=h,limit=1]", "DrownedConversionTime")) < 5995
+        (freezing,) = [e for e in of_type(c, "kSkeleton").values() if mc.SKELETON_DATA["kStrayConversion"] in e.data]
+        assert freezing.data[mc.SKELETON_DATA["kStrayConversion"]] == (mc.SERIALIZER["kBoolean"], True), freezing.data
+        assert _entity_tag(c, "@e[tag=f,limit=1]", "StrayConversionTime") == "6000"
+        assert _entity_tag(c, "@e[tag=f,limit=1]", "FreezingTime") == "-1"
+        (bogged,) = of_type(c, "kBogged").values()
+        assert bogged.data[mc.BOGGED_DATA["kSheared"]] == (mc.SERIALIZER["kBoolean"], True), bogged.data
+        assert _entity_tag(c, "@e[tag=g,limit=1]", "sheared") == "1b"
         step_game(c, 3)
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told

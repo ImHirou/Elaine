@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a monster is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): the light it stands
 // in and the sun over it, a zombie's young and what one is made with, a husk that drowns into a zombie, a
-// creeper's fuse, a spider's wall, a skeleton's bow.
+// creeper's fuse, a spider's wall, a skeleton's bow - and what a stray's and a bogged's arrows carry, a skeleton that
+// freezes into a stray, a bogged's mushrooms.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Monster (aiStep: updateNoActionTime; getProjectile), Mob.aiStep (burnUndead, isSunBurnTick),
@@ -11,7 +12,8 @@
 //   Creeper (tick, explodeCreeper, causeFallDamage, mobInteract, ignite, add / readAdditionalSaveData),
 //   Spider (tick: setClimbing; onClimbable is the physics': phys::Body::climbs),
 //   AbstractSkeleton (reassessWeaponGoal, performRangedAttack, getArrow, populateDefaultEquipmentSlots,
-//   finalizeSpawn), ProjectileUtil.getMobArrow, AbstractArrow.setBaseDamageFromMob,
+//   finalizeSpawn), Skeleton (tick: its freezingTracker), Stray and Bogged (getArrow; Bogged's shear),
+//   ProjectileUtil.getMobArrow, AbstractArrow.setBaseDamageFromMob,
 //   LivingEntity.startUsingItem / stopUsingItem / getTicksUsingItem of a mob
 // Whom a monster is after and how it hits is Mob's, and is server/mobs.cpp; its goals are goals_target.cpp and
 // goals_attack.cpp.
@@ -21,9 +23,9 @@
 // creeper's fuse, how long a skeleton has drawn - is behind its mind (goals.hpp: CreeperOwn, SkeletonOwn).
 //
 // What is NOT here:
-//   * a zombie under water that becomes a drowned (the drowned does not think), a skeleton in powder snow that
-//     becomes a stray; a zombie's reinforcements, the doors it breaks, the villager it turns, its jockey - and a
-//     husk's, a camel husk with a parched on it (what decides it is drawn);
+//   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's reinforcements, the
+//     doors it breaks, the villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
+//     decides it is drawn);
 //   * what a mob is made holding and wearing but a skeleton's bow (Mob.populateDefaultEquipmentSlots, the
 //     enchantments of it, a pumpkin on Halloween), and what it picks up;
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
@@ -36,10 +38,13 @@
 
 #include "server/goals.hpp"
 
+#include "item/food.hpp"
 #include "server/combat.hpp"
+#include "server/loot.hpp"
 
 #include PROTO_GEN_EFFECTS_HPP
 #include PROTO_GEN_ITEMS_HPP
+#include PROTO_GEN_LOOT_HPP
 #include PROTO_GEN_PHYSICS_HPP
 #include PROTO_GEN_STATIC_IDS_HPP
 
@@ -91,6 +96,17 @@ constexpr Game::Conversion kHuskDrowns{.cls = mobs::kClassZombie,
                                        .zombie_attributes = true,
                                        .afflicted_key = "InWaterTime",
                                        .conversion_key = "DrownedConversionTime"};
+// Skeleton's freezingTracker: "new ConversionTracker(this, DATA_STRAY_CONVERSION_ID, () -> EntityTypes.STRAY, () -> 1048,
+// () -> isInPowderSnow, "FreezingTime", 140, "StrayConversionTime", 300, null)".
+constexpr Game::Conversion kSkeletonFreezes{.cls = mobs::kClassSkeleton,
+                                            .afflicted_for = 140,
+                                            .converts_for = 300,
+                                            .into = entity_type::kStray,
+                                            .sound = 1048,
+                                            .data = ed::skeleton::kStrayConversion,
+                                            .zombie_attributes = false,
+                                            .afflicted_key = "FreezingTime",
+                                            .conversion_key = "StrayConversionTime"};
 
 }  // namespace
 
@@ -132,6 +148,13 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         c.max_swell = tag.creeper_fuse, c.radius = tag.creeper_radius;
         if (tag.monster & cold::kPowered) ents_.dirty[row] |= 1u << ed::creeper::kIsPowered;
         if (tag.monster & cold::kIgnited) ents_.dirty[row] |= 1u << ed::creeper::kIsIgnited;
+    } else if (is_a(*m, mobs::kClassSkeleton)) {  // (its freezingTracker, as a husk's drowningTracker above)
+        ConversionOwn& c = own<ConversionOwn>(*m, mobs::kClassSkeleton);
+        c.affliction = tag.affliction_time;
+        if (tag.conversion_time != -1) c.conversion = tag.conversion_time;
+        ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::skeleton::kStrayConversion);
+    } else if (is_a(*m, mobs::kClassBogged)) {
+        if (tag.monster & cold::kSheared) ents_.dirty[row] |= 1u << ed::bogged::kSheared;
     }
     if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
 }
@@ -158,8 +181,10 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
         if (all || o.max_swell != 30) w.put_short("Fuse", o.max_swell);
         if (all || o.radius != 3) w.put_byte("ExplosionRadius", static_cast<i8>(o.radius));
         if (all || (bits & cold::kIgnited)) w.put_byte("ignited", (bits & cold::kIgnited) != 0);
-    } else if (all && is_a(*m, mobs::kClassSkeleton)) {
-        w.put_int("StrayConversionTime", -1);
+    } else if (is_a(*m, mobs::kClassSkeleton)) {
+        write_conversion(row, *m, kSkeletonFreezes, movers_[slot].body.in_powder_snow, w);
+    } else if (is_a(*m, mobs::kClassBogged)) {  // Bogged.addAdditionalSaveData: "sheared"
+        if (all || (bits & cold::kSheared)) w.put_byte("sheared", (bits & cold::kSheared) != 0);
     }
 }
 
@@ -170,6 +195,9 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
 // and does not stroll.
 bool Game::mob_before(u32 slot, u32& row, ai::Mind& m) {
     if (is_a(m, mobs::kClassCreeper) && !creeper_tick(slot, row, m)) return false;
+    // Skeleton.tick: "freezingTracker.tick(); super.tick()" - in powder snow, as its last tick left it.
+    if (is_a(m, mobs::kClassSkeleton) && !conversion_tick(slot, row, m, kSkeletonFreezes, movers_[slot].body.in_powder_snow))
+        return false;
     if ((row = ents_.by_slot(slot)) == kNone) return false;
     if (brightness_of(row) > 0.5f) m.no_action_time += 2;
     return true;
@@ -444,6 +472,20 @@ bool Game::spider_climbs(u32 row, bool climbing) {
 
 // ---------------------------------------------------------------------------- a skeleton
 
+// Bogged.shear: "level.playSound(null, this, SoundEvents.BOGGED_SHEAR, soundSource, 1.0f, 1.0f)", what the table of
+// a shorn bogged gives - two mushrooms - each where the top of it is ("spawnAtLocation(level, drop, getBbHeight())":
+// a stack as it comes, a tick's hop, ten ticks before it may be picked up), and it is shorn - shown.
+void Game::shear_bogged(u32 row, const ItemStack& tool) {
+    const u32 slot = ents_.slot[row];
+    entity_sound(slot, gen::sound::kEntityBoggedShear, cb::Sound::kSourcePlayers, 1.0f, 1.0f);
+    loot::Drop drops[loot::kMaxDrops];
+    const u32 n = mob_loot(row, gen::loot::kShearBogged, &tool, drops);
+    if ((row = ents_.by_slot(slot)) == kNone) return;
+    const double x = ents_.x[row], y = ents_.y[row] + static_cast<double>(size_of(row).height), z = ents_.z[row];
+    for (u32 i = 0; i < n; ++i) spawn_item(loot::stack_of(drops[i]).with_count(drops[i].count), x, y, z, 10);
+    if ((row = ents_.by_slot(slot)) != kNone) ents_.set_monster(row, cold::kSheared, true, ed::bogged::kSheared);
+}
+
 // LivingEntity.isHolding(item): in either hand.
 bool Game::mob_holds(u32 row, u32 item) const {
     const ItemStack& main = equipment(row, item::equip::kMainhand);
@@ -462,7 +504,8 @@ void Game::set_mob_item(u32 row, u32 slot, ItemStack stack) {
 
 // AbstractSkeleton.reassessWeaponGoal: both its weapon goals are taken away - one that runs is stopped - and
 // the one for what it holds is there again: the bow's, with a bow in a hand - a shot every twenty ticks on
-// hard and every forty else, by the difficulty as it is now - or the melee's.
+// hard and every forty else (a bogged's and a parched's: fifty and seventy), by the difficulty as it is now - or
+// the melee's.
 void Game::reassess_weapon(u32 row) {
     const u32 slot = ents_.slot[row];
     ai::Mind* m = mind_of(slot);
@@ -481,7 +524,8 @@ void Game::reassess_weapon(u32 row) {
     m->absent |= 1u << bow | 1u << melee;
     const bool holds_bow = mob_holds(row, it::kBow);
     if (holds_bow)
-        own<SkeletonOwn>(*m, mobs::kClassAbstractSkeleton).attack_interval = difficulty_ == Difficulty::kHard ? 20 : 40;
+        own<SkeletonOwn>(*m, mobs::kClassAbstractSkeleton).attack_interval =
+            difficulty_ == Difficulty::kHard ? type.bow_hard : type.bow_normal;  // getHardAttackInterval, getAttackInterval
     m->absent &= ~(1u << (holds_bow ? bow : melee));
 }
 
@@ -517,6 +561,11 @@ void Game::ranged_attack(MobTick& t, u32 target, float power) {
     else if (arrows(equipment(row, item::equip::kMainhand)))
         ammo = equipment(row, item::equip::kMainhand).with_count(1);
     const u32 type = ammo.item() == it::kSpectralArrow ? entity_type::kSpectralArrow : entity_type::kArrow;
+    // The class's getArrow, behind getMobArrow: a stray's, a bogged's and a parched's arrow carries an effect -
+    // "if (arrow instanceof Arrow) arrow.addEffect(new MobEffectInstance(effect, ticks))", which is its pickup
+    // stack's potion_contents (and its colour).
+    if (type == entity_type::kArrow && t.type.arrow_effect != mobs::kNoArrowEffect)
+        ammo = item::with_effect_added(ammo, item::EffectInstance{t.type.arrow_effect, 0, 6, t.type.arrow_ticks});
     // AbstractArrow(type, owner, level, ...): "owner.getX(), owner.getEyeY() - 0.1f, owner.getZ()".
     const double at[3] = {t.self.x, t.self.eye_y() - 0.10000000149011612, t.self.z};
     // setBaseDamageFromMob: "power * 2.0f + random.triangle(difficulty.getId() * 0.11, 0.57425)"

@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item/food.hpp"
 
+#include <vector>
+
 #include "item/codec.hpp"
+#include "item/components.hpp"
 #include "proto/gen/current.hpp"
+#include "proto/varint.hpp"
 #include "proto/wire.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -80,6 +84,40 @@ void potion_effects(const ItemStack& stack, std::vector<EffectInstance>& out) {
         e.flags = static_cast<u8>((ambient ? 1 : 0) | (particles ? 2 : 0) | (icon ? 4 : 0));
         if (r.ok) out.push_back(e);
     }
+}
+
+ItemStack with_effect_added(const ItemStack& stack, const EffectInstance& effect) {
+    // PotionContents.STREAM_CODEC as a stack keeps it: an optional potion, an optional colour, the custom effects (each
+    // a MobEffectInstance's id and details, nothing under it), an optional name. EMPTY is none of the four.
+    static constexpr u8 kEmpty[] = {0, 0, 0, 0};
+    const Patches::Found f = effective(stack, component::kPotionContents);
+    const std::span<const u8> was = f.state == Patches::State::kSet && !f.value.empty() ? f.value : std::span<const u8>(kEmpty);
+    proto::Reader r(was);
+    if (r.u8v()) r.varint();
+    if (r.u8v()) r.be32();
+    const u8* const head = r.p;
+    const u32 n = r.varint();
+    const u8* const listed = r.p;
+    for (u32 i = 0; i < n && r.ok; ++i) {
+        r.varint(), r.varint(), r.varint(), r.u8v(), r.u8v(), r.u8v();
+        if (r.u8v()) return stack;  // (one with what lay under it: not what a stack keeps)
+    }
+    if (!r.ok) return stack;
+    const u8* const tail = r.p;
+    std::vector<u8> v(was.data(), head);
+    u8 n_bytes[16];  // (put_varint stores eight bytes, whatever the number's length)
+    v.insert(v.end(), n_bytes, proto::put_varint(n_bytes, n + 1));
+    v.insert(v.end(), listed, tail);
+    for (const u32 x : {u32{effect.effect}, u32{effect.amplifier}, static_cast<u32>(effect.duration)})
+        v.insert(v.end(), n_bytes, proto::put_varint(n_bytes, x));
+    v.push_back(effect.flags & 1 ? 1 : 0), v.push_back(effect.flags & 2 ? 1 : 0), v.push_back(effect.flags & 4 ? 1 : 0);
+    v.push_back(0);  // (nothing under it)
+    v.insert(v.end(), tail, was.data() + was.size());
+    PatchBuilder patch(stack.patch());
+    patch.set(component::kPotionContents, v);
+    PatchId id = 0;
+    if (patch.build(id) != Verdict::kOk) return stack;
+    return ItemStack(stack.item(), stack.count(), sanitized(stack.item(), id));
 }
 
 i32 potion_color(const ItemStack& stack) {

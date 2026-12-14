@@ -232,6 +232,9 @@ PORTED_MIND = {
 #     variants    the registry its model's variant is of (DATA_VARIANT_ID), drawn where it spawns by the biome
 #     fall        getMaxFallDistance, where a class has its own: "creeper" (all its health but one point)
 #     nav         createNavigation: "wall_climber" (WallClimberNavigation) - else the ground's
+#     bow         (getHardAttackInterval, getAttackInterval): the least ticks between a skeleton's shots, on hard and else
+#     arrow       what its getArrow does to an arrow behind ProjectileUtil.getMobArrow: ("slowness", 600) - an effect of
+#                 so many ticks (Arrow.addEffect) - or ("fire", 100.0) - alight for so many seconds (igniteForSeconds)
 #     late        the goals a class keeps in fields and adds or takes away while it lives (AbstractSkeleton's bow
 #                 and melee goals: reassessWeaponGoal) - rows like any other, behind the type's others, and a bit of
 #                 the mind says which are there. Held to the constructor that makes them.
@@ -239,7 +242,6 @@ ENTITY = "net.minecraft.world.entity."
 VARIANTS = "left out: a variant off the components of a stack (a spawn egg that names one)"
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
-FREEZES = "left out: a skeleton in powder snow does not become a stray yet (ConversionTracker)"
 DOORS = "left out: doors are not broken (BreakDoorGoal)"
 PICKS = "left out: a mob picks nothing up"
 HELD = "left out: what a mob is made holding and wearing (Mob.populateDefaultEquipmentSlots)"
@@ -543,6 +545,7 @@ PORTED_MOBS = {
     },
     "AbstractSkeleton": {
         "class": ENTITY + "monster.skeleton.AbstractSkeleton",
+        "bow": (20, 40),
         "goals": [
             ("goal", 2, "RestrictSunGoal", "", {}),
             ("goal", 3, "FleeSunGoal", "1", {"speed": 1.0}),
@@ -570,13 +573,36 @@ PORTED_MOBS = {
             "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": PICKS,
         },
     },
+    # Its freezingTracker (ConversionTracker): in powder snow it becomes a stray (server/mob_monsters.cpp).
+    # (startFreezeConversion: no class of the server calls it; what it starts is ported.)
     "Skeleton": {
         "class": ENTITY + "monster.skeleton.Skeleton",
         "ambient": "entity.skeleton.ambient",
         "declares": {
-            "defineSynchedData": "elsewhere", "isShaking": "client", "tick": FREEZES, "addAdditionalSaveData": FREEZES,
-            "readAdditionalSaveData": FREEZES, "startFreezeConversion": FREEZES, "canFreeze": "elsewhere",
+            "defineSynchedData": "ported", "isShaking": "client", "tick": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "startFreezeConversion": "ported", "canFreeze": "elsewhere",
             "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps",
+        },
+    },
+    # A skeleton of the snow: its arrows slow (Arrow.addEffect), and it is what a skeleton becomes in powder snow.
+    "Stray": {
+        "class": ENTITY + "monster.skeleton.Stray",
+        "ambient": "entity.stray.ambient", "arrow": ("slowness", 600),
+        "declares": {
+            "checkStraySpawnRules": "elsewhere", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps", "getArrow": "ported",
+        },
+    },
+    # A skeleton of the swamp: its arrows poison, it shoots more slowly, and shears take two mushrooms off it.
+    "Bogged": {
+        "class": ENTITY + "monster.skeleton.Bogged",
+        "ambient": "entity.bogged.ambient", "arrow": ("poison", 100), "bow": (50, 70),
+        "declares": {
+            "createAttributes": "engine", "defineSynchedData": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "isSheared": "ported", "setSheared": "ported",
+            "mobInteract": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getStepSound": "left out: footsteps", "getArrow": "ported", "getHardAttackInterval": "ported",
+            "getAttackInterval": "ported", "shear": "ported", "spawnShearedMushrooms": "ported", "readyForShearing": "ported",
         },
     },
 }
@@ -585,7 +611,7 @@ ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
 # What Mob itself answers where no class says otherwise.
 MOB_DEFAULTS = {"interval": 80, "stays": False, "walk_value": "none", "volume": 1.0, "ambient": None,
                 "max_head_x": 40, "max_head_y": 75, "head_rot_speed": 10, "sounds": None, "sound_variants": False, "food": None,
-                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground"}
+                "offspring": None, "baby": None, "variants": None, "fall": "mob", "nav": "ground", "bow": None, "arrow": None}
 WALK_VALUES = ["none", "animal", "mooshroom", "monster"]
 FALLS = ["mob", "creeper"]
 NAVIGATIONS = {"ground": "GroundPathNavigation", "wall_climber": "WallClimberNavigation"}
@@ -694,6 +720,16 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
         die(f"{where}.nav: {entry['class']}.createNavigation reads {first('createNavigation')!r}")
     if "variants" in entry and "DATA_VARIANT_ID" not in text:
         die(f"{where}.variants: {entry['class']} has no DATA_VARIANT_ID")
+    shots = (first("getHardAttackInterval"), first("getAttackInterval"))
+    if ("bow" in entry) != bool(methods.get("getHardAttackInterval") or methods.get("getAttackInterval")) or (
+            "bow" in entry and shots != tuple(f"return {n};" for n in entry["bow"])):
+        die(f"{where}.bow: {entry['class']}.getHardAttackInterval, getAttackInterval read {shots}")
+    body = " ".join(methods.get("getArrow", []))
+    effect = re.search(r"\.addEffect\(new MobEffectInstance\(MobEffects\.(\w+), (\d+)\)\);", body)
+    fire = re.search(r"\.igniteForSeconds\(([\d.]+)f\);", body)
+    said = ("fire", float(fire.group(1))) if fire else (effect.group(1).lower(), int(effect.group(2))) if effect else None
+    if entry.get("arrow") != said or (effect and fire):
+        die(f"{where}.arrow: {entry['class']}.getArrow reads {body!r}")
 
 
 def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
@@ -1201,6 +1237,14 @@ inline constexpr unsigned char kFloor[] = {
         baby = facts["baby"] or (0.0, 0.0, 0.0)
         variants = {None: "kVariantsNone", "cow_variant": "kVariantsCow", "pig_variant": "kVariantsPig",
                     "chicken_variant": "kVariantsChicken"}[facts["variants"]]
+        bow = facts["bow"] or (0, 0)
+        arrow_effect, arrow_ticks, arrow_fire = "kNoArrowEffect", 0, 0.0
+        if facts["arrow"] and facts["arrow"][0] == "fire":
+            arrow_fire = facts["arrow"][1]
+        elif facts["arrow"]:
+            effect_ids = static_regs["minecraft:mob_effect"]["entries"]
+            arrow_effect = effect_ids["minecraft:" + facts["arrow"][0]]["protocol_id"]
+            arrow_ticks = facts["arrow"][1]
         mob_of[entity_ids[short]] = len(mobs_out)
         thinking.append(short + (" (in part)" if in_part else ""))
         mobs_out.append(
@@ -1215,7 +1259,8 @@ inline constexpr unsigned char kFloor[] = {
             + " | ".join(f"kClass{c}" for c in reversed(own)) + f", {food[0]}, {food[1]}, "
             f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
-            f"{'true' if young_sounds else 'false'}, {variants}}},  // {short}\n")
+            f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
+            f"{cfloat32(arrow_fire)}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -1271,6 +1316,7 @@ struct SoundSet {
 inline constexpr SoundSet kSoundSets[] = {
 """ + "".join("    {" + ", ".join("kNoSound" if v is None else str(v) for v in row) + "},\n" for row in sound_sets) + """};
 inline constexpr unsigned short kNoOffspring = 0xFFFF;
+inline constexpr unsigned char kNoArrowEffect = 0xFF;
 // BlockTags.EDIBLE_FOR_SHEEP: the blocks an EatBlockGoal eats where its mob stands in one (by block id).
 inline constexpr unsigned short kEdibleForSheep[] = {""" + ", ".join(str(b) for b in edible) + """};
 // ItemTags.CREEPER_IGNITERS: what a hand lights a creeper with (Creeper.mobInteract).
@@ -1324,6 +1370,13 @@ struct Mob {
     unsigned char sound_count, sound_default;
     bool young_sounds;
     unsigned char variants;                  // kVariants*
+    // AbstractSkeleton.getHardAttackInterval, getAttackInterval: the least ticks between its shots, on hard and else.
+    unsigned char bow_hard, bow_normal;
+    // What its class's getArrow does to an arrow it shoots: an effect (mob_effect id; kNoArrowEffect: none) of so many
+    // ticks the arrow carries (Arrow.addEffect), or the seconds it is set alight for (0: not).
+    unsigned char arrow_effect;
+    unsigned short arrow_ticks;
+    float arrow_fire;
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};

@@ -916,6 +916,7 @@ class Game {
     void set_swell_dir(u32 row, bool swelling);
     bool spider_climbs(u32 row, bool climbing);
     void reassess_weapon(u32 row);
+    void shear_bogged(u32 row, const ItemStack& tool);
     void ranged_attack(MobTick& t, u32 target, float power);
     bool mob_holds(u32 row, u32 item) const;
     void mob_start_using(u32 row, ai::Mind& mind, u32 hand);

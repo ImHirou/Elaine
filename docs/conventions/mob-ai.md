@@ -306,7 +306,9 @@ What the engine asks of a class is a table, not a call: its navigation and its o
 (`setPathfindingMalus` in constructors), `getMaxHeadXRot` / `getMaxHeadYRot` / `getHeadRotSpeed`, its ambient sound
 and interval, `removeWhenFarAway`, `getWalkTargetValue`, `getMaxFallDistance` - and, of an animal, its food (an
 item tag), the type of its young, how large a young one is (`BABY_DIMENSIONS`), the registry its sounds are of.
-Each of these is entered beside the class and held to the method it is read from (`gen_mobs._check_facts`).
+Each of these is entered beside the class and held to the method it is read from (`gen_mobs._check_facts`) - so
+are a skeleton's least ticks between two shots (`bow`: `getHardAttackInterval`, `getAttackInterval`) and what its
+`getArrow` does to an arrow (`arrow`: an effect the arrow carries, or seconds alight).
 
 How a class's own code is built (`mob_animals.cpp` is the model):
 
@@ -342,7 +344,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   shakes it); `Game::conversion_tick` runs where its class's `tick` runs it - `mob_after` for `Zombie.tick` ("super.tick();
   ... tick()"), `mob_before` for one that ticks it first - at rest too, and its tag is `write_conversion` and
   `monster_loaded`'s. A conversion into a type that does not think is left out, and its tracker does not run (a
-  zombie's into a drowned).
+  zombie's into a drowned). A tracker that ticks before its class's tick (`Skeleton.tick`) asks what the last tick
+  left - a skeleton loaded from a chunk is in no powder snow then, and stops converting on its first tick, here as in
+  vanilla.
 - **What a class does before and behind its tick** (`Creeper.tick`, `Monster.aiStep`, `Spider.tick`, `Mob.aiStep`'s
   sun) is `Game::mob_before` and `mob_after`, under one test of the type's classes - and of a mob at rest too.
   What a class counts tick by tick there (a creeper's `swell`) is behind its mind (`CreeperOwn`).
@@ -424,12 +428,15 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   spider: its goals, its walk and the poison of its bite, a wall, and what a command makes of it with nothing said;
   a skeleton:
   its goals with a bow and without, its approach, the tick of its first arrow and how many follow, its melee,
-  the sun, a wolf). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
+  the sun, a wolf; a stray and a bogged: their goals, how soon and how often they shoot and the colour their arrows
+  are shown in, a skeleton in powder snow - how far it has counted, the tick it shakes in and the tick it is a stray,
+  where, with what -, a bogged shorn twice). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
   yet (a horse, an iron golem).
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a
   vanilla server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen - and one that
   is gone may be another by the same id in the same tick (two husks that become zombies together: the second zombie
-  has the first husk's id), so a mob that became another is found by its type. What is
+  has the first husk's id), so a mob that became another is found by its type, and what an arrow is shown as is read
+  in the tick it is added (a later one may have its id). What is
   put out of the world (`tp ... -300`) dies there when ticks run, and what it drops is shown: items are counted
   near the plot. There is no `/data merge` here: a state a step needs is summoned with it.
 - **...of a fight.** A monster is after a player at once, and by no draw, when it is summoned as one that player
@@ -473,7 +480,8 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   under water it shakes and is a zombie on the tick (`a_husk_makes_hungry_and_drowns`); the sun
   (`the_sun_burns_what_is_undead`: and not a husk); a creeper is lit, swells, blows up, and its fuse burns back
   (`a_creeper_goes_off`); a spider goes over a wall (`a_spider_goes_up_a_wall`); a cave
-  spider's bite poisons by the difficulty, and it is made as nothing (`a_cave_spider_poisons`); a skeleton draws and shoots,
+  spider's bite poisons by the difficulty, and it is made as nothing (`a_cave_spider_poisons`); a stray's and a
+  bogged's arrows, a skeleton that freezes into a stray on the tick, a bogged's mushrooms (`strays_and_boggeds`); a skeleton draws and shoots,
   and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
@@ -513,11 +521,12 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    (`NearestAttackableTargetGoal`, `HurtByTargetGoal`), melee, `mob_attack`, the sun; the zombie (a baby, what it
    is made with), the creeper (its fuse and its blast), the spider (the wall climber, out of `OWN_MOVEMENT`), the
    skeleton (a bow, goals that come and go) - each "in part": `gen_mobs.PORTED_MOBS` has every method with its
-   word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie), the cave spider. *To do*: the rest of the
+   word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie), the cave spider, the stray (and
+   the skeleton's tracker that makes one), the bogged. *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
-   left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned and
-   a skeleton's into a stray, a zombie's reinforcements and doors (`BreakDoorGoal`: a row that comes and goes),
+   left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
+   zombie's reinforcements and doors (`BreakDoorGoal`: a row that comes and goes),
    `SpearUseGoal`, `MoveThroughVillageGoal`, `RemoveBlockGoal`.
 7. **Brains**: the engine, then its mobs from the simplest; villagers and the warden are areas of their own.
 
