@@ -881,6 +881,10 @@ bool Game::mob_attack(MobTick& t, u32 target) {
             add_effect(target, entity::Effect{ticks, static_cast<u8>(gen::effect::kHunger), 0}, slot);
         }
     }
+    // WitherSkeleton.doHurtTarget, behind Mob's: "if (target instanceof LivingEntity) livingEntity.addEffect(new
+    // MobEffectInstance(MobEffects.WITHER, 200), this)".
+    if ((t.type.classes & mobs::kClassWitherSkeleton) && (target = ents_.resolve(victim)) != kNone && living(target))
+        add_effect(target, entity::Effect{200, static_cast<u8>(gen::effect::kWither), 0}, slot);
     // CaveSpider.doHurtTarget: "if (target instanceof LivingEntity) { poisonTime = NORMAL ? 7 : HARD ? 15 : 0; if
     // (poisonTime > 0) addEffect(new MobEffectInstance(MobEffects.POISON, poisonTime * 20, 0), this) }" - by the
     // world's difficulty, not the place's.

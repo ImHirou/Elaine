@@ -18963,7 +18963,7 @@ def a_zombie_comes_and_hits(srv: Server):
 def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in
-    #burn_in_daylight) do not. By night nothing does."""
+    #burn_in_daylight) do not, nor - in the tag, and immune to fire - a wither skeleton. By night nothing does."""
     a = monster_start(srv, night=False)
     x, y, z = SPAWN
     burning = lambda e: bool(e.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1)
@@ -18973,10 +18973,11 @@ def the_sun_burns_what_is_undead(srv: Server):
     spider = _mob(a, "kSpider", f"summon spider {x - 4} {y} {z} {{{NO_SPEED}}}")
     creeper = _mob(a, "kCreeper", f"summon creeper {x - 4} {y} {z + 3} {{{NO_SPEED}}}")
     husk = _mob(a, "kHusk", f"summon husk {x - 4} {y} {z - 3} {{{NO_SPEED}}}")
+    wither = _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x} {y} {z - 4} {{{NO_SPEED}}}")
     lit = set()
     for _ in range(40):
         step_game(a, 10)
-        lit |= {e.id for e in (bare, hat, bones, spider, creeper, husk) if burning(e)}
+        lit |= {e.id for e in (bare, hat, bones, spider, creeper, husk, wither) if burning(e)}
         if {bare.id, bones.id} <= lit:
             break
     assert lit == {bare.id, bones.id}, lit
@@ -19274,6 +19275,71 @@ def strays_and_boggeds(srv: Server):
     _use_on(a, bogged, I["kShears"])
     step_game(a, 2)
     assert len(of_type(a, "kItem")) == 2
+
+
+@test()
+def wither_skeletons_and_the_parched(srv: Server):
+    """A wither skeleton made with nothing said holds a stone sword and hits as hard as four (WitherSkeleton.finalizeSpawn,
+    populateDefaultEquipmentSlots), so it has the goal of a sword; what it hits withers for ten seconds
+    (doHurtTarget), and what it shoots burns (getArrow: igniteForSeconds). A parched's arrows weaken, it shoots less
+    often than a skeleton, and weakness does nothing to it (canBeAffected)."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    bow = 'equipment:{mainhand:{id:"minecraft:bow"}}'
+    sword = 'equipment:{mainhand:{id:"minecraft:stone_sword"}}'
+    run_command(a, f"summon wither_skeleton {x + 6} {y} {z + 5}")
+    step_game(a, 3)
+    (made,) = of_type(a, "kWitherSkeleton").values()
+    assert made.equipment.get(0, (None,))[0] == I["kStoneSword"], made.equipment
+    told = a.debug_values[(made.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert (4, "") in [(priority, name) for priority, _, name in told], told    # (the melee: an anonymous class)
+    hit = said_one(a, "attribute @e[type=wither_skeleton,limit=1] minecraft:attack_damage base get")
+    assert hit["translate"] == "commands.attribute.base_value.get.success" and float(hit["with"][-1]) == 4.0, hit
+    run_command(a, "kill @e[type=wither_skeleton]")
+    step_game(a, 22)
+
+    # One that Alice hurt: it comes, hits, and she withers.
+    change_mode(a, "gamemode survival")
+    a.effect_log.clear()
+    _mob(a, "kWitherSkeleton", f"summon wither_skeleton {x + 5} {y} {z} {{{sword},{_hurt_by('Alice')}}}")
+    had = a.health
+    for _ in range(80):
+        step_game(a, 1)
+        if a.health < had:
+            break
+    withers = [e[3:5] for e in a.effect_log if e[0] == "update" and e[1] == a.entity_id and e[2] == mc.EFFECT["kWither"]]
+    assert a.health < had and withers[:1] == [(0, 200)], (a.health, a.effect_log)
+    run_command(a, "kill @e[type=wither_skeleton]")
+    run_command(a, "effect clear @s")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    step_game(a, 22)
+
+    def shoots(kind: str, name: str) -> list:
+        """What one with a bow that Alice hurt shoots in a hundred and fifty ticks: each arrow as it is first shown,
+        and whether it burns in the first ticks of its flight."""
+        _mob(a, kind, f"summon {name} {x + 8} {y} {z} {{{bow},{_hurt_by('Alice')}}}")
+        mark, arrows = len(a.entity_log), []
+        for _ in range(150):
+            step_game(a, 1)
+            for packet, eid, _ in a.entity_log[mark:]:
+                e = a.entities.get(eid)
+                if packet == "add_entity" and e is not None and e.type == mc.ENTITY_TYPE["kArrow"]:
+                    arrows.append(e)
+            mark = len(a.entity_log)
+        run_command(a, f"kill @e[type={name}]")
+        run_command(a, "kill @e[type=arrow]")
+        step_game(a, 22)
+        return arrows
+
+    burning = shoots("kWitherSkeleton", "wither_skeleton")
+    assert burning and all(e.data.get(mc.DATA["kSharedFlags"], (0, 0))[1] & 1 for e in burning[:1]), [e.data for e in burning]
+    plain, weak = shoots("kSkeleton", "skeleton"), shoots("kParched", "parched")
+    # (PotionContents.getColor of weakness alone: 0x484D48, opaque.)
+    assert weak and {e.data.get(mc.ARROW_DATA["kIdEffectColor"], (0, -1))[1] for e in weak} == {-12038840}, [e.data for e in weak]
+    assert len(weak) < len(plain), (len(weak), len(plain))
+    _mob(a, "kParched", f"summon parched {x + 6} {y} {z + 5} {{{NO_SPEED}}}")
+    refused = said_one(a, "effect give @e[type=parched] weakness 30")
+    assert refused.get("extra", [{}])[0].get("translate") == "commands.effect.give.failed", refused
 
 
 @test()

@@ -1445,7 +1445,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.console(f"effect give {name_b} minecraft:resistance 100 3 true")
             summon_even(mob, sx + 0.5, float(sy), sz + 0.5, BOW + HURT + more)
             known = len(a.added)
-            first, arrows, shown = None, 0, {}
+            first, arrows, shown, flying, burning = None, 0, {}, None, False
             for tick in range(1, 150):
                 lock.run(1)
                 a.absorb()
@@ -1454,10 +1454,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 # (What the first is shown as is read in the tick it is: this server gives the id of one that is gone to
                 # the next one made, whose data is another's.)
                 if new and first is None:
-                    first, shown = tick, dict(a.data.get(new[0], {}))
+                    first, shown, flying = tick, dict(a.data.get(new[0], {})), new[0]
+                # (Alight is shown from its first tick on - EntityTickList takes a new one from the next pass.)
+                if first is not None and tick <= first + 3 and flying in a.mobs:
+                    burning = burning or bool((a.data.get(flying, {}).get(mc.DATA["kSharedFlags"]) or 0) & 1)
                 arrows += len(new)
             return {"first arrow after": first, "arrows": arrows, "colour": shown.get(mc.ARROW_DATA["kIdEffectColor"]),
-                    "alight": bool((shown.get(mc.DATA["kSharedFlags"]) or 0) & 1)}
+                    "alight": burning}
 
         # ================================================================ a stray
         begin("creative")
@@ -1528,6 +1531,84 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         a.absorb()
         facts["again"] = items_of(known)
         out.append(("a bogged and shears", facts))
+
+        def answer(command: str, key: str) -> str | None:
+            """What an operator is told of a command, as the last argument of the translation `key`."""
+            mark = len(a.log)
+            a.c.send("chat_command", mc.mc_str(command))
+            lock.sync()
+            for kind, data in a.log[mark:]:
+                if kind == "system_chat":
+                    said = mc.Reader(bytes.fromhex(data)).nbt()
+                    if isinstance(said, dict) and said.get("translate") == key:
+                        last = said["with"][-1]     # (a number is an argument of its own: a tag of its type)
+                        return _plain(last) if isinstance(last, (str, dict)) else repr(float(last))
+            return None
+
+        # ================================================================ a wither skeleton
+        begin("creative")
+        eid, tag = summon_even("wither_skeleton", sx + 0.5, float(sy), sz + 0.5)
+        lock.run(4)
+        a.absorb()
+        out.append(("a wither skeleton", {"goals": goals(eid)}))
+        # ---- made with nothing said (finalizeSpawn): a stone sword, a hit of four, and the goal of the sword
+        begin("creative")
+        lock.console("kill @e[type=wither_skeleton]")      # (what went out of the world lives a while: no other is about)
+        lock.sync()
+        known = len(a.added)
+        lock.console(f"summon minecraft:wither_skeleton {sx + 0.5!r} {sy} {sz + 0.5!r}")
+        lock.sync()
+        lock.run(4)
+        a.absorb()
+        made = new_of("kWitherSkeleton", known)
+        selector = "@e[type=wither_skeleton,limit=1]"
+        out.append(("a wither skeleton made by a command", {
+            "holds": query(selector, "equipment.mainhand.id"), "goals": goals(made[0]) if made else None,
+            "its hit": answer(f"attribute {selector} minecraft:attack_damage base get", "commands.attribute.base_value.get.success")}))
+        # ---- one that B hurt comes and hits - and what it hits withers, for ten seconds
+        begin("survival")
+        eid, tag = summon_even("wither_skeleton", sx + 0.5, float(sy), sz + 0.5,
+                               HURT + ',equipment:{mainhand:{id:"minecraft:stone_sword"}}')
+        b.absorb()
+        del b.effects[:]
+        facts = walked(tag, 100, to_the_hit=True)
+        b.absorb()
+        facts["B is made"] = [(effect, amplifier, duration) for _, effect, amplifier, duration in b.effects
+                              if effect == mc.EFFECT["kWither"]]
+        facts["running"] = running(eid)
+        out.append(("a wither skeleton that was hurt", facts))
+        # ---- with a bow, what it shoots burns
+        out.append(("a wither skeleton with a bow that was hurt", shooting("wither_skeleton")))
+        # ---- it is after a piglin it sees
+        begin("creative")
+        cx, cy, cz = w((7, 0, 8))
+        eid, tag = summon_even("wither_skeleton", cx + 0.5, float(cy), cz + 0.5, ',equipment:{mainhand:{id:"minecraft:stone_sword"}}')
+        lock.console(f'summon minecraft:piglin {cx + 4.5!r} {cy} {cz + 0.5!r} {{Tags:["mp","pig"],NoAI:1b,PersistenceRequired:1b}}')
+        lock.run(120)
+        a.absorb()
+        piglin = of_tag("pig", "Health")     # (none: it is dead)
+        out.append(("a wither skeleton and a piglin", {"hit it": piglin is None or piglin != "16.0f",
+                                                       "after it": started(eid, "")}))
+        # ---- the sun sets it alight, and fire does nothing to it
+        # (Its Fire is the sun's eight seconds in a tick the sun found it and nought from the next - a draw: what is
+        # compared is that it is never shown alight, nor hurt.)
+        begin("creative", time=6000)
+        eid, tag = summon_even("wither_skeleton", sx + 0.5, float(sy), sz + 0.5, STILL)
+        alight = False
+        for _ in range(200):
+            lock.run(1)
+            a.absorb()
+            alight = alight or bool((a.data.get(eid, {}).get(mc.DATA["kSharedFlags"]) or 0) & 1)
+        out.append(("a wither skeleton under the sun", {"shown alight": alight, "health": of_tag(tag, "Health")}))
+
+        # ================================================================ a parched
+        begin("creative")
+        eid, tag = summon_even("parched", sx + 0.5, float(sy), sz + 0.5, BOW)
+        lock.run(4)
+        a.absorb()
+        out.append(("a parched", {"goals": goals(eid)}))
+        # ---- it shoots more slowly, and what it shoots weakens
+        out.append(("a parched with a bow that was hurt", shooting("parched")))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out

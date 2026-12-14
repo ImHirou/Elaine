@@ -149,6 +149,8 @@ MOBS_PART = {
     "skeleton": "Shoots its bow, circles its target, hides from the sun, flees wolves; in powder snow it becomes a stray. Spawns with a bare bow.",
     "stray": "Shoots as a skeleton does, and its arrows slow. Spawns with a bare bow.",
     "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns with a bare bow.",
+    "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns with a bare bow.",
+    "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Picks nothing up yet.",
 }
 
 
@@ -521,6 +523,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-14", "Mobs", "Wither skeletons and the parched: a sword that withers, arrows that burn and that weaken.",
+     "area.html?a=mobs"),
     ("2026-12-14", "Mobs", "Strays and boggeds: arrows that slow and that poison, shears for a bogged's mushrooms - and a "
      "skeleton in powder snow becomes a stray.", "area.html?a=mobs"),
     ("2026-12-14", "Mobs", "Cave spiders climb, leap and poison.", "area.html?a=mobs"),

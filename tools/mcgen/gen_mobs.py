@@ -245,6 +245,20 @@ DROWNS = ("left out: a zombie under water does not become a drowned yet - the dr
 DOORS = "left out: doors are not broken (BreakDoorGoal)"
 PICKS = "left out: a mob picks nothing up"
 HELD = "left out: what a mob is made holding and wearing (Mob.populateDefaultEquipmentSlots)"
+# AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
+SKELETON_GOALS = [
+    ("goal", 2, "RestrictSunGoal", "", {}),
+    ("goal", 3, "FleeSunGoal", "1", {"speed": 1.0}),
+    ("goal", 3, "AvoidEntityGoal", "Wolf.class, 6.0f, 1, 1.2d", {"avoid": "Wolf", "distance": 6.0, "walk": 1.0, "sprint": 1.2}),
+    ("goal", 5, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+    ("goal", 6, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+    ("goal", 6, "RandomLookAroundGoal", "", {}),
+    ("target", 1, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
+    ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+    ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
+    ("target", 3, "NearestAttackableTargetGoal", "Turtle.class, 10, 1, 0, Turtle.BABY_ON_LAND_SELECTOR",
+     {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
+]
 PORTED_MOBS = {
     "PathfinderMob": {
         "class": ENTITY + "PathfinderMob",
@@ -546,19 +560,7 @@ PORTED_MOBS = {
     "AbstractSkeleton": {
         "class": ENTITY + "monster.skeleton.AbstractSkeleton",
         "bow": (20, 40),
-        "goals": [
-            ("goal", 2, "RestrictSunGoal", "", {}),
-            ("goal", 3, "FleeSunGoal", "1", {"speed": 1.0}),
-            ("goal", 3, "AvoidEntityGoal", "Wolf.class, 6.0f, 1, 1.2d", {"avoid": "Wolf", "distance": 6.0, "walk": 1.0, "sprint": 1.2}),
-            ("goal", 5, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
-            ("goal", 6, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
-            ("goal", 6, "RandomLookAroundGoal", "", {}),
-            ("target", 1, "HurtByTargetGoal", "new Class[0]", {"alert": False}),
-            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
-            ("target", 3, "NearestAttackableTargetGoal", "IronGolem.class, 1", {"target": "IronGolem", "must_see": True}),
-            ("target", 3, "NearestAttackableTargetGoal", "Turtle.class, 10, 1, 0, Turtle.BABY_ON_LAND_SELECTOR",
-             {"target": "Turtle", "must_see": True, "selector": "Turtle.BABY_ON_LAND_SELECTOR"}),
-        ],
+        "goals": SKELETON_GOALS,
         # reassessWeaponGoal: "goalSelector.addGoal(4, bowGoal)" with a bow in a hand, else "addGoal(4, meleeGoal)".
         "late": [
             ("goal", 4, "RangedBowAttackGoal", "1, 20, 15.0f", {"speed": 1.0, "interval": 20, "radius": 15.0}, "bowGoal"),
@@ -591,6 +593,30 @@ PORTED_MOBS = {
         "declares": {
             "checkStraySpawnRules": "elsewhere", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
             "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps", "getArrow": "ported",
+        },
+    },
+    # A skeleton of the nether: after piglins too, made with a stone sword and a harder hit that withers; what it shoots
+    # burns; wither does nothing to it (gen_effects.CLASS_IMMUNITY), nor does fire (its type is fire_immune).
+    "WitherSkeleton": {
+        "class": ENTITY + "monster.skeleton.WitherSkeleton",
+        "ambient": "entity.wither_skeleton.ambient", "arrow": ("fire", 100.0),
+        "goals": [("target", 3, "NearestAttackableTargetGoal", "AbstractPiglin.class, 1", {"target": "AbstractPiglin", "must_see": True})]
+        + SKELETON_GOALS,
+        "declares": {
+            "registerGoals": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "getStepSound": "left out: footsteps", "getPreferredWeaponType": PICKS, "canHoldItem": PICKS,
+            "populateDefaultEquipmentSlots": "ported", "populateDefaultEquipmentEnchantments": "ported",
+            "finalizeSpawn": "ported", "doHurtTarget": "ported", "getArrow": "ported", "canBeAffected": "engine",
+        },
+    },
+    # A skeleton of the desert: its arrows weaken, it shoots more slowly, and weakness does nothing to it.
+    "Parched": {
+        "class": ENTITY + "monster.skeleton.Parched",
+        "ambient": "entity.parched.ambient", "arrow": ("weakness", 600), "bow": (50, 70),
+        "declares": {
+            "getArrow": "ported", "createAttributes": "engine", "getAmbientSound": "engine", "getHurtSound": "elsewhere",
+            "getDeathSound": "elsewhere", "getStepSound": "left out: footsteps", "getHardAttackInterval": "ported",
+            "getAttackInterval": "ported", "canBeAffected": "engine",
         },
     },
     # A skeleton of the swamp: its arrows poison, it shoots more slowly, and shears take two mushrooms off it.
@@ -751,8 +777,29 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
     kept: dict[str, tuple] = {}     # a goal the class keeps in a field: the field -> (its class, its arguments)
     classes: list[str] = []         # "new Class[1][0] = ZombifiedPiglin.class;": the array the next call is given
 
-    def lines_of(method: str) -> None:
-        for line in methods.get(method, []):
+    # The classes a call may reach, the class itself first and then those above it as a "super." call reaches them
+    # (each entered too): "super.registerGoals()" reads the next one's, "this.addBehaviourGoals()" the nearest to the
+    # class that declares it.
+    chain = [(entry["class"], methods)]
+
+    def above(level: int) -> int:
+        if level + 1 == len(chain):
+            cls = chain[level][0]
+            text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [cls]), None, fields=False)
+            up = re.search(r" extends (\w+)", text.splitlines()[0])
+            if not up or up.group(1) not in PORTED_MOBS:
+                die(f"{cls} calls a method of its superclass, which gen_mobs.PORTED_MOBS does not have")
+            chain.append((PORTED_MOBS[up.group(1)]["class"], _methods(version, PORTED_MOBS[up.group(1)]["class"])))
+        return level + 1
+
+    def lines_of(method: str, start: int = 0) -> None:
+        level = next((i for i in range(start, len(chain)) if method in chain[i][1]), None)
+        if level is None:
+            return
+        for line in chain[level][1][method]:
+            if line == f"super.{method}();":
+                lines_of(method, above(level))
+                continue
             if m := re.fullmatch(r"this\.(\w+) = new ([\w$]+)\(this(?:, (.*))?\);", line):
                 kept[m.group(1)] = (m.group(2), m.group(3) or "")
                 continue
@@ -762,7 +809,7 @@ def _mob_rows(version: str, die_at: str, entry: dict) -> list[tuple]:
             if m := re.fullmatch(r"new Class\[\d+\]\[\d+\] = (\w+)\.class;", line):
                 classes.append(m.group(1))
                 continue
-            if (m := re.fullmatch(r"this\.(\w+)\(\);", line)) and m.group(1) in methods:    # (addBehaviourGoals)
+            if (m := re.fullmatch(r"this\.(\w+)\(\);", line)) and any(m.group(1) in c for _, c in chain):    # (addBehaviourGoals)
                 lines_of(m.group(1))
                 continue
             m = re.fullmatch(r"this\.(goal|target)Selector\.addGoal\((\d+), new ([\w$]+)\(this(?:, (.*?))?\)"

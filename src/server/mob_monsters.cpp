@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a monster is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): the light it stands
 // in and the sun over it, a zombie's young and what one is made with, a husk that drowns into a zombie, a
-// creeper's fuse, a spider's wall, a skeleton's bow - and what a stray's and a bogged's arrows carry, a skeleton that
-// freezes into a stray, a bogged's mushrooms.
+// creeper's fuse, a spider's wall, a skeleton's bow - and what a stray's, a bogged's and a parched's arrows carry, a
+// skeleton that freezes into a stray, a bogged's mushrooms, a wither skeleton's sword and burning arrows.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   Monster (aiStep: updateNoActionTime; getProjectile), Mob.aiStep (burnUndead, isSunBurnTick),
@@ -12,7 +12,8 @@
 //   Creeper (tick, explodeCreeper, causeFallDamage, mobInteract, ignite, add / readAdditionalSaveData),
 //   Spider (tick: setClimbing; onClimbable is the physics': phys::Body::climbs),
 //   AbstractSkeleton (reassessWeaponGoal, performRangedAttack, getArrow, populateDefaultEquipmentSlots,
-//   finalizeSpawn), Skeleton (tick: its freezingTracker), Stray and Bogged (getArrow; Bogged's shear),
+//   finalizeSpawn), Skeleton (tick: its freezingTracker), Stray, Bogged and Parched (getArrow; Bogged's shear),
+//   WitherSkeleton (populateDefaultEquipmentSlots, finalizeSpawn, getArrow; its doHurtTarget is mob_attack's),
 //   ProjectileUtil.getMobArrow, AbstractArrow.setBaseDamageFromMob,
 //   LivingEntity.startUsingItem / stopUsingItem / getTicksUsingItem of a mob
 // Whom a monster is after and how it hits is Mob's, and is server/mobs.cpp; its goals are goals_target.cpp and
@@ -335,11 +336,21 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
         }
     } else if (is_a(*m, mobs::kClassAbstractSkeleton)) {
         // AbstractSkeleton.finalizeSpawn: populateDefaultEquipmentSlots - a bow, behind what Mob's would put on it
-        // (not made) - then "reassessWeaponGoal()" and "setCanPickUpLoot(random.nextFloat() < 0.55f * ...)".
-        set_mob_item(row, item::equip::kMainhand, ItemStack(it::kBow, 1));
+        // (not made); a wither skeleton's own is "setItemSlot(MAINHAND, new ItemStack(Items.STONE_SWORD))" and nothing
+        // of Mob's, and its populateDefaultEquipmentEnchantments is nothing - then "reassessWeaponGoal()" and
+        // "setCanPickUpLoot(random.nextFloat() < 0.55f * ...)".
+        const bool wither = is_a(*m, mobs::kClassWitherSkeleton);
+        set_mob_item(row, item::equip::kMainhand, ItemStack(wither ? it::kStoneSword : it::kBow, 1));
         if ((row = ents_.by_slot(slot)) == kNone) return;
         reassess_weapon(row);
         if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
+        // WitherSkeleton.finalizeSpawn, behind AbstractSkeleton's: "getAttribute(ATTACK_DAMAGE).setBaseValue(4.0);
+        // reassessWeaponGoal()".
+        if (wither) {
+            change_attribute(row, attr::kAttackDamage,
+                             [](entity::Attributes& a, u32 s) { a.set_base(s, attr::kAttackDamage, 4.0); });
+            reassess_weapon(row);
+        }
     } else if (is_a(*m, mobs::kClassSpider)) {
         // Spider.finalizeSpawn: one in a hundred carries a skeleton (not made: nothing rides); and where the game
         // is hard the first of a group may draw an effect that all of them have, for good (SpiderEffectsGroupData).
@@ -587,6 +598,11 @@ void Game::ranged_attack(MobTick& t, u32 target, float power) {
     const u32 shot = add_shot(type, uuid, m.pos[0], m.pos[1], m.pos[2], m.vel, rot[0], rot[1], std::move(ammo), row);
     ents_.flags[ents_.by_slot(shot)] |= entity::flag::kNeedsSync;
     make_arrow(type, shot, bow, kPickupDisallowed, false);
+    // WitherSkeleton.getArrow: "arrow.igniteForSeconds(100.0f)" - igniteForTicks: as long as that, if it burns less.
+    if (t.type.arrow_fire > 0.0f) {
+        phys::Body& body = movers_[shot].body;
+        body.fire_ticks = std::max(body.fire_ticks, static_cast<i32>(std::floor(t.type.arrow_fire * 20.0f)));
+    }
     shots_[shot].base_damage = base;
     if ((t.row = ents_.by_slot(slot)) == kNone) return;
     // "playSound(SoundEvents.SKELETON_SHOOT, 1.0f, 1.0f / (getRandom().nextFloat() * 0.4f + 0.8f))"

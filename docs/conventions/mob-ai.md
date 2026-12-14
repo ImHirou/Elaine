@@ -192,7 +192,8 @@ struct Mind {                        // ai/mind.hpp: plain data, by entity slot 
   class's `registerGoals` and stops at another sequence of selector, priority and class, or another argument. A
   lambda is entered by its body (`return i.is(ItemTags.COW_FOOD);`) and what it means beside it (`items`); a goal
   the class keeps in a field (`this.eatBlockGoal = new EatBlockGoal(this)`) is read where it is added; what a
-  class calls from `registerGoals` (`addBehaviourGoals`, the super's) comes with the first class that does. A
+  class calls from `registerGoals` is read where it is called: `this.addBehaviourGoals()` of the nearest class that
+  declares it, `super.registerGoals()` of the class above (`WitherSkeleton`'s piglin row, then `AbstractSkeleton`'s). A
   speed modifier is the row's `speed`, a double as the classes have it (a float of 1.1 is another speed).
 - **A kind of goal** is entered once (`gen_mobs.GOALS`): its flags (`setFlags`), whether it asks for every tick
   (`requiresUpdateEveryTick`), and the methods of `Goal` its classes declare - each read off the class, and held to
@@ -430,7 +431,9 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   its goals with a bow and without, its approach, the tick of its first arrow and how many follow, its melee,
   the sun, a wolf; a stray and a bogged: their goals, how soon and how often they shoot and the colour their arrows
   are shown in, a skeleton in powder snow - how far it has counted, the tick it shakes in and the tick it is a stray,
-  where, with what -, a bogged shorn twice). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
+  where, with what -, a bogged shorn twice; a wither skeleton: its goals, what a command makes it with nothing said
+  (its sword, its hit), its walk to the hit and the wither it gives, its burning arrows, a piglin it is after, the
+  sun; a parched: its goals, its arrows). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
   yet (a horse, an iron golem).
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a
   vanilla server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen - and one that
@@ -481,7 +484,8 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   (`the_sun_burns_what_is_undead`: and not a husk); a creeper is lit, swells, blows up, and its fuse burns back
   (`a_creeper_goes_off`); a spider goes over a wall (`a_spider_goes_up_a_wall`); a cave
   spider's bite poisons by the difficulty, and it is made as nothing (`a_cave_spider_poisons`); a stray's and a
-  bogged's arrows, a skeleton that freezes into a stray on the tick, a bogged's mushrooms (`strays_and_boggeds`); a skeleton draws and shoots,
+  bogged's arrows, a skeleton that freezes into a stray on the tick, a bogged's mushrooms (`strays_and_boggeds`); a wither skeleton's
+  sword, hit and burning arrows, a parched's weakening ones (`wither_skeletons_and_the_parched`); a skeleton draws and shoots,
   and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
@@ -522,7 +526,8 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    is made with), the creeper (its fuse and its blast), the spider (the wall climber, out of `OWN_MOVEMENT`), the
    skeleton (a bow, goals that come and go) - each "in part": `gen_mobs.PORTED_MOBS` has every method with its
    word. Entered since: the husk (`ConversionTracker`: under water it becomes a zombie), the cave spider, the stray (and
-   the skeleton's tracker that makes one), the bogged. *To do*: the rest of the
+   the skeleton's tracker that makes one), the bogged, the parched, the wither skeleton - every class below
+   `AbstractSkeleton` and `Spider` there is. *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
