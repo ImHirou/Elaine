@@ -184,7 +184,9 @@ QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInsta
 # Item classes the server does not run whole: (state, what is missing). One that is ported (gen_game.PORTED_ITEMS) is
 # here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
 ITEM_CLASSES = {
-    "SpawnEggItem": ("part", "Sets no spawner yet."),  # a spawner's block entity is the tag it came with
+    # useOn sets any Spawner, a trial spawner's too (here the tag it came with); spawnOffspringFromSpawnEgg makes the
+    # young of a mob that is no AgeableMob by setBaby (a zombie's); EntityType.spawn: "mob.playAmbientSound()".
+    "SpawnEggItem": ("part", "Sets no trial spawner yet, makes no baby of a zombie, and what hatches makes no sound."),
     "MapItem": ("part", "Marks no banner."),
     "FlintAndSteelItem": ("part", "Lights candles and TNT; no fire yet."),
     "FireChargeItem": ("part", "Lights candles and TNT; no fire yet."),

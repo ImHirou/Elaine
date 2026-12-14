@@ -7,8 +7,9 @@
 // What is NOT here:
 //   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
 //   * what is no mob - an armor stand's slots, a boat or a minecart to board, a frame's item, a villager's trades;
-//   * a spawn egg on a mob whose class is not ported (its young one is made by getBreedOffspring), and what
-//     else an item does to something that lives (a saddle, a lead);
+//   * a spawn egg on a mob whose class is not ported (its young one is made by getBreedOffspring), or on one
+//     that is no AgeableMob but has young (a zombie: EntityType.create, then setBaby), and what else an item
+//     does to something that lives (a saddle, a lead);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY), game events.
 #include "server/goals.hpp"
 

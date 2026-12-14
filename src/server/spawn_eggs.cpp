@@ -3,13 +3,12 @@
 //
 // An egg names what it makes in its ENTITY_DATA. Every egg has one of its own ({id:
 // "minecraft:pig"}); a stack may name another type, carry more of a tag, or have none - and then
-// it makes nothing. What appears is what /summon makes of the same tag (server/entity_tags.cpp):
-// a mob without a brain, that falls and is pushed. Vanilla's Mob.finalizeSpawn would draw its
-// variant, its equipment and whether it is left-handed, and the mob would make its ambient sound
-// as it appears; neither is done here (docs/architecture.md, "Spawn eggs").
+// it makes nothing. What appears is what /summon makes of the same tag (server/entity_tags.cpp),
+// finished by Game::finalize_spawn (what of Mob.finalizeSpawn and its class's is done there).
 //
-// Not here: an egg on a trial spawner, whose block entity is the tag it came with; an egg on a mob
-// of its own kind (a baby). (An egg on a spawner is server/spawners.cpp's.)
+// Not here: an egg on a trial spawner, whose block entity is the tag it came with; the sound a mob
+// makes as it hatches (EntityType.spawn: "mob.playAmbientSound()"). An egg on a spawner is
+// server/spawners.cpp's, an egg on a mob of its own kind server/interact.cpp's.
 #include <cmath>
 
 #include "base/log.hpp"
@@ -156,8 +155,8 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         LOG_DEBUG("%s: a spawn egg of what this server cannot make: %s", players_[pi].name.c_str(), why.c_str());
         return Used::kPass;
     }
-    // EntityType.create: Mob.finalizeSpawn - of which there is, here, the bonus on how far it
-    // follows - before the stack's tag is put on it. (After, here: one the tag gave it stays.)
+    // EntityType.create: Mob.finalizeSpawn and its class's (Game::finalize_spawn) - before the
+    // stack's tag is put on it. (After, here: what the tag gave it stays.)
     finalize_spawn(made);
     // (Level.gameEvent ENTITY_PLACE: there is nothing that listens. ItemStack.consume is the
     // caller's: a creative player keeps the egg.)
