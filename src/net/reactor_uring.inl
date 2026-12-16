@@ -135,6 +135,14 @@ void Reactor::arm_wake() {
 }
 
 void Reactor::return_buf(u32 bid) {
+    if (UNLIKELY(!br_)) {  // the kernel has no buffer ring (see run()): hand the buffer back with a request
+        io_uring_sqe* s = sqe();
+        io_uring_prep_provide_buffers(s, recv_mem_ + static_cast<usize>(bid) * cfg_.recv_buf_size,
+                                      static_cast<int>(cfg_.recv_buf_size), 1, kBgid, static_cast<int>(bid));
+        s->flags |= IOSQE_CQE_SKIP_SUCCESS;
+        s->user_data = static_cast<u64>(kProvide) << 56;
+        return;
+    }
     io_uring_buf_ring_add(br_, recv_mem_ + static_cast<usize>(bid) * cfg_.recv_buf_size, cfg_.recv_buf_size,
                           static_cast<u16>(bid), io_uring_buf_ring_mask(cfg_.recv_bufs), static_cast<int>(br_pending_));
     ++br_pending_;
@@ -161,16 +169,32 @@ void Reactor::run() {
     DCHECK(std::has_single_bit(cfg_.recv_bufs));
     int err = 0;
     br_ = io_uring_setup_buf_ring(&ring_, cfg_.recv_bufs, kBgid, 0, &err);
-    if (!br_) {
-        LOG_ERROR("io_uring_setup_buf_ring failed: %s (kernel >= 6.0 required)", std::strerror(-err));
-        std::abort();
-    }
     const usize recv_bytes = (static_cast<usize>(cfg_.recv_bufs) * cfg_.recv_buf_size + 4095) & ~usize{4095};
     recv_mem_ = static_cast<u8*>(std::aligned_alloc(4096, recv_bytes));
     if (!recv_mem_) std::abort();
-    for (u32 i = 0; i < cfg_.recv_bufs; ++i) return_buf(i);
-    io_uring_buf_ring_advance(br_, static_cast<int>(br_pending_));
-    br_pending_ = 0;
+    if (br_) {
+        for (u32 i = 0; i < cfg_.recv_bufs; ++i) return_buf(i);
+        io_uring_buf_ring_advance(br_, static_cast<int>(br_pending_));
+        br_pending_ = 0;
+    } else {
+        // A kernel that refuses the ring (Ubuntu 24.04's 6.8.0-155 answers EINVAL to every
+        // IORING_REGISTER_PBUF_RING, whatever its size and whoever owns its memory) still takes buffers the
+        // older way, a request for each one that comes back: slower by that request, and it works.
+        LOG_WARN("io_uring: no provided-buffer ring here (%s); buffers are provided by requests instead", std::strerror(-err));
+        io_uring_sqe* s = sqe();
+        io_uring_prep_provide_buffers(s, recv_mem_, static_cast<int>(cfg_.recv_buf_size), static_cast<int>(cfg_.recv_bufs), kBgid,
+                                      0);
+        s->user_data = static_cast<u64>(kProvide) << 56;
+        io_uring_cqe* done = nullptr;
+        const int rc2 = io_uring_submit_and_wait(&ring_, 1);
+        if (rc2 < 0 || io_uring_peek_cqe(&ring_, &done) < 0 || done->res < 0) {
+            LOG_ERROR("io_uring: providing buffers failed: %s (kernel >= 6.0 required)", std::strerror(rc2 < 0 ? -rc2
+                                                                                                       : done  ? -done->res
+                                                                                                               : EIO));
+            std::abort();
+        }
+        io_uring_cqe_seen(&ring_, done);
+    }
 
     arm_accept();
     arm_wake();
@@ -191,6 +215,7 @@ void Reactor::run() {
                 on_accept(cqe->res, cqe->flags);
                 continue;
             }
+            if (op == kProvide) continue;  // (only a failure is told: the buffer is lost, nothing else is)
             if (op == kWake) {
                 wake_pending_.store(false, std::memory_order_release);
                 arm_wake();
