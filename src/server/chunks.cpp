@@ -126,6 +126,16 @@ void Game::apply_view(u32 pi, i32 cx, i32 cz, i32 distance) {
     // the chunk the player stands in is the first that can tick.
     if (had) forget_view(ocx, ocz, od);
     const i32 reach = distance + 1 + (kLoadMargin - kViewMargin);
+    // What this view still waits for is asked for again, in the order of where the player is now: a chunk's
+    // turn was its distance from where the player was when it was asked for, and a player that moves faster
+    // than chunks are made (four flying on one core) was only ever made the chunks behind it - which left
+    // its view before they could be sent. (Vanilla: ChunkTaskPriorityQueue, a chunk's turn is its ticket's
+    // level.) What has been made of them so far is kept by the pipeline.
+    if (had && world_.store().generation() && world_.loading_count() != 0) {
+        for (i32 z = cz - reach; z <= cz + reach; ++z)
+            for (i32 x = cx - reach; x <= cx + reach; ++x)
+                if (world_.loading(x, z) && in_view(cx, cz, distance, x, z, kLoadMargin)) world_.forget(x, z);
+    }
     world_.request(cx, cz);
     for (i32 ring = 1; ring <= reach; ++ring) {
         for (i32 d = -ring; d <= ring; ++d) {
