@@ -194,8 +194,8 @@ ITEM_CLASSES = {
     # young of a mob that is no AgeableMob by setBaby (a zombie's); EntityType.spawn: "mob.playAmbientSound()".
     "SpawnEggItem": ("part", "Sets no trial spawner yet, makes no baby of a zombie, and what hatches makes no sound."),
     "MapItem": ("part", "Marks no banner."),
-    "FlintAndSteelItem": ("part", "Lights candles and TNT; no fire yet."),
-    "FireChargeItem": ("part", "Lights candles and TNT; no fire yet."),
+    "FlintAndSteelItem": ("part", "Lights fire, candles, campfires and TNT; no nether portal yet."),
+    "FireChargeItem": ("part", "Lights fire, candles, campfires and TNT; no nether portal yet."),
     "EnderpearlItem": ("part", "A flying pearl keeps no chunk loaded."),
     "BoatItem": ("todo", "No vehicles yet."),
     "MinecartItem": ("todo", "No vehicles yet."),
@@ -432,7 +432,7 @@ AREAS: list = [
     ("projectiles", "Projectiles",
      "Arrows, snowballs, eggs and ender pearls fly bit for bit as on a vanilla server; bows and dispensers shoot them, and blocks react to hits.",
      [("", [
-         ("Arrows", "part", "Mobs do not shoot them yet, and pistons do not move them."),
+         ("Arrows", "part", "Pistons do not move them yet."),
          ("Tipped and spectral arrows", "done", ""),
          ("Bow with power, punch, flame, infinity", "done", ""),
          ("Snowballs", "done", ""),
