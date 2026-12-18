@@ -158,6 +158,7 @@ void Game::find_viewers(i32 cx, i32 cz, bool want_border) {
 void Game::on_player_action(u32 pi, const sb::PlayerAction& a) {
     using A = sb::PlayerAction;
     if (!client_loaded(players_[pi])) return;
+    acted(pi);
     // (A spectator's drops, swaps and stabs are passed over.)
     if (players_[pi].spectator() && a.action != A::kStartDestroyBlock && a.action != A::kAbortDestroyBlock &&
         a.action != A::kStopDestroyBlock && a.action != A::kChangeDestroyDirection)
@@ -195,6 +196,7 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
     const double hy = (static_cast<double>(pos.y) + static_cast<double>(u.cursor_y)) - (static_cast<double>(pos.y) + 0.5);
     const double hz = (static_cast<double>(pos.z) + static_cast<double>(u.cursor_z)) - (static_cast<double>(pos.z) + 0.5);
     if (std::fabs(hx) >= kHitLimit || std::fabs(hy) >= kHitLimit || std::fabs(hz) >= kHitLimit) return;
+    acted(pi);
     if (pos.y > world_.max_y() || pos.y < world_.min_y()) return;  // vanilla also shows "height limit" on the action bar
 
     if (!p.awaiting_teleport) {
@@ -277,6 +279,7 @@ void Game::on_use_item(u32 pi, const sb::UseItem& u) {
     Player& p = players_[pi];
     if (!client_loaded(p) || u.sequence < 0) return;
     ack(pi, u.sequence);
+    acted(pi);
     const Inventory& inv = p.menu.inv;
     if ((u.hand == 0 ? inv.selected_item() : inv.items[inv::kOffhand]).empty()) return;
     // absSnapRotationTo(wrapDegrees(yRot), wrapDegrees(xRot)); Entity.setYRot / setXRot pass over

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import datetime
 import hashlib
 import http.server
 import itertools
@@ -7550,8 +7551,9 @@ def command_tree_and_operators(srv: Server):
     tree = a.commands["children"]
     assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "kick", "kill", "list", "locate", "me", "msg",
-                            "op", "playsound", "say", "seed", "setblock", "setworldspawn", "spawnpoint", "stop", "stopsound", "summon", "teammsg", "teleport", "tell",
-                            "tellraw", "tick", "time", "tm", "tp", "w", "weather", "xp"], sorted(tree)
+                            "op", "playsound", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
+                            "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
+                            "weather", "xp"], sorted(tree)
     # /experience (ExperienceCommand): three ways, the amount an int - of at least nothing where it is set - with
     # "points" or "levels" behind it or neither; whose it asks about is one player. /xp is the same node.
     xp = tree["experience"]["children"]
@@ -8258,6 +8260,306 @@ def setworldspawn_command(srv: Server):
     for cl in (a, b, c):
         cl.expect("player_info_update")
     assert jd["teleport"]["pos"] == (2000.5, -60.0, -2999.5) and jd["teleport"]["rot"] == (0.0, 0.0), jd["teleport"]
+
+
+def command_told(c: Client, line: str, names: tuple = (), ticks: int = 3) -> tuple[list, list]:
+    """Type a command and let `ticks` server ticks pass: the packets of these names it brought, in order -
+    (name, Reader), a teleport as (name, its fields), which is accepted - and what it said (system messages,
+    as values)."""
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str(line))
+    got = told_by(c, names, ticks)
+    said = c.said(mark)
+    c.mark_chat_read()
+    return got, said
+
+
+def told_by(c: Client, names: tuple = (), ticks: int = 3) -> list:
+    """Let `ticks` server ticks pass: the packets of these names that came, as command_told has them; the rest
+    is passed over."""
+    got = []
+    for i in range(ticks):
+        token = 0x70D0 + i
+        c.send("ping_request", struct.pack(">q", token))
+        while True:
+            name, r = c.recv()
+            if name == "pong_response":
+                assert r.i64() == token
+                break
+            if name == "keep_alive":
+                c.send("keep_alive", r.take(8))
+            elif name == "player_position":
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                accept_teleport(c, tp)
+                if name in names:
+                    got.append((name, tp))
+            elif name in names:
+                got.append((name, r))
+    return got
+
+
+def packed_degrees(degrees: float) -> int:
+    """Mth.packDegrees: an angle as the byte an entity's rotation travels in."""
+    v = math.floor(degrees * 256.0 / 360.0) & 0xFF
+    return v - 256 if v > 127 else v
+
+
+@test()
+def version_transfer_and_idle_timeout_commands(srv: Server):
+    """/version (VersionCommand): what version.json says, a line each, to whoever asked and whatever the game
+    rules say (sendSystemMessage). /transfer (TransferCommand): players are sent to another server (transfer,
+    which a client acts on by leaving) - who asked, or the players named - on 25565 unless a port is. And
+    /setidletimeout (SetPlayerIdleTimeoutCommand), an administrator's."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    assert command_told(a, "version")[1] == [failure(tr("command.unknown.command")), here("version", 0)]   # an operator's
+    make_op(srv, a, "Alice")
+
+    # The jar's own file, read here as DetectedVersion reads it: the build time is a Date, which prints where the
+    # server is - as this does, on the same machine.
+    v = json.loads((mc.ROOT / ".cache" / "mc" / META["version"] / "version.json").read_text())
+    packs = v["pack_version"]
+    built = time.localtime(datetime.datetime.fromisoformat(v["build_time"]).timestamp())
+    version = [tr("commands.version.header"), tr("commands.version.id", v["id"]), tr("commands.version.name", v["name"]),
+               tr("commands.version.data", v["world_version"]), tr("commands.version.series", v.get("series_id", "main")),
+               tr("commands.version.protocol", v["protocol_version"], f"0x{v['protocol_version']:x}"),
+               tr("commands.version.build_time", time.strftime("%a %b %d %H:%M:%S %Z %Y", built)),
+               tr("commands.version.pack.resource", f"{packs['resource_major']}.{packs['resource_minor']}"),
+               tr("commands.version.pack.data", f"{packs['data_major']}.{packs['data_minor']}"),
+               tr("commands.version.stable.yes" if v["stable"] else "commands.version.stable.no")]
+    assert command_told(a, "version")[1] == version
+    # ...whether commands' answers are shown or not: it is no answer of that kind.
+    assert command_told(a, "gamerule minecraft:send_command_feedback false")[1] == []
+    assert command_told(a, "version")[1] == version
+    assert command_told(a, "setidletimeout 0")[1] == []
+    command_told(a, "gamerule minecraft:send_command_feedback true")
+    srv.console("version")
+    srv.wait_log("pack_resource = ")
+
+    # /setidletimeout: the minutes, or that there are none (Game::kick_idle is idle_players_are_thrown_out's).
+    assert command_told(a, "setidletimeout 5")[1] == [tr("commands.setidletimeout.success", 5)]
+    assert command_told(a, "setidletimeout 0")[1] == [tr("commands.setidletimeout.success.disabled")]
+    assert command_told(b, "setidletimeout 1")[1] == [failure(tr("command.unknown.command")), here("setidletimeout 1", 0)]
+
+    def sent(packets: list) -> list:
+        out = []
+        for name, r in packets:
+            out.append((r.str(), r.varint()))
+            r.done()
+        return out
+
+    # /transfer: who asked, on vanilla's port; the players named, on the port named - each is told where to go.
+    got, said = command_told(a, "transfer example.net", ("transfer",))
+    assert sent(got) == [("example.net", 25565)] and said == [tr("commands.transfer.success.single", player_name("Alice"), "example.net", 25565)], (got, said)
+    mark = len(b.chat)
+    got, said = command_told(a, 'transfer "play.example.net" 1 @a', ("transfer",))
+    assert sent(got) == [("play.example.net", 1)] and said == [tr("commands.transfer.success.multiple", 2, "play.example.net", 1)], said
+    assert sent(told_by(b, ("transfer",))) == [("play.example.net", 1)]
+    assert b.said(mark) == []      # (not an operator: it hears of nobody's commands)
+    got, said = command_told(a, "transfer example.net 25566 Bob", ("transfer",))
+    assert got == [] and said == [tr("commands.transfer.success.single", player_name("Bob"), "example.net", 25566)], said
+    assert sent(told_by(b, ("transfer",))) == [("example.net", 25566)]
+    assert command_told(a, "transfer example.net 25565 Nobody")[1] == [failure(tr("argument.entity.notfound.player"))]
+    line = "transfer example.net 65536"
+    assert command_told(a, line)[1] == [failure(tr("argument.integer.big", 65535, 65536)), here(line, 21)]
+    srv.console("transfer example.net")    # the console is no player
+    srv.wait_log("A player is required to run this command here")
+
+
+@test()
+def swing_and_rotate_commands(srv: Server):
+    """/swing (SwingCommand): what lives among the targets swings an arm - seen by whoever sees it, and by a
+    player itself - unless it is in the first half of a swing, and it is counted either way. /rotate
+    (RotateCommand): an entity is turned - a player by player_rotation, which says what its client adds to its
+    own where "~" was written; whoever sees it, with its next update."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    ida, idb = ja["login"]["entity_id"], jb["login"]["entity_id"]
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    b.send("move_player_pos_rot", struct.pack(">dddffB", 10.5, -60.0, 8.5, 0.0, 0.0, 1))
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    command_told(a, "summon pig 8.5 -60 12.5 {NoAI:1b}")
+    command_told(a, "summon minecraft:oak_boat 4.5 -60 12.5")
+    settle(a, b)
+    (pig,) = of_type(a, "kPig")
+    WHACK, STAB = mc.SWING["kWhack"], mc.SWING["kStab"]
+
+    def swings(c: Client, mark: int) -> list:
+        return [(e, what) for name, e, what in c.entity_log[mark:] if name == "swing_animation"]
+
+    # Who asked: its own arm, which its own client is shown too.
+    ma, mb = len(a.entity_log), len(b.entity_log)
+    assert command_told(a, "swing")[1] == [tr("commands.swing.success.single", player_name("Alice"))]
+    settle(b)
+    assert swings(a, ma) == [(ida, (0, WHACK, 6))] and swings(b, mb) == [(ida, (0, WHACK, 6))]
+    # A pig, the off hand, a stab of twenty ticks. A tick later it is in the first half of that swing (its
+    # baseTick counts them): nothing is shown, and it is counted all the same; ten ticks more and it swings
+    # again. (The game stands still between: the ticks are the steps', not the clock's.)
+    pig_name = entity_name(a.entities[pig], "entity.minecraft.pig", "minecraft:pig")
+    command_told(a, "tick freeze")
+    ma, mb = len(a.entity_log), len(b.entity_log)
+    assert command_told(a, "swing @e[type=pig] offhand stab 20")[1] == [tr("commands.swing.success.single", pig_name)]
+    command_told(a, "tick step 1")
+    assert command_told(a, "swing @e[type=pig]")[1] == [tr("commands.swing.success.single", pig_name)]
+    command_told(a, "tick step 9", ticks=12)
+    assert command_told(a, "swing @e[type=pig] mainhand whack")[1] == [tr("commands.swing.success.single", pig_name)]
+    command_told(a, "tick step 1")
+    assert command_told(a, "swing @e[type=pig] mainhand none")[1] == [tr("commands.swing.success.single", pig_name)]
+    command_told(a, "tick unfreeze")
+    settle(b)
+    assert swings(a, ma) == [(pig, (1, STAB, 20)), (pig, (0, mc.SWING["kNone"], 6))], swings(a, ma)
+    assert swings(b, mb) == swings(a, ma)
+    # Both players: each sees the other's arm and its own.
+    ma, mb = len(a.entity_log), len(b.entity_log)
+    assert command_told(a, "swing @a mainhand whack 2147483647")[1] == [tr("commands.swing.success.multiple", 2)]
+    settle(b)
+    for c in (a, b):
+        assert sorted(swings(c, ma if c is a else mb)) == sorted([(ida, (0, WHACK, 2147483647)), (idb, (0, WHACK, 2147483647))])
+    # What does not live: nothing swings.
+    assert command_told(a, "swing @e[type=oak_boat]")[1] == [failure(tr("commands.swing.failed.notliving"))]
+    assert command_told(a, "swing @e[type=cow]")[1] == [failure(tr("argument.entity.notfound.entity"))]
+    srv.console("swing")
+    srv.wait_log("An entity is required to run this command here")
+
+    def rotations(packets: list) -> list:
+        out = []
+        for _, r in packets:
+            out.append((r.f32(), r.bool(), r.f32(), r.bool()))
+            r.done()
+        return out
+
+    # A player: told the angles - or, where "~" was written, what is added to its own: what it was told last
+    # plus ten is ten more than it is.
+    alice = tr("commands.rotate.success", player_name("Alice"))
+    got, said = command_told(a, "rotate @s 90 45", ("player_rotation",))
+    assert rotations(got) == [(90.0, False, 45.0, False)] and said == [alice], (got, said)
+    got, said = command_told(a, "rotate @s ~10 ~", ("player_rotation",))
+    assert rotations(got) == [(10.0, True, 0.0, True)] and said == [alice], (got, said)
+    # A pitch out of bounds travels as it was given; the server's is held to a quarter turn - as Bob sees.
+    got, said = command_told(a, "rotate Alice ~ ~-200", ("player_rotation",))
+    assert rotations(got) == [(0.0, True, -200.0, True)] and said == [alice], (got, said)
+    settle(a, b)
+    assert (round(b.entities[ida].yaw * 256 / 360), round(b.entities[ida].pitch * 256 / 360)) == \
+        (packed_degrees(100.0), packed_degrees(-90.0)), (b.entities[ida].yaw, b.entities[ida].pitch)
+    # Bob turned by Alice: he is told, and she is told he was.
+    got, said = command_told(a, "rotate Bob -30 10")
+    assert said == [tr("commands.rotate.success", player_name("Bob"))], said
+    assert rotations(told_by(b, ("player_rotation",))) == [(-30.0, False, 10.0, False)]
+    # A pig: nobody is told but by its next update - its body, its pitch and its head.
+    got, said = command_told(a, "rotate @e[type=pig,limit=1] 30 -20", ("player_rotation",))
+    assert got == [] and said == [tr("commands.rotate.success", pig_name)], said
+    settle(a, b)
+    for c in (a, b):
+        e = c.entities[pig]
+        assert (round(e.yaw * 256 / 360), round(e.pitch * 256 / 360), e.head) == \
+            (packed_degrees(30.0), packed_degrees(-20.0), packed_degrees(30.0)), (e.yaw, e.pitch, e.head)
+    # Facing a place, as a teleport's `facing` turns it (Entity.lookAt): due north and up a little.
+    command_told(a, "rotate @e[type=pig,limit=1] facing 8.5 -59 2.5")
+    settle(a)
+    e = a.entities[pig]
+    pitch = -math.degrees(math.atan2(1.0, 10.0))
+    assert (round(e.yaw * 256 / 360), round(e.pitch * 256 / 360)) == (packed_degrees(-180.0), packed_degrees(pitch)), (e.yaw, e.pitch)
+    # A player facing Bob's eyes is told so, and does it itself.
+    looks, said = command_told(a, "rotate @s facing entity Bob eyes", ("player_look_at",))
+    (_, r), = looks
+    eyes = struct.unpack(">f", struct.pack(">f", 1.62))[0]      # a standing player's, a float
+    assert (r.varint(), (r.f64(), r.f64(), r.f64()), r.bool(), r.varint(), r.varint()) == (0, (10.5, -60.0 + eyes, 8.5), True, idb, 1)
+    assert said == [alice], said
+    assert command_told(a, "rotate Nobody 0 0")[1] == [failure(tr("argument.entity.notfound.entity"))]
+
+
+@test()
+def spectate_command(srv: Server):
+    """/spectate (SpectateCommand): a spectator looks through an entity's eyes (ServerPlayer.setCamera: it is put
+    where the entity is and told whose eyes are its own), and through its own again without one - another player
+    too, if named. Not through its own as through another's, not as one that is no spectator. Only who ran it is
+    told."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    ida, idb = ja["login"]["entity_id"], jb["login"]["entity_id"]
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    b.send("move_player_pos_rot", struct.pack(">dddffB", 5.5, -60.0, 12.5, 45.0, 10.0, 1))
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    command_told(a, "summon pig 10.5 -60 8.5 {NoAI:1b}")
+    settle(a)
+    (pig,) = of_type(a, "kPig")
+    pig_name = entity_name(a.entities[pig], "entity.minecraft.pig", "minecraft:pig")
+    CAMERA = ("player_position", "set_camera")
+
+    def camera(packets: list) -> list:
+        out = []
+        for name, what in packets:
+            if name == "set_camera":
+                out.append(("camera", what.varint()))
+                what.done()
+            else:
+                assert what["relative"] == 0
+                out.append(("at", what["pos"]))
+        return out
+
+    said = command_told(a, "spectate @e[type=pig,limit=1]", CAMERA)[1]
+    assert said == [failure(tr("commands.spectate.not_spectator", player_name("Alice")))], said
+    command_told(a, "gamemode spectator", CAMERA)
+    got, said = command_told(a, "spectate @e[type=pig,limit=1]", CAMERA)
+    assert camera(got) == [("at", (10.5, -60.0, 8.5)), ("camera", pig)] and said == [tr("commands.spectate.success.started", pig_name)], (got, said)
+    # Its own eyes again, where it is now; and again: nothing changes, and it is said all the same.
+    got, said = command_told(a, "spectate", CAMERA)
+    assert camera(got) == [("at", (10.5, -60.0, 8.5)), ("camera", ida)] and said == [tr("commands.spectate.success.stopped")], (got, said)
+    got, said = command_told(a, "spectate", CAMERA)
+    assert got == [] and said == [tr("commands.spectate.success.stopped")], (got, said)
+    assert command_told(a, "spectate Alice")[1] == [failure(tr("commands.spectate.self"))]
+    assert command_told(a, "spectate @e[type=pig,limit=1] Bob")[1] == [failure(tr("commands.spectate.not_spectator", player_name("Bob")))]
+    assert command_told(a, "spectate @e[type=pig,limit=1] Nobody")[1] == [failure(tr("argument.entity.notfound.player"))]
+    assert command_told(a, "spectate Nobody")[1] == [failure(tr("argument.entity.notfound.entity"))]
+    # Bob, a spectator, made to look through Alice: he is moved and told; only Alice reads that he does.
+    command_told(a, "gamemode spectator Bob")
+    told_by(b)
+    b.send("move_player_pos", struct.pack(">dddB", 5.5, -60.0, 12.75, 1))   # (who sees whom is asked on a move)
+    told_by(b)
+    assert ida in b.entities
+    mark = len(b.chat)
+    assert command_told(a, "spectate Alice Bob")[1] == [tr("commands.spectate.success.started", player_name("Alice"))]
+    assert camera(told_by(b, CAMERA)) == [("at", (10.5, -60.0, 8.5)), ("camera", ida)]
+    assert b.said(mark) == []
+    srv.console("spectate")
+    srv.wait_log("A player is required to run this command here")
+
+
+@test(slow=True, player_idle_timeout=1)
+def idle_players_are_thrown_out(srv: Server):
+    """player-idle-timeout (ServerGamePacketListenerImpl.tick): who has done nothing for so many minutes is thrown
+    out - a keep-alive and a ping are nothing; a step is something (resetLastActionTime), and the minute begins
+    again from there."""
+    c = srv.client(timeout=100)
+    join(c, "Idle")
+    c.send("player_loaded")
+    settle(c)
+    t0 = time.time()
+    while time.time() - t0 < 20:      # (a minute is a minute: the clock is what is waited for here)
+        settle(c)
+    c.send("move_player_pos", struct.pack(">dddB", 8.75, -60.0, 8.5, 1))
+    moved = time.time()
+    got, r = c.recv()
+    while got != "disconnect":
+        if got == "keep_alive":
+            c.send("keep_alive", r.take(8))
+        got, r = c.recv()
+    assert r.nbt() == {"translate": "multiplayer.disconnect.idling"}
+    assert time.time() - moved >= 60, time.time() - moved
+    c.expect_closed()
 
 
 @test()

@@ -78,6 +78,7 @@ Game::Used Game::use_station(u32 pi, BlockPos pos, u32 kind, u32 hand) {
 // handleContainerButtonClick: a button of the menu that is open - the recipe a stonecutter cuts, the pattern a
 // loom weaves. A menu that took it says at once what changed (broadcastChanges).
 void Game::on_container_button(u32 pi, const sb::ContainerButtonClick& c) {
+    acted(pi);
     Player& p = players_[pi];
     if (c.container_id != p.menu.container_id() || p.spectator()) return;
     if (p.menu.kind() != Menu::Kind::kInventory && !menu_still_valid(pi)) return;

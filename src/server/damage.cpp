@@ -1299,6 +1299,7 @@ void Game::tick_player_body(u32 pi) {
 // handleClientCommand: the death screen's button. (The other two - statistics, the game rules -
 // ask for what is not here.)
 void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {
+    acted(pi);
     if (c.action != sb::ClientCommand::kPerformRespawn) return;
     if (health(pi) > 0.0f) return;
     respawn(pi);

@@ -30,6 +30,7 @@ namespace ed = proto::gen::entity_data;
 void Game::on_interact(u32 pi, const sb::Interact& i) {
     Player& p = players_[pi];
     if (!client_loaded(p)) return;
+    acted(pi);
     const u32 row = ents_.by_net_id(i.id);  // Level.getEntityOrPart
     p.shift = i.secondary;                  // "player.setShiftKeyDown(packet.usingSecondaryAction())"
     ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);

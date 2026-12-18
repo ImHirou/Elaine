@@ -48,6 +48,7 @@ server only has to frame (and maybe compress) these once at startup.
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import re
@@ -317,7 +318,18 @@ def flatten_tags(raw: dict[str, list], ids: dict[str, int], where: str) -> dict[
 
 # ----------------------------------------------------------------------------- emitters
 
+def _pack_format(major: int, minor: int) -> str:
+    """PackFormat.toString: "major.minor", or "major.*" for a minor of Integer.MAX_VALUE."""
+    return f"{major}.*" if minor == 2147483647 else f"{major}.{minor}"
+
+
 def emit_meta(v: dict) -> str:
+    # What DetectedVersion.createFromJson reads of version.json, for /version: the series is "main" when it is not
+    # named, and the build time is a ZonedDateTime made an instant (Date.from), kept here as seconds since 1970.
+    packs = v["pack_version"]
+    built = datetime.datetime.fromisoformat(v["build_time"])
+    if built.tzinfo is None:
+        die(f"version.json: build_time {v['build_time']!r} names no zone (ZonedDateTime.parse would refuse it)")
     return HEADER.format(id=v["id"], proto=v["protocol_version"]) + f"""
 #include <string_view>
 
@@ -326,6 +338,15 @@ namespace proto::gen {{
 inline constexpr int kProtocolVersion = {v['protocol_version']};
 inline constexpr int kWorldVersion = {v['world_version']};
 inline constexpr std::string_view kVersionName = "{v['id']}";
+
+// The rest of version.json, as WorldVersion holds it (VersionCommand prints it): the name, the data version's series,
+// PackFormat.toString of the two pack versions, when it was built (seconds since 1970) and whether it is stable.
+inline constexpr std::string_view kVersionDisplayName = "{v['name']}";
+inline constexpr std::string_view kVersionSeries = "{v.get('series_id', 'main')}";
+inline constexpr std::string_view kResourcePackVersion = "{_pack_format(packs['resource_major'], packs['resource_minor'])}";
+inline constexpr std::string_view kDataPackVersion = "{_pack_format(packs['data_major'], packs['data_minor'])}";
+inline constexpr long long kBuildTime = {int(built.timestamp())};
+inline constexpr bool kVersionStable = {'true' if v['stable'] else 'false'};
 
 }}  // namespace proto::gen
 """

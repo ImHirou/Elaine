@@ -196,6 +196,9 @@ class Game {
         u64 keepalive_id = 0;
         u64 keepalive_sent_ns = 0;
         u32 latency_ms = 0;
+        // ServerPlayer.lastActionTime: Util.getMillis() when it last did something (resetLastActionTime) - what
+        // player-idle-timeout is counted from.
+        u64 last_action_ms = 0;
         // Block actions are ignored until the client reports it finished loading, or this tick
         // (ServerGamePacketListenerImpl.clientLoadedTimeoutTimer).
         u64 loaded_at_tick = 0;
@@ -501,6 +504,11 @@ class Game {
     // AbstractFurnaceBlockEntity's recipeType, by the type of the block entity.
     static item::Cooker cooker_of(u32 block_entity_type);
     void keepalives(u64 now);
+    // ServerPlayer.resetLastActionTime: the player did something (what each packet's handler counts as such is
+    // vanilla's); player-idle-timeout is counted from here. (The time the tick began, not the clock's now: a
+    // movement packet is one of these, and a minute is not measured to the millisecond.)
+    void acted(u32 pi) { players_[pi].last_action_ms = tick_ms_; }
+    void kick_idle();
     u64 flush();  // returns the bytes handed to the reactors
     void kick(u32 pi, std::string_view reason);
     void kick(u32 pi, const text::Text& reason);
@@ -574,7 +582,7 @@ class Game {
     void fake_item(u32 pi, ItemStack stack);
     void drop_at_feet(u32 pi, ItemStack stack);
     void on_punch(u32 pi);
-    bool swing(u32 pi, u32 hand, proto::Swing how, bool to_self);
+    bool swing(u32 row, u32 hand, proto::Swing how, bool to_self);
     void play_sound(u32 sound, double x, double y, double z);
     Containers containers(const Player& p);
     Menu::Ctx menu_ctx(u32 pi) {
@@ -1288,6 +1296,7 @@ class Game {
     void system_message(u32 pi, const text::Text& message, bool overlay = false);
     void command_success(const cmd::Source& source, const text::Text& message, bool broadcast);
     void command_failure(const cmd::Source& source, const text::Text& message);
+    void command_message(const cmd::Source& source, const text::Text& message);
     // ---- /locate (server/locate.cpp): a search for a structure is a worker's, and answered when it is back.
     struct Locating;
     struct LocatingList {
@@ -1309,6 +1318,7 @@ class Game {
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
+    void force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
     // ---- an entity out of a tag (server/entity_tags.cpp)
     struct EntityTag {
@@ -2490,6 +2500,8 @@ class Game {
 
     const Settings& s_;
     GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
+    i32 idle_timeout_ = 0;                         // DedicatedServer.playerIdleTimeout: `player-idle-timeout`, /setidletimeout
+    u64 tick_ms_ = 0;                              // Util.getMillis() as this tick began (what idleness is counted in)
     Difficulty difficulty_ = Difficulty::kNormal;  // LevelData.getDifficulty: `difficulty`, /difficulty
     bool natural_regeneration_ = true;             // the game rule natural_health_regeneration: the setting, /gamerule
     bool pvp_ = true;                              // the game rule pvp (ServerLevel.isPvpAllowed): the setting
@@ -2750,6 +2762,15 @@ class Game {
     // since the tracker last sent (update_dirty_effects).
     std::vector<entity::Handle> effects_pending_, effects_dirty_;
     std::vector<u32> camera_rows_;  // per player, while anybody looks through another: the row of whom (Tracker::set_cameras)
+    // LivingEntity.swingState of what lives and is no player (a player's is in its Player), by slot, of what ever swung:
+    // whose it is (a slot is another's once its entity is gone), the pass over the entities its ticks are counted from
+    // (next_pass() as it began: SwingState.tick() is the first thing of an entity's baseTick) and how long it lasts.
+    struct ArmSwing {
+        entity::Handle who = 0;
+        u64 from = 0;
+        i32 len = 0;
+    };
+    std::vector<ArmSwing> arm_swings_;
     std::vector<u32> push_scratch_;
     std::vector<entity::Handle> sleep_scratch_;                   // start_sleep_in_bed: what lives near a bed
     std::vector<u32> cram_scratch_;                               // ...kept over a hit, which may ask who is about

@@ -14,7 +14,8 @@ The website lists which of vanilla's commands exist (`site/commands.html`, from 
 
 Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` / `command_failure`, which follow
 `CommandSourceStack.sendSuccess` / `sendFailure` and the game rules they ask (`send_command_feedback`,
-`command_block_output`, `log_admin_commands`). A source that is a command block (`Source::block` and where it stands)
+`command_block_output`, `log_admin_commands`) - or `Game::command_message`, `sendSystemMessage`, which asks none
+(`/version`). A source that is a command block (`Source::block` and where it stands)
 has what it is told written into the block's `LastOutput` (server/command_blocks.cpp); a `silent` source is told
 nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
 `Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that. A game rule that is a field

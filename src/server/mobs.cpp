@@ -820,12 +820,9 @@ void Game::set_aggressive(u32 row, bool on) {
 }
 
 // Mob.swingForAttack(MAIN_HAND): "swing(hand, getItemInHand(hand).getAttackAnimation(), false)" - whoever sees it
-// is told. (SwingState.startIfAble: a swing in its first half is not begun again - a mob hits once a second.)
+// is told, unless the arm is in the first half of a swing (a mob hits once a second: one that `/swing` began).
 void Game::mob_swing(u32 row) {
-    scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold,
-                 cb::SwingAnimation{ents_.net_id(row), 0, equipment(row, item::equip::kMainhand).attack_swing()});
-    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+    swing(row, cb::SwingAnimation::kMainHand, equipment(row, item::equip::kMainhand).attack_swing(), false);
 }
 
 // Mob.doHurtTarget(level, target): its ATTACK_DAMAGE, as what it holds leaves it, by the damage type of what it

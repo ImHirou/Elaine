@@ -101,6 +101,7 @@ enum class Type : u8 {
     kAttributeModifier,  // attribute_modifier: an identifier; the server suggests the modifiers the line's attribute has
     kDamageType,         // damage_type: a kind of damage (minecraft:damage_type), its id in `integer`
     kMobEffect,          // mob_effect: an effect (minecraft:mob_effect), its id in `integer`
+    kSwingAnimation,     // swing_animation: none, whack or stab - SwingAnimationType, its network id in `integer`
     // structure: a structure or "#" and a tag of them (ResourceOrTagKeyArgument over minecraft:worldgen/structure):
     // the identifier in `text`, `flag` for a tag. Whether there is one of that name is the command's to say;
     // the server suggests them (a client has no list of structures).

@@ -155,6 +155,7 @@ bool Game::within_attack_range(u32 pi, const ItemStack& weapon, const world::Aab
 void Game::on_attack(u32 pi, const sb::Attack& a) {
     Player& p = players_[pi];
     if (!client_loaded(p) || p.spectator()) return;
+    acted(pi);
     const u32 row = ents_.by_net_id(a.id);  // Level.getEntityOrPart
     if (row == kNone) return;
     const ItemStack held = p.menu.inv.selected_item();

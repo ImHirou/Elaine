@@ -340,6 +340,32 @@ TEST(Packets, ChangeGameModeLayout) {
     EXPECT_TRUE(r.done() && r.ok);
 }
 
+// ClientboundPlayerRotationPacket: FLOAT yRot, BOOL relativeY, FLOAT xRot, BOOL relativeX (StreamCodec.composite).
+TEST(Packets, PlayerRotationLayout) {
+    const cb::PlayerRotation rot{-37.25f, true, 90.0f, false};
+    u8 buf[16];
+    const u8* end = rot.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), rot.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.f32(), -37.25f);
+    EXPECT_TRUE(r.boolean());
+    EXPECT_EQ(r.f32(), 90.0f);
+    EXPECT_FALSE(r.boolean());
+    EXPECT_TRUE(r.done());
+}
+
+// ClientboundTransferPacket.write: writeUtf host, writeVarInt port.
+TEST(Packets, TransferLayout) {
+    const cb::Transfer to{"play.example.net", 25565};
+    u8 buf[64];
+    const u8* end = to.encode(buf);
+    ASSERT_LE(static_cast<usize>(end - buf), to.bound());
+    Reader r(buf, static_cast<usize>(end - buf));
+    EXPECT_EQ(r.str(32767 * 3), "play.example.net");
+    EXPECT_EQ(r.varint(), 25565u);
+    EXPECT_TRUE(r.done());
+}
+
 // ClientboundSetCameraPacket: the entity's id, a VarInt. ServerboundSpectatorActionPacket: an
 // OptionalInt as the id + 1, 0 for none. ServerboundTeleportToEntityPacket: a UUID.
 TEST(Packets, SpectatorLayouts) {
@@ -989,6 +1015,13 @@ TEST(Packets, InventoryLayoutsAreWhatVanillaSent) {
     EXPECT_EQ(body_hex(cb::SwingAnimation{15, cb::SwingAnimation::kMainHand, {}}), "0f000106");
     EXPECT_EQ(body_hex(cb::SwingAnimation{14, cb::SwingAnimation::kOffHand, {}}), "0e010106");
     EXPECT_EQ(body_hex(cb::SwingAnimation{14, cb::SwingAnimation::kMainHand, {swing_animation::kStab, 13}}), "0e00020d");
+    // `/swing @s offhand none 2147483647` (SwingCommand): the duration is any int of a TimeArgument, a VarInt of five bytes.
+    {
+        const cb::SwingAnimation longest{300, cb::SwingAnimation::kOffHand, {swing_animation::kNone, 2147483647u}};
+        EXPECT_EQ(body_hex(longest), "ac020100ffffffff07");
+        u8 raw[32];
+        EXPECT_LE(static_cast<usize>(longest.encode(raw) - raw), longest.bound());
+    }
     // The helmet going on, heard at (6.5, -60, -9.5): sound 68 is item.armor.equip_diamond.
     EXPECT_EQ(body_hex(cb::Sound{68, cb::Sound::kSourcePlayers, 6.5, -60.0, -9.5, 1.0f, 1.0f, 0x8442a8901f6def28ull}),
               "450700000034fffffe20ffffffb43f8000003f8000008442a8901f6def28");

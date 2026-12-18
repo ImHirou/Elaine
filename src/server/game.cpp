@@ -129,6 +129,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     rate_.set_rate(s.tick_rate);
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
     default_mode_ = s.gamemode;
+    idle_timeout_ = s.player_idle_timeout;
     difficulty_ = s.difficulty;
     natural_regeneration_ = s.natural_health_regeneration;
     pvp_ = s.pvp;
@@ -225,6 +226,7 @@ void Game::run(const std::atomic<bool>& stop) {
         // is the menu), then the block entities (furnaces) - then the per-connection tick (block
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
+        tick_ms_ = t0 / base::kNsPerMs;
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
         if (UNLIKELY(!joining_.empty())) admit_joining();
@@ -311,6 +313,7 @@ void Game::run(const std::atomic<bool>& stop) {
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
         tick_players();
+        if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
@@ -535,6 +538,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     p.encrypted = t.encrypted != 0;
     p.threshold = t.threshold;
     p.keepalive_sent_ns = base::now_ns();  // first keep-alive one interval from now
+    p.last_action_ms = tick_ms_;           // (new ServerPlayer: "lastActionTime = Util.getMillis()")
     p.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
     if (const u32 op = find_op(p.uuid); op != kNone) p.level = ops_[op].level;  // MinecraftServer.getProfilePermissions
     p.saved_tick = tick_;
@@ -1080,6 +1084,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kPlayerInput: {
             const auto in = sb::PlayerInput::decode(rd);
             if (rd.ok && client_loaded(p)) {
+                acted(pi);
                 p.shift = (in.flags & sb::PlayerInput::kShift) != 0;
                 ents_.set_shared_flag(pi, entity::shared_flag::kShiftKeyDown, p.shift);  // Entity.setShiftKeyDown
             }
@@ -1133,6 +1138,7 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
                 if (p.menu.inv.selected != c.slot && p.use.remaining > 0 && p.use.hand == 0) stop_using(pi);
                 p.menu.inv.selected = static_cast<u8>(c.slot);
                 dirty_[pi] |= kEquipDirty;  // another stack is in hand
+                acted(pi);
             }
             break;
         }
@@ -1216,6 +1222,11 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kRenameItem: {
             const auto n = sb::RenameItem::decode(rd);
             if (rd.done()) on_rename_item(pi, n.name);
+            break;
+        }
+        case sbid::kPlaceRecipe: {  // handlePlaceRecipe: the recipe book is not here, but it is a thing the player did
+            sb::PlaceRecipe::decode(rd);
+            if (rd.done()) acted(pi);
             break;
         }
         case sbid::kContainerButtonClick: {
@@ -1314,6 +1325,13 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
             break;
         default: break;  // not handled yet: the packet is skipped, not an error
     }
+}
+
+// ServerGamePacketListenerImpl.tick: who has done nothing for player-idle-timeout minutes is thrown out.
+void Game::kick_idle() {
+    const u64 allowed = static_cast<u64>(idle_timeout_) * 60'000u;  // TimeUnit.MINUTES.toMillis
+    for (u32 pi = static_cast<u32>(players_.size()); pi-- > 0;)     // backwards: kick() swap-removes
+        if (tick_ms_ - players_[pi].last_action_ms > allowed) kick(pi, Text::translatable("multiplayer.disconnect.idling"));
 }
 
 void Game::keepalives(u64 now) {

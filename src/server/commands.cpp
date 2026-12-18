@@ -12,7 +12,8 @@
 //   TeleportCommand, GiveCommand, PlaySoundCommand, StopSoundCommand, SummonCommand, KillCommand,
 //   ListPlayersCommand, KickCommand, OpCommand, DeOpCommands, HelpCommand, ClearInventoryCommands,
 //   SetSpawnCommand, SetWorldSpawnCommand, and the ones that talk: EmoteCommands, MsgCommand,
-//   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand.
+//   SayCommand, TeamMsgCommand (MessageArgument); TimeCommand; VersionCommand, SwingCommand, RotateCommand,
+//   SpectateCommand, SetPlayerIdleTimeoutCommand, TransferCommand.
 // What each says, and to whom, was compared with a vanilla 26.3 server
 // (tools/vanilla/command_probe.py).
 //
@@ -28,11 +29,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 
 #include <yyjson.h>
 
 #include "base/java_number.hpp"
 #include "base/log.hpp"
+#include "base/platform.hpp"
 #include "crypto/auth.hpp"
 #include "item/codec.hpp"
 #include "phys/mth.hpp"
@@ -66,6 +69,21 @@ bool same_name(std::string_view a, std::string_view b) {
     return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
                return (x >= 'A' && x <= 'Z' ? x + 32 : x) == (y >= 'A' && y <= 'Z' ? y + 32 : y);
            });
+}
+
+// Date.toString of an instant, as the JVM writes it: "EEE MMM dd HH:mm:ss zzz yyyy", in English, at the time of day
+// where the server is (its default zone), with that zone's short name.
+std::string java_date(i64 seconds) {
+    static constexpr const char* kDays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    static constexpr const char* kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    std::tm t{};
+    base::local_time(static_cast<std::time_t>(seconds), t);
+    char zone[64];
+    if (std::strftime(zone, sizeof zone, "%Z", &t) == 0) zone[0] = '\0';
+    char out[128];
+    std::snprintf(out, sizeof out, "%s %s %02d %02d:%02d:%02d %s %d", kDays[t.tm_wday], kMonths[t.tm_mon], t.tm_mday, t.tm_hour,
+                  t.tm_min, t.tm_sec, zone, t.tm_year + 1900);
+    return out;
 }
 
 // Level.isInSpawnableBounds(BlockPos.containing(x, y, z))
@@ -166,6 +184,19 @@ void Game::command_failure(const cmd::Source& source, const Text& message) {
         LOG_INFO("%s", message.plain().c_str());
     } else if (const u32 pi = player_of(source); pi != kNone) {
         system_message(pi, Text().append(message).color(Color::kRed));
+    }
+}
+
+// CommandSourceStack.sendSystemMessage: the source is told whatever the game rules say - a player as any system
+// message, the console in its log, a command block in its LastOutput (while it keeps one).
+void Game::command_message(const cmd::Source& source, const Text& message) {
+    if (source.silent) return;
+    if (source.block != cmd::kNone) {
+        command_block_said(source, message);
+    } else if (source.player == cmd::kNone) {
+        LOG_INFO("%s", message.plain().c_str());
+    } else if (const u32 pi = player_of(source); pi != kNone) {
+        system_message(pi, message);
     }
 }
 
@@ -294,6 +325,7 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
         kick(pi, tr("multiplayer.disconnect.illegal_characters"));
         return;
     }
+    acted(pi);  // tryHandleChat
     const entity::Handle who = ents_.handle(pi);
     // A copy: running it may send large packets, and the command is a view into the inflate buffer.
     const std::string line(c.command);
@@ -577,6 +609,23 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
         send(row, cb::PlayerLookAt{0, x, y, z});
     else
         send(row, cb::PlayerLookAt{0, x, y, z, true, ents_.net_id(ents_.by_slot(at_slot)), at_eyes ? 1u : 0u});
+}
+
+// Entity.forceSetRotation(yRot, relativeY, xRot, relativeX), as RotateCommand calls it: the angles, or what is added
+// to the entity's own (PositionMoveRotation.calculateAbsolute: the pitch within a quarter turn), then setYRot - an
+// angle that is no number is no change - setYHeadRot and setXRot (xRot % 360, within a quarter turn again). Whoever
+// sees it hears of it with its next update. A player is told the angles as they were given (ServerPlayer: its client
+// turns itself, by them or to them: player_rotation).
+void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch) {
+    const float y = (relative_yaw ? ents_.yaw[row] : 0.0f) + yaw;
+    const float x = std::clamp((relative_pitch ? ents_.pitch[row] : 0.0f) + pitch, -90.0f, 90.0f);
+    // (LivingEntity.setYHeadRot takes what setYRot refused; a head turned to no angle at all is left as it was.)
+    if (std::isfinite(y)) {
+        ents_.yaw[row] = y;
+        if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = y;
+    }
+    ents_.pitch[row] = std::clamp(std::fmod(x, 360.0f), -90.0f, 90.0f);
+    if (row < players_.size()) send(row, cb::PlayerRotation{yaw, relative_yaw, pitch, relative_pitch});
 }
 
 // Entity.teleportTo(level, x, y, z, relatives, yRot, xRot) as TeleportCommand.performTeleport
@@ -888,6 +937,158 @@ struct Game::Commands {
     static i32 feedback(Invocation& in, u32 count, Text single, Text multiple) {
         in.success(count == 1 ? single : multiple);
         return static_cast<i32>(count);
+    }
+
+    // EntitySelector.findSinglePlayer: one player, or none found.
+    static bool one_player(Invocation& in, std::string_view name, u32& slot) {
+        std::vector<u32> slots;
+        in.game.select(in.value(name)->selector, in.source, true, slots);
+        if (slots.size() != 1) return in.fail(tr("argument.entity.notfound.player"));
+        slot = slots[0];
+        return true;
+    }
+
+    // ---- /version
+    // VersionCommand: what version.json says of this server's version, one line each after a header - told whatever the
+    // game rules say (sendSystemMessage), to the source alone.
+    static i32 version(Invocation& in) {
+        namespace pg = proto::gen;
+        Game& g = in.game;
+        const auto say = [&](const Text& line) { g.command_message(in.source, line); };
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "0x%x", static_cast<unsigned>(pg::kProtocolVersion));  // "0x" + Integer.toHexString
+        say(tr("commands.version.header"));
+        say(tr("commands.version.id").arg(pg::kVersionName));
+        say(tr("commands.version.name").arg(pg::kVersionDisplayName));
+        say(tr("commands.version.data").arg(pg::kWorldVersion));
+        say(tr("commands.version.series").arg(pg::kVersionSeries));
+        say(tr("commands.version.protocol").arg(pg::kProtocolVersion).arg(hex));
+        say(tr("commands.version.build_time").arg(Text::literal(java_date(pg::kBuildTime))));  // Component.translationArg(Date)
+        say(tr("commands.version.pack.resource").arg(pg::kResourcePackVersion));
+        say(tr("commands.version.pack.data").arg(pg::kDataPackVersion));
+        say(tr(pg::kVersionStable ? "commands.version.stable.yes" : "commands.version.stable.no"));
+        return 1;
+    }
+
+    // ---- /swing [<targets> [mainhand|offhand [<animation> [<duration>]]]]
+    // SwingCommand: of the targets - the source itself without them - what lives swings that arm (LivingEntity.swing:
+    // seen by whoever sees it, and by a player itself). One whose arm is in the first half of a swing does not begin
+    // again, and is counted all the same. The animation is SwingAnimation.DEFAULT's but for what is named of it.
+    static i32 swing(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (in.has("targets")) {
+            if (!entities(in, "targets", slots)) return 0;
+        } else {
+            u32 slot;
+            if (!self(in, slot)) return 0;
+            slots.push_back(slot);
+        }
+        const u32 hand = in.has("offhand") ? cb::SwingAnimation::kOffHand : cb::SwingAnimation::kMainHand;
+        proto::Swing how;
+        if (const cmd::Value* animation = in.value("animation")) how.type = static_cast<u8>(animation->integer);
+        if (const cmd::Value* duration = in.value("duration")) how.ticks = static_cast<u32>(duration->integer);
+        u32 count = 0;
+        Text first;
+        for (const u32 slot : slots) {
+            const u32 row = g.ents_.by_slot(slot);
+            if (!(g.ents_.flags[row] & entity::flag::kLiving)) continue;
+            g.swing(row, hand, how, true);
+            if (count++ == 0) first = g.display_name(row);
+        }
+        if (count == 0) return in.fail(tr("commands.swing.failed.notliving"));
+        return feedback(in, count, tr("commands.swing.success.single").arg(std::move(first)),
+                        tr("commands.swing.success.multiple").arg(count));
+    }
+
+    // ---- /rotate <target> (<rotation> | facing entity <facingEntity> [<facingAnchor>] | facing <facingLocation>)
+    // RotateCommand: a rotation - "~" against the source's own (Coordinates.getRotation) - is the entity's from now on,
+    // handed to Entity.forceSetRotation as what is added to the entity's own where it was written with "~"; `facing`
+    // turns it as a teleport's does (LookAt.perform).
+    static i32 rotate(Invocation& in) {
+        Game& g = in.game;
+        u32 slot;
+        if (!entity(in, "target", slot)) return 0;
+        if (const cmd::Value* rotation = in.value("rotation")) {
+            const u32 row = g.ents_.by_slot(slot);
+            const cmd::Coordinate& y = rotation->coords.c[0];
+            const cmd::Coordinate& x = rotation->coords.c[1];
+            const float yaw = static_cast<float>(y.relative ? y.value + static_cast<double>(in.source.yaw) : y.value);
+            const float pitch = static_cast<float>(x.relative ? x.value + static_cast<double>(in.source.pitch) : x.value);
+            g.force_set_rotation(row, y.relative ? yaw - g.ents_.yaw[row] : yaw, y.relative,
+                                 x.relative ? pitch - g.ents_.pitch[row] : pitch, x.relative);
+        } else {
+            u32 facing = kNone;
+            if (in.has("facingEntity") && !entity(in, "facingEntity", facing)) return 0;
+            double look[3] = {};
+            if (const cmd::Value* location = in.value("facingLocation")) position(in, location->coords, look);
+            const cmd::Value* anchor = in.value("facingAnchor");
+            g.look_at(g.ents_.by_slot(slot), look[0], look[1], look[2], facing, anchor && anchor->flag);
+        }
+        in.success(tr("commands.rotate.success").arg(g.display_name(g.ents_.by_slot(slot))));
+        return 1;
+    }
+
+    // ---- /spectate [<target> [<player>]]
+    // SpectateCommand: a spectator - the source, or the player named - looks through the target's eyes
+    // (ServerPlayer.setCamera), or through its own again without one. Not through its own as another's, not as one who
+    // is no spectator, not through what no client is ever shown (a marker: its type's clientTrackingRange is 0).
+    // Only the source is told.
+    static i32 spectate(Invocation& in) {
+        Game& g = in.game;
+        u32 target = kNone, player = kNone;
+        if (in.has("target") && !entity(in, "target", target)) return 0;
+        if (in.has("player") ? !one_player(in, "player", player) : !self(in, player, true)) return 0;
+        const u32 pi = g.ents_.by_slot(player);
+        if (target == player) return in.fail(tr("commands.spectate.self"));
+        if (!g.players_[pi].spectator()) return in.fail(tr("commands.spectate.not_spectator").arg(g.display_name(pi)));
+        const u32 row = target == kNone ? pi : g.ents_.by_slot(target);
+        if (target != kNone && entity_type::kInfo[g.ents_.type[row]].tracking_range == 0)
+            return in.fail(tr("commands.spectate.cannot_spectate").arg(g.display_name(row)));
+        g.set_camera(pi, row);
+        in.success(target != kNone ? tr("commands.spectate.success.started").arg(g.display_name(row))
+                                   : tr("commands.spectate.success.stopped"),
+                   false);
+        return 1;
+    }
+
+    // ---- /setidletimeout <minutes>
+    // SetPlayerIdleTimeoutCommand: who does nothing for so many minutes is thrown out (Game::kick_idle); 0 is never.
+    // (Until the server stops: a dedicated server writes it into server.properties, and this one writes none.)
+    static i32 setidletimeout(Invocation& in) {
+        const i32 minutes = in.integer("minutes");
+        in.game.idle_timeout_ = minutes;
+        if (minutes > 0)
+            in.success(tr("commands.setidletimeout.success").arg(minutes));
+        else
+            in.success(tr("commands.setidletimeout.success.disabled"));
+        return minutes;
+    }
+
+    // ---- /transfer <hostname> [<port> [<players>]]
+    // TransferCommand: the players - the source without them - are sent to another server (transfer: a client leaves
+    // for it and says there that it was sent), on port 25565 unless one is named. Each is counted.
+    static i32 transfer(Invocation& in) {
+        Game& g = in.game;
+        std::vector<u32> slots;
+        if (in.has("players")) {
+            if (!players(in, "players", slots)) return 0;
+        } else {
+            u32 slot;
+            if (!self(in, slot, true)) return 0;
+            slots.push_back(slot);
+        }
+        const std::string host(in.string("hostname"));
+        const i32 port = in.integer("port", 25565);
+        Text first;
+        for (const u32 slot : slots) {
+            const u32 pi = g.ents_.by_slot(slot);
+            g.send(pi, cb::Transfer{host, static_cast<u32>(port)});
+            if (slot == slots[0]) first = g.display_name(pi);
+        }
+        const u32 n = static_cast<u32>(slots.size());
+        return feedback(in, n, tr("commands.transfer.success.single").arg(std::move(first)).arg(host).arg(port),
+                        tr("commands.transfer.success.multiple").arg(n).arg(host).arg(port));
     }
 
     // ---- /stop
@@ -2447,15 +2648,22 @@ void Game::init_commands() {
     r.add("msg <targets:players> <message:message>", cmd::kAll, &C::msg);
     r.alias("tell", "msg", cmd::kAll);
     r.alias("w", "msg", cmd::kAll);
+    r.add("swing [<targets:entities> [(mainhand|offhand) [<animation:swing_animation> [<duration:time(1)>]]]]", cmd::kGamemasters,
+          &C::swing);
     r.add("playsound <sound:sound> [" + sources +
               " [<targets:players> [<pos:vec3> [<volume:float(0)> [<pitch:float(0,2)> "
               "[<minVolume:float(0,1)>]]]]]]",
           cmd::kGamemasters, &C::playsound);
+    r.add("rotate <target:entity> <rotation:rotation>", cmd::kGamemasters, &C::rotate);
+    r.add("rotate <target:entity> facing entity <facingEntity:entity> [<facingAnchor:anchor>]", cmd::kGamemasters, &C::rotate);
+    r.add("rotate <target:entity> facing <facingLocation:vec3>", cmd::kGamemasters, &C::rotate);
     r.add("say <message:message>", cmd::kGamemasters, &C::say);
-    r.add("seed", cmd::kGamemasters, &C::seed);  // (a dedicated server's: on a client's own world anyone may ask)
+    r.add("seed", cmd::kGamemasters, &C::seed);        // (a dedicated server's: on a client's own world anyone may ask)
+    r.add("version", cmd::kGamemasters, &C::version);  // (...as of this one)
     r.add("setblock <pos:block_pos> <block:block_state> [(destroy|keep|replace|strict)]", cmd::kGamemasters, &C::setblock);
     r.add("spawnpoint [<targets:players> [<pos:block_pos> [<rotation:rotation>]]]", cmd::kGamemasters, &C::spawnpoint);
     r.add("setworldspawn [<pos:block_pos> [<rotation:rotation>]]", cmd::kGamemasters, &C::setworldspawn);
+    r.add("spectate [<target:entity> [<player:player>]]", cmd::kGamemasters, &C::spectate);
     r.add("stopsound <targets:players> [* <sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("stopsound <targets:players> " + sources + " [<sound:sound>]", cmd::kGamemasters, &C::stopsound);
     r.add("summon <entity:summonable> [<pos:vec3> [<nbt:nbt_compound>]]", cmd::kGamemasters, &C::summon);
@@ -2498,7 +2706,9 @@ void Game::init_commands() {
     r.add("weather thunder [<duration:time(1)>]", cmd::kGamemasters, &C::weather_thunder);
     r.add("deop <targets:profile>", cmd::kAdmins, &C::deop);
     r.add("op <targets:profile>", cmd::kAdmins, &C::op);
+    r.add("setidletimeout <minutes:int(0)>", cmd::kAdmins, &C::setidletimeout);
     r.add("stop", cmd::kOwners, &C::stop);
+    r.add("transfer <hostname:string> [<port:int(1,65535)> [<players:players>]]", cmd::kAdmins, &C::transfer);
     commands_sent_ = commands_.version();
 }
 

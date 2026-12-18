@@ -915,6 +915,21 @@ constexpr u8 kRed = 14;  // DyeColor.RED
 
 }  // namespace
 
+// ServerboundPlaceRecipePacket (26.3): ByteBufCodecs.CONTAINER_ID (a VarInt), RecipeDisplayId (a VarInt), BOOL.
+TEST(Stations, PlaceRecipePacketLayout) {
+    const u8 bytes[] = {0x02, 0xAC, 0x02, 0x01};
+    Reader r(bytes);
+    const auto p = sb::PlaceRecipe::decode(r);
+    EXPECT_TRUE(r.done());
+    EXPECT_EQ(p.container_id, 2u);
+    EXPECT_EQ(p.recipe, 300u);
+    EXPECT_TRUE(p.use_max_items);
+    const u8 cut[] = {0x02, 0xAC, 0x02};
+    Reader r2(cut);
+    sb::PlaceRecipe::decode(r2);
+    EXPECT_FALSE(r2.ok);
+}
+
 // ServerboundContainerButtonClickPacket (26.3): ByteBufCodecs.CONTAINER_ID (a VarInt), VAR_INT.
 TEST(Stations, ButtonPacketLayout) {
     const u8 bytes[] = {0x05, 0x83, 0x01};

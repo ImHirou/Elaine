@@ -103,6 +103,7 @@ void Game::on_chat(u32 pi, const sb::Chat& c) {
         send(pi, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
         return;
     }
+    acted(pi);  // tryHandleChat
     ChatMessage m;
     m.sender = players_[pi].uuid;
     m.content = c.message;  // (a copy: the packet is a view into the inflate buffer)

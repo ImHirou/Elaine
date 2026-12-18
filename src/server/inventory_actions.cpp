@@ -94,6 +94,7 @@ void Game::on_creative_slot(u32 pi, i32 slot, ItemStack stack, bool unsupported)
 
 // handleContainerClick
 void Game::on_container_click(u32 pi, const sb::ContainerClick& c) {
+    acted(pi);
     Player& p = players_[pi];
     Menu& menu = p.menu;
     if (c.container_id != menu.container_id()) return;  // not the menu that is open
@@ -348,38 +349,54 @@ void Game::drop_at_feet(u32 pi, ItemStack stack) {
 // ...and the arm begins to rest anew (resetAttackStrengthTicker): a hit is as hard as the arm is
 // rested, and `attack` came before this.
 void Game::on_punch(u32 pi) {
+    acted(pi);
     Player& p = players_[pi];
     swing(pi, cb::SwingAnimation::kMainHand, p.menu.inv.selected_item().attack_swing(), false);
     p.attack_reset = p.ticks;
 }
 
-// LivingEntity.swing(hand, animation, sendToSwingingEntity): everyone who sees the player is
-// told that its arm swings - and the player's own client too, when it did not swing by itself.
+// LivingEntity.swing(hand, animation, sendToSwingingEntity): everyone who sees the entity is
+// told that its arm swings - and a player's own client too, when it did not swing by itself.
 // False, and nothing sent, while a swing is in its first half (SwingState.startIfAble).
 //
-// swingState.tick() runs once per player tick, so its counter when a packet is handled is the
-// number of ticks since the swing began: 0 for one begun by an earlier packet of the same tick,
-// which is begun again (two packets, as in vanilla). The duration is the animation's own, less a
-// tick a level of haste (or conduit power), or two more a level of mining fatigue
-// (getModifiedSwingDuration) - for the server's count alone: the packet names the animation.
-bool Game::swing(u32 pi, u32 hand, proto::Swing how, bool to_self) {
-    Player& p = players_[pi];
-    const i64 since = static_cast<i64>(tick_ - p.swing_tick);
-    if (p.swing_tick != kNever && since != 0 && since <= p.swing_len / 2) return false;
-    p.swing_tick = tick_;
-    p.swing_len = how.ticks;
-    if (const u32 slot = ents_.slot[pi]; UNLIKELY(ents_.effects.any(slot))) {
+// A player's swingState.tick() runs once per player tick, so its counter when a packet is handled is
+// the number of ticks since the swing began: 0 for one begun by an earlier packet of the same tick,
+// which is begun again (two packets, as in vanilla). Anything else counts the passes over the
+// entities since (its baseTick begins with the count): one begun by a command or a block before its
+// tick has had one when that tick swings again, one begun in its own tick none. The duration is the
+// animation's own, less a tick a level of haste (or conduit power), or two more a level of mining
+// fatigue (getModifiedSwingDuration, in Java's int arithmetic) - for the server's count alone: the
+// packet names the animation.
+bool Game::swing(u32 row, u32 hand, proto::Swing how, bool to_self) {
+    i32 len = static_cast<i32>(how.ticks);
+    if (const u32 slot = ents_.slot[row]; UNLIKELY(ents_.effects.any(slot))) {
         namespace fx = gen::effect;
         const i32 dig = std::max(ents_.effects.amplifier(slot, fx::kHaste), ents_.effects.amplifier(slot, fx::kConduitPower));
         if (dig >= 0)
-            p.swing_len -= 1 + dig;
+            len = static_cast<i32>(static_cast<u32>(len) - static_cast<u32>(1 + dig));
         else if (const i32 fatigue = ents_.effects.amplifier(slot, fx::kMiningFatigue); fatigue >= 0)
-            p.swing_len += (1 + fatigue) * 2;
+            len = static_cast<i32>(static_cast<u32>(len) + static_cast<u32>((1 + fatigue) * 2));
+    }
+    if (row < players_.size()) {
+        Player& p = players_[row];
+        const i64 since = static_cast<i64>(tick_ - p.swing_tick);
+        if (p.swing_tick != kNever && since != 0 && since <= p.swing_len / 2) return false;
+        p.swing_tick = tick_;
+        p.swing_len = len;
+    } else {
+        const u32 slot = ents_.slot[row];
+        if (slot >= arm_swings_.size()) arm_swings_.resize(slot + 1);
+        ArmSwing& s = arm_swings_[slot];
+        const entity::Handle who = ents_.handle(row);
+        const u64 now = next_pass();
+        const i64 ticks = static_cast<i64>(now - s.from);
+        if (s.who == who && ticks > 0 && ticks <= s.len / 2) return false;
+        s = {who, now, len};
     }
     scratch_.clear();
-    write_packet(scratch_, s_.compression_threshold, cb::SwingAnimation{ents_.net_id(pi), hand, how});
-    tracker_.broadcast(pi, {scratch_.data, scratch_.len}, out_.data());
-    if (to_self) out(pi).append(scratch_.data, scratch_.len);
+    write_packet(scratch_, s_.compression_threshold, cb::SwingAnimation{ents_.net_id(row), hand, how});
+    tracker_.broadcast(row, {scratch_.data, scratch_.len}, out_.data());
+    if (to_self && row < players_.size()) out(row).append(scratch_.data, scratch_.len);
     return true;
 }
 

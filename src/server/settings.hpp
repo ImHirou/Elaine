@@ -27,7 +27,10 @@ struct Settings {
     bool debug = false;                                               // debug: verbose logging
     u32 op_permission_level = 4;                                      // op-permission-level: what /op gives
     u32 command_spam_threshold = 10;  // command-spam-threshold-seconds: commands in a row that get a player thrown out
-    u32 chat_spam_threshold = 10;     // chat-spam-threshold-seconds: ...and chat messages
+    // player-idle-timeout: minutes a player may do nothing before it is thrown out; 0 or less: for ever (vanilla's
+    // default). `/setidletimeout` changes it until the server stops (this server does not write server.properties).
+    i32 player_idle_timeout = 0;
+    u32 chat_spam_threshold = 10;  // chat-spam-threshold-seconds: ...and chat messages
     // enforce-secure-profile: vanilla's default. Read and not acted on: a server enforces secure
     // chat only when it can check players' keys (DedicatedServer.enforceSecureProfile), and this
     // one cannot yet - the log says so at startup.

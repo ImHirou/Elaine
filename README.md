@@ -22,7 +22,7 @@ is compared with a real vanilla server before it is called done.
 | ---------------------- | --------------------------------- | -------- | ------------------------------------- |
 | Protocol 26.3          | Blocks (1278/1286)                | Nether   | Villagers & trading                   |
 | Encryption             | Items (279/529, 130 in part)      | The End  | Item frames, paintings & armor stands |
-| Chunks & light         | Commands (36/89)                  | Vehicles | Advancements & statistics             |
+| Chunks & light         | Commands (42/89)                  | Vehicles | Advancements & statistics             |
 | World saving           | Block entities (41/49, 1 in part) | Fishing  | Scoreboards, teams & boss bars        |
 | Anvil worldtype import | Enchantments (32/43, 2 in part)   |          | World border                          |
 | Physics                | Projectiles (5/14, 3 in part)     |          | Movement checks                       |
@@ -52,7 +52,11 @@ gameplay changes (that is a plugin's job).
 
 ## Getting started
 
-Linux 6.0+ on x86-64 (AVX2, AES-NI), GCC 15+ or a recent Clang.
+An x86-64 processor with AVX2 and AES-NI.
+
+### Linux
+
+Linux 6.0+, GCC 15+ or a recent Clang.
 
 ```sh
 git clone https://github.com/ImHirou/elaine
@@ -61,7 +65,18 @@ cd elaine
 build/release/elaine --online-mode=false    # join localhost with a 26.3 client
 ```
 
-`install.sh` downloads Mojang's server jar under [Mojang's terms](https://aka.ms/MinecraftEULA);
+### Windows
+
+Windows 10+. `install.ps1` installs MSYS2 and a JDK if they are missing.
+
+```powershell
+git clone https://github.com/ImHirou/elaine
+cd elaine
+powershell -ExecutionPolicy Bypass -File install.ps1
+build\release\elaine.exe --online-mode=false
+```
+
+Both scripts download Mojang's server jar under [Mojang's terms](https://aka.ms/MinecraftEULA);
 the protocol tables are generated from it and are not in this repository.
 
 - Any `server.properties` key works as `--key=value`.

@@ -36,7 +36,9 @@ tick - lying still, and drawn to a player - what a player that takes one has the
 that dies leaves and comes back with - and /clear (section clear): what it counts and takes from the
 inventory, the crafting grid and the cursor, the slots that change and the grid's result after them -
 and the world's spawn (section spawn): /setworldspawn, who is told, where the dead come back and how
-they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after). A player's ticks are its
+they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after) - and /version, /rotate (a
+player told player_rotation), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
+or past it), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
 (`together`), and a step that waits for a player waits for what it expects (`until=`).
 `diff` lines two recordings up step by step.
@@ -88,7 +90,7 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
           "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
-          "set_experience", "set_default_spawn_position", "set_cursor_item"}
+          "set_experience", "set_default_spawn_position", "set_cursor_item", "swing_animation", "player_rotation", "transfer"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -342,6 +344,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("list", b)
     run("seed")
     run("seed", b)            # not an operator's: unknown to it
+    run("version")            # (its build time a Date of the jar's, written where both servers are)
+    run("version", b)
     run("help")
     run("help setblock")
     run("help tp")
@@ -561,6 +565,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("tp @e[type=player,limit=0]")
     run("tp @x")
     run(f"tp @a[name={name_b},distance=..10] ~ ~ ~")
+    # /rotate: a player is told player_rotation - what its client adds to where it looks, where "~" was written.
+    run("rotate @s 90 45")
+    run("rotate @s ~10 ~-100")
+    run(f"rotate {name_b} -30 10")
+    run(f"rotate {name_b} ~ ~")
+    run(f"rotate @s facing entity {name_b} eyes")
+    run(f"rotate @s facing {ox + 3} {oy + 2} {oz - 4}")
+    run("rotate Nobody 0 0")
+    run("rotate @e 0 0")
+    run("rotate @s 1")
+    run("rotate @s facing")
+    run(f"tp @s {ox} {oy} {oz} 0 0")
 
     # ---- entities
     section("entities")
@@ -574,6 +590,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("summon player")
     run("summon nonsense")
     run("summon armor_stand 0 30000000 0")
+    # /rotate of a mob: what it is turned to, as its tag says it (an angle "~" is against A's own).
+    run('summon pig ~ ~ ~3 {NoAI:1b,Tags:["probe"]}')
+    run("rotate @e[tag=probe,limit=1] 30 -20")
+    run("data get entity @e[tag=probe,limit=1] Rotation")
+    run("rotate @e[tag=probe,limit=1] ~5 ~-200")
+    run("data get entity @e[tag=probe,limit=1] Rotation")
+    run("rotate @e[tag=probe,limit=1] facing entity @s eyes")
+    run("data get entity @e[tag=probe,limit=1] Rotation")
+    run("rotate @e[tag=probe,limit=1] facing ~-1.3 ~-7 ~0.2")
+    run("data get entity @e[tag=probe,limit=1] Rotation")
+    # /swing: A's own arm, both players', the pig's - a stab of twenty ticks; one tick on, and ten on, it is in
+    # the first half of that (no swing, counted all the same); eleven on it is past it.
+    run("swing")
+    run("swing @a offhand")
+    run("swing @e[tag=probe] offhand stab 20", ticks=1)
+    run("swing @e[tag=probe]", ticks=9)
+    run("swing @e[tag=probe] mainhand whack", ticks=1)
+    run("swing @e[tag=probe] mainhand none 2147483647")
+    run("swing @e[type=armor_stand]")
+    run("swing @e[tag=probe] mainhand sideways")
+    run("swing @e[tag=probe] mainhand stab 0")
+    run("kill @e[tag=probe]")
+    run('summon item ~ ~ ~3 {Tags:["probe"],Item:{id:"stone",count:1},PickupDelay:32767}')
+    run("swing @e[tag=probe]")                       # nothing that lives
+    run("kill @e[tag=probe]")
 
     # ---- NBT: what `/data get` shows of a block entity, an entity, a storage; paths; tags as
     # text (SNBT) where a command takes one - right ones, and wrong ones for the error and its place
@@ -1123,6 +1164,14 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
          lambda: (sneak(False), a.c.send("spectator_action", mc.varint(0)), a.c.send("spectator_action", mc.varint(99999))))
     step("A goes to B (teleport_to_entity)", lambda: a.c.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid(name_b))))
     step("A looks through B once more", lambda: a.c.send("spectator_action", mc.varint(b.entity_id + 1)))
+    # /spectate: its own eyes again, B's once more by the command; not its own as another's, not as B, who is no spectator.
+    run("spectate")
+    run("spectate")
+    run(f"spectate {name_b}")
+    run(f"spectate {name_a}")
+    run(f"spectate @s {name_b}")
+    run("spectate Nobody")
+    run(f"spectate {name_b} Nobody")
     run("gamemode creative")                          # its own eyes again; on the ground: it flies no more
     step("A, creative, clicks B: nothing", lambda: a.c.send("spectator_action", mc.varint(b.entity_id + 1)))
     step("A moves back: B is shown it again", lambda: a.move(dx=-0.25))
@@ -2194,6 +2243,16 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("setblock ~ ~ ~4 air", b)
     run(f"deop {name_b}")
     run(f"deop {name_b}")
+    run("setidletimeout 10")
+    run("setidletimeout -1")
+    run("setidletimeout 1", b)                        # not an operator's
+    run("setidletimeout 0")                           # (vanilla writes it into its server.properties: put back)
+    run("transfer example.invalid")
+    run(f"transfer example.invalid 25566 {name_b}")
+    run('transfer "a b" 1 @a')
+    run("transfer example.invalid 0")
+    run("transfer example.invalid 25565 Nobody")
+    run("transfer example.invalid", b)
     run("kick Nobody")
     run(f"kick {name_b} that is enough")
 
@@ -2827,6 +2886,15 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
                     rows.append(row)
             elif name == "set_camera":
                 rows.append((name, "its own eyes" if r.varint() == own_id else "another's"))
+            elif name == "player_rotation":
+                rows.append((name, f"yaw {r.f32()!r} {'by' if r.bool() else 'to'}, pitch {r.f32()!r} {'by' if r.bool() else 'to'}"))
+            elif name == "transfer":
+                rows.append((name, f"to {r.str()!r} port {r.varint()}"))
+            elif name == "swing_animation":
+                if st.get("section") != "entities":
+                    continue     # (a bot's own swings elsewhere are swing_probe.py's)
+                eid, hand, kind, ticks = r.varint(), r.varint(), r.varint(), r.varint()
+                rows.append((name, f"{whose(eid)} arm: hand {hand} animation {kind} for {ticks} ticks"))
             elif name == "update_attributes":
                 # Of each attribute its base and all its modifiers - in the order of the attributes'
                 # ids: a vanilla server's is that of a set of objects, another every run.

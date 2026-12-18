@@ -28,3 +28,6 @@ perf.data*
 .obsidian/
 *.swp
 *~
+
+# The comparative load tests (private: servers, bots, results)
+/loadtest/

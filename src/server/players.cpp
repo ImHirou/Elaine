@@ -183,6 +183,7 @@ void Game::on_move(u32 pi, const sb::MovePlayer& m, bool has_pos, bool has_rot, 
     b.splashed = 0, b.splash_volume = 0;                               // (a player's splash is its client's to make)
     for (u32 a = 0; a < 3; ++a) p.known[a] = leg.to[a] - leg.from[a];  // handlePlayerKnownMovement
     p.moved_this_tick = true;
+    if (p.known[0] * p.known[0] + p.known[1] * p.known[1] + p.known[2] * p.known[2] > 9.999999747378752E-6) acted(pi);
     if (p.known[0] != 0 || p.known[1] != 0 || p.known[2] != 0) {
         if (LIKELY(p.leg_count < phys::kPlayerLegs)) {
             p.legs[p.leg_count++] = leg;
@@ -231,6 +232,7 @@ void Game::moved_so_far(u32 pi, double dx, double dy, double dz, bool on_ground,
 // exist yet (mounts, elytra).
 void Game::on_player_command(u32 pi, const sb::PlayerCommand& c) {
     if (!client_loaded(players_[pi])) return;
+    acted(pi);
     if (c.action == sb::PlayerCommand::kStartSprinting)
         set_sprinting(pi, true);
     else if (c.action == sb::PlayerCommand::kStopSprinting)
@@ -352,8 +354,9 @@ void Game::set_camera(u32 pi, u32 row) {
     send(pi, cb::SetCamera{ents_.net_id(row)});
     // What a camera reads of the entity it is in - how fast it is (the field of view), how far
     // behind it the camera hangs - a mere viewer was never told: now, and from now on with the
-    // entity's own client (Tracker::set_cameras).
-    if (row != pi)
+    // entity's own client (Tracker::set_cameras). (`/spectate` may name what the client has not been
+    // shown yet - its set_camera is passed over there, as is anything else about an entity it does not know.)
+    if (row != pi && tracker_.sees(pi, row))
         tracker_.write_attributes(row, ents_.attrs.touched(ents_.slot[row]) & entity::attr::kSyncable & ~entity::kShown, out(pi));
 }
 
@@ -381,7 +384,9 @@ void Game::tick_camera(u32 pi) {
 // player who is a spectator itself).
 void Game::on_spectator_action(u32 pi, const sb::SpectatorAction& a) {
     Player& p = players_[pi];
-    if (!client_loaded(p) || !p.spectator() || !a.has_entity) return;
+    if (!client_loaded(p) || !p.spectator()) return;
+    acted(pi);
+    if (!a.has_entity) return;
     const u32 row = ents_.by_net_id(a.entity_id);  // Level.getEntityOrPart
     if (row == kNone || !within_entity_reach(pi, row, 3.0)) return;
     if (ents_.type[row] == entity_type::kItem || (row < players_.size() && players_[row].spectator())) return;

@@ -347,6 +347,7 @@ void Game::sign_placed(u32 pi, BlockPos pos) {
 
 // handleSignUpdate -> SignBlockEntity.updateSignText: the four lines a client wrote.
 void Game::on_sign_update(u32 pi, const sb::SignUpdate& u) {
+    acted(pi);  // updateSignText
     const world::BlockEntityRef* ref = world_.block_entity(u.pos.x, u.pos.y, u.pos.z);
     if (!ref || (ref->data & kOpaqueBlockEntity) ||
         !sign_kind(world::block_info_of(world_.block(u.pos.x, u.pos.y, u.pos.z)).kind))

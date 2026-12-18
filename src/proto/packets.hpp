@@ -27,10 +27,11 @@ namespace pose = gen::pose;
 namespace swing_animation = gen::swing_animation;
 
 // SwingAnimation: how an arm swings (SwingAnimationType) and for how many ticks. Default-made
-// it is SwingAnimation.DEFAULT, a whack of 6 ticks.
+// it is SwingAnimation.DEFAULT, a whack of 6 ticks. (An item's is short; `/swing` names any
+// number of ticks up to Integer.MAX_VALUE, a VarInt on the wire.)
 struct Swing {
     u8 type = swing_animation::kDefaultType;
-    u8 ticks = swing_animation::kDefaultTicks;
+    u32 ticks = swing_animation::kDefaultTicks;
 };
 
 struct ProfileProperty {
@@ -269,6 +270,29 @@ struct SetCamera {
     i32 entity_id;
     usize bound() const { return 5; }
     u8* encode(u8* p) const { return put_varint(p, static_cast<u32>(entity_id)); }
+};
+
+// player_rotation (ClientboundPlayerRotationPacket, ServerPlayer.forceSetRotation - `/rotate`): how
+// the player is to be turned, each angle in degrees and either where it is to look or (`relative`)
+// what the client adds to where it looks.
+struct PlayerRotation {
+    static constexpr u32 kId = ids::play::cb::kPlayerRotation;
+    float yaw;
+    bool relative_yaw;
+    float pitch;
+    bool relative_pitch;
+    usize bound() const { return 4 + 1 + 4 + 1; }
+    u8* encode(u8* p) const { return put_bool(put_f32(put_bool(put_f32(p, yaw), relative_yaw), pitch), relative_pitch); }
+};
+
+// transfer (ClientboundTransferPacket, of the play state here - `/transfer`): the client leaves for
+// another server, this host and port, and says there that it was sent (the handshake's intent 3).
+struct Transfer {
+    static constexpr u32 kId = ids::play::cb::kTransfer;
+    std::string_view host;
+    u32 port;
+    usize bound() const { return str_bound(host) + 5; }
+    u8* encode(u8* p) const { return put_varint(put_str(p, host), port); }
 };
 
 // ticking_state (TickRateManager): ticks a second, and whether the world stands still.
@@ -1002,7 +1026,7 @@ struct SwingAnimation {
     i32 id;
     u32 hand;
     Swing swing;
-    usize bound() const { return 5 + 1 + 1 + 2; }
+    usize bound() const { return 5 + 1 + 1 + 5; }
     u8* encode(u8* p) const {
         return put_varint(put_varint(put_varint(put_varint(p, static_cast<u32>(id)), hand), swing.type), swing.ticks);
     }
@@ -1892,6 +1916,21 @@ struct ContainerButtonClick {
         ContainerButtonClick p;
         p.container_id = r.varint();
         p.button = static_cast<i32>(r.varint());
+        return p;
+    }
+};
+
+// ServerboundPlaceRecipePacket: CONTAINER_ID, RecipeDisplayId (a VarInt), BOOL useMaxItems - a click in the recipe
+// book. (There is no recipe book here: what is read of it is that the player did something.)
+struct PlaceRecipe {
+    u32 container_id;
+    u32 recipe;
+    bool use_max_items;
+    static PlaceRecipe decode(Reader& r) {
+        PlaceRecipe p;
+        p.container_id = r.varint();
+        p.recipe = r.varint();
+        p.use_max_items = r.boolean();
         return p;
     }
 };

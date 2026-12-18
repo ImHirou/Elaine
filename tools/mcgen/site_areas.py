@@ -523,6 +523,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-17", "Commands", "/version, /swing, /rotate, /spectate, /transfer and /setidletimeout - and players who do "
+     "nothing for player-idle-timeout minutes are thrown out.", "commands.html"),
     ("2026-12-14", "Mobs", "Wither skeletons and the parched: a sword that withers, arrows that burn and that weaken.",
      "area.html?a=mobs"),
     ("2026-12-14", "Mobs", "Strays and boggeds: arrows that slow and that poison, shears for a bogged's mushrooms - and a "

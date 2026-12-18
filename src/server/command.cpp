@@ -23,6 +23,7 @@
 #include PROTO_GEN_COMMAND_DATA_HPP
 #include PROTO_GEN_DAMAGE_HPP
 #include PROTO_GEN_EFFECTS_HPP
+#include PROTO_GEN_ENTITIES_HPP
 
 namespace server::cmd {
 
@@ -208,6 +209,7 @@ constexpr TypeName kTypes[] = {
     {"component", Type::kComponent},
     {"storage", Type::kStorage},
     {"gamemode", Type::kGamemode},
+    {"swing_animation", Type::kSwingAnimation},
     {"attribute", Type::kAttribute},
     {"damage_type", Type::kDamageType},
     {"mob_effect", Type::kMobEffect},
@@ -679,6 +681,21 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             out.integer = static_cast<i32>(mode);
             break;
         }
+        case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
+            const std::string_view name = read_unquoted(r);
+            namespace sa = proto::gen::swing_animation;
+            // (byName knows all three; the argument suggests whack and stab alone - SwingAnimationArgument.VALUES.)
+            const i32 type = name == "none"    ? static_cast<i32>(sa::kNone)
+                             : name == "whack" ? static_cast<i32>(sa::kWhack)
+                             : name == "stab"  ? static_cast<i32>(sa::kStab)
+                                               : -1;
+            if (type < 0) {
+                err = error_at(r, Text::translatable("argument.swing_animation.invalid").arg(name));
+                return false;
+            }
+            out.integer = type;
+            break;
+        }
         case Type::kAnchor: {  // EntityAnchorArgument.parse
             const u32 start = r.at;
             const std::string_view name = read_unquoted(r);
@@ -942,6 +959,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kMessage: p = put_varint(p, argument::kMessage); break;
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
                 case Type::kGamemode: p = put_varint(p, argument::kGamemode); break;
+                case Type::kSwingAnimation: p = put_varint(p, argument::kSwingAnimation); break;
                 // TimeArgument.Info: the least number of ticks, always there
                 case Type::kTime:
                     p = put_be32(put_varint(p, argument::kTime), static_cast<u32>(n.bounded_min ? static_cast<i32>(n.min) : 0));

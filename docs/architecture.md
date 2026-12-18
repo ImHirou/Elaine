@@ -941,7 +941,11 @@ else's inventory and from the screens a block opens - a chest, a furnace, a craf
   for a punch (`ItemInfo::attack_swing`: a whack of 6 ticks, a stab of 13 to 23 for the spears),
   the default for the rest - and decides whether it is a swing at all. `SwingState.startIfAble`
   refuses one that comes in the first half of the swing before; that state is two fields of the
-  player here, the tick the swing began in and its length. `Game::swing` is the one place.
+  player here, the tick the swing began in and its length. Of anything else that lives (a mob's
+  attack, `/swing`) it is kept by slot beside the table, for what ever swung: whose it is, the pass
+  over the entities it began in - its counter is vanilla's baseTick's, so one begun by a command
+  before the entity's tick has one tick behind it by that tick's end, one begun in its own tick
+  none - and its length. `Game::swing` is the one place.
 - **An item on the ground** is a row of the entity table whose stack is the `item` column (shown
   as synchronized data), plus three timers kept beside the table by slot: created, aged from,
   pick-up from. Items of one kind within half a block merge after 40 ticks, are picked up by a
@@ -4746,7 +4750,11 @@ None of it is touched unless a command runs.
 - `/tellraw`: a component this server does not read (see "A text component is read by a codec")
   is refused; why a tag is no component is said in words of our own, where vanilla quotes
   DataFixerUpper.
-- `/rotate`. `/tp ... facing` looks from the feet always: there is no `execute anchored`.
+- `/tp ... facing` and `/rotate ... facing` look from the feet always: there is no `execute anchored`.
+- `/setidletimeout` holds until the server stops: a dedicated server writes it into its server.properties, and this
+  one writes no server.properties (nor does `/defaultgamemode` or `/difficulty` here).
+- `/version` prints the jar's build time as `Date.toString` does, at the time of day where the server is and with
+  its zone's short name - on Windows that name is the system's (unverified there).
 - What is summoned has no brain: a mob falls to the ground, is pushed, and stands (see
   "Physics" for which kinds; what flies, swims or climbs is not moved at all). What no tick
   here moves and a client would let fall by itself - a falling block, an arrow - is flagged

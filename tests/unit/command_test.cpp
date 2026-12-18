@@ -577,6 +577,50 @@ TEST(CommandArguments, NamesAreLookedUp) {
     }
 }
 
+// SwingAnimationArgument: SwingAnimationType.byName of an unquoted word - all three types, though only whack and stab
+// are suggested - and the error behind the word; the node is minecraft:swing_animation, with nothing more.
+TEST(CommandArguments, SwingAnimations) {
+    namespace sa = proto::gen::swing_animation;
+    Registry r;
+    r.add("swing [<targets:entities> [(mainhand|offhand) [<animation:swing_animation> [<duration:time(1)>]]]]", cmd::kGamemasters,
+          &nothing);
+    const auto animation = [&](std::string_view line) {
+        cmd::Parsed p;
+        r.parse(line, cmd::kOwners, p);
+        return p.run && p.steps.size() >= 4 ? p.steps[3].value.integer : -1;
+    };
+    EXPECT_EQ(animation("swing @s mainhand whack"), static_cast<i32>(sa::kWhack));
+    EXPECT_EQ(animation("swing @s offhand stab 20"), static_cast<i32>(sa::kStab));
+    EXPECT_EQ(animation("swing @s mainhand none"), static_cast<i32>(sa::kNone));
+    EXPECT_EQ(read(r, "swing"), "ok");
+    EXPECT_EQ(read(r, "swing @e mainhand"), "ok");
+    EXPECT_EQ(read(r, "swing @s offhand Stab"), "Unknown swing animation type: Stab @21");
+    EXPECT_EQ(read(r, "swing @s offhand \"stab\""), "Unknown swing animation type:  @17");
+    EXPECT_EQ(read(r, "swing @s mainhand whack 0"), "The tick count must not be less than 1: found 0 @25");
+    EXPECT_EQ(read(r, "swing @s bothhands"), "Incorrect argument for command @9");
+
+    base::ByteBuf out;
+    r.encode_tree(cmd::kOwners, out);
+    proto::Reader rd(out.data, out.len);
+    rd.varint();                   // the packet's id
+    ASSERT_EQ(rd.varint(), 9u);    // the root, swing, targets, mainhand, offhand, two animations, two durations
+    for (u32 i = 0; i < 5; ++i) {  // breadth first: what comes before the first animation
+        rd.u8v();
+        for (u32 n = rd.varint(); n > 0; --n) rd.varint();
+        if (i > 0) rd.str(99);
+        if (i == 2) {
+            EXPECT_EQ(rd.varint(), argument::kEntity);
+            rd.u8v();
+        }
+    }
+    EXPECT_EQ(rd.u8v(), 2 | 4);  // an argument that runs
+    ASSERT_EQ(rd.varint(), 1u);
+    rd.varint();
+    EXPECT_EQ(rd.str(99), "animation");
+    EXPECT_EQ(rd.varint(), argument::kSwingAnimation);
+    EXPECT_EQ(rd.u8v(), 2 | 4);  // ...and the other: no properties between the two
+}
+
 // ---------------------------------------------------------------------------- the packet
 
 TEST(CommandTree, CommandsPacketLayout) {
