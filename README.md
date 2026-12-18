@@ -91,3 +91,8 @@ the protocol tables are generated from it and are not in this repository.
 
 This repository holds none of Minecraft's code, data or assets. "Minecraft" is a trademark of
 Mojang Synergies AB.
+
+## AI
+
+As you can see in the Contributors list, much of this project was written with AI. But I test
+every feature by hand, and I will always answer issues, pull requests and any other feedback myself.
