@@ -668,8 +668,10 @@ bool Dimension::remove_block_entity(i32 x, i32 y, i32 z, u32& data) {
 }
 
 void Dimension::free_block_entities(Chunk& c) {
+    // (Every slot there is room for: the game has counted a chunk that leaves down to none by now
+    // (drop_block_entities), and a slot that holds nothing is null.)
     if (c.block_entity_tags)
-        for (u32 i = 0; i < c.block_entity_count; ++i) std::free(c.block_entity_tags[i].bytes);
+        for (u32 i = 0; i < c.block_entity_cap; ++i) std::free(c.block_entity_tags[i].bytes);
     std::free(c.block_entity_tags);
     std::free(c.block_entities);
     index_drop(c);
