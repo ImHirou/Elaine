@@ -1,0 +1,450 @@
+# Dimensions (designed 2026-12-20, not built)
+
+Until this is built the server has one dimension, the overworld, and one tick thread, and AGENTS.md's rules are
+written for that. This file is what the three are built to. Build it in the order of "The order to build it in",
+and keep the file true as the work changes it - the names of things that do not exist yet (`Hub`, `Mail`,
+`Traveller`, `Reactor::Port`...) are proposals, the rules are not.
+
+## What was decided
+
+The user's decision: **every dimension ticks on a thread of its own.** Two things are bought with it:
+
+- room - three tick threads where there was one (no number yet: "What is to be measured");
+- a dimension that falls behind falls behind alone: the other two keep their twenty ticks a second.
+
+The price was accepted with the decision: whatever crosses from one dimension to another - an entity, a player, a
+command's reach, a line of chat, a changed game rule - is there **one loop later** than vanilla has it. That is
+the one place where rule 7 (vanilla on the wire) gives way. "Where this differs from vanilla" lists every case;
+nothing is added to that list without asking.
+
+Not decided by this, and not designed here: more dimensions than vanilla's three (a data pack's), a dimension
+spread over several threads, a dimension in a process of its own. It is lag that is kept apart, not faults: a
+crash in one game is still the crash of all.
+
+Why not the other ways: *dimensions in turn on one thread* is vanilla's, and what there was - no room gained, one
+slow dimension slows all. *Three threads that always tick together* gains the room and keeps every tick of vanilla's
+but one, and a slow dimension still slows all: that is what a frozen game does here ("A frozen game ticks
+together"), not a game that runs. *The overworld as the server* (no hub) makes the other two wait for the overworld
+with everything that is the server's - a join, the roster - which is the thing the decision is against.
+
+## The shape
+
+```
+ reactor "net-N" ─── a port for each owner: inbound, outbox, recycled ───┬───────────────────┬──────────────────┐
+        │                                                                │                   │                  │
+ hub "hub" (no tick: sleeps until told)              game "tick-overworld"   game "tick-the_nether"   game "tick-the_end"
+   who is online and where (the roster), seats         one world::Dimension      the same                the same
+   joins, players' files, world.json, ops.json         one entity::Store, one Tracker
+   game rules, difficulty, the world's spawn           its block entities, its scheduled ticks
+   the tick rate; conducts a game that is frozen       the players that are in it, their output
+   the console                                         its rng, its patch store, (later) its LuaJIT state
+        │   ▲                                                  │   ▲
+        └───┴──── mail: one ring each way between any two of the four ────┘
+ workers "work-N": one pool, a port for each owner
+```
+
+- **A `Game` is one dimension and its thread**: what `Game` is today, three times. Everything it holds - the
+  `world::Dimension`, the entity table, the tracker, the block entities, the players that are in that dimension -
+  is its thread's alone, and the rules of AGENTS.md hold inside it as they are. A game never reads another game's
+  memory - but for one number, its count of loops ("Arriving"), which is read as `Reactor::sockets()` is read.
+- **The hub** is what a server has one of (`MinecraftServer` and `PlayerList` without the levels). It does nothing
+  per entity, per block or per tick: it has no tick. It sleeps until somebody rings (below) and answers at once,
+  so what goes through it is not held up by any dimension.
+- A dimension is known by its index everywhere a byte or a bit names one: 0 the overworld, 1 the nether, 2 the end -
+  the order vanilla ticks its levels in. An owner of a ring is 0 for the hub and index + 1 for a game.
+
+## Who owns what
+
+One writer for everything; the others have a copy that mail keeps up, or nothing.
+
+| What | Whose | The others |
+|---|---|---|
+| Chunks, light, scheduled and random ticks, entities, block entities, the tracker, the spawning caps, who sleeps (`sleep::Status` is a level's in vanilla too) | its game | never see it |
+| A player: its body, its inventory, its connection's output, its cipher | the game it is in | know it by the roster |
+| The roster - who is online, each one's seat, name, profile, game mode, latency, permission level, dimension | the hub | a copy each |
+| Players' files, `world.json`, `ops.json` | the hub (`server::Files` is its) | hand it bytes |
+| Game rules, difficulty, the default game mode, the idle timeout, the world's spawn (a dimension and a place: `RespawnData`) | the hub | a copy each - the plain fields a game reads today |
+| The tick rate, frozen, stepping, sprinting (`TickRate`) | the hub | a copy of the rate; told when to loop while conducted |
+| The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
+| A world clock | the game of the first dimension whose default it is (`kDefaultClock` of the generated timelines: the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the owner's is changed and every twentieth tick |
+| The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (`Level.canHaveWeather`) | are told what vanilla tells every player (it began, it stopped) |
+| The random sequences, the number of the last map, where maps have led (`WorldInfo::sequences`, `last_map`, `map_starts`) | `server::Shared`, behind the one mutex there is ("At once, and one for the server") | - |
+| A map's picture | the game of the dimension it shows | a copy, asked for when somebody there holds it (step 8; until then a map is blank where it is not drawn) |
+| The command tree | each game has the same one, made the same way | - |
+| Generated tables, item defaults, the seed, the directories | nobody's: made before the threads start, never changed | read |
+
+A new piece of state is entered in this table before it is written. "Server-wide and written from a game" has two
+answers only: mail to the hub, or - when the game needs the answer in the tick it asks - `server::Shared`.
+
+## Rings
+
+Every pair of threads that talks has a ring each way (`base/spsc.hpp`), as now. What is new is that a tick thread is
+no longer one.
+
+**A reactor has a port for each owner** (`Reactor::Port`: `inbound`, `outbox`, `recycled` - the three rings it has
+today, once for the hub and once for each game). A connection has an owner (`Conn::owner`), and that is whose
+`inbound` its records go to. `ByteBuf::tag` names the owner whose pool a sent buffer goes back to, so `recycled` is
+the same road it was. A full `inbound` still drops the connection that filled it; the loop still never waits.
+
+**Mail** (`server::Mail`): an `SpscBytes` each way between any two of the hub and the games - twelve rings. A record
+is a header (kind, the loop it was sent in) and bytes, or a header and one pointer to a thing on the heap that
+nobody else holds (a `Traveller`). What may be mailed is a whole thing, as a worker is handed one: bytes, or an
+object whose owner changes with the push. Never a pointer into a world, a buffer of a pool (pools are a thread's),
+an `ItemStack` (below), or anything the sender goes on using.
+
+- A game reads its mail once a loop, first thing after the chunks the workers finished: the hub's, then the games'
+  in the order of dimensions. Nothing in a game waits for mail but a conducted game for its next loop.
+- **A sender never waits for a reader.** A ring that is full keeps the record on a list of the sender's (cold) and
+  the next loop tries again. Of what backs up there for a game that has stopped reading, what was addressed to
+  everyone may be dropped past a bound; a traveller never is.
+- Every owner has a bell (a futex word and "I sleep", as `Workers::Owner` has): whoever fills one of its rings
+  rings it if it sleeps. The hub always sleeps on its bell; a game sleeps on its own between loops, which is
+  the wait for the workers it has today.
+
+**The workers are one pool with a port for each owner** (`Workers::Port`: a task ring and an answer ring to every
+worker, and the owner's bell). A worker goes round the ports, so no owner's tasks stand behind all of another's.
+An owner picks the worker by its own outstanding weight plus what the worker says it has in hand - a count any
+thread may read, as `Reactor::sockets()` is read. `Workers(0)` stays what tests use. One pool, not one a game: the
+number of threads that can crowd a tick stays the machine's, however many dimensions generate at once.
+
+## A connection has one owner at a time
+
+Rule 2 becomes: *after `promote_to_play` only the connection's owner writes its outbound stream* - and the
+ownership moves in one way only, through the reactor, because the reactor is the one place that sees both the
+bytes going out and the records coming in.
+
+- `promote_to_play` makes the hub the owner: the Join record goes to the hub's port.
+- `OutKind::Route{slot, gen, to}`, posted by the owner **after the last `Send` it will ever post for that
+  connection**: the reactor makes `to` the owner and writes `InKind::Routed{slot, gen}` twice - into the old
+  owner's `inbound` (nothing more of this connection comes to you) and into the new owner's (what follows is
+  yours). A connection that has closed is routed like any other: its slot is a zombie until `Release`, and
+  `Release` is the last owner's to send.
+- A connection's records - its packets, and at the end its `Leave` - are acted on in the order they came, by
+  whoever owns the player then. So the old owner does not act on what it reads of the connection after it gave the
+  player up: those records (**strays**) go along with the player, and the new owner runs them through `on_packet`
+  first. They are what vanilla would have handled in the new level too, and the gates that are there do the
+  rest: a move is ignored while a teleport is not confirmed, a click while the client has not said it loaded.
+- The new owner sends nothing for the connection before it holds the player. It holds the player only after the
+  old owner read its `Routed`, which the reactor wrote after queueing the old owner's last bytes: the stream's
+  order needs nothing else.
+
+One loop of a game, with what is new in it (the rest is `Game::run` as it is):
+
+```
+the chunks the workers finished
+mail                      the hub's, then each game's: settings, the roster, what everyone is told, travellers
+the reactors' records     first what the last loop's end read ahead (the carry), then the rings
+admit                     where admit_joining() is: who arrived becomes a player or an entity of this world
+ ... the tick ...
+leave                     what was marked to travel is taken out of the world; a player's bytes of this loop are
+                          encrypted by themselves and posted, then its Route (kick() is the precedent)
+flush
+leave, the rest           read the reactors on - into the carry - until each Routed has come; mail the travellers
+```
+
+- A departure is **decided where it happens and carried out at one place**, as a join is admitted at one place:
+  a portal's tick, a command, a respawn mark the player or the entity (`leaving`), and the loop's `leave` takes
+  it out as it then is. One that died meanwhile does not go.
+- Reading on at the end of the loop: the reactor is woken with the `Route` and answers it in microseconds, while
+  the flush encrypts, so the wait is as a rule none. The records that are read on the way and are other players'
+  are copied into the carry and handled by the next loop's drain, before the ring: nothing is acted on out of its
+  place in the loop.
+  A game that paces itself gives the wait a bound (a quarter of a millisecond, to be measured) and takes a
+  `Routed` that came later in the next loop; a conducted game waits until it has come, so that a probe's
+  recording does not depend on a reactor's hurry.
+- The game that is arrived in may read `Routed` and the packets behind it before the traveller's mail, or after:
+  the records of a connection it was routed and does not hold yet are kept (bounded: one that fills its bound is
+  closed, as a ring that is full closes one). Records of a slot it was never routed are dropped, as today.
+- The hub is an owner like the others: a join is a handover from the hub.
+
+## What crosses: a traveller
+
+A `Traveller` is one thing that goes from one owner to another, whole: an entity, or a player with its connection.
+There is one function that makes one and one that takes one (`Game::pack_traveller` / `unpack_traveller`,
+`server/travel.cpp`), and nothing else moves anything between games.
+
+**An entity crosses as the bytes a chunk keeps of it** - the writer and the reader of `server/persist.cpp`, the
+only ones. That is vanilla's own way (`Entity.teleportCrossDimension`: a new entity, `restoreFrom` the old one's
+saved tag, plus `portalCooldown` and the portal it is in), so what survives a save survives a portal, and what a
+tick works out again is worked out again. What rides it and what it rides cross in the same traveller (when
+there is riding).
+
+**A player crosses as its file's bytes and its session.**
+
+- Its body - where it is, its health, food, experience, attributes, effects, inventory, ender chest, pearls - is
+  `write_player`'s bytes (`server/player_data.*`). The same bytes are what the hub reads at a join, writes at a
+  leave and at an autosave: a player in transit, on disk and on its way in are one form.
+- Its session is the cold `Player` as it is, moved, and the few columns that are its connection's (the view it
+  asked for, the chat count and visibility, the chunk sender's pace, skin parts, main hand). What the client
+  knows is the client's across the change: the cipher, the keep-alive that is out, the teleport id, the chat
+  index, the batches it has not acknowledged. Losing one of them is a disconnect some seconds later.
+- What is on its cursor and in its crafting grid is not in the file; it crosses as stacks in the form a client
+  sends them in, beside it.
+- Its strays, and whether its connection closed on the way (then it is saved where it arrives and never shown).
+
+What a traveller may not carry, and what is done about each in `pack_traveller`:
+
+- **No stack as a stack.** The patch store is a thread's ("One for each thread"): a `PatchId` means nothing in
+  another game, and a stack destroyed there would give back a reference it never took. Every stack is bytes on the
+  way; the `Player` that is moved has an empty menu.
+- **No index into its game** (`open_data`: a menu is closed before it leaves), no pointer.
+- **No count of its game's ticks as it is.** The three games count for themselves. A traveller carries its game's
+  three counts (`tick_`, `time_`, `entity_tick_`) as they were when it left, and every count of ticks in what it
+  carries - a swing, a throttle, a combat entry, a cooldown that is not in the player's own ticks - is moved by the
+  difference on arrival, in that one function; `kNever` stays never.
+- A handle needs nothing: it stops resolving ("Ids and handles").
+
+A field added to `Player` is one of four things and its comment says which: in the file, moved as it is, moved and
+rebased, or left behind.
+
+## Arriving
+
+A traveller says **how it comes** (`Arrival`: a kind and some numbers) and never where it will stand unless that
+needs no look at the world. The game that is arrived in finds the place: the other side of a portal is in its
+chunks, and no game reads another's. Vanilla asks the destination level before the entity leaves
+(`NetherPortalBlock.getPortalDestination` searches and builds there); here the entity has left when the question
+is put.
+
+| Kind | What it carries | What the game it arrives in does |
+|---|---|---|
+| exact | a place and a facing (`/execute in ... run tp`, a pearl that landed, a spectator's target) | puts it there |
+| saved | nothing (a join: the file says where) | puts it where its file says |
+| spawn | nothing (a new player; a respawn without a bed) | `place_spawn` |
+| respawn | its `respawn` (a bed, an anchor, a forced place - with the dimension it is in) | `find_respawn_place`; none: on to the game of the world's spawn, as *spawn*, with "your bed was missing" |
+| nether portal | where it stood, scaled; the entry block's axis; where in the frame it was (`getRelativePortalPosition`) | finds the nearest portal or builds one (`PortalForcer`), then `createDimensionTransition` |
+| end portal | nothing (into the end; out of it a player goes as *respawn* and anything else as *spawn*, to the dimension either names: `EndPortalBlock.getPortalDestination`) | builds the platform under `END_SPAWN_POINT` and puts it there |
+| bounce | where it left | puts it back there |
+
+- **An arrival that cannot be placed goes back the way it came** (*bounce*): no portal can be built there
+  (vanilla: "Unable to create a portal", and the entity never left). An arrival may be sent on (*respawn*).
+- What the place needs of the world - chunks for a portal's search, the blocks about a bed - is waited for as
+  `respawn_waiting` waits today: the chunks are asked for (vanilla's `PORTAL` ticket, which also keeps the place
+  loaded behind the arrival), and the admit of a later loop asks again. A portal's search must not need 17 x 17
+  chunks in the world: the places of portals are kept per region, as vanilla keeps them as points of interest (to
+  be designed with the portal).
+- **A player that arrives is a player at once and has no body yet** - `flag::kGone`, as one that died and waits
+  to come back: its connection is answered, its keep-alives go, its strays are run. It is sent `respawn`,
+  the difficulty and its permission level in the loop that takes it (`ServerPlayer.teleport`'s first three; a
+  join: `login` and what `placeNewPlayer` sends before the position), and the rest - its position, its abilities,
+  `sendLevelInfo`, its inventory, its effects - when its place is known. Nothing of the world is sent before its
+  position: its view is applied then.
+- **One way in.** A join (`placeNewPlayer`), a respawn (`PlayerList.respawn`) and an arrival from another
+  dimension (`ServerPlayer.teleport`) are one function with three orders of packets read from those three methods,
+  not three functions that drift apart. `finish_join` and `respawn` become it.
+- An arrival whose seat the game's copy of the roster does not know yet waits a loop: the tab-list entry must
+  reach a client before the `add_entity` of that player, or the client drops it.
+- **What is done to it once it stands** travels with it as bits and numbers (`After`): the portal's sound, the
+  portal ticket, a pearl's five points of damage and the fall that is forgotten, a spectator's camera on a UUID.
+  Never a function.
+- **`Pull`**: a game may ask another for one of its entities or players by UUID ("send me this one, to arrive
+  so") - a pearl that lands where its owner is not, a `/tp` of somebody who is elsewhere. The game that has it
+  marks it to leave, or - if it has gone on - passes the request on.
+- A game does not send a traveller to a game that stands: every game counts its loops in a number the others may
+  read, and a portal into a dimension that has not looped for five seconds does nothing, as one whose destination
+  is null does nothing in vanilla.
+
+## Ids and handles
+
+- **A player's network id is the server's, not a dimension's.** A client is told its own id once, in `login`,
+  and keeps it through every `respawn`. The hub gives each player a **seat** - a number below `max-players`, its
+  own while it is online - and in every game's `entity::Store` the player's slot is its seat: slots below
+  `max-players` are players' in every store, and other entities take slots from there up. So the id is the same
+  in whichever dimension, and no other entity a client is shown can have it. (Other ids are a dimension's own: a
+  client forgets every entity at `respawn`.) The cost on the wire: the 127 ids of one byte are players' alone, so
+  with `max-players` above 127 (it is 500 by default) nothing that is not a player has one - where today the first
+  127 slots are whoever came first. Two bytes reach to 16383, as before.
+- **A handle names its dimension**: two bits of its generation are the dimension's index. A handle that strays into
+  another game - in a `Player` that was moved, in a plugin's message - resolves to nothing there, never to
+  whatever has that slot. What must outlive a crossing refers by UUID, as what is saved does; a UUID that is not
+  in this dimension has no entity here (a player's name is the roster's to give).
+
+## One for each thread
+
+What there was one of because there was one tick thread is one for each thread that needs it:
+
+- `item::Patches` (`the_patches`, `item/components.cpp`): one a game, reached through a `thread_local` pointer
+  that the game's thread sets when it starts. A thread that has none - a reactor, a worker, the hub - holds no
+  stack with a patch, and `patches()` there is a failed DCHECK. The hub hands a player's bytes on unread but for
+  the dimension, which is the file's first field after its version.
+- The scratch that was `static`: `text/text.cpp` (`raw`, `doc`), `text/component.cpp` (`transcoders`, `level`),
+  `item/components.cpp` (`scratch`, `depth`, `docs`), `item/codec.cpp` (`tag`, `hash_form`) become `thread_local`.
+  A new function-local or file-scope variable that is written after start-up is `thread_local` or a member; the
+  checks of `tools/ci/checks.sh` get a line that looks for the others.
+- A `Game` is constructed on its own thread (its pools, its first touch of its pages) and never touched by the
+  thread that started it.
+
+## Time: each at its own pace, a frozen game together
+
+**A game that runs paces itself.** Each has its own deadline and its own count: a dimension that takes sixty
+milliseconds a tick is behind by itself, and its game time, its scheduled ticks, its crops and its clock (if it owns
+one) are slow together, which is what a slow vanilla server is. All three begin at the world's saved game time;
+`world.json` keeps each.
+
+**A game that is frozen, stepping or sprinting is conducted.** The hub starts every loop of all three together,
+and the next begins when all three have said that theirs ended (frozen and stepping: at the tick rate; a sprint:
+at once). Every record of mail is stamped with the conducted loop it was sent in - a count of the hub's that is
+never reset - and **a conducted game reads only what is older than its loop**. So what one loop sends, the next
+reads, on every run: a frozen server is one sequence of loops again, and that is the state every probe records in
+(`tools/vanilla/pace.py`: marks, steps and sprints count loops). What the hub passes on carries the loop it was
+told it in.
+
+- `/tick step` and `/tick sprint` are the hub's: a game asks, and the following loops are told to run the game's
+  elements. A sprint's report ("...ticks per second") is the hub's measure, sent to the game of whoever asked.
+- `/tick freeze` holds the game that typed it from its next loop and the others from theirs - a loop later;
+  conducted from there on. `/tick query` answers for the dimension it is typed in: there is no tick of the server.
+- A conducted game is no faster than its slowest dimension, by design: it is the state for looking, not for
+  playing.
+
+A probe step that crosses dimensions is therefore exact: sent in loop *n*, there in loop *n + 1*. Vanilla ticks
+its levels in turn, so what goes "forward" (overworld to nether to end) ticks there in the same tick and what goes
+back in the next; here it is always the next.
+
+## What everyone hears, and what the server is set to
+
+- **Everything addressed to the whole server goes through the hub**, in the order the hub was told: "Steve joined
+  the game", a death, `/say`, the tab list's add, remove, game mode and latency. The game where it happens tells
+  its own players as it does today and hands the hub the same framed bytes (serialize once: the other games
+  `memcpy` them to their players). One road, so one order for all who were not there.
+- A player's chat is not one packet for all - `player_chat` begins with a count per recipient - so it crosses as
+  its parts, and each game's `deliver_chat` counts for its own players. Nothing else sends `player_chat`, as now.
+- **Something for one player** (`/tell`, a kick, a `Pull`) goes to the game the roster names. A game that gets
+  mail for a player it has sent on passes it on: it remembers where each went until the roster says so.
+- **The roster** is written by the hub alone. A game reports (arrived, left - with the file's bytes -, mode,
+  latency); the hub writes and tells the others. A UUID is in the world once: a join for one that is still in
+  the roster has the old one kicked and waits for its `Left`, whose bytes are what the newcomer is given
+  (`Files` answers from memory, as now).
+- **A setting** (a game rule, the difficulty, the world's spawn, ops) is changed by asking the hub. The game that
+  asks sets its own copy at once - the command answers as vanilla does, and what it runs next reads what it wrote -
+  and the hub's word, which reaches every game in one order, is what holds. The copies are the plain fields of
+  today: nothing on a hot path asks anybody.
+- **What is one game's and is asked for from another** - `/weather` in the nether, `/time set` of a clock the
+  dimension does not own - is asked of its owner through the hub, and the owner's `set_weather` / `clock_changed`
+  stay the one way each is written (`time.md`). What follows for every client (it began to rain; the clock's new
+  state) is told to everyone by the road above.
+- **At once, and one for the server** - `server::Shared`: a loot table that names no seed draws from the world's
+  sequence in the tick its container is opened, a map takes the next number when it is made. Neither can wait for
+  mail and both are cold, so they are behind a mutex, the one rule 1 allows ("mutexes exist only on cold paths").
+  Nothing is added there that a tick could want twice.
+
+## Commands
+
+A command runs in the game of its source: a player's dimension, a command block's, and the overworld for the
+console (the hub reads the console and hands the line on). `cmd::Source` gains the dimension.
+
+- `execute in <dimension> run ...` is the line and its source mailed to that game and run there; what it answers
+  is mailed back to whoever typed it.
+- **A selector reaches every dimension unless it is world-limited** (`EntitySelector.findEntities`: every level;
+  `Selector::world_limited`, which a position, a distance or a volume sets) - and so does a name, and a UUID.
+  `Game::select` finds who is here. A command whose targets may be elsewhere is held a loop: the selector is
+  asked of the other games (a limit and a sort are applied over all the answers, as `sortAndLimit` is), then each
+  game that has targets runs the same handler on its own - silently - and the game it was typed in says what
+  vanilla says of the whole: the counts added, the one name if it is one. A handler acts on targets that are here
+  and reports through `Invocation` only; it must not look a target up in the entity table to say something about
+  it.
+- Until that is built (step 7) a selector sees its own dimension, and a line that names a player who is in
+  another is refused in words of our own (`commands.md`: never half done) - this file's list of differences says so.
+
+## Plugins
+
+`docs/plugins.md` says "on the tick thread only". With this it reads: **one LuaJIT state for each game, on that
+game's thread.** A script is loaded into each; its globals are a dimension's; a handle it holds is a dimension's
+and says so. What a plugin wants to keep for the server it keeps through the hub's mail like everything else
+(a call that takes a name and bytes and is answered in a later loop) - there is no shared Lua value, and no hook
+ever leaves its game. Today's code must not assume one state, one command registry or one `Game`: `Game::commands()`
+is a game's, and a command a plugin adds is added in each.
+
+## On disk
+
+- Chunks: `chunks/minecraft/<dimension>/`, each game's `ChunkStore` its own, as the overworld's is.
+- A player's file gains its dimension (a new version byte; the older ones are read as the overworld), and so do
+  its respawn place and where it last died. The hub writes every player's file: one owner of a file, so a leave
+  and a join that pass each other cannot read what is not written yet.
+- `world.json` is the hub's: each game hands it what it keeps there (its game time; the clocks it owns; the
+  overworld the weather) with its autosave, and the hub writes the latest of each.
+- An import reads the nether's and the end's regions too (`server/import.cpp` warns today that it does not).
+
+## Stopping, and a game that stands
+
+- Stop (a signal, `/stop`) is the hub's: every game is told. A game ends its loop, tells the others it will mail
+  nothing more, reads its mail until all have said the same, places the arrivals that are still waiting (their
+  chunks loaded on its own thread, as start-up loads), puts its players out - which saves them through the hub -
+  saves its world and says it has stopped. The hub writes what it was handed, then `world.json`, and only then do
+  the reactors stop. The server exits with 0, as the gate asks.
+- Between a traveller's leaving and its arriving it is in memory only. A crash there loses an entity and sets a
+  player back to its last save - what a crash between two autosaves does anywhere.
+- A game that stops looping takes its own players with it (their clients time out) and nobody else: mail for it
+  backs up at the senders, portals into it do nothing, joins into it wait and the others go on. The hub says so
+  in the log when a game has not looped for ten seconds. It cannot be started again by itself.
+
+## Where this differs from vanilla
+
+The whole list. Each is the decision's price, not a gap to be closed later.
+
+1. A traveller is in the other dimension one loop after the tick that sent it; in vanilla it is there in that tick.
+2. A portal's other side is found or built after the entity has left; where vanilla would not have let it leave,
+   it comes back a loop or two later.
+3. A game that runs keeps its own time: the dimensions' game times part when one falls behind, and a clock runs
+   at the pace of the dimension that owns it.
+4. What everyone is told, a setting that changed, and whatever a command does in another dimension, are there a
+   loop later than where they were typed.
+5. A command that reaches into other dimensions answers a loop or two after it was typed.
+6. Two containers of one loot table opened in two dimensions in the same tick draw in either order; so do two
+   maps made in the same tick take their numbers.
+7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
+8. Until step 7: selectors do not reach other dimensions.
+
+What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
+their order; every id a client is told.
+
+## What is to be measured, and how it is tested
+
+- **No number is claimed.** Three threads are room for three times the work only where the work is spread over
+  three dimensions and the machine has the cores and the memory bandwidth; a server with everybody in the
+  overworld gains nothing but what the hub took off its tick. When it is built: the same crowd in one dimension
+  and spread over three, a tick's time in each (the crowds of `run.py --slow`); the cost of a loop's empty mail;
+  the inventory benchmarks before and after the patch store is a thread's (they must not move). One thing is
+  expected and to be shown: in online mode each game encrypts its own players' output, so the AES of a flush is
+  spread over the three.
+- The handover is tested without threads: a unit test holds a reactor's ports and two games' ends by hand
+  (`Workers(0)`) and plays the steps in every order the threads could take them - `Routed` before the mail and
+  after, a `Leave` at each point, a second route before the first is through.
+- A scenario for each road across (`tests/integration/run.py`; `mcproto.py` learns `respawn` into another
+  dimension), counting ticks and waiting for the arrival, never for time.
+- Compared with vanilla by `tools/vanilla/command_probe.py`, section `dimension`: bots in two dimensions, the game
+  frozen, `execute in ... run tp` there and back. A step across is one loop late on our side by this file; the
+  probe says which steps those are, and nothing else may differ.
+- The gate gains a build with ThreadSanitizer for the scenarios that cross: ASan does not see a game reading
+  another's memory, and that is the mistake this design makes possible.
+
+## The order to build it in
+
+Each step leaves the server whole and the gate green.
+
+1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
+   before and after. Nothing else changes.
+2. **Seats, and the dimension in a handle** (`entity::Store`), still with one game.
+3. **The hub, with one game**: the reactor's ports and `Route` (a join is the first handover), the roster, the
+   players' files and `world.json`, settings and the tick rate through mail, the console, conducting. Every
+   scenario and every probe passes unchanged - that is the proof that the split cannot be seen.
+4. **Three games**: three threads, the workers' ports, `server::Shared`; `login` names three dimensions; the nether
+   and the end are what an import brought, over nothing (`EmptyGenerator`), until their terrain is ported
+   (`world-generation.md`). What everyone hears crosses. Nobody can cross yet.
+5. **A player crosses**: travellers, arriving - by `execute in` and `run` of `/execute` (the rest of it refused in
+   our own words), and by a respawn whose place is in another dimension (who dies in the nether comes back in the
+   overworld from the first day one can be there); the probe's section.
+6. **Entities cross**: the portal blocks (`docs/blocks-roadmap.md`, section 12), the portal index, bounce.
+7. **Commands reach across**: find, act, report.
+8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn.
+9. Measure, and write the numbers here.
+
+## How AGENTS.md's rules read then
+
+Changed with step 3 and step 4, not before: until then they describe the code.
+
+- "The **tick thread** owns all game state" - a **game's thread** owns its dimension's; the **hub** owns what the
+  server has one of. Rule 1 stands as it is, and names its third cold mutex (`server::Shared`).
+- Rule 2: after `promote_to_play` only the connection's owner writes its stream, and the owner changes only by
+  `Route`. Rule 3: into the ring of its owner. Rule 6: a slot is reused only after its owner sends `Release`.
+- Rules 8 to 12 are a game's, word for word.
+- Rule 7 gains its one exception: this file's list.
+- "Lua plugins ... on the tick thread only": on its game's thread, one state a game.
