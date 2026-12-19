@@ -258,6 +258,11 @@ set(MC_GAME_SOURCES
   src/server/goals_attack.cpp
   src/server/goals_target.cpp
   src/server/mob_animals.cpp
+  src/server/mob_armadillo.cpp
+  src/server/mob_hoglins.cpp
+  src/server/brains.cpp
+  src/server/behaviors_core.cpp
+  src/server/behaviors_fight.cpp
   src/server/mob_monsters.cpp
   src/server/interact.cpp
   src/server/players.cpp
@@ -456,6 +461,7 @@ if(MC_TESTS)
       tests/unit/walk_test.cpp
       tests/unit/enchanting_test.cpp
       tests/unit/mind_test.cpp
+      tests/unit/brain_test.cpp
       tests/unit/light_test.cpp
       tests/unit/entity_test.cpp
       tests/unit/attributes_test.cpp

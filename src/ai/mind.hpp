@@ -79,6 +79,8 @@ inline constexpr u8 kJumpWish = 1;  // JumpControl.jump: for the tick it was ask
 // ...and of what its classes keep (the game's: server/goals.hpp), what a tick with nothing to do must not go and read:
 inline constexpr u8 kOwnStep = 2;  // a class of it counts something down, tick by tick (AgeableMob's forty ticks of particles)
 inline constexpr u8 kInLove = 4;   // Animal.inLove was above nought when it was last set or asked
+// Its class makes a Brain (makeBrain: ai/brain.hpp), which is behind the mind with what its classes keep.
+inline constexpr u8 kHasBrain = 8;
 
 struct Mind {
     // ---- what a tick with nothing to do reads and writes

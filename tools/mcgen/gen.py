@@ -3180,6 +3180,9 @@ ENTITY_DATA_CLASSES = [
     ("spider", "net.minecraft.world.entity.monster.spider.Spider", "mob"),
     ("skeleton", "net.minecraft.world.entity.monster.skeleton.Skeleton", "mob"),
     ("bogged", "net.minecraft.world.entity.monster.skeleton.Bogged", "mob"),
+    # The mobs that think with a Brain.
+    ("armadillo", "net.minecraft.world.entity.animal.armadillo.Armadillo", "ageable_mob"),
+    ("zoglin", "net.minecraft.world.entity.monster.Zoglin", "mob"),
     # What flies. Projectile and ThrowableProjectile stand between these and Entity and define nothing
     # (ENTITY_DATA_NONE: emit_entities looks).
     ("throwable_item_projectile", "net.minecraft.world.entity.projectile.throwableitemprojectile.ThrowableItemProjectile", "entity"),

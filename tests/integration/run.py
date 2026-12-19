@@ -19772,6 +19772,312 @@ def monsters_are_kept():
         shutil.rmtree(world, ignore_errors=True)
 
 
+# ---- mobs that think with a Brain (server/brains.cpp; what a vanilla server tells of the same is compared by
+# tools/vanilla/mob_probe.py, part brain)
+
+def brain_start(srv: Server) -> Client:
+    """An operator who is told what a Brain holds (`brains`: DebugBrainDump), in a game that stands still, by night."""
+    a = wet_start(srv)
+    run_command(a, "difficulty normal")
+    run_command(a, "time set 18000")
+    a.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths", "kGoalSelectors", "kBrains"))
+    settle(a)
+    return a
+
+
+def _brain(a: Client, e) -> dict:
+    return a.debug_values.get((e.id, mc.DEBUG_SUBSCRIPTION["kBrains"])) or {}
+
+
+def _memories(a: Client, e) -> dict:
+    """{key: what the memory holds, as it is told} - without the time one that runs out is told with."""
+    return {key: re.sub(r" \(ttl: \d+\)", " (ttl)", text) for key, _, text in (line.partition(": ") for line in _brain(a, e)["memories"])}
+
+
+def _does(a: Client, e, behavior: str) -> bool:
+    return any(behavior in line for line in _brain(a, e).get("behaviors", []))
+
+
+def _until(a: Client, what, ticks: int) -> int | None:
+    """The tick, of at most so many, in which `what` is so."""
+    for tick in range(1, ticks + 1):
+        step_game(a, 1)
+        if what():
+            return tick
+    return None
+
+
+def _armadillo_state(e) -> int:
+    return e.data.get(mc.ARMADILLO_DATA["kArmadilloState"], (0, 0))[1]
+
+
+@test()
+def an_armadillo_thinks_with_a_brain(srv: Server):
+    """An armadillo has no goals: it thinks with a Brain (ArmadilloAi), and an operator who asks is told what that
+    holds - the activities that are active, the behaviours that run, a line a memory, the name a debug screen gives
+    what has none. It follows who holds what it eats (FollowTemptation, by the walk target MoveToTargetSink goes to),
+    and is not tempted again at once. Two that are fed have a young one (AnimalMakeLove); a brush takes a scute."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    one = _mob(a, "kArmadillo", f'summon armadillo {x + 7} {y} {z} {{OnGround:1b,Tags:["one"]}}')
+    step_game(a, 25)
+    told = _brain(a, one)
+    assert told["name"] and told["name"][0].isupper() and (told["health"], told["max_health"]) == (12.0, 12.0), told
+    assert told["activities"] == ["core", "idle"], told
+    assert (told["profession"], told["xp"], told["inventory"], told["wants_golem"], told["anger"]) == ("", 0, "", False, -1), told
+    assert told["gossips"] == [] and told["pois"] == [] and told["potential_pois"] == [], told
+    # Every memory its Brain was made with, by name, and "-" for one that holds nothing.
+    assert [line.partition(": ")[0] for line in told["memories"]] == [
+        "breed_target", "cant_reach_walk_target_since", "danger_detected_recently", "gaze_cooldown_ticks", "hurt_by",
+        "hurt_by_entity", "is_panicking", "look_target", "mobs", "nearest_visible_adult", "path", "temptation_cooldown_ticks",
+        "tempting_player", "visible_mobs", "walk_target"], told["memories"]
+    memory = _memories(a, one)
+    assert memory["mobs"] == "[Alice]" and memory["visible_mobs"] == "[Alice]" and memory["tempting_player"] == "-", memory
+    assert memory["is_panicking"] == "-" and memory["danger_detected_recently"] == "-" and not _does(a, one, "ArmadilloBallUp"), memory
+    assert a.debug_values.get((one.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])) == [], "an armadillo has no goals"
+    assert _armadillo_state(one) == 0 and _entity_tag(a, "@e[tag=one,limit=1]", "state") == '"idle"'
+    assert 0 < int(_entity_tag(a, "@e[tag=one,limit=1]", "scute_time")) <= 12000
+
+    # What it eats in a hand (#armadillo_food): it is tempted with the sensor's next turn, and comes.
+    give(a, 36, I["kSpiderEye"])
+    hold(a, 0)
+    settle(a)
+    assert _until(a, lambda: _does(a, one, "FollowTemptation"), 30) is not None, _brain(a, one)
+    memory = _memories(a, one)
+    assert (memory["tempting_player"], memory["walk_target"], memory["look_target"]) == ("Alice", "Alice", "Alice"), memory
+    assert "RunOne: [FollowTemptation]" in _brain(a, one)["behaviors"], _brain(a, one)["behaviors"]
+    step_game(a, 140)
+    assert _flat_distance(one, x, z) < 3.5, one.pos
+    # Put away: it follows no more, and counts down until it may be tempted again.
+    hold(a, 1)
+    settle(a)
+    assert _until(a, lambda: not _does(a, one, "FollowTemptation"), 30) is not None
+    step_game(a, 2)
+    memory = _memories(a, one)
+    assert memory["tempting_player"] == "-" and memory["temptation_cooldown_ticks"].isdigit(), memory
+    assert "temptation_cooldown_ticks" in _entity_tag(a, "@e[tag=one,limit=1]", "Brain")
+
+    # A second one, and both fed: hearts, they go to each other, a young one - and the eating is heard.
+    two = _mob(a, "kArmadillo", f'summon armadillo {x + 5} {y} {z + 2} {{OnGround:1b,Tags:["two"]}}')
+    del a.sounds[:]
+    mark = len(a.entity_log)
+    _use_on(a, one, I["kSpiderEye"])
+    _use_on(a, two, I["kSpiderEye"])
+    give(a, 36, 0)
+    settle(a)
+    assert sorted(eid for name, eid, what in a.entity_log[mark:] if name == "entity_event" and what == 18) == sorted([one.id, two.id])
+    assert any(sound[0] == mc.SOUND["kEntityArmadilloEat"] for sound in a.sounds), a.sounds
+    loved, young = False, []
+    for _ in range(300):
+        step_game(a, 1)
+        loved = loved or _does(a, one, "AnimalMakeLove") or _does(a, two, "AnimalMakeLove")
+        young = [e for e in of_type(a, "kArmadillo").values() if e.id not in (one.id, two.id)]
+        if young:
+            break
+    assert young and loved, "no young one in three hundred ticks"
+    assert young[0].data[mc.AGEABLE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), young[0].data
+    assert len(of_type(a, "kExperienceOrb")) == 1
+    assert int(_entity_tag(a, "@e[tag=one,limit=1]", "Age")) in (5999, 6000) and _entity_tag(a, "@e[tag=one,limit=1]", "InLove") == "0"
+
+    # A brush: a scute lies there, and it is heard. (Its hand has everything: the brush is not worn.)
+    items = set(of_type(a, "kItem"))
+    del a.sounds[:]
+    _use_on(a, one, I["kBrush"])
+    step_game(a, 2)
+    scutes = [e for i, e in of_type(a, "kItem").items() if i not in items]
+    assert len(scutes) == 1 and scutes[0].data[mc.ITEM_DATA["kItem"]][1][0] == I["kArmadilloScute"], [e.data for e in scutes]
+    assert any(sound[0] == mc.SOUND["kEntityArmadilloBrush"] for sound in a.sounds), a.sounds
+
+
+@test()
+def an_armadillo_rolls_up(srv: Server):
+    """What scares an armadillo (Armadillo.isScaredBy: something undead, a player who sprints, who hurt it) within
+    seven blocks makes it roll up (ArmadilloBallUp): rolling for ten ticks, then scared - it does not move, and takes
+    half of a hit less one -, and when nothing has scared it for eighty ticks it unrolls, for thirty. One that a
+    player hits rolls up at once; one that fire hurts runs instead (ArmadilloPanic) and does not hide."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    shy = _mob(a, "kArmadillo", f'summon armadillo {x + 4} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["shy"]}}')
+    step_game(a, 5)
+    assert _armadillo_state(shy) == 0
+    # She sprints: seen with the sensor's next turn (one in five ticks), and it rolls up.
+    a.send("player_command", varint(a.entity_id) + varint(1) + varint(0))
+    settle(a)
+    del a.sounds[:]
+    assert _until(a, lambda: _armadillo_state(shy) == 1, 40) is not None, shy.data
+    assert shy.data[mc.ARMADILLO_DATA["kArmadilloState"]][0] == mc.SERIALIZER["kArmadilloState"]
+    assert _brain(a, shy)["activities"] == ["core", "panic"] and _does(a, shy, "ArmadilloBallUp"), _brain(a, shy)
+    assert _until(a, lambda: _armadillo_state(shy) == 2, 30) == 11       # (the tick it rolled up in, and ten)
+    heard = {sound[0] for sound in a.sounds}
+    assert S["kEntityArmadilloRoll"] in heard and S["kEntityArmadilloLand"] in heard, a.sounds
+    assert _memories(a, shy)["danger_detected_recently"] == "true (ttl)", _memories(a, shy)
+    assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
+    assert "danger_detected_recently" in _entity_tag(a, "@e[tag=shy,limit=1]", "Brain")
+    # She walks again: eighty ticks after it was last scared it unrolls, and is itself thirty ticks on.
+    a.send("player_command", varint(a.entity_id) + varint(2) + varint(0))
+    settle(a)
+    del a.sounds[:]
+    assert _until(a, lambda: _armadillo_state(shy) == 3, 140) is not None, shy.data
+    assert _until(a, lambda: _armadillo_state(shy) == 0, 60) == 30
+    heard = {sound[0] for sound in a.sounds}
+    assert S["kEntityArmadilloUnrollStart"] in heard and S["kEntityArmadilloUnrollFinish"] in heard, a.sounds
+    assert _brain(a, shy)["activities"] == ["core", "idle"] and not _does(a, shy, "ArmadilloBallUp")
+    run_command(a, "kill @e[type=armadillo]")
+    step_game(a, 22)
+
+    # A survivor's sword: seven of its twelve points, and it rolls up in that tick. Rolled up, the next takes
+    # (7 - 1) / 2 - with a sound of its own.
+    change_mode(a, "gamemode survival")
+    run_command(a, f"tp @s {x} {y} {z} -90 0")
+    hit = _mob(a, "kArmadillo", f'summon armadillo {x + 2} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["hit"]}}')
+    run_command(a, "give @s diamond_sword")
+    hold(a, 0)
+    settle(a)
+    step_game(a, 25)
+    a.send_together(("attack", varint(hit.id)), ("punch",))
+    settle(a)
+    step_game(a, 1)
+    assert _armadillo_state(hit) == 1 and _entity_tag(a, "@e[tag=hit,limit=1]", "Health") == "5.0f", hit.data
+    step_game(a, 25)
+    memory = _memories(a, hit)
+    assert (memory["hurt_by"], memory["hurt_by_entity"], memory["is_panicking"]) == ("Alice", "Alice", "-"), memory
+    assert _armadillo_state(hit) == 2
+    del a.sounds[:]
+    a.send_together(("attack", varint(hit.id)), ("punch",))
+    settle(a)
+    step_game(a, 1)
+    assert _entity_tag(a, "@e[tag=hit,limit=1]", "Health") == "2.0f"
+    assert any(sound[0] == S["kEntityArmadilloHurtReduced"] for sound in a.sounds), a.sounds
+    change_mode(a, "gamemode creative")
+    run_command(a, "kill @e[type=armadillo]")
+    step_game(a, 22)
+
+    # In fire: it panics - and one that panics does not roll up.
+    hot = _mob(a, "kArmadillo", f'summon armadillo {x + 6.5} {y} {z + 0.5} {{{NO_SPEED},OnGround:1b,Tags:["hot"]}}')
+    run_command(a, f"setblock {math.floor(x + 6.5)} {math.floor(y)} {math.floor(z + 0.5)} fire")
+    assert _until(a, lambda: _does(a, hot, "ArmadilloPanic"), 40) is not None, _brain(a, hot)
+    assert _memories(a, hot)["is_panicking"] == "true" and _armadillo_state(hot) == 0, _memories(a, hot)
+
+
+@test()
+def a_zoglin_fights(srv: Server):
+    """A zoglin thinks with a Brain too (Zoglin.makeBrain): idle until its sensors show it something it may attack -
+    anything alive that is no zoglin and no creeper (StartAttacking) -, then its FIGHT activity: angry, heard, its
+    arms up, it walks to it (SetWalkTargetFromAttackTargetIfTargetOutOfReach) and hits (MeleeAttack: half its
+    damage and a draw of the rest, the animation a client plays for event 4), every forty ticks. It lets be who may
+    not be attacked any more. A baby is small and hits for half a point."""
+    a = brain_start(srv)
+    x, y, z = SPAWN
+    S = mc.SOUND
+    quiet = _mob(a, "kZoglin", f'summon zoglin {x + 6} {y} {z + 4} {{{NO_SPEED},OnGround:1b,Tags:["quiet"]}}')
+    step_game(a, 25)
+    told = _brain(a, quiet)
+    assert told["activities"] == ["core", "idle"] and (told["health"], told["max_health"]) == (40.0, 40.0), told
+    assert [line.partition(": ")[0] for line in told["memories"]] == [
+        "attack_cooling_down", "attack_target", "cant_reach_walk_target_since", "look_target", "mobs", "nearest_players",
+        "nearest_visible_player", "nearest_visible_targetable_player", "nearest_visible_targetable_players", "path",
+        "visible_mobs", "walk_target"], told["memories"]
+    memory = _memories(a, quiet)
+    # She has everything: seen, and nobody it may attack.
+    assert memory["nearest_visible_player"] == "Alice" and memory["nearest_visible_targetable_player"] == "-", memory
+    assert memory["attack_target"] == "-" and not quiet.data.get(mc.MOB_DATA["kMobFlags"], (0, 0))[1] & 4, memory
+    assert not quiet.data.get(mc.ZOGLIN_DATA["kBaby"], (0, False))[1] and _entity_tag(a, "@e[tag=quiet,limit=1]", "IsBaby") == "0b"
+    run_command(a, "kill @e[type=zoglin]")
+    step_game(a, 22)
+
+    # A survivor: it fights with its sensors' next turn, comes, and hits.
+    change_mode(a, "gamemode survival")
+    zoglin = _mob(a, "kZoglin", f'summon zoglin {x + 6} {y} {z} {{OnGround:1b,Tags:["z"]}}')
+    del a.sounds[:]
+    mark = len(a.entity_log)
+    assert _until(a, lambda: "fight" in _brain(a, zoglin).get("activities", []), 30) is not None, _brain(a, zoglin)
+    assert _brain(a, zoglin)["activities"] == ["core", "fight"] and _memories(a, zoglin)["attack_target"] == "Alice"
+    assert any(sound[0] == S["kEntityZoglinAngry"] for sound in a.sounds), a.sounds
+    assert zoglin.data[mc.MOB_DATA["kMobFlags"]][1] & 4, zoglin.data
+    had = a.health
+    assert _until(a, lambda: a.health < had, 160) is not None, (zoglin.pos, _brain(a, zoglin))
+    assert 3.0 <= had - a.health <= 8.0, (had, a.health)        # (six points: three, and one of nought to five)
+    assert any(name == "entity_event" and eid == zoglin.id and what == 4 for name, eid, what in a.entity_log[mark:])
+    assert any(sound[0] == S["kEntityZoglinAttack"] for sound in a.sounds), a.sounds
+    assert _memories(a, zoglin)["attack_cooling_down"] == "true (ttl)", _memories(a, zoglin)
+    # She has everything again: it lets her be, and its arms come down.
+    change_mode(a, "gamemode creative")
+    assert _until(a, lambda: "fight" not in _brain(a, zoglin)["activities"], 10) is not None
+    assert _memories(a, zoglin)["attack_target"] == "-" and not zoglin.data[mc.MOB_DATA["kMobFlags"]][1] & 4
+    run_command(a, "kill @e[type=zoglin]")
+    step_game(a, 22)
+
+    # A creeper beside it is nothing to it; a cow is, and is hit.
+    lone = _mob(a, "kZoglin", f'summon zoglin {x + 6} {y} {z} {{{NO_SPEED},OnGround:1b,Tags:["lone"]}}')
+    run_command(a, f"summon creeper {x + 6} {y} {z + 3} {{NoAI:1b}}")
+    step_game(a, 25)
+    assert _memories(a, lone)["attack_target"] == "-" and _brain(a, lone)["activities"] == ["core", "idle"]
+    run_command(a, f'summon cow {x + 7.5} {y} {z} {{NoAI:1b,Tags:["prey"]}}')
+    assert _until(a, lambda: "fight" in _brain(a, lone)["activities"], 30) is not None, _brain(a, lone)
+    assert _memories(a, lone)["attack_target"] not in ("-", "Alice")
+    assert _until(a, lambda: _entity_tag(a, "@e[tag=prey,limit=1]", "Health") != "10.0f", 60) is not None
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    # A baby.
+    baby = _mob(a, "kZoglin", f'summon zoglin {x + 6} {y} {z} {{{NO_SPEED},OnGround:1b,IsBaby:1b,Tags:["baby"]}}')
+    step_game(a, 3)
+    assert baby.data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
+    assert _entity_tag(a, "@e[tag=baby,limit=1]", "IsBaby") == "1b"
+    assert _entity_tag(a, "@e[tag=baby,limit=1]", 'attributes[{id:"minecraft:attack_damage"}].base') == "0.5d"
+
+
+@test()
+def brains_are_kept():
+    """What a mob with a Brain is, and what its Brain remembers, is there when the server starts again: an armadillo
+    rolled up beside what scares it - its state, the danger it remembers and for how long, the ticks to its next
+    scute -, a zoglin that is a baby."""
+    world = tempfile.mkdtemp(prefix="world-brains-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=3)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(a, "difficulty normal")
+        run_command(a, "time set 18000")
+        x, y, z = SPAWN[0] + 4, SPAWN[1], SPAWN[2]
+        shy = _mob(a, "kArmadillo", f'summon armadillo {x} {y} {z} {{{NO_SPEED},OnGround:1b,scute_time:5000,Tags:["shy"]}}')
+        run_command(a, f'summon zombie {x + 3} {y} {z} {{NoAI:1b,PersistenceRequired:1b}}')
+        run_command(a, f'summon zoglin {x} {y} {z + 20} {{NoAI:1b,IsBaby:1b,PersistenceRequired:1b,Tags:["baby"]}}')
+        assert _until(a, lambda: _armadillo_state(shy) == 2, 60) is not None, shy.data
+        assert _entity_tag(a, "@e[tag=shy,limit=1]", "state") == '"scared"'
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol", view=3)
+        c.send("player_loaded")
+        settle(c)
+        make_op(srv, c, "Carol")
+        assert run_command(c, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        (shy,) = of_type(c, "kArmadillo").values()
+        assert shy.data[mc.ARMADILLO_DATA["kArmadilloState"]] == (mc.SERIALIZER["kArmadilloState"], 2), shy.data
+        assert _entity_tag(c, "@e[tag=shy,limit=1]", "state") == '"scared"'
+        assert 4500 < int(_entity_tag(c, "@e[tag=shy,limit=1]", "scute_time")) < 5000
+        kept = _entity_tag(c, "@e[tag=shy,limit=1]", "Brain")
+        assert "danger_detected_recently" in kept and "ttl" in kept, kept
+        (baby,) = of_type(c, "kZoglin").values()
+        assert baby.data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
+        assert _entity_tag(c, "@e[tag=baby,limit=1]", "IsBaby") == "1b"
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 @test(alone=True, slow=True)
 def a_herd_of_a_thousand(srv: Server):
     """What a thousand cows cost a tick, with a player among them: every one thinks every tick - most of them

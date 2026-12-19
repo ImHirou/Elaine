@@ -62,6 +62,7 @@ struct Vitals {
     bool has_last_damage = false;
     u32 last_damage_type = 0;
     u64 last_damage_stamp = 0;
+    u64 last_damage_by = 0;  // ...and the entity behind it (DamageSource.getEntity), a handle: what a brain's HurtBySensor asks
     // LivingEntity.lastHurtByMob and lastHurtByMobTimestamp - the count of its own ticks it was set at: what hurt it,
     // for a hundred of its ticks and for as long as that lives (Game::last_hurt_by_mob asks, and nothing counts:
     // no part of at_rest()).

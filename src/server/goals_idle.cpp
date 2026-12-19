@@ -87,6 +87,39 @@ void Goals::float_tick(T& t, const Row&, void*) {
 
 // ---------------------------------------------------------------------------- PanicGoal
 
+// PanicGoal.lookForWater(level, mob, 5) and AnimalPanic.lookForWater: from a cell that is no block's, the nearest
+// cell of water within five blocks and one up or down - nearest as BlockPos.withinBoxByManhattanDistance walks
+// them. `wide`: AnimalPanic's, of a mob two blocks wide ("Mth.ceil(mob.getBbWidth()) == 2") - water with water
+// south, east and south-east of it.
+bool Goals::look_for_water(T& t, bool wide, BlockPos& found) {
+    const i32 ox = floor_i(t.self.x), oy = floor_i(t.self.y), oz = floor_i(t.self.z);
+    const world::Dimension& w = t.g.world_;
+    double top;
+    if (ai::collision_top(w, ox, oy, oz, w.block(ox, oy, oz), top)) return false;
+    constexpr i32 kReachXz = 5, kReachY = 1, kDepth = kReachXz + kReachY + kReachXz;
+    for (i32 depth = 0; depth <= kDepth; ++depth) {
+        const i32 max_x = std::min(kReachXz, depth);
+        for (i32 x = -max_x; x <= max_x; ++x) {
+            const i32 max_y = std::min(kReachY, depth - std::abs(x));
+            for (i32 y = -max_y; y <= max_y; ++y) {
+                const i32 z = depth - std::abs(x) - std::abs(y);
+                if (z > kReachXz) continue;
+                for (const i32 zz : {z, -z}) {
+                    const i32 px = ox + x, py = oy + y, pz = oz + zz;
+                    if (world::holds_water(w.block(px, py, pz)) &&
+                        (!wide || (world::holds_water(w.block(px, py, pz + 1)) && world::holds_water(w.block(px + 1, py, pz)) &&
+                                   world::holds_water(w.block(px + 1, py, pz + 1))))) {
+                        found = {px, py, pz};
+                        return true;
+                    }
+                    if (z == 0) break;  // (its mirror is itself)
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool Goals::panic_can_use(T& t, const Row&, void* state) {
     PanicState& s = *static_cast<PanicState*>(state);
     // shouldPanic: "getLastDamageSource() != null && getLastDamageSource().is(DamageTypeTags.PANIC_CAUSES)" - what
@@ -96,31 +129,10 @@ bool Goals::panic_can_use(T& t, const Row&, void* state) {
     if (!(dmg::kTypes[v.last_damage_type].tags & dmg::kTagPanicCauses)) return false;
     const phys::Body& body = t.g.movers_[t.slot].body;
     if (body.fire_ticks > 0 && !body.fire_immune) {  // isOnFire
-        // lookForWater(level, mob, 5): from a cell that is no block's, the nearest cell of water within five
-        // blocks and one up or down - nearest as BlockPos.withinBoxByManhattanDistance walks them.
-        const i32 ox = floor_i(t.self.x), oy = floor_i(t.self.y), oz = floor_i(t.self.z);
-        const world::Dimension& w = t.g.world_;
-        double top;
-        if (!ai::collision_top(w, ox, oy, oz, w.block(ox, oy, oz), top)) {
-            constexpr i32 kReachXz = 5, kReachY = 1, kDepth = kReachXz + kReachY + kReachXz;
-            for (i32 depth = 0; depth <= kDepth; ++depth) {
-                const i32 max_x = std::min(kReachXz, depth);
-                for (i32 x = -max_x; x <= max_x; ++x) {
-                    const i32 max_y = std::min(kReachY, depth - std::abs(x));
-                    for (i32 y = -max_y; y <= max_y; ++y) {
-                        const i32 z = depth - std::abs(x) - std::abs(y);
-                        if (z > kReachXz) continue;
-                        for (const i32 zz : {z, -z}) {
-                            if (world::holds_water(w.block(ox + x, oy + y, oz + zz))) {
-                                s.pos[0] = static_cast<double>(ox + x), s.pos[1] = static_cast<double>(oy + y);
-                                s.pos[2] = static_cast<double>(oz + zz);
-                                return true;
-                            }
-                            if (z == 0) break;  // (its mirror is itself)
-                        }
-                    }
-                }
-            }
+        if (BlockPos water; look_for_water(t, false, water)) {
+            s.pos[0] = static_cast<double>(water.x), s.pos[1] = static_cast<double>(water.y),
+            s.pos[2] = static_cast<double>(water.z);
+            return true;
         }
     }
     // findRandomPosition: DefaultRandomPos.getPos(mob, 5, 4)

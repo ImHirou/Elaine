@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A mob's Brain, the game's side of it (docs/conventions/mob-ai.md, "The Brain"): a brain made and ended with
+// its mind, its turn in the mob's tick, what its sensors find, what a memory of an entity or of a place is now,
+// what an operator is told of it, and what of it is kept in the mob's tag.
+//
+// The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
+//   Brain.Provider.makeBrain, Brain.tick (ai/brain.hpp), Brain.pack / MemoryMap (the tag `Brain`),
+//   Sensor.tick, NearestLivingEntitySensor, PlayerSensor, HurtBySensor, TemptingSensor, AdultSensor,
+//   Sensor.isEntityTargetable / isEntityAttackable, NearestVisibleLivingEntities,
+//   EntityTracker, BlockPosTracker, WalkTarget, Mob.getTargetFromBrain,
+//   DebugBrainDump.takeBrainDump, DebugEntityNameGenerator (the debug value `brains`)
+// The behaviours are server/behaviors_*.cpp, and a mob class's own - with its updateActivity - its mob's file.
+//
+// What is NOT here:
+//   * a memory of what is no entity, place or number (a GlobalPos, a set of block positions, a UUID): the brains
+//     that are built keep none;
+//   * a description of a DamageSource nothing alive is behind: vanilla's is Object.toString - an address.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <string>
+
+#include "server/behaviors.hpp"
+
+#include "nbt/nbt.hpp"
+#include "worldgen/random.hpp"
+
+#include PROTO_GEN_DAMAGE_HPP
+#include PROTO_GEN_STATIC_IDS_HPP
+
+namespace server {
+
+using namespace proto;
+namespace attr = entity::attr;
+namespace dmg = proto::gen::damage;
+
+namespace {
+
+constexpr u32 kNoRow = entity::kNone;
+
+ALWAYS_INLINE i32 floor_i(double v) { return static_cast<i32>(std::floor(v)); }
+
+// Where a brain of each class keeps what, behind its record: made once from the generated rows and the size of
+// each kind's state (kBehaviorOps).
+struct Layouts {
+    static constexpr usize kBrains = std::size(mobs::kBrains);
+    ai::BrainDef def[kBrains];
+    u16 row_state[std::size(mobs::kBehaviorRows)];
+    Layouts() {
+        for (usize i = 0; i < kBrains; ++i) {
+            const mobs::Brain& b = mobs::kBrains[i];
+            ai::BrainDef& d = def[i];
+            d.type = &b;
+            d.rows = {mobs::kBehaviorRows + b.rows, b.row_count};
+            d.sensors = {mobs::kSensorRows + b.sensors, b.sensor_count};
+            d.activities = {mobs::kActivityRows + b.activities, b.activity_count};
+            d.conditions = mobs::kConditions;
+            d.memory_lists = mobs::kMemoryLists;
+            usize at = (sizeof(ai::Brain) + 7u) & ~usize{7};
+            d.sensors_at = static_cast<u16>(at);
+            at = (at + b.sensor_count * sizeof(i16) + 7u) & ~usize{7};
+            d.memories_at = static_cast<u16>(at);
+            at += b.memory_count * sizeof(ai::Memory);
+            d.row_state = row_state + b.rows;
+            for (u32 r = 0; r < b.row_count; ++r) {
+                const mobs::BehaviorRow& row = d.rows[r];
+                row_state[b.rows + r] = static_cast<u16>(at);
+                usize size = kBehaviorOps[row.kind].state_size;
+                if (row.shape == mobs::kShapeBehavior) size += sizeof(ai::RunState);
+                if (row.shape == mobs::kShapeNothing) size = sizeof(ai::RunState);
+                if (row.shape == mobs::kShapeGate) size = row.child_count;
+                at += (size + 7u) & ~usize{7};
+            }
+            if (b.row_count > 64 || at > 0x7FFF) std::abort();  // (a bit a row; a mind's size is sixteen bits)
+            d.size = static_cast<u16>(at);
+        }
+    }
+};
+const Layouts& layouts() {
+    static const Layouts made;
+    return made;
+}
+
+// Whose behaviours a brain's rows are: the functions of each row's kind, over its state. (A behaviour may have
+// ended its mob - a blow that thorns answered - and then nothing more of this tick is asked.)
+struct BrainHost {
+    Game::MobTick& t;
+    ai::Brain& b;
+    const ai::BrainDef& d;
+    ALWAYS_INLINE const mobs::BehaviorRow& row(u32 r) const { return d.rows[r]; }
+    ALWAYS_INLINE void* state(u32 r) const {
+        return ai::row_state(b, d, r) + (d.rows[r].shape == mobs::kShapeBehavior ? sizeof(ai::RunState) : 0);
+    }
+    ALWAYS_INLINE bool gone() const { return UNLIKELY(t.row == kNoRow); }
+    bool pre(u32 r) {
+        if (gone()) return false;
+        const bool baby = Behaviors::is_baby(t.g, t.row);
+        return row(r).pre == mobs::kPreBaby ? baby : !baby;
+    }
+    bool trigger(u32 r) {
+        const auto fn = kBehaviorOps[row(r).kind].can_start;
+        return !gone() && fn && fn(t, row(r), state(r));
+    }
+    bool can_start(u32 r) {
+        if (gone()) return false;
+        const auto fn = kBehaviorOps[row(r).kind].can_start;
+        return !fn || fn(t, row(r), state(r));
+    }
+    void start(u32 r) {
+        if (const auto fn = kBehaviorOps[row(r).kind].start; fn && !gone()) fn(t, row(r), state(r));
+    }
+    bool can_still_use(u32 r) {
+        const auto fn = kBehaviorOps[row(r).kind].can_still_use;
+        return !gone() && fn && fn(t, row(r), state(r));
+    }
+    void tick(u32 r) {
+        if (const auto fn = kBehaviorOps[row(r).kind].tick; fn && !gone()) fn(t, row(r), state(r));
+    }
+    void stop(u32 r) {
+        if (const auto fn = kBehaviorOps[row(r).kind].stop; fn && !gone()) fn(t, row(r), state(r));
+    }
+    void sense(u32 i) {
+        if (!gone()) Behaviors::sense(t, d.sensors[i].kind);
+    }
+    u32 next_int(u32 bound) { return t.next_int(bound); }
+    float next_float() { return t.next_float(); }
+    i64 time() const { return t.env.game_time; }
+};
+
+}  // namespace
+
+const ai::BrainDef& brain_def(u32 brain) { return layouts().def[brain]; }
+
+// ---------------------------------------------------------------------------- a brain is made, and ended
+
+// LivingEntity's constructor, of a class that makes a Brain ("this.brain = makeBrain(Brain.Packed.EMPTY)":
+// Brain.Provider.makeBrain): behind its mind, before anything its other classes' constructors do.
+void Game::make_brain(ai::Mind& m) {
+    const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[m.type]];
+    if (type.brain == mobs::kNoBrain) return;
+    m.bits |= ai::kHasBrain;
+    struct {
+        Game& g;
+        u32 next_int(u32 bound) { return g.random_int(bound); }
+    } draws{*this};
+    ai::brain_init(*brain_of(m), brain_def(type.brain), type.brain, draws);
+}
+
+void Game::end_brain(ai::Mind& m) {
+    if (ai::Brain* b = brain_of(m)) ai::free_lists(*b, brain_def(b->def));
+}
+
+// ---------------------------------------------------------------------------- its turn
+
+// <Class>.customServerAiStep: "getBrain().tick(level, this)", then what its class does about its activities
+// (updateActivity) and the rest of its step - which is its mob's file.
+void Game::brain_tick(MobTick& t) {
+    BrainHost host{t, *t.brain, *t.def};
+    ai::brain_tick(*t.brain, *t.def, host);
+    if (UNLIKELY(t.row == kNone)) return;
+    if (t.type.classes & mobs::kClassArmadillo)
+        armadillo_step(t);
+    else if (t.type.classes & mobs::kClassZoglin)
+        zoglin_step(t);
+}
+
+// Mob.getTargetFromBrain: "getBrain().getMemory(MemoryModuleType.ATTACK_TARGET).orElse(null)" - a handle, 0 for none.
+u64 Game::brain_target(const ai::Mind& mind) const {
+    const ai::Brain* b = brain_of(mind);
+    const ai::Memory* m = b ? ai::memory_of(*b, brain_def(b->def), mobs::kMemoryAttackTarget) : nullptr;
+    return m ? m->v.entity : 0;
+}
+
+// PathfinderMob.isPanicking, of a brain: "brain.hasMemoryValue(MemoryModuleType.IS_PANICKING)".
+bool Game::brain_panicking(const ai::Mind& mind) const {
+    const ai::Brain* b = brain_of(mind);
+    return b && ai::has_memory(*b, brain_def(b->def), mobs::kMemoryIsPanicking);
+}
+
+// getAmbientSound, of the classes that say by their brain: a zoglin that is after somebody is angry; an armadillo
+// that hides is not heard.
+u32 Game::brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const {
+    const u32 classes = mobs::kMobs[mobs::kMobOf[mind.type]].classes;
+    if (classes & mobs::kClassZoglin) return brain_target(mind) != 0 ? u32{gen::sound::kEntityZoglinAngry} : sound;
+    if (classes & mobs::kClassArmadillo) return ents_.state(row) != 0 ? u32{mobs::kNoSound} : sound;
+    return sound;
+}
+
+// Mob.tickHeadTurn at the tail of LivingEntity.tick, of a class that has a say in it - and what its own tick does
+// behind that. True: its body's rotation is done (ai::body_rotation is not asked).
+bool Game::turn_body(u32 row, ai::Mind& mind, ai::Self& self) {
+    if (mobs::kMobs[mobs::kMobOf[mind.type]].classes & mobs::kClassArmadillo) return armadillo_tail(row, mind, self);
+    return false;
+}
+
+// ---------------------------------------------------------------------------- a place, an entity
+
+// LivingEntity.isBaby, of whatever has a way to be one: an AgeableMob below its age of nought, a zombie or a
+// zoglin whose DATA_BABY_ID says so.
+bool Behaviors::is_baby(const Game& g, u32 row) {
+    const entity::Cold* c = g.ents_.cold(row);
+    return c && g.is_small(row, *c);
+}
+
+// The Brain of another mob - a partner's - if it has one.
+bool Behaviors::brain_at(Game& g, u32 row, ai::Brain*& brain, const ai::BrainDef*& def) {
+    ai::Mind* mind = g.mind_of(g.ents_.slot[row]);
+    brain = mind ? brain_of(*mind) : nullptr;
+    if (!brain) return false;
+    def = &brain_def(brain->def);
+    return true;
+}
+
+// "new BlockPosTracker(blockPos)": the block, and the middle of it.
+ai::Tracker Behaviors::block_tracker(BlockPos pos) {
+    ai::Tracker tr{};
+    tr.block[0] = pos.x, tr.block[1] = pos.y, tr.block[2] = pos.z;
+    tr.pos[0] = static_cast<double>(pos.x) + 0.5, tr.pos[1] = static_cast<double>(pos.y) + 0.5;
+    tr.pos[2] = static_cast<double>(pos.z) + 0.5;
+    return tr;
+}
+// "new BlockPosTracker(vec)": the place, and the block it is in.
+ai::Tracker Behaviors::place_tracker(const double pos[3]) {
+    ai::Tracker tr{};
+    tr.block[0] = floor_i(pos[0]), tr.block[1] = floor_i(pos[1]), tr.block[2] = floor_i(pos[2]);
+    tr.pos[0] = pos[0], tr.pos[1] = pos[1], tr.pos[2] = pos[2];
+    return tr;
+}
+// "new EntityTracker(entity, trackEyeHeight, targetEyeHeight)"
+ai::Tracker Behaviors::entity_tracker(Game& g, u32 row, bool track_eye, bool target_eye) {
+    ai::Tracker tr{};
+    tr.entity = g.ents_.handle(row);
+    tr.track_eye = track_eye, tr.target_eye = target_eye;
+    refresh(g, tr);
+    return tr;
+}
+// Where a tracker's entity is now. Its row; kNone: it is gone, and the tracker is where it last was.
+u32 Behaviors::refresh(Game& g, ai::Tracker& tr) {
+    const u32 row = g.ents_.resolve(tr.entity);
+    if (row == kNoRow) return kNoRow;
+    tr.pos[0] = g.ents_.x[row], tr.pos[1] = g.ents_.y[row], tr.pos[2] = g.ents_.z[row];
+    tr.eye = g.size_of(row).eyes;
+    return row;
+}
+// PositionTracker.currentPosition
+void Behaviors::current_position(Game& g, ai::Tracker& tr, double out[3]) {
+    if (tr.entity != 0) refresh(g, tr);
+    out[0] = tr.pos[0], out[1] = tr.pos[1], out[2] = tr.pos[2];
+    // "trackEyeHeight ? entity.position().add(0.0, (double) entity.getEyeHeight(), 0.0) : entity.position()"
+    if (tr.entity != 0 && tr.track_eye) out[1] = out[1] + static_cast<double>(tr.eye);
+}
+// PositionTracker.currentBlockPosition
+BlockPos Behaviors::current_block(Game& g, ai::Tracker& tr) {
+    if (tr.entity == 0) return {tr.block[0], tr.block[1], tr.block[2]};
+    refresh(g, tr);
+    // "targetEyeHeight ? BlockPos.containing(entity.getEyePosition()) : entity.blockPosition()"
+    const double y = tr.target_eye ? tr.pos[1] + static_cast<double>(tr.eye) : tr.pos[1];
+    return {floor_i(tr.pos[0]), floor_i(y), floor_i(tr.pos[2])};
+}
+// PositionTracker.isVisibleBy(body): a place always; an entity that lives, while it is alive and one of those
+// the mob sees.
+bool Behaviors::visible_by(T& t, ai::Tracker& tr) {
+    if (tr.entity == 0) return true;
+    const u32 row = t.g.ents_.resolve(tr.entity);
+    if (row == kNoRow) return false;
+    if (!t.g.living(row)) return true;
+    if (!(t.g.health(row) > 0.0f)) return false;
+    return visible_contains(t, row);
+}
+
+void Behaviors::set_look_target(T& t, const ai::Tracker& tracker) {
+    if (ai::Memory* m = ai::set_memory(*t.brain, *t.def, mobs::kMemoryLookTarget)) m->v.tracker = tracker;
+}
+// "new WalkTarget(tracker, speedModifier, closeEnoughDist)"
+void Behaviors::set_walk_target(T& t, const ai::Tracker& tracker, float speed, i32 close_enough) {
+    if (ai::Memory* m = ai::set_memory(*t.brain, *t.def, mobs::kMemoryWalkTarget)) m->v.walk = {tracker, speed, close_enough};
+}
+
+// Sensor.isEntityTargetable(level, body, entity): TARGET_CONDITIONS - of what is no fight, within the range the
+// sensor that last looked left there (any mob's: Game::sense), in sight - and of the one it is after, seen
+// through whatever hides it (TARGET_CONDITIONS_IGNORE_INVISIBILITY_TESTING).
+bool Behaviors::targetable(T& t, u32 target) {
+    Game::Targeting how;
+    how.range = t.g.sensor_range_;
+    const ai::Memory* after = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
+    how.test_invisible = !(after && after->v.entity == t.g.ents_.handle(target));
+    return t.g.can_target(t, target, how);
+}
+// Sensor.isEntityAttackable: the same, of a fight (ATTACK_TARGET_CONDITIONS).
+bool Behaviors::attackable(T& t, u32 target) {
+    Game::Targeting how;
+    how.range = t.g.sensor_range_;
+    how.combat = true;
+    const ai::Memory* after = ai::memory_of(*t.brain, *t.def, mobs::kMemoryAttackTarget);
+    how.test_invisible = !(after && after->v.entity == t.g.ents_.handle(target));
+    return t.g.can_target(t, target, how);
+}
+// NearestVisibleLivingEntities.lineOfSightTest: asked once of each of its entities for as long as the list is
+// the memory's ("cache.computeIfAbsent(otherEntity, targetTest)") - one that hid since is seen until the sensor
+// looks again.
+bool Behaviors::visible_at(T& t, ai::EntityList& list, u32 i, u32 row) {
+    if (list.seen[i] == 0) list.seen[i] = targetable(t, row) ? 1 : 2;
+    return list.seen[i] == 1;
+}
+// NearestVisibleLivingEntities.contains(entity)
+bool Behaviors::visible_contains(T& t, u32 target) {
+    ai::Memory* m = ai::memory_of(*t.brain, *t.def, mobs::kMemoryNearestVisibleLivingEntities);
+    if (!m) return false;
+    ai::EntityList& list = m->v.list;
+    const u64 handle = t.g.ents_.handle(target);
+    for (u32 i = 0; i < list.count; ++i)
+        if (list.items[i] == handle) return visible_at(t, list, i, target);
+    return false;
+}
+
+// ---------------------------------------------------------------------------- the sensors
+
+// Sensor.tick, of a sensor whose turn it is: "updateTargetingConditionRanges(body); doTick(level, body)". The
+// six TargetingConditions every sensor's questions are asked with are Sensor's own - one set for every mob in
+// the game - and each sensor that looks sets their range to its own mob's FOLLOW_RANGE: what a mob is asked with
+// later (Sensor.isEntityTargetable, from a behaviour) is the range of whichever mob's sensor looked last
+// (Game::sensor_range_).
+void Behaviors::sense(T& t, u32 kind) {
+    t.g.sensor_range_ = t.g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    switch (kind) {
+        case mobs::kSensorNearestLivingEntities: return sense_living(t);
+        case mobs::kSensorNearestPlayers: return sense_players(t);
+        case mobs::kSensorHurtBy: return sense_hurt_by(t);
+        case mobs::kSensorFoodTemptations: return sense_tempting(t);
+        case mobs::kSensorNearestAdult: return sense_adult(t);
+        case mobs::kSensorArmadilloScareDetected: return sense_armadillo_scare(t);
+        default: return;
+    }
+}
+
+// NearestLivingEntitySensor.doTick: whatever lives - but itself - and touches its box made wider all round by
+// its FOLLOW_RANGE, the nearest first ("livingEntities.sort(Comparator.comparingDouble(body::distanceToSqr))": a
+// sort that keeps two as near in the order they were found in) - as the list of them, and as the list of those
+// of them it sees (NearestVisibleLivingEntities: asked when a behaviour asks, Behaviors::visible_at).
+void Behaviors::sense_living(T& t) {
+    Game& g = t.g;
+    const double range = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    world::Aabb box = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
+    for (u32 k = 0; k < 3; ++k) box.min[k] -= range, box.max[k] += range;
+    std::vector<Game::Sensed>& found = g.sensed_;
+    found.clear();
+    const u32 np = static_cast<u32>(g.players_.size());
+    const auto look = [&](u32 slot) {
+        const u32 row = g.ents_.by_slot(slot);
+        // "mob != body && mob.isAlive()"
+        if (row == kNoRow || row == t.row || !g.living(row) || !(g.health(row) > 0.0f)) return;
+        if (row < np && (g.ents_.flags[row] & entity::flag::kGone)) return;
+        if (!world::intersects(box, g.box_of(row))) return;
+        const double dx = t.self.x - g.ents_.x[row], dy = t.self.y - g.ents_.y[row], dz = t.self.z - g.ents_.z[row];
+        found.push_back({dx * dx + dy * dy + dz * dz, row});
+    };
+    const double reach = static_cast<double>(std::max(g.push_half_width_, g.still_half_width_));
+    const i32 x0 = g.push_cell_of(box.min[0] - reach), z0 = g.push_cell_of(box.min[2] - reach);
+    const i32 x1 = g.push_cell_of(box.max[0] + reach), z1 = g.push_cell_of(box.max[2] + reach);
+    g.push_grid_.for_each(x0, z0, x1, z1, look);
+    g.still_grid_.for_each(x0, z0, x1, z1, look);
+    std::stable_sort(found.begin(), found.end(),
+                     [](const Game::Sensed& a, const Game::Sensed& b) { return a.distance < b.distance; });
+    const u32 n = static_cast<u32>(found.size());
+    for (const u32 memory : {u32{mobs::kMemoryNearestLivingEntities}, u32{mobs::kMemoryNearestVisibleLivingEntities}}) {
+        ai::EntityList* list = ai::list_memory(*t.brain, *t.def, memory, n);
+        if (!list) continue;
+        for (u32 i = 0; i < n; ++i) list->items[i] = g.ents_.handle(found[i].row);
+        list->count = n;
+        // (NearestVisibleLivingEntities is no Collection: with nobody in it, it is a value all the same.)
+        ai::commit_list(*t.brain, *t.def, memory, memory == mobs::kMemoryNearestVisibleLivingEntities);
+    }
+}
+
+// PlayerSensor.doTick: the players that are no spectators and nearer than its FOLLOW_RANGE (getFollowDistance),
+// the nearest first; of those the one it sees first, and the ones of those it may attack.
+void Behaviors::sense_players(T& t) {
+    Game& g = t.g;
+    ai::Brain& b = *t.brain;
+    const ai::BrainDef& d = *t.def;
+    const double follow = g.ents_.attrs.value(t.slot, attr::kFollowRange);
+    std::vector<Game::Sensed>& found = g.sensed_;
+    found.clear();
+    const auto look = [&](u32 pi) {
+        if (g.players_[pi].spectator() || (g.ents_.flags[pi] & entity::flag::kGone)) return;
+        const double dx = t.self.x - g.ents_.x[pi], dy = t.self.y - g.ents_.y[pi], dz = t.self.z - g.ents_.z[pi];
+        const double distance = dx * dx + dy * dy + dz * dz;
+        if (distance < follow * follow) found.push_back({distance, pi});  // "body.closerThan(player, getFollowDistance(body))"
+    };
+    // (Within 32 blocks, whoever is near enough is among the players near the mob's chunk.)
+    if (follow <= 32.0) {
+        for (const u32 pi : g.players_near(chunk_of(t.self.x), chunk_of(t.self.z)).players) look(pi);
+    } else {
+        const u32 np = static_cast<u32>(g.players_.size());
+        for (u32 pi = 0; pi < np; ++pi) look(pi);
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const Game::Sensed& a, const Game::Sensed& b) { return a.distance < b.distance; });
+    const u32 n = static_cast<u32>(found.size());
+    if (ai::EntityList* list = ai::list_memory(b, d, mobs::kMemoryNearestPlayers, n)) {
+        for (u32 i = 0; i < n; ++i) list->items[i] = g.ents_.handle(found[i].row);
+        list->count = n;
+        ai::commit_list(b, d, mobs::kMemoryNearestPlayers);
+    }
+    // "visiblePlayers = players.stream().filter(p -> isEntityTargetable(level, body, p))" - and of them,
+    // "visibleAttackablePlayers = ...filter(p -> isEntityAttackable(level, body, p))".
+    u32 seen = kNoRow, to_attack = kNoRow, attackable_count = 0;
+    ai::EntityList* attack = ai::list_memory(b, d, mobs::kMemoryNearestVisibleAttackablePlayers, n);
+    for (u32 i = 0; i < n; ++i) {
+        const u32 pi = found[i].row;
+        if (!targetable(t, pi)) continue;
+        if (seen == kNoRow) seen = pi;
+        if (!attackable(t, pi)) continue;
+        if (to_attack == kNoRow) to_attack = pi;
+        if (attack) attack->items[attackable_count] = g.ents_.handle(pi);
+        ++attackable_count;
+    }
+    if (seen != kNoRow)
+        ai::set_entity(b, d, mobs::kMemoryNearestVisiblePlayer, g.ents_.handle(seen));
+    else
+        ai::erase_memory(b, d, mobs::kMemoryNearestVisiblePlayer);
+    if (attack) {
+        attack->count = attackable_count;
+        ai::commit_list(b, d, mobs::kMemoryNearestVisibleAttackablePlayers);
+    }
+    if (to_attack != kNoRow)
+        ai::set_entity(b, d, mobs::kMemoryNearestVisibleAttackablePlayer, g.ents_.handle(to_attack));
+    else
+        ai::erase_memory(b, d, mobs::kMemoryNearestVisibleAttackablePlayer);
+}
+
+// HurtBySensor.doTick: what hurt it within the last forty ticks (LivingEntity.getLastDamageSource), and - of a
+// hurt by something alive - who; whom it remembers for as long as that one lives.
+void Behaviors::sense_hurt_by(T& t) {
+    Game& g = t.g;
+    ai::Brain& b = *t.brain;
+    const ai::BrainDef& d = *t.def;
+    const entity::Vitals& v = g.movers_[t.slot].vitals;
+    if (v.has_last_damage && g.time_ - v.last_damage_stamp <= 40) {
+        if (ai::Memory* m = ai::set_memory(b, d, mobs::kMemoryHurtBy))
+            m->v.hurt = {v.last_damage_by, static_cast<u16>(v.last_damage_type)};
+        if (const u32 by = g.ents_.resolve(v.last_damage_by); by != kNoRow && g.living(by))
+            ai::set_entity(b, d, mobs::kMemoryHurtByEntity, v.last_damage_by);
+    } else {
+        ai::erase_memory(b, d, mobs::kMemoryHurtBy);
+    }
+    if (const ai::Memory* m = ai::memory_of(b, d, mobs::kMemoryHurtByEntity)) {
+        const u32 by = g.ents_.resolve(m->v.entity);
+        if (by == kNoRow || !(g.health(by) > 0.0f)) ai::erase_memory(b, d, mobs::kMemoryHurtByEntity);
+    }
+}
+
+// TemptingSensor.doTick, of an Animal (forAnimal: what tempts it is its food): the nearest player within its
+// TEMPT_RANGE - seen or not (TEMPT_TARGETING: forNonCombat().ignoreLineOfSight()) - who holds some in a hand.
+void Behaviors::sense_tempting(T& t) {
+    Game& g = t.g;
+    Game::Targeting how;
+    how.range = static_cast<double>(static_cast<float>(g.ents_.attrs.value(t.slot, attr::kTemptRange)));
+    how.line_of_sight = false;
+    const std::span<const unsigned short> food{mobs::kItems + t.type.food, t.type.food_count};
+    const u32 found = g.nearest_player(t, how, t.self.x, t.self.y, t.self.z, [&](u32 pi) {
+        for (const u32 hand : {item::equip::kMainhand, item::equip::kOffhand}) {
+            const ItemStack& held = g.equipment(pi, hand);
+            if (held.empty()) continue;
+            for (const unsigned short item : food)
+                if (held.item() == item) return true;
+        }
+        return false;
+    });
+    if (found != kNoRow)
+        ai::set_entity(*t.brain, *t.def, mobs::kMemoryTemptingPlayer, g.ents_.handle(found));
+    else
+        ai::erase_memory(*t.brain, *t.def, mobs::kMemoryTemptingPlayer);
+}
+
+// AdultSensor.doTick: of those it sees, the nearest of its type that is no baby.
+void Behaviors::sense_adult(T& t) {
+    if (!ai::has_memory(*t.brain, *t.def, mobs::kMemoryNearestVisibleLivingEntities)) return;
+    const u32 adult = visible_closest(t, [&](u32 row) { return t.g.ents_.type[row] == t.mind.type && !is_baby(t.g, row); });
+    if (adult != kNoRow)
+        ai::set_entity(*t.brain, *t.def, mobs::kMemoryNearestVisibleAdult, t.g.ents_.handle(adult));
+    else
+        ai::erase_memory(*t.brain, *t.def, mobs::kMemoryNearestVisibleAdult);
+}
+
+// ---------------------------------------------------------------------------- what an operator is told
+
+namespace {
+
+// DebugEntityNameGenerator.getEntityName(uuid): two words drawn by a generator of the UUID's hash
+// ("RandomSource.createThreadLocalInstance(uuid.hashCode() >> 2)").
+constexpr std::string_view kNamesFirst[] = {"Slim", "Far",  "River", "Silly", "Fat",   "Thin",  "Fish",  "Bat",   "Dark",
+                                            "Oak",  "Sly",  "Bush",  "Zen",   "Bark",  "Cry",   "Slack", "Soup",  "Grim",
+                                            "Hook", "Dirt", "Mud",   "Sad",   "Hard",  "Crook", "Sneak", "Stink", "Weird",
+                                            "Fire", "Soot", "Soft",  "Rough", "Cling", "Scar"};
+constexpr std::string_view kNamesSecond[] = {"Fox",   "Tail",  "Jaw",  "Whisper", "Twig",  "Root",  "Finder", "Nose",
+                                             "Brow",  "Blade", "Fry",  "Seek",    "Wart",  "Tooth", "Foot",   "Leaf",
+                                             "Stone", "Fall",  "Face", "Tongue",  "Voice", "Lip",   "Mouth",  "Snail",
+                                             "Toe",   "Ear",   "Hair", "Beard",   "Shirt", "Fist"};
+static_assert(std::size(kNamesFirst) == 33 && std::size(kNamesSecond) == 30);
+
+std::string generated_name(Uuid id) {
+    const u64 hilo = id.hi ^ id.lo;  // UUID.hashCode
+    const i32 hash = static_cast<i32>(static_cast<u32>(hilo >> 32) ^ static_cast<u32>(hilo));
+    worldgen::LegacyRandom random(static_cast<i64>(hash >> 2));
+    std::string name{kNamesFirst[static_cast<u32>(random.next_int(33))]};  // Util.getRandom(names, random)
+    name += kNamesSecond[static_cast<u32>(random.next_int(30))];
+    return name;
+}
+
+}  // namespace
+
+// DebugEntityNameGenerator.getEntityName(entity): a player's name, a name it was given, or one made of its UUID.
+std::string Game::debug_name(u32 row) const {
+    const entity::Cold* c = ents_.cold(row);
+    if (row < players_.size() || (c && !c->name.empty())) return display_name(row).plain();
+    return generated_name(ents_.uuid[row]);
+}
+
+// DebugBrainDump.takeBrainDump, as DebugBrainDump.STREAM_CODEC writes it: the name; a villager's profession and
+// experience (none); health and the most of it; its inventory (none); whether it wants a golem (no); a warden's
+// anger (-1); the active activities as a HashSet walks them; the behaviours that run, as Brain.getRunningBehaviors
+// walks them, each by its debugString; a line a memory type it has, sorted; a villager's gossips and the places
+// it knows (none).
+void Game::brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out) {
+    ai::Brain& b = *brain_of(const_cast<ai::Mind&>(mind));
+    const ai::BrainDef& d = brain_def(b.def);
+    std::vector<std::string> activities, behaviors, lines;
+    // "brain.getActiveActivities().stream().map(Activity::getName)"
+    unsigned char order[mobs::kActivities];
+    const u32 active = ai::active_in_order(b, order);
+    for (u32 i = 0; i < active; ++i) activities.emplace_back(mobs::kActivityNames[order[i]]);
+    // "brain.getRunningBehaviors().stream().map(BehaviorControl::debugString)": a class of Behavior by its simple
+    // name, a gate as "RunOne: [<those of its children that run>]".
+    for (u32 r = 0; r < d.type->top; ++r) {
+        if (!(b.running >> r & 1)) continue;
+        const mobs::BehaviorRow& row_of = d.rows[r];
+        std::string told{row_of.name};
+        if (row_of.shape == mobs::kShapeGate) {
+            told += ": [";
+            bool first = true;
+            for (u32 i = 0; i < row_of.child_count; ++i) {
+                if (!(b.running >> (row_of.children + i) & 1)) continue;
+                if (!first) told += ", ";
+                told += d.rows[row_of.children + i].name, first = false;
+            }
+            told += "]";
+        }
+        behaviors.push_back(std::move(told));
+    }
+    // getMemoryDescriptions: "<path of its key>: <what it holds>" - "-" of one with no value; behind one that
+    // runs out, " (ttl: <n>)" - where n is the game's time: DebugBrainDump's visitor hands on its timestamp, not
+    // what the memory has left - cut at 255, and sorted.
+    const auto short_of_entity = [&](u64 handle) -> std::string {
+        const u32 who = ents_.resolve(handle);
+        return who == kNone ? std::string{"-"} : debug_name(who);
+    };
+    const auto short_of_tracker = [&](ai::Tracker& tr) -> std::string {
+        if (tr.entity != 0) return short_of_entity(tr.entity);
+        // "getShortDescription(level, tracker.currentBlockPosition())": Vec3i.toString
+        return "BlockPos{x=" + std::to_string(tr.block[0]) + ", y=" + std::to_string(tr.block[1]) +
+               ", z=" + std::to_string(tr.block[2]) + "}";
+    };
+    for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
+        if (d.type->slot_of[memory] == mobs::kNoSlot) continue;
+        std::string line{mobs::kMemoryNames[memory]};
+        line += ": ";
+        ai::Memory* m = ai::memory_of(b, d, memory);
+        if (!m) {
+            line += "-";
+        } else {
+            switch (mobs::kMemoryValue[memory]) {
+                case mobs::kValueFlag: line += m->v.flag ? "true" : "false"; break;
+                case mobs::kValueNumber: line += std::to_string(m->v.number); break;
+                case mobs::kValueTime: line += std::to_string(m->v.time); break;
+                case mobs::kValueEntity: line += short_of_entity(m->v.entity); break;
+                case mobs::kValueTracker: line += short_of_tracker(m->v.tracker); break;
+                case mobs::kValueWalk: line += short_of_tracker(m->v.walk.target); break;
+                // (Of a hurt nothing alive is behind, vanilla's is "obj.toString()": the address of an object.)
+                case mobs::kValueDamage:
+                    line += m->v.hurt.by ? short_of_entity(m->v.hurt.by) : std::string{"DamageSource"};
+                    break;
+                case mobs::kValuePath: line += "Path(length=" + std::to_string(m->v.number) + ")"; break;
+                default: {  // a list: "[" + its entities, joined by "," + "]"
+                    line += "[";
+                    const ai::EntityList& list = m->v.list;
+                    for (u32 i = 0; i < list.count; ++i) {
+                        if (i) line += ", ";
+                        line += short_of_entity(list.items[i]);
+                    }
+                    line += "]";
+                }
+            }
+            if (m->ttl != ai::kNeverExpires) line += " (ttl: " + std::to_string(time_) + ")";
+        }
+        if (line.size() > 255) line.resize(255), line += "...";  // StringUtil.truncateStringIfNecessary(.., 255, true)
+        lines.push_back(std::move(line));
+    }
+    std::sort(lines.begin(), lines.end());
+    const std::string name = debug_name(row);
+    const cb::DebugBrain dump{name, health(row), max_health(row), activities, behaviors, lines};
+    out.commit(dump.encode(out.reserve(dump.bound())));
+}
+
+// ---------------------------------------------------------------------------- what is kept of it
+
+// Brain.pack, as LivingEntity.addAdditionalSaveData stores it ("Brain": Brain.Packed.CODEC): of the memory
+// types that have a codec (MemoryModuleType.canSerialize) the ones with a value - "minecraft:<key>": {value,
+// and of one that runs out, ttl}. (A HashMap's order: here by id.)
+void Game::write_brain_tag(u32 row, nbt::Writer& w) const {
+    const ai::Mind* mind = mind_of(ents_.slot[row]);
+    const ai::Brain* b = mind ? brain_of(*mind) : nullptr;
+    w.begin_compound("Brain");
+    w.begin_compound("memories");
+    if (b) {
+        const ai::BrainDef& d = brain_def(b->def);
+        for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
+            if (!(mobs::kMemorySaved >> memory & 1)) continue;
+            const ai::Memory* m = ai::memory_of(*b, d, memory);
+            if (!m) continue;
+            std::string key{"minecraft:"};
+            key += mobs::kMemoryNames[memory];
+            w.begin_compound(key);
+            switch (mobs::kMemoryValue[memory]) {
+                case mobs::kValueFlag: w.put_byte("value", m->v.flag ? 1 : 0); break;
+                case mobs::kValueNumber: w.put_int("value", m->v.number); break;
+                default: w.put_long("value", m->v.time);
+            }
+            if (m->ttl != ai::kNeverExpires) w.put_long("ttl", m->ttl);
+            w.end_compound();
+        }
+    }
+    w.end_compound();
+    w.end_compound();
+}
+
+// Whether a brain has anything a tag keeps.
+bool Game::has_brain_tag(u32 row) const {
+    const ai::Mind* mind = mind_of(ents_.slot[row]);
+    const ai::Brain* b = mind ? brain_of(*mind) : nullptr;
+    if (!b) return false;
+    const ai::BrainDef& d = brain_def(b->def);
+    for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory)
+        if ((mobs::kMemorySaved >> memory & 1) && ai::has_memory(*b, d, memory)) return true;
+    return false;
+}
+
+// What read_entity_tag reads of `Brain` (Brain.Packed.CODEC): the memories that are kept, of the types that are ported.
+bool Game::read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out) {
+    const nbt::Tag brain = tag.get("Brain");
+    if (brain.type != nbt::kCompound) return false;
+    const nbt::Tag memories = brain.get("memories");
+    if (memories.type != nbt::kCompound) return true;
+    for (u32 memory = 0; memory < mobs::kMemoryKinds; ++memory) {
+        if (!(mobs::kMemorySaved >> memory & 1)) continue;
+        std::string key{"minecraft:"};
+        key += mobs::kMemoryNames[memory];
+        const nbt::Tag kept = memories.get(key);
+        const nbt::Tag value = kept.type == nbt::kCompound ? kept.get("value") : nbt::Tag{};
+        if (!value.numeric()) continue;
+        const nbt::Tag ttl = kept.get("ttl");
+        out.push_back({static_cast<u8>(memory), value.as_long(), ttl.numeric() ? ttl.as_long() : ai::kNeverExpires});
+    }
+    return true;
+}
+
+// LivingEntity.readAdditionalSaveData: "brain = makeBrain(packedBrain)" - a brain made anew, with what the tag
+// kept of its memories (Brain.Provider.makeBrain: "brain.setMemoryInternal(type, value, ttl)"; of a type the
+// brain has not, nothing).
+void Game::load_brain(u32 row, std::span<const SavedMemory> kept) {
+    ai::Mind* mind = mind_of(ents_.slot[row]);
+    ai::Brain* b = mind ? brain_of(*mind) : nullptr;
+    if (!b) return;
+    const u16 def = b->def;
+    const ai::BrainDef& d = brain_def(def);
+    ai::free_lists(*b, d);
+    struct {
+        Game& g;
+        u32 next_int(u32 bound) { return g.random_int(bound); }
+    } draws{*this};
+    ai::brain_init(*b, d, def, draws);
+    for (const SavedMemory& s : kept) {
+        ai::Memory* m = ai::set_memory(*b, d, s.memory, s.ttl);
+        if (!m) continue;
+        switch (mobs::kMemoryValue[s.memory]) {
+            case mobs::kValueFlag: m->v.flag = s.value != 0; break;
+            case mobs::kValueNumber: m->v.number = static_cast<i32>(s.value); break;
+            default: m->v.time = s.value;
+        }
+    }
+}
+
+}  // namespace server

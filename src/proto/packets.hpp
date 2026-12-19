@@ -784,7 +784,7 @@ struct TeleportEntity {
 // debug/entity_value (ClientboundDebugEntityValuePacket): what an operator who asked is told of an entity
 // (debug_subscription_request). The entity's id, then a DebugSubscription.Update: the subscription's id in
 // minecraft:debug_subscription (a VarInt: the codec is a dispatch), whether there is a value (Optional), and
-// the value by the subscription's own codec - here as the bytes of it (put_debug_goals, DebugPath below).
+// the value by the subscription's own codec - here as the bytes of it (put_debug_goals, DebugPath, DebugBrain below).
 struct DebugEntityValue {
     static constexpr u32 kId = ids::play::cb::kDebugEntityValue;
     i32 id;
@@ -850,6 +850,41 @@ struct DebugPath {
     u8* encode(u8* p) const {
         p = put_be64(put_be32(put_bool(p, reached), static_cast<u32>(next)), pack_block_pos(tx, ty, tz));
         return put_f32(put_nodes(put_nodes(put_nodes(put_nodes(p, nodes), open), closed), targets), max_node_distance);
+    }
+};
+// ...and the value of brains, DebugBrainDump (STREAM_CODEC): the entity's name to a debug screen; a villager's
+// profession and experience (an int); health and the most of it (floats); a villager's inventory; whether it
+// wants a golem; a warden's anger (an int); then four lists of strings - the active activities, the behaviours
+// that run, a line a memory, a villager's gossips - and two sets of block positions: the places a villager
+// knows, and those it may come to know.
+struct DebugBrain {
+    std::string_view name;
+    float health, max_health;
+    std::span<const std::string> activities, behaviors, memories;
+    std::string_view profession = {}, inventory = {};
+    i32 xp = 0;
+    bool wants_golem = false;
+    i32 anger = -1;
+    static usize list_bound(std::span<const std::string> list) {
+        usize n = 5;
+        for (const std::string& s : list) n += str_bound(s);
+        return n;
+    }
+    static u8* put_list(u8* p, std::span<const std::string> list) {
+        p = put_varint(p, static_cast<u32>(list.size()));
+        for (const std::string& s : list) p = put_str(p, s);
+        return p;
+    }
+    usize bound() const {
+        return str_bound(name) + str_bound(profession) + 4 + 4 + 4 + str_bound(inventory) + 1 + 4 + list_bound(activities) +
+               list_bound(behaviors) + list_bound(memories) + 5 + 5 + 5;
+    }
+    u8* encode(u8* p) const {
+        p = put_be32(put_str(put_str(p, name), profession), static_cast<u32>(xp));
+        p = put_str(put_f32(put_f32(p, health), max_health), inventory);
+        p = put_be32(put_bool(p, wants_golem), static_cast<u32>(anger));
+        p = put_list(put_list(put_list(p, activities), behaviors), memories);
+        return put_varint(put_varint(put_varint(p, 0), 0), 0);  // gossips, pois, potentialPois: none
     }
 };
 

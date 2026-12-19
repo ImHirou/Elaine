@@ -156,6 +156,11 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
         ents_.set_monster(row, cold::kConverting, tag.conversion_time != -1, ed::skeleton::kStrayConversion);
     } else if (is_a(*m, mobs::kClassBogged)) {
         if (tag.monster & cold::kSheared) ents_.dirty[row] |= 1u << ed::bogged::kSheared;
+    } else if (is_a(*m, mobs::kClassZoglin)) {  // Zoglin.readAdditionalSaveData: "setBaby(getBooleanOr("IsBaby", false))"
+        if (tag.monster & cold::kBabyZombie) {
+            ents_.make_cold(row).monster &= static_cast<u16>(~cold::kBabyZombie);  // (set anew: its damage goes with it)
+            set_baby_zoglin(row, true);
+        }
     }
     if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
 }
@@ -186,6 +191,8 @@ void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {
         write_conversion(row, *m, kSkeletonFreezes, movers_[slot].body.in_powder_snow, w);
     } else if (is_a(*m, mobs::kClassBogged)) {  // Bogged.addAdditionalSaveData: "sheared"
         if (all || (bits & cold::kSheared)) w.put_byte("sheared", (bits & cold::kSheared) != 0);
+    } else if (is_a(*m, mobs::kClassZoglin)) {  // Zoglin.addAdditionalSaveData: "IsBaby"
+        if (all || (bits & cold::kBabyZombie)) w.put_byte("IsBaby", (bits & cold::kBabyZombie) != 0);
     }
 }
 
@@ -351,6 +358,9 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
                              [](entity::Attributes& a, u32 s) { a.set_base(s, attr::kAttackDamage, 4.0); });
             reassess_weapon(row);
         }
+    } else if (is_a(*m, mobs::kClassZoglin)) {
+        // Zoglin.finalizeSpawn: "if (level.getRandom().nextFloat() < 0.2f) setBaby(true)" (PROBABILITY_OF_SPAWNING_AS_BABY)
+        if (random_float() < 0.2f) set_baby_zoglin(row, true);
     } else if (is_a(*m, mobs::kClassSpider)) {
         // Spider.finalizeSpawn: one in a hundred carries a skeleton (not made: nothing rides); and where the game
         // is hard the first of a group may draw an effect that all of them have, for good (SpiderEffectsGroupData).

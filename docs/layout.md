@@ -43,7 +43,8 @@ src/ai/       what a mob thinks with, pure - blocks in, no game (docs/convention
               keeps that its AI reads and writes - plain data by entity slot; Self: what it reads of its body), selector.hpp
               (GoalSelector over rows), control.* (MoveControl, LookControl, JumpControl, BodyRotationControl),
               navigation.* (PathNavigation and GroundPathNavigation: asking for a path, taking one, following it),
-              random_pos.* (a place to go: RandomPos, DefaultRandomPos, LandRandomPos)
+              random_pos.* (a place to go: RandomPos, DefaultRandomPos, LandRandomPos), brain.hpp (Brain.tick over
+              generated rows: memories and their times, sensors' turns, a behaviour's status, a gate's draw, activities)
 src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++, the 48-bit one, positional factories,
               WorldgenRandom; how a seed is read and what a client is told of it), noise.* (Perlin and smeared Perlin
               noise, stacks of them, every noise of a world made from its seed - sampled as a value and added to a
@@ -118,7 +119,13 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               classes of it, SwellGoal, AvoidEntityGoal, LeapAtTargetGoal, RangedBowAttackGoal, RestrictSunGoal,
               FleeSunGoal), mob_monsters.cpp (what a monster is beside its goals: the light and the sun, a zombie's
               young and what one is made with, a creeper's fuse and blast, a spider at a wall, a skeleton's bow and
-              the goal of what it holds), mob_animals.cpp (what an
+              the goal of what it holds), behaviors.hpp (a kind of behaviour as plain functions; what a behaviour
+              keeps), behaviors_core.cpp (Swim, the two sinks, the cooldown counters, looking and strolling, an animal's
+              panic, love, temptation and following; the table of kinds), behaviors_fight.cpp (StartAttacking, the walk
+              to a target, MeleeAttack, StopAttackingIfTargetInvalid), brains.cpp (a brain made and ended with its mind,
+              the engine's host, the sensors, position trackers, what `brains` tells an operator, a brain in a tag),
+              mob_armadillo.cpp (Armadillo and the behaviours of ArmadilloAi: rolling up, the scute, the brush),
+              mob_hoglins.cpp (Zoglin, and HoglinBase's blow and throw), mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
               button on an entity: a name tag, the egg of a mob's kind, a dye - and then the mob's own answer), attributes.cpp (the one way an attribute is written, and what follows from it; the
@@ -177,7 +184,7 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               pool.hpp, bits.hpp
 tests/unit/   GoogleTest;  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
 bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
-              fuel, the ported block classes; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
+              fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;
               gen_commands.py: names, block properties, en_us; gen_worldgen.py: the overworld generator's tables, from the jar's JSON and
               from what `mcgen.py worldgen` extracted; gen_features.py: the tables of a chunk's features - placed features, features,

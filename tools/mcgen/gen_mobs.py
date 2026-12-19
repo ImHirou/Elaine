@@ -26,8 +26,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import struct
 import zipfile
 
+import gen_brains
 import gen_physics
 import mcgen
 import pseudo
@@ -207,6 +209,8 @@ PORTED_MIND = {
     "net.minecraft.world.entity.ai.util.GoalUtils": "b61e0a230ca4",
     "net.minecraft.world.entity.ai.targeting.TargetingConditions": "ecafc80a7a88",
     "net.minecraft.world.entity.ai.sensing.Sensing": "18ac0b1d465c",
+    # ...and how a hoglin and a zoglin hit (server/mob_hoglins.cpp)
+    "net.minecraft.world.entity.monster.hoglin.HoglinBase": "5988db80d3f6",
 }
 
 # ---- the mob classes that are ported: a type thinks when every class of its chain below Mob is entered here.
@@ -631,6 +635,45 @@ PORTED_MOBS = {
             "getAttackInterval": "ported", "shear": "ported", "spawnShearedMushrooms": "ported", "readyForShearing": "ported",
         },
     },
+    # ---- the mobs that have a Brain (gen_brains.BRAINS has it: sensors, activities, behaviours)
+    "Armadillo": {      # server/mob_armadillo.cpp
+        "class": ENTITY + "animal.armadillo.Armadillo",
+        "ambient": "entity.armadillo.ambient", "ambient_lines": ["if (!this.isScared()) goto L9;", "return null;"],
+        "food": "#armadillo_food", "offspring": "armadillo", "baby": ("scale", 0.6, 0.21875), "max_head_y": 32,
+        "declares": {
+            "getBreedOffspring": "ported", "createAttributes": "engine", "defineSynchedData": "ported", "isScared": "ported",
+            "shouldHideInShell": "client", "shouldSwitchToScaredState": "ported", "getState": "ported", "switchToState": "ported",
+            "onSyncedDataUpdated": "ported", "makeBrain": "ported", "getBrain": "engine", "customServerAiStep": "ported",
+            "pickNextScuteDropTime": "ported", "tick": "ported", "getAgeScale": "client", "getDefaultDimensions": "engine",
+            "setupAnimationStates": "client", "handleEntityEvent": "client", "isFood": "engine",
+            "checkArmadilloSpawnRules": "elsewhere", "isScaredBy": "ported", "addAdditionalSaveData": "ported",
+            "readAdditionalSaveData": "ported", "rollUp": "ported", "rollOut": "ported", "hurtServer": "ported",
+            "actuallyHurt": "ported", "mobInteract": "ported", "brushOffScute": "ported", "canStayRolledUp": "ported",
+            "canFallInLove": "ported", "getAmbientSound": "ported", "playEatingSound": "ported", "getDeathSound": "elsewhere",
+            "getHurtSound": "ported", "playStepSound": "left out: footsteps", "getMaxHeadYRot": "ported",
+            "createBodyControl": "ported",
+        },
+    },
+    "Zoglin": {         # server/mob_hoglins.cpp
+        "class": ENTITY + "monster.Zoglin",
+        "ambient": "entity.zoglin.ambient", "baby": (0.75, 0.85, 0.625),
+        "ambient_lines": ["if (!this.level().isClientSide()) goto L12;", "return null;"],
+        "lambdas": {"lambda$findNearestValidAttackTarget$0": [
+            "if (target.is(EntityTypes.ZOGLIN)) goto L33;", "if (target.is(EntityTypes.CREEPER)) goto L33;",
+            "if (!Sensor.isEntityAttackable(level, mob, target)) goto L33;", "goto L34;  // carrying 1"]},
+        "declares": {
+            "makeBrain": "ported", "getActivities": "ported", "initCoreActivity": "ported", "initIdleActivity": "ported",
+            "initFightActivity": "ported", "findNearestValidAttackTarget": "ported", "getDefaultDimensions": "engine",
+            "defineSynchedData": "ported", "onSyncedDataUpdated": "ported", "finalizeSpawn": "ported",
+            "createAttributes": "engine", "isAdult": "ported", "doHurtTarget": "ported", "canBeLeashed": "left out: leashes",
+            "blockedByItem": "ported", "hurtServer": "ported", "setAttackTarget": "ported", "getBrain": "engine",
+            "updateActivity": "ported", "customServerAiStep": "ported", "setBaby": "ported", "isBaby": "ported",
+            "aiStep": "client", "handleEntityEvent": "client", "getAttackAnimationRemainingTicks": "client",
+            "getAmbientSound": "ported", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "playStepSound": "left out: footsteps", "playAngrySound": "ported", "getTarget": "ported",
+            "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+        },
+    },
 }
 # The classes every mob's chain ends in: the engine's (server/mobs.cpp, src/ai, src/phys), not entered by class.
 ENGINE_CLASSES = ("Mob", "LivingEntity", "Entity")
@@ -716,10 +759,19 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
     food = entry.get("food", "#")
     says("food", "isFood", f"return itemStack.is(ItemTags.{food[1:].upper()});")
     young = entry.get("offspring", "")
-    if ("offspring" in entry) != (f"= EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
+    if ("offspring" in entry) != (f" EntityTypes.{young.upper()}.create(level, EntitySpawnReason.BREEDING);" in first("getBreedOffspring")):
         die(f"{where}.offspring: {entry['class']}.getBreedOffspring begins {first('getBreedOffspring')!r}")
     ambient = entry.get("ambient", "")
-    if "getAmbientSound" in methods and "sounds" not in entry:
+    if "ambient_lines" in entry:
+        # (A class whose sound depends on something it asks first - an armadillo that hides says nothing, a zoglin
+        # that is after somebody is angry: the lines it begins with, and its own code has the rest - Game::ambient_sound.)
+        # (_methods has a body down to its first label: the sound it ends with is looked for in the class.)
+        lines = methods.get("getAmbientSound", [])
+        sound = f"    return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};"
+        whole = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=False)
+        if lines != entry["ambient_lines"] or sound not in whole.splitlines():
+            die(f"{where}.ambient_lines: {entry['class']}.getAmbientSound reads {lines}")
+    elif "getAmbientSound" in methods and "sounds" not in entry:
         if first("getAmbientSound") != f"return SoundEvents.{ambient.split('.', 1)[-1].replace('.', '_').upper()};":
             die(f"{where}.ambient: {entry['class']}.getAmbientSound reads {first('getAmbientSound')!r}")
     if "sounds" in entry:
@@ -733,12 +785,22 @@ def _check_facts(version: str, die_at: str, entry: dict, methods: dict[str, list
                 die(f"{where}.sounds: {entry['class']}.{method} reads {first(method)!r}, not its sound set")
     text = pseudo.pseudo(mcgen.javap_text(version, mcgen.JAVAP_CODE, [entry["class"]]), None, fields=True)
     m = re.search(r"^    BABY_DIMENSIONS = (.*);$", text, re.M)
-    if "baby" in entry:
+    if "baby" in entry and entry["baby"][0] == "scale":
+        # ("EntityTypes.ARMADILLO.getDimensions().scale(0.6f).withEyeHeight(0.21875f)": its type's, scaled - emit works them out.)
+        _, scale, eye = entry["baby"]
+        if not m or not re.fullmatch(rf"EntityTypes\.\w+\.getDimensions\(\)\.scale\({scale!r}f\)\.withEyeHeight\({eye!r}f\)", m.group(1)):
+            die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
+    elif "baby" in entry:
         w, h, eye = entry["baby"]
         if not m or not m.group(1).startswith(f"EntityDimensions.scalable({w!r}f, {h!r}f).withEyeHeight({eye!r}f)"):
             die(f"{where}.baby: {entry['class']}.BABY_DIMENSIONS is {m.group(1) if m else None}")
     elif m and die_at != "AbstractCow":     # (AbstractCow's are nobody's: both classes below it have their own)
         die(f"{where}: {entry['class']} has BABY_DIMENSIONS ({m.group(1)}) and no `baby`")
+    # (An armadillo's: "isScared() ? 0 : 32" - the head of one that hides does not turn at all: Game::self_of.)
+    if ("max_head_y" in entry) != ("getMaxHeadYRot" in methods) or (
+            "max_head_y" in entry and methods["getMaxHeadYRot"] != ["if (!this.isScared()) goto L9;", "return 0;"]
+            and methods["getMaxHeadYRot"] != [f"return {entry['max_head_y']};"]):
+        die(f"{where}.max_head_y: {entry['class']}.getMaxHeadYRot reads {methods.get('getMaxHeadYRot')}")
     if ("fall" in entry) != ("getMaxFallDistance" in methods):
         die(f"{where}: `fall` and {entry['class']}.getMaxFallDistance - one is there without the other")
     nav = NAVIGATIONS.get(entry.get("nav", ""))
@@ -1225,6 +1287,16 @@ inline constexpr unsigned char kFloor[] = {
                 f"{float(speed)!r}, {float(speed2)!r}, {item_first}, {item_count}, {type_first}, {type_count}, {n}, "
                 f"{' | '.join(opts) or '0'}, \"{goal_told(cls)}\"}},  // {short}{'' if goal_told(cls) else ': ' + cls}\n")
 
+    def fields_of(v: str, cls: str) -> str:
+        return pseudo.pseudo(mcgen.javap_text(v, mcgen.JAVAP_CODE, [cls]), None, fields=True)
+
+    brain_text, brain_of = gen_brains.emit(
+        version, _methods, _digest, fields_of, entity_ids,
+        {name: e["protocol_id"] for name, e in static_regs["minecraft:activity"]["entries"].items()},
+        static_regs["minecraft:memory_module_type"]["entries"], cfloat32)
+    for cls in gen_brains.BRAINS:
+        if cls not in PORTED_MOBS or "makeBrain" not in PORTED_MOBS[cls]["declares"]:
+            die(f"gen_brains.BRAINS[{cls}]: no class of gen_mobs.PORTED_MOBS that declares makeBrain")
     rows_out: list[str] = []
     mobs_out: list[str] = []
     mob_of = [0xFF] * len(entity_ids)
@@ -1282,6 +1354,13 @@ inline constexpr unsigned char kFloor[] = {
         if ("Animal" in own) != bool(facts["food"] and facts["offspring"] and facts["baby"]):
             die(f"{t['name']}: an Animal has a food, an offspring and BABY_DIMENSIONS - and nothing else has them")
         baby = facts["baby"] or (0.0, 0.0, 0.0)
+        if baby[0] == "scale":      # EntityDimensions.scale: the type's width and height times it, as floats
+            f32 = lambda v: struct.unpack("<f", struct.pack("<f", v))[0]     # noqa: E731
+            baby = (f32(f32(t["width"]) * f32(baby[1])), f32(f32(t["height"]) * f32(baby[1])), baby[2])
+        # Its brain: the nearest class of its chain that makes one (makeBrain).
+        brain = next((brain_of[c] for c in own if c in brain_of), None)
+        if (brain is None) != (not any("makeBrain" in PORTED_MOBS[c]["declares"] for c in own)):
+            die(f"{t['name']}: a class of its chain declares makeBrain, and gen_brains.BRAINS has no brain for it")
         variants = {None: "kVariantsNone", "cow_variant": "kVariantsCow", "pig_variant": "kVariantsPig",
                     "chicken_variant": "kVariantsChicken"}[facts["variants"]]
         bow = facts["bow"] or (0, 0)
@@ -1307,7 +1386,7 @@ inline constexpr unsigned char kFloor[] = {
             f"{entity_ids[facts['offspring']] if facts['offspring'] else 'kNoOffspring'}, "
             f"{{{', '.join(cfloat32(v) for v in baby)}}}, {sounds}, {sound_count}, {sound_default}, "
             f"{'true' if young_sounds else 'false'}, {variants}, {bow[0]}, {bow[1]}, {arrow_effect}, {arrow_ticks}, "
-            f"{cfloat32(arrow_fire)}}},  // {short}\n")
+            f"{cfloat32(arrow_fire)}, {'kNoBrain' if brain is None else brain}}},  // {short}\n")
     o.append("""
 // ---- a kind of goal: a class of net.minecraft.world.entity.ai.goal (server/goals_*.cpp has its functions).
 """ + "".join(f"inline constexpr unsigned char kGoal{goal_id(name)} = {i};" + (f"  // (a row that never runs: {GOALS[name]['left_out']})" if "left_out" in GOALS[name] else "") + "\n"
@@ -1390,6 +1469,7 @@ inline constexpr unsigned char kNoMix = 0xFF;
 inline constexpr unsigned char kDyeMix[16][16] = {
 """ + "".join("    {" + ", ".join("kNoMix" if c < 0 else str(c) for c in row) + "},\n" for row in dye_mix) + """};
 
+""" + brain_text + """
 struct Mob {
     unsigned short goals, targets;           // the first row of the goal selector, and of the target selector
     unsigned char goal_count, target_count;
@@ -1424,6 +1504,7 @@ struct Mob {
     unsigned char arrow_effect;
     unsigned short arrow_ticks;
     float arrow_fire;
+    unsigned char brain;                     // kBrains[brain]: the Brain its class makes (makeBrain); kNoBrain
 };
 inline constexpr Mob kMobs[] = {
 """ + "".join(mobs_out) + """};

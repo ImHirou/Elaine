@@ -207,7 +207,16 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         c.wool = static_cast<u8>((number(tag, "Color", 0) & 15) | (flag(tag, "Sheared") ? 16 : 0));
     } else if (type == entity_type::kChicken) {  // Chicken's: "EggLayTime" (a jockey, "IsChickenJockey", there is none)
         if (const nbt::Tag lay = tag.get("EggLayTime"); lay.numeric()) out.egg_time = lay.as_int(), out.has_egg_time = true;
+    } else if (type == entity_type::kArmadillo) {  // Armadillo's: "state" (ArmadilloState.CODEC: a name), "scute_time"
+        if (const nbt::Tag state = tag.get("state"); state.type == nbt::kString)
+            c.state = static_cast<u8>(armadillo_state_named(nbt::to_utf8(state.str())));
+        if (const nbt::Tag scute = tag.get("scute_time"); scute.numeric())
+            out.scute_time = scute.as_int(), out.has_scute_time = true;
     }
+    // LivingEntity.readAdditionalSaveData: "input.read("Brain", Brain.Packed.CODEC).ifPresent(packed -> brain =
+    // makeBrain(packed))" - of a kind that thinks with one.
+    if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && mobs::kMobs[mob].brain != mobs::kNoBrain)
+        out.has_brain = read_brain_tag(tag, out.memories);
     // A monster's class (server/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors" - and of a husk its
     // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Skeleton's tracker; Bogged's "sheared"; Creeper's
     // "powered", "ignited", "Fuse" and "ExplosionRadius".
@@ -223,6 +232,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         } else if (classes & mobs::kClassSkeleton) {  // its freezingTracker's "FreezingTime", "StrayConversionTime"
             out.affliction_time = number(tag, "FreezingTime", 0);
             out.conversion_time = number(tag, "StrayConversionTime", -1);
+        } else if (classes & mobs::kClassZoglin) {  // Zoglin.readAdditionalSaveData: "getBooleanOr("IsBaby", false)"
+            if (flag(tag, "IsBaby")) c.monster |= cold::kBabyZombie;
         } else if (classes & mobs::kClassBogged) {  // Bogged.readAdditionalSaveData: "getBooleanOr("sheared", false)"
             if (flag(tag, "sheared")) c.monster |= cold::kSheared;
         } else if (classes & mobs::kClassCreeper) {
@@ -360,7 +371,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     }
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
-                   c.sound || c.wool || c.monster || c.absorption != 0.0f ||
+                   c.sound || c.wool || c.monster || c.state || c.absorption != 0.0f ||
                    std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
     return true;
 }
@@ -410,6 +421,9 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What its classes keep behind its mind: Animal.inLove, Chicken.eggTime.
     if (t.in_love > 0 || t.has_love_cause) set_love_time(row, t.in_love, t.has_love_cause ? &t.love_cause : nullptr);
     if (t.has_egg_time) set_egg_time(row, t.egg_time);
+    if (t.has_brain) load_brain(row, t.memories);
+    const bool has_scute_time = t.has_scute_time;
+    const i32 scute_time = t.scute_time;
     // Who hurt it (LivingEntity.lastHurtByMob), if that is here - found by its UUID, a player first - and since when,
     // in its own ticks: of which it has had none (Entity.tickCount is nought as it is read).
     if (entity_type::kInfo[ents_.type[row]].living && slot < movers_.size()) {
@@ -426,8 +440,11 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {
-        if (const ai::Mind* m = mind_of(slot); m && (mobs::kMobs[mobs::kMobOf[m->type]].classes & mobs::kClassMonster))
-            monster_loaded(ents_.by_slot(slot), monster);
+        const ai::Mind* m = mind_of(slot);
+        if (!m) return;
+        const u32 classes = mobs::kMobs[mobs::kMobOf[m->type]].classes;
+        if (classes & mobs::kClassMonster) monster_loaded(ents_.by_slot(slot), monster);
+        if (classes & mobs::kClassArmadillo) armadillo_loaded(ents_.by_slot(slot), has_scute_time, scute_time);
     };
     if (!t.has_cold && !healthy) {
         if (!effects.empty()) load_effects(row, std::move(effects));
@@ -534,6 +551,8 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
         }
     }
     if (has_own_tag(row) && ents_.type[row] == entity_type::kChicken) w.put_int("EggLayTime", egg_time(row));
+    write_armadillo_tag(row, w, false);
+    if (has_brain_tag(row)) write_brain_tag(row, w);
     write_monster_tag(row, w, false);
     if (c && (c->bits & cold::kGlowing)) w.put_byte("Glowing", 1);
     if (c && (c->bits & cold::kInvisible)) w.put_byte("Invisible", 1);

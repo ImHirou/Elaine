@@ -43,6 +43,13 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             yellow one, how often twelve lambs eat; a chicken's fall tick by tick, its egg in the tick it is due;
             a bucket on a cow, a bowl and shears on a mooshroom; what spawns in a plain; a name tag.
             (B's hand is empty again before a tick runs: nothing is tempted by what it fed.)
+  brain     the mobs that think with a Brain, as `brains` tells an operator of them (DebugBrainDump: the active
+            activities, the behaviours that run, a line a memory): an armadillo with nobody about, led by what it
+            eats, with something undead beside it (it rolls up - rolling for eleven ticks, then scared -, peeks,
+            and unrolls when the danger is gone), hit by a player, in fire, two of them fed, one brushed; a zoglin
+            with nobody it may attack, with a player it may (it fights, and lets be one that is given everything),
+            beside a creeper and a cow, a baby, and one that was hit. The name a debug screen shows of an entity is
+            made of its UUID: the recording says whether that is the name it was told.
 
 What is compared, scenario by scenario: who asked, where to, whether that was reached, the nodes of the path in
 order - each with its type, what it cost, how far it was walked to and its f - the open set in the heap's order,
@@ -88,6 +95,7 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (...and of a monster: what its blow gives, what a level event says - a husk that became a zombie)
           "update_mob_effect", "level_event"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
+BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
 FLOOR = -60             # where one stands in a flat world: the grass is the block below
 MIN_Y = -64
@@ -114,8 +122,40 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
+# DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
+# two words, drawn by a generator of its UUID's hash.
+NAMES_FIRST = ["Slim", "Far", "River", "Silly", "Fat", "Thin", "Fish", "Bat", "Dark", "Oak", "Sly", "Bush", "Zen", "Bark", "Cry",
+               "Slack", "Soup", "Grim", "Hook", "Dirt", "Mud", "Sad", "Hard", "Crook", "Sneak", "Stink", "Weird", "Fire", "Soot",
+               "Soft", "Rough", "Cling", "Scar"]
+NAMES_SECOND = ["Fox", "Tail", "Jaw", "Whisper", "Twig", "Root", "Finder", "Nose", "Brow", "Blade", "Fry", "Seek", "Wart", "Tooth",
+                "Foot", "Leaf", "Stone", "Fall", "Face", "Tongue", "Voice", "Lip", "Mouth", "Snail", "Toe", "Ear", "Hair", "Beard",
+                "Shirt", "Fist"]
+
+
+def debug_name(uuid: bytes) -> str:
+    """DebugEntityNameGenerator.getEntityName(uuid): "RandomSource.createThreadLocalInstance(uuid.hashCode() >> 2)",
+    then Util.getRandom of each list (java.util.Random's generator: LegacyRandomSource)."""
+    hi, lo = struct.unpack(">QQ", uuid)
+    hilo = hi ^ lo
+    h = ((hilo >> 32) ^ hilo) & 0xFFFFFFFF
+    seed = ((h - (1 << 32) if h >> 31 else h) >> 2) & ((1 << 64) - 1)
+    state = [(seed ^ 0x5DEECE66D) & ((1 << 48) - 1)]
+
+    def bits(n: int) -> int:
+        state[0] = (state[0] * 0x5DEECE66D + 0xB) & ((1 << 48) - 1)
+        return state[0] >> (48 - n)
+
+    def next_int(bound: int) -> int:
+        if bound & (bound - 1) == 0:
+            return (bound * bits(31)) >> 31
+        while True:
+            sample = bits(31)
+            if sample - sample % bound + (bound - 1) < 1 << 31:
+                return sample % bound
+
+    return NAMES_FIRST[next_int(len(NAMES_FIRST))] + NAMES_SECOND[next_int(len(NAMES_SECOND))]
 WALK_TICKS = 260        # the most a walk is recorded for; it ends ten ticks after the mob has come to stand
 
 
@@ -139,6 +179,10 @@ class Watcher(Actor):
         self.health = None          # this bot's own, as it was last told (set_health)
         self.effects: list = []     # (entity id, effect, amplifier, duration): update_mob_effect
         self.level_events: list = []    # (type, (x, y, z), data): level_event
+        self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
+        self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
+        self.uuids: dict = {}       # entity id -> its UUID, sixteen bytes
+        self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -155,7 +199,7 @@ class Watcher(Actor):
                 self.changed.update(mc.parse_section_blocks_update(r))
             elif name == "add_entity":
                 eid = r.varint()
-                r.take(16)
+                self.uuids[eid] = bytes(r.take(16))
                 self.mobs[eid] = (r.varint(), (r.f64(), r.f64(), r.f64()))
                 self.added.append(eid)
                 self.kinds.append(self.mobs[eid][0])
@@ -170,6 +214,8 @@ class Watcher(Actor):
                     for _, runs, name in value:
                         if runs and name not in before:
                             self.started[(eid, name)] = self.started.get((eid, name), 0) + 1
+                if sub == BRAINS and value:
+                    self.ran.setdefault(eid, set()).update(value["behaviors"])
                 self.values[(eid, sub)] = value
             elif name in ("sound", "sound_entity"):
                 holder = r.varint()
@@ -407,7 +453,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.console("gamerule minecraft:spawn_mobs false")
     lock.console(f"op {name_a}")    # (after it joined: asked to op a name it has not seen, vanilla asks Mojang)
     lock.sync()
-    a.c.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths", "kGoalSelectors"))
+    a.c.send("debug_subscription_request", mc.debug_subscription_request("kEntityPaths", "kGoalSelectors", "kBrains"))
     lock.sync()
     park = (ox + 0.5, FLOOR, oz - 3.5)      # where B stands when it leads nobody
 
@@ -1613,9 +1659,347 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         lock.console("difficulty peaceful")
         return out
 
+    def brain_part() -> list:
+        """The mobs that think with a Brain, step by step: (name, {fact: value}). What a draw decides - when a
+        sensor has its turn, where a stroll goes - is not compared: a step waits for what must come, and says
+        whether it came."""
+        out = []
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+        (sx, sy, sz), (gx, gy, gz) = w(START), w(GOAL)
+        SOUND, STATE = mc.SOUND, mc.ARMADILLO_DATA["kArmadilloState"]
+
+        def begin(mode: str = "creative", at: tuple | None = None) -> None:
+            """A plot with nothing on it, by night (nothing undead burns), B whole and where a step wants it."""
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"gamemode creative {name_b}")
+            if at is None:
+                lock.console("tp %s %r %d %r" % (name_b, *park))
+            else:
+                x, y, z = w(at)
+                lock.console(f"tp {name_b} {x + 0.5!r} {y} {z + 0.5!r}")
+            b.give(36, None)
+            b.select(0)
+            lock.sync()
+            if mode == "survival":
+                lock.console(f"gamemode survival {name_b}")
+                lock.console(f"effect give {name_b} minecraft:instant_health 1 20 true")
+            lock.sync()
+            lock.run(2)
+            a.absorb()
+            b.absorb()
+            del a.sounds[:]
+            del a.events[:]
+
+        def dump(eid: int) -> dict:
+            return a.values.get((eid, BRAINS)) or {}
+
+        def memories(eid: int, who: dict, keep=None) -> dict:
+            """The memories as they were last told: {key: what it holds} - the names of those a step knows put as
+            what they are to it, and the time a memory that runs out is told with left out (it is the game's)."""
+            names = {name_a: "A", name_b: "B", **who}
+            found = {}
+            for line in dump(eid).get("memories", []):
+                key, _, text = line.partition(": ")
+                text = re.sub(r" \(ttl: \d+\)", " (ttl)", text)
+                for name in sorted(names, key=len, reverse=True):
+                    text = text.replace(name, names[name])
+                if keep is None or key in keep:
+                    found[key] = text
+            return found
+
+        def named(eid: int) -> str:
+            return debug_name(a.uuids[eid])
+
+        def about(eid: int) -> dict:
+            """What a dump says that is no list: is the name the one its UUID makes, and the rest as it is."""
+            d = dump(eid)
+            return {"named by its UUID": d.get("name") == named(eid), "health": (d.get("health"), d.get("max_health")),
+                    "activities": d.get("activities"), "keys": [line.partition(": ")[0] for line in d.get("memories", [])],
+                    "a villager's": (d.get("profession"), d.get("xp"), d.get("inventory"), d.get("wants_golem"), d.get("anger"),
+                                     d.get("gossips"), d.get("pois"), d.get("potential_pois"))}
+
+        def runs(eid: int, behavior: str) -> bool:
+            return any(behavior in line for line in dump(eid).get("behaviors", []))
+
+        def wait(what, ticks: int) -> int | None:
+            """The tick - of at most so many - in which `what` is so; None: it never was."""
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                a.absorb()
+                b.absorb()
+                if what():
+                    return tick
+            return None
+
+        def state(eid: int):
+            return a.data.get(eid, {}).get(STATE, 0)
+
+        def heard(*sounds: str) -> list:
+            return [SOUND[sound] in a.sounds for sound in sounds]
+
+        def walked(tag: str, ticks: int, until=None) -> dict:
+            """A mob that stood (its MOVEMENT_SPEED nought) and wants to walk, given its speed: where it is, how
+            fast and which way its body is turned, tick by tick - until `until` says so. (It stood where it was
+            summoned, whatever it wanted and whenever its sensors had their turn: the walk is the same walk.)"""
+            lock.console(f"attribute @e[tag={tag},limit=1] minecraft:movement_speed base reset")
+            lock.sync()
+            facts = {}
+            for tick in range(1, ticks + 1):
+                lock.run(1)
+                st = asked(tag)
+                a.absorb()
+                b.absorb()
+                facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["rot"][0], st["ground"])
+                if until is not None and until():
+                    facts["until"] = tick
+                    break
+            return facts
+
+        def far(eid: int, x: float, z: float) -> float:
+            st = _state(query(f"@e[tag=mp,limit=1,sort=nearest,x={x},y={FLOOR},z={z}]") or "")
+            return math.hypot(st["pos"][0] - x, st["pos"][2] - z) if st else -1.0
+
+        lock.console("difficulty easy")
+        lock.console("weather clear")
+        # ================================================================ an armadillo
+        NOTHING_DRAWN = {"breed_target", "danger_detected_recently", "hurt_by", "hurt_by_entity", "is_panicking", "mobs",
+                         "visible_mobs", "nearest_visible_adult", "tempting_player", "temptation_cooldown_ticks"}
+        begin()
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL)
+        lock.run(25)
+        a.absorb()
+        out.append(("an armadillo", {**about(eid), "memories": memories(eid, {}, NOTHING_DRAWN), "state": (state(eid), of_tag(tag, "state")),
+                                     "scute_time": of_tag(tag, "scute_time") is not None, "hides": runs(eid, "ArmadilloBallUp")}))
+        # ---- what it eats in a hand: it follows, and comes; put away, it is not tempted again for a while
+        begin(at=GOAL)
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, ",OnGround:1b")
+        b.give(36, "kSpiderEye")
+        lock.sync()
+        came = wait(lambda: runs(eid, "FollowTemptation"), 30)
+        facts = {"follows within 30": came is not None, "memories": memories(eid, {}, {"tempting_player", "walk_target", "look_target"}),
+                 "the gate": [line for line in dump(eid).get("behaviors", []) if "FollowTemptation" in line]}
+        lock.run(100)
+        a.absorb()
+        facts["came"] = 0.0 <= far(eid, gx + 0.5, gz + 0.5) < 3.5
+        out.append(("an armadillo and what it eats", facts))
+        b.select(1)
+        lock.sync()
+        gone = wait(lambda: not runs(eid, "FollowTemptation"), 30)
+        lock.run(2)
+        a.absorb()
+        kept = memories(eid, {}, {"tempting_player", "temptation_cooldown_ticks"})
+        out.append(("the food put away", {"follows no more within 30": gone is not None, "tempting": kept.get("tempting_player"),
+                                          "cools down": (kept.get("temptation_cooldown_ticks") or "-").isdigit(),
+                                          "kept": sorted(re.findall(r"minecraft:(\w+)", of_tag(tag, "Brain") or ""))}))
+        # ---- ...and the way it comes, tick by tick: one that stood until it followed (FollowTemptation, the walk
+        # target it sets every tick, MoveToTargetSink's path and where that lets go)
+        begin(at=GOAL)
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        b.give(36, "kSpiderEye")
+        lock.sync()
+        wait(lambda: runs(eid, "FollowTemptation"), 30)
+        lock.run(5)
+        a.absorb()
+        facts = {"memories": memories(eid, {}, {"tempting_player", "walk_target", "look_target", "path", "cant_reach_walk_target_since"})}
+        facts.update(walked(tag, 90))
+        facts["follows still"] = runs(eid, "FollowTemptation")
+        facts["at the end"] = memories(eid, {}, {"walk_target", "path"})
+        out.append(("an armadillo comes, tick by tick", facts))
+        # ---- something undead beside it: it rolls up, is scared, peeks - and unrolls when that is gone
+        begin()
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        lock.run(5)
+        lock.console(f'summon minecraft:zombie {sx + 3.5!r} {sy} {sz + 0.5!r} {{Tags:["mp","undead"],PersistenceRequired:1b,NoAI:1b}}')
+        lock.sync()
+        a.absorb()
+        del a.sounds[:]
+        rolled = wait(lambda: state(eid) == 1, 40)
+        facts = {"rolls up within 40": rolled is not None, "activities": dump(eid).get("activities"), "hides": runs(eid, "ArmadilloBallUp")}
+        scared = wait(lambda: state(eid) == 2, 30)
+        facts["rolling for"] = scared
+        facts["heard"] = heard("kEntityArmadilloRoll", "kEntityArmadilloLand")
+        facts["danger"] = memories(eid, {}, {"danger_detected_recently"})
+        facts["tag"] = (of_tag(tag, "state"), sorted(re.findall(r"minecraft:(\w+)", of_tag(tag, "Brain") or "")))
+        out.append(("an armadillo and something undead", facts))
+        peeked = wait(lambda: (eid, 64) in a.events, 460)
+        out.append(("it peeks", {"within 460": peeked is not None, "still scared": state(eid) == 2}))
+        lock.console("tp @e[tag=undead] %d -300 %d" % (ox, oz))
+        lock.sync()
+        del a.sounds[:]
+        unrolls = wait(lambda: state(eid) == 3, 70)
+        idle = wait(lambda: state(eid) == 0, 60)
+        out.append(("the danger gone", {"unrolls within 70": unrolls is not None, "unrolling for": idle,
+                                        "heard": heard("kEntityArmadilloUnrollStart", "kEntityArmadilloUnrollFinish"),
+                                        "activities": dump(eid).get("activities"), "hides": runs(eid, "ArmadilloBallUp")}))
+        # ---- hit by a player: it rolls up at once, and takes less of the next hit
+        begin(at=(START[0] + 2, 0, START[2]))
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        b.give(36, "kDiamondSword")
+        lock.console(f"gamemode survival {name_b}")
+        lock.sync()
+        lock.run(25)
+        a.absorb()
+        b.c.send("attack", mc.varint(eid))
+        b.c.send("punch", b"")
+        lock.sync()
+        lock.run(1)
+        a.absorb()
+        facts = {"rolls up at once": state(eid), "health": of_tag(tag, "Health")}
+        lock.run(25)
+        a.absorb()
+        facts["memories"] = memories(eid, {}, {"danger_detected_recently", "hurt_by", "hurt_by_entity", "is_panicking"})
+        facts["scared"] = state(eid)
+        b.c.send("attack", mc.varint(eid))
+        b.c.send("punch", b"")
+        lock.sync()
+        lock.run(1)
+        a.absorb()
+        facts["health after another"] = of_tag(tag, "Health")
+        facts["heard"] = heard("kEntityArmadilloHurtReduced")
+        out.append(("an armadillo a player hits", facts))
+        # ---- in fire: it panics (and one that panics does not hide)
+        begin()
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        lock.console(f"setblock {sx} {sy} {sz} minecraft:fire")
+        lock.sync()
+        panics = wait(lambda: runs(eid, "ArmadilloPanic"), 40)
+        out.append(("an armadillo in fire", {"panics within 40": panics is not None, "memories": memories(eid, {}, {"is_panicking"}),
+                                             "state": state(eid)}))
+        lock.console(f"setblock {sx} {sy} {sz} minecraft:air")
+        # ---- two of them, fed: they go to each other, and there is a young one
+        begin(at=(6, 0, 5))
+        (x1, y1, z1), (x2, _, z2) = w((4, 0, 8)), w((9, 0, 8))
+        one, tag1 = summon_even("armadillo", x1 + 0.5, float(y1), z1 + 0.5, ",OnGround:1b")
+        two, tag2 = summon_even("armadillo", x2 + 0.5, float(y1), z2 + 0.5, ",OnGround:1b")
+        del a.events[:]
+        a.ran.clear()
+        use_on(one, "kSpiderEye")
+        use_on(two, "kSpiderEye")
+        facts = {"hearts": sorted(eid in (one, two) and event for eid, event in a.events),
+                 "heard": heard("kEntityArmadilloEat")}
+        known = len(a.added)
+        born = wait(lambda: bool(new_of("kArmadillo", known)), 260)
+        young = new_of("kArmadillo", known)
+        facts.update({"a young one within 260": born is not None, "young": len(young), "orbs": len(new_of("kExperienceOrb", known)),
+                      "went": any("AnimalMakeLove" in line for mob in (one, two) for line in a.ran.get(mob, ())),
+                      "its age": query("@e[type=armadillo,tag=!mp,limit=1]", "Age"),
+                      "small": bool(young) and a.data.get(young[0], {}).get(mc.AGEABLE_DATA["kBaby"]),
+                      "in love": [of_tag(tag1, "InLove"), of_tag(tag2, "InLove")]})
+        # (Which of the two has the young one is drawn - "spawnChildAtTime = time + 60 + nextInt(50)", each its own -
+        # and the other is a tick younger as a parent if it had its tick before: the two ages are 5999 and 5999, or
+        # 6000 and 5999.)
+        ages = sorted(int(age) for age in (of_tag(tag1, "Age"), of_tag(tag2, "Age")) if age and age.lstrip("-").isdigit())
+        facts["parents"] = ages[:1] + [age in (5999, 6000) for age in ages[1:]]
+        out.append(("two armadillos fed", facts))
+        # ---- a brush: a scute
+        begin(at=(START[0] + 2, 0, START[2]))
+        eid, tag = summon_even("armadillo", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        lock.run(2)
+        a.absorb()
+        known = len(a.added)
+        del a.sounds[:]
+        use_on(eid, "kBrush")
+        lock.run(2)
+        a.absorb()
+        out.append(("an armadillo brushed", {"lies there": items_of(known), "heard": heard("kEntityArmadilloBrush")}))
+
+        # ================================================================ a zoglin
+        ZOGLIN = {"attack_target", "attack_cooling_down", "mobs", "visible_mobs", "nearest_players", "nearest_visible_player",
+                  "nearest_visible_targetable_player", "nearest_visible_targetable_players"}
+        begin()
+        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        lock.run(25)
+        a.absorb()
+        out.append(("a zoglin", {**about(eid), "memories": memories(eid, {}, ZOGLIN), "baby": a.data.get(eid, {}).get(mc.ZOGLIN_DATA["kBaby"]),
+                                 "arms up": bool((a.data.get(eid, {}).get(MOB_DATA["kMobFlags"]) or 0) & 4),
+                                 "tag": of_tag(tag, "IsBaby")}))
+        # ---- a player it may attack: it fights - angry, its arms up -, comes and hits; one given everything it lets be
+        begin("survival", at=GOAL)
+        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, ",OnGround:1b")
+        del a.sounds[:]
+        del a.events[:]
+        fights = wait(lambda: "fight" in (dump(eid).get("activities") or []), 30)
+        facts = {"fights within 30": fights is not None, "activities": dump(eid).get("activities"),
+                 "after": memories(eid, {}, {"attack_target"}), "angry": heard("kEntityZoglinAngry"),
+                 "arms up": bool((a.data.get(eid, {}).get(MOB_DATA["kMobFlags"]) or 0) & 4)}
+        b.absorb()
+        whole = b.health
+        hit = wait(lambda: b.health is not None and whole is not None and b.health < whole, 160)
+        facts.update({"hits within 160": hit is not None, "heard": heard("kEntityZoglinAttack"), "shown": (eid, 4) in a.events,
+                      "cools down": memories(eid, {}, {"attack_cooling_down"})})
+        out.append(("a zoglin and a player it may attack", facts))
+        lock.console(f"gamemode creative {name_b}")
+        lock.sync()
+        lets = wait(lambda: "fight" not in (dump(eid).get("activities") or ["fight"]), 10)
+        out.append(("the player given everything", {"lets be within 10": lets is not None, "activities": dump(eid).get("activities"),
+                                                    "after": memories(eid, {}, {"attack_target"}),
+                                                    "arms up": bool((a.data.get(eid, {}).get(MOB_DATA["kMobFlags"]) or 0) & 4)}))
+        # ---- ...and the way it comes, tick by tick, to the tick it hits in: one that stood until it fought
+        # (SetWalkTargetFromAttackTargetIfTargetOutOfReach, MoveToTargetSink, MeleeAttack's reach)
+        begin("survival", at=GOAL)
+        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        wait(lambda: "fight" in (dump(eid).get("activities") or []), 30)
+        lock.run(5)
+        a.absorb()
+        b.absorb()
+        whole = b.health
+        facts = {"memories": memories(eid, {}, {"attack_target", "walk_target", "look_target", "path", "cant_reach_walk_target_since"})}
+        facts.update(walked(tag, 80, lambda: b.health is not None and whole is not None and b.health < whole))
+        out.append(("a zoglin comes, tick by tick", facts))
+        lock.console(f"gamemode creative {name_b}")
+        lock.sync()
+        # ---- a creeper beside it is nothing to it; a cow is
+        begin()
+        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        lock.console(f'summon minecraft:creeper {sx + 0.5!r} {sy} {sz + 3.5!r} {{Tags:["mp"],PersistenceRequired:1b,NoAI:1b}}')
+        lock.run(25)
+        a.absorb()
+        facts = {"with a creeper": memories(eid, {}, {"attack_target"}), "activities": dump(eid).get("activities")}
+        known = len(a.added)
+        lock.console(f'summon minecraft:cow {sx + 2.0!r} {sy} {sz + 0.5!r} {{Tags:["mp","prey"],PersistenceRequired:1b,NoAI:1b}}')
+        lock.sync()
+        a.absorb()
+        cows = new_of("kCow", known)
+        after = wait(lambda: "fight" in (dump(eid).get("activities") or []), 30)
+        facts.update({"after the cow within 30": after is not None,
+                      "after": memories(eid, {named(cows[0]): "the cow"} if cows else {}, {"attack_target"})})
+        hurt = wait(lambda: (of_tag("prey", "Health") or "10.0f") != "10.0f", 60)
+        facts["the cow is hit within 60"] = hurt is not None
+        out.append(("a zoglin, a creeper and a cow", facts))
+        # ---- a baby: small, and it hits for half a point
+        begin()
+        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b,IsBaby:1b")
+        lock.run(3)
+        a.absorb()
+        out.append(("a baby zoglin", {"baby": a.data.get(eid, {}).get(mc.ZOGLIN_DATA["kBaby"]), "tag": of_tag(tag, "IsBaby"),
+                                      "hits for": of_tag(tag, 'attributes[{id:"minecraft:attack_damage"}].base')}))
+        # ---- one that a player hit: after them, for two hundred ticks
+        begin("survival", at=(START[0] + 2, 0, START[2]))
+        eid, tag = summon_even("zoglin", sx + 0.5, float(sy), sz + 0.5, STILL + ",OnGround:1b")
+        wait(lambda: "fight" in (dump(eid).get("activities") or []), 30)
+        facts = {"before": memories(eid, {}, {"attack_target"})}
+        b.c.send("attack", mc.varint(eid))
+        b.c.send("punch", b"")
+        lock.sync()
+        lock.run(2)
+        a.absorb()
+        facts["after a hit"] = memories(eid, {}, {"attack_target"})
+        out.append(("a zoglin a player hits", facts))
+        begin()
+        lock.console("time set 1000")
+        lock.console("difficulty peaceful")
+        return out
+
     recorded, walked, fought = [], [], []
     told_goals, idle = [], {}
     bred, farm = [], []
+    thought = []
+    if not only & PARTS or "brain" in only:
+        thought = brain_part()
+        for name, facts in thought:
+            print(f"{name}: {facts if len(str(facts)) < 900 else str(facts)[:900] + ' ...'}")
     if not only & PARTS or "breed" in only:
         lock.console("difficulty peaceful")
         bred = breed_part()
@@ -1676,7 +2060,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought},
+               "fight": fought, "brain": thought},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -1704,7 +2088,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight"):
+    for part in ("breed", "farm", "fight", "brain"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

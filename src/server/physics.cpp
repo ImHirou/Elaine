@@ -433,7 +433,8 @@ void Game::tick_living(u32 slot, u32 row, bool thought) {
         self.x = m.pos[0], self.z = m.pos[2];
         self.yaw = ents_.yaw[row], self.head_yaw = ents_.head_yaw[row];
         self.max_head_y = mobs::kMobs[mobs::kMobOf[ents_.type[row]]].max_head_y;
-        ai::body_rotation(*mind, self, before[0], before[2]);
+        if (!(UNLIKELY(mind->bits & ai::kHasBrain) && turn_body(row, *mind, self)))
+            ai::body_rotation(*mind, self, before[0], before[2]);
         ents_.head_yaw[row] = self.head_yaw;
     }
     // LivingEntity.aiStep, of its first tick: removeFrost asks for the speed, and an attribute

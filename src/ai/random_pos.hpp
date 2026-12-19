@@ -37,6 +37,10 @@ bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double 
 // DefaultRandomPos.getPosAway(mob, horizontalDist, verticalDist, avoidPos): likewise, of places that lie away from
 // `from` - within a quarter turn of the way from it to the mob.
 bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]);
+// DefaultRandomPos.getPosTowards(mob, horizontalDist, verticalDist, towardsPos, maxXzRadiansFromDir): likewise, of
+// places that lie towards `towards` - within `radians` of the way from the mob to it.
+bool default_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, const double towards[3], double radians,
+                                double out[3]);
 // LandRandomPos.getPos(mob, horizontalDist, verticalDist): likewise, but a place inside solid blocks is the
 // first cell over them, and none in water.
 bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]);

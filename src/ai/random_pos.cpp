@@ -60,16 +60,19 @@ bool default_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double 
     });
 }
 
-bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]) {
-    const double dir_x = ask.self.x - from[0], dir_z = ask.self.z - from[2];  // "mob.position().subtract(avoidPos)"
+namespace {
+
+// A place within a quarter turn - or `radians` - of a direction (dir_x, dir_z): DefaultRandomPos.getPosAway's and
+// getPosTowards' lambda, ten times.
+bool random_pos_in_direction(const PosAsk& ask, i32 horizontal, i32 vertical, double dir_x, double dir_z, double radians,
+                             double out[3]) {
     const double most = static_cast<double>(horizontal);
     return best_of_ten(ask, out, [&](proto::BlockPos& p) {
         // RandomPos.generateRandomDirectionWithinRadians(random, 0.0, horizontalDist, verticalDist, 0, dir.x, dir.z,
-        // PI / 2): an angle about the direction, a distance drawn so that places are spread evenly - and none
+        // radians): an angle about the direction, a distance drawn so that places are spread evenly - and none
         // that falls outside the square (no draw of a height for it).
         const double center = phys::mth_atan2(dir_z, dir_x) - 1.5707963705062866;
-        const double angle =
-            center + static_cast<double>(2.0f * ask.random.next_float(ask.random.rng) - 1.0f) * 1.5707963705062866;
+        const double angle = center + static_cast<double>(2.0f * ask.random.next_float(ask.random.rng) - 1.0f) * radians;
         const double dist = (0.0 + std::sqrt(ask.random.next_double(ask.random.rng)) * (most - 0.0)) * 1.4142135381698608;
         const double xt = -dist * std::sin(angle), zt = dist * std::cos(angle);  // Math.sin, Math.cos: HotSpot's own
         if (std::fabs(xt) > most || std::fabs(zt) > most) return false;
@@ -79,6 +82,20 @@ bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, co
              floor_i(static_cast<double>(floor_i(zt)) + ask.self.z)};
         return !outside_limits(ask.blocks, p.y) && nav_stable_destination(ask.blocks, p) && !has_malus(ask, p);
     });
+}
+
+}  // namespace
+
+bool default_random_pos_away(const PosAsk& ask, i32 horizontal, i32 vertical, const double from[3], double out[3]) {
+    // "mob.position().subtract(avoidPos)", and a quarter turn either way
+    return random_pos_in_direction(ask, horizontal, vertical, ask.self.x - from[0], ask.self.z - from[2], 1.5707963705062866,
+                                   out);
+}
+
+bool default_random_pos_towards(const PosAsk& ask, i32 horizontal, i32 vertical, const double towards[3], double radians,
+                                double out[3]) {
+    // "towardsPos.subtract(mob.getX(), mob.getY(), mob.getZ())"
+    return random_pos_in_direction(ask, horizontal, vertical, towards[0] - ask.self.x, towards[2] - ask.self.z, radians, out);
 }
 
 bool land_random_pos(const PosAsk& ask, i32 horizontal, i32 vertical, double out[3]) {

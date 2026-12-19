@@ -823,6 +823,56 @@ class Game {
     // A mob type whose classes are ported (gen::mobs::kMobOf) thinks as vanilla's does: a mind is made with
     // its entity and gone with it. One whose tag says NoAI is not asked what it wants, and is not moved at all.
     friend struct Goals;
+    friend struct Behaviors;
+    // ---- a mob's Brain (server/brains.cpp, behaviors_*.cpp; docs/conventions/mob-ai.md, "The Brain"): made and
+    // ended with its mind, ticked between its navigation and its controls (Game::think).
+    void make_brain(ai::Mind& mind);
+    void end_brain(ai::Mind& mind);
+    void brain_tick(MobTick& t);
+    u64 brain_target(const ai::Mind& mind) const;
+    bool brain_panicking(const ai::Mind& mind) const;
+    u32 brain_ambient_sound(u32 row, const ai::Mind& mind, u32 sound) const;
+    bool turn_body(u32 row, ai::Mind& mind, ai::Self& self);
+    std::string debug_name(u32 row) const;
+    void brain_dump(u32 row, const ai::Mind& mind, base::ByteBuf& out);
+    void write_brain_tag(u32 row, nbt::Writer& w) const;
+    bool has_brain_tag(u32 row) const;
+    struct SavedMemory {  // a memory a tag kept (Brain.Packed): which, its value - a flag, a number - and what it has left
+        u8 memory;
+        i64 value, ttl;
+    };
+    static bool read_brain_tag(nbt::Tag tag, std::vector<SavedMemory>& out);
+    void load_brain(u32 row, std::span<const SavedMemory> kept);
+    struct Sensed {  // one a sensor found, and how far off (squared)
+        double distance;
+        u32 row;
+    };
+    std::vector<Sensed> sensed_;  // (scratch: a sensor's turn)
+    // The range of Sensor's TargetingConditions - one set for every mob in the game: the FOLLOW_RANGE of whichever
+    // mob's sensor looked last (Sensor.updateTargetingConditionRanges), and of nobody's before the first did.
+    double sensor_range_ = 16.0;
+    void mob_play_sound(u32 row, u32 sound, float volume, float pitch);
+    // The armadillo (server/mob_armadillo.cpp).
+    void armadillo_made(ai::Mind& mind);
+    void armadillo_step(MobTick& t);
+    void set_armadillo_state(u32 row, u32 state);
+    bool armadillo_can_stay_rolled_up(u32 row) const;
+    void armadillo_roll_up(u32 row);
+    void armadillo_roll_out(u32 row);
+    bool armadillo_scared_by(u32 row, u32 who) const;
+    bool armadillo_tail(u32 row, ai::Mind& mind, ai::Self& self);
+    float armadillo_damage(u32 row, float damage) const;
+    void armadillo_hurt(u32 row, const entity::DamageSource& source);
+    Used armadillo_interact(u32 pi, u32 row, u32 hand, const ItemStack& held);
+    void write_armadillo_tag(u32 row, nbt::Writer& w, bool all) const;
+    static u32 armadillo_state_named(std::string_view name);
+    void armadillo_loaded(u32 row, bool has_scute_time, i32 scute_time);
+    // The zoglin, and HoglinBase (server/mob_hoglins.cpp).
+    void zoglin_step(MobTick& t);
+    void hoglin_throw(u32 row, u32 target);
+    bool zoglin_attack(MobTick& t, u32 target);
+    void zoglin_hurt(u32 row, const entity::DamageSource& source);
+    void set_baby_zoglin(u32 row, bool baby);
     ai::Mind* mind_of(u32 slot) const { return slot < mind_of_slot_.size() ? mind_of_slot_[slot] : nullptr; }
     void make_mind(u32 slot);
     void end_mind(u32 slot);
@@ -1017,12 +1067,14 @@ class Game {
     struct MindDebug {
         u32 goals = 0;      // goal_selectors as last told: the rows that ran...
         u32 absent = 0;     // ...and the rows that were not there
+        u64 brain = 0;      // brains as last told: a hash of the dump
         u64 path = 0;       // entity_paths as last told: the search (PathDebug::id), 0 for none...
         u32 path_next = 0;  // ...how far along it the mob was, and getMaxDistanceToWaypoint
         float path_distance = 0;
         u16 viewers = 0;          // who saw it at the last look
         bool registered = false;  // LevelDebugSynchronizers.registerEntity: it is polled
         bool goals_told = false;  // lastSyncedValue is there
+        bool brain_told = false;
     };
     std::vector<MindDebug> mind_debug_;  // by slot, while somebody is subscribed
     u32 debug_enabled_ = 0;              // ServerDebugSubscribers.enabledSubscriptions: a bit a subscription
@@ -1325,7 +1377,12 @@ class Game {
         entity::Cold cold;
         bool has_cold = false;
         i32 in_love = 0, egg_time = 0;  // Animal's `InLove` and `LoveCause`, Chicken's `EggLayTime`
-        Uuid hurt_by{};                 // LivingEntity's `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`
+        i32 scute_time = 0;             // Armadillo's `scute_time` (its `state` is Cold::state)
+        bool has_scute_time = false;
+        // LivingEntity's `Brain`: with one, its brain is made anew (makeBrain(packed)) with the memories it kept.
+        bool has_brain = false;
+        std::vector<SavedMemory> memories;
+        Uuid hurt_by{};  // LivingEntity's `last_hurt_by_mob` and `ticks_since_last_hurt_by_mob`
         bool has_hurt_by = false;
         i32 hurt_by_ticks = 0;
         i16 creeper_fuse = 30;  // Creeper's `Fuse` and `ExplosionRadius` (what it shows of itself is Cold::monster)

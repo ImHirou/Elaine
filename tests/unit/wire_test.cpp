@@ -1550,4 +1550,34 @@ TEST(Packets, DebugSubscriptionLayouts) {
     node(target[0]);
     EXPECT_EQ(rp.f32(), 0.45f);
     EXPECT_TRUE(rp.done());
+
+    // brains: DebugBrainDump.STREAM_CODEC - two strings, an int, two floats, a string, a boolean, an int, four lists
+    // of strings and two sets of block positions.
+    const std::string activities[] = {"core", "idle"}, behaviors[] = {"Swim", "RunOne: [DoNothing]"};
+    const std::string memories[] = {"look_target: -", "walk_target: BlockPos{x=1, y=-60, z=2}"};
+    const cb::DebugBrain brain{"SlimFox", 12.0f, 40.0f, activities, behaviors, memories};
+    const usize brain_len = static_cast<usize>(brain.encode(buf) - buf);
+    EXPECT_LE(brain_len, brain.bound());
+    Reader rb(buf, brain_len);
+    EXPECT_EQ(rb.str(255), "SlimFox");           // name
+    EXPECT_EQ(rb.str(255), "");                  // profession
+    EXPECT_EQ(rb.be32(), 0u);                    // xp
+    EXPECT_EQ(rb.f32(), 12.0f);                  // health
+    EXPECT_EQ(rb.f32(), 40.0f);                  // maxHealth
+    EXPECT_EQ(rb.str(255), "");                  // inventory
+    EXPECT_EQ(rb.u8v(), 0);                      // wantsGolem
+    EXPECT_EQ(static_cast<i32>(rb.be32()), -1);  // angerLevel
+    EXPECT_EQ(rb.varint(), 2u);                  // activities
+    EXPECT_EQ(rb.str(255), "core");
+    EXPECT_EQ(rb.str(255), "idle");
+    EXPECT_EQ(rb.varint(), 2u);  // behaviors
+    EXPECT_EQ(rb.str(255), "Swim");
+    EXPECT_EQ(rb.str(255), "RunOne: [DoNothing]");
+    EXPECT_EQ(rb.varint(), 2u);  // memories
+    EXPECT_EQ(rb.str(255), "look_target: -");
+    EXPECT_EQ(rb.str(255), "walk_target: BlockPos{x=1, y=-60, z=2}");
+    EXPECT_EQ(rb.varint(), 0u);  // gossips
+    EXPECT_EQ(rb.varint(), 0u);  // pois
+    EXPECT_EQ(rb.varint(), 0u);  // potentialPois
+    EXPECT_TRUE(rb.done());
 }

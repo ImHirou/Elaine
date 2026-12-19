@@ -485,7 +485,9 @@ NESTED_TYPES = {"minecraft:entity": ("minecraft:entity", "minecraft:fishing"),  
 MOB_TABLES = {"kShearSheep": ("minecraft:shearing/sheep", "minecraft:shearing"),
               "kShearMooshroom": ("minecraft:shearing/mooshroom", "minecraft:shearing"),
               "kShearBogged": ("minecraft:shearing/bogged", "minecraft:shearing"),
-              "kChickenLay": ("minecraft:gameplay/chicken_lay", "minecraft:gift")}
+              "kChickenLay": ("minecraft:gameplay/chicken_lay", "minecraft:gift"),
+              "kArmadilloShed": ("minecraft:gameplay/armadillo_shed", "minecraft:gift"),
+              "kArmadilloBrush": ("minecraft:brush/armadillo", "minecraft:entity_interact")}
 # The tables a block entity names and is filled from: a container's, and what a brush brings out of a
 # BrushableBlock (LootContextParamSets.ARCHAEOLOGY: one stack, of a table that asks nothing).
 CONTAINER_TYPES = ("minecraft:chest", "minecraft:archaeology")

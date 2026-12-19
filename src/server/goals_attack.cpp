@@ -227,9 +227,10 @@ bool Goals::avoid_can_use(T& t, const Row& row, void* state) {
     world::Aabb area = world::entity_box(t.self.x, t.self.y, t.self.z, t.self.width, t.self.height);
     area.min[0] -= reach, area.max[0] += reach, area.min[1] -= 3.0, area.max[1] += 3.0, area.min[2] -= reach,
         area.max[2] += reach;
-    // (kSelectNotScared - Spider's "!armadillo.isScared()": no armadillo is, here.)
+    // kSelectNotScared - Spider's "!armadillo.isScared()": one that hides scares no spider.
+    const bool not_scared = (row.opts & mobs::kSelectNotScared) != 0;
     const u32 found = g.nearest_of(t, {mobs::kTypes + row.types, row.type_count}, area, how, t.self.x, t.self.y, t.self.z,
-                                   [](u32) { return true; });
+                                   [&](u32 who) { return !not_scared || g.ents_.state(who) == 0; });
     if (found == kNone) return false;
     s.to_avoid = g.ents_.handle(found);
     // "DefaultRandomPos.getPosAway(mob, 16, 7, toAvoid.position())" - and not a place nearer to it than the mob is.

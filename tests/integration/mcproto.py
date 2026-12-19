@@ -94,6 +94,8 @@ CREEPER_DATA = _constants("entities.hpp", "creeper")      # ...of a creeper: its
 SPIDER_DATA = _constants("entities.hpp", "spider")        # ...of a spider: SPIDER_DATA["kFlags"] (1 at a wall)
 SKELETON_DATA = _constants("entities.hpp", "skeleton")    # ...of a skeleton: SKELETON_DATA["kStrayConversion"] (it shakes)
 BOGGED_DATA = _constants("entities.hpp", "bogged")        # ...of a bogged: BOGGED_DATA["kSheared"]
+ARMADILLO_DATA = _constants("entities.hpp", "armadillo")  # ...of an armadillo: ARMADILLO_DATA["kArmadilloState"] (0 idle, 1 rolling, 2 scared, 3 unrolling)
+ZOGLIN_DATA = _constants("entities.hpp", "zoglin")        # ...of a zoglin: ZOGLIN_DATA["kBaby"]
 THROWN_DATA = _constants("entities.hpp", "throwable_item_projectile")    # ...of what is thrown: THROWN_DATA["kItemStack"]
 ARROW_DATA = {**_constants("entities.hpp", "abstract_arrow"), **_constants("entities.hpp", "arrow")}   # ...of an arrow: ARROW_DATA["kInGround"]
 MENUS = _constants("static_ids.hpp", "menu")            # menu types: MENUS["kGeneric9x3"]
@@ -1527,8 +1529,8 @@ def read_entity_data(r: Reader) -> dict[int, tuple]:
             value = r.bool()
         elif ser == SERIALIZER["kInt"]:                 # (a VarInt of an int: a score may be less than nothing)
             value = r.svarint()
-        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"]):
-            value = r.varint()
+        elif ser in (SERIALIZER["kPose"], SERIALIZER["kHumanoidArm"], SERIALIZER["kArmadilloState"]):
+            value = r.varint()                          # (an armadillo's state: ByteBufCodecs.idMapper)
         elif ser in VARIANT_SERIALIZERS:                # a farm animal's variant, its sound variant: a registry id (holderRegistry)
             value = r.varint()
         elif ser == SERIALIZER["kItemStack"]:
@@ -1963,6 +1965,9 @@ def read_debug_entity_value(r: Reader) -> tuple:
                       target as a block position, the nodes, then Path.DebugData - the open set as the heap held
                       it, the closed set, the targets), then maxNodeDistance
       goal_selectors  DebugGoalInfo: a list of (priority, running, the goal class's simple name)
+      brains          DebugBrainDump: name, profession, xp (an int), health and maxHealth (floats), inventory,
+                      wantsGolem, angerLevel (an int), then four lists of strings - activities, behaviors,
+                      memories, gossips - and two sets of block positions (pois, potentialPois)
     Of any other subscription the value is what is left of the packet, as bytes."""
     eid, sub = r.varint(), r.varint()
     if not r.bool():
@@ -1975,6 +1980,14 @@ def read_debug_entity_value(r: Reader) -> tuple:
         return eid, sub, value
     if sub == DEBUG_SUBSCRIPTION["kGoalSelectors"]:
         return eid, sub, [(r.varint(), r.bool(), r.str()) for _ in range(r.varint())]
+    if sub == DEBUG_SUBSCRIPTION["kBrains"]:
+        value = {"name": r.str(), "profession": r.str(), "xp": r.i32(), "health": r.f32(), "max_health": r.f32(),
+                 "inventory": r.str(), "wants_golem": r.bool(), "anger": r.i32()}
+        for part in ("activities", "behaviors", "memories", "gossips"):
+            value[part] = [r.str() for _ in range(r.varint())]
+        for part in ("pois", "potential_pois"):
+            value[part] = [unpack_block_pos(r.u64()) for _ in range(r.varint())]
+        return eid, sub, value
     return eid, sub, r.take(r.remaining())
 
 

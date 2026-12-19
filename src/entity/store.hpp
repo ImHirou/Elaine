@@ -141,6 +141,7 @@ struct Cold {
     u8 variant = 0, sound = 0, wool = 0;
     u8 arrows = 0;    // LivingEntity.DATA_ARROW_COUNT_ID: the arrows that stick in it (set_arrow_count)
     u16 monster = 0;  // cold::kAggressive ...: what a monster shows (set_monster)
+    u8 state = 0;     // Armadillo.ARMADILLO_STATE: an ArmadilloState's id (set_state)
     i32 air = kFullAir, portal_cooldown = 0, ticks_frozen = 0;
     i32 disabled_slots = 0;  // ArmorStand
     u64 sleeping_pos = 0;    // LivingEntity.SLEEPING_POS_ID as the wire packs a BlockPos, while cold::kSleeping says there is one
@@ -337,6 +338,16 @@ class Store {
         if (monster(ei, bit) == on) return;
         Cold& c = make_cold(ei);
         c.monster = static_cast<u16>(on ? c.monster | bit : c.monster & ~bit);
+        dirty[ei] |= 1u << data;
+    }
+    // A state its class shows as one synchronized value (an armadillo's ARMADILLO_STATE), and the accessor it is told with.
+    u8 state(u32 ei) const {
+        const Cold* c = cold(ei);
+        return c ? c->state : 0;
+    }
+    void set_state(u32 ei, u8 state_now, u32 data) {
+        if (state(ei) == state_now) return;
+        make_cold(ei).state = state_now;
         dirty[ei] |= 1u << data;
     }
     // LivingEntity.getSleepingPos / setSleepingPos / clearSleepingPos: the bed it sleeps in, if it sleeps.

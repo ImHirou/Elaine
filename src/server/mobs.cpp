@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstring>
 
+#include "server/behaviors.hpp"
 #include "server/goals.hpp"
 
 #include "ai/control.hpp"
@@ -76,6 +77,7 @@ struct Layout {
         for (usize t = 0; t < kTypes; ++t) {
             const mobs::Mob& m = mobs::kMobs[t];
             usize at = own_offset(m.classes);  // (behind what its classes keep of their own: goals.hpp)
+            if (m.brain != mobs::kNoBrain) at += brain_def(m.brain).size;  // (...and its Brain: behaviors.hpp)
             const auto lay = [&](u32 first, u32 count) {
                 for (u32 i = first; i < first + count; ++i) {
                     offset[i] = static_cast<u16>(at);
@@ -170,7 +172,8 @@ void Game::make_mind(u32 slot) {
     m->index = static_cast<u32>(minds_.size());
     minds_.push_back(m);
     mind_of_slot_[slot] = m;
-    mob_made(*m);  // (what its classes' constructors do: server/mob_animals.cpp)
+    make_brain(*m);  // (LivingEntity's constructor: "brain = makeBrain(Brain.Packed.EMPTY)" - before its classes')
+    mob_made(*m);    // (what its classes' constructors do: server/mob_animals.cpp)
     wake(slot);
 }
 
@@ -183,6 +186,7 @@ void Game::end_mind(u32 slot) {
         walkers_.pop_back();
     }
     ai::nav_stop(m->nav, path_pool_);
+    end_brain(*m);
     minds_[m->index] = minds_.back();
     minds_[m->index]->index = m->index;
     minds_.pop_back();
@@ -212,7 +216,8 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
     // after one it takes a fall that leaves it a third of its health, less by the difficulty - a creeper, one
     // that leaves it a point.
     s.max_fall = 3;
-    if (const ai::Mind* m = mind_of(slot); UNLIKELY(m && m->target != 0) && target_of(row, *m) != kNone) {
+    if (const ai::Mind* m = mind_of(slot);
+        UNLIKELY(m && (m->target != 0 || (m->bits & ai::kHasBrain))) && target_of(row, *m) != kNone) {
         const float health_now = health(row);
         if (mob.fall == mobs::kFallCreeper) {
             s.max_fall = static_cast<i32>(std::floor(health_now - 1.0f + 3.0f));
@@ -231,6 +236,8 @@ ai::Self Game::self_of(u32 slot, u32 row, const phys::Kind& kind) const {
                  : kind.snow_walker || mv.body.leather_boots ? world::Who::kSnowAbove
                                                              : world::Who::kSnowNone;
     s.max_head_x = mob.max_head_x, s.max_head_y = mob.max_head_y, s.head_rot_speed = mob.head_rot_speed;
+    // Armadillo.getMaxHeadYRot: "isScared() ? 0 : 32"
+    if (UNLIKELY(mob.classes & mobs::kClassArmadillo) && ents_.state(row) != 0) s.max_head_y = 0;
     return s;
 }
 
@@ -258,7 +265,12 @@ phys::Kind Game::kind_of(u32 slot, u32 row) const {
 
 // One mob's tick, to its mind: who it is and what it reads of its body now.
 Game::MobTick Game::tick_of(u32 slot, u32 row, ai::Mind& mind, const phys::Kind& kind) {
-    return {*this, slot, row, mind, mobs::kMobs[mobs::kMobOf[ents_.type[row]]], self_of(slot, row, kind), nav_env()};
+    MobTick t{*this, slot, row, mind, mobs::kMobs[mobs::kMobOf[ents_.type[row]]], self_of(slot, row, kind), nav_env()};
+    if (UNLIKELY(mind.bits & ai::kHasBrain)) {
+        t.brain = brain_of(mind);
+        t.def = &brain_def(t.brain->def);
+    }
+    return t;
 }
 
 // What a mind turned, onto the entity: its yRot, its pitch, its head.
@@ -299,7 +311,12 @@ void Game::think(MobTick& t) {
     // (A goal may have hit something, and what a hit makes or removes moves rows: its own, by its slot again.)
     if (UNLIKELY((t.row = ents_.by_slot(t.slot)) == kNone)) return;
     ai::nav_tick(m, t.self, t.env);
-    // (customServerAiStep: an Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
+    // customServerAiStep: of a class that thinks with a Brain, the brain's tick and what its class does behind it
+    // (server/brains.cpp). (An Animal's is "if (getAge() != 0) inLove = 0" - asked where its love is: Game::in_love.)
+    if (UNLIKELY(t.brain != nullptr)) {
+        brain_tick(t);
+        if (UNLIKELY(t.row == kNone)) return;
+    }
     ai::move_control(m, t.self, world_);
     ai::look_control(m, t.self);
     ai::jump_control(m);
@@ -350,7 +367,8 @@ bool Game::think_at_rest(u32 slot) {
     // woke it while it thought - a blow that threw it back.)
     bool wakes = m.steer.moves() || m.steer.jumping || m.steer.no_jump_delay != 0 || m.move_op != ai::kMoveWait ||
                  std::bit_cast<u32>(t.self.yaw) != std::bit_cast<u32>(yaw) || (m.bits & ai::kOwnStep) || !movers_[slot].asleep;
-    if (!wakes) ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
+    if (!wakes && !(UNLIKELY(m.bits & ai::kHasBrain) && turn_body(t.row, m, t.self)))
+        ai::body_rotation(m, t.self, t.self.x, t.self.z);  // (it did not move)
     store_self(t.row, t.self);
     // (What the sun does to one that stands - it is set alight - wakes it for its next tick; this one is over.)
     if (UNLIKELY(monster) && !wakes) mob_after(slot, t.row, m);
@@ -367,7 +385,8 @@ void Game::ambient_sound(u32 row, ai::Mind& m) {
     m.ambient_sound_time = -static_cast<i32>(type.ambient_interval);  // resetAmbientSoundTime
     // getAmbientSound: its class's - or its sound variant's, a young one's where the variant has those.
     const mobs::SoundSet* set = sound_set(row);
-    const u32 sound = set ? set->ambient : type.ambient_sound;
+    u32 sound = set ? set->ambient : type.ambient_sound;
+    if (UNLIKELY(m.bits & ai::kHasBrain)) sound = brain_ambient_sound(row, m, sound);
     if (sound != mobs::kNoSound) make_sound(row, sound);
 }
 
@@ -589,7 +608,9 @@ void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bo
     namespace sub = gen::debug_subscription;
     base::ByteBuf& bytes = debug_scratch_;
     bytes.clear();
-    if (value && subscription == sub::kGoalSelectors) {
+    if (value && subscription == sub::kBrains) {
+        brain_dump(row, mind, bytes);  // (DebugBrainDump.STREAM_CODEC: server/brains.cpp)
+    } else if (value && subscription == sub::kGoalSelectors) {
         const mobs::Mob& type = mobs::kMobs[mobs::kMobOf[mind.type]];
         cb::DebugGoal goals[32];
         u32 n = 0;
@@ -639,7 +660,7 @@ void Game::tell_mind(u32 pi, u32 row, const ai::Mind& mind, u32 subscription, bo
 // changed since it was last told goes to whoever sees it and has asked. One test a loop while nobody asks.
 void Game::tell_minds() {
     namespace sub = gen::debug_subscription;
-    constexpr u32 kTold = 1u << sub::kGoalSelectors | 1u << sub::kEntityPaths;
+    constexpr u32 kTold = 1u << sub::kGoalSelectors | 1u << sub::kEntityPaths | 1u << sub::kBrains;
     const u32 np = static_cast<u32>(players_.size());
     const bool awake = debug_enabled_ != 0;
     if (UNLIKELY(awake != debug_awake_)) {
@@ -675,6 +696,7 @@ void Game::tell_minds() {
                 if ((fresh >> sub::kGoalSelectors & 1) && d.goals_told) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
                 if ((fresh >> sub::kEntityPaths & 1) && d.path != 0 && m->nav.path && m->nav.path->debug)
                     tell_mind(pi, row, *m, sub::kEntityPaths, true);
+                if ((fresh >> sub::kBrains & 1) && d.brain_told) tell_mind(pi, row, *m, sub::kBrains, true);
             }
         }
         // pollAndSendUpdates: a value that is not the one last told is told. An entity is registered anew when a
@@ -709,12 +731,26 @@ void Game::tell_minds() {
                     changed |= 1u << sub::kEntityPaths;
                 }
             }
+            // Mob.registerDebugValues: "if (!brain.isBrainDead()) register(BRAINS, () -> DebugBrainDump.takeBrainDump(...))"
+            // - a record of strings, another whenever any of them is (a memory that runs out is told with the game's
+            // time: every tick).
+            if ((subscribed >> sub::kBrains & 1) && (m->bits & ai::kHasBrain)) {
+                debug_scratch_.clear();
+                brain_dump(row, *m, debug_scratch_);
+                u64 hash = 0xcbf29ce484222325ull;  // (FNV-1a)
+                for (usize i = 0; i < debug_scratch_.len; ++i) hash = (hash ^ debug_scratch_.data[i]) * 0x100000001b3ull;
+                if (!d.brain_told || hash != d.brain) {
+                    d.brain = hash, d.brain_told = true;
+                    changed |= 1u << sub::kBrains;
+                }
+            }
             if (LIKELY(!changed)) continue;
             for (u32 pi = 0; pi < np; ++pi) {
                 const u32 told = players_[pi].debug_told & changed;
                 if (!told || !tracker_.sees(pi, row)) continue;
                 if (told >> sub::kGoalSelectors & 1) tell_mind(pi, row, *m, sub::kGoalSelectors, true);
                 if (told >> sub::kEntityPaths & 1) tell_mind(pi, row, *m, sub::kEntityPaths, has_path);
+                if (told >> sub::kBrains & 1) tell_mind(pi, row, *m, sub::kBrains, true);
             }
         }
     }
@@ -754,8 +790,10 @@ bool Game::can_attack(u32, u32 target) const {
 // Mob.getTarget: "asValidTarget(target)" with every asking - one that is gone, dead, or has become somebody it
 // may not attack (a player who is given everything) is no target any more. kNone: none.
 u32 Game::target_of(u32 row, const ai::Mind& m) const {
-    if (LIKELY(m.target == 0)) return kNone;
-    const u32 target = ents_.resolve(m.target);
+    // (Of a class whose getTarget is getTargetFromBrain - a zoglin's: the one its brain is after.)
+    const u64 after = UNLIKELY(m.bits & ai::kHasBrain) ? brain_target(m) : m.target;
+    if (LIKELY(after == 0)) return kNone;
+    const u32 target = ents_.resolve(after);
     if (target == kNone || !can_attack(row, target)) return kNone;
     if (target < players_.size() && players_[target].instabuild()) return kNone;  // "player.isCreative() || isSpectator()"
     return target;
@@ -832,6 +870,7 @@ void Game::mob_swing(u32 row) {
 // (What it holds does not wear: ItemStack.postHurtEnemy is a player's.)
 bool Game::mob_attack(MobTick& t, u32 target) {
     if (t.type.classes & mobs::kClassCreeper) return true;  // Creeper.doHurtTarget: "return true" - its blow is its blast
+    if (t.type.classes & mobs::kClassZoglin) return zoglin_attack(t, target);  // (its own: server/mob_hoglins.cpp)
     const u32 slot = t.slot;
     const entity::Handle victim = ents_.handle(target);
     float damage = static_cast<float>(ents_.attrs.value(slot, attr::kAttackDamage));

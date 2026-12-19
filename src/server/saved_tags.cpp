@@ -1466,11 +1466,8 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         write_attributes_tag(row, w);  // AttributeMap.pack: the instances that exist by now
         write_effects_tag(row, w);     // "if (!activeEffects.isEmpty())"
         w.put_byte("FallFlying", 0);
-        w.begin_compound("Brain");
-        w.begin_compound("memories");
-        w.end_compound();
-        w.end_compound();
-        if (is_player) {  // EntityEquipment.CODEC: what is worn, by the slot's name; a player's is always written
+        write_brain_tag(row, w);  // Brain.pack: the memories it keeps (server/brains.cpp)
+        if (is_player) {          // EntityEquipment.CODEC: what is worn, by the slot's name; a player's is always written
             const Inventory& inv = players_[row].menu.inv;
             static constexpr struct {
                 u32 index;
@@ -1530,8 +1527,9 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         w.put_byte("IsChickenJockey", 0);
         w.put_int("EggLayTime", egg_time(row));
     }
-    write_monster_tag(row, w, true);  // ---- Zombie, Creeper
-    if (is_item) {                    // ---- ItemEntity
+    write_armadillo_tag(row, w, true);  // ---- Armadillo: its state, its scute
+    write_monster_tag(row, w, true);    // ---- Zombie, Creeper
+    if (is_item) {                      // ---- ItemEntity
         const u32 k = item_of_slot_[slot];
         const u64 age = std::min<u64>(entity_tick_ - item_age_from_[k], 32766);
         const u64 delay = item_pickup_[k] == kNever        ? record::kNeverPickUp

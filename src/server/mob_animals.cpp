@@ -220,9 +220,11 @@ void Game::set_in_love(u32 row, u32 pi) {
     entity_event(row, 18);
 }
 
-// PathfinderMob.isPanicking: a PanicGoal of it runs. (A brain's memory of it comes with the brains.)
+// PathfinderMob.isPanicking: its brain remembers that it does, or a PanicGoal of it runs.
 bool Game::panicking(u32 row) const {
     const ai::Mind* m = mind_of(ents_.slot[row]);
+    // "if (!brain.isBrainDead() && brain.hasMemoryValue(MemoryModuleType.IS_PANICKING)) return true"
+    if (m && UNLIKELY(m->bits & ai::kHasBrain) && brain_panicking(*m)) return true;
     if (!m || !m->running[0]) return false;
     const mobs::Mob& mob = mobs::kMobs[mobs::kMobOf[m->type]];
     for (u32 left = m->running[0]; left; left &= left - 1)
@@ -309,7 +311,8 @@ void Game::mob_ate(u32 row) {
 // Mob's constructor, of a type whose classes keep something (make_mind): a chicken's first egg is between five
 // and ten minutes away ("eggTime = random.nextInt(6000) + 6000").
 void Game::mob_made(ai::Mind& m) {
-    if (is_a(m, mobs::kClassMonster)) return monster_made(m);  // (server/mob_monsters.cpp)
+    if (is_a(m, mobs::kClassMonster)) return monster_made(m);      // (server/mob_monsters.cpp)
+    if (is_a(m, mobs::kClassArmadillo)) return armadillo_made(m);  // (server/mob_armadillo.cpp)
     if (!is_a(m, mobs::kClassChicken)) return;
     ChickenOwn& c = own<ChickenOwn>(m, mobs::kClassChicken);
     c.egg_at = kNever;
@@ -662,13 +665,22 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
         filled_result(pi, hand, ItemStack(it::kMilkBucket, 1));
         return Used::kSuccess;
     }
+    // ---- Armadillo.mobInteract: a brush; and one that hides takes nothing from a hand (server/mob_armadillo.cpp)
+    const bool armadillo = (mob.classes & mobs::kClassArmadillo) != 0;
+    if (armadillo)
+        if (const Used used = armadillo_interact(pi, row, hand, held); used != Used::kPass) return used;
+    // (playEatingSound: its sound variant's - an armadillo's is its class's.)
+    const auto eats = [&](u32 who) {
+        if (armadillo) return make_sound(who, gen::sound::kEntityArmadilloEat);
+        if (const mobs::SoundSet* set = sound_set(who); set && set->eat != mobs::kNoSound) make_sound(who, set->eat);
+    };
     // ---- Animal.mobInteract: its food - a grown one falls in love, a young one grows by a tenth of what it lacks
     if ((mob.classes & mobs::kClassAnimal) && !held.empty() && is_food(mob, item)) {
         const bool loving = love_time(row) > 0;
-        if (age == 0 && !loving) {  // "age == 0 && canFallInLove()"
+        if (age == 0 && !loving) {  // "age == 0 && canFallInLove()" (an armadillo that hides is not asked: above)
             consume(pi, hand);      // usePlayerItem (none of these foods leaves anything behind)
             set_in_love(row, pi);
-            if (const mobs::SoundSet* set = sound_set(row); set && set->eat != mobs::kNoSound) make_sound(row, set->eat);
+            eats(row);
             return Used::kSuccessServer;
         }
         if (can_age_up(row)) {
@@ -676,7 +688,7 @@ Game::Used Game::mob_interact(u32 pi, u32 row, u32 hand) {
             // "ageUp(getSpeedUpSecondsWhenFeeding(-age), true)": "(int) ((float) (ticksUntilAdult / 20) * 0.1f)"
             age_up(row, static_cast<i32>(static_cast<float>(-age / 20) * 0.1f), true);
             if ((row = ents_.by_slot(slot)) == kNone) return Used::kSuccess;
-            if (const mobs::SoundSet* set = sound_set(row); set && set->eat != mobs::kNoSound) make_sound(row, set->eat);
+            eats(row);
             return Used::kSuccess;
         }
     }
@@ -723,7 +735,10 @@ bool Game::has_own_tag(u32 row) const {
         return c.max_swell != 30 || c.radius != 3;
     }
     // (A husk's tracker - InWaterTime, DrownedConversionTime - and a skeleton's are always written: write_monster_tag.)
-    return m && ((m->bits & ai::kInLove) || is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassSkeleton));
+    // (...and an armadillo's scute_time; and what a brain keeps of its memories.)
+    return m && ((m->bits & ai::kInLove) ||
+                 is_a(*m, mobs::kClassChicken | mobs::kClassHusk | mobs::kClassSkeleton | mobs::kClassArmadillo) ||
+                 has_brain_tag(row));
 }
 
 }  // namespace server

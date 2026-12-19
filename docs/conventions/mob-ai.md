@@ -18,7 +18,7 @@ otherwise is changed here in the same commit, and what is done moves to `docs/st
   villager, warden, zoglin), 3 have neither (bat, ender dragon, giant).
 - **Both models stand on the same things**: `PathNavigation`, the controls (`MoveControl`, `LookControl`,
   `JumpControl`, `BodyRotationControl`), `Sensing`, `TargetingConditions`, `RandomPos`, and `Mob.serverAiStep`, which
-  runs both. So there is **one engine** (`src/ai`) and two things on top of it: goal rows, and later brains.
+  runs both. So there is **one engine** (`src/ai`) and two things on top of it: goal rows, and brains.
 - **What there is to port**: some 170 goal classes (about 70 in `ai.goal`, the rest inner classes of the mobs), some
   110 behaviours, 24 sensors, 115 memory types, 26 activities. A dozen goals are most of the rows - by how many
   mob types have one, roughly (read off the bytecode of every class of a chain, a row a subclass drops included):
@@ -33,13 +33,15 @@ A mob thinks as vanilla's does or not at all: a type has a mind when every class
 
 | Where | What |
 |---|---|
-| `src/ai/` | the engine, pure (`pathfinding.md` has its other files): `mind.hpp` (`Mind`: what `Mob` keeps that its AI reads and writes; `Self`: what it reads of its body), `selector.hpp` (`GoalSelector`'s algorithm), `control.*` (the four controls), `navigation.*`, `random_pos.*`, later `brain.*` (memories, a behaviour's status and time, sensors' turns) |
+| `src/ai/` | the engine, pure (`pathfinding.md` has its other files): `mind.hpp` (`Mind`: what `Mob` keeps that its AI reads and writes; `Self`: what it reads of its body), `selector.hpp` (`GoalSelector`'s algorithm), `control.*` (the four controls), `navigation.*`, `random_pos.*`, `brain.hpp` (`Brain.tick`: memories, a behaviour's status and time, a gate's draw, sensors' turns, activities - "The Brain") |
 | `src/server/mobs.cpp` | the game's side: `think` and `think_at_rest`, a mind made and ended with its entity, who is near, line of sight, despawning, the ambient sound, what an operator is shown - and `Mob`'s part of a fight: its target (`set_target`, `target_of`), whom it may attack, who hurt it, its reach, its blow (`mob_attack`), how hard a place is. Whose turn it is, is `tick_living`'s (server/physics.cpp) |
-| `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family (`goals_idle.cpp`: what is after nothing, and the table of every kind; `goals_animals.cpp`: breeding, a young one's following, a sheep's eating; `goals_target.cpp`: the target selector's - `TargetGoal` and the classes of it; `goals_attack.cpp`: melee, a creeper's swelling, a leap, a bow, keeping away, the sun); what a mob's classes keep behind its mind (`AnimalOwn`, `CreeperOwn` ...); later `behaviors_*.cpp` |
-| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`; `mob_monsters.cpp`: `Monster`, `Zombie`, `Husk`, `Creeper`, `Spider`, `AbstractSkeleton`, a `ConversionTracker`, and the sun on what is undead); an age is `ageable.cpp`'s |
+| `src/server/goals.hpp`, `goals_*.cpp` | a kind of goal as plain functions, by family (`goals_idle.cpp`: what is after nothing, and the table of every kind; `goals_animals.cpp`: breeding, a young one's following, a sheep's eating; `goals_target.cpp`: the target selector's - `TargetGoal` and the classes of it; `goals_attack.cpp`: melee, a creeper's swelling, a leap, a bow, keeping away, the sun); what a mob's classes keep behind its mind (`AnimalOwn`, `CreeperOwn` ...) |
+| `src/server/behaviors.hpp`, `behaviors_*.cpp`, `brains.cpp` | a kind of behaviour as plain functions, by family (`behaviors_core.cpp`: what moves and turns a mob, an animal's, and the table of every kind; `behaviors_fight.cpp`: a fight); `brains.cpp`: a brain made and ended with its mind, the engine's host, the sensors, position trackers, what `brains` tells an operator, what a brain saves |
+| `src/server/mob_<family>.cpp` | what a class does of its own - what it counts, what a player's hand does to it, what it is made as (`mob_animals.cpp`: `Animal`, `Sheep`, `Chicken`, `AbstractCow`, `MushroomCow`, `Pig`; `mob_monsters.cpp`: `Monster`, `Zombie`, `Husk`, `Creeper`, `Spider`, `AbstractSkeleton`, a `ConversionTracker`, and the sun on what is undead; `mob_armadillo.cpp`: `Armadillo` and the behaviours of `ArmadilloAi`; `mob_hoglins.cpp`: `Zoglin`, and `HoglinBase`'s blow and throw); an age is `ageable.cpp`'s |
 | `src/server/interact.cpp` | the right button on an entity: `handleInteract`, `Player.interactOn`, `Mob.interact` and what comes before a mob's own answer (a name tag, the egg of its kind), an item's `interactLivingEntity` (a dye) |
 | `tools/mcgen/gen_mobs.py` | path types, a state's, the maluses of a type (`pathfinding.md`); `PORTED_MOBS` and `GOALS`, each held to the bytecode -> `mobs.hpp`: rows, a bit a ported class (`kClass*`), and what a class says of itself - its food, its young, its sounds, how large a young one is. To come: `NAVIGATIONS`, `CONTROLS`, with the first mob that has one of its own |
-| `tools/vanilla/mob_probe.py` | the probe: `paths`, `walk`, `goals`, `idle`, `breed`, `farm`, `fight`; `mob_perf.py`, the comparison of speed, is not there |
+| `tools/mcgen/gen_brains.py` | a brain as tables, each entry held to the bytecode -> `mobs.hpp` too: `MEMORIES`, `SENSORS`, `BEHAVIORS` (a kind), `BRAINS` (a mob class's activities, their rows in the order `Brain.tick` walks them) |
+| `tools/vanilla/mob_probe.py` | the probe: `paths`, `walk`, `goals`, `idle`, `breed`, `farm`, `fight`, `brain`; `mob_perf.py`, the comparison of speed, is not there |
 
 ## The tick, in vanilla's order
 
@@ -62,7 +64,7 @@ think:                        LivingEntity.aiStep
   the two selectors             targets first. On the mob's even ticks ((tickCount + id) % 2 == 0, and its first):
                                 GoalSelector.tick; on the others: tickRunningGoals(false) - the goals that ask for every tick
   ai::nav_tick                  PathNavigation.tick
-  the class's step              customServerAiStep - a Brain ticks here (none is built)
+  the class's step              customServerAiStep - a Brain ticks here (Game::brain_tick), then the class's own
   ai::move_control, look_control, jump_control
 phys::living_move(steer)      the jump (jumpFromGround / jumpInLiquid, noJumpDelay), travel(xxa, yya, zza), applyEffectsFromBlocks
 ai::body_rotation             the tail of LivingEntity.tick: tickHeadTurn -> BodyRotationControl (a body's
@@ -361,25 +363,81 @@ How a class's own code is built (`mob_animals.cpp` is the model):
 
 ## The Brain
 
-Built after the goal mobs, on the same engine; to be read again when its turn comes. What is fixed now:
+A mob whose class makes a `Brain` has a mind like any other - the same navigation, controls and body - with no
+goal rows and a brain behind it. The armadillo and the zoglin were built first; the rest are entered as below.
 
-- **`Brain.tick`** (from the class's `customServerAiStep`): memories that have run out are forgotten, the sensors
-  tick, every stopped behaviour of an active activity tries to start, every running one ticks or stops. Then the
-  class picks its activity (`<Mob>Ai.updateActivity`).
+- **The engine is `src/ai/brain.hpp`**, pure, a port of `Brain`, `Behavior`, `OneShot`, `GateBehavior`,
+  `ShufflingList` and `DoNothing` (`gen_brains.PORTED` holds each to its digest). `ai::brain_tick` is `Brain.tick`:
+  memories that have run out are forgotten, the sensors whose turn it is look, every behaviour of an active
+  activity that does not run tries to start, every one that runs ticks or stops. The game is its host
+  (`BrainHost`, brains.cpp): what a kind's functions are, the draws, the time. Then the class picks its activity
+  (`<Mob>Ai.updateActivity`: `ai::set_active_to_first_valid` over the generated list) and does what is its own
+  (`Game::armadillo_step`, `zoglin_step`).
 - **The order is a table**: behaviours by priority (a `TreeMap`), within a priority by activity in a `HashMap`'s
-  order (`Activity.hashCode` is its name's: `java_hash_bucket`), within an activity as they were added. The
-  generator flattens that into one list of rows a type; a row runs when its activity's bit is set.
-- **A behaviour** is a goal's shape - start conditions, `start`, `canStillUse`, `tick`, `stop` - with its required
-  memories as rows, a duration drawn between its two bounds, and an end tick. A `OneShot` (the declarative ones)
-  is a start that never runs on. `GateBehavior` / `RunOne` are rows with children and `ShufflingList`'s draw.
-- **Memories** are slots by a dense index a type (at most 64: a word says which are present), a value of the
-  kind its type has (a flag, a number, a handle, a position, a list in the brain's own arena) and a time to live
-  that counts down. **Sensors** have a rate (20 ticks, unless the class says another) and a first delay drawn
-  below it.
-- A brain is a side table of its own beside the mind (`Game::brains_`): few mobs have one. What a brain saves
-  (`Brain.Packed`: the memories that have a codec) is its mob's tag.
-- The steps of a brain to the engine are two behaviours: `MoveToTargetSink` (the `WALK_TARGET` memory to the
-  navigation) and `LookAtTargetSink`.
+  order (`Activity.hashCode` is its name's: `kActivityBucket`), within an activity as they were added.
+  `gen_brains.py` flattens that into one list of rows a brain (`kBehaviorRows`); a row runs when its activity's
+  bit is set. Nothing of a brain is worked out at run time - which memory types it registers neither.
+- **A behaviour is a row and a kind.** The row (`gen_brains.BRAINS`) is the expression that makes it, as the
+  bytecode has it - `generate` compares the line of every activity - and what the port reads of it (`f`, `n`,
+  `duration`, `memory`, `type`, `pre`, `finder`). The kind (`BEHAVIORS`, `kBehavior*`) is its class, by shape:
+  `behavior` (a class of `Behavior`: `can_start`, `start`, `can_still_use`, `tick`, `stop` in `kBehaviorOps`, a
+  duration drawn between its two bounds, an end tick), `oneshot` (`BehaviorBuilder.create`: its memory conditions
+  as rows of `kConditions`, then one `trigger` - started and stopped in a tick), `nothing` (`DoNothing`), `gate`
+  (`GateBehavior`, `RunOne`: its children are the rows behind it, drawn as `ShufflingList` draws - a float a
+  child, kept sorted). What `BehaviorBuilder.triggerIf` asks first is the row's `pre` (`PREDICATES`). A behaviour
+  that keeps something keeps it in the brain's bytes (`MoveToTargetState`, `BallUpState`: its size in the row).
+- **Memories** are slots by a dense index a brain (at most 64: a word says which are present), a value of the kind
+  its type has (`gen_brains.MEMORIES`: a flag, a number, a time, an entity's handle, a position tracker, a walk
+  target, a damage source, a list of handles in the brain's own arena, the path's presence) and a time to live
+  that counts down (`Long.MAX_VALUE` for one that stays - and for one that is absent, which is why "more than 75
+  ticks left" holds of a memory that is not there). A handle that no longer resolves reads as vanilla's dead
+  entity does to the behaviour that asks. **Sensors** (`SENSORS`, `Behaviors::sense`) have a rate (20 ticks unless
+  the class says another) and a first delay drawn below it; the range their `TargetingConditions` look to is one for every mob in
+  the game - the `FOLLOW_RANGE` of whichever mob's sensor looked last (`Game::sensor_range_`), as vanilla's static
+  conditions are.
+- **Where it is kept**: the `ai::Brain` record lies in the mind's bytes, behind what its classes keep
+  (`own_offset(classes)`) and before the goal rows' states (there are none); `Mind::flags & kHasBrain` says so.
+  `Game::make_brain` / `end_brain` with the mind. A mob with a brain asks it where a goal mob asks its goals:
+  `target_of` (`Mob.getTargetFromBrain`: `ATTACK_TARGET`), `panicking` (`IS_PANICKING`), the ambient sound.
+- **The steps of a brain to the engine are two behaviours**: `MoveToTargetSink` (the `WALK_TARGET` memory to the
+  navigation, `ai::nav_create_path` / `nav_move_to`) and `LookAtTargetSink` (the look control). A behaviour sets
+  memories; it does not steer.
+- **Draws** come from the game's one generator, in the form and the place vanilla has them (a gate's shuffle, a
+  duration, a sensor's first delay): what a draw decides is not the same number as on a vanilla server, and is
+  compared as "did it happen".
+- **What a brain saves** (`Brain.Packed`: the memories that have a codec - `kMemorySaved`) is the `Brain` compound
+  of its mob's tag: `write_brain_tag` / `read_brain_tag` / `load_brain`, in the three places a class's own keys
+  are written and read.
+- **What an operator is told** (`brains`: `DebugBrainDump`, `Game::brain_dump`, the layout `cb::DebugBrain`): the
+  name a debug screen gives an entity (`DebugEntityNameGenerator`: two words of its UUID's hash), its health, the
+  active activities, the behaviours that run by their class's simple name (a gate as `RunOne: [child]`, an
+  anonymous class as nothing), a line a memory, sorted - `-` for an empty one, ` (ttl: <game time>)` for one that
+  runs out. The dump is built for every brain mob somebody sees while somebody asks, and told when its hash
+  changes. Left as they are: a subscriber who comes is told a dump made then (vanilla: the last one told), and a
+  damage source that is no entity's reads `DamageSource` (vanilla prints an object's address).
+
+### Entering a mob with a Brain
+
+"Entering a mob" below holds; in place of its step 3:
+
+1. **Read `makeBrain`, the provider and the `<Mob>Ai` class** (`mcgen.py pseudo`): the sensors in the provider's
+   order, every `init*Activity`, `updateActivity`, and each behaviour class a row names.
+2. **A memory type that is new**: `gen_brains.MEMORIES`, by the kind of its value. **A sensor that is new**:
+   `SENSORS` with its digest, its function in `Behaviors::sense` (brains.cpp).
+3. **A kind of behaviour that is new**: its class's methods as functions (`behaviors_<family>.cpp`, or the mob's
+   own file for an inner class of its `Ai`), declared in `struct Behaviors` (behaviors.hpp), a row of
+   `kBehaviorOps` and the `static_assert` under it, entered in `gen_brains.BEHAVIORS` with its shape, its
+   `requires` in the order the class asks, its duration, and the digest `generate` names. A one-shot returns what
+   its trigger returns; a behaviour that may remove or make an entity reads its row again by slot.
+4. **The brain**: an entry of `gen_brains.BRAINS` - the rows as the bytecode has them, `update` - and the class
+   in `gen_mobs.PORTED_MOBS` with `brain`, every declared method with its word.
+5. **Its own step** after `brain_tick` (`Game::brain_tick` calls it by class), and the hooks a brain needs of the
+   rest of the game: what a hit sets (`HURT_BY` is the sensor's, an `ATTACK_TARGET` of who hurt it is the
+   class's `hurtServer`), what its body may not do while it is in a state (`turn_body`, `self_of`).
+6. **Compared** in the probe's `brain` part: the dump after each thing done to it - activities, the behaviours
+   that run, the memories a step names, with names put as who they are to the step - and a walk tick by tick
+   where a behaviour sets the walk target (a mob that stood, `MOVEMENT_SPEED` nought, until it wanted to go:
+   its walk is the same walk on both servers, to the bit).
 
 ## What is shown, and kept
 
@@ -387,7 +445,7 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
 - **To an operator who asks** (`debug_subscription_request`, `ServerDebugSubscribers.hasRequiredPermissions`): what
   vanilla tells (`Game::tell_minds`, behind the entities' ticks, in a game that stands too) - `goal_selectors`
   (every goal of the goal selector: priority, whether it runs, the class's simple name - so a row carries that
-  name), `entity_paths` (`pathfinding.md`); `brains` with brains. A value is told when it is not the one last
+  name), `entity_paths` (`pathfinding.md`); `brains` of a mob that has one ("The Brain"). A value is told when it is not the one last
   told (`TrackingDebugSynchronizer.ValueSource`), to whoever sees the entity and has asked; an entity is
   registered anew - and told again - when a player comes to see it, and no more once one stops seeing it
   (vanilla's `registerEntity` / `dropEntity`, read off the count of who sees it: one who leaves as another comes
@@ -433,8 +491,20 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   are shown in, a skeleton in powder snow - how far it has counted, the tick it shakes in and the tick it is a stray,
   where, with what -, a bogged shorn twice; a wither skeleton: its goals, what a command makes it with nothing said
   (its sword, its hit), its walk to the hit and the wither it gives, its burning arrows, a piglin it is after, the
-  sun; a parched: its goals, its arrows). All seven parts: 0 steps differ (2026-12-13) but for the paths of the mobs that do not think
-  yet (a horse, an iron golem).
+  sun; a parched: its goals, its arrows), `brain` (what `brains` tells of a mob with a Brain after each thing done
+  to it - the activities, the behaviours that run, the memories a step names: an armadillo with nobody about, led by
+  what it eats and the way it comes tick by tick, with something undead beside it - the tick it rolls up in to the
+  tick it is scared, a peek, the tick it unrolls in to the tick it is itself -, hit by a sword twice, in fire, two fed
+  and their young one, a brush; a zoglin with nobody it may attack, a player it may - the sound, its arms, the hit -
+  and its walk there tick by tick to the hit, the player given everything, a creeper and a cow, a baby, one that is
+  hit: 18 steps, 0 differ, 2026-12-19). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
+  mobs that do not think yet (a horse, an iron golem).
+- **...of a brain.** A dump names entities: a step puts the names it knows as who they are to it (`A`, `B`, `the
+  cow` - the name `debug_name` makes of the UUID the client was shown) and says apart whether the mob's own name is
+  the one its UUID makes. A memory that runs out is told with the game time it runs out at: left out. When a sensor
+  has its turn is drawn (a first delay below its rate), so a step waits for what must come within the rate and a
+  little, and says whether it came; which of two parents has the young one is drawn too (the other is a tick
+  younger as a parent, or not). A walk is exact from the tick the mob is given its speed back.
 - **What a probe must not take for a difference.** This server hands an entity the id of one that is gone, a
   vanilla server never: what is new is what was shown since a mark (`Watcher.added`), not an id unseen - and one that
   is gone may be another by the same id in the same tick (two husks that become zombies together: the second zombie
@@ -471,7 +541,9 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
 - **Unit** (`tests/unit/mind_test.cpp`): the selector over scripted goals (priorities, flags, a goal that may not
   be interrupted, a disabled flag, a stopped goal's flag held until the next look, a row that is left out), the
   head and the body's arithmetic, `random_pos` against its draws, a navigation that keeps the path it has;
-  `ai::slow::` beside every shortcut.
+  `ai::slow::` beside every shortcut. `tests/unit/brain_test.cpp`: the engine over a scripted brain - made idle with
+  its sensors' turns spread, memories kept and run out, a behaviour that runs for its time, a one-shot asked every
+  tick, activities that choose what starts, a gate that runs one of its children.
 - **Scenarios** (run.py, "mobs that think"): they freeze the game and count ticks - a cow comes to wheat and
   stands, and an operator is told its goals and its path; a mob whose tag says `NoAI` hangs where it is put; a
   cow in deep water keeps itself up, one that is hit runs; a herd strolls, looks and is heard; two cows that
@@ -486,7 +558,10 @@ Built after the goal mobs, on the same engine; to be read again when its turn co
   spider's bite poisons by the difficulty, and it is made as nothing (`a_cave_spider_poisons`); a stray's and a
   bogged's arrows, a skeleton that freezes into a stray on the tick, a bogged's mushrooms (`strays_and_boggeds`); a wither skeleton's
   sword, hit and burning arrows, a parched's weakening ones (`wither_skeletons_and_the_parched`); a skeleton draws and shoots,
-  and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; `--slow`: a herd
+  and has the goal of what it holds (`a_skeleton_shoots`); `monsters_are_kept`; an armadillo is told as its Brain
+  has it, comes to a spider eye, breeds, gives a scute to a brush (`an_armadillo_thinks_with_a_brain`), rolls up at
+  a sprint and at a hit, unrolls, runs from fire (`an_armadillo_rolls_up`); a zoglin fights a survivor and a cow,
+  lets a creeper and a creative player be, a baby (`a_zoglin_fights`); `brains_are_kept`; `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
   (`Tracker.AMonsterIsShownAsWhatItsClassSays`), what shears and a hen give
@@ -533,7 +608,14 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
    zombie's reinforcements and doors (`BreakDoorGoal`: a row that comes and goes),
    `SpearUseGoal`, `MoveThroughVillageGoal`, `RemoveBlockGoal`.
-7. **Brains**: the engine, then its mobs from the simplest; villagers and the warden are areas of their own.
+7. **Brains**: *the engine and the two first mobs are done* - `ai/brain.hpp`, `gen_brains.py`, the sensors, 22
+   kinds of behaviour, `brains` told to an operator, a brain's memories in its tag; the armadillo (an animal's
+   brain: idle, tempted, in love, a young one's following, panic, and its own - rolling up, the scute, the brush)
+   and the zoglin (a fight: `StartAttacking`, the walk to its target, `MeleeAttack`, `HoglinBase`'s blow and
+   throw) - each "in part": `gen_mobs.PORTED_MOBS` has every method with its word. *To do*: the other 19, from
+   the simplest ("Entering a mob with a Brain") - the hoglin (the zoglin's family, with `Animal`), the camel and
+   the sniffer, the goat and the frog (jumps: `LongJumpToRandomPos`), the axolotl and the tadpole (water), the
+   piglins (items, anger); villagers and the warden are areas of their own.
 
 ## Entering a mob
 

@@ -10,6 +10,7 @@
 // (mob-ai.md, "What a goal may do"), and after what may make or remove an entity asks for its row again.
 #pragma once
 
+#include "ai/brain.hpp"
 #include "ai/navigation.hpp"
 #include "ai/random_pos.hpp"
 #include "ai/selector.hpp"
@@ -33,6 +34,9 @@ struct Game::MobTick {
     // Sensing: whom it was last asked whether it sees, by slot, and the answer - for this tick (Game::sees).
     u32 seen_slot = ~0u;
     bool seen = false;
+    // Its Brain, of a mob whose class makes one (server/behaviors.hpp), and the rows it is of.
+    ai::Brain* brain = nullptr;
+    const ai::BrainDef* def = nullptr;
     // RandomSource of the mob: the game's generator, in the form vanilla draws.
     u32 next_int(u32 bound) { return g.random_int(bound); }
     float next_float() { return g.random_float(); }
@@ -126,16 +130,21 @@ struct ConversionOwn {
     i32 affliction;  // afflictionTime: the ticks it has been afflicted for; -1 after a tick that it was not
     i32 conversion;  // conversionTime: what is left of the conversion, while it converts
 };
+struct ArmadilloOwn {    // Armadillo
+    i32 scute_time;      // scuteTime: the ticks of its mind until it sheds a scute
+    i32 in_state_ticks;  // inStateTicks: the ticks it has had since ARMADILLO_STATE last changed (Cold::state has that)
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
 };
 inline constexpr OwnState kOwnStates[] = {
-    {mobs::kClassAgeableMob, sizeof(AgeableOwn)}, {mobs::kClassAnimal, sizeof(AnimalOwn)},
-    {mobs::kClassChicken, sizeof(ChickenOwn)},    {mobs::kClassZombie, sizeof(ConversionOwn)},
-    {mobs::kClassCreeper, sizeof(CreeperOwn)},    {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
-    {mobs::kClassSkeleton, sizeof(ConversionOwn)}};
-// Where a class's state is behind a mind of a type of these classes; with no class: where the rows' states begin.
+    {mobs::kClassAgeableMob, sizeof(AgeableOwn)},  {mobs::kClassAnimal, sizeof(AnimalOwn)},
+    {mobs::kClassChicken, sizeof(ChickenOwn)},     {mobs::kClassZombie, sizeof(ConversionOwn)},
+    {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
+    {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)}};
+// Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
+// class makes one, and behind that the rows' states (Layout: server/mobs.cpp).
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
     u32 at = 0;
     for (const OwnState& s : kOwnStates) {
@@ -179,6 +188,7 @@ struct Goals {
     static bool float_can_use(T& t, const Row& row, void* state);
     static void float_tick(T& t, const Row& row, void* state);
     static void float_made(ai::Mind& mind, const Row& row);
+    static bool look_for_water(T& t, bool wide, proto::BlockPos& found);
     static bool panic_can_use(T& t, const Row& row, void* state);
     static bool panic_can_continue(T& t, const Row& row, void* state);
     static void panic_start(T& t, const Row& row, void* state);

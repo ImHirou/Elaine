@@ -151,6 +151,8 @@ MOBS_PART = {
     "bogged": "Shoots more slowly than a skeleton, and its arrows poison; shears take two mushrooms off it. Spawns with a bare bow.",
     "parched": "Shoots more slowly than a skeleton, and its arrows weaken; weakness does nothing to it. Spawns with a bare bow.",
     "wither_skeleton": "Hunts players, golems and piglins with a stone sword; what it hits withers, what it shoots burns. Picks nothing up yet.",
+    "armadillo": "Strolls, follows spider eyes, breeds, sheds scutes and gives one to a brush; rolls up when something undead, a sprinting player or whoever hit it is near. Cannot be leashed yet.",
+    "zoglin": "Attacks everything alive but creepers and its own kind, and throws what it hits; a baby is small and weak. No hoglin becomes one yet.",
 }
 
 
@@ -523,6 +525,8 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-19", "Mobs", "The first mobs that think with a Brain: armadillos roll up when scared, follow spider eyes and "
+     "shed scutes; zoglins attack whatever lives.", "area.html?a=mobs"),
     ("2026-12-17", "Commands", "/version, /swing, /rotate, /spectate, /transfer and /setidletimeout - and players who do "
      "nothing for player-idle-timeout minutes are thrown out.", "commands.html"),
     ("2026-12-14", "Mobs", "Wither skeletons and the parched: a sword that withers, arrows that burn and that weaken.",

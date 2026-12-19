@@ -280,6 +280,8 @@ u32 monster_data(u32 type, u16 monster) {
         if (monster & cold::kConverting) mask |= bit_of(ed::skeleton::kStrayConversion);
     } else if (classes & mobs::kClassBogged) {
         if (monster & cold::kSheared) mask |= bit_of(ed::bogged::kSheared);
+    } else if (classes & mobs::kClassZoglin) {
+        if (monster & cold::kBabyZombie) mask |= bit_of(ed::zoglin::kBaby);
     }
     return mask;
 }
@@ -327,6 +329,7 @@ u32 Tracker::non_default(u32 e) const {
                 if (c->sound && v.sound_data != kNoData && c->sound - 1u != v.sound_standard) mask |= bit_of(v.sound_data);
                 if (c->wool && s_.type[e] == entity_type::kSheep) mask |= bit_of(ed::sheep::kWool);
             }
+            if (c->state && s_.type[e] == entity_type::kArmadillo) mask |= bit_of(ed::armadillo::kArmadilloState);
         }
     }
     if (UNLIKELY(!s_.effects.particles(s_.slot[e]).empty())) mask |= bit_of(ed::living_entity::kEffectParticles);
@@ -414,10 +417,10 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                                     ((c->monster & cold::kAggressive) ? 4 : 0)));
             // A monster's own, by its class (their accessors begin where Mob's end): a zombie that is a baby, or
             // shakes; a creeper's swelling - 1 or -1 -, charge and fuse; a spider at a wall; a skeleton that shakes; a
-            // bogged that is shorn.
+            // bogged that is shorn; a zoglin that is a baby.
             if (const u32 classes = classes_of(s_.type[e]);
                 UNLIKELY(classes & (mobs::kClassZombie | mobs::kClassCreeper | mobs::kClassSpider | mobs::kClassSkeleton |
-                                    mobs::kClassBogged))) {
+                                    mobs::kClassBogged | mobs::kClassZoglin))) {
                 if (classes & mobs::kClassZombie) {
                     if (mask & bit_of(ed::zombie::kBaby))
                         p = cb::put_entity_bool(p, ed::zombie::kBaby, (c->monster & cold::kBabyZombie) != 0);
@@ -437,8 +440,11 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
                 } else if (classes & mobs::kClassSkeleton) {
                     if (mask & bit_of(ed::skeleton::kStrayConversion))
                         p = cb::put_entity_bool(p, ed::skeleton::kStrayConversion, (c->monster & cold::kConverting) != 0);
-                } else if (mask & bit_of(ed::bogged::kSheared)) {
-                    p = cb::put_entity_bool(p, ed::bogged::kSheared, (c->monster & cold::kSheared) != 0);
+                } else if (classes & mobs::kClassBogged) {
+                    if (mask & bit_of(ed::bogged::kSheared))
+                        p = cb::put_entity_bool(p, ed::bogged::kSheared, (c->monster & cold::kSheared) != 0);
+                } else if (mask & bit_of(ed::zoglin::kBaby)) {
+                    p = cb::put_entity_bool(p, ed::zoglin::kBaby, (c->monster & cold::kBabyZombie) != 0);
                 }
                 return p;
             }
@@ -457,6 +463,9 @@ u8* Tracker::put_data(u8* p, u32 e, u32 mask) const {
             }
             if ((mask & bit_of(ed::sheep::kWool)) && s_.type[e] == entity_type::kSheep)
                 p = cb::put_entity_byte(p, ed::sheep::kWool, c->wool);
+            // An armadillo's state: an id (Armadillo.ArmadilloState.STREAM_CODEC: ByteBufCodecs.idMapper).
+            if ((mask & bit_of(ed::armadillo::kArmadilloState)) && s_.type[e] == entity_type::kArmadillo)
+                p = cb::put_entity_varint(p, ed::armadillo::kArmadilloState, ed::serializer::kArmadilloState, c->state);
             return p;
         }
     }

@@ -192,7 +192,10 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
 
 Game::~Game() {
     for (base::ByteBuf* b : out_) delete b;
-    for (ai::Mind* m : minds_) ai::nav_stop(m->nav, path_pool_);
+    for (ai::Mind* m : minds_) {
+        ai::nav_stop(m->nav, path_pool_);
+        end_brain(*m);  // (what its lists hold is the heap's)
+    }
     for (u8* block : mind_blocks_) base::aligned_delete(block);
 }
 

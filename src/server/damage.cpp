@@ -111,6 +111,9 @@ u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {
     if (row < players_.size()) return death ? e.death : dmg::kEffectSound[source.kind().effects];
     // A cow's, a pig's, a chicken's: its sound variant's (AbstractCow.getHurtSound: "getSoundSet().hurtSound()").
     if (const proto::gen::mobs::SoundSet* set = sound_set(row); UNLIKELY(set != nullptr)) return death ? set->death : set->hurt;
+    // Armadillo.getHurtSound: "isScared() ? SoundEvents.ARMADILLO_HURT_REDUCED : SoundEvents.ARMADILLO_HURT"
+    if (UNLIKELY(type == entity_type::kArmadillo) && !death && ents_.state(row) != 0)
+        return gen::sound::kEntityArmadilloHurtReduced;
     bool wet = false;
     if (e.hurt_wet != e.hurt || e.death_wet != e.death) {
         const u32 slot = ents_.slot[row];
@@ -322,6 +325,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
         return hurt_item(row, source, damage);
     }
     if (type == entity_type::kArmorStand) return hurt_armor_stand(row, source, damage);
+    // Armadillo.hurtServer, before LivingEntity's: what one that hides takes of a hit.
+    if (UNLIKELY(type == entity_type::kArmadillo)) damage = armadillo_damage(row, damage);
     const u32 np = static_cast<u32>(players_.size());
     const bool player = row < np;
     // LivingEntity.isInvulnerableTo: "isInvulnerableToBase(source) || EnchantmentHelper.isImmuneToDamage(...)"
@@ -373,7 +378,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     // What nothing ticks has its counters looked at beside the others' ticks from here on.
     if (!player && was_at_rest && movers_[slot].kind == gp::kMoverNone) vitals_pending_.push_back(ents_.handle(row));
     actually_hurt(row, source, taken.amount);
-    hurt_by_mob(row, source);  // resolveMobResponsibleForDamage
+    if (UNLIKELY(type == entity_type::kArmadillo)) armadillo_hurt(row, source);  // Armadillo.actuallyHurt, behind it
+    hurt_by_mob(row, source);                                                    // resolveMobResponsibleForDamage
     // resolvePlayerResponsibleForDamage: a player's hit is remembered for a hundred ticks.
     if (const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause); by != kNone && by < np) {
         entity::Vitals& v = vitals_of(row);
@@ -426,6 +432,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (!blocked || damage > 0.0f) {
         entity::Vitals& v = vitals_of(row);
         v.has_last_damage = true, v.last_damage_type = source.type, v.last_damage_stamp = time_;
+        const u32 by = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
+        v.last_damage_by = by == kNone ? 0 : ents_.handle(by);
     }
     if (dead_or_dying(row)) {
         // "if (!checkTotemDeathProtection(source)) { if (flag) makeSound(getDeathSound()); die(source); }"
@@ -446,6 +454,8 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     const bool success = !blocked || damage > 0.0f;  // (a hit that was kept off whole is none to whoever dealt it)
     // "for (MobEffectInstance effect : getActiveEffects()) effect.onMobHurt(level, this, source, damage)"
     if (UNLIKELY(success && ents_.effects.any(slot)) && (row = ents_.by_slot(slot)) != kNone) on_mob_hurt(row);
+    // Zoglin.hurtServer, behind LivingEntity's: of a hit that came through, who dealt it.
+    if (UNLIKELY(success && type == entity_type::kZoglin) && (row = ents_.by_slot(slot)) != kNone) zoglin_hurt(row, source);
     return success;
 }
 
@@ -496,7 +506,12 @@ float Game::apply_item_blocking(u32 pi, const DamageSource& source, float damage
     }
     if (kept_off > 0.0f && !source.is(dmg::kTagIsProjectile) && direct != kNone && living(direct)) {
         // LivingEntity.blockedByItem: "defender.knockback(0.5, defender.getX() - getX(), defender.getZ() - getZ())"
-        if (!(kept_off >= damage)) knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
+        // (Zoglin.blockedByItem is its own: "if (!isBaby()) HoglinBase.throwTarget(this, defender)".)
+        if (UNLIKELY(ents_.type[direct] == entity_type::kZoglin)) {
+            if (!baby_zombie(direct)) hoglin_throw(direct, pi);
+        } else if (!(kept_off >= damage)) {
+            knockback(pi, 0.5, ents_.x[pi] - ents_.x[direct], ents_.z[pi] - ents_.z[direct]);
+        }
         // Player.blockUsingItem: what the attacker's weapon says of blocking (LivingEntity.getSecondsToDisableBlocking:
         // the WEAPON of the stack it holds).
         const float seconds = item::weapon_of(equipment(direct, item::equip::kMainhand)).disables_blocking;
