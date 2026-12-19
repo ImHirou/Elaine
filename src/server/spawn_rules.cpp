@@ -141,7 +141,8 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     const auto bright = [&] { return raw_brightness(pos, 0) > 8; };
     // Mob.checkMobSpawnRules: a spawner asks nothing of the block.
     const auto mob = [&] { return spawner || valid_spawn(below, type); };
-    // Monster.checkMonsterSpawnRules: not in peace, dark enough (only a trial spawner does not ask), and a mob's.
+    // Monster.checkMonsterSpawnRules: dark enough (only a trial spawner does not ask), and a mob's. (Peace is not
+    // its question - check_spawn_rules has asked by now - and is asked again here, to no effect.)
     const auto monster = [&] { return !peaceful && dark_enough_to_spawn(pos) && mob(); };
     const auto water_at = [&](i32 y) {
         return (world::fluid::kFlags[world::fluid_of(world_.block(pos.x, y, pos.z))] & world::fluid::kInWater) != 0;

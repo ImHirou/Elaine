@@ -160,7 +160,7 @@ void Game::monster_loaded(u32 row, const MonsterTag& tag) {
     if (is_a(*m, mobs::kClassAbstractSkeleton)) reassess_weapon(row);
 }
 
-// Zombie and Creeper.addAdditionalSaveData. `all`: every key, as a vanilla server writes them (what `/data get`
+// Zombie, Creeper, Skeleton and Bogged.addAdditionalSaveData. `all`: every key, as a vanilla server writes them (what `/data get`
 // shows); else only what is not what the type is made as (a chunk's bytes - where a husk's tracker is always
 // written: what it reads back without one is not what it was).
 void Game::write_monster_tag(u32 row, nbt::Writer& w, bool all) const {

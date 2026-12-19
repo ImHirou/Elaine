@@ -534,7 +534,7 @@ bool Game::place_block(u32 pi, const sb::UseItemOn& u, const ItemStack& held, bo
     // (A stack without a patch has its item's components all the same: a decorated pot's four bricks.)
     if ((held.has_patch() || placed.kind == gen::block_kind::kDecoratedPot) &&
         world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
-        apply_item_to_block(at, held);
+        apply_item_to_block(at, held, pi);
     if (world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state)) {  // setPlacedBy
         if (sign_kind(placed.kind)) sign_placed(pi, at);
         // WitherSkullBlock.setPlacedBy: the third skull on a T of soul sand is a wither (server/golems.cpp).

@@ -509,7 +509,9 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep) {
         entity::Cold& to = ents_.make_cold(made);
         from = ents_.cold(row);  // (a cold record that is made may move the others)
         to.name = from->name, to.data = from->data, to.tags = from->tags;
-        to.absorption = from->absorption, to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
+        // ("to.setAbsorptionAmount(from.getAbsorptionAmount())" comes before the effects and is clamped to what the
+        // new mob may hold, which is nothing yet: what it has is what its absorption effect gave it above, in full.)
+        to.forced_age = from->forced_age, to.portal_cooldown = from->portal_cooldown;
         to.bits |= from->bits & (cold::kNameVisible | cold::kSilent | cold::kInvulnerable | cold::kNoAi | cold::kPersistent |
                                  cold::kLeftHanded | (keep ? cold::kPickUpLoot : 0));
         if (!to.name.empty()) ents_.dirty[made] |= 1u << ed::entity::kCustomName;

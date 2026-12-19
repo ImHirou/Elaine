@@ -389,15 +389,16 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
     bool made = false;
     // (What it makes next is the same object through all its tries: nothing in them changes it.)
     const Data* next = &spawner_next(s, pos);
+    // ...so its tag is read once for them all, into what is kept between ticks (spawner_bytes_).
+    base::ByteBuf& bytes = spawner_bytes_;
+    nbt::Doc& doc = spawner_doc_;
+    const bool parsed = next->type != ~0u && parse_entity(*next, bytes, doc);
     for (i32 c = 0; c < s.count; ++c) {
         if (next->type == ~0u) {  // EntityType.by: no type
             spawner_delay(s, pos);
             return;
         }
         const u32 type = next->type;
-        base::ByteBuf bytes;
-        nbt::Doc doc;
-        const bool parsed = parse_entity(*next, bytes, doc);
         // where: its tag's "Pos" (Vec3.CODEC: three numbers), or a place drawn about the spawner
         double x, y, z;
         bool placed = false;
@@ -409,6 +410,13 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
                     if (e.numeric()) v[n++] = e.as_double();
                 if (n == 3) x = v[0], y = v[1], z = v[2], placed = true;
             }
+        }
+        // A place a tag names is anywhere a double can be, and what follows counts cells from it. Vanilla has no
+        // such test (its Mth.floor saturates, its loops stop); a mob outside the world (Level.isInSpawnableBounds,
+        // as /summon asks) is one that cannot be made here, and the spawner waits again.
+        if (placed && !(std::abs(x) < 30000000.0 && std::abs(z) < 30000000.0 && std::abs(y) < 20000000.0)) {
+            spawner_delay(s, pos);
+            return;
         }
         if (!placed) {
             const double r = static_cast<double>(s.range);

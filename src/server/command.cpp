@@ -684,7 +684,8 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
         case Type::kSwingAnimation: {  // SwingAnimationArgument.parse: SwingAnimationType.byName, the error behind the word
             const std::string_view name = read_unquoted(r);
             namespace sa = proto::gen::swing_animation;
-            // (byName knows all three; the argument suggests whack and stab alone - SwingAnimationArgument.VALUES.)
+            // (byName knows all three, and all three are suggested - SwingAnimationArgument.VALUES; whack and stab alone
+            // are its EXAMPLES.)
             const i32 type = name == "none"    ? static_cast<i32>(sa::kNone)
                              : name == "whack" ? static_cast<i32>(sa::kWhack)
                              : name == "stab"  ? static_cast<i32>(sa::kStab)

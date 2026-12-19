@@ -862,7 +862,7 @@ bool Game::can_apply_item_to_block(u32 block, const ItemStack& stack) {
            can_load_block_entity(block, doc.root(), why);
 }
 
-void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
+void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack, u32 placer) {
     namespace comp = item::component;
     using State = item::Patches::State;
     // ---- updateBlockStateFromTag: BlockItemStateProperties.apply - the properties the block has, set to the values they have
@@ -894,7 +894,13 @@ void Game::apply_item_to_block(BlockPos pos, const ItemStack& stack) {
     bool changed = false;
     std::string why;
     // ---- updateCustomBlockEntityTag: TypedEntityData.loadInto - what it saves, with the item's tag put over it
-    if (const item::Patches::Found data = item::effective(stack, comp::kBlockEntityData); data.state == State::kSet) {
+    // "if (type.onlyOpCanSetNbt() && (player == null || !player.canUseGameMasterBlocks())) return false":
+    // BlockEntityTypes.OP_ONLY_CUSTOM_DATA - a sign's click runs a command, a spawner makes what its tag says. (No
+    // player: a dispenser.)
+    const bool op_only = sign_kind(kind) || kind == block_kind::kLectern || kind == block_kind::kCommandBlock ||
+                         kind == block_kind::kSpawner;  // (TRIAL_SPAWNER: no such block here yet)
+    const bool may_set = !op_only || (placer != kNone && game_master(placer));
+    if (const item::Patches::Found data = item::effective(stack, comp::kBlockEntityData); data.state == State::kSet && may_set) {
         proto::Reader r(data.value);
         nbt::Doc over, now;
         base::ByteBuf saved, merged;

@@ -259,6 +259,16 @@ void Game::hive_from_stack(BlockPos pos, const ItemStack& stack) {
     hive_fire_near(pos);
 }
 
+namespace {
+
+// A bee leaves by itself only if it could come back: its type has a mind (the user's call - see release_bee).
+bool comes_back(u32 type) { return type < entity_type::kCount && gen::mobs::kMobOf[type] != gen::mobs::kNoMob; }
+
+// Java's int arithmetic: the sum wraps where C++'s is undefined.
+i32 wrapping(i32 a, i64 b) { return static_cast<i32>(static_cast<u32>(a) + static_cast<u32>(b)); }
+
+}  // namespace
+
 // ---------------------------------------------------------------------------- bees that leave
 
 // BeehiveBlockEntity.releaseOccupant: one bee out of the hive - or not, and it stays in.
@@ -267,7 +277,7 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
     if (why != BeeRelease::kEmergency) {
         // "environmentAttributes BEES_STAY_IN_HIVE" (night, rain): not here - and a bee whose type has no mind stays in
         // too, for it could not come back (the user's call).
-        if (bee.type >= entity_type::kCount || gen::mobs::kMobOf[bee.type] == gen::mobs::kNoMob) return false;
+        if (!comes_back(bee.type)) return false;
     }
     const u32 facing = facing_of(state);
     const BlockPos front{pos.x + world::kStepX[facing], pos.y, pos.z + world::kStepZ[facing]};
@@ -283,7 +293,9 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
     const bool locked = tag.get("AgeLocked").numeric() && tag.get("AgeLocked").as_int() != 0;
     i32 age = tag_int(tag, "Age", 0);
     const i32 love = tag_int(tag, "InLove", 0);
-    if (is_bee && !locked) age = age < 0 ? std::min(0, age + bee.ticks) : age > 0 ? std::max(0, age - bee.ticks) : 0;
+    // (Java's ints wrap, and a tag may hold any: wrapping().)
+    if (is_bee && !locked)
+        age = age < 0 ? std::min(0, wrapping(age, bee.ticks)) : age > 0 ? std::max(0, wrapping(age, -i64{bee.ticks})) : 0;
     const auto built = [&](bool as_grown) {
         base::ByteBuf out;
         nbt::Writer w(out);
@@ -295,7 +307,7 @@ bool Game::release_bee(BlockPos pos, BlockState state, const Hive::Bee& bee, Bee
         }
         if (is_bee) {
             w.put_int("Age", as_grown ? std::max(age, 0) : age);
-            w.put_int("InLove", std::max(0, love - bee.ticks));
+            w.put_int("InLove", std::max(0, wrapping(love, -i64{bee.ticks})));
         }
         w.put_byte("NoGravity", 1);
         w.end_compound();
@@ -352,14 +364,15 @@ u32 Game::release_bees(BlockPos pos, BlockState state, Hive& hive, BeeRelease wh
 }
 
 // BeehiveBlockEntity.setChanged: "if (isFireNearby()) emptyAllLivingFromHive(null, state, EMERGENCY)" - fire in the
-// 3 x 3 x 3 about it.
+// 3 x 3 x 3 about it. ("instanceof FireBlock": SoulFireBlock is a BaseFireBlock and no FireBlock - soul fire lets
+// no bee out, here or in updateShape.)
 void Game::hive_fire_near(BlockPos pos) {
     bool fire_near = false;
     for (i32 dy = -1; dy <= 1 && !fire_near; ++dy)
         for (i32 dz = -1; dz <= 1 && !fire_near; ++dz)
             for (i32 dx = -1; dx <= 1 && !fire_near; ++dx) {
                 const u32 kind = world::block_info_of(world_.block(pos.x + dx, pos.y + dy, pos.z + dz)).kind;
-                fire_near = kind == block_kind::kFire || kind == block_kind::kSoulFire;  // (FireBlock and its kin)
+                fire_near = kind == block_kind::kFire;
             }
     if (!fire_near) return;
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
@@ -370,7 +383,7 @@ void Game::hive_fire_near(BlockPos pos) {
 // BeehiveBlock.updateShape: a fire beside it lets the bees out.
 BlockState Game::hive_update_shape(BlockState state, BlockPos pos, BlockState neighbour) {
     const u32 kind = world::block_info_of(neighbour).kind;
-    if (kind != block_kind::kFire && kind != block_kind::kSoulFire) return state;
+    if (kind != block_kind::kFire) return state;
     const world::BlockEntityRef* ref = world_.block_entity(pos.x, pos.y, pos.z);
     if (ref && !(ref->data & kOpaqueBlockEntity))
         if (Hive* h = hive_of(ref->data)) release_bees(pos, state, *h, BeeRelease::kEmergency);
@@ -392,8 +405,10 @@ void Game::tick_hives() {
         bool changed = false;
         for (usize k = 0; k < hives_[i].bees.size();) {
             Hive::Bee& bee = hives_[i].bees[k];
-            ++bee.ticks;  // BeeData.tick
-            if (bee.ticks > bee.least) {
+            bee.ticks = wrapping(bee.ticks, 1);  // BeeData.tick
+            // (One that would not leave is not read: its time stays up for as long as it is in, and reading its tag
+            // to refuse it is an allocation and a parse a bee a tick, in every nest that is loaded.)
+            if (bee.ticks > bee.least && comes_back(bee.type)) {
                 nbt::Doc doc;
                 const nbt::Tag tag = bee_tag(bee, doc);
                 const bool nectar = tag.get("HasNectar").numeric() && tag.get("HasNectar").as_int() != 0;

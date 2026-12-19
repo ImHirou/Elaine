@@ -6856,6 +6856,61 @@ def a_command_block_is_set_from_its_screen(srv: Server):
 
 
 @test()
+def a_beacon_that_goes_closes_its_screen(srv: Server):
+    """A beacon that is taken away while its screen is open: the screen closes, and the server goes on (stillValid
+    of BeaconMenu, at the player's next tick in vanilla). The menu's three numbers are the beacon's own: with the
+    beacon gone there is nothing to read them from."""
+    a, put, hit, hold = block_start(srv)
+    beacon = (8, -59, 12)
+    put(beacon, "beacon")
+    hit(beacon)
+    assert a.window and a.window["type"] == "kBeacon", a.window
+    mark = len(a.menu_log)
+    put(beacon, "air")
+    settle(a, ticks=3)
+    assert a.window is None and any(m[0] == "container_close" for m in a.menu_log[mark:]), a.menu_log[mark:]
+    # ...and by what breaks blocks without a command: another beacon, and a second player who digs it out.
+    put(beacon, "beacon")
+    hit(beacon)
+    assert a.window and a.window["type"] == "kBeacon", a.window
+    run_command(a, f"setblock {beacon[0]} {beacon[1]} {beacon[2]} stone destroy")
+    settle(a, ticks=3)
+    assert a.window is None
+    assert run_command(a, "time query day")["said"]  # (the server answers still)
+
+
+@test()
+def a_spawner_from_an_item_is_an_operators(srv: Server):
+    """The block entity data a stack carries is put on the block it places - but on a spawner (and a sign, a lectern,
+    a command block: BlockEntityTypes.OP_ONLY_CUSTOM_DATA) only for a game master: an operator in creative mode
+    (BlockItem.updateCustomBlockEntityTag, "type.onlyOpCanSetNbt() && !player.canUseGameMasterBlocks()"). Anybody
+    in creative mode can hold such a stack."""
+    a = srv.client()
+    join(a, "Alice", view=2)
+    a.send("player_loaded")
+    settle(a)
+    srv.console('give Alice spawner[block_entity_data={id:"minecraft:mob_spawner",MaxNearbyEntities:1s,'
+                'SpawnData:{entity:{id:"minecraft:zombie"}}}]')
+    srv.wait_log("Gave 1 [Monster Spawner] to Alice")
+    settle(a)
+    a.send("set_carried_item", struct.pack(">h", 0))
+    click(a, (8, -61, 12), 1, 1, 0, (0.5, 1.0, 0.5))
+    collect(a)
+    assert block_data(srv, (8, -60, 12), "MaxNearbyEntities") == "6s"   # (a spawner as it is made: the tag was not read)
+    assert "zombie" not in block_data(srv, (8, -60, 12), "")
+    make_op(srv, a, "Alice")
+    click(a, (10, -61, 12), 1, 2, 0, (0.5, 1.0, 0.5))
+    collect(a)
+    assert block_data(srv, (10, -60, 12), "MaxNearbyEntities") == "1s"
+    assert "zombie" in block_data(srv, (10, -60, 12), "")
+    # A spawner whose mob is put outside the world makes none, and the server goes on: it waits again.
+    run_command(a, 'setblock 12 -60 12 spawner{Delay:0s,MinSpawnDelay:300s,MaxSpawnDelay:300s,SpawnData:{entity:'
+                   '{id:"minecraft:zombie",Pos:[2147483647.0d,-60.0d,0.0d]},custom_spawn_rules:{}}}')
+    collect(a, ticks=4)
+    assert 290 <= int(block_data(srv, (12, -60, 12), "Delay")[:-1]) <= 300
+
+
+@test()
 def a_spawner_spawns(srv: Server):
     """A spawner makes what its tag says while a player is near, at a place its tag gives (Pos), where the spawn
     rules of what it makes hold: a zombie in the dark and not in peace, a pig on grass; then it waits (its least and

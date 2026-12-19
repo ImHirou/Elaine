@@ -365,13 +365,20 @@ ItemStack without_non_curses(const ItemStack& stack) {
     return rebuilt(item, made.count(), again);
 }
 
+// "remaining1 + remaining2 + durability * 5 / 100" of GrindstoneMenu and RepairItemRecipe, as Java counts it: a
+// max_damage may be any int a stack carries, and where Java's sum wraps C++'s is undefined.
+static i32 repaired(i32 remaining1, i32 remaining2, i32 durability) {
+    const i32 bonus = static_cast<i32>(static_cast<u32>(durability) * 5u) / 100;
+    return static_cast<i32>(static_cast<u32>(remaining1) + static_cast<u32>(remaining2) + static_cast<u32>(bonus));
+}
+
 // GrindstoneMenu.mergeItems: two of one item - what wears, repaired by what both have left and a twentieth more;
 // what does not, two alike as a stack of two - with the curses of the second where the first has none of that curse.
 ItemStack merged(const ItemStack& input, const ItemStack& additional) {
     if (input.item() != additional.item()) return {};
     const i32 durability = std::max(max_damage(input), max_damage(additional));
     const i32 remaining =
-        (max_damage(input) - damage_value(input)) + (max_damage(additional) - damage_value(additional)) + durability * 5 / 100;
+        repaired(max_damage(input) - damage_value(input), max_damage(additional) - damage_value(additional), durability);
     u32 count = 1;
     if (!input.damageable()) {
         if (input.max_stack() < 2 || !matches(input, additional)) return {};
@@ -933,7 +940,7 @@ bool repair(const Input& in, ItemStack& out) {
         return false;
     const i32 durability = std::max(max_damage(*first), max_damage(*second));
     const i32 remaining =
-        (max_damage(*first) - damage_value(*first)) + (max_damage(*second) - damage_value(*second)) + durability * 5 / 100;
+        repaired(max_damage(*first) - damage_value(*first), max_damage(*second) - damage_value(*second), durability);
     // new ItemStack(first's item); MAX_DAMAGE; setDamageValue: clamped to 0 .. that
     const ItemStack fresh(first->item(), 1);
     PatchBuilder patch;

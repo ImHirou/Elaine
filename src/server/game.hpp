@@ -445,7 +445,7 @@ class Game {
     bool adopt_kept_block_entity(proto::BlockPos pos, world::BlockState state, u32 type, std::span<const u8> tag);
     // BlockItem.place, after the block: what the stack's components make of the block and of
     // its block entity (updateBlockStateFromTag, updateCustomBlockEntityTag, updateBlockEntityComponents).
-    void apply_item_to_block(proto::BlockPos pos, const ItemStack& stack);
+    void apply_item_to_block(proto::BlockPos pos, const ItemStack& stack, u32 placer);
     // ...and whether this server can do that for `stack` on `block` (a loot table it cannot roll).
     static bool can_apply_item_to_block(u32 block, const ItemStack& stack);
     u32 keep_tag(std::span<const u8> tag);  // an entry of opaque_ with these bytes; kNone for none
@@ -2049,6 +2049,10 @@ class Game {
     void show_spawner(proto::BlockPos pos);
     std::vector<SpawnerState> spawners_;  // every spawner in the world, walked every tick (gadget ~0: a free entry)
     std::vector<u32> spawner_free_;
+    // What a spawner makes next, read: kept between ticks, for a spawner that cannot place its mob (a lit room) reads
+    // it every tick a player is near, and a buffer and a document made anew each time are two allocations a tick.
+    base::ByteBuf spawner_bytes_;
+    nbt::Doc spawner_doc_;
     // ---- the bee nest and the beehive (server/hives.cpp): a Gadget, and an entry of hives_
     // BeehiveBlockEntity.BeeReleaseStatus
     enum class BeeRelease : u8 { kHoneyDelivered, kBeeReleased, kEmergency };

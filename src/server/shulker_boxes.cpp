@@ -304,7 +304,7 @@ bool Game::dispense_shulker_box(BlockPos pos, u32 facing, ItemStack& stack) {
         block.first_state + static_cast<u32>(std::find(std::begin(kFacing), std::end(kFacing), clicked) - std::begin(kFacing)));
     if (!can_apply_item_to_block(item.block, stack) || obstructed(state, at) || !set_block(at, state)) return false;
     if (stack.has_patch() && world::block_of(world_.block(at.x, at.y, at.z)) == world::block_of(state))
-        apply_item_to_block(at, stack);
+        apply_item_to_block(at, stack, kNone);
     play_sound(block.place_sound, cb::Sound::kSourceBlocks, at.x + 0.5, at.y + 0.5, at.z + 0.5,
                (block.sound_volume + 1.0f) / 2.0f, block.sound_pitch * 0.8f);
     stack.shrink(1);

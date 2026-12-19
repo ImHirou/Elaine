@@ -104,6 +104,11 @@ void Game::beacon_freed(u32 gadget) {
     play_sound(gen::sound::kBlockBeaconDeactivate, cb::Sound::kSourceBlocks, g.x + 0.5, g.y + 0.5, g.z + 0.5, 1.0f, 1.0f);
     for (Beacon& b : beacons_)
         if (b.gadget == gadget) b.gadget = kNone;  // (tick_beacons takes the entry out)
+    // Whoever has its screen open: in vanilla the menu finds its block gone at its player's next tick (stillValid)
+    // and closes. Here it closes now, as a chest's does (close_menus_on) - a menu left open would show the numbers
+    // of a beacon that is no more (Containers::numbers), or of the next one to get this gadget.
+    for (u32 pi = 0; pi < players_.size(); ++pi)
+        if (players_[pi].menu.kind() == Menu::Kind::kBeacon && players_[pi].open_data[0] == gadget) close_menu(pi, true);
 }
 
 // What it saves of its own (saveAdditional): its effects - by name, of those that are a beacon's - its levels, its

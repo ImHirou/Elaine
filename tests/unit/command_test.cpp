@@ -577,8 +577,8 @@ TEST(CommandArguments, NamesAreLookedUp) {
     }
 }
 
-// SwingAnimationArgument: SwingAnimationType.byName of an unquoted word - all three types, though only whack and stab
-// are suggested - and the error behind the word; the node is minecraft:swing_animation, with nothing more.
+// SwingAnimationArgument: SwingAnimationType.byName of an unquoted word - all three types (its two examples are whack
+// and stab) - and the error behind the word; the node is minecraft:swing_animation, with nothing more.
 TEST(CommandArguments, SwingAnimations) {
     namespace sa = proto::gen::swing_animation;
     Registry r;

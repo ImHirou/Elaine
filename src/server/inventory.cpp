@@ -1309,7 +1309,8 @@ void Menu::send_changes(base::ByteBuf& out, i32 threshold, const Containers& c) 
             write_packet(out, threshold, cb::ContainerSetData{container_id(), static_cast<i16>(i), static_cast<i16>(now)});
         }
     }
-    for (u32 i = 0; i < numbers_shown(); ++i) {
+    // (No numbers: what showed them is gone, and the menu is about to close.)
+    for (u32 i = 0; c.numbers && i < numbers_shown(); ++i) {
         const i32 now = c.numbers[i];
         if (now == s.remote_data[i]) continue;
         s.remote_data[i] = now;

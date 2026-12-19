@@ -98,7 +98,10 @@ entered is not a type that spawns (`mob-ai.md`).
 `nextDouble`s, a `nextInt(3)`, two more), asked for room among the blocks, then `check_spawn_rules(type, kSpawner)` -
 or its own light (`custom_spawn_rules`: block and sky light within their ranges, and no monster in peace) - then how
 many of its exact class (`spawning::Type::klass`) are near, then a yaw (`nextFloat`), then `mob_may_spawn` (the walk
-value only without rules of its own). What it makes next may be one object with an entry of its potentials, as in
+value only without rules of its own). A place its tag names outside the world (`Level.isInSpawnableBounds`, as
+`/summon` asks; a NaN) is a mob that cannot be made, and it waits again: vanilla has no such test, and survives one
+only because its floor saturates. Its tag is read once for all its tries, into buffers kept between ticks
+(`spawner_bytes_`, `spawner_doc_`) - one that cannot place its mob tries every tick. What it makes next may be one object with an entry of its potentials, as in
 vanilla (`SpawnerState::next`): an egg on it changes both. Its tag is written from its entry as vanilla's would be
 (`write_spawner`), and its clients are sent it, less the potentials, whenever what it makes next is set
 (`setNextSpawnData`: `sendBlockUpdated`) - built as it is set, which in vanilla's order of a tick is as it is sent.

@@ -222,7 +222,6 @@ TEST(Packets, SetStructureBlockLayout) {
     EXPECT_TRUE(s.ignore_entities && s.strict && !s.show_air && !s.show_bounding_box);
 }
 
-// ServerboundSetTestBlockPacket: the block, the mode (an id; the first for one that is none), the message.
 // ServerboundSetCommandBlockPacket: the block, the command, the mode (an index of SEQUENCE, AUTO, REDSTONE - one
 // beyond them is no packet), a byte of flags: 1 track output, 2 conditional, 4 automatic.
 TEST(Packets, SetCommandBlockLayout) {
@@ -261,6 +260,7 @@ TEST(Packets, SetCommandMinecartLayout) {
     EXPECT_TRUE(c.track_output);
 }
 
+// ServerboundSetTestBlockPacket: the block, the mode (an id; the first for one that is none), the message.
 TEST(Packets, SetTestBlockLayout) {
     u8 buf[64];
     u8* p = pos_bytes(buf, 0, 1, 2);

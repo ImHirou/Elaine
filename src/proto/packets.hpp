@@ -2272,7 +2272,8 @@ struct SetStructureBlock {
         p.rotation = r.varint() & 3;  // (ByIdMap.continuous ... WRAP over four: Math.floorMod)
         p.data = detail::utf(r, 128);
         const float integrity = r.f32();
-        p.integrity = integrity < 0.0f ? 0.0f : std::min(integrity, 1.0f);  // Mth.clamp (a NaN stays one)
+        // Mth.clamp: "value >= min" or it is the least, then Math.min(value, max) - a NaN is nought.
+        p.integrity = !(integrity >= 0.0f) ? 0.0f : std::min(integrity, 1.0f);
         u64 seed = 0;
         for (u32 shift = 0;; shift += 7) {  // readVarLong
             if (shift >= 70) {
@@ -2290,8 +2291,6 @@ struct SetStructureBlock {
     }
 };
 
-// ServerboundSetTestBlockPacket: the block, its mode (TestBlockMode.STREAM_CODEC: an id, the first mode for one
-// that is none) and its message (STRING_UTF8).
 // ServerboundSetCommandBlockPacket: the block, its command (readUtf: 32767), its mode (readEnum: an index of
 // CommandBlockEntity.Mode - SEQUENCE, AUTO, REDSTONE - and one beyond them throws), then a byte of flags: 1 it tracks its
 // output, 2 it is conditional, 4 it is automatic.
@@ -2326,6 +2325,8 @@ struct SetCommandMinecart {
     }
 };
 
+// ServerboundSetTestBlockPacket: the block, its mode (TestBlockMode.STREAM_CODEC: an id, the first mode for one
+// that is none) and its message (STRING_UTF8).
 struct SetTestBlock {
     BlockPos pos;
     u32 mode = 0;
