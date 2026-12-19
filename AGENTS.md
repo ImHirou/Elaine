@@ -12,6 +12,7 @@ before working there**, and keep it true when the work changes it:
 
 | Before | Read |
 |---|---|
+| Anything, if you are Claude Opus | `docs/for-opus.md` - where your work here broke, and what to check before a commit |
 | Asking what exists, or finishing work that changes it | `docs/status.md` - what is there and what is not, by area (keep it true) |
 | Looking for where something lives | `docs/layout.md` - every directory and file, what each is for |
 | Touching an area that has rules of its own | `docs/conventions/<area>.md`, listed under "Conventions" |

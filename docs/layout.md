@@ -203,7 +203,8 @@ bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: w
               of an enchanting table for the seeds a vanilla server drew: tests/unit/enchanting_test.cpp); site_numbers.py, which times both servers starting,
               and generating a player's view in new land, and weighs them (the numbers of site/index.html);
               docs/architecture.md  the design in depth;
-              docs/blocks-roadmap.md  every block, done or to do (generated)
+              docs/blocks-roadmap.md  every block, done or to do (generated);
+              docs/for-opus.md  for Claude Opus alone: where its work here broke (a review, 2026-12-19), what to check before a commit
 .claude/skills/  task playbooks (below)
 site/         the website, published as it is by .github/workflows/pages.yml: one page a tab, style.css, no build but
               the stamp of the commit (`<!-- published -->` in each footer); fonts/ is Monocraft (SIL OFL, its licence
