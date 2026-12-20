@@ -5,7 +5,11 @@ vanilla's class in `net.minecraft.server.commands` (the client reads the tree to
 static function of `Game::Commands` (`server/commands.cpp`) and answers only through `Invocation::success`
 / `fail` with `Text::translatable(<vanilla's key>)`. An argument type vanilla has and this server lacks is
 a parser in `command_args.cpp` written from its class, error keys and cursors included. What a command
-cannot do yet is refused in words of our own, never half done. Extend `tools/vanilla/command_probe.py`
+cannot do yet is refused in words of our own, never half done. **A command runs in one dimension's game** and
+finds who and what is there: a player it names who is online in another dimension is refused so (`Commands::not_found`,
+which every way of naming targets ends in when it found nobody - `dimensions.md`, "Commands", until step 7), and a
+handler never looks a player up by walking `players_` to speak of the server: who is online is `players_` and
+`others_` (`/list`, `/op`). Extend `tools/vanilla/command_probe.py`
 with the new command's cases and compare with the vanilla server before it is called done.
 
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run

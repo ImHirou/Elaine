@@ -44,7 +44,8 @@ The whole of them; AGENTS.md has the gate.
   or "not verified" in your summary; a real-client check is the user's to run.
 - Scenarios run side by side (`run.py -j`, which ctest and `tools/check.py` use), each in a process of its own:
   a scenario shares nothing with another - no fixed port, no file outside its own world - and waits for events
-  (`settle()`, `wait_log()`), not for an amount of time. One that measures the server's ticks with every core
+  (`settle()`, `wait_log()`), not for an amount of time - and what one dimension's game says to the players of
+  another is an event too (`pass_ticks`: it is there a loop or two later, through the hub, never in a counted tick). One that measures the server's ticks with every core
   to itself (the crowds of `--slow`) is `@test(alone=True)` and runs after the rest; one that fills cores and measures nothing
   (a world of terrain, `many_players`) is `@test(heavy=True)`: after the pool, two at a time on eight threads. A client joins with the smallest view (`join()`'s
   default, 2): chunks are sent at the pace of ticks, and a scenario that is about the view asks for one.

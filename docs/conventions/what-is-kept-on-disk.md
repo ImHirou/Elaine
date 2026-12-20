@@ -11,3 +11,12 @@ starts it again (`falling_block_survives_a_restart`, `a_tick_waits_for_its_chunk
 ours it keeps as a tag (`import.hpp`), never drops. What a player keeps is `server/player_data.*`'s, under the
 same rules (a version byte, a reader that refuses, a file that is whole or new), and gets a line in
 `a_player_comes_back`; no file is read or written on the tick thread - `server::Files` hands it to a worker.
+
+**Whose a file is** (`dimensions.md`, "On disk"): a dimension's chunks are its game's, in a directory of their own
+(`chunks/minecraft/<dimension>/`, `WorldInfo::chunk_dir`); a map's file is the game's whose dimension it shows (the
+file names it; the maps' numbers are the server's, `server::Shared`); a player's file, `world.json` and `ops.json`
+are the hub's, which a game hands bytes. A player's file begins with its version and then the dimension the player
+is in - the hub reads those two bytes to know whose player it is, and no more. `world.json` keeps one thing of each
+kind for the server (the spawn and its dimension, the weather, the sequences) and one for each dimension where each
+has its own (`time.game` the overworld's count of ticks, `time.games` the others'; a clock by its name): what is
+added there says which of the two it is, and a game hands over only what is its own (`WorldState`).

@@ -16,8 +16,8 @@ short form, `docs/blocks-roadmap.md` the blocks that are still to come.
                  │                                     └─▶ play: copy into its owner's `inbound` ─────┼──┐
   TCP ◀─send───  │ send queue per connection ◀── its owner's outbox (SpscRing<OutMsg>) ◀──────────────┼─┐│
                  │ sent buffers ──▶ their owner's `recycled` (SpscRing<ByteBuf*>) ────────────────────┼┐││
-                 └──────────── a port for each owner: the hub's, the game's ──────────────────────────┘│││
-                 ┌──────────────────────── tick thread "tick-overworld" (20 Hz) ──────────────────────┐│││
+                 └──────────── a port for each owner: the hub's, each game's ─────────────────────────┘│││
+                 ┌──── a game's thread: "tick-overworld", "tick-the_nether", "tick-the_end" (20 Hz) ──┐│││
                  │ 1. mail; drain every reactor: recycled buffers → pool; Routed / Leave / Packet ◀───┼┘│◀┘
                  │ 2. game logic writes packets into one ByteBuf per player                           │ │
                  │ 3. flush: encrypt all dirty streams in one batch, post Send per player, wake ──────┼─┘
@@ -25,18 +25,21 @@ short form, `docs/blocks-roadmap.md` the blocks that are still to come.
                                                               mail (a ring each way)
                  ┌──────────────────────── hub "hub" (the main thread; no tick) ────────────────────────┐
                  │ sleeps on its bell: a Join from a reactor, a game's mail, the console, a signal      │
-                 │ who is online and each one's seat; players' files, world.json, ops.json (its worker) │
+                 │ who is online and each one's seat; players' files, world.json, ops.json              │
                  │ what the server is set to; when a game that stands begins a loop; stopping           │
                  └──────────────────────────────────────────────────────────────────────────────────────┘
                    auth workers (2 threads, libcurl): session-server HTTPS, result → Reactor::run_on_loop
                    workers "work-N": files, deflate, the generator - a task out, its result back,
-                   each through an SPSC ring of that worker's (see "The world's life cycle")
+                   each through an SPSC ring of that worker's; one pool, and a pair of rings to every
+                   worker for each owner - the hub and each game (see "The world's life cycle")
 ```
 
-The tick thread is one **game**: a dimension and everything in it. There is one today, the overworld's;
-the nether and the end will be games of their own, each on its thread, and that is what the **hub** is
-for - what a server has one of belongs to no dimension. `docs/conventions/dimensions.md` is the design,
-and says how far it is built. Where this document says "the tick thread", it is the thread of the game.
+The tick thread is one **game**: a dimension and everything in it. There are three - the overworld's, the
+nether's, the end's (`server::kDimensions`) - each on its thread, and that is what the **hub** is for: what
+a server has one of belongs to no dimension. A game never reads another's memory; what one says to the
+whole server reaches the others as mail, through the hub, a loop later. `docs/conventions/dimensions.md` is
+the design, and says how far it is built (nobody crosses from one dimension to another yet). Where this
+document says "the tick thread", it is the thread of the game in question.
 
 There is no shared mutable state on any hot path. Each arrow between threads is a single-producer /
 single-consumer ring with cached indices (`base/spsc.hpp`), so an uncontended push or pop touches no
@@ -3194,6 +3197,13 @@ with two functions: `work` runs on a worker, `done` runs on the tick thread when
 with whatever `work` left in the record. What a task points at is the task's while it is out. A
 task goes to the worker with the least outstanding work (the caller says how heavy each is): one
 queue per worker means a short task can stand behind a long one, and this keeps that rare.
+
+The threads are one pool (`base::WorkerPool`), and each owner - the hub, each game - has a port of
+it (`base::Workers`: its own pair of rings to every worker, and its bell). A worker takes one task
+from each port in turn, so a dimension that generates a view's worth of chunks does not hold up
+another's file; the weight an owner picks a worker by counts what the other owners have out with
+it too. One pool, not one a game: the threads that can crowd a tick are the machine's, however
+many dimensions ask at once.
 
 A worker is handed a whole thing - bytes, a file descriptor and an offset, a generator to run -
 and hands a whole thing back. It never sees the world, the pools the world's sections and light

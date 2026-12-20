@@ -6,6 +6,15 @@ from the time is computed again), and nothing reads "the time of day" but throug
 as they are - a client computes the same clocks by itself. A new command argument whose suggestions the
 server gives (`ask_server`) is answered in `Game::ask_server`, and its lines go into `command_probe.py`.
 
+**Every game has a copy of every clock** (`dimensions.md`): a clock is one dimension's (`clock_owner`: the first
+whose default it is) and is counted by all three, each for its own players. `clock_changed` is still the one way
+one is written, in whichever game the command is typed: it tells that game's players and the hub
+(`Setting::kClock`), whose word sets the other copies. A copy that has drifted is set right by the owner
+(`sync_clocks`, every twentieth tick) without a word to any client. So: nothing changes a clock but
+`clock_changed` and `hear_setting`, a clock's rate and pause are read from the game's own copy, and what must
+happen "when the overworld's day begins" happens in the game that asks, by its copy. The game time a client is told
+is its own game's count of ticks (the three begin together and part only when one falls behind).
+
 # Weather
 
 What is kept of the weather is `server::Weather` (`server/weather.hpp`: `WeatherData`, and a tick of its cycle
@@ -16,3 +25,9 @@ never the flags of `Weather`. What rain takes from the sky's light is `sky_darke
 date once a tick (`update_sky_brightness`). Where rain falls is `Game::raining_at` (`Level.isRainingAt`),
 for all who ask: a fire's tick (`server/fire.cpp`), and - through `phys::World::rains_at`, set only while it rains - whatever burns (`Entity.isInRain`). The rest of what rain does to a block or an entity is not written yet, and begins there. New behaviour gets its steps in `command_probe.py`, section
 `weather` - with durations said, or fewer ticks watched than the least that is drawn (12000).
+
+**Only the overworld has weather** (`can_have_weather`: `Level.canHaveWeather`; `Game::has_weather_`): the other
+games tick none, and `raining()` there is never true. `/weather` typed anywhere is `set_weather`, which tells the
+hub (`Setting::kWeather`); the overworld's game is the one that takes it. That it began or stopped, with the two
+levels as they are then, is told to every player of the server (`broadcast_all`: `advanceWeatherCycle`'s
+`broadcastAll` without a dimension); a level that moves is told to the overworld's players alone.

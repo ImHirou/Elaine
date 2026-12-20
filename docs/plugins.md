@@ -1,6 +1,7 @@
 # Lua plugins (planned - design for it now)
 
-Plugins will run on **LuaJIT**, on the tick thread only. Constraints this puts on today's code:
+Plugins will run on **LuaJIT**, on a game's thread only: one state for each game - a dimension - loaded with the same
+scripts (`docs/conventions/dimensions.md`, "Plugins"). Constraints this puts on today's code:
 
 - Game state that plugins will read must be reachable as plain C data: POD structs and SoA arrays behind
   an `extern "C"` API, so LuaJIT FFI can read a column directly instead of making a C call per entity

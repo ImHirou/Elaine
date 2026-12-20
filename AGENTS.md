@@ -71,16 +71,21 @@ Read the matching `SKILL.md` before starting that kind of task (agents without n
 
 ## Architecture rules (details and reasons: docs/architecture.md)
 
-Threads: **reactor threads** (`net-N`, one io_uring each) own sockets; the **tick thread** (`tick-overworld`: a
-game - one dimension; there is one so far) owns all game state; the **hub** (`hub`, the main thread: it has no
-tick, and sleeps until it is rung) owns what a server has one of - who is online and each one's seat, joins, the
-players' files, `world.json`, `ops.json`, the console, stopping; **workers** (`work-N`, `base::Workers`) do what
-would block or hold up a tick - reading and writing region files, inflating, deflating, generating. They share
-nothing mutable. What is whose, and what the nether and the end will add: `docs/conventions/dimensions.md`.
+Threads: **reactor threads** (`net-N`, one io_uring each) own sockets; a **game's thread** (`tick-overworld`,
+`tick-the_nether`, `tick-the_end`: a game is one dimension, a row of `server::kDimensions`) owns all game state of
+its dimension - "the tick thread" below is the thread of the game in question; the **hub** (`hub`, the main
+thread: it has no tick, and sleeps until it is rung) owns what a server has one of - who is online and each one's
+seat, joins, the players' files, `world.json`, `ops.json`, the console, stopping; **workers** (`work-N`: one pool,
+`base::WorkerPool`, with a port for each owner, `base::Workers`) do what would block or hold up a tick - reading and
+writing region files, inflating, deflating, generating. They share nothing mutable but `server::Shared` (rule 1).
+A game never reads another game's memory: what crosses is mail. What is whose, how far it is built (nobody crosses
+between dimensions yet), and where it differs from vanilla: `docs/conventions/dimensions.md`.
 
 1. **Threads exchange data only through SPSC rings** (`base/spsc.hpp`; the hub and a game: `server::Mail`, whole
    things only, as a worker is handed one). No mutex, no atomics-as-locks, no shared containers on any per-packet
-   or per-tick path. Mutexes exist only on cold paths (`Reactor::run_on_loop`, the auth worker queue).
+   or per-tick path. Mutexes exist only on cold paths (`Reactor::run_on_loop`, the auth worker queue, and
+   `server::Shared` - what the server has one of and a game needs in the tick it asks: the world's random
+   sequences, the maps' numbers; nothing is added there that a tick could want twice).
 2. **One writer per outbound stream.** Before `promote_to_play` the reactor thread writes a connection's
    output; after it only the connection's owner does - the hub, then the game the hub hands it to. The owner
    changes in one way, `OutKind::Route`, and the cipher state travels with the player (`server/travel.hpp`).
@@ -92,11 +97,14 @@ nothing mutable. What is whose, and what the nether and the end will add: `docs/
    per tick.
 5. **Serialize once.** Anything sent to more than one player is encoded/framed/compressed once and
    `memcpy`'d (see `Game::broadcast`, `Dimension::frame`, the config burst in `static_data`, and the
-   entity tracker, where one entity's update is one byte range that every viewer copies).
+   entity tracker, where one entity's update is one byte range that every viewer copies). What is for the whole
+   server goes to the other games as the same framed bytes, through the hub (`Game::tell_everyone`).
 6. **Connection slots are `(slot, generation)` handles**, never pointers across threads. A slot is reused
    only after its owner sends `Release`.
 7. **Vanilla on the wire.** The server must be indistinguishable from vanilla to an unmodified client.
-   Behaviour that the client can observe is copied from the vanilla jar, not invented.
+   Behaviour that the client can observe is copied from the vanilla jar, not invented. The one exception: what
+   crosses from one dimension to another is there a loop later than vanilla has it - the list in
+   `docs/conventions/dimensions.md` ("Where this differs from vanilla"), to which nothing is added without asking.
 8. **Every block change goes through `Game::set_block`** (never `world_.set_block` from game code): it is
    what removes and creates block entities, spills their contents, and tells the neighbours. Its flags are
    vanilla's (`kUpdate*`): a command that sets blocks passes what `SetBlockCommand` passes. A block that breaks
@@ -204,7 +212,7 @@ All of them: `docs/testing.md`. The gate:
 
 ## Lua plugins (planned)
 
-Plugins will run on LuaJIT, on the tick thread only, and that binds today's code: game state a plugin will read
+Plugins will run on LuaJIT, on a game's thread only - one state a game - and that binds today's code: game state a plugin will read
 is plain C data behind an `extern "C"` API, entities and players are generation-checked integer handles, a hook
 costs one bit test when unused, and a command is registered as a plugin's would be. `docs/plugins.md` before
 adding state or an interface a script could reach. Java plugin compatibility is out of scope.
@@ -254,4 +262,4 @@ changing that area:
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
-| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**designed; steps 1-3 of 9 built**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
+| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-4 of 9 built: three games, nobody crosses yet**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
