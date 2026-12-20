@@ -26,7 +26,9 @@
 // Where this differs from vanilla, knowingly:
 //   * patches are capped at kMaxPatchBytes (1 MiB); vanilla's only limit is the packet size.
 //
-// Tick thread only: ids are reference-counted without atomics.
+// One store a thread that holds stacks - a game's thread, a test's - and nothing shared: ids are
+// reference-counted without atomics, and an id means something only in the store it came from.
+// The thread owns its store and installs it (ThreadPatches); patches() is that thread's.
 #pragma once
 
 #include <span>
@@ -108,6 +110,11 @@ class Patches {
 
     u32 live() const { return live_; }  // distinct patches held by at least one stack
 
+    // The results of the recipes that carry components (item/recipes.cpp), interned in this store
+    // the first time a recipe's result is made here, and held as long as it is: an id is this
+    // store's alone. Released before ~Patches asks that nothing be held.
+    std::vector<PatchId>& recipe_results() { return recipe_results_; }
+
     // What a patch is put together from: per component type nothing, a value, or its removal.
     struct Slot {
         u8 state = 0;          // 0 absent, 1 set, 2 removed
@@ -139,10 +146,30 @@ class Patches {
     u32 live_ = 0;
     base::ByteBuf values_;  // read_untrusted: the re-encoded values of the patch being read
     base::ByteBuf wire_;    // ...and the patch being assembled from them
+    std::vector<PatchId> recipe_results_;
 };
 
-// The store of the tick thread (and of a test's only thread).
-Patches& patches();
+// The store of the thread that runs: the one it installed. A thread with none (a reactor, a
+// worker) holds no stack with a patch, and asks for no store.
+extern constinit thread_local Patches* t_patches;  // (constinit: reached without a TLS init wrapper)
+ALWAYS_INLINE Patches& patches() {
+    DCHECK(t_patches);
+    return *t_patches;
+}
+
+// Installs `store` as this thread's for as long as it lives. The thread that owns a store makes
+// it before any stack and lets it go after the last: whatever holds a stack with a patch on this
+// thread is destroyed before this is.
+class ThreadPatches {
+  public:
+    explicit ThreadPatches(Patches& store) {
+        DCHECK(!t_patches);
+        t_patches = &store;
+    }
+    ~ThreadPatches() { t_patches = nullptr; }
+    ThreadPatches(const ThreadPatches&) = delete;
+    ThreadPatches& operator=(const ThreadPatches&) = delete;
+};
 
 // One value of component `type` as a client sent it (the bytes its StreamCodec reads), read
 // and appended as vanilla would write the value it decoded - the decoders of components.cpp, the
@@ -168,7 +195,7 @@ Patches::Found find_nested(std::span<const u8> patch, u32 type);
 Verdict nested_patch(std::span<const u8> patch, PatchId& out);
 
 // A patch the server makes: another patch with components set, removed, or put back to the
-// item's own. The values are in the form check_value() writes. Tick thread, a cold path.
+// item's own. The values are in the form check_value() writes. A thread with a store, a cold path.
 class PatchBuilder {
   public:
     explicit PatchBuilder(PatchId base = 0);

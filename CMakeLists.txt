@@ -488,6 +488,7 @@ if(MC_TESTS)
       tests/unit/gen_pipeline_test.cpp
       tests/unit/feature_test.cpp
       tests/unit/structure_test.cpp
+      tests/unit/thread_patches.cpp
     )
     target_link_libraries(unit_tests PRIVATE core GTest::gtest_main OpenSSL::Crypto)
     mc_executable(unit_tests)

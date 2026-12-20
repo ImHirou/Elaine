@@ -118,8 +118,8 @@ void Text::write(Loose& l) const {
 }
 
 void Text::encode(base::ByteBuf& out) const {
-    static base::ByteBuf raw;
-    static nbt::Doc doc;
+    thread_local base::ByteBuf raw;
+    thread_local nbt::Doc doc;
     raw.clear();
     Loose l{nbt::Writer(raw)};
     l.w.root(nbt::kCompound);

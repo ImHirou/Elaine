@@ -183,7 +183,7 @@ class Text {
     }
 
     // Appends the component's tag as vanilla writes it: type byte and payload, no name.
-    // Tick thread only (transcode's scratch space).
+    // A thread with a patch store (transcode's).
     void encode(base::ByteBuf& out) const;
     // Component.getString(): contents and children, translations from en_us.
     std::string plain() const;

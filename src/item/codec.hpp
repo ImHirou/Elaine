@@ -19,7 +19,8 @@
 // Not read, and answered kUnsupported: what components.cpp does not read on the wire either,
 // and a registry entry written out in place of its name (an instrument, a painting).
 //
-// Tick thread: the patch store, and the scratch space of the text codec.
+// A thread with a patch store (item::ThreadPatches): stacks are its store's, and the scratch space
+// is its own (thread_local).
 #pragma once
 
 #include <string>

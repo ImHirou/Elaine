@@ -15,7 +15,7 @@
 // for its recipe every tick it burns. So: cooking is one table load per item; crafting walks
 // only the recipes that name the grid's first item at all, a few dozen at worst (bench "craft").
 //
-// Tick thread only (results with components hold patches of item::patches()).
+// A thread with a patch store only (results with components hold patches of its item::patches()).
 #pragma once
 
 #include <string_view>

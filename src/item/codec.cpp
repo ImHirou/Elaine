@@ -144,7 +144,7 @@ std::string_view take_str(Reader& in) { return in.str(~0u); }
 //   kPassedOn    on a type: a tag that is passed on as it is (Codec.PASSTHROUGH: custom_data, the
 //                data of an entity) - all of its bytes are bytes
 //   kMixedList   as a list's element type: every element comes with its type, none is wrapped
-bool hash_form = false;
+thread_local bool hash_form = false;
 constexpr u8 kRealByte = 0x41, kMixedList = 0x42, kPassedOn = 0x80;
 
 nbt::Type passed_on(nbt::Type t) { return hash_form ? static_cast<nbt::Type>(t | kPassedOn) : t; }
@@ -1858,7 +1858,7 @@ u32 hash_tag(std::span<const u8> tag) {
 
 bool value_hash(u32 type, std::span<const u8> value, u32& hash) {
     if (!has_codec(type)) return false;  // (vanilla throws: TypedDataComponent.encodeValue has no codec to ask)
-    static base::ByteBuf tag;
+    thread_local base::ByteBuf tag;
     tag.clear();
     nbt::Writer w(tag);
     Reader in(value);

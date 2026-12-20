@@ -32,25 +32,17 @@ bool accepts(u32 ingredient, u32 item) {
     return std::binary_search(lo, hi, static_cast<u16>(item));
 }
 
-// Everything derived from the generated tables, once.
+// Everything derived from the generated tables, once for the process: data that is never
+// changed, read by every thread. (The results' patches are each store's: result_patch.)
 struct Index {
     // Per item: the crafting recipes that name it in some ingredient, ascending - the order
     // RecipeManager tries them in. recipes[first[item] .. first[item + 1]).
     std::vector<u32> first;
     std::vector<u16> recipes;
     std::vector<u16> cook[rc::kCookers];  // per cooker, per item: its recipe + 1, 0 = none
-    std::vector<PatchId> result_patch;    // rc::kPatchBytes, interned; held for the life of the process
 
     Index() {
         const u32 items = world::item_count();
-        // Result components go through the same decoders as a client's (which is also what
-        // checks the generator's encoding of them).
-        for (u32 i = 0; i < rc::kPatchCount; ++i) {
-            proto::Reader r(rc::kPatchBytes + rc::kPatchFirst[i], rc::kPatchFirst[i + 1] - rc::kPatchFirst[i]);
-            PatchId id = 0;
-            if (patches().read_untrusted(r, id) != Verdict::kOk || !r.done() || !id) std::abort();
-            result_patch.push_back(id);
-        }
         std::vector<std::vector<u16>> by_item(items);
         const auto name = [&](u32 recipe, u32 ingredient) {
             for (u32 k = rc::kIngredientFirst[ingredient]; k < rc::kIngredientFirst[ingredient + 1]; ++k) {
@@ -83,14 +75,27 @@ struct Index {
                 cook[rc::kCooking[i].type][rc::kIngredientItems[k]] = static_cast<u16>(i + 1);
         }
     }
-    ~Index() {
-        for (const PatchId id : result_patch) patches().release(id);
-    }
 };
 
 const Index& index() {
     static const Index idx;
     return idx;
+}
+
+// rc::kPatchBytes[i] as a patch of this thread's store, a reference the store holds for as long as it
+// lives (Patches::recipe_results). Result components go through the same decoders as a client's
+// (which is also what checks the generator's encoding of them).
+PatchId result_patch(u32 i) {
+    std::vector<PatchId>& held = patches().recipe_results();
+    if (UNLIKELY(held.empty())) {
+        for (u32 k = 0; k < rc::kPatchCount; ++k) {
+            proto::Reader r(rc::kPatchBytes + rc::kPatchFirst[k], rc::kPatchFirst[k + 1] - rc::kPatchFirst[k]);
+            PatchId id = 0;
+            if (patches().read_untrusted(r, id) != Verdict::kOk || !r.done() || !id) std::abort();
+            held.push_back(id);
+        }
+    }
+    return held[i];
 }
 
 // CraftingInput: the grid's cells inside the bounding box of what is in it.
@@ -1085,8 +1090,9 @@ ItemStack craft(const ItemStack* grid, u32 width, u32 height, const CraftWorld* 
         }
         if (recipe) *recipe = r;
         if (!c.patch) return ItemStack(c.result, c.count);
-        patches().retain(idx.result_patch[c.patch - 1]);
-        return ItemStack(c.result, c.count, idx.result_patch[c.patch - 1]);
+        const PatchId patch = result_patch(c.patch - 1);
+        patches().retain(patch);
+        return ItemStack(c.result, c.count, patch);
     }
     return {};
 }

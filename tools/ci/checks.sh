@@ -35,6 +35,37 @@ else
     fail=1
 fi
 
+# One for each thread (docs/conventions/dimensions.md): a variable outside every object - function-local `static`, or at
+# namespace scope - that is written after start-up is `thread_local`, or a member. What is left is listed here, with why.
+python3 - <<'EOF' || fail=1
+import re, subprocess, sys
+allowed = {  # file: variables
+    "src/base/log.cpp": {"g_level"},                   # an atomic, shared on purpose: the log level
+    "src/base/platform_linux.cpp": {"g_stop"},         # set once before any thread, read by the signal handler
+    "src/base/platform_win.cpp": {"g_stop", "_dowildcard"},  # the same; and the C runtime's, read before main
+    "src/main.cpp": {"g_stop"},                        # an atomic, shared on purpose: the stop request
+    "src/text/component.cpp": {"item_components"},     # set once, by the first item::Patches (a thread-safe static)
+}
+skip = r"(?:constexpr|const|consteval|constinit|thread_local|extern|using|namespace|template|typedef|struct|class|enum|union|friend|return|goto|case|default|public|private|protected|static_assert|alignas|\[\[)"
+# A declaration: nothing in parentheses before its first ; = { (which would make it a function).
+local = re.compile(r"^\s+static\s+(?!(?:inline\s+)?" + skip + r"\b)(?:inline\s+)?[^()=;{}]*?\b(\w+)\s*(?:\[[^\]]*\])*\s*(?:;|=|\{)")
+outer = re.compile(r"^(?!(?:static\s+)?(?:inline\s+)?" + skip + r"\b)(?:static\s+)?(?:inline\s+)?[A-Za-z_][\w:<>, *&]*?[\s*&]\**(\w+)\s*(?:\[[^\]]*\])*\s*(?:;|=[^=]|\{)")
+constant = re.compile(r"\bconst\s+\w+\s*(?:=|;|\{|\[)")  # T* const p
+files = subprocess.run(["git", "ls-files", "--", "src/*.cpp", "src/*.hpp", "src/*.inl", ":!src/proto/gen"],
+                       capture_output=True, text=True, check=True).stdout.split()
+bad = 0
+for f in files:
+    if f.endswith("_members.inl"):  # (members of a class, included inside it)
+        continue
+    for n, line in enumerate(open(f, encoding="utf-8"), 1):
+        code = line.split("//")[0]
+        m = local.search(code) or outer.search(code)
+        if m and not constant.search(code) and m.group(1) not in allowed.get(f, ()):
+            print(f"{f}:{n}: a static or a global that is not thread_local: {line.strip()}")
+            bad = 1
+sys.exit(bad)
+EOF
+
 python3 tools/mcgen/mcgen.py check || fail=1
 
 # The roadmap - docs/blocks-roadmap.md, README.md's table, site/roadmap.html's lists - and the site's lists of

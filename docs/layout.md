@@ -23,7 +23,7 @@ src/nbt/      nbt.* (Doc: a tag read into a tape over its bytes; Tag: a view of 
 src/text/     component.* (text components: ComponentSerialization.CODEC both ways, tag in, vanilla's tag out),
               text.* (Text: a component the server builds; its English for the console), nbt_text.* (a tag as
               `/data get` shows it)
-src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the patch store, and the decoder of
+src/item/     stack.* (ItemStack: 8 bytes, vanilla's methods), components.* (the patch store - one a thread, installed by ThreadPatches - and the decoder of
               every component a client may send), recipes.* (crafting, smelting, fuel: the jar's recipes as tables),
               stations.hpp (what a stonecutter, a loom, a grindstone and a smithing table make of their stacks; the code is recipes.cpp's),
               food.* (what eating asks of a stack: its consumable, food, use_remainder and use_cooldown, the effects it gives - by
@@ -182,7 +182,7 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
               shapes.hpp (the shape rules of stairs and fences as functions of block states: the game's and world generation's),
               pool.hpp, bits.hpp
-tests/unit/   GoogleTest;  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
+tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
 bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
               fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;

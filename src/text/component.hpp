@@ -34,7 +34,8 @@ enum class Result : u8 {
 
 // Reads the component `tag` describes and, for kOk, appends the tag vanilla writes for it:
 // type byte and payload, without a name. Otherwise `out` holds rubbish past its old length.
-// Tick thread only (the scratch space is shared).
+// The scratch space is the thread's own (thread_local); a show_item's components are read as a
+// patch of the thread's store (item::patches()), so a thread with one only.
 Result transcode(nbt::Tag tag, base::ByteBuf& out);
 
 // The components of the stack a hover event shows (show_item) are read by the item layer, which

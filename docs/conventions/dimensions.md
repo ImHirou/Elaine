@@ -262,14 +262,19 @@ is put.
 
 What there was one of because there was one tick thread is one for each thread that needs it:
 
-- `item::Patches` (`the_patches`, `item/components.cpp`): one a game, reached through a `thread_local` pointer
-  that the game's thread sets when it starts. A thread that has none - a reactor, a worker, the hub - holds no
-  stack with a patch, and `patches()` there is a failed DCHECK. The hub hands a player's bytes on unread but for
-  the dimension, which is the file's first field after its version.
+- `item::Patches` (`item/components.hpp`): one a game, reached through a `thread_local` pointer (`t_patches`)
+  that the game's thread sets when it starts (`ThreadPatches`; `main.cpp` for the one game there is, a file of
+  its own for the unit tests). A thread that has none - a reactor, a worker, the hub - holds no stack with a
+  patch, and `patches()` there is a failed DCHECK. What a table of the program interns is the store's too: the
+  recipes' results (`Patches::recipe_results`, filled the first time a thread crafts one), never a static's. The
+  hub hands a player's bytes on unread but for the dimension, which is the file's first field after its version.
+  The pointer costs one load more on the way to a patch than the one store of the process did: writing a stack
+  with two components went from 5.5 ns to 6.4 ns (`bench "item: write"`, 2026-12-20), and nothing else of the
+  inventory benchmarks moved. It stays a pointer, so that a test may hold two games' stores on one thread.
 - The scratch that was `static`: `text/text.cpp` (`raw`, `doc`), `text/component.cpp` (`transcoders`, `level`),
   `item/components.cpp` (`scratch`, `depth`, `docs`), `item/codec.cpp` (`tag`, `hash_form`) become `thread_local`.
-  A new function-local or file-scope variable that is written after start-up is `thread_local` or a member; the
-  checks of `tools/ci/checks.sh` get a line that looks for the others.
+  A new function-local or file-scope variable that is written after start-up is `thread_local` or a member;
+  `tools/ci/checks.sh` looks for the others, and lists the few that stay shared and why.
 - A `Game` is constructed on its own thread (its pools, its first touch of its pages) and never touched by the
   thread that started it.
 

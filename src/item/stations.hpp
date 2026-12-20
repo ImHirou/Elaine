@@ -10,7 +10,7 @@
 // The recipes and the tags they ask are the generated tables' (gen_game.py, Recipes); the code is in
 // item/recipes.cpp, the one file that includes them.
 //
-// Tick thread only (what they make holds patches of item::patches()).
+// A thread with a patch store only (what they make holds patches of its item::patches()).
 #pragma once
 
 #include <span>

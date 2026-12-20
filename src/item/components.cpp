@@ -491,7 +491,7 @@ Verdict t_sound_event(Reader& in, Out& out) {
 Verdict t_properties(Reader& in, Out& out) {
     u32 n;
     if (!read_count(in, 16, n)) return Verdict::kMalformed;
-    static base::ByteBuf scratch;
+    thread_local base::ByteBuf scratch;
     scratch.clear();
     Out to{scratch};
     struct Property {
@@ -574,8 +574,8 @@ Verdict t_profile(Reader& in, Out& out) {
 // DataComponentPatch.STREAM_CODEC: a patch whose values follow their types without a length -
 // the patch of a stack inside a component. Written as Patches::assemble writes one.
 Verdict t_patch(Reader& in, Out& out) {
-    static base::ByteBuf scratch[kMaxPatchDepth];
-    static u32 depth = 0;
+    thread_local base::ByteBuf scratch[kMaxPatchDepth];
+    thread_local u32 depth = 0;
     const i32 added = vint(in), removed = vint(in);
     if (!in.ok || added < 0 || removed < 0 || static_cast<u64>(added) + static_cast<u64>(removed) > in.remaining())
         return Verdict::kMalformed;
@@ -677,8 +677,8 @@ Verdict t_pot_decorations(Reader& in, Out& out) {
 // again, read while the tag around them is still in use.
 constexpr u32 kMaxTagLevels = 8;
 struct TagLevel {
-    static inline nbt::Doc docs[kMaxTagLevels];
-    static inline u32 depth = 0;
+    static inline thread_local nbt::Doc docs[kMaxTagLevels];
+    static inline thread_local u32 depth = 0;
     const bool ok = depth < kMaxTagLevels;
     nbt::Doc& doc = docs[ok ? depth : 0];
     TagLevel() { ++depth; }
@@ -965,19 +965,19 @@ u32 hash_bytes(std::span<const u8> s) {  // FNV-1a, folded: patches are tens of 
     return static_cast<u32>(h ^ (h >> 32));
 }
 
-Patches the_patches;
-
 }  // namespace
 
-Patches& patches() { return the_patches; }
+constinit thread_local Patches* t_patches = nullptr;
 
 Patches::Patches() : slots_(1, nullptr), table_(64, 0) {
-    // The store is there before any stack is: with it, the text codec learns to read the
-    // components of a stack that a hover event shows.
-    text::set_item_components(&hover_components);
+    // A store is there before any stack is: with the first, the text codec learns to read the
+    // components of a stack that a hover event shows. Once for the process (a thread-safe static),
+    // not once a store: every game's thread makes one.
+    [[maybe_unused]] static const bool hooked = (text::set_item_components(&hover_components), true);
 }
 
 Patches::~Patches() {
+    for (const PatchId id : recipe_results_) release(id);
     // Every stack is gone by now; a patch still held is a reference somebody did not give back.
     DCHECK(live_ == 0);
     for (Patch* p : slots_) std::free(p);

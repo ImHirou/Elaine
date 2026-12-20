@@ -720,8 +720,8 @@ static_assert(bucket16("name") < bucket16("action") && bucket16("action") < buck
 // One a level: the components of an item that a hover event shows hold text components of
 // their own, read while the one around them is.
 constexpr u32 kMaxLevels = 4;
-Transcoder transcoders[kMaxLevels];
-u32 level = 0;
+thread_local Transcoder transcoders[kMaxLevels];
+thread_local u32 level = 0;
 
 }  // namespace
 

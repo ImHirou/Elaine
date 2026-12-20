@@ -11,6 +11,7 @@
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "item/codec.hpp"
+#include "item/components.hpp"
 #include "net/reactor.hpp"
 #include "proto/gen/current.hpp"
 #include "server/console.hpp"
@@ -34,6 +35,10 @@ int main(int argc, char** argv) {
 
     base::on_stop_request(g_stop);
 
+    // The store of this thread's stacks: this thread runs the game. Made before anything that may
+    // hold a stack, so that it is let go after the last of them (the game, the world, the workers).
+    item::Patches stacks;
+    item::ThreadPatches this_threads(stacks);
     item::load_defaults();
 
     // The world before the sockets: opening it may mean importing it, and nobody should be

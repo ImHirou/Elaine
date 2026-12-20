@@ -11,6 +11,7 @@
 
 #include "base/buf.hpp"
 #include "crypto/cfb8.hpp"
+#include "item/components.hpp"
 #include "proto/frame.hpp"
 #include "proto/packets.hpp"
 #include "proto/varint.hpp"
@@ -19,6 +20,9 @@ using namespace benchmark;
 
 int main(int argc, char** argv) {
     if (argc > 1) g_filter = argv[1];
+    // The store of the stacks the benchmarks make: they all run on this thread.
+    item::Patches stacks;
+    item::ThreadPatches this_threads(stacks);
     std::mt19937 rng(1);
 
     // ---------------------------------------------------------------- varint
