@@ -330,6 +330,7 @@ add_library(core STATIC
   src/worldgen/region.cpp
   src/worldgen/feature.cpp
   src/worldgen/nether_feature.cpp
+  src/worldgen/end_feature.cpp
   src/worldgen/tree.cpp
   src/worldgen/cave.cpp
   src/worldgen/template.cpp
@@ -395,7 +396,7 @@ if(MC_SANITIZE)
   # joins a world of terrain held the cores for 26 s (the release build: 2 s), and five scenarios beside
   # it timed out. Optimized, the sanitizers still see every load and store of what places features.
   set_source_files_properties(
-    src/worldgen/generator.cpp src/worldgen/region.cpp src/worldgen/feature.cpp
+    src/worldgen/generator.cpp src/worldgen/region.cpp src/worldgen/feature.cpp src/worldgen/nether_feature.cpp src/worldgen/end_feature.cpp
     src/worldgen/jmath.cpp src/worldgen/tree.cpp src/worldgen/java_hash.cpp src/worldgen/cave.cpp src/worldgen/template.cpp
     src/worldgen/structure.cpp src/worldgen/starts.cpp src/worldgen/beard.cpp src/worldgen/pieces.cpp
     PROPERTIES COMPILE_OPTIONS "-O2")

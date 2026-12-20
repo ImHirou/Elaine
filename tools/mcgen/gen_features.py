@@ -56,12 +56,12 @@ PORTED_FEATURES = {
     "delta_feature": "kDelta", "netherrack_replace_blobs": "kReplaceBlobs", "scattered_ore": "kScatteredOre",
     "random_neighbor_spread": "kNeighborSpread", "single_block_pillar": "kPillar", "projected_random_patchy_square": "kPatchySquare",
     "stepped_column_cluster": "kColumnCluster",
+    # The end's (src/worldgen/end_feature.cpp).
+    "end_island": "kEndIsland", "end_gateway": "kEndGateway", "end_spike": "kEndSpike", "chorus_plant": "kChorusPlant",
+    "end_platform": "kEndPlatform",
 }
-# ...and the types that wait for theirs: none of the overworld's now; the nether's, then the end's. A type
-# in neither list stops the run.
-UNPORTED_FEATURES: set[str] = {
-    "chorus_plant", "end_gateway", "end_island", "end_platform", "end_spike",
-}
+# ...and the types that wait for theirs: none now, of any dimension. A type in neither list stops the run.
+UNPORTED_FEATURES: set[str] = set()
 # BlockStateProvider types that wait for theirs: none of the overworld's now.
 UNPORTED_PROVIDERS: set = set()
 
@@ -916,6 +916,32 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         rows = [self.placed_ref(v) for v in value]
         return self.placed_lists.run(rows), len(rows), rows
 
+    def end_feature(self, kind: str, value) -> tuple:
+        """The end's five types (src/worldgen/end_feature.cpp): records whose fields are the row."""
+        if kind in ("end_island", "end_platform"):
+            self.need(kind, value, set())
+            return (PORTED_FEATURES[kind], 0, 0, 0)
+        if kind == "chorus_plant":
+            self.need(kind, value, set())
+            # ChorusPlantFeature: on what "BlockTags.SUPPORTS_CHORUS_PLANT" holds - which ChorusPlantBlock's
+            # connections ask too; ChorusFlowerBlock.generatePlant ends a branch in a flower of AGE 5.
+            on = self.sets.keep(self.sets.block_tag("minecraft:supports_chorus_plant"), "kSet a chorus plant grows on")
+            return ("kChorusPlant", on, self.blocks.state({"id": "minecraft:chorus_flower", "properties": {"age": "5"}}), 0)
+        if kind == "end_gateway":
+            # EndGatewayFeature(Optional<BlockPos> exit, boolean exact): a: whether there is an exit, and
+            # exact; b: where the exit is (a row of kFixedPositions).
+            self.need(kind, value, {"exact"}, {"exit"})
+            exit = value.get("exit")
+            if exit is not None and not (isinstance(exit, list) and len(exit) == 3 and all(isinstance(v, int) for v in exit)):
+                die(f"gen_features: an end gateway's exit of {exit!r}")
+            at = self.fixed_positions.run([tuple(exit)]) if exit is not None else 0
+            return ("kEndGateway", int(exit is not None) | int(bool(value["exact"])) << 1, at, 0)
+        # EndSpikeFeature: no spikes of its own is the level's (getSpikesForLevel), which is all src/worldgen knows.
+        self.need(kind, value, {"spikes"}, {"crystal_invulnerable", "crystal_beam_target"})
+        if value["spikes"] or "crystal_beam_target" in value:
+            die(f"gen_features: an end spike written as {canon(value)[:200]}: src/worldgen places the level's spikes, with crystals that aim at nothing")
+        return ("kEndSpike", int(bool(value.get("crystal_invulnerable", False))), 0, 0)
+
     def feature(self, value) -> int:
         kind = self.kind("a feature", value)
         if kind not in PORTED_FEATURES:
@@ -1164,6 +1190,8 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
                                # "hatState.is(Blocks.NETHER_WART_BLOCK)": the crimson one hangs weeping vines
                                str(self.by_state[hat][0] == "minecraft:nether_wart_block").lower()))
             row = (PORTED_FEATURES[kind], len(self.fungi) - 1, 0, 0)
+        elif kind in ("end_island", "end_platform", "chorus_plant", "end_gateway", "end_spike"):
+            row = self.end_feature(kind, value)
         elif kind == "template":
             row = self.template_feature(value)
         elif kind == "fossil":
@@ -1467,6 +1495,8 @@ struct Modifier {
 // kCoralClaw: of the placed feature a, block by block. kHugeBrownMushroom, kHugeRedMushroom:
 // kMushrooms[a]. kTree: kTrees[a]. kFallenTree: kFallenTrees[a]. kTemplate: kTemplateFeatures[a]. kFossil:
 // kFossils[a]. kBlockPile: of what the provider a gives. kUnported: a type that waits for its code.
+// The end's: kChorusPlant: on state set a, ending in the flower b. kEndGateway: a bit 1: it has an exit,
+// kFixedPositions[b]; bit 2: exact. kEndSpike: a: the crystals are invulnerable.
 enum class FeatureType : u8 {
     kUnported, kNoOp, kRandomSelector, kSimpleRandomSelector, kWeightedRandomSelector, kRandomBooleanSelector, kSequence, kOverlay,
     kOre, kDisk, kUnderwaterMagma, kBlockBlob, kSpring, kLake, kBlueIce, kSpike, kIceberg, kFreezeTopLayer, kSimpleBlock,
@@ -1474,6 +1504,7 @@ enum class FeatureType : u8 {
     kVegetationPatch, kRootSystem, kSpeleothem, kSpeleothemCluster, kLargeDripstone, kGeode, kMultifaceGrowth, kSculkPatch,
     kMonsterRoom, kTemplate, kFossil, kBlockPile, kHugeFungus,
     kDelta, kReplaceBlobs, kScatteredOre, kNeighborSpread, kPillar, kPatchySquare, kColumnCluster,  // the nether's: nether_feature.cpp
+    kEndIsland, kEndGateway, kEndSpike, kChorusPlant, kEndPlatform,
 };
 struct Feature {
     FeatureType type;

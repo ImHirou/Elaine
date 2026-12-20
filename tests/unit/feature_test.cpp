@@ -309,7 +309,8 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
     RecordProperty("placements_waiting", static_cast<int>(waiting));
 }
 
-void expect_decorations(In& in, NoiseGenerator& generator) {
+// `wrote`, if given: of each feature type, how many features of it wrote something.
+void expect_decorations(In& in, NoiseGenerator& generator, std::vector<u32>* wrote = nullptr) {
     const u16* first = ft::kStepFirst[generator.world().preset_id()];
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
@@ -358,6 +359,12 @@ void expect_decorations(In& in, NoiseGenerator& generator) {
                     const std::string_view placed = ft::kPlacedNames[ft::kStepPlaced[first[step] + index]];
                     ASSERT_EQ(t.writes, writes) << placed << " in chunk " << cx << ", " << cz << ": what it wrote";
                     ASSERT_EQ(t.next, next) << placed << " in chunk " << cx << ", " << cz << ": its source afterwards";
+                    if (wrote && t.writes != kFnv) {
+                        const ft::Placed& row = ft::kPlaced[ft::kStepPlaced[first[step] + index]];
+                        const auto type = static_cast<usize>(ft::kFeatures[row.feature].type);
+                        if (wrote->size() <= type) wrote->resize(type + 1);
+                        ++(*wrote)[type];
+                    }
                 }
                 EXPECT_TRUE(sixteen[(cx - x0) + (cz - z0) * 4]->decorated);
             }
@@ -519,8 +526,16 @@ void expect_dimension(std::span<const unsigned char> script, std::string_view na
     if (::testing::Test::HasFailure()) return;
     EXPECT_GT(compared, 0u);
     ::testing::Test::RecordProperty("placements_waiting", static_cast<int>(waiting));
-    expect_decorations(in, generator);
+    std::vector<u32> wrote;
+    expect_decorations(in, generator, &wrote);
     if (::testing::Test::HasFailure()) return;
+    if (name == "end") {  // (the script has areas of its own where each of the end's types comes)
+        wrote.resize(std::max<usize>(wrote.size(), static_cast<usize>(ft::FeatureType::kEndPlatform) + 1));
+        for (const ft::FeatureType type : {ft::FeatureType::kEndIsland, ft::FeatureType::kEndGateway, ft::FeatureType::kEndSpike,
+                                           ft::FeatureType::kChorusPlant, ft::FeatureType::kEndPlatform})
+            EXPECT_GT(wrote[static_cast<usize>(type)], 0u)
+                << "no feature of type " << static_cast<int>(type) << " wrote in a decoration";
+    }
     expect_attempts(in, generator);
     if (::testing::Test::HasFailure()) return;
     EXPECT_EQ(in.p, in.end) << "the script was not read to its end";

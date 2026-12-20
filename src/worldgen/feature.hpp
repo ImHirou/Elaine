@@ -203,6 +203,12 @@ class Decorator {
     bool place_pillar(const ft::Pillar& pillar, FeatureRandom& random, Pos origin);
     bool place_patchy_square(const ft::PatchySquare& square, FeatureRandom& random, Pos origin);
     bool place_column_cluster(const ft::ColumnCluster& cluster, FeatureRandom& random, Pos origin);
+    // The end's (end_feature.cpp).
+    bool place_end_island(FeatureRandom& random, Pos origin);
+    bool place_end_gateway(const ft::Feature& gateway, Pos origin);
+    bool place_end_spike(bool invulnerable, FeatureRandom& random, Pos origin);
+    bool place_chorus_plant(u32 supports, u16 flower, FeatureRandom& random, Pos origin);
+    bool place_end_platform(Pos origin);
     friend struct TreeBuilder;  // (tree.cpp)
     u16 noise_state(const ft::NoiseProvider& provider, FeatureRandom& random, Pos at);
     i32 optional_state(const ft::Provider& provider, FeatureRandom& random, Pos at);

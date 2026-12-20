@@ -1354,6 +1354,7 @@ final class WorldgenFeatures {
         facts.put("kSet a big mushroom grows through", state -> state.isAir() || state.is(net.minecraft.tags.BlockTags.REPLACEABLE_BY_MUSHROOMS));
         facts.put("kSet a big mushroom has room in", state -> state.isAir() || state.is(net.minecraft.tags.BlockTags.LEAVES));
         facts.put("kSet podzol takes the place of under bamboo", state -> state.is(net.minecraft.tags.BlockTags.BENEATH_BAMBOO_PODZOL_REPLACEABLE));
+        facts.put("kSet a chorus plant grows on", state -> state.is(net.minecraft.tags.BlockTags.SUPPORTS_CHORUS_PLANT));
         // The sets the rules of canSurvive that are written by hand are made of (src/worldgen/survive.hpp).
         facts.put("kSet a cactus has beside it", state -> !(state.isSolid() || state.getFluidState().is(net.minecraft.tags.FluidTags.LAVA)));
         facts.put("kSet a cactus stands on", state -> state.is(net.minecraft.world.level.block.Blocks.CACTUS) || state.is(net.minecraft.tags.BlockTags.SUPPORTS_CACTUS));
@@ -1600,13 +1601,63 @@ final class WorldgenFeatures {
         List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps = featuresPerStep(stand.maker);
         Map<String, List<int[]>> every = WorldgenGolden.chunksOfEveryBiome(stand.maker);
         placements(o, world, stand, steps, every);
-        String[] ported = new String[2 + every.size()];
-        ported[0] = "ported";
-        int at = 2;
-        for (String biome : every.keySet()) ported[at++] = biome;
-        decorations(o, world, steps, every, new String[][] {ported});
+        List<String> ported = new ArrayList<>(java.util.Arrays.asList("ported", null));
+        ported.addAll(every.keySet());
+        if (preset.equals("end")) ported.addAll(endAreas(world, stand, steps, every));
+        decorations(o, world, steps, every, new String[][] {ported.toArray(new String[0])});
         attempts(o, world, steps, every, preset.equals("nether") ? NETHER_KINDS_TO_ATTEMPT : END_KINDS_TO_ATTEMPT);
         return o.save(file);
+    }
+
+    /**
+     * The end's own areas ("@x0,z0"), for what an area 8 chunks off a biome's first chunk does not have: the ten spikes
+     * on their circle of 42 blocks about the middle (EndSpikeFeature.SpikeCacheLoader: the chunks are the same in every
+     * world), the platform's chunk (100, 0 is in chunk 6, 0), and two chunks of the highlands where a gateway comes
+     * (one in 700: its rarity filter is the feature's first draw, and the biome where in_square puts it is the highlands).
+     */
+    static List<String> endAreas(WorldgenRef.World world, Stand stand, List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps,
+                                 Map<String, List<int[]>> every) {
+        // Each decorates the chunks x0 + 1 .. x0 + 2, z0 + 1 .. z0 + 2.
+        List<String> areas = new ArrayList<>(List.of("@0,-1", "@-2,1", "@-4,-3", "@-2,-4", "@-4,-1", "@0,-3", "@5,-1"));
+        rare(areas, world, stand, steps, every, "minecraft:end_gateway_return", 700, 0, net.minecraft.world.level.biome.Biomes.END_HIGHLANDS, 2);
+        rare(areas, world, stand, steps, every, "minecraft:end_island_decorated", 14, 4, net.minecraft.world.level.biome.Biomes.SMALL_END_ISLANDS, 1);
+        return areas;
+    }
+
+    /**
+     * Areas about `count` chunks of the biome in which a placed feature that begins with a rarity filter of `chance`
+     * passes it, at a block of the biome by in_square - after the draw of a count of `weights` between them if there is
+     * one (the island's: WeightedList.getRandomOrThrow, one draw), the block of its first position.
+     */
+    static void rare(List<String> areas, WorldgenRef.World world, Stand stand, List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps,
+                     Map<String, List<int[]>> every, String name, int chance, int weights,
+                     net.minecraft.resources.ResourceKey<net.minecraft.world.level.biome.Biome> biome, int count) {
+        var names = world.registries().lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE);
+        int step = -1, index = -1;
+        for (int s = 0; s < steps.size(); ++s)
+            for (int i = 0; i < steps.get(s).features().size(); ++i)
+                if (name.equals(String.valueOf(names.getKey(steps.get(s).features().get(i))))) {
+                    step = s;
+                    index = i;
+                }
+        if (step < 0) throw new IllegalStateException("the end has no " + name);
+        net.minecraft.world.level.biome.BiomeResolver resolver =
+            stand.maker.biomeSource.createResolver(world.state().createClimateSampler(net.minecraft.world.level.levelgen.densityfunction.SamplerContext.EMPTY_UNCACHED));
+        int found = 0;
+        for (int[] near : every.get(biome.identifier().toString()))
+            for (int cz = near[1] - 32; cz < near[1] + 32 && found < count; ++cz)
+                for (int cx = near[0] - 32; cx < near[0] + 32 && found < count; ++cx) {
+                    var random = source(0L);
+                    long decorationSeed = random.setDecorationSeed(world.seed(), cx * 16, cz * 16);
+                    random.setFeatureSeed(decorationSeed, index, step);
+                    if (!(random.nextFloat() < 1.0f / chance)) continue;
+                    if (weights > 0) random.nextInt(weights);
+                    int x = random.nextInt(16) + cx * 16, z = random.nextInt(16) + cz * 16;
+                    if (!resolver.getNoiseBiome(x >> 2, 16, z >> 2).is(biome)) continue;
+                    areas.add("@" + (cx - 1) + "," + (cz - 1));
+                    ++found;
+                }
+        if (found < count) throw new IllegalStateException("no chunk of " + biome + " has " + name + " near where the biome was found");
     }
 
     /** The kinds of feature that are held to vanilla one kind at a time: a name, the class, and biomes to decorate chunks of. */
@@ -1715,8 +1766,18 @@ final class WorldgenFeatures {
             o.str(kind[0]);
             o.i32(kind.length - 2);
             int ran = 0;
+            Map<String, Integer> wrote = new TreeMap<>();  // of the placed features: how many times one wrote something
             for (int site = 2; site < kind.length; ++site) {
-                int x0 = (every.get(kind[site]).getFirst()[0] & ~3) + 8, z0 = (every.get(kind[site]).getFirst()[1] & ~3) + 8;  // (apart from what else was made there)
+                int x0, z0;
+                if (kind[site].startsWith("@")) {  // "@x0,z0": an area of one's own choosing, by its first chunk...
+                    stand = new Stand(world);         // ...made anew, whichever areas lie over it
+                    String[] at = kind[site].substring(1).split(",");
+                    x0 = Integer.parseInt(at[0]);
+                    z0 = Integer.parseInt(at[1]);
+                } else {
+                    x0 = (every.get(kind[site]).getFirst()[0] & ~3) + 8;  // (apart from what else was made there)
+                    z0 = (every.get(kind[site]).getFirst()[1] & ~3) + 8;
+                }
                 o.i32(x0);
                 o.i32(z0);
                 for (int i = 0; i < 4; ++i) {
@@ -1750,6 +1811,7 @@ final class WorldgenFeatures {
                             placer.placeWithBiomeCheck(feature, random, origin);
                             stand.logging = false;
                             made.add(new long[] {s, index, stand.writes, random.nextLong()});
+                            if (stand.writes != 0xcbf29ce484222325L) wrote.merge(String.valueOf(names.getKey(feature)), 1, Integer::sum);
                         }
                     }
                     stand.region = null;
@@ -1767,6 +1829,7 @@ final class WorldgenFeatures {
                     for (int dx = 0; dx < 4; ++dx) chunkState(o, stand, stand.terrain(x0 + dx, z0 + dz));
             }
             System.err.println("worldgen: golden features (" + world.preset() + "): " + kind[0] + ": " + (kind.length - 2) + " areas, " + ran + " features placed");
+            if (!world.preset().equals("overworld")) System.err.println("worldgen: golden features (" + world.preset() + "): of them wrote " + wrote);
         }
     }
 
@@ -1838,7 +1901,12 @@ final class WorldgenFeatures {
         {"scattered_ore", "ScatteredOreFeature", "3000", "minecraft:nether_wastes", "minecraft:basalt_deltas"},
         {"fire", "=minecraft:patch_fire,minecraft:patch_soul_fire", "3000", "minecraft:nether_wastes", "minecraft:soul_sand_valley"},
     };
-    static final String[][] END_KINDS_TO_ATTEMPT = {};
+    static final String[][] END_KINDS_TO_ATTEMPT = {
+        {"end_island", "EndIslandFeature", "3000", "minecraft:small_end_islands"},
+        {"chorus_plant", "ChorusPlantFeature", "300", "minecraft:end_highlands"},
+        // (One attempt in 700 passes the rarity filter: twelve gateways, one over the other's ruins, are some 8400.)
+        {"end_gateway", "EndGatewayFeature", "20000", "minecraft:end_highlands"},
+    };
 
     /**
      * A kind of feature placed again and again in one place: nine chunks of terrain, and every placed feature of
