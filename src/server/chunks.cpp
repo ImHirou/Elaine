@@ -313,6 +313,7 @@ void Game::pump_chunks(u64 tick_start_ns) {
         read_entities(*a.chunk, a.from->parts.entities);
         a.chunk->dirty = dirty;  // what it came with is what is on disk
         find_cauldrons(*a.chunk);
+        index_portals(*a.chunk);
         simulate_adopted(*a.chunk);
     }
     world_.release_adopted();
@@ -383,7 +384,8 @@ void Game::tend_chunks() {
     const u64 idle_ticks = ticks_of(s_.chunk_unload_seconds), save_every = ticks_of(s_.autosave_seconds);
     const u64 walk_ticks = std::max<u64>(1, idle_ticks / 2);
     world_.scan(static_cast<u32>(world_.chunk_count() / walk_ticks) + 1, [&](world::Chunk& c) {
-        const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, c.x, c.z, kLoadMargin);
+        const bool wanted = any_in_view(pcx_.data(), pcz_.data(), pview_.data(), n, c.x, c.z, kLoadMargin) ||
+                            (UNLIKELY(!tickets_.empty()) && ticketed(c.x, c.z));
         if (wanted) {
             c.idle_tick = 0;
         } else if (c.idle_tick == 0) {

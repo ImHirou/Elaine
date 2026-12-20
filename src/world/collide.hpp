@@ -142,6 +142,11 @@ void collide(const Dimension& w, const Aabb& box, const double move[3], float ma
 // CollisionGetter.noCollision(entity, box), blocks only: does no collision shape overlap `box`?
 bool no_collision(const Dimension& w, const Aabb& box, u32 near = kAskSections, Who who = {});
 
+// CollisionGetter.getBlockCollisions(entity, box), each shape as its boxes (VoxelShape.toAabbs, but a box for every
+// full cell: unmerged - for who takes their union, which is the same). Appended to `out`. A cold path's: where a
+// free place is looked for (CollisionGetter.findFreePosition).
+void block_collision_boxes(const Dimension& w, const Aabb& box, std::vector<Aabb>& out, Who who = {});
+
 // Level.findSupportingBlock(entity, box): of the blocks whose collision shape `box` overlaps,
 // the one whose centre is nearest to (x, y, z); of several as near, the one that
 // Vec3i.compareTo puts last (y, then z, then x). False if there is none.

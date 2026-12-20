@@ -22,10 +22,12 @@
 #pragma once
 
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "base/types.hpp"
 #include "net/reactor.hpp"
+#include "proto/wire.hpp"
 #include "server/mail.hpp"
 
 namespace server {
@@ -93,11 +95,28 @@ struct Arrival {
         kWorldSpawn,
         // It could not be placed where it was sent, and is back: where it left, as it left (`x` ... `vz`).
         kBounce,
+        // An end gateway, which leads to a place in its own dimension: `x`, `y`, `z` are the block it keeps
+        // (TheEndGatewayBlockEntity.exitPortal), `axis` whether that is the place itself (exactTeleport) or the
+        // highest ground about it is looked for (findExitPosition).
+        kGateway,
     };
+    // It died and comes back: it leaves as the dead leave, with no body where it arrives until it asks again.
+    bool comes_back() const { return kind == kRespawn || kind == kSpawn; }
+    // By a portal: where it will stand is the arriving game's to find (Game::find_place), before it is anybody there.
+    bool by_portal() const { return kind >= kNetherPortal; }
     u8 kind = kSaved;
-    u8 axis = 0;       // kNetherPortal: 0 - the portal lay along x, 1 - along z (Direction.Axis of its blocks)
-    u8 from = 0;       // the dimension it comes from: where a bounce goes
+    u8 axis = 0;  // kNetherPortal: 0 - the portal lay along x, 1 - along z (Direction.Axis of its blocks)
+    u8 from = 0;  // the dimension it comes from: where a bounce goes
     double offset[3] = {0.5, 0, 0};
+    // What comes by a portal: how large it is (Entity.getDimensions(getPose())) - and `yaw`, `pitch`, `vx`, `vy`,
+    // `vz` below are then how it was turned and moved where it left (PositionMoveRotation.of(entity)): what the
+    // transition makes of them is worked out where its place is found.
+    float width = 0, height = 0;
+    // kNetherPortal, once the game it came to has looked at it: which of the chunks a new portal is looked for in
+    // were held in the world then (Game::create_portal: the sixteen about (x - 18, z - 18), a bit each) - in vanilla
+    // the search runs in the tick it arrives in, and a chunk nothing holds says nothing of its heights.
+    bool looked = false;
+    u16 had = 0;
     // ---- kExact. Where it is, how it is turned and how it moves when it is there - the server's side of
     // ServerGamePacketListenerImpl.teleport (PositionMoveRotation.calculateAbsolute) and of what
     // TeleportCommand.performTeleport does behind it, worked out where it left: nothing of it needs the world ...
@@ -112,8 +131,36 @@ struct Arrival {
     u32 relatives = 0;
 };
 
+// Where an arrival stands and how it moves there, once that is known (PositionMoveRotation.calculateAbsolute's
+// answer). `keep_ground`: whether it stands on something is what its record says - Entity.teleportCrossDimension
+// loads the new entity from the old one's tag and says nothing of the ground.
+struct Placed {
+    double x = 0, y = 0, z = 0;
+    double vx = 0, vy = 0, vz = 0;
+    float yaw = 0, pitch = 0;
+    bool on_ground = false, keep_ground = false;
+    bool as_saved = false;  // none of the above: where and how its record - a player's file - says (a bounce)
+    // What a player's client is told of it (player_position): the rotation as the transition has it, and which
+    // parts its client takes against its own (Relative).
+    float told_yaw = 0, told_pitch = 0;
+    u32 relatives = 0;
+    // TeleportTransition.postTeleportTransition and missingRespawnBlock.
+    bool sound = false, ticket = false, ticket_here = false, missing_respawn = false;
+    proto::BlockPos ticket_at{};
+    // Found::kGoesOn: the dimension its place is in after all, and how it comes there.
+    u8 on = 0, on_kind = 0;
+};
+
 // A player on its way from one owner to the next (MailKind::kTravel to the hub, kArrival from it).
 struct Traveller final : Parcel {
+    // It came by a portal and the chunks its place is looked for in are not in the world yet: it is no player
+    // of the game it came to until they are (Game::admit_arrivals) - and what that game was told to say to it or
+    // do with it meanwhile is kept here (MailKind::kFor, kKick).
+    bool waits = false;
+    Placed placed;         // where it will stand, once that is known (the arrival is a kExact from then on)
+    bool goes_on = false;  // ...or: its place is in yet another dimension (placed.on, placed.on_kind)
+    std::vector<std::vector<u8>> words;
+    std::vector<std::string> kicks;
     // ---- its connection: which, the seat the hub gave it (its slot in every entity table, and the id
     // its client is told), and the cipher of its outbound stream as the last owner left it.
     ConnId conn{};
@@ -158,29 +205,17 @@ struct Traveller final : Parcel {
     u32 owed_from = 0;
 };
 
-// Where an arrival stands and how it moves there, once that is known (PositionMoveRotation.calculateAbsolute's
-// answer). `keep_ground`: whether it stands on something is what its record says - Entity.teleportCrossDimension
-// loads the new entity from the old one's tag and says nothing of the ground.
-struct Placed {
-    double x = 0, y = 0, z = 0;
-    double vx = 0, vy = 0, vz = 0;
-    float yaw = 0, pitch = 0;
-    bool on_ground = false, keep_ground = false;
-};
-
 // An entity that is no player on its way from one dimension to another (MailKind::kCross to the hub, kCrossed
 // from it): the record a chunk keeps of it (server/persist.cpp: Game::write_entity, of the version it names) - as
 // Entity.teleportCrossDimension makes the new entity of the old one's saved tag - and how it comes. Several that
 // leave one game for another in one loop go in one parcel, in the order they left.
 struct Crossers final : Parcel {
+    // (What no chunk keeps and vanilla's new entity is given beside its tag - Entity.restoreFrom: "portalCooldown
+    // = oldEntity.portalCooldown; portalProcess = oldEntity.portalProcess" - the cooldown is in the tag here; the
+    // process, which is of a portal it stands in no more, runs out by itself and is not carried.)
     struct One {
         Arrival arrival;
         std::vector<u8> record;
-        // What no chunk keeps and vanilla's new entity is given beside its tag ("portalCooldown =
-        // oldEntity.portalCooldown" is in the tag here; the PortalProcessor is not): how long it has been in
-        // the portal it left by - which it is, by its kind + 1, or 0 for none.
-        u8 portal = 0;
-        i32 portal_time = 0;
     };
     u8 version = 0;  // of the records
     u32 to = 0;      // the owner they go to

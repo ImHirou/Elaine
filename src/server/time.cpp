@@ -111,7 +111,8 @@ void Game::save_time() {
     for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
     state->weather = weather_;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
-    save_maps();  // (with what the world knows of them: their count, where they led)
+    save_maps();
+    save_portals();  // (with what the world knows of them: their count, where they led)
 }
 
 // ---------------------------------------------------------------------------- the tick rate

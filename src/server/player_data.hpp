@@ -106,10 +106,14 @@ struct PlayerData {
     // Its enchanting table's seed; 0 where the file says nothing of it (of a version before 11) - which, as vanilla's
     // XpSeed of 0, is drawn anew when the player comes back.
     i32 enchant_seed = 0;
+    // ServerPlayer's seenCredits and Entity's PortalCooldown; neither where the file says nothing of them (of a
+    // version before 13).
+    bool seen_credits = false;
+    i32 portal_cooldown = 0;
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 12;
+inline constexpr u8 kPlayerVersion = 13;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;

@@ -79,7 +79,8 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
         item::write_untrusted(out, pearl.item);
     }
     for (const ItemStack& s : d.ender) item::write_untrusted(out, s);
-    out.commit(proto::put_be32(out.reserve(4), static_cast<u32>(d.enchant_seed)));
+    u8* q = proto::put_be32(out.reserve(4 + 1 + 4), static_cast<u32>(d.enchant_seed));
+    out.commit(proto::put_be32(proto::put_u8(q, d.seen_credits ? 1 : 0), static_cast<u32>(d.portal_cooldown)));
 }
 
 bool read_player(std::span<const u8> bytes, PlayerData& out) {
@@ -243,6 +244,13 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         }
     }
     out.enchant_seed = version >= 11 ? static_cast<i32>(r.be32()) : 0;
+    out.seen_credits = false, out.portal_cooldown = 0;
+    if (version >= 13) {
+        const u8 seen = r.u8v();
+        out.portal_cooldown = static_cast<i32>(r.be32());
+        if (!r.ok || seen > 1 || out.portal_cooldown < 0) return false;
+        out.seen_credits = seen != 0;
+    }
     return r.done();
 }
 

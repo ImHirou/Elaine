@@ -2438,6 +2438,46 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     if wanted():
         type_on_console(f"deop {name_b}")
     run(f"tp @s {home[a]}")
+
+    # ---- by a portal (server/portals.cpp): Entity.handlePortal and the three blocks' getPortalDestination. A is in
+    # creative mode - a nether portal takes it at once (players_nether_portal_creative_delay), in a game that stands
+    # too: a player's tick is its connection's.
+    def through(line: str, note: str) -> None:
+        step(f"/{line} ({note})", lambda: burst(line, a), ticks=5, until=loaded(a) if wanted() else None)
+    px, pz = nx + 21, nz + 4
+    # (A waits in the chunk the portal will stand in - a spot's corner is a multiple of 32, the nether's of 4: what a
+    # teleport into another chunk tells a client of its view is no part of this.)
+    cross(f"execute in minecraft:the_nether run tp @s {nx + 20}.5 {ny} {nz + 6}.5")
+    run("gamemode creative")
+    run(f"fill {px - 1} {ny - 1} {pz} {px + 2} {ny + 3} {pz} minecraft:obsidian")
+    run(f"fill {px} {ny} {pz} {px + 1} {ny + 2} {pz} minecraft:air")
+    run(f"setblock {px} {ny} {pz} minecraft:fire")
+    # (A wall a block behind the portal's plane, for the golem below.)
+    run(f"fill {px - 1} {ny} {pz + 1} {px + 2} {ny + 2} {pz + 1} minecraft:stone")
+    # Out of the nether, where no portal is: one is built on the flat world's ground, eight times as far out
+    # (PortalForcer.createPortal) - and A stands in it as far along as it stood in the one it left by.
+    through(f"tp @s {px + 1}.25 {ny} {pz}.5", "into the nether's portal: a new one in the overworld")
+    # ...out of it for longer than its cooldown, and in again: back by the portal that is there.
+    run("tp @s ~ ~ ~2", ticks=14)
+    # What is no player goes through at once, and what lives comes out in the middle of the portal's plane
+    # (LivingEntity.getRelativePortalPosition) - or as near it as it has room: an iron golem is wider than a block,
+    # and the wall is a block behind the plane (PortalShape.findCollisionFreePosition). A finds it there.
+    run("summon minecraft:iron_golem ~ ~ ~-2 {NoAI:1b}", ticks=10)
+    through("tp @s ~ ~ ~-2", "into the overworld's portal: back by the one in the nether")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(7)}")
+    # The end's portal takes whoever is in it at once, whatever its game mode: onto the platform under (100, 49, 0),
+    # turned west.
+    run("gamemode survival")
+    run(f"setblock {ox + 6} {oy} {oz + 6} minecraft:end_portal")
+    through(f"tp @s {ox + 6}.5 {oy} {oz + 6}.5", "into the end's portal")
+    # ...and out of the end for the first time: the credits, and back whole when its client asks.
+    run("setblock 100 49 2 minecraft:end_portal")
+    step("/tp @s 100.5 49 2.5 (into the end's portal home: the credits)", lambda: a.say("tp @s 100.5 49 2.5"), ticks=10)
+    step("A asks to come back from the credits", respawns, until=loaded(a) if wanted() else None)
+    # The second time it is a portal as any: to where it would come back to.
+    cross("execute in minecraft:the_end run tp @s 100.5 49 0.5")
+    through("tp @s 100.5 49 2.5", "into the end's portal home, having seen the credits")
+    run(f"tp @s {home_a(8)}")
     if wanted():
         type_on_console("gamerule minecraft:respawn_radius 10")
         type_on_console("difficulty peaceful")

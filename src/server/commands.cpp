@@ -740,7 +740,11 @@ void Game::force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch
 // calls it: `x`, `y`, `z` and the rotation are where the entity is to be; `relatives` says
 // which of them its client is to take as an offset from where it is (a player keeps moving
 // through a "~ ~10 ~"). False - and nothing done - outside the world's bounds.
-bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera) {
+// `moves`: no command's - a portal's, within one dimension (Entity.teleportSameDimension, and ServerPlayer.teleport's
+// "connection.teleport(...)" where the level is the same): how it moves when it is there is given, and nothing
+// is said of the ground.
+bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera,
+                    const double* moves) {
     if (!spawnable(x, y, z)) return false;
     // ServerPlayer.teleportTo: "if (isSleeping()) stopSleepInBed(true, true)" - before it is anywhere else.
     if (row < players_.size() && UNLIKELY(sleeping(row))) stop_sleep_in_bed(row, true, true);
@@ -764,6 +768,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
     ents_.vx[row] = relatives & kRelDeltaX ? ents_.vx[row] + 0.0 : 0.0;
     ents_.vy[row] = relatives & kRelDeltaY ? ents_.vy[row] + 0.0 : 0.0;
     ents_.vz[row] = relatives & kRelDeltaZ ? ents_.vz[row] + 0.0 : 0.0;
+    if (moves) ents_.vx[row] = moves[0], ents_.vy[row] = moves[1], ents_.vz[row] = moves[2];
     // Entity.sendTeleportTransitionToPlayers: whoever sees an entity that clients move by
     // themselves (an item, a primed TNT), or one that is never updated otherwise, is told at
     // once - with what it is at this point; the others hear of it at its next update.
@@ -779,8 +784,11 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
         }
     }
     // ...then TeleportCommand.performTeleport takes the fall out of it and puts it on the ground.
-    ents_.vy[row] = 0;
-    ents_.flags[row] |= entity::flag::kOnGround | entity::flag::kMoved;
+    if (!moves) {
+        ents_.vy[row] = 0;
+        ents_.flags[row] |= entity::flag::kOnGround;
+    }
+    ents_.flags[row] |= entity::flag::kMoved;
 
     if (row < players_.size()) {  // ServerGamePacketListenerImpl.teleport
         Player& p = players_[row];
@@ -809,7 +817,7 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
             row < players_.size()) {  // (a player's body is its connection's to tick)
             const entity_type::Info& info = entity_type::kInfo[ents_.type[row]];
             phys::World w = phys_world();
-            phys::set_on_ground(w, info.width, info.height, motion_of(row), mv.body, true);
+            if (!moves) phys::set_on_ground(w, info.width, info.height, motion_of(row), mv.body, true);
         }
     }
     return true;

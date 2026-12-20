@@ -105,6 +105,10 @@ bool Game::set_block(BlockPos pos, BlockState state, u32 flags, i32 limit) {
     const u32 old_block = world::block_of(old), new_block = world::block_of(state);
     const world::BlockInfo& was = world::block_info(old_block);
     const world::BlockInfo& now = world::block_info(new_block);
+    // PoiManager.onBlockStateChange: where the portal's blocks are is known without their chunks (server/portals.cpp).
+    if (const u32 portal = world::block_of(static_cast<BlockState>(gen::block::kNetherPortal));
+        UNLIKELY((old_block == portal) != (new_block == portal)))
+        portal_block_changed(pos, new_block == portal);
     if (UNLIKELY(now.kind == block_kind::kCauldron && was.kind != block_kind::kCauldron)) note_cauldron(pos.x >> 4, pos.z >> 4);
     // A block entity that went with the old block: its entry stays (dead, and empty) until the
     // menus that are open on it have been closed.

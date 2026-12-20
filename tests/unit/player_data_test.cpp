@@ -116,6 +116,12 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
 Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
     return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
 }
+// ...and of the version that says at its end whether it has seen the credits and how long no portal takes it.
+Bytes head13(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    Bytes head = head12(dimension, flags, mode, prev, x, y, z, yaw, pitch, selected);
+    head[0] = 13;
+    return head;
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -226,19 +232,22 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.ender[5] = item::ItemStack(it::kStone, 3);
     d.ender[26] = stack_of(kUsedSpear);
     d.enchant_seed = -123456789;  // (XpSeed: an int, any)
+    d.seen_credits = true;        // it has been through the end's portal home...
+    d.portal_cooldown = 7;        // ...and stood in a portal three ticks ago
     Bytes ender;
     for (u32 i = 0; i < 27; ++i) ender = ender + (i == 5 ? plain(it::kStone, 3) : i == 26 ? kUsedSpear : kEmpty);
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
                          f64(-9.75) + f64(0.5) + f64(-1.25) + f64(0.0) + f32(90.0f) + f32(-45.5f) + Bytes{3} +
                          plain(it::kEnderPearl, 1);
     const Bytes rest = Bytes{40, 3, 2} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
-                       f32(0.25f) + be32(200) + be32(260) + pearls + ender + be32(static_cast<u32>(-123456789));
+                       f32(0.25f) + be32(200) + be32(260) + pearls + ender + be32(static_cast<u32>(-123456789)) + Bytes{1} +
+                       be32(7);
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head12(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head13(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -296,7 +305,28 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_TRUE(item::matches(back.pearls[0].item, pearl.item));
     for (u32 i = 0; i < 27; ++i) EXPECT_TRUE(item::matches(back.ender[i], d.ender[i])) << "ender slot " << i;
     EXPECT_EQ(back.enchant_seed, -123456789);
+    EXPECT_TRUE(back.seen_credits);
+    EXPECT_EQ(back.portal_cooldown, 7);
     EXPECT_EQ(written(back), expected);
+
+    // A file of the version before says neither: it has not seen them, and any portal takes it. One that says
+    // more than a yes or a no, or a time that is none, is no file.
+    Bytes before = expected;
+    before[0] = 12;
+    before.resize(before.size() - 5);
+    back.seen_credits = true, back.portal_cooldown = 3;  // must not survive the read
+    ASSERT_TRUE(read_player(before, back));
+    EXPECT_FALSE(back.seen_credits);
+    EXPECT_EQ(back.portal_cooldown, 0);
+    Bytes wrong = expected;
+    wrong[wrong.size() - 5] = 2;
+    EXPECT_FALSE(read_player(wrong, back));
+    wrong = expected;
+    wrong[wrong.size() - 4] = 0x80;
+    EXPECT_FALSE(read_player(wrong, back));
+    wrong = expected;
+    wrong.pop_back();
+    EXPECT_FALSE(read_player(wrong, back)) << "cut short";
 }
 
 // A file of before there was more than one dimension says nothing of one: the player is in the
@@ -328,7 +358,7 @@ TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
     EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
     EXPECT_EQ(player_dimension(now(3, 0)), 0u);
     EXPECT_EQ(player_dimension(Bytes{12}), 0u);
-    EXPECT_EQ(player_dimension(Bytes{13, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension(Bytes{14, 1}), 0u) << "a version this server does not read";
     EXPECT_EQ(player_dimension({}), 0u);
 }
 

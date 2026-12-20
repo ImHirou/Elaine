@@ -185,6 +185,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.set_time(time_);
     world_.keep_adopted(true);
     load_maps();
+    load_portals();
     // (setInitialSpawn is of the overworld: a world begins there.)
     if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn();
@@ -267,6 +268,7 @@ void Game::run() {
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
         if (UNLIKELY(!came_across_.empty())) place_crossers(false);  // ...and what is no player an entity of this world
+        if (UNLIKELY(!locals_.empty())) place_locals();              // ...and what a portal moves within this one
         if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
         // Who asked to come back and could not yet asks again where its client_command was read - among the
@@ -312,6 +314,7 @@ void Game::run() {
         handling_tick_ = false;                // (ServerLevel.handlingTick: over, from here to the next tick's scheduled ticks)
         const u64 t_entities = base::now_ns();
         if (LIKELY(runs)) {
+            if (UNLIKELY(!in_portal_.empty())) handle_portals(false);  // Entity.baseTick begins with handlePortal
             tick_entities();
             // The pass is done: counted at once, so that whoever asks afterwards - a player that
             // picks an item up, in this loop or in one of a game that stands - counts the ticks
@@ -341,6 +344,7 @@ void Game::run() {
         }
         // LevelDebugSynchronizers.tick: behind the level's entities, in a game that stands too.
         if (UNLIKELY(debug_enabled_ != 0 || debug_awake_ || debug_asked_)) tell_minds();
+        if (UNLIKELY(!in_portal_.empty())) handle_portals(true);  // (a player's own tick, in a game that stands too)
         tick_players();
         if (UNLIKELY(idle_timeout_ > 0)) kick_idle();  // (ServerGamePacketListenerImpl.tick: after the player's own)
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
@@ -687,11 +691,45 @@ void Game::turn_away(const Traveller& t, std::string_view reason) {
 // dimension comes in two steps (server/travel.cpp): all of them are in this level before any is told what was
 // said behind its teleport - as a command that sends several says what it did when all of them are there.
 void Game::admit_arrivals() {
-    for (const auto& t : arrivals_) admit(*t);
+    // Who comes by a portal is nobody here until the other side is found - which may wait for chunks (in vanilla
+    // the tick that sent it reads them where it stands): it stays a traveller for those loops, and what everyone
+    // hears is kept for it with the rest (owed_).
+    for (const auto& t : arrivals_) t->waits = t->session && t->arrival.by_portal() && place_traveller(*t) == Found::kWaits;
     for (const auto& t : arrivals_)
-        if (t->session) settle(*t);
-    arrivals_.clear();
-    owed_.clear();
+        if (!t->waits) admit(*t);
+    for (const auto& t : arrivals_)
+        if (!t->waits && t->session) settle(*t);
+    std::erase_if(arrivals_, [](const std::unique_ptr<Traveller>& t) { return !t->waits; });
+    if (arrivals_.empty()) owed_.clear();
+}
+
+// Where one that came by a portal will stand (find_place), as its arrival says from here on.
+Game::Found Game::place_traveller(Traveller& t) {
+    const Crossing& c = static_cast<const Crossing&>(*t.session);
+    Placed at;
+    Found found = find_place(t.arrival, coming(t.arrival, true, &c.player.respawn), false, at);
+    if (found == Found::kWaits) return found;
+    if (found == Found::kBounces) {  // (it has a place where it left: back it goes)
+        at = {};
+        at.on = t.arrival.from, at.on_kind = Arrival::kBounce;
+        found = t.arrival.from == dimension_ ? Found::kPlaced : Found::kGoesOn;
+        at.as_saved = found == Found::kPlaced;
+    }
+    t.placed = at;
+    t.goes_on = found == Found::kGoesOn;
+    if (t.goes_on) return found;
+    Arrival& a = t.arrival;
+    if (at.as_saved) {
+        a.kind = Arrival::kBounce;  // (arrive reads the place out of its file)
+        return found;
+    }
+    a.kind = Arrival::kExact;
+    a.x = at.x, a.y = at.y, a.z = at.z;
+    a.yaw = at.yaw, a.pitch = at.pitch;
+    a.vx = at.vx, a.vy = at.vy, a.vz = at.vz;
+    a.on_ground = at.on_ground;
+    a.told_yaw = at.told_yaw, a.told_pitch = at.told_pitch, a.relatives = at.relatives;
+    return found;
 }
 
 // One whose `respawn_waiting` is set: asked again with the next loop.
@@ -752,6 +790,11 @@ void Game::run_hub_kicks() {
             kick(pi, k.reason);
             continue;
         }
+        if (const auto waits = std::find_if(arrivals_.begin(), arrivals_.end(), [&](const auto& t) { return t->conn == k.conn; });
+            waits != arrivals_.end()) {
+            (*waits)->kicks.push_back(k.reason);  // (it came by a portal and has no place yet: when it is a player)
+            continue;
+        }
         const auto on_its_way =
             std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) { return d.traveller->conn == k.conn; });
         std::vector<u8> record(sizeof(Kick) + k.reason.size());
@@ -776,6 +819,11 @@ void Game::run_hub_words() {
         const u32 pi = f.conn.reactor < slot_to_player_.size() ? slot_to_player_[f.conn.reactor][f.conn.slot] : kNone;
         if (pi != kNone && players_[pi].gen == f.conn.gen) {
             say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word.bytes).subspan(sizeof f));
+            continue;
+        }
+        if (const auto waits = std::find_if(arrivals_.begin(), arrivals_.end(), [&](const auto& t) { return t->conn == f.conn; });
+            waits != arrivals_.end()) {
+            (*waits)->words.push_back(std::move(word.bytes));  // (said when it is a player: settle)
             continue;
         }
         const auto on_its_way =
@@ -934,6 +982,11 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
         // "if (enchantmentSeed == 0) enchantmentSeed = random.nextInt()" - of a file; a player that is new has 0
         p.enchant_seed = saved->enchant_seed != 0 ? saved->enchant_seed : static_cast<i32>(static_cast<u32>(random()));
         ents_.set_score(pi, saved->score);
+        p.seen_credits = saved->seen_credits;  // ServerPlayer.readAdditionalSaveData: seenCredits
+    }
+    if (saved && saved->portal_cooldown > 0) {  // Entity.load: PortalCooldown
+        ents_.make_cold(pi).portal_cooldown = saved->portal_cooldown;
+        watch_portal(pi);
     }
     if (saved) {  // Player.readAdditionalSaveData: SleepTimer; ServerPlayer's: respawn
         p.sleep_counter = saved->sleep_counter;
@@ -993,6 +1046,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
     login.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));  // BiomeManager.obfuscateSeed
+    login.portal_cooldown = static_cast<u32>(portal_cooldown(pi));  // (CommonPlayerSpawnInfo: Entity.getPortalCooldown)
     login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
     login.online_mode = s_.online_mode;
@@ -1057,6 +1111,8 @@ void Game::send_level_info(u32 pi) {
 
 // ServerPlayer.createCommonSpawnInfo(level), as a `respawn` packet carries it: this game's level, for `p`.
 void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) const {
+    // CommonPlayerSpawnInfo: "player.getPortalCooldown()" - its client counts it down along.
+    packet.portal_cooldown = static_cast<u32>(portal_cooldown(static_cast<u32>(&p - players_.data())));
     packet.dimension_type = dim_.type;
     packet.dimension = dim_.name;
     packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
@@ -1121,7 +1177,11 @@ void Game::respawn(u32 pi) {
     players_[pi].listed_ns = base::now_ns();
     report_roster(pi, RosterWord::kListed);                         // (the other games' rows of it: `/list` is typed there too)
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
-    effects_of_the_dead(pi, false);                                 // (remove(DISCARDED), then: no effect makes anything of that)
+    // Who comes back from the credits comes back whole (PlayerList.respawn(player, keepAllPlayerData = true, ...):
+    // restoreFrom(old, true)) - its health, what it ate, its effects, what it carries, its experience.
+    const bool whole = players_[pi].respawn_whole;
+    players_[pi].respawn_whole = false;
+    if (!whole) effects_of_the_dead(pi, false);  // (remove(DISCARDED), then: no effect makes anything of that)
     const u32 slot = ents_.slot[pi];
     Player& p = players_[pi];
     Mover& mv = movers_[slot];
@@ -1129,16 +1189,21 @@ void Game::respawn(u32 pi) {
     if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (a map it kept is one it begins to carry)
     p.flying = (abilities_of(p.mode, false).flags & Abilities::kFlying) != 0;
     send(pi, cb::PlayerAbilities{p.abilities().flags});  // onUpdateAbilities
-    // AttributeMap.assignBaseValues: the instances it had, each with its base and nothing on it.
+    // AttributeMap.assignBaseValues: the instances it had, each with its base and nothing on it - and, of one that
+    // comes back whole, assignPermanentModifiers: with the modifiers that are kept.
     for (u64 touched = ents_.attrs.touched(slot); touched; touched &= touched - 1) {
         const u32 a = static_cast<u32>(std::countr_zero(touched));
         change_attribute(pi, a, [&](entity::Attributes& at, u32 s) {
-            std::vector<std::string> ids;
-            at.each_modifier(s, a, false, [&](std::string_view id, double, u32) { ids.emplace_back(id); });
+            std::vector<std::string> ids, kept;
+            if (whole) at.each_modifier(s, a, true, [&](std::string_view id, double, u32) { kept.emplace_back(id); });
+            at.each_modifier(s, a, false, [&](std::string_view id, double, u32) {
+                if (std::find(kept.begin(), kept.end(), id) == kept.end()) ids.emplace_back(id);
+            });
             for (const std::string& id : ids) at.remove_modifier(s, a, id);
             at.resync(s, a);
         });
     }
+    const float health_was = health(pi);
     mv.vitals = {};
     mv.body = {};
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
@@ -1152,11 +1217,11 @@ void Game::respawn(u32 pi) {
     p.taking_damage = p.in_combat = false;
     p.shift = false;
     p.in_water = p.eyes_in_water = false;
-    p.sent_health = -1.0f;  // lastSentHealth
-    p.food = {};            // a new FoodData: death keeps nothing of what it ate
+    p.sent_health = -1.0f;    // lastSentHealth
+    if (!whole) p.food = {};  // a new FoodData: death keeps nothing of what it ate
     // ServerPlayer.restoreFrom: its experience and its score are the old player's only where the
     // rule keep_inventory holds (as it is made: it does not) or it was a spectator.
-    if (!p.spectator()) {
+    if (!whole && !p.spectator()) {
         p.xp = {};
         ents_.set_score(pi, 0);
     }
@@ -1173,9 +1238,12 @@ void Game::respawn(u32 pi) {
     ents_.make_cold(pi).fire = 0;
     ents_.make_cold(pi).absorption = 0.0f;  // (a new entity's, like its flags below: nobody is told it changed)
     ents_.make_cold(pi).bits &= static_cast<u16>(~entity::cold::kEffectAmbience);
-    set_health(pi, max_health(pi));
+    set_health(pi, whole ? health_was : max_health(pi));
+    // (A new entity's data: its health is told once more whatever it is - "setHealth(getMaxHealth())" of its
+    // making, over the 1.0 the data begins with. Compared with a vanilla server: command_probe, section dimension.)
+    if (whole) ents_.dirty[pi] |= 1u << proto::gen::entity_data::living_entity::kHealth;
     // Its inventory fell where it died (Player.dropEquipment); a spectator's, which drops nothing, stays.
-    if (!p.spectator()) p.menu.inv.selected = 0;
+    if (!whole && !p.spectator()) p.menu.inv.selected = 0;
     // (A new entity's flags, which nobody was told: its client has made a new player too, and
     // whoever sees it again sees it appear.)
     ents_.shared_flags[pi] = 0;
@@ -1194,7 +1262,7 @@ void Game::respawn(u32 pi) {
     // "Your home bed was missing or obstructed", which its client says of this event.
     if (missing_respawn_block) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
     cb::Respawn packet{};
-    fill_respawn(packet, p, 0);
+    fill_respawn(packet, p, whole ? 1 : 0);  // "keepAllPlayerData ? KEEP_ATTRIBUTE_MODIFIERS : 0"
     send(pi, packet);
     ++p.teleport_id;  // connection.teleport
     p.awaiting_teleport = true;
@@ -1204,6 +1272,7 @@ void Game::respawn(u32 pi) {
     send_experience(pi);            // (the new player's: none)
     p.sent_xp = Player::kXpUnsent;  // restoreFrom: "lastSentExp = -1" - its first tick tells it once more
     // (sendActivePlayerEffects: one that died has none. No post effects.)
+    if (whole) send_active_effects(pi);
     send_level_info(pi);  // the clocks, the spawn once more, the rain, the level begins to load, how it ticks
     send_permission_level(pi);
     // ServerLevel.addRespawnedPlayer: seen again, and shown the world around it anew.
@@ -1364,6 +1433,8 @@ void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
     d.sleep_counter = p.sleep_counter;
     d.xp_level = p.xp.level, d.xp_progress = p.xp.progress, d.xp_total = p.xp.total, d.score = ents_.score(pi);
     d.enchant_seed = p.enchant_seed;
+    d.seen_credits = p.seen_credits;
+    d.portal_cooldown = portal_cooldown(pi);
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;
@@ -1447,6 +1518,15 @@ void Game::tell_one(u32 pi, const Tell& tell, std::span<const u8> frame) {
     if (tell.audience == Tell::kChatShown && chat == kHidden) return;
     if (tell.audience == Tell::kChatFull && chat != kFull) return;
     if (tell.audience == Tell::kOperators && (chat == kHidden || find_op(players_[pi].uuid) == kNone)) return;
+    if (tell.audience == Tell::kLevelEvent) {
+        i32 event[2];
+        if (frame.size() != sizeof event) return;
+        std::memcpy(event, frame.data(), sizeof event);
+        // "soundPos = player.position()", "BlockPos.containing(soundPos)"
+        send(pi, cb::LevelEvent{static_cast<u32>(event[0]), floor_int(ents_.x[pi]), floor_int(ents_.y[pi]),
+                                floor_int(ents_.z[pi]), event[1], true});
+        return;
+    }
     out(pi).append(frame.data(), frame.size());
 }
 

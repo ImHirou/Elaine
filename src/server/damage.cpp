@@ -1337,6 +1337,13 @@ void Game::tick_player_body(u32 pi) {
 void Game::on_client_command(u32 pi, const sb::ClientCommand& c) {
     acted(pi);
     if (c.action != sb::ClientCommand::kPerformRespawn) return;
+    // "if (player.wonGame) { player.wonGame = false; player = playerList.respawn(player, true, CHANGED_DIMENSION); ..."
+    // - the credits are over: back into a level, with all it has.
+    if (players_[pi].won_game) {
+        players_[pi].won_game = false;
+        players_[pi].respawn_whole = true;
+        return respawn(pi);
+    }
     if (health(pi) > 0.0f) return;
     respawn(pi);
 }

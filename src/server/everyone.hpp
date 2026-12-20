@@ -38,6 +38,9 @@ struct Tell {
         kChatShown,  // ...who has not hidden the chat: a system message (ServerPlayer.sendSystemMessage)
         kChatFull,   // ...who shows the chat in full: a chat message that is nobody's (sendChatMessage)
         kOperators,  // ...the operators among those who have not hidden it (CommandSourceStack.broadcastToAdmins)
+        // No packet follows but a level event's type and data (two i32): ServerLevel.globalLevelEvent for the
+        // players of the other levels, each of whom hears it where it stands - a packet each.
+        kLevelEvent,
     };
     u8 audience;
 };

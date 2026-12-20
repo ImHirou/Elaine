@@ -2932,6 +2932,9 @@ struct Type {
     // DimensionType.coordinateScale: how many blocks of the overworld's a block here is across
     // (getTeleportationScale: the old dimension's over the new one's)
     double coordinate_scale;
+    // DimensionType.logicalHeight: how far up a portal may be built and a chorus fruit may take one
+    // (PortalForcer.createPortal: "level.getMinY() + level.getLogicalHeight() - 1")
+    int logical_height;
 };
 
 """]
@@ -2952,8 +2955,11 @@ struct Type {
         scale = j["coordinate_scale"]
         if not isinstance(scale, (int, float)) or not 1.0e-5 <= scale <= 3.0e7:  # DimensionType.DIRECT_CODEC's range
             die(f"{name}: coordinate_scale is {scale!r}")
+        logical = j["logical_height"]
+        if not isinstance(logical, int) or not 0 <= logical <= j["height"]:  # ("logical_height cannot be higher than height")
+            die(f"{name}: logical_height is {logical!r}")
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
-                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}}},  // {name}\n")
+                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}, {logical}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 

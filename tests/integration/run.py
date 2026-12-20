@@ -14679,7 +14679,7 @@ def the_nether_and_the_end_of_a_vanilla_world_are_imported():
         path = os.path.join(world, "playerstate", player_file("Alice"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[:2] == bytes([12, 1]), kept[:2]
+        assert kept[:2] == bytes([13, 1]), kept[:2]
         kept[1] = 2
         with open(path, "wb") as f:
             f.write(kept)
@@ -15745,6 +15745,320 @@ def what_is_no_player_crosses():
         shutil.rmtree(world, ignore_errors=True)
 
 
+def by_portal(c: Client, others: tuple = (), ticks: int = 60) -> dict:
+    """What a player that a portal takes is told, from the `respawn` to the chunks' start: the teleport
+    (accepted), the names of its packets in order ("order"), the game events ("events") and whether the
+    portal's sound came behind them (level event 1032). `others`: who else is to see ticks pass."""
+    before, events = len(c.respawns), len(c.level_events)
+    out = {"teleport": None, "order": [], "events": []}
+    c.order = []
+    for i in range(ticks):
+        for cl in (c,) + tuple(others):
+            cl.send("ping_request", struct.pack(">q", 0xE7A0 + i))
+        for cl in tuple(others):
+            while cl.recv()[0] != "pong_response":
+                pass
+        while True:
+            name, r = c.recv()
+            if name == "pong_response":
+                assert r.i64() == 0xE7A0 + i
+                break
+            if name == "player_position":
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                accept_teleport(c, tp)
+                if len(c.respawns) == before + 1:    # (before it: the teleport that put her into the portal)
+                    out["teleport"] = tp
+            elif name == "game_event":
+                out["events"].append((r.u8(), r.f32()))
+            elif name == "keep_alive":
+                c.send("keep_alive", r.take(8))
+        if out["teleport"] and (13, 0.0) in out["events"]:
+            # (a tick more: what stands behind the level's start in the same burst)
+            c.send("ping_request", struct.pack(">q", 0xE7FF))
+            while c.recv()[0] != "pong_response":
+                pass
+            out["order"], c.order = c.order, None
+            out["respawn"] = c.respawns[-1]
+            out["sound"] = [e[:2] for e in c.level_events[events:] if e[0] == 1032]
+            return out
+    raise AssertionError(f"no portal took it; meanwhile: {c.order}")
+
+
+@test()
+def a_nether_portal_leads_to_the_nether_and_back():
+    """Entity.handlePortal and NetherPortalBlock.getPortalDestination: what stands in a nether portal goes
+    to the other dimension - a player in creative mode at once, anything that is no player at once - to
+    the place an eighth as far out, where the nearest portal is or a new one is built (PortalForcer: in the
+    air, on a platform of its own, where there is no ground), as far along that portal as it was along
+    this one. It does not come back while it stands there (the cooldown), and comes back through the
+    portal it left by. Where the portals are is kept (portals.bin): after a restart the other side is
+    found though its chunk is not in the world."""
+    world = tempfile.mkdtemp(prefix="world-portal-")
+    srv = None
+    B = mc.BLOCK
+    try:
+        srv = Server(EXE, world=world)
+        a, b = srv.client(), srv.client()
+        join(a, "Alice")
+        join(b, "Bob")
+        a.expect("player_info_update")
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        make_op(srv, a, "Alice")
+        srv.console("op Bob")
+        srv.wait_log("Made Bob a server operator")
+        pass_ticks((a, b), lambda got: b.permission_level == 4)
+        # Bob waits in the nether, out of reach of where ground for the portal will be looked for (sixteen blocks).
+        b.order = []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 5.5 90 24.5"))
+        crossed(b, said=False)
+        run_command(b, "fill 3 89 23 7 89 26 minecraft:stone")
+        settle(a, b)
+
+        # ---- a frame along x at (40..43, 40), lit by a fire: the portal's six blocks.
+        run_command(a, "tp 44.5 -60 44.5")
+        run_command(a, "fill 40 -61 40 43 -57 40 minecraft:obsidian")
+        run_command(a, "fill 41 -60 40 42 -58 40 minecraft:air")
+        got = run_command(a, "setblock 41 -60 40 minecraft:fire")["blocks"]
+        assert got.get((41, -60, 40)) == B["kNetherPortal"] and got.get((42, -58, 40)) == B["kNetherPortal"], got
+        # ---- what is no player: an armor stand a quarter of a block from the portal's left edge.
+        run_command(a, 'summon armor_stand 41.5 -60 40.5 {Invulnerable:1b,Rotation:[90f,0f]}')
+        changed = {}
+
+        def built(got) -> bool:
+            for cl, name, r in got:
+                if cl is b and name == "block_update":
+                    pos, state = mc.parse_block_update(r)
+                    changed[pos] = state
+                elif cl is b and name == "section_blocks_update":
+                    changed.update(mc.parse_section_blocks_update(r))
+            got.clear()
+            return bool(of_type(b, "kArmorStand")) and not of_type(a, "kArmorStand")
+        pass_ticks((a, b), built)
+        # PortalForcer.createPortal, where there is no ground within sixteen blocks: at (40 / 8, 40 / 8), its
+        # height held between 70 and the dimension's logical height less ten - a floor of obsidian two by three
+        # with air over it, the frame, and the six blocks of the portal in the axis of the one it left by.
+        obsidian, portal = B["kObsidian"], B["kNetherPortal"]
+        frame = {(x, y, 5) for x in range(3, 7) for y in range(69, 74) if x in (3, 6) or y in (69, 73)}
+        floor = {(x, 69, z) for x in (4, 5) for z in (4, 5, 6)}
+        inside = {(x, y, 5) for x in (4, 5) for y in (70, 71, 72)}
+        assert {p for p, st in changed.items() if st == obsidian} == frame | floor, sorted(changed.items())
+        assert {p for p, st in changed.items() if st == portal} == inside, sorted(changed.items())
+        (sid,) = of_type(b, "kArmorStand")
+        e = b.entities[sid]
+        # (getRelativePortalPosition: a stand is half a block wide - a sixth of the way along what room it has.)
+        assert e.spawned[0] == (4.5, 70.0, 5.5) and e.yaw == 90.0, (e.spawned, e.yaw)   # (turned as it was: the two portals lie alike)
+        # It stands in the portal it came out of, and stays: no portal takes what it has just let go.
+        settle(a, b, ticks=30)
+        assert of_type(b, "kArmorStand") and not of_type(a, "kArmorStand")
+
+        # ---- a player, in creative mode: at once ("players_nether_portal_creative_delay": 0), through the
+        # portal that is there now - no second one is built.
+        changed.clear()
+        a.send("chat_command", mc.mc_str("tp 42.0 -60 40.5"))
+        went = by_portal(a, (b,))
+        assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["respawn"]["kept"] == 3, went["respawn"]
+        assert went["respawn"]["portal_cooldown"] == 10, went["respawn"]   # (Player.getDimensionChangingDelay, set as she left)
+        tp = went["teleport"]
+        # Relative: the rotation's and the velocity's (Y_ROT | X_ROT | DELTA_X | DELTA_Y | DELTA_Z | ROTATE_DELTA).
+        assert tp["pos"] == (5.0, 70.0, 5.5) and tp["rot"] == (0.0, 0.0) and tp["relative"] == 8 + 16 + 32 + 64 + 128 + 256, tp
+        assert went["sound"] == [(1032, (0, 0, 0))], went["sound"]
+        order = went["order"][went["order"].index("respawn"):]
+        # ("transition.postTeleportTransition().onTransition(this)": the sound, behind what the new level told her)
+        assert order.index("player_position") < order.index("set_held_slot") < order.index("level_event"), order
+        a.send("player_loaded")
+        settle(a, b, ticks=4)
+        built(pass_ticks((a, b), lambda got: True))
+        assert not changed, changed
+        # She stands in the portal: nothing takes her back.
+        settle(a, b, ticks=30)
+        assert len(a.respawns) == 1
+        # ---- out of it for longer than the cooldown (ten ticks), and in again: back through the portal she
+        # came by, found from eight times as far out - where she stood in the nether's, in the overworld's.
+        run_command(a, "tp 5.0 70 6.5")
+        settle(a, b, ticks=14)
+        a.send("chat_command", mc.mc_str("tp 5.0 70 5.5"))
+        back = by_portal(a, (b,))
+        assert back["respawn"]["dimension"] == "minecraft:overworld", back["respawn"]
+        assert back["teleport"]["pos"] == (42.0, -60.0, 40.5), back["teleport"]
+        a.send("player_loaded")
+        settle(a, b, ticks=4)
+        run_command(a, "tp 44.5 -60 44.5")
+
+        # ---- where the portals are is kept beside the chunks.
+        for cl in (a, b):
+            cl.close()
+        srv.wait_log("Bob left the game")
+        assert srv.stop() == 0, srv.read_log()
+        with open(os.path.join(world, "chunks", "minecraft", "the_nether", "portals.bin"), "rb") as f:
+            kept = f.read()
+        # version 1; one chunk, (0, 0); six blocks: x | z << 4, then y above the world's lowest - as they were set.
+        assert kept == bytes([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 6,
+                              0x54, 0, 70, 0x54, 0, 71, 0x54, 0, 72, 0x55, 0, 70, 0x55, 0, 71, 0x55, 0, 72]), kept.hex()
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        a.send("chat_command", mc.mc_str("tp 42.0 -60 40.5"))
+        went = by_portal(a)
+        assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["teleport"]["pos"] == (5.0, 70.0, 5.5), went
+        a.send("player_loaded")
+        settle(a, ticks=4)
+
+        # ---- a portal that is built on ground nobody is near stands a block beside the place: a vanilla server
+        # asks a column for its height before it reads a block of it, and a chunk nothing holds has none to give
+        # (Level.getHeight) - the first column of such a chunk is passed by (compared with vanilla: command_probe).
+        run_command(a, "tp 40.5 100 44.5")
+        run_command(a, "fill 40 99 40 43 103 40 minecraft:obsidian")
+        run_command(a, "fill 41 100 40 42 102 40 minecraft:air")
+        run_command(a, "setblock 41 100 40 minecraft:fire")
+        settle(a, ticks=8)
+        a.send("chat_command", mc.mc_str("tp 42.25 100 40.5"))
+        out = by_portal(a)
+        # (42.25 * 8 is 338: the frame's inside begins at 339, and she is a block and a quarter along it.)
+        assert out["respawn"]["dimension"] == "minecraft:overworld" and out["teleport"]["pos"] == (340.25, -60.0, 324.5), out
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def the_end_portal_leads_to_the_end_and_home(srv: Server):
+    """EndPortalBlock.getPortalDestination: into the end, on a platform of obsidian that is made anew for
+    whoever comes - five by five under (100, 49, 0), three layers of air over it - facing west; and out of
+    it home: a player that has not seen the credits is shown them first (ServerPlayer.showEndCredits: out
+    of the level, WIN_GAME) and comes back whole when its client asks (PlayerList.respawn, keepAllPlayerData);
+    one that has is sent to its place to come back to as by any portal."""
+    B = mc.BLOCK
+    a, b = srv.client(), srv.client()
+    ja = join(a, "Alice")
+    join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 100.5 60 8.5"))
+    crossed(b, said=False)
+    run_command(b, "fill 99 59 7 101 59 9 minecraft:stone")
+    settle(a, b)
+
+    run_command(a, "tp 24.5 -60 24.5")
+    run_command(a, "setblock 20 -60 20 minecraft:end_portal")
+    run_command(a, 'summon armor_stand 20.5 -60 20.5 {Invulnerable:1b,Rotation:[30f,0f]}')
+    changed = {}
+
+    def built(got) -> bool:
+        for cl, name, r in got:
+            if cl is b and name == "block_update":
+                pos, state = mc.parse_block_update(r)
+                changed[pos] = state
+            elif cl is b and name == "section_blocks_update":
+                changed.update(mc.parse_section_blocks_update(r))
+        got.clear()
+        return bool(of_type(b, "kArmorStand")) and not of_type(a, "kArmorStand")
+    pass_ticks((a, b), built)
+    # EndPlatformFeature.createEndPlatform: obsidian under it (the air over it was air already).
+    assert changed == {(x, 48, z): B["kObsidian"] for x in range(98, 103) for z in range(-2, 3)}, sorted(changed.items())
+    (sid,) = of_type(b, "kArmorStand")
+    e = b.entities[sid]
+    assert e.spawned[0] == (100.5, 50.0, 0.5) and e.yaw == 90.0, (e.spawned, e.yaw)   # (Direction.WEST.toYRot(), absolute)
+
+    # ---- a player: a block lower ("spawnPos.subtract(0, 1, 0)"), turned west, its pitch its own.
+    a.send("chat_command", mc.mc_str("tp 20.5 -60 20.5"))
+    went = by_portal(a, (b,))
+    assert went["respawn"]["dimension"] == "minecraft:the_end" and went["respawn"]["kept"] == 3, went["respawn"]
+    tp = went["teleport"]
+    assert tp["pos"] == (100.5, 49.0, 0.5) and tp["rot"] == (90.0, 0.0) and tp["relative"] == 16 + 32 + 64 + 128 + 256, tp
+    assert went["sound"] == [(1032, (0, 0, 0))], went["sound"]
+    a.send("player_loaded")
+    settle(a, b, ticks=4)
+
+    # ---- out of the end for the first time: the credits. Out of the level - Bob sees her go - and told
+    # that the game is won; nothing more until her client asks.
+    run_command(a, "give @s minecraft:diamond 5")
+    run_command(a, "setblock 100 49 2 minecraft:end_portal")
+    aid = a.entity_id
+    assert aid in b.entities
+    a.send("chat_command", mc.mc_str("tp 100.5 49 2.5"))
+    events = []
+
+    def won(got) -> bool:
+        for cl, name, r in got:
+            if cl is a and name == "game_event":
+                events.append((r.u8(), r.f32()))
+            elif cl is a and name == "player_position":
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                accept_teleport(a, tp)
+        got.clear()
+        return (4, 0.0) in events
+    pass_ticks((a, b), won)
+    settle(a, b, ticks=10)
+    assert len(a.respawns) == 1 and aid not in b.entities
+    # PERFORM_RESPAWN: back into a level whole - the level of the world's spawn, at the spawn.
+    a.send("client_command", varint(0))
+    home = by_portal(a, (b,))
+    assert home["respawn"]["dimension"] == "minecraft:overworld" and home["respawn"]["kept"] == 1, home["respawn"]
+    assert home["teleport"]["pos"] == SPAWN and home["teleport"]["relative"] == 0, home["teleport"]
+    assert not home["sound"]
+    a.send("player_loaded")
+    settle(a, b, ticks=4)
+    assert a.health == 20.0
+    got = run_command(a, "clear @s minecraft:diamond 0")["said"]
+    assert len(got) == 1 and got[0]["translate"] == "commands.clear.test.single" and got[0]["with"][0] == 5, got
+
+    # ---- and the second time: no credits - the end's portal home, to where she would come back to.
+    a.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 100.5 49 0.5"))
+    crossed(a)
+    a.send("player_loaded")
+    settle(a, b, ticks=14)
+    a.send("chat_command", mc.mc_str("tp 100.5 49 2.5"))
+    home = by_portal(a, (b,))
+    assert home["respawn"]["dimension"] == "minecraft:overworld" and home["respawn"]["kept"] == 3, home["respawn"]
+    assert home["teleport"]["pos"] == SPAWN and home["teleport"]["relative"] == 0, home["teleport"]
+    assert not home["sound"] and (4, 0.0) not in home["events"], home
+
+
+@test()
+def an_end_gateway_takes_what_is_in_it_to_its_exit(srv: Server):
+    """EndGatewayBlock.getPortalDestination: a gateway that keeps an exit takes what stands in it there -
+    to the block itself where it says so (ExactTeleport), else onto the highest ground within five blocks
+    of it (TheEndGatewayBlockEntity.findExitPosition) - within its own dimension; and it cools down
+    (triggerCooldown: block event 1), taking nothing meanwhile."""
+    a = srv.client()
+    join(a, "Alice")
+    a.send("player_loaded")
+    settle(a)
+    make_op(srv, a, "Alice")
+    run_command(a, "tp 20.5 -60 24.5")
+    run_command(a, "setblock 20 -60 20 minecraft:end_gateway{Age:300L,exit_portal:[I;30,-50,20],ExactTeleport:1b}")
+    run_command(a, "setblock 20 -60 16 minecraft:end_gateway{Age:300L,exit_portal:[I;30,-58,30]}")
+    run_command(a, "setblock 33 -56 31 minecraft:stone")
+    run_command(a, 'summon armor_stand 20.5 -60 20.5 {Invulnerable:1b,NoGravity:1b,Rotation:[30f,0f]}')
+    settle(a, ticks=6)
+    (sid,) = of_type(a, "kArmorStand")
+    e = a.entities[sid]
+    assert e.pos == (30.5, -50.0, 20.5) and e.yaw == 30.0, (e.pos, e.yaw)
+    # A player: its client is told the place, the rest against what it has.
+    events = len(a.block_events)
+    got = run_command(a, "tp 20.5 -60 16.5", ticks=6)["teleports"]
+    # (the command's own, then the gateway's: onto the stone at (33, -56, 31), the highest block about the exit)
+    assert len(got) == 2 and got[1]["pos"] == (33.5, -55.0, 31.5) and got[1]["relative"] == 8 + 16 + 32 + 64 + 128 + 256, got
+    assert ((20, -60, 16), 1, 0) in [(ev[0], ev[1], ev[2]) for ev in a.block_events[events:]], a.block_events[events:]
+
+
 @test()
 def who_is_dying_is_sent_across(srv: Server):
     """ServerPlayer.teleport asks one thing of who it moves: "if (isRemoved()) return null". A player
@@ -15834,7 +16148,7 @@ def three_dimensions():
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
-        assert kept[0] == 12 and kept[1] == 0, kept[:2]
+        assert kept[0] == 13 and kept[1] == 0, kept[:2]
         kept[1] = 1
         with open(path, "wb") as f:
             f.write(kept)
@@ -15966,7 +16280,7 @@ def three_dimensions():
 
         # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
         with open(path, "rb") as f:
-            assert f.read(2) == bytes([12, 1])
+            assert f.read(2) == bytes([13, 1])
         with open(os.path.join(world, "world.json")) as f:
             kept = json.load(f)
         # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
@@ -16780,9 +17094,18 @@ def twelve_eyes_make_an_end_portal(srv: Server):
     """EnderEyeItem.useOn: an eye goes into a frame without one - seen (level event 1503), and read by a comparator -
     and is used up; one into a frame that has its eye does nothing. Where the twelve frames face into the three by
     three (EndPortalFrameBlock.getOrCreatePortalShape) that is the end portal, and everybody hears it (level event
-    1038, global); not where one of them faces out. Each of the four sides may have the last eye."""
+    1038, global: who is in another dimension hears it where it stands); not where one of them faces out. Each of the
+    four sides may have the last eye."""
     a, put, hit, hold = block_start(srv)
     B = mc.BLOCK
+    b = srv.client()
+    join(b, "Bob")
+    b.send("player_loaded")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 -3.5"))
+    crossed(b, said=False)
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.chat) > mark)
     first = B["kEndPortalFrame"] - 4      # eye true, false (x 4); facing north, south, west, east
     hold(0, "kEnderEye", 64)
     go_to(a, 4, 33)
@@ -16813,6 +17136,9 @@ def twelve_eyes_make_an_end_portal(srv: Server):
         assert {p: got.get(p) for p in inside} == {p: B["kEndPortal"] for p in inside}, (n, got)
         assert [(e[0], e[1], e[3]) for e in a.level_events] == [(1503, last, False), (1038, (x0 + 1, -60, z0 + 1), True)], \
             (n, a.level_events)
+        b.level_events.clear()
+        pass_ticks((b,), lambda got: b.level_events)
+        assert [(e[0], e[1], e[3]) for e in b.level_events] == [(1038, (8, 70, -4), True)], (n, b.level_events)
     # One frame that faces out: no portal.
     go_to(a, 13, 21)
     end_frames(a, 8, -60, 20, wrong=(9, -60, 19))

@@ -331,7 +331,8 @@ Game::Used Game::use_ender_eye(u32 pi, const sb::UseItemOn& u) {
 
 // ServerLevel.globalLevelEvent, with the game rule global_sound_events as it is made (there is no such rule here to
 // change): every player of this dimension is told, from the middle of the block if it is nearer than 32 blocks, else
-// from 32 blocks its way - a packet each, for each is told another place.
+// from 32 blocks its way - a packet each, for each is told another place. Who is in another dimension hears it
+// where it stands: a word for the other games (Tell::kLevelEvent), a loop later.
 void Game::global_level_event(u32 type, BlockPos pos, i32 data) {
     const double cx = pos.x + 0.5, cy = pos.y + 0.5, cz = pos.z + 0.5;  // Vec3.atCenterOf
     const u32 n = static_cast<u32>(players_.size());
@@ -344,6 +345,9 @@ void Game::global_level_event(u32 type, BlockPos pos, i32 data) {
         }
         send(i, cb::LevelEvent{type, floor_int(sx), floor_int(sy), floor_int(sz), data, true});  // BlockPos.containing
     }
+    const Tell tell{Tell::kLevelEvent};
+    const i32 event[2] = {static_cast<i32>(type), data};
+    say(MailKind::kTell, {reinterpret_cast<const u8*>(&tell), sizeof tell}, {reinterpret_cast<const u8*>(event), sizeof event});
 }
 
 // ---------------------------------------------------------------------------- the end gateway

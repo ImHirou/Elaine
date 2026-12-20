@@ -84,10 +84,9 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
 // level, at once: a player with no body (flag::kGone), as one that died and waits to come back. (One that is
 // dying and is sent by a command leaves as the living do: removePlayerImmediately does not ask.)
 void Game::take_out(u32 pi, Departure& d) {
-    if (d.arrival.kind != Arrival::kExact) {
-        if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);
-        return;
-    }
+    // (Out of the level already: dead, shown the credits, or on its way through to a third dimension.)
+    if (ents_.flags[pi] & entity::flag::kGone) return;
+    if (d.arrival.comes_back()) return player_gone(pi);
     if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
     stop_using(pi);
     // What leaving the level tells its client vanilla sends behind `respawn`, the difficulty and the permission
@@ -155,11 +154,12 @@ void Game::leave_marked() {
         // when the player was marked stands now (both are looked at once a loop: this does not happen). It stays:
         // told what leaving told it and what the command that sent it said, and in the level again - but for one
         // whose death ended while it was marked (tick_vitals left that to where it would arrive): it ends here.
-        const bool comes_back = d.arrival.kind != Arrival::kExact;
-        if ((comes_back && !p.dead) || game_stands(dimension_of(d.to))) {
+        const bool comes_back = d.arrival.comes_back();
+        const bool asks = p.dead || p.respawn_whole;  // (dead - or back from the credits, which asks as the dead do)
+        if ((comes_back && !asks) || game_stands(dimension_of(d.to))) {
             if (d.before.len) out(pi).append(d.before.data, d.before.len);
             if (d.after.len) out(pi).append(d.after.data, d.after.len);
-            if (comes_back && p.dead) wait_to_respawn(pi);  // (asked again with the next loop)
+            if (comes_back && asks) wait_to_respawn(pi);  // (asked again with the next loop)
             if (!comes_back && death_over(pi)) {
                 u32 row = pi;
                 end_death(row);
@@ -298,6 +298,8 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
     // (Who hurt it is an entity of this world: a handle that names nobody where it goes.)
     c->vitals.by_player = 0, c->vitals.by_player_time = 0, c->vitals.last_damage_by = 0, c->vitals.by_mob = 0;
     c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
+    if (const InPortal* st = in_portal(pi); st && st->process)
+        c->portal = static_cast<u8>(st->kind) + 1, c->portal_time = st->time;
 
     // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
     p.menu = Menu{};
@@ -425,7 +427,7 @@ void Game::rebase(Player& p, const Crossing& c) const {
 // its arrival says, or (of one that died and comes back) nowhere yet.
 u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     const Arrival& a = t.arrival;
-    const bool exact = a.kind == Arrival::kExact;
+    const bool exact = a.kind == Arrival::kExact && !t.goes_on;
     rebase(c.player, c);
     c.player.saved_hash = 0;  // (what the disk holds names another dimension: its next save is written)
     // What it may do is what this game's copy of the operators says (MinecraftServer.getProfilePermissions): a
@@ -458,9 +460,21 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
     Mover& mv = movers_[seat];
     mv.body.fire_ticks = data.fire;
     mv.body.fall_distance = data.fall_distance;
-    mv.body.on_ground = exact ? a.on_ground : data.on_ground;
+    // (By a portal: what its file says - the new level is told nothing of the ground.)
+    const bool on_ground = exact && !t.placed.keep_ground ? a.on_ground : data.on_ground;
+    mv.body.on_ground = on_ground;
     ents_.set_air(pi, std::min<i32>(data.air, ents_.max_air(pi)));
     if (data.frozen > 0) ents_.set_frozen(pi, std::min(data.frozen, 140));
+    // Entity.portalCooldown and portalProcess: the same ServerPlayer's, in whatever level it is.
+    if (data.portal_cooldown > 0) ents_.make_cold(pi).portal_cooldown = data.portal_cooldown;
+    if (c.portal != 0) {
+        InPortal& st = watch_portal(pi);
+        st.process = true, st.inside = false;
+        st.kind = static_cast<PortalKind>(c.portal - 1);
+        st.time = c.portal_time;
+    } else if (data.portal_cooldown > 0) {
+        watch_portal(pi);
+    }
     mv.vitals = c.vitals;
     mv.born = entity_tick_ - c.age;
     ents_.shared_flags[pi] = c.shared_flags;
@@ -475,7 +489,7 @@ u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
         ents_.vx[pi] = a.vx, ents_.vy[pi] = a.vy, ents_.vz[pi] = a.vz;
         ents_.head_yaw[pi] = a.yaw;
         ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kOnGround) |
-                                           (a.on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
+                                           (on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
     }
     // What its client knows of it, it knows: the same entity as a loop ago, to its client (`respawn` keeps
     // its data and its attributes: dataToKeep 3) and to vanilla, where no data is dirty because a level
@@ -508,6 +522,17 @@ void Game::arrive(Traveller& t) {
         return turn_away(t, "Internal error");
     }
     others_.drop(t.seat);  // a player here, and no row of somebody who is elsewhere
+    if (t.arrival.kind == Arrival::kBounce) {
+        // It could be placed nowhere where it was sent, and is back: where it left, as its file has it.
+        Arrival& back = t.arrival;
+        back.kind = Arrival::kExact;
+        back.x = data.x, back.y = data.y, back.z = data.z;
+        back.yaw = back.told_yaw = data.yaw, back.pitch = back.told_pitch = data.pitch;
+        back.vx = back.vy = back.vz = 0.0;
+        back.relatives = 0;
+        t.placed = {};
+        t.placed.keep_ground = true;
+    }
     const Arrival a = t.arrival;
     const u32 pi = unpack_traveller(t, c, data);
     Player& p = players_[pi];
@@ -516,8 +541,24 @@ void Game::arrive(Traveller& t) {
     // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).
     tell_tab(pi, t);
 
-    if (a.kind == Arrival::kExact) {
+    if (t.goes_on) {
+        // Its place turned out to be in yet another dimension (a respawn anchor that is no more, and the world's
+        // spawn elsewhere): it is here as one that died and comes back is - with no body, shown nothing - and goes
+        // on with this loop's end, with what leaving the first level told it. (A game that takes nobody - the
+        // server stops - leaves it here: put out with everyone, and kept where its file says.)
+        Arrival on = a;
+        on.kind = t.placed.on_kind;
+        on.from = static_cast<u8>(dimension_);
+        if (mark_leaving(pi, t.placed.on, on)) {
+            Departure& d = *departure_of(pi);
+            d.before.append(t.before_position.data(), t.before_position.size());
+            d.after.append(t.after.data(), t.after.size());
+            t.after.clear();
+        }
+    } else if (a.kind == Arrival::kExact) {
         p.changing_dimension = true;
+        // "if (transition.missingRespawnBlock()) connection.send(new ClientboundGameEventPacket(NO_RESPAWN_BLOCK_AVAILABLE, 0))"
+        if (t.placed.missing_respawn) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
         cb::Respawn packet{};
         fill_respawn(packet, p, 3);  // (KEEP_ALL_DATA: its attributes' modifiers and its entity data)
         send(pi, packet);
@@ -542,7 +583,8 @@ void Game::arrive(Traveller& t) {
         // PlayerList.sendAllPlayerInfo: "inventoryMenu.sendAllDataToRemote(); resetSentInfo(); set_held_slot".
         p.menu.send_all(out(pi), p.threshold);
         send(pi, cb::SetHeldSlot{p.menu.inv.selected});
-        send_active_effects(pi);  // PlayerList.sendActivePlayerEffects (sendPostEffects: there are none here)
+        send_active_effects(pi);      // PlayerList.sendActivePlayerEffects (sendPostEffects: there are none here)
+        after_arrival(pi, t.placed);  // "transition.postTeleportTransition().onTransition(this)"
         // "lastSentExp = -1; lastSentHealth = -1.0F; lastSentFood = -1": its next tick tells it all three.
         p.sent_xp = Player::kXpUnsent;
         p.sent_health = -1.0f;
@@ -575,6 +617,11 @@ void Game::settle(Traveller& t) {
     const u32 pi = slot_to_player_[t.conn.reactor][t.conn.slot];
     if (UNLIKELY(pi == kNone || players_[pi].gen != t.conn.gen)) return;  // (arrive made it a moment ago)
     if (!t.after.empty()) out(pi).append(t.after.data(), t.after.size());
+    for (const std::vector<u8>& word : t.words) {  // (the hub's, for it alone, while it waited for its place)
+        For f;
+        std::memcpy(&f, word.data(), sizeof f);
+        say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word).subspan(sizeof f));
+    }
     for (HubWord& word : for_one_) {
         For f;
         if (word.bytes.size() < sizeof f) continue;
@@ -587,6 +634,7 @@ void Game::settle(Traveller& t) {
     for (u32 n = last - unread + 1; n - 1 != last; ++n) say_to(pi, said_log_[n % kSaidKept].kind, said_log_[n % kSaidKept].bytes);
     for (u32 i = t.owed_from; i < owed_.size(); ++i) say_to(pi, owed_[i].kind, owed_[i].bytes);
     const ConnId conn = t.conn;
+    if (UNLIKELY(!t.kicks.empty())) return kick(pi, t.kicks.front());  // (the hub wanted it out while it waited)
     if (t.closed || kept.left) {
         // Its connection closed on the way: it left the server, from here - saved where it arrived, and never
         // shown to its own client. The slot is this game's to give back.

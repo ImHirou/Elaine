@@ -14,6 +14,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "ai/navigation.hpp"
@@ -191,7 +192,7 @@ class Game {
     static constexpr u32 kLevelEventDestroyBlock = 2001;  // LevelEvent.PARTICLES_AND_SOUND_DESTROY_BLOCK: `data` is the state
     // Relative: which parts of a teleport its client takes as offsets from where it is.
     static constexpr u32 kRelX = 1, kRelY = 2, kRelZ = 4, kRelYRot = 8, kRelXRot = 16, kRelDeltaX = 32, kRelDeltaY = 64,
-                         kRelDeltaZ = 128;
+                         kRelDeltaZ = 128, kRelRotateDelta = 256;
     static constexpr u32 kRelAll = 255;
     static constexpr u32 kLevelEventLavaFizz = 1501;          // LevelEvent.LAVA_FIZZ: a hiss and smoke where lava met something
     static constexpr u32 kLevelEventExtinguishFire = 1009;    // LevelEvent.SOUND_EXTINGUISH_FIRE: a fire is put out
@@ -366,6 +367,10 @@ class Game {
             u8 dimension = 0;  // which the place is in (RespawnData.dimension), by its index
         } respawn;
         bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
+        // ServerPlayer.seenCredits (kept in its file) and wonGame: it went into the end's portal home for the first
+        // time - out of the level, and its client shows the credits until it asks to come back (`respawn_whole`:
+        // PlayerList.respawn(player, keepAllPlayerData = true, ...), which is asked again until its place is there).
+        bool seen_credits = false, won_game = false, respawn_whole = false;
         // When it was put at the end of the list of who is online (PlayerList.players: it joined, it came back from
         // death): the order of `/list`, which a game's rows do not keep and a player in another dimension has too.
         u64 listed_ns = 0;
@@ -409,6 +414,10 @@ class Game {
         };
         std::vector<Transient> transients;
         u64 age = 0;  // the entity ticks it has had (Entity.tickCount)
+        // Entity.portalProcess, which the same ServerPlayer keeps through a change of level: the kind of portal
+        // it left by + 1 (0: none), and how long it had been in it (the cooldown is in its file).
+        u8 portal = 0;
+        i32 portal_time = 0;
         // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
         // by the difference to the counts of the game it arrives in (rebase).
         u64 tick = 0, time = 0, entity_tick = 0;
@@ -1509,7 +1518,8 @@ class Game {
     static text::Text item_display_name(const ItemStack& stack);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
     bool elsewhere(const cmd::Selector& sel) const;
-    bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true);
+    bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
+                  const double* moves = nullptr);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     static bool reaches_across(cmd::Handler run);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
@@ -1906,23 +1916,64 @@ class Game {
     // (PortalProcessor.isSamePortal: the Block itself).
     enum class PortalKind : u8 { kNether, kEnd, kGateway };
     void set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos);
-    // ---- what is no player crosses to another dimension (server/portals.cpp)
+    bool can_use_portal(u32 row) const;
+    // Entity.portalProcess, of whatever has one or a cooldown to count (in_portal_): which portal, the block it
+    // was in last, how long (PortalProcessor.portalTime), and whether it was in it this tick.
+    struct InPortal {
+        entity::Handle who = 0;
+        proto::BlockPos entry{};
+        i32 time = 0;
+        PortalKind kind = PortalKind::kNether;
+        bool process = false, inside = false;
+    };
+    i32 portal_cooldown(u32 row) const;
+    InPortal* in_portal(u32 row);
+    InPortal& watch_portal(u32 row);
+    i32 portal_transition_time(u32 row, PortalKind kind) const;
+    void handle_portals(bool players);
+    void go_through_portal(u32 row, const InPortal& st);
+    void go_through_gateway(u32 row, const InPortal& st);
+    void show_end_credits(u32 pi);
+    struct Rectangle {  // BlockUtil.FoundRectangle: its lowest corner, and how far it goes along its axis and up
+        proto::BlockPos corner{};
+        i32 width = 0, height = 0;
+    };
+    Rectangle largest_rectangle(proto::BlockPos center, u8 axis, world::BlockState state) const;
+    void relative_portal_position(const Rectangle& area, u8 axis, u32 row, float width, float height, double out[3]) const;
+    void portal_block_changed(proto::BlockPos pos, bool is_portal);
+    void index_portals(const world::Chunk& c);
+    void load_portals();
+    void save_portals();
+    bool find_portal(proto::BlockPos near, bool at_once, proto::BlockPos& out, bool& waits);
+    bool create_portal(proto::BlockPos origin, u8 axis, u16 had, Rectangle& out);
+    bool chunk_held(i32 cx, i32 cz);
+    void collision_free_position(double pos[3], float width, float height) const;
+    void create_end_platform(proto::BlockPos origin);
+    void place_portal_ticket(i32 cx, i32 cz);
+    bool ticketed(i32 cx, i32 cz);
+    void describe_arrival(u32 row, Arrival& a) const;
+    void after_arrival(u32 row, const Placed& at);
+    void arrive_here(u32 row, const Arrival& a);
+    void place_locals();
+    // What is no player crosses to another dimension (server/portals.cpp).
     bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);
     bool teleport_entity_across(u32 row, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
     void mail_crossers();
     void take_crossers(std::unique_ptr<Crossers> came);
     void place_crossers(bool at_once);
-    enum class Found : u8 { kPlaced, kWaits, kBounces };
-    struct Coming {  // what arrives, as far as finding its place asks: its kind's size, and how it stood and moved
-        u32 type = 0;
+    enum class Found : u8 { kPlaced, kWaits, kBounces, kGoesOn };
+    struct Coming {  // what arrives, as far as finding its place asks: how large it is, how it was turned and moved
         bool player = false;
         float width = 0, height = 0;
-        double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
         float yaw = 0, pitch = 0;
+        double vx = 0, vy = 0, vz = 0;
+        const Player::Respawn* respawn = nullptr;  // a player's place to come back to
     };
-    Found find_place(const Arrival& a, const Coming& who, bool at_once, Placed& out);
-    static bool peek_entity(std::span<const u8> record, Coming& out);
-    bool chunks_here(i32 x0, i32 z0, i32 x1, i32 z1, bool at_once);
+    static Coming coming(const Arrival& a, bool player, const Player::Respawn* respawn);
+    static void settle_motion(const Coming& who, float yaw, float pitch, u32 relatives, Placed& out);
+    Found find_place(Arrival& a, const Coming& who, bool at_once, Placed& out);
+    Found place_traveller(Traveller& t);
+    bool chunks_here(i32 x0, i32 z0, i32 x1, i32 z1, bool at_once, bool open = false);
     u32 plate_signal_strength(proto::BlockPos pos, const world::BlockInfo& info);
     void plate_check_pressed(proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, u32 old_signal);
     static world::Aabb tripwire_box(world::BlockState state, proto::BlockPos pos);
@@ -2829,8 +2880,8 @@ class Game {
     // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one.
     static constexpr u32 kSaidKept = 64;
     std::vector<HubWord> said_log_;
-    std::vector<HubWord> for_one_;       // MailKind::kFor, of this loop's mail: said when those who arrived are players
-    std::vector<HubWord> owed_;          // ...and what everyone hears, read behind an arrival of this loop's mail
+    std::vector<HubWord> for_one_;  // MailKind::kFor, of this loop's mail: said when those who arrived are players
+    std::vector<HubWord> owed_;     // ...and what everyone hears, read behind an arrival of this loop's mail
     // Entities that left for another dimension in this loop, by the owner they go to (mail_crossers), and
     // those that came and whose place is not known yet (place_crossers).
     std::unique_ptr<Crossers> crossing_[kOwners];
@@ -2840,6 +2891,23 @@ class Game {
     };
     std::vector<CameAcross> came_across_;
     base::ByteBuf cross_scratch_;
+    // What stands in a portal or waits for one's cooldown (handle_portals), and what a portal moves within this
+    // dimension, until its place is there (place_locals).
+    std::vector<InPortal> in_portal_;
+    struct Local {
+        entity::Handle who = 0;
+        Arrival arrival;
+    };
+    std::vector<Local> locals_;
+    // The nether portal's blocks, by chunk (portal_block_changed): x | z << 4 | (y - the lowest) << 8. Read once
+    // an arrival, changed once a portal: no table of a tick's.
+    std::unordered_map<u64, std::vector<u32>> portal_blocks_;
+    bool portals_unsaved_ = false;
+    struct Ticket {  // TicketType.PORTAL: the chunks about (cx, cz) stay in the world until `until`
+        i32 cx = 0, cz = 0;
+        u64 until = 0;
+    };
+    std::vector<Ticket> tickets_;
     std::vector<Departure> departures_;  // who is marked to leave when this loop ends
     std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
     // Per reactor: the records that were read at a loop's end, on the way to a Routed, and are other
