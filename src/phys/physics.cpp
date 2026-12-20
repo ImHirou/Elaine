@@ -692,7 +692,7 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
         const u8 inside = material(s).inside;
         // (Every block's getEntityInsideCollisionShape here is the full block - mcgen sees to
         // it that none which holds a fluid, or does something to what is in it, has another -
-        // so the box is in every block it is asked about, and each is asked once.)
+        // so the box is in every block it is asked about, and each is asked once. But for those below.)
         if (LIKELY(inside == gp::kInsideNone && !fx.counting)) return true;
         // ...but powder snow's, to what has fallen far: the nine tenths of the block that hold it up
         // (PowderSnowBlock.getEntityInsideCollisionShape: its collision shape for that entity, where it has
@@ -708,6 +708,13 @@ i32 check_inside_leg(World& w, const Kind& k, Motion& m, Body& b, const double f
                 k, from, to, x, y, z,
                 inside == gp::kInsideLavaCauldron ? 15 : 9 + 3 * static_cast<i32>(s - world::block_info_of(s).first_state)))
             return true;
+        // ...and the end portal's: its shape, the slab from six sixteenths up to twelve (EndPortalBlock.SHAPE,
+        // "Block.column(16.0, 6.0, 12.0)").
+        if (UNLIKELY(s == gp::kEndPortal)) {
+            const double lo[3] = {static_cast<double>(x), y + 0.375, static_cast<double>(z)},
+                         hi[3] = {x + 1.0, y + 0.75, z + 1.0};
+            if (!collided_with_box(k, from, to, lo, hi)) return true;
+        }
         if (!told.add(x, y, z)) return true;
         if (fx.counting) advance_step(w, k, fx, b, iteration);
         if (inside == gp::kInsideWeb) {  // WebBlock.entityInside: Entity.makeStuckInBlock - what weaves is held less

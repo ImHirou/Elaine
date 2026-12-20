@@ -2609,6 +2609,10 @@ namespace proto::gen {
     if tagged("fire") != {block_ids["minecraft:fire"], block_ids["minecraft:soul_fire"]} or \
             game["blocks"]["minecraft:soul_fire"]["fields"]["fireDamage"] != 2.0 or fire_block["fields"]["fireDamage"] != 1.0:
         die("#fire is not fire and soul fire, or they hurt by other than one and two points: read BaseFireBlock")
+    # PortalShape.FRAME is "state.is(BlockTags.NETHER_PORTAL_FRAME)": obsidian alone, which server/portal_blocks.cpp
+    # names; its isEmpty asks #fire - the two fires - and the portal itself.
+    if tagged("nether_portal_frame") != {block_ids["minecraft:obsidian"]}:
+        die("#nether_portal_frame is not obsidian alone: server/portal_blocks.cpp names the block")
     for name in ignite:
         for s in blocks[name]["states"]:
             if (s.get("properties", {}).get("waterlogged") == "true") != (cols["fluid_state"][s["id"]] != 0):

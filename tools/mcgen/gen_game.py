@@ -479,7 +479,7 @@ PORTED_BLOCKS = {
         "entityInside", "getAnalogOutputSignal", "getEntityInsideCollisionShape", "getInteractionShape", "getShape",
         "hasAnalogOutputSignal", "isPathfindable", "tick", "useItemOn"}),
     # The frame of the end's portal: turned to who places it, without an eye. (The eye is its item's to put in:
-    # EnderEyeItem, which is not ported.)
+    # EnderEyeItem.useOn, server/portal_blocks.cpp.)
     "EndPortalFrameBlock": ("kEndPortalFrame", "kPlaceEndPortalFrame", {
         "createBlockStateDefinition", "getAnalogOutputSignal", "getShape", "getStateForPlacement", "hasAnalogOutputSignal",
         "isPathfindable", "mirror", "rotate", "useShapeForLightOcclusion"}),
@@ -794,8 +794,8 @@ PORTED_BLOCKS = {
     # (BaseFireBlock.getState). Fire ages at a tick it asks for itself, burns what burns around it (the two maps
     # FireBlock.bootStrap fills: gen.py's fire::kOdds), spreads, and goes out - in the rain too; soul fire only
     # stands. What either does to who is in it is physics' (gen_physics.HURTS_INSIDE); playerWillDestroy is heard
-    # (level event 1009: gen_mining.MINING_HOOKS). onPlace would light a portal in a frame of obsidian: there is
-    # no nether. animateTick and spawnDestroyByEntityParticles (which does nothing) are the client's.
+    # (level event 1009: gen_mining.MINING_HOOKS). onPlace lights a portal in a frame of obsidian
+    # (server/portal_blocks.cpp). animateTick and spawnDestroyByEntityParticles (which does nothing) are the client's.
     "FireBlock": ("kFire", None, {
         "canSurvive", "entityInside", "getShape", "onPlace", "tick", "updateShape", "animateTick",
         "createBlockStateDefinition", "getStateForPlacement", "playerWillDestroy", "spawnDestroyByEntityParticles"}),
@@ -875,6 +875,27 @@ PORTED_BLOCKS = {
     # its clients' (triggerEvent: BaseEntityBlock's, to SpawnerBlockEntity); broken, it drops experience
     # (spawnAfterBreak: gen_mining.MINING_HOOKS). getMenuProvider is BaseEntityBlock's (none: it is no menu).
     "SpawnerBlock": ("kSpawner", "kPlaceDefault", {"getMenuProvider", "spawnAfterBreak", "triggerEvent"}),
+    # ---- the portals (server/portal_blocks.cpp). None has an item (ITEMLESS_PORTED): a fire in a frame of obsidian lights
+    # a nether portal (BaseFireBlock.onPlace: PortalShape), twelve eyes in their frames make an end portal
+    # (EnderEyeItem.useOn), a command sets any. entityInside of each hands what is in it to Game::set_inside_portal
+    # (server/portals.cpp: what crosses); getCloneItemStack is nothing; getShape, animateTick, getRenderShape are the
+    # client's.
+    # NetherPortalBlock: a block no longer in a whole frame is air (updateShape). randomTick makes a zombified piglin
+    # - a mob with no mind here (gen_spawning): left out, as a mob that is not here is.
+    "NetherPortalBlock": ("kNetherPortal", None, {
+        "entityInside", "getCloneItemStack", "getShape", "randomTick", "rotate", "updateShape", "animateTick",
+        "createBlockStateDefinition"}),
+    # EndPortalBlock: what meets its shape is in it (getEntityInsideCollisionShape: phys::check_inside_leg); no fluid
+    # takes its place (canBeReplaced: fluid_facts). Its block entity has nothing of its own. getMenuProvider and
+    # triggerEvent are BaseEntityBlock's (it has neither).
+    "EndPortalBlock": ("kEndPortal", None, {
+        "canBeReplaced(BlockState,Fluid)", "entityInside", "getCloneItemStack", "getEntityInsideCollisionShape",
+        "getMenuProvider", "getRenderShape", "getShape", "triggerEvent", "animateTick"}),
+    # EndGatewayBlock: its block entity's age, its cooldown and its exit (TheEndGatewayBlockEntity: portalTick, block
+    # event 1 - triggerEvent); what is in it while it is not cooling down is handed on.
+    "EndGatewayBlock": ("kEndGateway", None, {
+        "canBeReplaced(BlockState,Fluid)", "entityInside", "getCloneItemStack", "getMenuProvider", "getRenderShape",
+        "triggerEvent", "animateTick"}),
 }
 # AbstractBedBlock.getBedEnvironmentAttribute, by class: the environment attribute whose value - a
 # BedRule - the bed asks where it stands (there is one dimension here: the overworld's value) - and
@@ -902,7 +923,7 @@ EXPLOSION_HIT_PORTED = {"DoorBlock", "TrapDoorBlock", "FenceGateBlock", "Abstrac
 ITEMLESS_PORTED = {"LiquidBlock", "TallSeagrassBlock", "AttachedStemBlock", "KelpPlantBlock", "TwistingVinesPlantBlock",
                    "WeepingVinesPlantBlock", "CaveVinesPlantBlock", "BambooSaplingBlock", "FlowerPotBlock", "BubbleColumnBlock",
                    "FrostedIceBlock", "CandleCakeBlock", "PistonHeadBlock", "MovingPistonBlock", "FireBlock", "SoulFireBlock",
-                   "BigDripleafStemBlock"}
+                   "BigDripleafStemBlock", "NetherPortalBlock", "EndPortalBlock", "EndGatewayBlock"}
 # What a plant stands on: VegetationBlock.mayPlaceOn of its class, asked of the state below it
 # (canSurvive) - a block tag, the tag a field of the block names ("field:<name>"), or one of the
 # rules that ask for more than a tag. gen.py makes each rule a bit a state (state::kSupport)
@@ -966,7 +987,7 @@ BLOCK_KINDS = ["kPlain", "kChest", "kFurnace", "kCraftingTable", "kTnt", "kPower
                "kBrushable", "kStonecutter", "kLoom", "kGrindstone", "kSmithingTable", "kCartographyTable", "kChiseledBookshelf",
                "kEnderChest", "kJukebox", "kCampfire", "kBrewingStand", "kLectern", "kPotentSulfur", "kBell", "kBeacon",
                "kVault", "kJigsaw", "kTestBlock", "kTestInstance", "kStructureBlock", "kEnchantingTable", "kBeehive", "kCommandBlock",
-               "kSpawner"]
+               "kSpawner", "kNetherPortal", "kEndPortal", "kEndGateway"]
 # The kinds whose randomTick is ported, and of those the ones whose tick may act whatever stands
 # around the block (the others are asked what is around them: state::kSmothers and its like).
 _GROWERS = {"kSugarCane", "kCactus", "kGrowHead", "kBerryBush", "kCocoa", "kVine", "kBambooSapling", "kBamboo", "kSmallMushroom",
@@ -1014,7 +1035,8 @@ SPELEOTHEMS = {"SulfurSpikeBlock": (2, 1052), "PointedDripstoneBlock": (7, 1045)
 # Blocks whose class overrides randomTick, and the tick is not ported - of a class that is placeable
 # by the general rule, or of a ported one: what they would do waits for something else. Named
 # here so that a new one stops the generator.
-RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice"}
+RANDOM_TICK_GAPS = {"IceBlock": "melts into water where a light is near: not ported, ice stays ice",
+                    "NetherPortalBlock": "makes a zombified piglin on its frame - a mob with no mind here: no portal makes one"}
 
 # NoteBlockInstrument, in the order of its constants: the values of a note block's `instrument`, and what a state
 # is as the block over or under one (the gamedata column `instrument`). The first twenty are played by the block
@@ -1154,6 +1176,7 @@ FAMILY_LAYOUTS = {
     "composter": ({"ComposterBlock"}, [("level", [str(i) for i in range(9)])]),
     "layered_cauldron": ({"LayeredCauldronBlock"}, [("level", ["1", "2", "3"])]),
     "end_portal_frame": ({"EndPortalFrameBlock"}, [("eye", _BOOL), ("facing", _HORIZONTAL)]),
+    "nether_portal": ({"NetherPortalBlock"}, [("axis", ["x", "z"])]),
     "respawn_anchor": ({"RespawnAnchorBlock"}, [("charges", [str(i) for i in range(5)])]),
     "redstone_ore": ({"RedStoneOreBlock"}, [("lit", _BOOL)]),
     "light": ({"LightBlock"}, [("level", _SIXTEEN), _WET]),
@@ -1403,7 +1426,7 @@ def ported_block(game_block: dict):
 # generator until somebody has read it. (BlockItem and its kin place blocks: ItemInfo::block.)
 ITEM_KINDS = ["kPlain", "kSpawnEgg", "kBucket", "kHoneycomb", "kMace", "kBoneMeal", "kMap", "kSolidBucket", "kPlaceOnWater",
               "kScaffolding", "kFlintAndSteel", "kFireCharge", "kSnowball", "kEgg", "kEnderPearl", "kBow", "kArrow", "kBrush",
-              "kEmptyMap"]
+              "kEmptyMap", "kEnderEye"]
 PORTED_ITEMS = {
     # A hit that comes down on its victim (server/combat.cpp): getItemDamageSource - mace_smash where it can
     # smash - getAttackDamageBonus - by how far its holder fell - hurtEnemy - the holder stops falling, the
@@ -1442,6 +1465,10 @@ PORTED_ITEMS = {
     # campfire - wait for fire: FireBlock goes out in the rain, and there is no weather.
     "FlintAndSteelItem": ("kFlintAndSteel", {"useOn"}),
     "FireChargeItem": ("kFireCharge", {"useOn"}),
+    # useOn: an eye into an end portal frame, and the portal where twelve make a ring (server/portal_blocks.cpp). use -
+    # thrown, it flies to the nearest stronghold (EyeOfEnder) - is not done: nothing; nor its getUseDuration, which is
+    # "return 0".
+    "EnderEyeItem": ("kEnderEye", {"getUseDuration", "use", "useOn"}),
     # use: thrown the way its holder looks (server/projectiles.cpp: Game::throw_item) - a snowball, an egg of any
     # colour, a pearl. Each is a ProjectileItem too but the pearl (asProjectile: what a dispenser makes of it).
     "SnowballItem": ("kSnowball", {"use"}),

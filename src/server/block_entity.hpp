@@ -165,6 +165,17 @@ struct CommandBlockState {
     bool powered = false, automatic = false, condition_met = false;  // CommandBlockEntity: powered, auto, conditionMet
 };
 
+// An end gateway (TheEndGatewayBlockEntity), beside its Gadget - whose `value` is its entry of Game::gateways_ and one,
+// and whose kept tag holds its components (server/portal_blocks.cpp).
+struct Gateway {
+    u32 gadget = ~0u;                // its Gadget; ~0: a free entry
+    i64 age = 0;                     // age: one more every tick (saved, as "Age")
+    i32 cooldown = 0;                // teleportCooldown: the ticks until it hands on again (not saved)
+    bool exit = false;               // exitPortal is not null
+    i32 exit_portal[3] = {0, 0, 0};  // exitPortal (saved, as "exit_portal")
+    bool exact = false;              // exactTeleport (saved, as "ExactTeleport", where it is true)
+};
+
 // A spawner (SpawnerBlockEntity and its BaseSpawner), beside its Gadget - whose `value` is its entry of Game::spawners_ and
 // one, and whose kept tag holds its components (server/spawners.cpp).
 struct SpawnerState {

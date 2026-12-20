@@ -118,6 +118,7 @@ bool Game::trigger_event(BlockState state, BlockPos pos, u8 b0, u8 b1) {
         case block_kind::kPotentSulfur: return true;  // PotentSulfurBlock.triggerEvent: the eruption's first tick, the client's
         case block_kind::kBell: return b0 == 1;       // BellBlockEntity.triggerEvent: a ring, which its clients show
         case block_kind::kSpawner: return b0 == 1;    // BaseSpawner.onEventTriggered: its clients wait the least again
+        case block_kind::kEndGateway: return gateway_trigger_event(pos, b0);  // server/portal_blocks.cpp
         default: return false;
     }
 }
@@ -141,6 +142,9 @@ void Game::entity_inside(u32 row, BlockPos pos) {
         case block_kind::kHopper: hopper_entity_inside(row, pos); break;
         case block_kind::kBigDripleaf: dripleaf_entity_inside(row, state, pos); break;  // server/dripleaf.cpp
         case block_kind::kCampfire: campfire_entity_inside(row, state, info); break;    // server/campfires.cpp
+        case block_kind::kNetherPortal:
+        case block_kind::kEndPortal:
+        case block_kind::kEndGateway: portal_entity_inside(row, info, pos); break;  // server/portal_blocks.cpp
         case block_kind::kButton:  // ButtonBlock.entityInside: a wooden one that is out looks for an arrow in it
             if ((info.alt[2] & 0x100) && (state - info.first_state) % 2 != 0) button_check_pressed(state, info, pos);
             break;

@@ -17,9 +17,10 @@
 // A fire's tick draws from the level's random source, and so does everything else: no two servers burn a
 // forest down the same way, and nothing here tries to.
 //
+// The portal a fire lights in a frame of obsidian (BaseFireBlock.onPlace, and canBePlacedAt's isPortal) is
+// server/portal_blocks.cpp's.
+//
 // What is NOT here:
-//   * the portal a fire lights in a frame of obsidian (BaseFireBlock.onPlace, and canBePlacedAt's isPortal):
-//     there is no nether. A fire in a frame is a fire, and one that nothing would hold cannot be lit there;
 //   * lightning (LightningBolt.spawnFire), fireballs, a campfire: none of them is here to light one;
 //   * the game events of a fire that is lit (BLOCK_PLACE): nothing listens.
 #include <cmath>
@@ -100,16 +101,19 @@ BlockState Game::fire_update_shape(BlockState state, BlockPos pos) const {
     return world::block_info_of(state).kind == block_kind::kSoulFire ? state : fire_with_age(pos, fire_age(state));
 }
 
-// BaseFireBlock.onPlace: one that was no fire before goes where it cannot be. (And would light a portal.)
-// FireBlock.onPlace: behind that it asks for its tick - whatever its age was changed from.
+// BaseFireBlock.onPlace: one that was no fire before lights the portal it is in the frame of, where it is in a
+// dimension of portals (server/portal_blocks.cpp) - or else goes where it cannot be.
+// FireBlock.onPlace: behind that it asks for its tick - whatever its age was changed from, and a portal or none.
 void Game::fire_placed(BlockState state, BlockPos pos, BlockState old) {
-    if (world::block_of(old) != world::block_of(state) && !fire_survives(state, pos)) remove_block(pos);
+    if (world::block_of(old) != world::block_of(state) && !light_nether_portal(pos) && !fire_survives(state, pos))
+        remove_block(pos);
     if (world::block_info_of(state).kind == block_kind::kFire) schedule_tick(pos, state, 30 + static_cast<i32>(random_int(10)));
 }
 
-// BaseFireBlock.canBePlacedAt: in air, where the fire it would be can stay. (isPortal: see above.)
-bool Game::fire_can_be_placed_at(BlockPos pos) const {
-    return world::is_air(state_for_client(pos)) && fire_survives(fire_state(pos), pos);
+// BaseFireBlock.canBePlacedAt(level, pos, forwardDirection): in air, where the fire it would be can stay - or where it
+// would light a portal (isPortal: server/portal_blocks.cpp), which is asked only where it could not stay.
+bool Game::fire_can_be_placed_at(BlockPos pos, u32 forward) {
+    return world::is_air(state_for_client(pos)) && (fire_survives(fire_state(pos), pos) || fire_is_portal(pos, forward));
 }
 
 // ServerLevel.canSpreadFireAround: the game rule fire_spread_radius_around_player - everywhere at -1, else

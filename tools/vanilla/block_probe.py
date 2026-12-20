@@ -130,7 +130,7 @@ from pace import Lockstep  # noqa: E402
 PROBE_WORLD = "block-probe"     # in .cache/vanilla-server/: this probe's, removed and made anew by `vanilla`
 SECTIONS = ("torches", "falling", "random", "stairs", "fences", "plants", "water", "lava", "waterlogged", "sponge", "afloat", "doors",
             "tall", "beds", "crops", "golems", "growers", "trees", "meal", "pots", "sea", "bubbles", "ice", "conduit", "attached", "candles", "clicked",
-            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "tnt")
+            "heads", "eggs", "shelves", "bookshelf", "jukebox", "campfire", "brewing", "lectern", "wire", "diodes", "comparator", "switches", "detectors", "pistons", "shulkers", "pushed", "hoppers", "rails", "crafter", "pitcher", "statues", "ghast", "spikes", "cauldrons", "dripstone", "fire", "sculk", "dripleaf", "eyeblossom", "decorated", "anvils", "brush", "geysers", "bells", "technical", "vaults", "hives", "command_blocks", "spawners", "portal", "tnt")
 RANDOM_TICK_SPEED = 4096        # every cell of a section, on average, once a tick
 
 WORLD = {"block_update", "section_blocks_update", "level_event", "add_transient_block", "sound", "explode", "block_entity_data",
@@ -3178,6 +3178,47 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: (fill(at(-1, 1, 0), at(7, 4, 8), "minecraft:air"), fill(at(-1, 0, 0), at(7, 0, 8), "minecraft:grass_block"),
                              console("kill @e[type=minecraft:zombie]"), console("kill @e[type=minecraft:pig]")))
         speed(rest_speed)
+
+    # ---- the portals as blocks (server/portal_blocks.cpp): a fire in a frame of obsidian, the frame broken, a portal a
+    # command sets with no frame; an eye into a frame, the twelfth into a ring of them; a gateway that cools down.
+    section("portal")
+    if console and wanted():
+        at = place(92)
+        hotbar("kStone", "kEnderEye")
+        # (One flint and steel: a stack of more than it stacks to is refused by both - handleSetCreativeModeSlot:
+        # "itemStack.getCount() > itemStack.getMaxStackSize()" - and hotbar gives 64.)
+        b.give(36, "kFlintAndSteel", 1)
+        idle(3)
+        step("the console builds a frame of obsidian, two by three inside", ticks=4,
+             action=lambda: (fill(at(-1, 0, 3), at(2, 4, 3), "minecraft:obsidian"), lock.sync(),
+                             fill(at(0, 1, 3), at(1, 3, 3), "minecraft:air")))
+        step("B lights its floor: a nether portal across the inside", ticks=6,
+             action=lambda: (b.select(0), b.use(at(0, 0, 3))))
+        step("the console takes a block of its side away: the portal goes", ticks=6,
+             action=lambda: setblock(at(2, 2, 3), "minecraft:air"))
+        step("the console sets a portal along z with nothing around it, and stone across its plane", ticks=6,
+             action=lambda: (setblock(at(-2, 2, 5), "minecraft:nether_portal[axis=z]"), lock.sync(),
+                             setblock(at(-1, 2, 5), "minecraft:stone")))
+        step("...and stone in its plane: it goes", ticks=6, action=lambda: setblock(at(-2, 2, 6), "minecraft:stone"))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-3, 1, 1), at(4, 5, 7), "minecraft:air"), fill(at(-3, 0, 1), at(4, 0, 7), "minecraft:grass_block")))
+        # A ring of frames around the three by three from (1, 1, 3): each faces inside; the one B's eye goes into last is
+        # the middle of the north row, the one nearest to B.
+        ring = [((1 + i, 2), "south") for i in range(3)] + [((1 + i, 6), "north") for i in range(3)] + \
+               [((0, 3 + i), "east") for i in range(3)] + [((4, 3 + i), "west") for i in range(3)]
+        step("the console sets a frame without an eye; B puts one in", ticks=6,
+             action=lambda: (setblock(at(1, 1, 2), "minecraft:end_portal_frame[facing=south]"), lock.sync(),
+                             b.select(1), b.use(at(1, 1, 2))))
+        step("...and another on it: nothing", ticks=4, action=lambda: b.use(at(1, 1, 2)))
+        step("the console sets the rest of a ring, with eyes but one", ticks=6,
+             action=lambda: [setblock(at(x, 1, z), f"minecraft:end_portal_frame[facing={f},eye={'false' if (x, z) == (2, 2) else 'true'}]")
+                             for (x, z), f in ring if (x, z) != (1, 2)])
+        step("B puts the twelfth eye in: the end portal", ticks=6, action=lambda: b.use(at(2, 1, 2)))
+        step("the console clears the place", ticks=6, loose=True,
+             action=lambda: (fill(at(-3, 1, 1), at(5, 5, 7), "minecraft:air"), fill(at(-3, 0, 1), at(5, 0, 7), "minecraft:grass_block")))
+        step("the console sets a gateway near its 2400th tick, and it cools down", ticks=16, shown=True,
+             action=lambda: setblock(at(2, 3, 4), "minecraft:end_gateway{Age:2390L,exit_portal:[I;1,2,3],ExactTeleport:1b}"))
+        step("the console clears the place", ticks=6, loose=True, action=lambda: setblock(at(2, 3, 4), "minecraft:air"))
 
     section("tnt")
     at = place(6)

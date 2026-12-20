@@ -127,7 +127,8 @@ Game::Used Game::use_lighter(u32 pi, const sb::UseItemOn& u, const ItemStack& he
     const BlockPos at = lights ? u.pos
                                : BlockPos{u.pos.x + world::kStepX[u.direction], u.pos.y + world::kStepY[u.direction],
                                           u.pos.z + world::kStepZ[u.direction]};
-    if (!lights && !fire_can_be_placed_at(at)) return Used::kPass;
+    // ("BaseFireBlock.canBePlacedAt(level, relativePos, context.getHorizontalDirection())": the way its player looks.)
+    if (!lights && !fire_can_be_placed_at(at, horizontal_direction(ents_.yaw[pi]))) return Used::kPass;
     const BlockState lit = campfire ? static_cast<BlockState>(state - props::campfire::kLitStride)
                            : lights ? with_lit(state, info, true)
                                     : fire_state(at);

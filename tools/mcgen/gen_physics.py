@@ -98,6 +98,11 @@ HURTS_INSIDE = {"CactusBlock": "kInsideCactus", "SweetBerryBushBlock": "kInsideB
                 "WitherRoseBlock": "kInsideWitherRose",   # (one that drags down: a state's, below)
                 "LayeredCauldronBlock": "kInsideCauldron", "LavaCauldronBlock": "kInsideLavaCauldron",
                 "BaseFireBlock": "kInsideFire"}           # (fire and soul fire: phys tells them apart by the state)
+#   ...and what is told of who is in it whether or not a hand can place it: the portals, which commands, a fire in a
+#   frame and the eyes of a frame set (Game::entity_inside hands what is in one on). The end portal's shape is a slab
+#   from six sixteenths to twelve (EndPortalBlock.getEntityInsideCollisionShape: its getShape, "Block.column(16.0,
+#   6.0, 12.0)") - what does not meet it is not in it: phys::check_inside_leg, by the block's one state (kEndPortal).
+TOLD_INSIDE = {"NetherPortalBlock": "kInsideTold", "EndPortalBlock": "kInsideTold", "EndGatewayBlock": "kInsideTold"}
 # Classes whose getCollisionShape override returns one shape whoever asks (read in the jar).
 CONSTANT_COLLISION_SHAPE = {"LecternBlock",           # (its foot and its post, whichever way it faces)
                             "SoulSandBlock", "MudBlock", "GrindstoneBlock",  # (the shape of its state)
@@ -401,7 +406,7 @@ def emit(hdr: str, version: str, ext_blocks: list, st: dict, shapes: list, grids
         if "getEntityInsideCollisionShape" in gb["hooks"] and ("LiquidBlockContainer" in gb["interfaces"] or "LiquidBlock" in gb["class"]):
             die(f"{name}: holds a fluid, and {gb['hooks']['getEntityInsideCollisionShape']}.getEntityInsideCollisionShape is not "
                 "the whole block: phys::check_inside_leg does not ask")
-        inside = HURTS_INSIDE.get(gb["hooks"].get("entityInside"), "kInsideNone")
+        inside = HURTS_INSIDE.get(gb["hooks"].get("entityInside")) or TOLD_INSIDE.get(gb["hooks"].get("entityInside"), "kInsideNone")
         fall = "kFallPlain"
         if "fallOn" in gb["hooks"]:
             if gb["hooks"]["fallOn"] not in FALL_ON:
@@ -565,6 +570,11 @@ struct Material {
         die("soul fire has more states than one: phys tells it from fire by its state")
     o.append(f"inline constexpr unsigned short kSoulFire = {soul_fire[0]['id']};  // the state of soul fire: "
              "kInsideFire burns by two points there\n")
+    end_portal = report["minecraft:end_portal"]["states"]
+    if len(end_portal) != 1 or game["blocks"]["minecraft:end_portal"]["hooks"].get("getEntityInsideCollisionShape") != "EndPortalBlock":
+        die("the end portal has more states than one, or its getEntityInsideCollisionShape is another's: phys tells it by its state")
+    o.append(f"inline constexpr unsigned short kEndPortal = {end_portal[0]['id']};  // the state of the end portal: "
+             "kInsideTold only where its slab is met\n")
     o.append(f"inline constexpr Material kMaterials[{len(materials)}] = {{\n")
     for old in order:
         fr, sp, ju, bo, f, inside, fall, reduction = materials[old]

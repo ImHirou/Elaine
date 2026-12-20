@@ -196,8 +196,6 @@ ITEM_CLASSES = {
     # young of a mob that is no AgeableMob by setBaby (a zombie's); EntityType.spawn: "mob.playAmbientSound()".
     "SpawnEggItem": ("part", "Sets no trial spawner yet, makes no baby of a zombie, and what hatches makes no sound."),
     "MapItem": ("part", "Marks no banner."),
-    "FlintAndSteelItem": ("part", "Lights fire, candles, campfires and TNT; no nether portal yet."),
-    "FireChargeItem": ("part", "Lights fire, candles, campfires and TNT; no nether portal yet."),
     "EnderpearlItem": ("part", "A flying pearl keeps no chunk loaded."),
     "BoatItem": ("todo", "No vehicles yet."),
     "MinecartItem": ("todo", "No vehicles yet."),
@@ -219,7 +217,8 @@ ITEM_CLASSES = {
     "LingeringPotionItem": ("todo", "Is not thrown yet."),
     "ExperienceBottleItem": ("todo", "Is not thrown yet."),
     "WindChargeItem": ("todo", "Is not thrown yet."),
-    "EnderEyeItem": ("todo", "Is neither thrown nor set yet."),
+    # useOn is ported (server/portal_blocks.cpp); use - the eye thrown to a stronghold (EyeOfEnder) - is not.
+    "EnderEyeItem": ("part", "Goes into an end portal frame, and twelve make the portal; is not thrown yet."),
     "TridentItem": ("part", "Is not thrown yet."),
     "CrossbowItem": ("todo", "No crossbow yet."),
     "FireworkRocketItem": ("todo", "No fireworks yet."),

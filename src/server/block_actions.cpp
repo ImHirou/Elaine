@@ -245,6 +245,8 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
                 if (used != Used::kPass) consume(pi, u.hand);
             } else if (held.info().kind == gen::item_kind::kFlintAndSteel || held.info().kind == gen::item_kind::kFireCharge) {
                 used = use_lighter(pi, u, held);  // (what it lit wore it, or used it up)
+            } else if (held.info().kind == gen::item_kind::kEnderEye) {
+                used = use_ender_eye(pi, u);  // server/portal_blocks.cpp (the eye it put in is used up)
             } else if (held.info().kind == gen::item_kind::kBrush) {
                 used = use_brush(pi, u.hand);  // server/brushing.cpp
             } else if (place_block(pi, u, held)) {
@@ -762,6 +764,10 @@ void Game::on_pick_block(u32 pi, const sb::PickItemFromBlock& pk) {
                                                                                                    : gen::item::kPiston,
                                        1));
     if (block.kind == gen::block_kind::kMovingPiston) return;
+    // NetherPortalBlock, EndPortalBlock, EndGatewayBlock.getCloneItemStack: "ItemStack.EMPTY".
+    if (block.kind == gen::block_kind::kNetherPortal || block.kind == gen::block_kind::kEndPortal ||
+        block.kind == gen::block_kind::kEndGateway)
+        return;
     // CandleCakeBlock.getCloneItemStack: "new ItemStack(Blocks.CAKE)".
     if (block.kind == gen::block_kind::kCandleCake) return pick_item(pi, ItemStack(gen::item::kCake, 1));
     // AbstractBannerBlock.getCloneItemStack: the banner with its patterns and its name (server/heads.cpp).

@@ -250,6 +250,7 @@ set(MC_GAME_SOURCES
   src/server/game.cpp
   src/server/travel.cpp
   src/server/portals.cpp
+  src/server/portal_blocks.cpp
   src/server/inventory_actions.cpp
   src/server/item_entities.cpp
   src/server/persist.cpp

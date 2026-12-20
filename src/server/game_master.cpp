@@ -28,6 +28,7 @@
 #include "item/codec.hpp"
 #include "server/game.hpp"
 #include "server/redstone.hpp"
+#include "server/tag_values.hpp"
 #include "text/component.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -77,30 +78,7 @@ std::string identifier_or(std::string_view s, std::string_view fallback) {
     return out;
 }
 
-// TagValueInput's getters: a number of any kind, a string, as vanilla's would take it.
-i32 int_or(nbt::Tag in, std::string_view key, i32 fallback) {
-    const nbt::Tag t = in.get(key);
-    return t.numeric() ? t.as_int() : fallback;
-}
-bool bool_or(nbt::Tag in, std::string_view key, bool fallback) {  // getBooleanOr: NumericTag.byteValue() != 0
-    const nbt::Tag t = in.get(key);
-    return t.numeric() ? static_cast<u8>(t.as_long()) != 0 : fallback;
-}
-std::string_view str_or(nbt::Tag in, std::string_view key, std::string_view fallback) {
-    const nbt::Tag t = in.get(key);
-    return t.type == nbt::kString ? t.str() : fallback;
-}
-
-// Vec3i.CODEC / BlockPos.CODEC: three ints - an array of them, or a list.
-bool three_ints(nbt::Tag t, i32 out[3]) {
-    if (!t.collection() || t.size() != 3) return false;
-    u32 i = 0;
-    for (const nbt::Tag e : t.elements()) {
-        if (!e.numeric()) return false;
-        out[i++] = e.as_int();
-    }
-    return true;
-}
+// (TagValueInput's getters - a number of any kind, a string - and BlockPos.CODEC: server/tag_values.hpp.)
 
 const gen::test_instance::Test* find_test(std::string_view key) {
     for (const gen::test_instance::Test& t : gen::test_instance::kTests)

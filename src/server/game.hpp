@@ -127,6 +127,8 @@ struct LiveFeaturesFree {
 
 struct RailState;
 
+struct PortalShape;  // (server/portal_blocks.cpp)
+
 class Game {
   public:
     // `dimension`: which of the server's dimensions this game is (server/dimensions.hpp) - and so
@@ -1698,7 +1700,8 @@ class Game {
                kind == proto::gen::block_kind::kBell || kind == proto::gen::block_kind::kBeacon ||
                kind == proto::gen::block_kind::kVault || game_master_kind(kind) || decor_kind(kind) ||
                kind == proto::gen::block_kind::kEnchantingTable || kind == proto::gen::block_kind::kBeehive ||
-               kind == proto::gen::block_kind::kCommandBlock || kind == proto::gen::block_kind::kSpawner;
+               kind == proto::gen::block_kind::kCommandBlock || kind == proto::gen::block_kind::kSpawner ||
+               kind == proto::gen::block_kind::kEndPortal || kind == proto::gen::block_kind::kEndGateway;
     }
     // ---- the copper golem's statue and the dried ghast (server/statues.cpp)
     world::BlockState statue_for_placement(u32 pi, const world::BlockInfo& block, proto::BlockPos at) const;
@@ -1869,7 +1872,7 @@ class Game {
     static bool shown_gadget(u32 kind) {
         return decor_kind(kind) || kind == proto::gen::block_kind::kGolemStatue || kind == proto::gen::block_kind::kBrushable ||
                kind == proto::gen::block_kind::kBeacon || kind == proto::gen::block_kind::kVault || game_master_kind(kind) ||
-               kind == proto::gen::block_kind::kSpawner;
+               kind == proto::gen::block_kind::kSpawner || kind == proto::gen::block_kind::kEndGateway;
     }
     static u32 rotation_segment(float degrees);  // RotationSegment.convertToSegment
     ItemStack banner_item(proto::BlockPos pos);
@@ -2102,6 +2105,7 @@ class Game {
     void tick_farmland(world::BlockState state, proto::BlockPos pos);
     void turn_to_base_block(world::BlockState state, proto::BlockPos pos);
     void push_entities_up(proto::BlockPos pos, double from);
+    void push_entities_up(const world::Aabb& gained);
     void trample(u32 row, proto::BlockPos pos, double distance);
     float growth_speed(u32 block, proto::BlockPos pos) const;
     bool crop_survives(const world::BlockInfo& info, proto::BlockPos pos) const;
@@ -2196,10 +2200,10 @@ class Game {
     void fire_check_burn_out(proto::BlockPos pos, u32 chance, u32 age);
     u32 fire_ignite_odds_at(proto::BlockPos pos) const;
     bool fire_near_rain(proto::BlockPos pos) const;
-    bool fire_can_be_placed_at(proto::BlockPos pos) const;   // BaseFireBlock.canBePlacedAt
-    bool can_spread_fire_around(proto::BlockPos pos) const;  // ServerLevel.canSpreadFireAround
-    void lava_random_tick(proto::BlockPos pos);              // LavaFluid.randomTick
-    void explosion_fire();                                   // ServerExplosion.createFire, of blown_
+    bool fire_can_be_placed_at(proto::BlockPos pos, u32 forward);  // BaseFireBlock.canBePlacedAt
+    bool can_spread_fire_around(proto::BlockPos pos) const;        // ServerLevel.canSpreadFireAround
+    void lava_random_tick(proto::BlockPos pos);                    // LavaFluid.randomTick
+    void explosion_fire();                                         // ServerExplosion.createFire, of blown_
     // ---- the sculk catalyst (server/sculk.cpp)
     bool catalyst_hears_death(u32 row);  // GameEvent.ENTITY_DIE: true - a catalyst took what it would have left
     i32 death_experience(u32 row);       // LivingEntity.getExperienceReward
@@ -2304,6 +2308,39 @@ class Game {
     std::vector<Hive::Bee> hive_leaving_;
     Hive hive_scratch_;
     mutable base::ByteBuf record_scratch_;  // the tag of a block entity's record, as a chunk is written (hive_record)
+    // ---- the portals as blocks (server/portal_blocks.cpp): what a nether portal is in its frame (PortalShape), the end
+    // portal an eye makes, the end gateway's block entity. What crosses through one is server/portals.cpp's.
+    bool in_portal_dimension() const;                       // BaseFireBlock.inPortalDimension
+    bool light_nether_portal(proto::BlockPos pos);          // BaseFireBlock.onPlace's portal
+    bool fire_is_portal(proto::BlockPos pos, u32 forward);  // BaseFireBlock.isPortal
+    friend struct PortalShape;
+    void create_portal_blocks(const PortalShape& shape);
+    world::BlockState nether_portal_update_shape(world::BlockState state, proto::BlockPos pos, u32 dir,
+                                                 world::BlockState neighbour);
+    void portal_entity_inside(u32 row, const world::BlockInfo& info, proto::BlockPos pos);
+    Used use_ender_eye(u32 pi, const proto::sb::UseItemOn& u);         // EnderEyeItem.useOn
+    void global_level_event(u32 type, proto::BlockPos pos, i32 data);  // ServerLevel.globalLevelEvent
+    // The end gateway: a Gadget, and an entry of gateways_ - its age counts every tick.
+    Gateway* gateway_of(u32 gadget);
+    Gateway* gateway_at(proto::BlockPos pos);
+    void new_gateway(u32 gadget);
+    void gateway_freed(u32 gadget);
+    void tick_gateways();
+    void gateway_changed(proto::BlockPos pos, bool shown);
+    static void read_gateway_tag(nbt::Tag tag, Gateway& g);
+    static void write_gateway(const Gateway& g, nbt::Writer& w);
+    void gateway_record(u32 gadget, base::ByteBuf& out) const;
+    void show_gateway(proto::BlockPos pos);
+    // What server/portals.cpp asks of a gateway at `pos` (false where there is none): TheEndGatewayBlockEntity.exitPortal
+    // (null: false), exactTeleport, isCoolingDown - and triggerCooldown, which sets its cooldown of 40 ticks
+    // (COOLDOWN_TIME) and tells its clients so (block event 1, which its triggerEvent answers the same way).
+    bool gateway_exit_portal(proto::BlockPos pos, proto::BlockPos& out);
+    bool gateway_exact_teleport(proto::BlockPos pos);
+    bool gateway_cooling_down(proto::BlockPos pos);
+    bool gateway_trigger_event(proto::BlockPos pos, u8 b0);
+    void trigger_cooldown(proto::BlockPos pos);
+    std::vector<Gateway> gateways_;  // every end gateway in the world, walked every tick (gadget ~0: a free entry)
+    std::vector<u32> gateway_free_;
     // ---- command blocks (server/command_blocks.cpp): a Gadget, and an entry of command_blocks_
     CommandBlockState* command_block_of(u32 gadget);
     CommandBlockState* command_block_at(proto::BlockPos pos);

@@ -82,9 +82,12 @@ void Game::turn_to_base_block(BlockState state, BlockPos pos) {
 // Block.pushEntitiesUp, of a block that is whole from now and was so up to `from` of its height: whatever stands
 // in what it gained is put on top of it.
 void Game::push_entities_up(BlockPos pos, double from) {
-    const world::Aabb gained{
-        {static_cast<double>(pos.x), static_cast<double>(pos.y) + from, static_cast<double>(pos.z)},
-        {static_cast<double>(pos.x) + 1.0, static_cast<double>(pos.y) + 1.0, static_cast<double>(pos.z) + 1.0}};
+    push_entities_up({{static_cast<double>(pos.x), static_cast<double>(pos.y) + from, static_cast<double>(pos.z)},
+                      {static_cast<double>(pos.x) + 1.0, static_cast<double>(pos.y) + 1.0, static_cast<double>(pos.z) + 1.0}});
+}
+// ...of what a block gained, a box up to its top (an eye in its frame: server/portal_blocks.cpp).
+void Game::push_entities_up(const world::Aabb& gained) {
+    const BlockPos pos{floor_int(gained.min[0]), floor_int(gained.min[1]), floor_int(gained.min[2])};
     item_scratch_.clear();
     const auto meets = [&](u32 row, float width, float height) {
         if (world::intersects(gained, world::entity_box(ents_.x[row], ents_.y[row], ents_.z[row], width, height)))
@@ -106,7 +109,7 @@ void Game::push_entities_up(BlockPos pos, double from) {
         const u32 row = ents_.by_slot(slot);
         // "teleportRelative(0, 1 + Shapes.collide(Y, box.move(0, 1, 0), [gained], -1), 0)": a block up, and
         // down again onto the dirt - for what has its feet in the block; anything else comes down as far.
-        const double feet = ents_.y[row], top = static_cast<double>(pos.y) + 1.0;
+        const double feet = ents_.y[row], top = gained.max[1];
         const double down = feet + 1.0 >= top ? std::max(-1.0, -((feet + 1.0) - top)) : -1.0;
         const double up = 1.0 + (std::abs(down) < 1.0e-7 ? 0.0 : down);
         if (up != 0.0) teleport(row, ents_.x[row], feet + up, ents_.z[row], kRelAll, ents_.yaw[row], ents_.pitch[row], false);

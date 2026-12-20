@@ -16670,6 +16670,214 @@ def a_dispenser_lights_a_fire(srv: Server):
     assert "2" in tag_of(a, at, "Items[0].components")
 
 
+def go_to(a: Client, x: int, z: int) -> None:
+    """She stands on the flat world's ground at (x, z): near enough to click what is built there."""
+    assert len(run_command(a, f"tp {x}.5 -60 {z}.5", ticks=6)["teleports"]) == 1
+
+
+def nether_frame(a: Client, x0: int, z0: int, width: int, height: int, along_x: bool = True) -> list:
+    """A frame of obsidian whose inside is `width` by `height` from (x0, -60, z0) - along x, or along z - and air in it,
+    over the flat world's ground: the cells of its inside, lowest first."""
+    x1, z1 = (x0 + width + 1, z0) if along_x else (x0, z0 + width + 1)
+    run_command(a, f"fill {x0} -61 {z0} {x1} {-60 + height} {z1} obsidian")
+    ix0, iz0, ix1, iz1 = (x0 + 1, z0, x1 - 1, z0) if along_x else (x0, z0 + 1, x0, z1 - 1)
+    run_command(a, f"fill {ix0} -60 {iz0} {ix1} {-61 + height} {iz1} air")
+    return [(x, y, z) for y in range(-60, -60 + height) for z in range(iz0, iz1 + 1) for x in range(ix0, ix1 + 1)]
+
+
+@test()
+def a_fire_in_a_frame_of_obsidian_lights_a_nether_portal(srv: Server):
+    """BaseFireBlock.onPlace and PortalShape: a fire lit in a whole frame of obsidian - two to twenty-one wide inside,
+    three to twenty-one high, its corners whatever they are - is a nether portal across the whole inside, in the frame's
+    axis; and flint and steel lights one in the air of a frame where no fire could stand (canBePlacedAt: isPortal). A
+    frame twenty-two wide, one with a block of its top missing, one with a torch inside lights nothing but the fire."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    portal_x, portal_z = B["kNetherPortal"], B["kNetherPortal"] + 1   # axis x, z
+    assert said_one(a, "gamerule minecraft:fire_spread_radius_around_player 0") == tr(
+        "commands.gamerule.set", "fire_spread_radius_around_player", "0")
+    hold(0, "kFlintAndSteel", 1)
+    # The smallest, along x: the fire on its floor makes the six blocks, lowest first, by x.
+    go_to(a, 5, 7)
+    inside = nether_frame(a, 4, 4, 2, 3)
+    got = hit((5, -61, 4))
+    assert {p: got.get(p) for p in inside} == {p: portal_x for p in inside}, got
+    # ...along z, lit by a fire a command sets: axis z.
+    inside = nether_frame(a, 10, 4, 3, 4, along_x=False)
+    got = put((10, -59, 6), "fire")
+    assert {p: got.get(p) for p in inside} == {p: portal_z for p in inside}, got
+    # Corners are not asked: a frame without them is lit as well.
+    go_to(a, 15, 7)
+    inside = nether_frame(a, 14, 4, 2, 3)
+    put((14, -61, 4), "stone")
+    put((17, -57, 4), "air")
+    got = hit((15, -61, 4))
+    assert {p: got.get(p) for p in inside} == {p: portal_x for p in inside}, got
+    # In the air of a frame, where a fire would have nothing to stand on: flint and steel lights the portal all the same
+    # (from the face of the frame's side, the way she looks).
+    go_to(a, 21, 7)
+    inside = nether_frame(a, 20, 4, 3, 3)
+    got = hit((20, -58, 4), face=5)
+    assert {p: got.get(p) for p in inside} == {p: portal_x for p in inside}, got
+    # Twenty-one wide is a portal; twenty-two is a fire.
+    go_to(a, -29, 14)
+    inside = nether_frame(a, -30, 12, 21, 3)
+    got = hit((-29, -61, 12))
+    assert {p: got.get(p) for p in inside} == {p: portal_x for p in inside}, got
+    go_to(a, -29, 18)
+    inside = nether_frame(a, -30, 16, 22, 3)
+    got = hit((-29, -61, 16))
+    assert got.get((-29, -60, 16)) == B["kFire"] and B["kNetherPortal"] not in got.values(), got
+    # A block of the top missing: a fire.
+    go_to(a, 5, 23)
+    inside = nether_frame(a, 4, 20, 2, 3)
+    put((6, -57, 20), "air")
+    got = hit((5, -61, 20))
+    assert got.get((5, -60, 20)) == B["kFire"] and B["kNetherPortal"] not in got.values(), got
+    # A torch inside: a fire.
+    go_to(a, 11, 23)
+    inside = nether_frame(a, 10, 20, 3, 3)
+    put((13, -60, 20), "torch")
+    got = hit((11, -61, 20))
+    assert got.get((11, -60, 20)) == B["kFire"] and B["kNetherPortal"] not in got.values(), got
+
+
+@test()
+def a_nether_portal_goes_with_its_frame(srv: Server):
+    """NetherPortalBlock.updateShape: a block of obsidian of the frame taken away, every block of the portal is air; and
+    one set by a command where there is no frame stays until its first neighbour changes - one above it or in its own
+    plane, not one in front of it."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    inside = nether_frame(a, 4, 4, 3, 4)
+    got = put((5, -60, 4), "fire")
+    assert {p: got.get(p) for p in inside} == {p: B["kNetherPortal"] for p in inside}, got
+    got = put((8, -58, 4), "air")
+    assert {p: got.get(p) for p in inside} == {p: AIR for p in inside}, got
+    # Without a frame: it stays where it is set (no check of the frame when it is placed)...
+    at = (12, -58, 12)
+    assert put(at, "nether_portal[axis=z]").get(at) == B["kNetherPortal"] + 1
+    # ...a neighbour that changes across its plane (east of a portal along z) leaves it...
+    assert put((13, -58, 12), "stone").get(at, B["kNetherPortal"] + 1) == B["kNetherPortal"] + 1
+    assert not collect(a, ticks=5)
+    # ...one in its plane takes it.
+    assert put((12, -58, 13), "stone").get(at) == AIR
+
+
+def end_frames(a: Client, x0: int, y: int, z0: int, eyes: bool = True, wrong: tuple = ()) -> None:
+    """The twelve frames of an end portal around the three by three from (x0, y, z0), each facing inside - with eyes, or
+    without - but the one at `wrong`, which faces out."""
+    rows = [((x0 + i, z0 - 1), "south") for i in range(3)] + [((x0 + i, z0 + 3), "north") for i in range(3)] + \
+           [((x0 - 1, z0 + i), "east") for i in range(3)] + [((x0 + 3, z0 + i), "west") for i in range(3)]
+    out = {"south": "north", "north": "south", "east": "west", "west": "east"}
+    for (x, z), facing in rows:
+        facing = out[facing] if (x, y, z) == wrong else facing
+        run_command(a, f"setblock {x} {y} {z} end_portal_frame[facing={facing},eye={'true' if eyes else 'false'}]")
+
+
+@test()
+def twelve_eyes_make_an_end_portal(srv: Server):
+    """EnderEyeItem.useOn: an eye goes into a frame without one - seen (level event 1503), and read by a comparator -
+    and is used up; one into a frame that has its eye does nothing. Where the twelve frames face into the three by
+    three (EndPortalFrameBlock.getOrCreatePortalShape) that is the end portal, and everybody hears it (level event
+    1038, global); not where one of them faces out. Each of the four sides may have the last eye."""
+    a, put, hit, hold = block_start(srv)
+    B = mc.BLOCK
+    first = B["kEndPortalFrame"] - 4      # eye true, false (x 4); facing north, south, west, east
+    hold(0, "kEnderEye", 64)
+    go_to(a, 4, 33)
+    # One frame: the eye goes in, a comparator behind it reads 15.
+    put((4, -60, 30), "end_portal_frame[facing=south]")
+    put((4, -60, 31), "comparator[facing=north]")
+    a.level_events.clear()
+    got = hit((4, -60, 30))
+    assert got.get((4, -60, 30)) == first + 1, got
+    assert [(e[0], e[1]) for e in a.level_events] == [(1503, (4, -60, 30))], a.level_events
+    got.update(collect(a, ticks=4))
+    assert got.get((4, -60, 31)) == B["kComparator"] - 1, ("the comparator is powered", got)
+    assert server_menu(a)[36][:2] == (I["kEnderEye"], 63), "used up - a creative player's too"
+    a.level_events.clear()
+    got = hit((4, -60, 30))
+    assert got == {(4, -60, 30): first + 1, (4, -59, 30): AIR} and a.level_events == [], ("a frame with its eye takes none", got)
+    # The twelve, each side's middle frame the last: the nine inside it are the end portal.
+    for n, last in enumerate([(9, -60, 3), (9, -60, 7), (7, -60, 5), (11, -60, 5)]):
+        x0, z0 = 8 + 12 * n, 4
+        last = (last[0] + 12 * n, last[1], last[2])
+        go_to(a, last[0] + (last[0] - x0 - 1), last[2] + (last[2] - z0 - 1))     # two blocks out from the last frame
+        end_frames(a, x0, -60, z0)
+        run_command(a, f"setblock {last[0]} {last[1]} {last[2]} end_portal_frame[facing="
+                       f"{ {3: 'south', 7: 'north'}.get(last[2]) or ('east' if last[0] == x0 - 1 else 'west') },eye=false]")
+        a.level_events.clear()
+        got = hit(last)
+        inside = [(x0 + i, -60, z0 + j) for i in range(3) for j in range(3)]
+        assert {p: got.get(p) for p in inside} == {p: B["kEndPortal"] for p in inside}, (n, got)
+        assert [(e[0], e[1], e[3]) for e in a.level_events] == [(1503, last, False), (1038, (x0 + 1, -60, z0 + 1), True)], \
+            (n, a.level_events)
+    # One frame that faces out: no portal.
+    go_to(a, 13, 21)
+    end_frames(a, 8, -60, 20, wrong=(9, -60, 19))
+    run_command(a, "setblock 11 -60 21 end_portal_frame[facing=west,eye=false]")
+    got = hit((11, -60, 21))
+    assert got == {(11, -60, 21): first + 2, (11, -59, 21): AIR}, got   # (the eye in, facing west; no portal)
+
+
+@test()
+def an_end_gateway_keeps_its_exit_and_cools_down(srv: Server):
+    """TheEndGatewayBlockEntity: what a command gives it - its age (Age), where it leads (exit_portal), whether exactly
+    (ExactTeleport) - is what /data reads back; an exit outside the world is none. Its clients are told what it saves
+    (getUpdateTag). Every 2400th tick of its age it cools down for 40, and its clients are told so (block event 1)."""
+    a, put, hit, hold = block_start(srv)
+    B, BE = mc.BLOCK, mc.BLOCK_ENTITY
+    at = (8, -58, 8)
+    put(at, "end_gateway{Age:2390L,exit_portal:[I;100,70,-200],ExactTeleport:1b}")
+    age = block_data(srv, at, "Age")
+    assert age.endswith("L") and 2390 <= int(age[:-1]) < 2400, age
+    assert block_data(srv, at, "exit_portal") == "[I; 100, 70, -200]"
+    assert block_data(srv, at, "ExactTeleport") == "1b"
+    # Its update tag: what it saves.
+    shown = [t for p, k, t in a.block_entity_data if p == at and k == BE["kEndGateway"]]
+    assert shown and set(shown[-1]) == {"Age", "exit_portal", "ExactTeleport"}, a.block_entity_data
+    # Its 2400th tick: block event 1.
+    a.block_events.clear()
+    until(a, lambda c: any(e[0] == at for e in a.block_events), ticks=60)
+    assert [(e[0], e[1], e[2]) for e in a.block_events] == [(at, 1, 0)], a.block_events
+    # An exit outside the world is none, and false is not saved.
+    put(at, "end_gateway{exit_portal:[I;0,30000000,0],ExactTeleport:0b}")
+    assert "exit_portal" not in block_data(srv, at) and "ExactTeleport" not in block_data(srv, at), block_data(srv, at)
+
+
+@test()
+def an_end_gateway_is_kept_across_a_restart():
+    """What an end gateway saves - its age, its exit, exactly or not - is there when the server starts again."""
+    world = tempfile.mkdtemp(prefix="world-gateway-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice", view=2)
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        run_command(a, "setblock 8 -58 8 end_gateway{Age:100000L,exit_portal:[I;5,6,7],ExactTeleport:1b}")
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = Server(EXE, world=world)
+        c = srv.client()
+        join(c, "Carol", view=2)
+        c.send("player_loaded")
+        settle(c)
+        age = int(block_data(srv, (8, -58, 8), "Age")[:-1])
+        assert 100000 < age < 101000, age
+        assert block_data(srv, (8, -58, 8), "exit_portal") == "[I; 5, 6, 7]"
+        assert block_data(srv, (8, -58, 8), "ExactTeleport") == "1b"
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
 def cursors_of(c: Client, pos: tuple) -> str:
     """What /data get says of a sculk catalyst's cursors, as the text it is."""
     return shown(run_command(c, f"data get block {pos[0]} {pos[1]} {pos[2]} cursors")["said"][0]["with"][-1])

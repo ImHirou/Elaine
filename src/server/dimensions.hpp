@@ -51,8 +51,9 @@ inline constexpr u32 kDimensionCount = static_cast<u32>(std::size(kDimensions));
 static_assert(kDimensionCount <= 4);
 
 // The ones code names: where a world begins (LevelStem.OVERWORLD - the console's commands run there,
-// a world that has no spawn finds it there), and the one that is no weather's whatever its type says.
-inline constexpr u32 kOverworldDimension = 0, kEndDimension = 2;
+// a world that has no spawn finds it there), the other one a nether portal is lit in (BaseFireBlock.inPortalDimension),
+// and the one that is no weather's whatever its type says.
+inline constexpr u32 kOverworldDimension = 0, kNetherDimension = 1, kEndDimension = 2;
 
 constexpr const proto::gen::dimension::Type& type_of(const DimensionRow& d) { return proto::gen::dimension::kTypes[d.type]; }
 

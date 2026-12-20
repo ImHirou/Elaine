@@ -331,6 +331,7 @@ void Game::run() {
             if (UNLIKELY(!vaults_.empty())) tick_vaults();
             if (UNLIKELY(!hives_.empty())) tick_hives();
             if (UNLIKELY(!spawners_.empty())) tick_spawners();
+            if (UNLIKELY(!gateways_.empty())) tick_gateways();
             if (UNLIKELY(!gadgets_.empty())) tick_daylight_detectors();
             if (UNLIKELY(!hopper_order_.empty() || !tickers_.empty())) tick_hoppers();  // (and what ticks between them)
             if (UNLIKELY(!crafter_order_.empty())) tick_crafters();

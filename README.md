@@ -20,10 +20,10 @@ is compared with a real vanilla server before it is called done.
 
 | ✅ Done                 | 🚧 In progress                     | 🔜 Next   | ⬜ Later                               |
 | ---------------------- | --------------------------------- | -------- | ------------------------------------- |
-| Protocol 26.3          | Blocks (1278/1286)                | Nether   | Villagers & trading                   |
-| Encryption             | Items (279/529, 130 in part)      | The End  | Item frames, paintings & armor stands |
+| Protocol 26.3          | Blocks (1281/1286)                | Nether   | Villagers & trading                   |
+| Encryption             | Items (281/529, 129 in part)      | The End  | Item frames, paintings & armor stands |
 | Chunks & light         | Commands (42/89)                  | Vehicles | Advancements & statistics             |
-| World saving           | Block entities (41/49, 1 in part) | Fishing  | Scoreboards, teams & boss bars        |
+| World saving           | Block entities (43/49, 1 in part) | Fishing  | Scoreboards, teams & boss bars        |
 | Anvil worldtype import | Enchantments (32/43, 2 in part)   |          | World border                          |
 | Physics                | Projectiles (5/14, 3 in part)     |          | Movement checks                       |
 | Entity tracking        | Weather (11/15)                   |          | Whitelist & bans                      |

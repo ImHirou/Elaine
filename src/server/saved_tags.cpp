@@ -590,6 +590,11 @@ bool Game::can_load_block_entity(u32 block, nbt::Tag tag, std::string& why) {
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
         return why.empty();
     }
+    if (kind == gen::block_kind::kEndGateway) {  // (TheEndGatewayBlockEntity.loadAdditional: what does not read is its default)
+        base::ByteBuf rest;
+        if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
+        return why.empty();
+    }
     if (kind == gen::block_kind::kBeehive) {  // (its bees as leniently as vanilla reads them: a list that does not read is none)
         base::ByteBuf rest;
         if (!read_components(tag.get("components"), rest)) why = "Block entities with components this server does not read";
@@ -747,6 +752,25 @@ Game::Loaded Game::load_block_entity(BlockPos pos, nbt::Tag tag, bool with_compo
             if (rest.len) g.keep = keep_tag({rest.data, rest.len});
         }
         if (SpawnerState* s = spawner_of(ref->data)) read_spawner_tag(tag, *s, pos, true);
+        save_block_entity(pos.x, pos.y, pos.z, after);
+        changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
+        if (changed) world_.mark_dirty(pos.x, pos.z);
+        return Loaded::kOk;
+    }
+    if (kind == gen::block_kind::kEndGateway) {  // TheEndGatewayBlockEntity.loadAdditional (server/portal_blocks.cpp)
+        Gadget& g = gadgets_[ref->data];
+        base::ByteBuf rest, before, after;
+        if (with_components && !read_components(tag.get("components"), rest)) {
+            why = "Block entities with components this server does not read";
+            return Loaded::kRefused;
+        }
+        save_block_entity(pos.x, pos.y, pos.z, before);
+        if (Gateway* gw = gateway_of(ref->data)) read_gateway_tag(tag, *gw);
+        if (with_components) {
+            drop_kept(g.keep);
+            if (rest.len) g.keep = keep_tag({rest.data, rest.len});
+        }
+        show_gateway(pos);
         save_block_entity(pos.x, pos.y, pos.z, after);
         changed = before.len != after.len || std::memcmp(before.data, after.data, before.len) != 0;
         if (changed) world_.mark_dirty(pos.x, pos.z);
@@ -1003,6 +1027,17 @@ bool Game::adopt_kept_block_entity(BlockPos pos, world::BlockState state, u32 ty
         world_.mark_dirty(pos.x, pos.z);
         return true;
     }
+    if (info.kind == gen::block_kind::kEndGateway) {  // a gateway of the end, of a vanilla world: its age and its exit
+        base::ByteBuf rest;
+        if (!read_components(doc.root().get("components"), rest)) return false;
+        const u32 data = new_gadget(pos);
+        if (Gateway* g = gateway_of(data)) read_gateway_tag(doc.root(), *g);
+        if (rest.len) gadgets_[data].keep = keep_tag({rest.data, rest.len});
+        world_.add_block_entity(pos.x, pos.y, pos.z, type, data);
+        show_gateway(pos);
+        world_.mark_dirty(pos.x, pos.z);
+        return true;
+    }
     if (info.kind == gen::block_kind::kBeehive) {  // a nest of a tree, of a vanilla world: its bees in it
         base::ByteBuf rest;
         if (!read_components(doc.root().get("components"), rest)) return false;
@@ -1210,6 +1245,8 @@ Game::Saved Game::save_block_entity(i32 x, i32 y, i32 z, base::ByteBuf& out) {
             if (const Hive* h = hive_of(ref->data)) write_hive(*h, w);
         if (kind == gen::block_kind::kSpawner)  // SpawnerBlockEntity.saveAdditional (server/spawners.cpp)
             if (const SpawnerState* s = spawner_of(ref->data)) write_spawner(*s, w, false);
+        if (kind == gen::block_kind::kEndGateway)  // TheEndGatewayBlockEntity.saveAdditional (server/portal_blocks.cpp)
+            if (const Gateway* gw = gateway_of(ref->data)) write_gateway(*gw, w);
         if (kind == gen::block_kind::kEnchantingTable) {  // EnchantingTableBlockEntity's
             nbt::Doc kept;
             if (const nbt::Tag name = kept_entry(g.keep, "CustomName", kept)) w.put_raw("CustomName", name.type, name.bytes());

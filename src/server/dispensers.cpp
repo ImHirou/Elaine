@@ -181,7 +181,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         // nothing to light it has still "succeeded" (its one failure is a TNT that may not go off, a game rule
         // that is as it is made here).
         const BlockState target = state_for_client(front);
-        if (fire_can_be_placed_at(front)) {
+        if (fire_can_be_placed_at(front, facing)) {  // ("canBePlacedAt(level, targetPos, facing)": up and down too)
             set_block(front, fire_state(front));
         } else if (const u32 kind = world::block_info_of(target).kind;
                    kind == block_kind::kCandle || kind == block_kind::kCandleCake) {
