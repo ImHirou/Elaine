@@ -1149,6 +1149,13 @@ void Menu::close(const Ctx& cx) {
     open_ = Sync{};
 }
 
+void Menu::own_removed(const Ctx& cx) {
+    ItemStack& cursor = kind_ == Kind::kInventory ? carried : own_carried_;
+    if (!cursor.empty()) inv.place_back(cursor.take(), cx.creative, cx.fx);
+    result_ = {};
+    for (ItemStack& cell : craft) inv.place_back(cell.take(), cx.creative, cx.fx);
+}
+
 void Menu::leave(Effects& fx) {
     const auto drop = [&fx](ItemStack& s) {
         if (!s.empty()) fx.push_back(Effect::drop(s.take(), false, false));

@@ -549,6 +549,11 @@ class Client:
         self.hurt_from = None
         self.death_message = None
         self.respawns: list[dict] = []
+        self.left_behind: set[int] = set()   # the entities of the level before the last `respawn`
+        self.dimension = None                # the level's, as the last `respawn` named it (a join: whoever reads `login`)
+        # Every play packet's name in the order it came, model's or not, while a scenario keeps a list here:
+        # what the order of a burst is asserted by (a change of dimension).
+        self.order: list[str] | None = None
         self._chat_read = 0                    # recv_pending_chat(): how far self.chat has been handed out
 
     def close(self) -> None:
@@ -688,7 +693,17 @@ class Client:
                     "previous_game_mode": r.varint() - 1, "debug": r.bool(), "flat": r.bool()}
             info["died_at"] = (r.str(), unpack_block_pos(r.u64())) if r.bool() else None
             info["portal_cooldown"], info["sea_level"], info["kept"] = r.varint(), r.varint(), r.u8()
+            # A level of another dimension is ticked by another game, which counts for itself: its game time is
+            # not held against the one that was left (docs/conventions/dimensions.md, "Where this differs from
+            # vanilla": the dimensions' game times part when one falls behind). Within a dimension it never goes back.
+            if info["dimension"] != self.dimension:
+                self.game_time = None
+            self.dimension = info["dimension"]
             self.respawns.append(info)
+            # What the level it leaves held: of those it may still be told that they are gone (a server that moves
+            # it to another dimension says so behind this packet - ChunkMap.removeEntity, in ServerPlayer.teleport),
+            # which the vanilla client takes for nothing.
+            self.left_behind = set(self.entities)
             self.entities.clear()
             self.chunks = ChunkCache()
             self.chunk_center = None
@@ -957,6 +972,8 @@ class Client:
         names = IDS[self.state]["cb"]
         name = next((k for k, v in names.items() if v == pid), None)
         assert name is not None, f"unknown {self.state} packet id {pid:#x}"
+        if self.order is not None and self.state == "play":
+            self.order.append(name)
         return name, r
 
     def expect(self, name: str) -> Reader:
@@ -1590,6 +1607,7 @@ class Entity:
         self.pos = pos
         self.velocity = velocity
         self.spawned = (pos, velocity)   # as add_entity gave them
+        self.faced = (yaw, pitch, head)  # ...and how it was turned then: the three angles, packed
         self.yaw, self.pitch = yaw * 360 / 256, pitch * 360 / 256   # degrees, as unpacked or as sent in full
         self.head = head         # packed
         self.on_ground = False
@@ -1618,6 +1636,10 @@ def _apply_entity_packet(self: "Client", name: str, r: Reader) -> None:
         ids = [r.varint() for _ in range(r.varint())]
         r.done()
         for eid in ids:
+            if eid not in self.entities and eid in self.left_behind:
+                self.left_behind.discard(eid)   # of the level before the last `respawn`
+                log.append((name, eid, None))
+                continue
             assert eid in self.entities, f"remove_entities for {eid}, which this client was never shown"
             del self.entities[eid]
             log.append((name, eid, None))

@@ -334,8 +334,10 @@ bool Game::hurt(u32 row, const DamageSource& source, float damage) {
     if (player) {
         const Player& p = players_[row];
         // ServerPlayer.isInvulnerableTo: until its client has its level (hasClientLoaded), which
-        // one that died has no more.
+        // one that died has no more - and "isChangingDimension() && !source.is(ENDER_PEARL)": while it has
+        // not confirmed where another dimension put it.
         if (!client_loaded(p)) return false;
+        if (UNLIKELY(p.changing_dimension) && source.type != dmg::kEnderPearl) return false;
         // ServerPlayer.hurtServer: "source.getEntity() instanceof Player player && !canHarmPlayer(player)" -
         // the game rule pvp. (Teams, which may say the same of two players, there are none of.)
         if (UNLIKELY(!pvp_) && source.cause != entity::kNoEntity) {

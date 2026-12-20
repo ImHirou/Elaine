@@ -144,12 +144,24 @@ TEST(Roster, ARowIsKeptAsTheHubSaysIt) {
     EXPECT_FALSE(roster.hear(arrived, {reinterpret_cast<const u8*>(tail.data()), tail.size()}));
     ASSERT_TRUE(roster.hear(word(RosterWord::kMode, 2, alice, 3), {}));
     ASSERT_TRUE(roster.hear(word(RosterWord::kLatency, 2, alice, 0, 75), {}));
+    // It goes to another dimension, and is put at the end of the list of who is online anew: the row follows,
+    // and is nobody else's to change.
+    RosterWord moved = word(RosterWord::kMoved, 2, alice);
+    moved.dimension = 2;
+    ASSERT_TRUE(roster.hear(moved, {}));
+    RosterWord listed = word(RosterWord::kListed, 2, alice);
+    listed.listed_ns = 77;
+    ASSERT_TRUE(roster.hear(listed, {}));
+    EXPECT_FALSE(roster.hear(word(RosterWord::kMoved, 2, bob), {}));
+    EXPECT_FALSE(roster.hear(word(RosterWord::kListed, 2, bob), {}));
     u32 seen = 0;
     roster.each([&](const Roster::Row& r) {
         ++seen;
         EXPECT_EQ(r.mode, 3);
         EXPECT_EQ(r.latency_ms, 75u);
         EXPECT_EQ(r.name, "alice");
+        EXPECT_EQ(r.dimension, 2);
+        EXPECT_EQ(r.listed_ns, 77u);
     });
     EXPECT_EQ(seen, 1u);
     const Roster::Row* gone = roster.hear(word(RosterWord::kGone, 2, alice), {});

@@ -138,11 +138,23 @@ void Hub::pass(u64 now) {
     io_.poll();
     advance_joins();
     // Whoever is still joining when the server stops was turned away (begin_stop); when the last
-    // connection that was on its way to a game has been handed over, the games are told - and that
-    // is the hub's last word to them. (A game that waits to be led is begun with it: conduct.)
+    // connection that was on its way to a game has been handed over, the games are told to leave
+    // their loops. (A game that waits to be led is begun with it: conduct.)
     if (UNLIKELY(stopping_) && !stop_sent_ && joining_.empty()) {
         for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kStop);
         stop_sent_ = true;
+    }
+    // ...and when each has said that it has (kQuiet), nobody is sent from one to another any more:
+    // whoever was is in the ring of the game it goes to (read_mail, above: a traveller stands before
+    // its game's kQuiet). That is the hub's last word to them - a game turns away who arrived, and
+    // what is kept of each comes back here to be written.
+    if (UNLIKELY(stop_sent_) && !last_sent_) {
+        bool quiet = true;
+        for (u32 game = 1; game <= games(); ++game) quiet &= loops_[game].quiet || loops_[game].stopped;
+        if (quiet) {
+            for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kLast);
+            last_sent_ = true;
+        }
     }
     if (!stop_sent_) read_console();
     if (UNLIKELY(!started_)) start_games();
@@ -223,10 +235,20 @@ void Hub::read_mail(u32 game) {
                 break;
             // What a game tells the whole server: to every other game, in the order it came here.
             case MailKind::kTell:
-            case MailKind::kChat:
+            case MailKind::kChat: say(game, kind, bytes, false); break;
             case MailKind::kClockSync: pass_on(game, kind, bytes); break;
             case MailKind::kRoster: on_roster(game, bytes); break;
+            case MailKind::kTravel: {
+                Travel travel;
+                if (bytes.size() != sizeof travel || !parcel) break;
+                std::memcpy(&travel, bytes.data(), sizeof travel);
+                on_travel(game, travel, parcel);
+                break;
+            }
+            case MailKind::kKick: on_kick_returned(game, bytes); break;
+            case MailKind::kFor: on_for_returned(game, bytes); break;
             case MailKind::kStopAsked: begin_stop(); break;
+            case MailKind::kQuiet: loops_[game].quiet = true; break;
             case MailKind::kStopped: loops_[game].stopped = true; break;
             default: break;
         }
@@ -431,11 +453,109 @@ void Hub::on_left(const Left& left, std::unique_ptr<Parcel>& bytes) {
         if (j.state == Joining::kWaits && j.uuid == uuid) begin_read(j);
 }
 
+// A game has sent a player of its on to another dimension (server/travel.cpp): the connection is that
+// dimension's game's already (OutKind::Route, which the game posted itself), and the traveller comes
+// through here because the roster is the hub's - it says from now on that the player is there, so
+// that a kick, and later whatever is for one player, is addressed to the game that has it. The games
+// that neither had it nor get it hear that it moved (no client is told: the tab list is the
+// server's); the game it goes to is handed the traveller, behind every word the hub passed on before -
+// the player's row among them, which is why a game never has to wait for the tab-list entry of
+// somebody who arrives.
+void Hub::on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& parcel) {
+    const Traveller& t = static_cast<const Traveller&>(*parcel);
+    const u32 to = travel.to;
+    Online* o = t.seat < roster_.size() ? &roster_[t.seat] : nullptr;
+    if (to == kHub || to > games() || to == from || !o || !o->here || !(o->conn == t.conn) || o->game != from) {
+        // (A game sends on only a player of its own, to a game there is: this is a bug, and the connection
+        // is nobody's from here on - it stays open until its client gives up.)
+        LOG_ERROR("a traveller from %u to %u that the roster does not know: dropped", from, to);
+        return;
+    }
+    o->game = to;
+    if (o->arrived) {
+        RosterWord moved{};
+        moved.what = RosterWord::kMoved;
+        moved.mode = o->mode;
+        moved.dimension = static_cast<u8>(dimension_of(to));
+        moved.seat = t.seat;
+        moved.uuid_hi = o->uuid.hi, moved.uuid_lo = o->uuid.lo;
+        for (u32 game = 1; game <= games(); ++game)
+            if (game != from && game != to && !loops_[game].stopped) box_.send_as(game, MailKind::kRoster, moved);
+    }
+    const u32 seat = t.seat;
+    // ---- what everyone heard meanwhile. The player hears what the server is told from the game that has it:
+    // the one it left, as long as it was there; the one it goes to, from the record behind its arrival on
+    // (Game::read_mail owes it what it reads before it has made the player). What lies between, it would hear
+    // from neither:
+    //   - what the game it goes to has said and the hub has not read yet - that game told its own players, and
+    //     the game the player left will read it when the player is long gone. The hub says how many of that
+    //     game's records it has read; the game says the rest to the player as it arrives;
+    //   - what the hub passed on to the game the player left and that game had not read when the player went,
+    //     and what that game said itself after it: said here to the player alone, behind its arrival.
+    static_cast<Traveller&>(*parcel).hub_read = counts_[to].read;
+    box_.send(to, MailKind::kArrival, {}, std::move(parcel));
+    for (u32 i = said_next_ > kSaidKept ? said_next_ - kSaidKept : 0; i != said_next_; ++i) {
+        const Said& e = said_[i % kSaidKept];
+        const bool missed = e.origin == from ? static_cast<i32>(e.from_index - travel.said) > 0
+                                             : e.sent[from] && static_cast<i32>(e.index_for[from] - travel.heard) > 0;
+        if (missed) say_to(seat, e.kind, e.bytes);
+    }
+}
+
+// A record of what everyone hears, for one player: to the game that has it.
+void Hub::say_to(u32 seat, MailKind kind, std::span<const u8> bytes) {
+    const Online& o = roster_[seat];
+    box_.send_as(o.game, MailKind::kFor, For{seat, o.conn, static_cast<u32>(kind)}, bytes);
+}
+
+// A game was handed a record for a player it does not have: it sent it on. As a kick that comes back.
+void Hub::on_for_returned(u32 from, std::span<const u8> record) {
+    For f;
+    if (record.size() < sizeof f) return;
+    std::memcpy(&f, record.data(), sizeof f);
+    if (f.seat >= roster_.size()) return;
+    const Online& o = roster_[f.seat];
+    if (o.here && o.conn == f.conn && o.game != from) box_.send(o.game, MailKind::kFor, record);
+}
+
+// A game was told to put a player out and does not have it: it sent it on. The roster says who has
+// it now - the traveller was mailed before this, so the hub has read of that - and that game is told
+// the same. (Nobody: it has left the server meanwhile, which is all the kick was for.)
+void Hub::on_kick_returned(u32 from, std::span<const u8> record) {
+    Kick k;
+    if (record.size() < sizeof k) return;
+    std::memcpy(&k, record.data(), sizeof k);
+    for (const Online& o : roster_) {
+        if (!o.here || !(o.conn == k.conn) || o.game == from) continue;
+        box_.send(o.game, MailKind::kKick, record);
+        return;
+    }
+}
+
 // ---------------------------------------------------------------------------- what everyone hears
 
 // What one game told the whole server, to every other game. A game that has stopped reads nothing
 // more; one that stands is not kept a backlog of what was said meanwhile - its players' clients
 // time out - but of what it must know when it ticks again: the roster.
+// What a game told its players and everyone else is to be told - a packet, a chat message - or changed of
+// what the server is set to (`to_all`: the game that said it hears it too, and a game that stands is kept it):
+// passed on, counted, and kept for a while, for whoever was between two games when it was said (on_travel).
+void Hub::say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all) {
+    if (said_.empty()) said_.resize(kSaidKept);
+    Said& e = said_[said_next_++ % kSaidKept];
+    e.origin = from;
+    e.kind = kind;
+    e.from_index = ++counts_[from].read;
+    e.bytes.assign(bytes.begin(), bytes.end());
+    for (u32 game = 1; game <= games(); ++game) {
+        const Loop& l = loops_[game];
+        e.sent[game] = to_all || (game != from && !l.stopped && !l.stands);
+        if (!e.sent[game]) continue;
+        e.index_for[game] = ++counts_[game].sent;
+        box_.send(game, kind, bytes);
+    }
+}
+
 void Hub::pass_on(u32 from, MailKind kind, std::span<const u8> bytes) {
     for (u32 game = 1; game <= games(); ++game) {
         const Loop& l = loops_[game];
@@ -453,6 +573,7 @@ void Hub::on_roster(u32 from, std::span<const u8> record) {
     if (w.seat >= roster_.size()) return;
     Online& o = roster_[w.seat];
     // (Of one that is gone, or whose seat is another's by now: nothing.)
+    // (...or of one this game has sent on: the game that has it says what there is to say.)
     if (!o.here || o.game != from || !(o.uuid == Uuid{w.uuid_hi, w.uuid_lo})) return;
     switch (w.what) {
         case RosterWord::kArrived:
@@ -462,7 +583,8 @@ void Hub::on_roster(u32 from, std::span<const u8> record) {
             break;
         case RosterWord::kMode: o.mode = w.mode; break;
         case RosterWord::kLatency: o.latency_ms = w.latency_ms; break;
-        default: return;  // (that one is gone is the hub's to say: on_left)
+        case RosterWord::kListed: break;  // (the games' to know: the hub lists nobody)
+        default: return;                  // (that one is gone, or in another dimension, is the hub's to say: on_left, on_travel)
     }
     if (!o.arrived) return;
     w.dimension = static_cast<u8>(dimension_of(from));
@@ -510,7 +632,7 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     h.from = static_cast<u8>(from);
     std::vector<u8> word(record.begin(), record.end());
     std::memcpy(word.data(), &h, sizeof h);
-    for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kSet, word);
+    say(from, MailKind::kSet, word, true);
 }
 
 // A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, and - of

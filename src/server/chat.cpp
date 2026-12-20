@@ -191,8 +191,8 @@ void Game::broadcast_chat(const ChatMessage& m, u32 chat_type, const Text& name)
     // as the packet it is, a player's as what lies behind the count each game keeps for its own.
     if (system)
         tell_everyone(Tell::kChatFull);
-    else if (chat_tail_.len <= Mail::kMaxBytes)
-        box_.send(kHub, MailKind::kChat, {chat_tail_.data, chat_tail_.len});
+    else if (chat_tail_.len <= kMaxSaid)
+        say(MailKind::kChat, {chat_tail_.data, chat_tail_.len});
 }
 
 // To one player (a whisper, and its echo to who whispered).

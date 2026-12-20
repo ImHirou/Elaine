@@ -105,6 +105,7 @@ void Game::on_accept_teleport(u32 pi, const sb::AcceptTeleportation& a) {
         return;
     }
     p.awaiting_teleport = false;
+    p.changing_dimension = false;  // "if (player.isChangingDimension()) player.hasChangedDimension()"
     // Vanilla takes the player off the ground here (isOnGround is false) and its own simulation
     // of the player has it land again in the tick; this server moves no player, so the ground a
     // teleport put it on stays under it.
@@ -277,7 +278,6 @@ void Game::tick_players() {
             send(pi, cb::BlockChangedAck{ack_[pi]});
             ack_[pi] = -1;
         }
-        if (UNLIKELY(players_[pi].respawn_waiting)) respawn(pi);  // (the chunks it comes back to may be there now)
         if (UNLIKELY(players_[pi].take_xp_delay > 0)) --players_[pi].take_xp_delay;  // Player.tick begins with it...
         tick_sleep(pi);                                                              // ...and goes on with this
         tick_player_health(pi);
@@ -305,19 +305,21 @@ void Game::tick_players() {
         if (UNLIKELY(!maps_.empty())) tick_maps(pi);
     }
     std::copy_n(ents_.yaw, n, ents_.head_yaw);  // Player.aiStep: yHeadRot = getYRot()
-    // ...then it touches what is around it (items), and Player.tick ends with the pose.
+    // ...then it touches what is around it (items), and Player.tick ends with the pose. (One that is out of the
+    // level touches nothing: it has died, or a command of this loop has sent it to another dimension.)
+    const auto touches = [&](u32 pi) { return LIKELY(!players_[pi].dead && !(ents_.flags[pi] & entity::flag::kGone)); };
     if (UNLIKELY(!item_slot_.empty()))
         for (u32 pi = 0; pi < n; ++pi)
-            if (LIKELY(!players_[pi].dead)) pick_up_items(pi);  // Player.aiStep: "if (getHealth() > 0 && !isSpectator())"
+            if (touches(pi)) pick_up_items(pi);  // Player.aiStep: "if (getHealth() > 0 && !isSpectator())"
     // ...the arrows that are in the ground there (AbstractArrow.playerTouch),
     if (UNLIKELY(arrow_grid_.size() != 0))
         for (u32 pi = 0; pi < n; ++pi)
-            if (LIKELY(!players_[pi].dead)) pick_up_arrows(pi);
+            if (touches(pi)) pick_up_arrows(pi);
     // ...and one of the orbs there, any of them. What that gave it its client hears in this tick
     // (ServerPlayer.doTick tells of its experience after Player.tick, which is where it touches).
     if (UNLIKELY(orb_count_ != 0)) {
         for (u32 pi = 0; pi < n; ++pi) {
-            if (UNLIKELY(players_[pi].dead)) continue;
+            if (!touches(pi)) continue;
             pick_up_orbs(pi);
             if (UNLIKELY(players_[pi].xp.total != players_[pi].sent_xp)) send_experience(pi);
         }
@@ -326,7 +328,7 @@ void Game::tick_players() {
     // it. (Only asked while there is anything but players to push.)
     if (UNLIKELY(push_grid_.size() > n)) {
         for (u32 pi = 0; pi < n; ++pi) {
-            if (players_[pi].spectator() || players_[pi].dead) continue;  // Player.aiStep: a spectator touches nothing
+            if (players_[pi].spectator() || !touches(pi)) continue;  // Player.aiStep: a spectator touches nothing
             const PoseSize size = pose_size(ents_.pose[pi]);
             push_entities(pi, size.width, size.height);
         }

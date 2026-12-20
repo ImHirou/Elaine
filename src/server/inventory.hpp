@@ -244,6 +244,14 @@ class Menu {
     // (PlayerList.remove) - so both cursors and the crafting grids are dropped
     // (dropOrPlaceInInventory), and the player's own menu is what is left.
     void leave(Effects& fx);
+    // InventoryMenu.removed, of a player that stays one - it changes dimension (Player.remove(CHANGED_DIMENSION),
+    // before doCloseContainer): the cursor of its own menu and its crafting grid go back into the inventory,
+    // whichever menu is open (dropOrPlaceInInventory: placed, and what does not fit dropped).
+    void own_removed(const Ctx& cx);
+    // AbstractContainerMenu.stateId of the player's own menu: its client counts along, across a change of
+    // dimension too (the same InventoryMenu).
+    u32 own_state_id() const { return own_.state_id; }
+    void set_own_state_id(u32 id) { own_.state_id = id; }
 
     // ---- what packets do
     // AbstractContainerMenu.clicked. False where vanilla's code runs into an exception (a slot

@@ -1,0 +1,629 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A player goes from one dimension to another - docs/conventions/dimensions.md, "A connection has one
+// owner at a time", "What crosses: a traveller", "Arriving". The one place where a player leaves a
+// game that is not leaving the server, and the one where such a player arrives.
+//
+//   mark_leaving     where it is decided - a command, a respawn whose place is elsewhere: the player is out
+//                    of this level there and then (take_out: ServerLevel.removePlayerImmediately - whoever saw
+//                    it sees it no more, its menus are closed), as it is in vanilla, where the rest of the
+//                    command finds it in the other level already. Its row stays until the loop ends, and
+//                    what its connection sends behind the mark is kept for where it arrives (keep_for_arrival).
+//   leave_marked     where the loop ends, before its flush: what is kept of the player is written as a
+//                    file is (server/player_data.hpp), the bytes of this loop are encrypted by themselves
+//                    and posted - the last this game writes to the stream - and behind them the Route.
+//   finish_departures  behind the flush: the reactor's records are read on until it has said that the
+//                    connection is the other game's (InKind::Routed); what the connection sent until then
+//                    goes along (strays), what other connections sent is kept for the next loop's drain
+//                    (carry_). Then the hub is handed the traveller (MailKind::kTravel), and hands it on.
+//   arrive           in the game it goes to, where a join is admitted: the player is made of its file
+//                    and of what no file holds (Crossing), and its client is told what vanilla's
+//                    ServerPlayer.teleport tells one that changes dimension, in that order - or, of one
+//                    that died and comes back, nothing yet: Game::respawn does, when its place is found.
+//
+// One loop later than vanilla has it there: the first entry of that file's list of differences.
+#include <algorithm>
+#include <cstring>
+#include <thread>
+
+#include "base/clock.hpp"
+#include "base/log.hpp"
+#include "server/game.hpp"
+
+namespace server {
+
+using namespace proto;
+using net::InHeader;
+using net::InKind;
+using net::OutKind;
+
+namespace {
+
+// A game that has not begun a loop for this long takes nobody: "A game does not send a traveller to a
+// game that stands". (The hub's own patience with one is twice this - Hub::kStandsNs - and only speaks.)
+constexpr u64 kStandsMs = 5000;
+// How long a game that paces itself reads on for a Routed at a loop's end before it lets the next
+// loop find it; a conducted game - and one that stops - waits it out (kPatientNs: then something is broken).
+constexpr u64 kRoutedWaitNs = 250'000;
+constexpr u64 kPatientNs = 5 * base::kNsPerSec;
+
+}  // namespace
+
+// ---------------------------------------------------------------------------- which games tick
+
+// Every game counts its loops where any thread may read the count (Mail::Box::looped). This game
+// looks at the others' once a loop and remembers when each last moved.
+void Game::watch_games() {
+    for (u32 owner = 1; owner < box_.owners() && owner < kOwners; ++owner) {
+        const u32 loops = box_.loops_of(owner);
+        if (loops != seen_[owner].loops || seen_[owner].moved_ms == 0) seen_[owner] = {loops, tick_ms_};
+    }
+}
+
+bool Game::game_stands(u32 dimension) {
+    const u32 owner = owner_of(dimension);
+    if (owner >= box_.owners() || owner >= kOwners) return true;  // (there is none)
+    return tick_ms_ - seen_[owner].moved_ms > kStandsMs;
+}
+
+// ---------------------------------------------------------------------------- leaving
+
+bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
+    if (dirty_[pi] & kLeaving) return false;
+    if (dimension == dimension_ || dimension >= kDimensionCount || game_stands(dimension)) return false;
+    Departure& d = departures_.emplace_back();
+    d.who = ents_.handle(pi);
+    d.to = owner_of(dimension);
+    d.arrival = arrival;
+    dirty_[pi] |= kLeaving;
+    take_out(pi, d);
+    return true;
+}
+
+// ServerPlayer.teleport: "oldLevel.removePlayerImmediately(this, CHANGED_DIMENSION)", and stopUsingItem - of one
+// that has died, PlayerList.respawn's removePlayerImmediately(DISCARDED), whose menus fell with it. Out of this
+// level, at once: a player with no body (flag::kGone), as one that died and waits to come back.
+void Game::take_out(u32 pi, Departure& d) {
+    if (players_[pi].dead) {
+        if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);
+        return;
+    }
+    if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
+    stop_using(pi);
+    // What leaving the level tells its client vanilla sends behind `respawn`, the difficulty and the permission
+    // level - where removePlayerImmediately stands in ServerPlayer.teleport: those bytes are taken out of this
+    // loop's and go along (Departure::before). Player.remove: "super.remove(reason)" - ChunkMap.removeEntity:
+    // whoever saw it is told that it is gone, and it is told the same of everything it saw (a remove_entities
+    // each, for a level its client has let go of by then) - then its menus (the slots that took what its cursor
+    // held, the lid of the chest it had open).
+    const u32 before = out(pi).len;
+    leave_push_grid(ents_.slot[pi]);
+    tracker_.vanish(pi, out_.data());
+    close_menus_to_leave(pi);
+    d.before.append(out(pi).data + before, out(pi).len - before);
+    out(pi).len = before;
+    if (players_[pi].camera != Player::kNoCamera) set_camera(pi, pi);
+}
+
+// In vanilla the player is in the other level where the command that sent it ran: what its client sent behind
+// that line - another line, a click - is read there, in its order. So of a player that is marked, nothing more
+// is read here: it goes along, in front of what the connection sends until the reactor has handed it over
+// (Traveller::strays), and is run where the player arrives. (Two lines "execute in ... run tp" read in one loop
+// are two crossings, a loop apart - not one, and a line that finds nobody to send.)
+// But for what is the connection's and no player's: a keep-alive and a ping are answered where they are read
+// (ServerCommonPacketListenerImpl.handleKeepAlive, ServerGamePacketListenerImpl.handlePingRequest: neither asks
+// for the game's thread - a vanilla server answers them from its network's, whatever the tick does to the player).
+void Game::keep_for_arrival(u32 pi, const u8* body, u32 n) {
+    namespace sbid = ids::play::sb;
+    Reader rd(body, n);
+    const u32 id = rd.varint();
+    if (id == sbid::kKeepAlive || id == sbid::kPingRequest) return on_packet(pi, body, n);
+    if (Departure* d = departure_of(pi)) d->early.add(body, n);  // (too many: closed where it arrives)
+}
+
+Game::Departure* Game::departure_of(u32 pi) {
+    if (!(dirty_[pi] & kLeaving)) return nullptr;
+    const entity::Handle who = ents_.handle(pi);
+    for (Departure& d : departures_)
+        if (d.who == who) return &d;
+    return nullptr;
+}
+
+// Player.remove(RemovalReason.CHANGED_DIMENSION): "inventoryMenu.removed(this); if (hasContainerOpen())
+// doCloseContainer()". What is on the cursor of its own menu and in its crafting grid goes back into its
+// inventory (AbstractContainerMenu.dropOrPlaceInInventory: of one that changes dimension, placed back -
+// what does not fit falls where it stood, in the world it leaves); then the menu that is open is closed
+// as ever, with no word to its client, whose screen the `respawn` closes.
+void Game::close_menus_to_leave(u32 pi) {
+    Player& p = players_[pi];
+    p.menu.own_removed(menu_ctx(pi));
+    if (p.menu.kind() != Menu::Kind::kInventory) return close_menu(pi, false);
+    apply_effects(pi);
+    touch_inventory(pi);
+}
+
+// Those marked in this loop go, each as it is now.
+void Game::leave_marked() {
+    std::vector<Departure> going;
+    going.swap(departures_);
+    for (Departure& d : going) {
+        const u32 pi = ents_.resolve(d.who);
+        if (pi >= players_.size()) continue;  // (it left the server meanwhile)
+        dirty_[pi] &= static_cast<u8>(~kLeaving);
+        Player& p = players_[pi];
+        // One that died and asked to come back is dead, or it is no more what was sent; and a game that stood
+        // when the player was marked stands now (both are looked at once a loop: this does not happen). It stays:
+        // told what leaving told it and what the command that sent it said, and in the level again.
+        const bool comes_back = d.arrival.kind != Arrival::kExact;
+        if (p.dead != comes_back || game_stands(dimension_of(d.to))) {
+            if (d.before.len) out(pi).append(d.before.data, d.before.len);
+            if (d.after.len) out(pi).append(d.after.data, d.after.len);
+            if (comes_back && p.dead) wait_to_respawn(pi);  // (asked again with the next loop)
+            if (!comes_back && !p.dead) {
+                ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
+                enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
+            }
+            // ...and what it sent behind the mark is read here after all.
+            if (UNLIKELY(d.early.full))  // (more than is kept: closed, as a connection that fills a ring is)
+                post(p.reactor, {p.slot, p.gen, OutKind::SendClose, 0, nullptr});
+            else if (!d.early.bytes.empty())
+                run_strays({p.reactor, p.slot, p.gen}, d.early);
+            continue;
+        }
+        leave(pi, d);
+    }
+}
+
+void Game::leave(u32 pi, Departure& d) {
+    const u32 seat = ents_.slot[pi];
+    const u32 to_dimension = dimension_of(d.to);
+    LOG_DEBUG("%s goes from %.*s to %.*s", players_[pi].name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data(),
+              static_cast<int>(kDimensions[to_dimension].name.size()), kDimensions[to_dimension].name.data());
+    std::unique_ptr<Traveller> t = pack_traveller(pi, d);
+    Player& p = players_[pi];
+
+    // ---- the stream: what this loop wrote for it is the last this game sends it, encrypted by itself
+    // (kick() is the precedent) - and behind it the connection is the other game's. The reactor answers
+    // with Routed, to this game first: until then what the connection sends is read here.
+    if (base::ByteBuf* b = out_[pi]; b->len) {
+        if (p.encrypted) p.enc.encrypt(b->data, b->len);
+        b->tag = net::buf_tag(owner_);
+        post(p.reactor, {p.slot, p.gen, OutKind::Send, 0, b});
+        out_[pi] = pool_.get(kOutInitial);
+    }
+    post(p.reactor, {p.slot, p.gen, OutKind::Route, d.to, nullptr});
+    t->transport.enc = p.enc;
+    t->transport.encrypted = p.encrypted;
+    t->transport.threshold = p.threshold;
+
+    // ---- the roster: this game's players go on seeing it in their tab lists - it is on the server - and
+    // whoever joins here is told of it as of everyone who is elsewhere. (The hub tells the games that
+    // neither have it nor get it; the game it goes to drops its row when it takes the player.)
+    Roster::Row row;
+    row.dimension = static_cast<u8>(to_dimension);
+    row.mode = static_cast<u8>(p.mode);
+    row.latency_ms = p.latency_ms;
+    row.listed_ns = p.listed_ns;
+    row.uuid = p.uuid;
+    row.name = p.name;
+    row.profile = p.profile_wire;
+    others_.put(seat, std::move(row));
+
+    // ---- the Player itself, moved - and its row out of every table (whoever saw it: remove_entities).
+    slot_to_player_[p.reactor][p.slot] = kNone;
+    static_cast<Crossing&>(*t->session).player = std::move(p);
+    drop_player_row(pi);
+    update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
+    Departed& gone = departed_.emplace_back();
+    gone.traveller = std::move(t);
+    // What everyone hears, it has heard from this game up to here: every record this game had read of the hub's
+    // and every one it had said itself. The hub says the rest to it where it arrives (Hub::on_travel).
+    gone.travel = {d.to, heard_, said_};
+}
+
+// A player as a traveller: written as a file writes it, and what no file holds beside that. Everything but the Player itself,
+// which is moved when its last bytes have gone (leave). What a traveller may not carry is seen to here:
+//   no stack as a stack    item::Patches is a thread's: the stacks are in the file's bytes, and the Player
+//                          that is moved holds none;
+//   no index into this game  a menu that is open is closed, the entity it looked through is let go;
+//   no count of this game's ticks as it is   the three counts go along, and every count the Player holds
+//                          is moved by the difference where it arrives (rebase).
+// A handle needs nothing: it resolves to nothing there.
+std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
+    const u32 seat = ents_.slot[pi];
+    auto t = std::make_unique<Traveller>();
+    auto c = std::make_unique<Crossing>();
+    {
+        const Player& p = players_[pi];
+        t->conn = {p.reactor, p.slot, p.gen};
+    }
+    t->seat = seat;
+    t->arrival = d.arrival;
+    t->strays = std::move(d.early);  // (what it sent behind the mark; what it sends from here on follows: departed_record)
+
+    // (It is out of this level since it was marked: take_out.)
+    t->before_position.assign(d.before.data, d.before.data + d.before.len);
+    if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it holds no map here any more: where it arrives it is told anew)
+    t->after.assign(d.after.data, d.after.data + d.after.len);
+    // Its tab list is this game's roster as it is now: its own players (this one among them) and the rows of
+    // those that are elsewhere.
+    t->tab.reserve(players_.size() + others_.count());
+    for (u32 q = 0; q < players_.size(); ++q)
+        t->tab.push_back({ents_.slot[q], players_[q].uuid, static_cast<u8>(players_[q].mode)});
+    others_.each_seat([&](u32 at, const Roster::Row& row) { t->tab.push_back({at, row.uuid, row.mode}); });
+
+    // ---- its body, as a file keeps one. Its pearls stay in this world: they are not its file's while it is
+    // on the server (docs/conventions/dimensions.md, step 8: where one lands for an owner who is elsewhere).
+    Player& p = players_[pi];
+    PlayerData data;
+    fill_player_data(pi, data, false);
+    player_scratch_.clear();
+    write_player(player_scratch_, data);
+    t->has_file = true;
+    t->file.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
+
+    // ---- what no file holds
+    c->view = pview_[pi];
+    c->chat_index = chat_index_[pi];
+    c->chat_visibility = chat_visibility_[pi];
+    c->chunks_desired = senders_[pi].desired;
+    c->chunks_quota = senders_[pi].quota;
+    c->chunks_unacked = senders_[pi].unacked;
+    c->chunks_max_unacked = senders_[pi].max_unacked;
+    c->menu_state = p.menu.own_state_id();
+    c->shared_flags = ents_.shared_flags[pi];
+    c->pose = ents_.pose[pi];
+    c->skin_parts = ents_.skin_parts[pi];
+    c->main_hand = ents_.main_hand[pi];
+    c->data_dirty = ents_.dirty[pi];
+    c->attributes_to_sync = ents_.attrs.to_sync(seat);
+    for (u64 touched = ents_.attrs.touched(seat); touched; touched &= touched - 1) {
+        const u32 a = static_cast<u32>(std::countr_zero(touched));
+        std::vector<std::string> kept;
+        ents_.attrs.each_modifier(seat, a, true, [&](std::string_view id, double, u32) { kept.emplace_back(id); });
+        ents_.attrs.each_modifier(seat, a, false, [&](std::string_view id, double amount, u32 operation) {
+            if (std::find(kept.begin(), kept.end(), id) != kept.end()) return;
+            c->transients.push_back({static_cast<u8>(a), static_cast<u8>(operation), amount, std::string(id)});
+        });
+    }
+    if (seat < movers_.size()) {
+        const Mover& mv = movers_[seat];
+        c->vitals = mv.vitals;
+        c->age = entity_tick_ - mv.born;
+    }
+    // (Who hurt it is an entity of this world: a handle that names nobody where it goes.)
+    c->vitals.by_player = 0, c->vitals.by_player_time = 0, c->vitals.last_damage_by = 0, c->vitals.by_mob = 0;
+    c->tick = tick_, c->time = time_, c->entity_tick = entity_tick_;
+
+    // ---- and the Player, which leave() moves: without a stack, and with nothing that names a thing here.
+    p.menu = Menu{};
+    for (ItemStack& stack : p.ender) stack = {};
+    p.open_data[0] = p.open_data[1] = kNone;
+    p.open_ender = false;
+    p.camera = Player::kNoCamera;
+    p.respawn_waiting = false;
+    p.debug_told = 0;  // (the minds of this world: where it arrives it is told of that one's)
+    t->session = std::move(c);
+    return t;
+}
+
+// ---------------------------------------------------------------------------- the reactor's word
+
+// A record of a connection whose player has left here and whose Routed has not been read: its packets go
+// along with the player, its Leave says the player closed on the way, its Routed that the traveller may be
+// mailed. False: of no such connection.
+bool Game::departed_record(u32 ri, const InHeader& h, const u8* payload, u32 plen) {
+    const ConnId conn{ri, h.slot, h.gen};
+    for (Departed& d : departed_) {
+        if (d.routed || !(d.traveller->conn == conn)) continue;
+        switch (h.kind) {
+            case InKind::Packet: d.traveller->strays.add(payload, plen); break;  // (too many: closed where it arrives)
+            case InKind::Leave: d.traveller->closed = true; break;
+            case InKind::Routed: d.routed = true; break;
+            default: break;
+        }
+        return true;
+    }
+    return false;
+}
+
+// A reactor's port, read at a loop's end: what is of a connection on its way out is acted on (above);
+// everything else is copied, in its order, for the next loop's drain - nothing is acted on out of its
+// place in the loop.
+void Game::read_ahead(u32 ri) {
+    base::SpscBytes& in = reactors_[ri]->inbound(owner_);
+    const u8* rec;
+    u32 n;
+    bool any = false;
+    while (in.front(rec, n)) {
+        InHeader h;
+        std::memcpy(&h, rec, sizeof h);
+        if (!departed_record(ri, h, rec + sizeof h, n - static_cast<u32>(sizeof h))) {
+            std::vector<u8>& carry = carry_[ri];
+            const usize at = carry.size();
+            carry.resize(at + sizeof n + n);
+            std::memcpy(carry.data() + at, &n, sizeof n);
+            std::memcpy(carry.data() + at + sizeof n, rec, n);
+        }
+        in.pop(n);
+        any = true;
+    }
+    if (any) in.release();
+}
+
+// Who left in this loop - or in an earlier one, and the reactor had not said yet - is the hub's to hand on
+// when its Routed has been read: only then has this game read everything the connection sent it. The
+// reactor was woken with the Route and answers in microseconds; a game that paces itself gives it a
+// quarter of a millisecond and lets the next loop's drain find what came later. A conducted game waits
+// until it has come: what a frozen server does in which loop must not depend on a reactor's hurry (a
+// probe counts loops) - and so does a game that stops, which has no next loop.
+void Game::finish_departures() {
+    const bool patient = rate_.frozen || rate_.sprinting() || hub_stop_ || stop_requested_;
+    const auto waiting = [&] {
+        return std::any_of(departed_.begin(), departed_.end(), [](const Departed& d) { return !d.routed; });
+    };
+    const u64 until = base::now_ns() + (patient ? kPatientNs : kRoutedWaitNs);
+    for (u32 spins = 0; waiting(); ++spins) {
+        for (u32 ri = 0; ri < reactors_.size(); ++ri) read_ahead(ri);
+        if (!waiting() || base::now_ns() >= until) break;
+        if ((spins & 63) == 0)
+            for (const Departed& d : departed_)
+                if (!d.routed) reactors_[d.traveller->conn.reactor]->wake();
+        std::this_thread::yield();
+    }
+    bool mailed = false;
+    for (usize i = 0; i < departed_.size();) {
+        Departed& d = departed_[i];
+        if (!d.routed) {
+            ++i;
+            continue;
+        }
+        box_.send_as(kHub, MailKind::kTravel, d.travel, {}, std::move(d.traveller));
+        // ...and what the hub wanted of it meanwhile, back to the hub behind it: the roster then says who has it.
+        for (const HubWord& word : d.held) box_.send(kHub, word.kind, word.bytes);
+        departed_.erase(departed_.begin() + static_cast<std::ptrdiff_t>(i));
+        mailed = true;
+    }
+    if (mailed) box_.flush();
+    if (UNLIKELY(patient && !departed_.empty())) {
+        // The reactor answers a Route of a connection this game owns, always: this is a bug. Nothing waits
+        // for it for ever - the connection is nobody's, and its client gives up.
+        LOG_ERROR("%zu connections were sent on and the reactor never said so: dropped", departed_.size());
+        departed_.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------- arriving
+
+// Every count of ticks the Player holds, moved from the counts of the game it left to this game's: what
+// it means is how long ago, or how long yet. (What is counted in the player's own ticks - its arm, its
+// cooldowns, its mining - is the player's, and stays.) kNever stays never; "it has loaded" stays so.
+void Game::rebase(Player& p, const Crossing& c) const {
+    const auto move = [&](u64& at) {
+        if (at != kNever) at = at - c.tick + tick_;
+    };
+    if (p.loaded_at_tick != 0) move(p.loaded_at_tick);
+    move(p.swing_tick);
+    move(p.drop_spam_tick);
+    move(p.heavy_inflow_tick);
+    move(p.command_spam_tick);
+    move(p.chat_spam_tick);
+    move(p.take_sound_tick);
+    move(p.saved_tick);
+    move(p.woke_tick);
+    move(p.last_damage_tick);
+    move(p.combat_start_tick);
+    move(p.combat_end_tick);
+    for (Player::Stabbed& s : p.stabbed) s.at = s.at - c.time + time_;
+}
+
+// The player of a traveller, a row of this game's: its Player as it was, its body out of its file - where
+// its arrival says, or (of one that died and comes back) nowhere yet.
+u32 Game::unpack_traveller(Traveller& t, Crossing& c, PlayerData& data) {
+    const Arrival& a = t.arrival;
+    const bool exact = a.kind == Arrival::kExact;
+    rebase(c.player, c);
+    c.player.saved_hash = 0;  // (what the disk holds names another dimension: its next save is written)
+    // What it may do is what this game's copy of the operators says (MinecraftServer.getProfilePermissions): a
+    // word of the hub's that came while it was on its way found it in neither game.
+    const u32 op = find_op(c.player.uuid);
+    c.player.level = op != kNone ? ops_[op].level : static_cast<u8>(cmd::kAll);
+    const u32 pi = seat_player(std::move(c.player), t.seat, exact ? a.x : data.x, exact ? a.y : data.y, exact ? a.z : data.z,
+                               exact ? a.yaw : data.yaw, exact ? a.pitch : data.pitch, c.view, c.chat_visibility, exact);
+    Player& p = players_[pi];
+    const u32 seat = t.seat;
+    chat_index_[pi] = c.chat_index;
+    senders_[pi].desired = c.chunks_desired;
+    senders_[pi].quota = c.chunks_quota;
+    senders_[pi].unacked = c.chunks_unacked;
+    senders_[pi].max_unacked = c.chunks_max_unacked;
+    dirty_[pi] = kAttrDirty;  // (no new player: what its first tick would do has been done long ago)
+    p.menu.set_own_state_id(c.menu_state);
+
+    // ---- its body: the file's part, then what the entity tables held beside that.
+    take_saved(pi, data, false);
+    for (const Crossing::Transient& m : c.transients)
+        if (ents_.attrs.has(seat, m.attribute) && !ents_.attrs.has_modifier(seat, m.attribute, m.id))
+            ents_.attrs.add_modifier(seat, m.attribute, entity::make_modifier(m.id, m.amount, m.operation), false);
+    attributes_loaded(pi);
+    show_equipment(pi);                                 // (nobody sees it yet: what it wears is known before anybody does)
+    ents_.set_health(pi, std::max(data.health, 0.0f));  // (as it was: nothing holds it to a most it has not had a tick to find)
+    ents_.set_score(pi, data.score);
+    if (data.absorption != 0.0f) ents_.set_absorption(pi, data.absorption);
+    if (!data.effects.empty()) load_effects(pi, std::move(data.effects));
+    Mover& mv = movers_[seat];
+    mv.body.fire_ticks = data.fire;
+    mv.body.fall_distance = data.fall_distance;
+    mv.body.on_ground = exact ? a.on_ground : data.on_ground;
+    ents_.set_air(pi, std::min<i32>(data.air, ents_.max_air(pi)));
+    if (data.frozen > 0) ents_.set_frozen(pi, std::min(data.frozen, 140));
+    mv.vitals = c.vitals;
+    mv.born = entity_tick_ - c.age;
+    ents_.shared_flags[pi] = c.shared_flags;
+    ents_.pose[pi] = c.pose;
+    ents_.skin_parts[pi] = c.skin_parts;
+    ents_.main_hand[pi] = c.main_hand;
+    if (p.spectator()) ents_.flags[pi] |= entity::flag::kSpectator;
+    // The modifiers ServerPlayer.updatePlayerAttributes keeps are the constants themselves again - it asks whether
+    // the one that is there is the very one it would put, and puts it anew, and tells of it, where it is not.
+    update_player_attributes(pi);
+    if (exact) {
+        ents_.vx[pi] = a.vx, ents_.vy[pi] = a.vy, ents_.vz[pi] = a.vz;
+        ents_.head_yaw[pi] = a.yaw;
+        ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kOnGround) |
+                                           (a.on_ground ? entity::flag::kOnGround : 0) | entity::flag::kMoved);
+    }
+    // What its client knows of it, it knows: the same entity as a loop ago, to its client (`respawn` keeps
+    // its data and its attributes: dataToKeep 3) and to vanilla, where no data is dirty because a level
+    // changed. So nothing is to be told but what its last loop there changed and had told nobody yet.
+    // (Whoever sees it here is shown all of it, as of any entity that comes into view.)
+    ents_.dirty[pi] = c.data_dirty;
+    ents_.attrs.synced(seat);
+    ents_.flags[pi] &= static_cast<u16>(~entity::flag::kAttrSync);
+    for (u64 told = c.attributes_to_sync; told; told &= told - 1) {
+        const u32 attribute = static_cast<u32>(std::countr_zero(told));
+        if (!ents_.attrs.has(seat, attribute)) continue;
+        ents_.attrs.resync(seat, attribute);
+        attribute_changed(pi, attribute);
+    }
+    return pi;
+}
+
+// Somebody who was a player in another dimension a loop ago is one here: ServerPlayer.teleport, from
+// "isChangingDimension = true" on - what stands before it there (the old level's side) was the other
+// game's to do. The first of two steps: settle() is the second, when everyone this loop brought is here.
+void Game::arrive(Traveller& t) {
+    Crossing& c = static_cast<Crossing&>(*t.session);
+    PlayerData data;
+    if (UNLIKELY(!read_player(t.file, data))) {
+        // (Bytes this server wrote a loop ago: a bug. It is put out, and keeps what its file had.)
+        LOG_ERROR("%s arrived from another dimension with a file that cannot be read", c.player.name.c_str());
+        Strays kept;
+        routed_.take(t.conn, kept);
+        t.session.reset();
+        return turn_away(t, "Internal error");
+    }
+    others_.drop(t.seat);  // a player here, and no row of somebody who is elsewhere
+    const Arrival a = t.arrival;
+    const u32 pi = unpack_traveller(t, c, data);
+    Player& p = players_[pi];
+    LOG_DEBUG("%s arrives in %.*s", p.name.c_str(), static_cast<int>(dim_.name.size()), dim_.name.data());
+    // Who came, went or changed its game mode while it was between the two games: its tab list first - whoever
+    // it is shown below, its client has an entry for (it drops an add_entity of a player it has none for).
+    tell_tab(pi, t);
+
+    if (a.kind == Arrival::kExact) {
+        p.changing_dimension = true;
+        cb::Respawn packet{};
+        fill_respawn(packet, p, 3);  // (KEEP_ALL_DATA: its attributes' modifiers and its entity data)
+        send(pi, packet);
+        send(pi, cb::ChangeDifficulty{static_cast<u8>(difficulty_)});
+        send_permission_level(pi);  // PlayerList.sendPlayerPermissionLevel: its level, and the commands it may use here
+        // oldLevel.removePlayerImmediately: what leaving that level told it - of what it saw, of its menus.
+        if (!t.before_position.empty()) out(pi).append(t.before_position.data(), t.before_position.size());
+        // connection.teleport(PositionMoveRotation.of(transition), transition.relatives())
+        if (++p.teleport_id == 0x7FFFFFFF) p.teleport_id = 0;
+        p.awaiting_teleport = true;
+        send(pi, cb::PlayerPosition{p.teleport_id, a.x, a.y, a.z, 0, 0, 0, a.told_yaw, a.told_pitch, a.relatives});
+        // newLevel.addDuringTeleport -> ChunkMap.addEntity: the view is the player's from here on
+        // (updatePlayerStatus), and it is shown to whoever is to see it, and shown what it is to see, at once -
+        // which is everything that stands in a chunk it does not wait for: a chunk that is loaded is one it
+        // waits for, so what was here before it is shown with the level's tick, behind its chunk; who came with
+        // it into chunks that are not there yet is shown here.
+        apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
+        prepare_tracker();
+        tracker_.appear(pi, out_.data());
+        send(pi, cb::PlayerAbilities{p.abilities().flags});
+        send_level_info(pi);
+        // PlayerList.sendAllPlayerInfo: "inventoryMenu.sendAllDataToRemote(); resetSentInfo(); set_held_slot".
+        p.menu.send_all(out(pi), p.threshold);
+        send(pi, cb::SetHeldSlot{p.menu.inv.selected});
+        send_active_effects(pi);  // PlayerList.sendActivePlayerEffects (sendPostEffects: there are none here)
+        // "lastSentExp = -1; lastSentHealth = -1.0F; lastSentFood = -1": its next tick tells it all three.
+        p.sent_xp = Player::kXpUnsent;
+        p.sent_health = -1.0f;
+        p.sent_food = -1;
+    } else {
+        // It died and comes back where its place is - here: a player with no body, as it was where it died
+        // (flag::kGone). It asks (Game::respawn) behind this loop's arrivals, as one whose chunks were on their
+        // way asks again.
+        wait_to_respawn(pi);
+        p.no_respawn_block = a.kind == Arrival::kSpawn;
+    }
+    update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
+}
+
+// The second step: what was said behind its teleport - where it looks, the answer of the command that sent it:
+// vanilla's command says that when all it sent are there - then what the server heard while it was between the
+// two games, each thing once and what one game said in the order it said it: what the game it left had not read
+// or said when it went - the hub's to say, in this very mail (MailKind::kFor); what this game said and the hub
+// had not read when it handed the player on; and what this game read of the hub's mail behind the arrival,
+// before the player was one. Then what its connection did on the way.
+void Game::settle(Traveller& t) {
+    Strays kept;  // what its connection sent this game while its player was on the way
+    routed_.take(t.conn, kept);
+    const u32 pi = slot_to_player_[t.conn.reactor][t.conn.slot];
+    if (UNLIKELY(pi == kNone || players_[pi].gen != t.conn.gen)) return;  // (arrive made it a moment ago)
+    if (!t.after.empty()) out(pi).append(t.after.data(), t.after.size());
+    for (HubWord& word : for_one_) {
+        For f;
+        if (word.bytes.size() < sizeof f) continue;
+        std::memcpy(&f, word.bytes.data(), sizeof f);
+        if (!(f.conn == t.conn)) continue;
+        say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word.bytes).subspan(sizeof f));
+        word.bytes.clear();  // (said: run_hub_words passes it by)
+    }
+    const u32 last = said_, unread = std::min(said_ - t.hub_read, kSaidKept);
+    for (u32 n = last - unread + 1; n - 1 != last; ++n) say_to(pi, said_log_[n % kSaidKept].kind, said_log_[n % kSaidKept].bytes);
+    for (u32 i = t.owed_from; i < owed_.size(); ++i) say_to(pi, owed_[i].kind, owed_[i].bytes);
+    const ConnId conn = t.conn;
+    if (t.closed || kept.left) {
+        // Its connection closed on the way: it left the server, from here - saved where it arrived, and never
+        // shown to its own client. The slot is this game's to give back.
+        LOG_INFO("%s left", players_[pi].name.c_str());
+        remove_player(pi);
+        post(conn.reactor, {conn.slot, conn.gen, OutKind::Release, 0, nullptr});
+        return;
+    }
+    if (t.strays.full || kept.full) {
+        // It sent more than is kept for one who is on its way: closed, as a connection that fills a ring is
+        // (its Leave follows, and takes the player out).
+        post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, nullptr});
+        return;
+    }
+    // What it sent on the way, in the order it sent it: what the game it left read, then what this one did.
+    // The gates that are there do the rest - a move is ignored while its teleport is not confirmed.
+    run_strays(conn, t.strays);
+    run_strays(conn, kept);
+}
+
+// The tab list is the server's, and a client keeps it through a change of dimension. What this one's has is
+// what the game it left had told it (Traveller::tab); what it is to have is this game's roster. They are the
+// same but for who came, went or changed its game mode in the loop it was on its way - in a dimension whose
+// word the other game had not read when it left: told here, to it alone, as PlayerList tells it.
+void Game::tell_tab(u32 pi, const Traveller& t) {
+    const u32 seats = static_cast<u32>(s_.max_players);
+    std::vector<const Traveller::Listed*> listed(seats, nullptr);  // (once a crossing: not a tick's)
+    for (const Traveller::Listed& l : t.tab)
+        if (l.seat < seats) listed[l.seat] = &l;
+    for (u32 seat = 0; seat < seats; ++seat) {
+        const Traveller::Listed* had = listed[seat];
+        const u32 q = ents_.by_slot(seat);
+        const Roster::Row* row = others_.row(seat);
+        const bool own = q != kNone && q < players_.size();
+        if (!had && !own && !row) continue;
+        const Uuid uuid = own ? players_[q].uuid : row ? row->uuid : Uuid{};
+        const u8 mode = own ? static_cast<u8>(players_[q].mode) : row ? row->mode : 0;
+        const bool is = own || row;
+        if (had && (!is || !(had->uuid == uuid))) send(pi, cb::PlayerInfoRemove{had->uuid});
+        if (is && (!had || !(had->uuid == uuid))) {
+            const cb::PlayerInfoEntry entry{
+                own ? std::span<const u8>(players_[q].profile_wire) : std::span<const u8>(row->profile), mode, true,
+                own ? players_[q].latency_ms : row->latency_ms};
+            send(pi, cb::PlayerInfoAdd{{&entry, 1}});
+        } else if (is && had->mode != mode) {
+            send(pi, cb::PlayerInfoGameMode{uuid, mode});
+        }
+    }
+}
+
+}  // namespace server

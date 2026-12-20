@@ -256,6 +256,7 @@ def join(c: Client, name: str, online: bool = False, view: int = 2, chat: int = 
     out["config"] = c.configure(view_distance=view, chat=chat)
     out["login"] = mc.parse_login(c.expect("login"))
     c.entity_id = out["login"]["entity_id"]
+    c.dimension = out["login"]["dimension"]
     r = c.expect("player_abilities")
     out["abilities"] = (r.u8(), r.f32(), r.f32())
     r.done()
@@ -947,10 +948,18 @@ def tab_list_and_duplicate_login(srv: Server):
     a2.close()
     r = b.expect("player_info_remove")
     assert r.varint() == 1 and r.uuid() == mc.offline_uuid("Alice")
-    c = srv.client()
-    c.handshake(1)
-    c.send("status_request")
-    assert json.loads(c.expect("status_response").str())["players"]["online"] == 1
+    # (Who is online is the hub's to count, and it hears of one that left by mail: a loop or two after the game
+    # that had the player told its own.)
+    for _ in range(200):
+        c = srv.client()
+        c.handshake(1)
+        c.send("status_request")
+        online = json.loads(c.expect("status_response").str())["players"]["online"]
+        if online == 1:
+            break
+        c.close()
+        pass_ticks((b,), lambda got: True)
+    assert online == 1
 
 
 @test(max_players=1)
@@ -7664,7 +7673,7 @@ def command_tree_and_operators(srv: Server):
     # The console makes Alice an operator: entity event 28, the whole tree, a line in ops.json.
     make_op(srv, a, "Alice")
     tree = a.commands["children"]
-    assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "experience", "fill", "gamemode", "gamerule",
+    assert sorted(tree) == ["attribute", "clear", "damage", "data", "defaultgamemode", "deop", "difficulty", "effect", "execute", "experience", "fill", "gamemode", "gamerule",
                             "give", "help", "kick", "kill", "list", "locate", "me", "msg",
                             "op", "playsound", "rotate", "say", "seed", "setblock", "setidletimeout", "setworldspawn", "spawnpoint", "spectate", "stop",
                             "stopsound", "summon", "swing", "teammsg", "teleport", "tell", "tellraw", "tick", "time", "tm", "tp", "transfer", "version", "w",
@@ -13789,8 +13798,9 @@ def spawn_eggs(srv: Server):
     mark = len(b.entity_log)
     pig = one(use(a, (8, -61, 11), 1))
     assert pig.type == mc.ENTITY_TYPE["kPig"] and pig.spawned[0] == (8.5, -60.0, 11.5), (pig.type, pig.spawned)
-    # (The head as an angle packed into a byte, Mth.packDegrees; the yaw may have come in full since.)
-    assert pig.pitch == 0 and pig.head == math.floor(pig.yaw * 256 / 360), (pig.yaw, pig.head)
+    # (As add_entity said it: a pig has a mind, and may have turned since.)
+    yaw, pitch, head = pig.faced
+    assert pitch == 0 and head == yaw, pig.faced
     assert any(n == "swing_animation" and eid == a.entity_id for n, eid, _ in b.entity_log[mark:]), b.entity_log[mark:]
     heads = [pig.head]
     # ...against the side of a stone: beside it, on the ground.
@@ -13886,7 +13896,8 @@ def spawn_eggs(srv: Server):
     a.send("use_item", varint(0) + varint(503) + struct.pack(">ff", 45.0, 90.0))
     assert acks(a) == [503]
     collect(b)
-    assert set(b.entities) == before
+    # (What the pig left lies there, and is taken when it may be: only what is made is looked for.)
+    assert not [e for i, e in b.entities.items() if i not in before and e.type == mc.ENTITY_TYPE["kPig"]]
     run_command(a, "setblock ~ ~ ~ air")
     # With nothing in hand: acknowledged all the same, but it turns nobody.
     give(a, 36, 0, 0)
@@ -14398,8 +14409,11 @@ def the_world_is_kept():
         assert a.slots == hers, (a.slots, hers)
         # The time went on from where it was: the overworld's clock stands where it was stopped,
         # the end's and the world's own ticks run on from what they had come to.
+        # (The end's clock is counted by the end's game, which paces itself: it is where the world's ticks are
+        # give or take the loops one of the two threads was behind the other just then - not begun anew.)
         now, clocks = a.time_log[0]
-        assert clocks[OVERWORLD] == (5000, 0.0, 0.0) and clocks[THE_END] == (now + the_ends, 0.0, 1.0), (now, clocks)
+        assert clocks[OVERWORLD] == (5000, 0.0, 0.0) and clocks[THE_END][1:] == (0.0, 1.0), (now, clocks)
+        assert abs(clocks[THE_END][0] - (now + the_ends)) <= 20, (now, the_ends, clocks)
         assert ticks_before <= now <= ticks_before + 400, (ticks_before, now)
         assert sorted(os.listdir(os.path.join(world, "playerstate"))) == sorted(player_file(n) for n in ("Alice", "Bob"))
         # ...and a world is one server's: a second one on it does not start.
@@ -14844,12 +14858,823 @@ def pass_ticks(clients: tuple, done, ticks: int = 400) -> list:
     raise AssertionError(f"never happened; meanwhile: {[(clients.index(c), name) for c, name, _ in got]}")
 
 
+def without_pairing(order: list) -> list:
+    """A burst's packets without the entities it was shown on the way (the bundles of ServerEntity.addPairing)."""
+    out, inside = [], False
+    for name in order:
+        if name == "bundle_delimiter":
+            inside = not inside
+        elif not inside:
+            out.append(name)
+    return out
+
+
+def cross_over(c: Client, line: str, view: int = 2) -> dict:
+    """A command that sends its own player into another dimension, and what answers it (crossed)."""
+    c.order = []
+    c.send("chat_command", mc.mc_str(line))
+    return crossed(c, view=view)
+
+
+def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> dict:
+    """What a player is told as it changes dimension, up to the chunks of the new level: the `respawn`
+    as it came, the teleport (accepted), the abilities, the spawn, what was said - and "order": the name
+    of every packet from the first to the last of the burst (ServerPlayer.teleport), whoever takes it;
+    the last is what the command said to who typed it (`said`), else the menu. c.order is to be a list
+    before anything of it is read. `pongs`: the answers to pings sent on the way, which come behind it."""
+    before, mark = len(c.respawns), len(c.chat)
+    out = {"teleport": None, "abilities": None, "spawn": None}
+    while True:
+        name, r = c.recv()
+        if name == "player_position":
+            assert len(c.respawns) == before + 1, "the level is made anew before the player is put in it"
+            out["teleport"] = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                               "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            r.done()
+            accept_teleport(c, out["teleport"])
+        elif name == "player_abilities":
+            out["abilities"] = (r.u8(), r.f32(), r.f32())
+            r.done()
+        elif name == "set_default_spawn_position":
+            out["spawn"] = spawn_told(r)
+        elif name == "game_event":
+            assert (r.u8(), r.f32()) == (13, 0.0)       # LEVEL_CHUNKS_LOAD_START
+            break
+        elif name == "keep_alive":
+            c.send("keep_alive", r.take(8))
+        elif name in ("player_info_update", "player_info_remove"):
+            out.setdefault("tab", []).append((name, r))      # (who came, went or changed while it was on its way)
+        else:
+            raise AssertionError(f"unexpected {name} as a player changes dimension")
+    # What follows in the same burst is the model's: the ticking state, the inventory, what the command said.
+    # (Before the `respawn`: what the loop it left in told it of the world it left.)
+    told = (len(c.health_log), len(c.xp_log))
+    for token in pongs:
+        assert c.expect("pong_response").i64() == token
+    for i in range(2):
+        c.send("ping_request", struct.pack(">q", 0xC8A0 + i))
+        while True:
+            name, r = c.recv()
+            if name == "pong_response":
+                assert r.i64() == 0xC8A0 + i
+                break
+            assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
+            out.setdefault("tab", []).append((name, r))
+    order, c.order = c.order, None
+    # From the `respawn` to the menu - and the effects behind it - and to who typed, the answer. (An operator
+    # reads what the others did, too: such a line may stand before the `respawn`, and behind the answer.)
+    first = order.index("respawn")
+    last = order.index("set_held_slot", first)
+    while order[last + 1:last + 2] == ["update_mob_effect"]:
+        last += 1
+    if said:
+        last = order.index("system_chat", last)
+    out["order"] = order[first:last + 1]
+    # oldLevel.removePlayerImmediately -> ChunkMap.removeEntity: of everything it saw where it was it is told that
+    # it is gone - a packet each, right behind `commands` - and nothing of that level is left to its client.
+    removed = [i for i, name in enumerate(out["order"]) if name == "remove_entities"]
+    at = out["order"].index("commands") + 1 if removed else 0
+    assert removed == list(range(at, at + len(removed))), out["order"]
+    assert not c.left_behind, c.left_behind
+    out["order"] = [name for name in out["order"] if name != "remove_entities"]
+    out["removed"] = len(removed)
+    # "lastSentExp = -1; lastSentHealth = -1.0F; lastSentFood = -1": its next tick says all of it again.
+    assert (len(c.health_log), len(c.xp_log)) == (told[0] + 1, told[1] + 1), (c.health_log, c.xp_log)
+    out["respawn"] = c.respawns[-1]
+    c.sync_chunks(view)
+    c.send("move_player_status_only", b"\x00")
+    c.send("player_loaded")
+    settle(c, ticks=3)
+    out["said"] = c.said(mark)
+    c.mark_chat_read()
+    return out
+
+
+# ServerPlayer.teleport, of one that changes dimension, as its client hears it: the new level and what
+# is kept of the player (3: its data and its attributes), the difficulty and what it may do
+# (PlayerList.sendPlayerPermissionLevel: the event, the commands), where it stands and where its view is
+# (addDuringTeleport), its abilities, the level's clocks, spawn and weather (sendLevelInfo: none here - no
+# rain), the menu it holds (sendAllPlayerInfo), and then what the command said.
+CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_position", "set_chunk_cache_center",
+            "player_abilities", "set_time", "set_default_spawn_position", "game_event", "ticking_state", "ticking_step",
+            "container_set_content", "set_held_slot", "system_chat"]
+
+
+@test()
+def a_player_crosses(srv: Server):
+    """`execute in <dimension> run tp`: a player goes from one dimension to another - out of the one
+    game, into the other, a loop later - and is told what vanilla's ServerPlayer.teleport tells it, in
+    that order. It keeps what it has; who saw it sees it no more and has it in the tab list still; it
+    comes back; and what of /execute is not here says so in words of its own."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    ida, idb = ja["login"]["entity_id"], jb["login"]["entity_id"]
+    assert ida in b.entities and idb in a.entities
+    alice = player_name("Alice")
+    run_command(a, "give @s diamond 3")
+    settle(a, b)
+    had = list(a.slots)
+    assert had[36] == plain("kDiamond", 3), had[36]
+
+    # ---- the tree: /execute has the two parts that are here, each going on elsewhere.
+    execute = a.commands["children"]["execute"]
+    assert list(execute["children"]) == ["run", "in"] and not execute["executable"] and execute["restricted"], execute
+    assert execute["children"]["run"]["redirect"] == "" and not execute["children"]["run"]["executable"]
+    where = execute["children"]["in"]["children"]["dimension"]
+    assert (where["parser"], where["properties"], where["redirect"], where["executable"]) == ("kDimension", {}, "execute", False)
+
+    # ---- what is not here, and what cannot be: said, and nobody moves.
+    for line, said in (
+            ("execute as @a run say hi", failure("/execute as is not here yet: of /execute this server has 'in' and 'run'")),
+            ("execute in minecraft:the_nether run give @s stone", failure("Only /teleport reaches into another dimension yet")),
+            ("execute in minecraft:nowhere run tp @s 0 80 0", failure(tr("argument.dimension.invalid", "minecraft:nowhere"))),
+            ("execute in minecraft:the_nether run tp @a[distance=..5] 0 80 0",
+             failure("A selector that looks around a place does not reach into another dimension yet")),
+            ("execute in minecraft:the_nether run tp @s 0 30000000 0", failure(tr("commands.teleport.invalidPosition")))):
+        assert run_command(a, line)["said"] == [said], line
+    srv.console("summon pig 8.5 -60 12.5")
+    settle(a, b, ticks=4)
+    assert run_command(a, "execute in minecraft:the_nether run tp @e[type=pig] 0 80 0")["said"] == [
+        failure("Only players can be sent to another dimension yet")]
+    assert len(of_type(a, "kPig")) == 1 and not a.respawns
+    # `run` alone is the command behind it; the dimension one is in is no other one.
+    assert run_command(a, "execute run seed")["said"][0]["translate"] == "commands.seed.success"
+    got = run_command(a, "execute in minecraft:overworld run tp @s 9.5 -60 8.5")
+    assert got["said"] == [tr("commands.teleport.success.location.single", alice, "9.500000", "-60.000000", "8.500000")], got
+    assert [t["pos"] for t in got["teleports"]] == [(9.5, -60.0, 8.5)] and not a.respawns
+
+    # ---- into the nether.
+    mark_b = len(b.chat)
+    got = cross_over(a, "execute in minecraft:the_nether run tp @s 100.5 80 -20.5 90 10")
+    assert got["order"] == CROSSING, got["order"]
+    types = ja["config"]["registries"]["minecraft:dimension_type"]
+    info = got["respawn"]
+    assert (info["dimension"], types[info["dimension_type"]], info["game_mode"], info["kept"]) == \
+        ("minecraft:the_nether", "minecraft:the_nether", 1, 3), info
+    assert info["flat"] is True and info["sea_level"] == 32 and info["died_at"] is None, info
+    tp = got["teleport"]
+    assert (tp["pos"], tp["delta"], tp["rot"], tp["relative"]) == ((100.5, 80.0, -20.5), (0.0, 0.0, 0.0), (90.0, 10.0), 0), tp
+    assert tp["id"] == ja["teleport"]["id"] + 2, "its teleports are counted on: the same connection"
+    assert got["abilities"] == ja["abilities"]
+    assert got["said"] == [tr("commands.teleport.success.location.single", alice, "100.500000", "80.000000", "-20.500000")], got["said"]
+    assert a.chunk_center == (6, -2) and list(a.slots) == had, (a.chunk_center, a.slots[36])
+    assert not a.entities, "nothing of the world it left"
+    # Who saw it sees it no more - and has it in the tab list, as everyone on the server: nobody left.
+    settle(a, b, ticks=4)
+    assert ida not in b.entities
+    assert b.chat[mark_b:] == [], b.chat[mark_b:]
+    both = tr("commands.list.players", 2, 500, {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, player_name("Bob")]})
+    assert run_command(a, "list")["said"] == [both]
+    # A command in the overworld does not reach it; in the nether it is a player as any.
+    srv.console("clear Alice")
+    srv.wait_log("That player is in another dimension, where commands do not reach yet")
+    got = run_command(a, "tp @s ~ ~1 ~")
+    assert got["said"] == [tr("commands.teleport.success.location.single", alice, "100.500000", "81.000000", "-20.500000")], got
+    assert not a.respawns[1:], "a teleport within a dimension is none into one"
+    assert run_command(a, "clear @s minecraft:diamond 1")["said"] == [tr("commands.clear.success.single", 1, alice)]
+
+    # ---- and back, to where "~" is from there: a block of the nether is eight of the overworld across
+    # (DimensionType.getTeleportationScale) and as high.
+    got = cross_over(a, "execute in minecraft:overworld run tp @s ~ ~ ~")
+    assert got["order"] == CROSSING, got["order"]
+    assert (got["respawn"]["dimension"], got["respawn"]["kept"]) == ("minecraft:overworld", 3)
+    tp = got["teleport"]
+    # TeleportCommand.getRelatives, of another dimension: no part of the place is an offset - a client that
+    # has made a new level has nothing to count from - but it is turned as it was, and what was written "~"
+    # keeps its speed along that axis (Relative: 8 and 16 the angles, 32 to 128 the velocity).
+    assert (tp["pos"], tp["rot"], tp["relative"]) == ((804.0, 81.0, -164.0), (0.0, 0.0), 8 | 16 | 32 | 64 | 128), tp
+    assert got["said"] == [tr("commands.teleport.success.location.single", alice, "804.000000", "81.000000", "-164.000000")]
+    assert a.slots[36] == plain("kDiamond", 2), a.slots[36]
+    assert not a.entities, "Bob is far from there"
+    # Next to Bob again: he sees her come, the same entity.
+    got = run_command(a, "tp @s 9.5 -60 8.5")
+    a.sync_chunks(2)
+    a.send("move_player_status_only", b"\x00")
+    settle(a, b, ticks=4)
+    assert ida in b.entities and idb in a.entities
+    assert b.entities[ida].pos == (9.5, -60.0, 8.5)
+
+    # ---- the end is a third game: from one to the other with nothing in between.
+    got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 70 0.5")
+    assert got["order"] == CROSSING and got["respawn"]["dimension"] == "minecraft:the_end", got
+    got = cross_over(a, "execute in minecraft:the_nether run tp Alice 1.5 70 1.5")
+    assert got["order"] == CROSSING and got["respawn"]["dimension"] == "minecraft:the_nether", got
+    assert got["teleport"]["pos"] == (1.5, 70.0, 1.5)
+
+    # ---- two lines in one breath, which one loop reads: two crossings, and the second line is read where the
+    # first one put her (ServerPlayer.teleport is done where the command runs: what a client sent behind that line
+    # finds its player in the other level). The ping behind them is the connection's, not the player's: whoever
+    # reads it answers (ServerGamePacketListenerImpl.handlePingRequest asks for no thread).
+    before, mark = len(a.respawns), len(a.chat)
+    a.send_together(("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 3.5 70 3.5")),
+                    ("chat_command", mc.mc_str("execute in minecraft:overworld run tp @s 40.5 -60 40.5")),
+                    ("ping_request", struct.pack(">q", 0x2B00)))
+    assert a.expect("pong_response").i64() == 0x2B00
+    places, levels = [], 0
+    while levels < 2:       # (each up to where its level begins to load: LEVEL_CHUNKS_LOAD_START)
+        name, r = a.recv()
+        if name == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                  "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            assert len(a.respawns) == before + len(places) + 1, "each into a level that was made anew first"
+            places.append(tp["pos"])
+            accept_teleport(a, tp)
+        elif name == "keep_alive":
+            a.send("keep_alive", r.take(8))
+        elif name == "game_event":
+            assert (r.u8(), r.f32()) == (13, 0.0)
+            levels += 1
+        else:
+            assert name in ("player_abilities", "set_default_spawn_position"), name
+    assert [r["dimension"] for r in a.respawns[before:]] == ["minecraft:the_end", "minecraft:overworld"], a.respawns[before:]
+    assert places == [(3.5, 70.0, 3.5), (40.5, -60.0, 40.5)], places
+    a.sync_chunks(2)
+    a.send("move_player_status_only", b"\x00")
+    a.send("player_loaded")
+    settle(a, ticks=3)
+    assert a.said(mark) == [tr("commands.teleport.success.location.single", alice, "3.500000", "70.000000", "3.500000"),
+                            tr("commands.teleport.success.location.single", alice, "40.500000", "-60.000000", "40.500000")], a.said(mark)
+    # It leaves the server from where it is, and is told to everyone; it comes back there.
+    a.close()
+    pass_ticks((b,), lambda got: announced("left", "Alice") in b.chat)
+    a = srv.client()
+    ja = join(a, "Alice")
+    assert ja["login"]["dimension"] == "minecraft:overworld" and ja["teleport"]["pos"] == (40.5, -60.0, 40.5), (ja["login"], ja["teleport"])
+    assert a.slots[36] == plain("kDiamond", 2)
+
+
+@test()
+def what_a_player_has_crosses_with_it(srv: Server):
+    """A change of dimension keeps the player. What its menus hold goes back into its inventory
+    (Player.remove(CHANGED_DIMENSION): the cursor and the crafting grid are placed back, a chest's
+    screen is closed without a word), and the level it arrives in says again what it is: its game
+    mode, the slot it holds, its effects, its health and its experience - the same as they were."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    ida = ja["login"]["entity_id"]
+    run_command(a, "damage @s 3 minecraft:out_of_world")
+    run_command(a, "effect give @s minecraft:strength infinite 1")
+    run_command(a, "experience add @s 100")
+    give(a, 36, I["kDiamond"], 3)
+    hold(a, 2)
+    settle(a, b)
+    assert a.health == 17.0 and a.xp[1:] == (100, 7), (a.health, a.xp)
+    strength = a.effects[ida][mc.EFFECT["kStrength"]]
+    assert strength[:2] == (1, -1), strength
+
+    # ---- two diamonds on the cursor and one in the crafting grid: all three are in the inventory where it
+    # arrives - told slot by slot (Inventory.placeItemBackInInventory) where vanilla takes the player out of the
+    # level it leaves, which is behind the permission level and before the place.
+    menu_click(a, 36, 0, PICKUP)
+    menu_click(a, 1, 1, PICKUP)
+    settle(a, b)
+    assert a.cursor == plain("kDiamond", 2) and a.slots[1] == plain("kDiamond", 1) and a.slots[36] is None, (a.cursor, a.slots[1])
+    got = cross_over(a, "execute in minecraft:the_nether run tp @s 0.5 80 0.5")
+    assert got["order"] == CROSSING[:4] + ["set_player_inventory"] * 2 + CROSSING[4:-1] + ["update_mob_effect", "system_chat"], got["order"]
+    assert a.cursor is None and a.slots[1] is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[1], a.slots[36])
+    assert a.held_slot == 2
+    assert a.health == 17.0 and a.xp[1:] == (100, 7), (a.health, a.xp)
+    assert a.effects[ida] == {mc.EFFECT["kStrength"]: strength}, a.effects
+    assert server_menu(a)[36] == plain("kDiamond", 3), "the menu's count of states goes on: the same menu"
+
+    # ---- a chest that is open as it goes: the lid falls for who stays, and what the cursor held of the chest's
+    # menu is in the inventory too.
+    got = cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+    settle(a, b, ticks=4)
+    assert ida in b.entities
+    run_command(a, "setblock 8 -60 10 minecraft:chest")
+    click(a, (8, -60, 10), 1, seq=1)
+    collect(a), collect(b)
+    assert a.window and a.window["type"] == "kGeneric9x3", a.window
+    menu_click(a, 54, 0, PICKUP)       # the first slot of the hotbar, in the chest's menu
+    settle(a, b)
+    assert a.cursor == plain("kDiamond", 3)
+    assert {e[1:3] for e in b.block_events if e[0] == (8, -60, 10)} == {(1, 1)}, "the lid is up: one has it open"
+    got = cross_over(a, "execute in minecraft:the_end run tp @s 0.5 80 0.5")
+    # (The sound of the lid is told to it too, in the level it has arrived in by then: vanilla's player is out of
+    # the old level's list and in the server's still when the chest is closed - PlayerList.broadcast finds it.)
+    assert got["order"] == CROSSING[:4] + ["set_player_inventory", "sound"] + CROSSING[4:-1] + ["update_mob_effect", "system_chat"], got["order"]
+    assert a.cursor is None and a.slots[36] == plain("kDiamond", 3), (a.cursor, a.slots[36])
+    settle(a, b, ticks=4)
+    assert [e[1:3] for e in b.block_events if e[0] == (8, -60, 10)][-1] == (1, 0), b.block_events
+    # Nothing fell where it left: what it held went with it.
+    assert not of_type(b, "kItem")
+
+    # ---- a spectator is one there: the level is made for the mode it has.
+    a.send("chat_command", mc.mc_str("gamemode spectator"))
+    pass_ticks((a, b), lambda got: [name for c, name, _ in got if c is a].count("player_abilities") == 2 and
+               any(c is b and name == "player_info_update" for c, name, _ in got))
+    settle(a, b)
+    a.mark_chat_read()
+    got = cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+    assert (got["respawn"]["game_mode"], got["respawn"]["previous_game_mode"]) == (3, 1), got["respawn"]
+    settle(a, b, ticks=4)
+    assert ida not in b.entities, "nobody sees a spectator come"
+
+
+@test()
+def two_cross_at_once(srv: Server):
+    """Several players leave a game in one loop and arrive in one: each is told its own change of
+    dimension, they see each other where they arrive, and the tab list is the server's throughout.
+    Then in opposite directions at once, and from two dimensions into a third."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    settle(a, b)
+    a.mark_chat_read()
+    b.mark_chat_read()
+    ida, idb = ja["login"]["entity_id"], jb["login"]["entity_id"]
+    b.send("move_player_rot", struct.pack(">ffB", 30.0, 5.0, 1))
+    b.teleported = b.teleported[:3] + (30.0, 5.0)      # (how it is turned, for the offsets of its next teleport)
+    settle(a, b)
+
+    # ---- both, by one command: TeleportCommand moves its targets one after the other, and says how many.
+    a.order, b.order = [], []
+    seen_a, seen_b = len(a.entity_log), len(b.entity_log)
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @a 20.5 80 20.5"))
+    ga = crossed(a)
+    gb = crossed(b)
+    # ChunkMap.addEntity, in newLevel.addDuringTeleport: who comes into chunks that are not loaded yet is shown
+    # there and then to whoever is there, and shown them - Alice has arrived whole when Bob comes, Bob is shown her
+    # as his view becomes his (behind set_chunk_cache_center) - and the command says what it did when both are
+    # there: Alice her answer, Bob, an operator, what Alice did.
+    paired = ["bundle_delimiter", "add_entity", "set_entity_data", "update_attributes", "bundle_delimiter"]
+    assert ga["order"] == CROSSING[:-1] + paired + CROSSING[-1:], ga["order"]
+    assert gb["order"] == CROSSING[:6] + paired + CROSSING[6:], gb["order"]
+    assert (ga["removed"], gb["removed"]) == (1, 0), "Alice saw Bob as she left; Bob saw nobody when he did"
+    assert ga["said"] == [tr("commands.teleport.success.location.multiple", 2, "20.500000", "80.000000", "20.500000")], ga["said"]
+    assert gb["said"] == [admin(player_name("Alice"), ga["said"][0])], gb["said"]
+    for g in (ga, gb):
+        assert (g["respawn"]["dimension"], g["teleport"]["pos"], g["teleport"]["relative"]) == \
+            ("minecraft:the_nether", (20.5, 80.0, 20.5), 8 | 16), g
+    settle(a, b, ticks=4)
+    assert idb in a.entities and ida in b.entities, "each sees the other where they arrived"
+    # Gone from the world they left, then shown where they came. (A client's answer to the teleport that is read
+    # while the chunk they stand in waits to be sent takes the other away, to be shown anew behind the chunk -
+    # ChunkMap.move asks isChunkTracked. Whether it is read just then is not this scenario's to say: any number
+    # of such turns, and shown at the end.)
+    for c, other in ((a, idb), (b, ida)):
+        turns = [e[0] for e in c.entity_log[seen_a if c is a else seen_b:]
+                 if e[0] in ("add_entity", "remove_entities") and e[1] == other]
+        assert turns[:2] == ["remove_entities", "add_entity"] and len(turns) % 2 == 0 and \
+            turns == ["remove_entities", "add_entity"] * (len(turns) // 2), ("Alice" if c is a else "Bob", turns)
+    assert a.entities[idb].pos == (20.5, 80.0, 20.5) and (a.entities[idb].yaw, a.entities[idb].pitch) == (30.0, 5.0), \
+        (a.entities[idb].pos, a.entities[idb].yaw, a.entities[idb].pitch)
+    both = tr("commands.list.players", 2, 500, {"text": "", "extra": [
+        player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]})
+    assert run_command(a, "list")["said"] == [both]
+
+    # ---- in opposite directions at once: each game loses one in the loop it gets... nobody, here: the one
+    # goes to the overworld, the other to the end.
+    a.order, b.order = [], []
+    a.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp @s 8.5 -60 8.5"))
+    b.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 0.5 80 0.5"))
+    ga, gb = crossed(a), crossed(b)
+    assert ga["order"] == CROSSING and gb["order"] == CROSSING, (ga["order"], gb["order"])
+    assert (ga["respawn"]["dimension"], gb["respawn"]["dimension"]) == ("minecraft:overworld", "minecraft:the_end")
+    settle(a, b, ticks=4)
+    assert not of_type(a, "kPlayer") and not of_type(b, "kPlayer")
+    # ...and the one into the place the other leaves: the overworld gets Bob in the loop it loses Alice, or next to it.
+    a.order, b.order = [], []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 0.5 80 0.5"))
+    b.send("chat_command", mc.mc_str("execute in minecraft:overworld run tp @s 8.5 -60 8.5"))
+    ga, gb = crossed(a), crossed(b)
+    assert (ga["respawn"]["dimension"], gb["respawn"]["dimension"]) == ("minecraft:the_end", "minecraft:overworld")
+    settle(a, b, ticks=4)
+    assert not of_type(a, "kPlayer") and not of_type(b, "kPlayer")
+
+    # ---- from two dimensions into the third.
+    a.order, b.order = [], []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @s 5.5 80 5.5"))
+    b.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp @s 6.5 80 5.5"))
+    ga, gb = crossed(a), crossed(b)
+    # (Which of the two the nether takes first is not said: the one that comes second into chunks that are not
+    # loaded yet is shown the first at once, the first is shown it behind its own arrival - or both with a tick.)
+    assert without_pairing(ga["order"]) == CROSSING and without_pairing(gb["order"]) == CROSSING, (ga["order"], gb["order"])
+    settle(a, b, ticks=4)
+    assert a.entities[idb].pos == (6.5, 80.0, 5.5) and b.entities[ida].pos == (5.5, 80.0, 5.5)
+    assert run_command(b, "list")["said"] == [both]
+
+
+@test()
+def a_frozen_server_lets_a_player_cross(srv: Server):
+    """`/tick freeze` stops what the levels do, not who is in them: a player changes dimension on a
+    server that stands - every game is led loop by loop then, and the traveller is there in the loop
+    after the one it left in - and on one that is stepped."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    ida = ja["login"]["entity_id"]
+    assert run_command(a, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+    settle(a, b)
+    assert a.tick_frozen and b.tick_frozen
+    got = cross_over(a, "execute in minecraft:the_nether run tp @s 3.5 80 3.5")
+    assert got["order"] == CROSSING and got["teleport"]["pos"] == (3.5, 80.0, 3.5), got
+    assert a.tick_frozen, "the level it arrives in says how it ticks: it does not"
+    settle(a, b, ticks=4)
+    assert ida not in b.entities
+    run_command(a, "tick step 3")
+    got = cross_over(a, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+    assert got["order"] == CROSSING, got["order"]
+    settle(a, b, ticks=4)
+    assert ida in b.entities and b.entities[ida].pos == (8.5, -60.0, 8.5)
+    # ---- the tab list is the server's, and a client keeps it through a change of dimension. On a server that
+    # stands the loops are one sequence: Carol leaves the overworld and Bob changes his game mode there in the
+    # loop in which Alice leaves the nether for the end. The nether reads of both when she is gone, the end before
+    # she is there - and she is told by the end as she arrives, once.
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    c = srv.client()
+    join(c, "Carol")
+    pass_ticks((a, b), lambda got: sum(name == "player_info_update" for _, name, _ in got) == 2)
+    got = cross_over(a, "execute in minecraft:the_nether run tp @s 3.5 80 3.5")
+    assert "tab" not in got
+    settle(a, b)
+    a.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 3.5 80 3.5"))
+    b.send("chat_command", mc.mc_str("gamemode spectator"))
+    c.close()
+    got = crossed(a)
+    pass_ticks((b,), lambda got: any(name == "player_info_remove" for _, name, _ in got))
+    told = sorted((name, r.d[r.i:].hex()) for name, r in got.get("tab", []))
+    carol, bob = mc.offline_uuid("Carol"), mc.offline_uuid("Bob")
+    # (player_info_remove: a count and the UUIDs; player_info_update: the actions - 4, the game mode - a count,
+    # the UUID and the mode.)
+    assert told == [("player_info_remove", "01" + carol), ("player_info_update", "0401" + bob + "03")], told
+    # ...and the lines that said so, once each: Carol left, and what an operator reads of another's command.
+    settle(a, b, ticks=3)
+    lines = [m for m in a.chat if m[0] == "system"]
+    assert lines.count(announced("left", "Carol")) == 1, lines[-4:]
+    assert sum(1 for m in lines if isinstance(m[1], dict) and m[1].get("translate") == "chat.type.admin"
+               and m[1]["with"][1].get("translate") == "commands.gamemode.success.self") == 1, lines[-4:]
+
+    assert run_command(a, "tick unfreeze")["said"] == [tr("commands.tick.status.running")]
+    got = cross_over(a, "execute in minecraft:overworld run tp @s 3.5 80 3.5")
+    assert got["order"] == CROSSING and not a.tick_frozen, got["order"]
+
+
+@test()
+def leaving_and_stopping_on_the_way():
+    """A connection that closes, a second login and a server that stops while a player is between two
+    dimensions: the player is in one of them, once - never in both and never in none - with what it
+    had, and the server ends as it should."""
+    world = tempfile.mkdtemp(prefix="world-way-")
+    srv = None
+    nether, overworld = "minecraft:the_nether", "minecraft:overworld"
+
+    def come(srv: Server, name: str = "Alice") -> tuple:
+        c = srv.client()
+        j = join(c, name)
+        c.send("player_loaded")
+        settle(c)
+        return c, j
+
+    def other(j: dict) -> str:
+        return nether if j["login"]["dimension"] == overworld else overworld
+
+    def left_once(srv: Server, mark: int) -> None:
+        srv.wait_log("Alice left the game", since=mark)
+        assert srv.read_log()[mark:].count("Alice left the game") == 1
+
+    try:
+        srv = Server(EXE, world=world)
+        a, ja = come(srv)
+        make_op(srv, a, "Alice")
+        give(a, 36, I["kDiamond"], 3)
+        settle(a)
+        b, jb = come(srv, "Bob")
+        a.expect("player_info_update")
+
+        # ---- the command and the close in one breath: it left from the one or from the other.
+        mark = len(srv.read_log())
+        a.send("chat_command", mc.mc_str(f"execute in {nether} run tp @s 8.5 80 8.5"))
+        a.close()
+        left_once(srv, mark)
+        a, ja = come(srv)
+        assert ja["login"]["dimension"] in (overworld, nether) and a.slots[36] == plain("kDiamond", 3), ja["login"]
+        pass_ticks((b,), lambda got: announced("joined", "Alice") in b.chat[-1:])
+
+        # ---- the close when the game it leaves has sent its last: the game it goes to finds a connection that
+        # is closed, and the player leaves the server from there - where it was sent, as vanilla has it.
+        there = other(ja)
+        mark = len(srv.read_log())
+        a.send_together(("chat_command", mc.mc_str(f"execute in {there} run tp @s 8.5 80 8.5")),
+                        ("ping_request", struct.pack(">q", 0x1EAF)))
+        assert a.expect("pong_response").i64() == 0x1EAF
+        a.close()
+        left_once(srv, mark)
+        a, ja = come(srv)
+        assert ja["login"]["dimension"] == there and ja["teleport"]["pos"] == (8.5, 80.0, 8.5), (ja["login"], ja["teleport"])
+        assert a.slots[36] == plain("kDiamond", 3)
+        pass_ticks((b,), lambda got: announced("joined", "Alice") in b.chat[-1:])
+
+        # ---- what it sends on the way is read where it arrives, in its order and behind its arrival.
+        there = other(ja)
+        a.order = []
+        a.send_together(("chat_command", mc.mc_str(f"execute in {there} run tp @s 8.5 80 8.5")),
+                        ("ping_request", struct.pack(">q", 0x1EB0)))
+        assert a.expect("pong_response").i64() == 0x1EB0
+        a.send_together(("ping_request", struct.pack(">q", 0x1EB1)), ("chat", chat_body("on my way")),
+                        ("ping_request", struct.pack(">q", 0x1EB2)))
+        mark = len(a.chat)
+        got = crossed(a, pongs=[0x1EB1, 0x1EB2])
+        assert got["order"] == CROSSING and got["respawn"]["dimension"] == there, got
+        pass_ticks((a, b), lambda got: by_player("Alice", "on my way") in spoken(b))
+        assert by_player("Alice", "on my way") in spoken(a, mark)
+
+        # ---- somebody logs in under its name while it is on its way: the first is put out wherever it is by
+        # then, and the second is where the first was left.
+        there = other({"login": {"dimension": there}})
+        mark = len(srv.read_log())
+        a.send_together(("chat_command", mc.mc_str(f"execute in {there} run tp @s 8.5 80 8.5")),
+                        ("ping_request", struct.pack(">q", 0x1EB3)))
+        assert a.expect("pong_response").i64() == 0x1EB3
+        a2, ja2 = come(srv)
+        srv.wait_log("Alice kicked: You logged in from another location", since=mark)
+        assert ja2["login"]["dimension"] == there and ja2["teleport"]["pos"] == (8.5, 80.0, 8.5), (ja2["login"], ja2["teleport"])
+        assert a2.slots[36] == plain("kDiamond", 3)
+        a.close()
+        a = a2
+        pass_ticks((a, b), lambda got: announced("joined", "Alice") in b.chat[-1:])
+        # (PlayerList.players: who logged in anew is the last of who is online.)
+        both = [tr("commands.list.players", 2, 500, {"text": "", "extra": [
+            player_name("Bob"), {"text": ", ", "color": "gray"}, player_name("Alice")]})]
+        assert run_command(a, "list")["said"] == both
+
+        # ---- the server stops while it is on its way: it is kept, in the one or in the other.
+        here = there
+        a.send("chat_command", mc.mc_str(f"execute in {other({'login': {'dimension': here}})} run tp @s 4.5 90 4.5"))
+        srv.console("stop")
+        assert srv.proc.wait(timeout=20) == 0, srv.read_log()
+        log = srv.read_log()
+        assert "ERROR" not in log and "WARN" not in log, log[-1500:]
+        srv.stop()
+        srv = Server(EXE, world=world)
+        a, ja = come(srv)
+        assert ja["login"]["dimension"] in (nether, overworld) and a.slots[36] == plain("kDiamond", 3), ja["login"]
+        assert ja["teleport"]["pos"] == ((4.5, 90.0, 4.5) if ja["login"]["dimension"] != here else (8.5, 80.0, 8.5)), (here, ja)
+        # ...and when the game it leaves has sent its last: on its way for certain, or just there.
+        here = ja["login"]["dimension"]
+        a.send_together(("chat_command", mc.mc_str(f"execute in {other(ja)} run tp @s 2.5 95 2.5")),
+                        ("ping_request", struct.pack(">q", 0x1EB4)))
+        assert a.expect("pong_response").i64() == 0x1EB4
+        assert srv.stop() == 0, srv.read_log()
+        log = srv.read_log()
+        assert "ERROR" not in log and "WARN" not in log, log[-1500:]
+        srv = Server(EXE, world=world)
+        a, ja = come(srv)
+        assert a.slots[36] == plain("kDiamond", 3)
+        # (A traveller that a stopping game turns away is kept as it left - "it never left" - and one that
+        # had arrived is kept where it arrived.)
+        assert (ja["login"]["dimension"], ja["teleport"]["pos"]) in ((other({"login": {"dimension": here}}), (2.5, 95.0, 2.5)),
+                                                                   (here, ja["teleport"]["pos"])), (here, ja["login"], ja["teleport"])
+        a.close()
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
+def what_everyone_hears_is_heard_on_the_way(srv: Server):
+    """A player that keeps going from one dimension to another hears what the server is told - what
+    is said, who joins and leaves - once, in its order, though it is in no game for a loop each
+    time: the game it left says it what it read while the player was there, the game it arrives in
+    what it reads from then on, and the hub what lies between. Its tab list is the server's at the end."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")          # (an operator may say as much as it likes: ServerGamePacketListenerImpl.detectRateSpam)
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    settle(a, b)
+    a.mark_chat_read()
+    mark = len(a.chat)
+    tab = {mc.offline_uuid("Alice"), mc.offline_uuid("Bob")}
+    counts = {"teleports": 0, "joined": 0, "left": 0}
+
+    def hear(c: Client, until: int) -> None:
+        """Alice's packets up to the answer to a ping: her tab list is kept, the rest is hers to ignore."""
+        while True:
+            name, r = c.recv()
+            if name == "pong_response":
+                if r.i64() == until:
+                    return
+            elif name == "player_info_update":
+                actions, n = r.u8(), r.varint()
+                for _ in range(n):
+                    uuid = r.uuid()
+                    if actions & 1:
+                        assert uuid not in tab, "an entry it has is not added again"
+                        tab.add(uuid)
+                    else:
+                        assert uuid in tab
+                    return_rest = r.take(len(r.d) - r.i) if n == 1 else None
+                    assert return_rest is not None, "one entry a packet, here"
+            elif name == "player_info_remove":
+                for _ in range(r.varint()):
+                    uuid = r.uuid()
+                    assert uuid in tab, "an entry it has not is not taken away"
+                    tab.discard(uuid)
+            elif name == "player_position":
+                tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                      "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                counts["teleports"] += 1
+                accept_teleport(c, tp)
+            elif name == "keep_alive":
+                c.send("keep_alive", r.take(8))
+            else:
+                assert name in ("player_abilities", "set_default_spawn_position", "game_event"), name
+
+    said = []
+    places = ("minecraft:the_nether", "minecraft:the_end", "minecraft:overworld")
+    rounds = 36
+    c = None
+    for i in range(rounds):
+        # Alice goes on; she does not wait to have arrived (what she types on the way is read where she arrives).
+        a.send("chat_command", mc.mc_str(f"execute in {places[i % 3]} run tp @s 8.5 80 8.5"))
+        for half in "ab":
+            line = f"line {i}{half}"
+            said.append(line)
+            b.send("chat", chat_body(line))
+            pass_ticks((b,), lambda got: True)
+        # ...and somebody joins or leaves the overworld meanwhile.
+        if i % 6 == 1:
+            c = srv.client()
+            join(c, "Carol")
+            counts["joined"] += 1
+        elif i % 6 == 4:
+            c.close()
+            c = None
+            counts["left"] += 1
+            pass_ticks((b,), lambda got: any(name == "player_info_remove" for _, name, _ in got))
+        if i % 9 == 8:
+            a.send("ping_request", struct.pack(">q", 0x7000 + i))
+            hear(a, 0x7000 + i)
+    assert c is None
+    # Until Alice has arrived for the last time and the server has nothing more to say to her.
+    for i in range(8):
+        pass_ticks((b,), lambda got: True)
+        pass_ticks((b,), lambda got: True)
+        a.send("ping_request", struct.pack(">q", 0x7100 + i))
+        hear(a, 0x7100 + i)
+    assert counts["teleports"] == rounds, counts
+    assert len(a.respawns) == rounds and a.respawns[-1]["dimension"] == places[(rounds - 1) % 3], len(a.respawns)
+    # What Bob said, once each and in his order...
+    heard = spoken(a, mark)
+    want = [by_player("Bob", line) for line in said]
+    assert heard == want, (len(heard), len(said), [(i, h[1].get("content"), w[1].get("content")) for i, (h, w) in enumerate(zip(heard, want)) if h != w][:6])
+    # ...who came and went, once each...
+    lines = a.chat[mark:]
+    assert lines.count(announced("joined", "Carol")) == counts["joined"] == 6, lines.count(announced("joined", "Carol"))
+    assert lines.count(announced("left", "Carol")) == counts["left"] == 6, lines.count(announced("left", "Carol"))
+    # ...her own answers, and no line twice.
+    assert len(a.said(mark)) == rounds, len(a.said(mark))
+    # The tab list: who is on the server.
+    assert tab == {mc.offline_uuid("Alice"), mc.offline_uuid("Bob")}, tab
+    a.send("chat_command", mc.mc_str("list"))
+    a.send("ping_request", struct.pack(">q", 0x7200))
+    hear(a, 0x7200)
+    listed = a.said(mark)[-1]
+    assert listed["with"][:2] == [2, 500] and [e["text"] for e in listed["with"][2]["extra"]] == ["Alice", ", ", "Bob"], listed
+
+
+@test()
+def who_dies_comes_back_in_another_dimension(srv: Server):
+    """PlayerList.respawn: the place a player comes back to is in a dimension - the world's spawn's,
+    or its own respawn point's. Who dies in the nether comes back in the overworld; who has a place
+    of its own in the nether comes back there from anywhere; and a place that is none sends it on to
+    the world's spawn, wherever that is, and says so."""
+    a, b = srv.client(), srv.client()
+    ja, jb = join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    srv.console("op Bob")
+    srv.wait_log("Made Bob a server operator")
+    pass_ticks((a, b), lambda got: b.permission_level == 4)
+    settle(a, b)
+    a.mark_chat_read()
+    b.mark_chat_read()
+    idb = jb["login"]["entity_id"]
+    assert idb in a.entities
+
+    # (PlayerList.respawn says where the world's spawn is, and sendLevelInfo says it once more.)
+    CAME_BACK = ["set_default_spawn_position", "set_default_spawn_position", "game_event"]
+
+    def dies(c: Client) -> None:
+        c.send("chat_command", mc.mc_str("kill @s"))
+        pass_ticks((a, b), lambda got: c.death_message is not None)
+        c.mark_chat_read()
+
+    # ---- no place of its own: the world's spawn, which is in the overworld.
+    got = cross_over(b, "execute in minecraft:the_nether run tp @s 40.5 90 40.5")
+    assert got["respawn"]["dimension"] == "minecraft:the_nether"
+    settle(a, b)
+    assert idb not in a.entities
+    dies(b)
+    back = come_back(b)
+    info = b.respawns[-1]
+    assert (info["dimension"], info["kept"]) == ("minecraft:overworld", 0), info
+    assert info["died_at"] == ("minecraft:the_nether", (40, 90, 40)), info
+    assert back["teleport"]["pos"] == SPAWN, back["teleport"]
+    assert back["order"] == ["player_abilities", "player_position"] + CAME_BACK, back["order"]
+    b.send("player_loaded")
+    settle(a, b, ticks=4)
+    assert idb in a.entities and a.entities[idb].pos == SPAWN, "Alice sees him come back"
+    assert b.health == 20.0
+
+    # ---- a place of its own, in the nether: from the overworld it comes back there.
+    got = cross_over(b, "execute in minecraft:the_nether run tp @s 40.5 90 40.5")
+    said = run_command(b, "spawnpoint @s 40 90 40")["said"]
+    assert said[0]["translate"] == "commands.spawnpoint.success.single" and said[0]["with"][5] == "minecraft:the_nether", said
+    got = cross_over(b, "execute in minecraft:overworld run tp @s 8.5 -60 8.5")
+    dies(b)
+    back = come_back(b)
+    info = b.respawns[-1]
+    assert (info["dimension"], info["died_at"]) == ("minecraft:the_nether", ("minecraft:overworld", (8, -60, 8))), info
+    assert back["teleport"]["pos"] == (40.5, 90.1, 40.5), back["teleport"]      # (a place a command said: a little above it)
+    b.send("player_loaded")
+    settle(a, b, ticks=4)
+    assert idb not in a.entities
+    # ...and dying there, it comes back there: nothing crosses.
+    dies(b)
+    back = come_back(b)
+    assert b.respawns[-1]["dimension"] == "minecraft:the_nether" and back["teleport"]["pos"] == (40.5, 90.1, 40.5)
+    b.send("player_loaded")
+    settle(a, b, ticks=4)
+
+    # ---- a place that is none any more (a block stands in it): the world's spawn, in the overworld - a
+    # dimension further, and told that its place was lost (NO_RESPAWN_BLOCK_AVAILABLE, before the level).
+    run_command(b, "setblock 40 90 40 minecraft:stone")
+    dies(b)
+    before = len(b.respawns)
+    b.send("client_command", varint(0))
+    order = []
+    while True:
+        name, r = b.recv()
+        order.append(name)
+        if name == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                  "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            accept_teleport(b, tp)
+        elif name == "game_event":
+            event = (r.u8(), r.f32())
+            if event == (13, 0.0):
+                break
+            assert event == (0, 0.0) and len(b.respawns) == before, event     # NO_RESPAWN_BLOCK_AVAILABLE
+        else:
+            assert name in ("player_abilities", "set_default_spawn_position"), name
+    assert order == ["player_abilities", "game_event", "player_position"] + CAME_BACK, order
+    assert b.respawns[-1]["dimension"] == "minecraft:overworld" and tp["pos"] == SPAWN, (b.respawns[-1], tp)
+    b.sync_chunks(2)
+    b.send("move_player_status_only", b"\x00")
+    b.send("player_loaded")
+    settle(a, b, ticks=4)
+    assert idb in a.entities
+    # The place is forgotten: the next time it is the world's spawn without a word.
+    dies(b)
+    back = come_back(b)
+    assert back["order"] == ["player_abilities", "player_position"] + CAME_BACK, back["order"]
+
+
 @test()
 def three_dimensions():
     """The nether and the end are games of their own, on threads of their own: a player is in the
     one its file says, the login names all three, and what everyone hears - who is here, what is
     said, the time, the weather, who may do what - is heard in every one of them. Nobody crosses
-    yet, and a command does not reach a player of another dimension: it says so."""
+    there, and a command does not reach a player of another dimension: it says so. (Who crosses:
+    a_player_crosses.)"""
     world = tempfile.mkdtemp(prefix="world-three-")
     srv = None
     try:
@@ -14861,7 +15686,7 @@ def three_dimensions():
         b.close()
         srv.wait_log("Bob left the game")
         assert srv.stop() == 0, srv.read_log()
-        # Nobody crosses yet (step 5): Bob is put into the nether by his file - its version, then the dimension.
+        # Bob is put into the nether by his file - its version, then the dimension: a player is where its file says.
         path = os.path.join(world, "playerstate", player_file("Bob"))
         with open(path, "rb") as f:
             kept = bytearray(f.read())
@@ -14909,17 +15734,16 @@ def three_dimensions():
         pass_ticks((a, b), lambda got: len(spoken(b)) == 2)
         assert spoken(b)[1] == by_player("Alice", "over here") and spoken(a)[1] == by_player("Alice", "over here")
         srv.console("say all of you")
-        pass_ticks((a, b), lambda got: len(spoken(b)) == 3)
+        # (The hub's line: each game says it in a loop of its own - whichever is first.)
+        pass_ticks((a, b), lambda got: len(spoken(a)) == 3 and len(spoken(b)) == 3)
         assert spoken(b)[2] == spoken(a)[2] == disguised("Server", "all of you", "say_command")
 
         # ---- /list is of the server; a command that names one who is elsewhere says that it does not reach.
         both = [tr("commands.list.players", 2, 500, {"text": "", "extra": [
             player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]})]
         assert run_command(a, "list")["said"] == both
-        # (Each game lists its own first, then the others' by seat: not PlayerList's order, which is the order of
-        # joining - one game alone did not keep that either, once somebody had left.)
-        assert run_command(b, "list")["said"] == [tr("commands.list.players", 2, 500, {"text": "", "extra": [
-            player_name("Bob"), {"text": ", ", "color": "gray"}, player_name("Alice")]})]
+        # (PlayerList.players, whichever dimension it is asked in: in the order they joined.)
+        assert run_command(b, "list")["said"] == both
         srv.console("op Alice")
         srv.wait_log("Made Alice a server operator")
         pass_ticks((a, b), lambda got: a.permission_level == 4)

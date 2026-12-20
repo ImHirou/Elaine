@@ -7,6 +7,9 @@
 //   * a join: every connection that reaches play is the hub's first, and is handed to the game of
 //     the dimension its file says - a newcomer: of the world's spawn - with what is kept of the
 //     player (the first handover: server/travel.hpp);
+//   * a player that goes from one dimension to another: its game hands the hub the traveller, the
+//     roster says where it is from then on, and the game it goes to is handed it (on_travel) - so a
+//     word about a player and the player itself reach a game in one order;
 //   * what everyone hears (server/everyone.hpp): what a game tells the whole server is passed on to
 //     every other game, in the order the hub heard it;
 //   * the players' files, world.json and ops.json - one owner of a file, so that a leave and a join
@@ -34,6 +37,7 @@
 #include "entity/store.hpp"
 #include "net/reactor.hpp"
 #include "server/console.hpp"
+#include "server/dimensions.hpp"
 #include "server/everyone.hpp"
 #include "server/files.hpp"
 #include "server/mail.hpp"
@@ -110,11 +114,30 @@ class Hub {
         u8 mode = 0;
         u32 latency_ms = 0;
     };
+    // Of what everyone hears (kTell, kChat, kSet), by game: how many such records the hub has read from it, and
+    // how many it has sent it. A game counts the same two (Game::said_, heard_), and says both of a player it
+    // sends on as they were when the player left it.
+    struct Counts {
+        u32 read = 0;
+        u32 sent = 0;
+    };
+    // One such record as the hub passed it on: who said it, as the how-manieth of its own, and to which games
+    // it went as the how-manieth of theirs.
+    struct Said {
+        u32 origin = 0;
+        MailKind kind{};
+        u32 from_index = 0;
+        bool sent[kOwners] = {};
+        u32 index_for[kOwners] = {};
+        std::vector<u8> bytes;
+    };
+    static constexpr u32 kSaidKept = 256;  // (what a traveller can have missed is a loop's worth: a few)
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
         u64 due_ns = 0;        // ...which is due then by its own pace (0: at once)
         bool stopped = false;  // it mails nothing more
+        bool quiet = false;    // it has left its loop for good: it sends nobody on any more
         bool ready = false;    // it has opened its world and waits to begin its first loop
         // Mail::Box::loops_of as it was last seen to move, and when: a game that stands.
         u32 loops = 0;
@@ -142,8 +165,13 @@ class Hub {
     bool keeps_players() const { return !info_.player_dir.empty(); }
     void on_left(const Left& left, std::unique_ptr<Parcel>& bytes);
     u32 game_of(const Joining& j) const;
+    void on_travel(u32 from, const Travel& travel, std::unique_ptr<Parcel>& parcel);
+    void on_kick_returned(u32 from, std::span<const u8> record);
+    void on_for_returned(u32 from, std::span<const u8> record);
 
     // ---- what everyone hears
+    void say(u32 from, MailKind kind, std::span<const u8> bytes, bool to_all);
+    void say_to(u32 seat, MailKind kind, std::span<const u8> bytes);
     void pass_on(u32 from, MailKind kind, std::span<const u8> bytes);
     void on_roster(u32 from, std::span<const u8> record);
 
@@ -174,6 +202,9 @@ class Hub {
     std::vector<u8> touched_;  // per reactor: needs a wake when the pass is done
 
     std::vector<Online> roster_;  // by seat
+    Counts counts_[kOwners];
+    std::vector<Said> said_;  // the last kSaidKept, a ring
+    u32 said_next_ = 0;       // how many there ever were: the next one's place is this modulo kSaidKept
     u32 online_count_ = 0;
     entity::Seats seats_;
     std::vector<Joining> joining_;
@@ -191,7 +222,8 @@ class Hub {
 
     bool started_ = false;    // every game has been told to begin its first loop
     bool stopping_ = false;   // the server stops: nobody joins any more
-    bool stop_sent_ = false;  // ...and every game has been told
+    bool stop_sent_ = false;  // ...and every game has been told to leave its loop
+    bool last_sent_ = false;  // ...and has, and has been told that nothing more comes
 };
 
 }  // namespace server

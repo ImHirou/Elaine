@@ -109,6 +109,7 @@ cmd::Source Game::source_of(u32 pi) const {
     s.player = pi;
     s.entity = ents_.handle(pi);
     s.level = players_[pi].level;
+    s.dimension = static_cast<u8>(dimension_);
     s.x = ents_.x[pi], s.y = ents_.y[pi], s.z = ents_.z[pi];
     s.yaw = ents_.yaw[pi], s.pitch = ents_.pitch[pi];
     s.name = players_[pi].name;
@@ -119,6 +120,7 @@ cmd::Source Game::source_of(u32 pi) const {
 cmd::Source Game::console_source() const {
     cmd::Source s;
     s.level = cmd::kOwners;
+    s.dimension = static_cast<u8>(dimension_);
     const cb::SetDefaultSpawnPosition at = spawn_position();
     s.x = at.x, s.y = at.y, s.z = at.z;  // Vec3.atLowerCornerOf(getRespawnData().pos())
     s.name = "Server";
@@ -138,6 +140,15 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
     if (chat_visibility_[pi] == sb::ClientInformation::kChatHidden && !overlay) return;
     text_scratch_.clear();
     message.encode(text_scratch_);
+    // One that a command has just sent to another dimension is told behind what its arrival there sends - where
+    // vanilla, which moves it in the same tick, says it: the answer of that command ("Teleported ...").
+    if (UNLIKELY(dirty_[pi] & kLeaving)) {
+        if (Departure* d = departure_of(pi)) {
+            write_packet(d->after, players_[pi].threshold,
+                         cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
+            return;
+        }
+    }
     send(pi, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}, overlay});
 }
 
@@ -169,9 +180,14 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
     if (send_command_feedback_) {
-        for (u32 i = 0; i < players_.size(); ++i)
-            if (i != pi && chat_visibility_[i] != sb::ClientInformation::kChatHidden && find_op(players_[i].uuid) != kNone)
-                out(i).append(scratch_.data, scratch_.len);
+        for (u32 i = 0; i < players_.size(); ++i) {
+            if (i == pi || chat_visibility_[i] == sb::ClientInformation::kChatHidden || find_op(players_[i].uuid) == kNone)
+                continue;
+            // (An operator this very command has sent to another dimension reads it there, behind its arrival:
+            // in vanilla it is there already when the command says what it did.)
+            Departure* gone = UNLIKELY(dirty_[i] & kLeaving) ? departure_of(i) : nullptr;
+            (gone ? gone->after : out(i)).append(scratch_.data, scratch_.len);
+        }
         tell_everyone(Tell::kOperators);  // (broadcastToAdmins: the operators of every level)
     }
     if ((source.player != cmd::kNone || block) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
@@ -307,14 +323,67 @@ bool Game::run_command(const cmd::Source& source, std::string_view line) {
     cmd::Parsed parsed;
     commands_.parse(line, source.level, parsed);
     if (!parsed.run) {
+        // Of /execute this server has `in` and `run`. A line that wants another part of it is told so in
+        // words of our own: to a client's eye it is no command at all (the tree it was sent has no such node).
+        if (parsed.any && parsed.error.cursor >= 0 &&
+            commands_.continues_at(parsed.steps.back().node) == commands_.find("execute")) {
+            const usize at = static_cast<usize>(parsed.error.cursor);
+            const std::string_view rest = at <= line.size() ? line.substr(at) : std::string_view();
+            const std::string_view word = rest.substr(0, rest.find(' '));
+            for (const std::string_view part :
+                 {"align", "anchored", "as", "at", "facing", "if", "on", "positioned", "rotated", "store", "summon", "unless"}) {
+                if (word != part) continue;
+                command_failure(source, Text::literal("/execute " + std::string(part) +
+                                                      " is not here yet: of /execute this server has 'in' and 'run'"));
+                return false;
+            }
+        }
         command_failure(source, parsed.error.message);
         if (parsed.error.cursor >= 0) command_failure(source, cmd::error_context(line, parsed.error.cursor));
         return false;
     }
-    Invocation in{*this, source, parsed.user, line, {}};
-    in.steps.reserve(parsed.steps.size());
-    for (const cmd::Parsed::Step& s : parsed.steps)
+    // What stands before the command that runs: the redirects of /execute and what each does to the source
+    // (a ContextChain's modifiers, in their order). The command is given the nodes behind the last of them.
+    cmd::Source changed;
+    const cmd::Source* now = &source;
+    usize first = 0;
+    for (usize i = 0; i < parsed.steps.size(); ++i) {
+        const cmd::Chain chain = commands_.chain(parsed.steps[i].node);
+        if (chain == cmd::kChainNone) continue;
+        first = i + 1;
+        if (chain != cmd::kChainIn) continue;
+        // DimensionArgument.getDimension: "Unknown dimension '%s'", when the line runs.
+        const std::string& name = parsed.steps[i].value.text;
+        const u32 to = dimension_named(name);
+        if (to == kDimensionCount) {
+            command_failure(source, tr("argument.dimension.invalid").arg(name));
+            return false;
+        }
+        if (now == &source) {
+            changed = source;
+            now = &changed;
+        }
+        // CommandSourceStack.withLevel: the same level is no change; another moves where "~" is by what a
+        // block of the one is across in the other (DimensionType.getTeleportationScale), and not its height.
+        if (to == changed.dimension) continue;
+        const double scale = type_of(kDimensions[changed.dimension]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
+        changed.x *= scale;
+        changed.z *= scale;
+        changed.dimension = static_cast<u8>(to);
+    }
+    // A command runs in the game it is read in, and "in another dimension" is what few of them can do from
+    // here yet (docs/conventions/dimensions.md, step 7: commands reach across): the others are refused,
+    // in words of our own - never half done.
+    if (now->dimension != dimension_ && !reaches_across(parsed.run)) {
+        command_failure(source, Text::literal("Only /teleport reaches into another dimension yet"));
+        return false;
+    }
+    Invocation in{*this, *now, parsed.user, line, {}};
+    in.steps.reserve(parsed.steps.size() - first);
+    for (usize i = first; i < parsed.steps.size(); ++i) {
+        const cmd::Parsed::Step& s = parsed.steps[i];
         in.steps.push_back({std::string(commands_.node_name(s.node)), s.has_value ? &s.value : nullptr});
+    }
     parsed.run(in);
     return !in.failed;
 }
@@ -554,12 +623,32 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
         if (row != kNone && matches(row)) slots.push_back(ents_.slot[row]);
         return;
     }
+    // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": a selector that looks around a place
+    // looks in the source's level - which `execute in` may have made another dimension's, where nobody of this
+    // game is. (Commands::not_found says that it cannot look there, not that nobody is.)
+    if (sel.world_limited && source.dimension != dimension_) return;
     std::vector<u32>& rows = select_scratch_;
     rows.clear();
     // getResultLimit: an unordered search stops when it has enough.
     const u32 limit = sel.order == cmd::Selector::kArbitrary ? static_cast<u32>(sel.max_results) : ~0u;
-    for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
-        if (matches(row)) rows.push_back(row);
+    if (players && !sel.world_limited && np > 1) {
+        // "for (ServerPlayer player : sender.getServer().getPlayerList().getPlayers())": players that are looked for
+        // anywhere are found in the order of that list - who joined first, who came back from death as if it had
+        // joined then (Player::listed_ns) - which is not the order of a game's rows once somebody has left it or
+        // come to it from another dimension. (Those a place limits: the level's own players, in its order.)
+        std::vector<u32>& listed = select_order_;
+        listed.resize(np);
+        for (u32 row = 0; row < np; ++row) listed[row] = row;
+        std::sort(listed.begin(), listed.end(), [&](u32 a, u32 b) {
+            const u64 la = players_[a].listed_ns, lb = players_[b].listed_ns;
+            return la != lb ? la < lb : ents_.slot[a] < ents_.slot[b];
+        });
+        for (u32 i = 0; i < np && rows.size() < limit; ++i)
+            if (matches(listed[i])) rows.push_back(listed[i]);
+    } else {
+        for (u32 row = 0, n = players ? np : ents_.size(); row < n && rows.size() < limit; ++row)
+            if (matches(row)) rows.push_back(row);
+    }
     // sortAndLimit
     if (rows.size() > 1 && sel.order != cmd::Selector::kArbitrary) {
         if (sel.order == cmd::Selector::kRandom) {  // Collections.shuffle
@@ -595,13 +684,33 @@ void Game::look_at(u32 row, double x, double y, double z, u32 at_slot, bool at_e
             y = y + static_cast<double>(eyes);
         }
     }
-    const double xd = x - ents_.x[row];
-    const double yd = y - ents_.y[row];
-    const double zd = z - ents_.z[row];
+    // A player that the same command has just sent to another dimension (teleport_across) stands there, to
+    // vanilla, when it is turned: the angles are from where it will stand, and what its client is told of
+    // them follows what its arrival sends.
+    Departure* leaving = row < players_.size() ? departure_of(row) : nullptr;
+    const double xd = x - (leaving ? leaving->arrival.x : ents_.x[row]);
+    const double yd = y - (leaving ? leaving->arrival.y : ents_.y[row]);
+    const double zd = z - (leaving ? leaving->arrival.z : ents_.z[row]);
     const double sd = std::sqrt(xd * xd + zd * zd);
     // (setXRot: a pitch is kept within a quarter turn)
-    ents_.pitch[row] = std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
-    ents_.yaw[row] = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    const float pitch =
+        std::clamp(wrap_degrees(static_cast<float>(-(phys::mth_atan2(yd, sd) * 57.2957763671875))), -90.0f, 90.0f);
+    const float yaw = wrap_degrees(static_cast<float>(phys::mth_atan2(zd, xd) * 57.2957763671875) - 90.0f);
+    if (leaving) {
+        leaving->arrival.pitch = pitch, leaving->arrival.yaw = yaw;
+        // An entity that is no player has an id of this world's, which in the world it goes to is another
+        // entity's or nobody's: its client is told the place alone - what vanilla's client makes of an entity
+        // it does not know, which is what one in another dimension is to it. (A player's id is the server's.)
+        const u32 at = at_slot == kNone ? kNone : ents_.by_slot(at_slot);
+        if (at != kNone && at < players_.size())
+            write_packet(leaving->after, players_[row].threshold,
+                         cb::PlayerLookAt{0, x, y, z, true, ents_.net_id(at), at_eyes ? 1u : 0u});
+        else
+            write_packet(leaving->after, players_[row].threshold, cb::PlayerLookAt{0, x, y, z});
+        return;
+    }
+    ents_.pitch[row] = pitch;
+    ents_.yaw[row] = yaw;
     if (ents_.flags[row] & entity::flag::kLiving) ents_.head_yaw[row] = ents_.yaw[row];  // setYHeadRot
     if (row >= players_.size()) return;
     if (at_slot == kNone)
@@ -703,6 +812,36 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
             phys::set_on_ground(w, info.width, info.height, motion_of(row), mv.body, true);
         }
     }
+    return true;
+}
+
+// ServerPlayer.teleportTo(level, ...) as TeleportCommand.performTeleport calls it, into another dimension: what
+// of ServerPlayer.teleport is the side of the level it leaves. The player is marked, and goes when this loop
+// ends (server/travel.cpp); where it will be, how it will be turned and how it will move there is worked out
+// here, where its angles and its speed are (PositionMoveRotation.calculateAbsolute) - `relatives` holds no
+// part of the place (TeleportCommand.getRelatives: of another dimension, none). False: it does not go - it
+// has died (who is out of the level is no entity of it: "if (isRemoved()) return null"; who is dying goes
+// with vanilla and stays here), or is on its way already.
+bool Game::teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch) {
+    if (players_[pi].dead || (ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving)) return false;
+    Arrival a;
+    a.kind = Arrival::kExact;
+    a.x = x, a.y = y, a.z = z;
+    a.relatives = relatives;
+    a.told_yaw = wrap_degrees(relatives & kRelYRot ? yaw - ents_.yaw[pi] : yaw);
+    a.told_pitch = wrap_degrees(relatives & kRelXRot ? pitch - ents_.pitch[pi] : pitch);
+    a.yaw = (relatives & kRelYRot ? ents_.yaw[pi] : 0.0f) + a.told_yaw;
+    a.pitch = std::clamp((relatives & kRelXRot ? ents_.pitch[pi] : 0.0f) + a.told_pitch, -90.0f, 90.0f);
+    a.vx = relatives & kRelDeltaX ? ents_.vx[pi] : 0.0;
+    a.vz = relatives & kRelDeltaZ ? ents_.vz[pi] : 0.0;
+    // ...then performTeleport takes the fall out of it and puts it on the ground, as Game::teleport does.
+    a.vy = 0.0;
+    a.on_ground = true;
+    if (!mark_leaving(pi, dimension, a)) return false;
+    // ServerPlayer.teleportTo: who slept is up, and who looked through another's eyes looks through its own -
+    // before it is anywhere else.
+    if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
+    set_camera(pi, pi);
     return true;
 }
 
@@ -819,10 +958,16 @@ struct Game::Commands {
     // Nobody was found. One that is named and is in another dimension is not "not found": a
     // command does not reach there yet, which is said in words of our own (never half done).
     static bool not_found(Invocation& in, std::string_view name, const char* key) {
-        if (in.game.elsewhere(in.value(name)->selector))
+        const cmd::Selector& sel = in.value(name)->selector;
+        if (in.game.elsewhere(sel))
             return in.fail(Text::literal("That player is in another dimension, where commands do not reach yet"));
+        // ...and so is one that looks around a place in another dimension (`execute in`): who is there is
+        // not this game's to say.
+        if (sel.world_limited && !sel.current_entity && !sel.by_name && !sel.by_uuid && in.source.dimension != in.game.dimension_)
+            return in.fail(Text::literal("A selector that looks around a place does not reach into another dimension yet"));
         return in.fail(tr(key));
     }
+
     // EntitySelector.checkPermissions happens at parse time here (Registry::parse_argument).
     static bool entities(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getEntities
         in.game.select(in.value(name)->selector, in.source, false, slots);
@@ -1207,13 +1352,33 @@ struct Game::Commands {
             relatives |= (y.relative ? kRelYRot : 0u) | (x.relative ? kRelXRot : 0u);
         }
         Text first;
+        // "teleportToPos(source, targets, source.getLevel(), ...)": the level is the source's - which under
+        // `execute in` is another dimension. The targets are there a loop later
+        // (docs/conventions/dimensions.md); only players cross so far (step 6: entities), and nobody is sent
+        // into a dimension that does not tick - both said in words of our own, before anybody moves.
+        const u32 to = in.source.dimension;
+        const bool across = to != g.dimension_;
+        if (across) {
+            for (const u32 slot : slots)
+                if (g.ents_.by_slot(slot) >= g.players_.size())
+                    return in.fail(Text::literal("Only players can be sent to another dimension yet"));
+            if (g.game_stands(to)) return in.fail(Text::literal("That dimension does not tick: nobody is sent there"));
+            if (!spawnable(at[0], at[1], at[2])) return in.fail(tr("commands.teleport.invalidPosition"));
+            // TeleportCommand.getRelatives(destination, rotation, sameDimension = false): no part of the place is
+            // an offset; what was written with "~" still keeps the entity's speed along it.
+            relatives &= ~(kRelX | kRelY | kRelZ);
+        }
         for (const u32 slot : slots) {
             const u32 row = g.ents_.by_slot(slot);
-            if (!g.teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
-                            rotation ? pitch : g.ents_.pitch[row]))
-                return in.fail(tr("commands.teleport.invalidPosition"));
-            if (facing_entity || facing_location) g.look_at(row, look[0], look[1], look[2], facing, anchor && anchor->flag);
             if (slot == slots[0]) first = g.display_name(row);
+            if (across) {
+                g.teleport_across(row, to, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
+                                  rotation ? pitch : g.ents_.pitch[row]);
+            } else if (!g.teleport(row, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
+                                   rotation ? pitch : g.ents_.pitch[row])) {
+                return in.fail(tr("commands.teleport.invalidPosition"));
+            }
+            if (facing_entity || facing_location) g.look_at(row, look[0], look[1], look[2], facing, anchor && anchor->flag);
         }
         const std::string x = text::java_format_double(at[0]), y = text::java_format_double(at[1]),
                           z = text::java_format_double(at[2]);
@@ -1620,8 +1785,14 @@ struct Game::Commands {
     static i32 list(Invocation& in) {
         Game& g = in.game;
         const bool uuids = in.has("uuids");
-        // PlayerList.getPlayers: of every level - this game's, then the roster's rows of the others'.
-        std::vector<Text> each;
+        // PlayerList.getPlayers: of every level, in the order of that list - who joined first, and who came back from
+        // death as if it had joined then. This game's players, and the roster's rows of the others'.
+        struct Listed {
+            u64 since;
+            u32 seat;
+            Text name;
+        };
+        std::vector<Listed> listed;
         const auto shown = [&](const std::string& name, Uuid uuid) {
             if (uuids) return tr("commands.list.nameAndId").arg(Text::literal(name)).arg(text::uuid_string(uuid));
             return Text::literal(name)  // (Player.getDisplayName, as display_name makes it of one that is here)
@@ -1629,8 +1800,14 @@ struct Game::Commands {
                 .hover_entity("minecraft:player", uuid, Text::literal(name))
                 .insertion(name);
         };
-        for (const Player& p : g.players_) each.push_back(shown(p.name, p.uuid));
-        g.others_.each([&](const Roster::Row& row) { each.push_back(shown(row.name, row.uuid)); });
+        for (u32 pi = 0; pi < g.players_.size(); ++pi)
+            listed.push_back({g.players_[pi].listed_ns, g.ents_.slot[pi], shown(g.players_[pi].name, g.players_[pi].uuid)});
+        g.others_.each_seat(
+            [&](u32 seat, const Roster::Row& row) { listed.push_back({row.listed_ns, seat, shown(row.name, row.uuid)}); });
+        std::sort(listed.begin(), listed.end(),
+                  [](const Listed& a, const Listed& b) { return a.since != b.since ? a.since < b.since : a.seat < b.seat; });
+        std::vector<Text> each;
+        for (Listed& l : listed) each.push_back(std::move(l.name));
         const u32 n = static_cast<u32>(each.size());
         Text names;  // ComponentUtils.formatList: the one name, or all of them with grey commas between
         if (n == 1) names = std::move(each[0]);
@@ -2587,6 +2764,10 @@ struct Game::Commands {
     }
 };
 
+// The commands that do something of their own with a source whose dimension is another than this game's
+// (`execute in`): every other is refused there (run_command).
+bool Game::reaches_across(cmd::Handler run) { return run == &Commands::teleport_cmd; }
+
 // The commands in vanilla's own words: the nodes, their names and their order are those of
 // the classes in net.minecraft.server.commands (tools/vanilla/command_probe.py compares the
 // tree with reports/commands.json).
@@ -2606,6 +2787,11 @@ void Game::init_commands() {
     r.add(attribute + "modifier remove <id:attribute_modifier>", cmd::kGamemasters, &C::attribute_modifier_remove);
     r.add(attribute + "modifier value get <id:attribute_modifier> [<scale:double>]", cmd::kGamemasters,
           &C::attribute_modifier_value);
+    // ExecuteCommand: of its parts, the two that say where the command behind them runs. `run` goes on at the
+    // root, `in <dimension>` at `execute` again - with the source's level changed (Game::run_command). The others
+    // (as, at, if, store, ...) are refused in words of our own, there.
+    r.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
+    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
     r.add("clear [<targets:players> [<item:item_predicate> [<maxCount:int(0)>]]]", cmd::kGamemasters, &C::clear);
     // DataCommands: of merge, get, modify and remove, the one that only reads. Its targets in
     // the order of ALL_PROVIDERS.
@@ -2629,10 +2815,6 @@ void Game::init_commands() {
         cmd::kGamemasters, &C::effect_give);
     r.add("effect give <targets:entities> <effect:mob_effect> infinite [<amplifier:int(0,255)> [<hideParticles:bool>]]",
           cmd::kGamemasters, &C::effect_give);
-    // LocateCommand. A biome and a point of interest are named as vanilla names them, and refused.
-    r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
-    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_other);
-    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_other);
     r.add("me <action:message>", cmd::kAll, &C::me);
     r.add("experience add <target:players> <amount:int> [(points|levels)]", cmd::kGamemasters, &C::experience_add);
     r.add("experience set <target:players> <amount:int(0)> [(points|levels)]", cmd::kGamemasters, &C::experience_set);
@@ -2663,6 +2845,10 @@ void Game::init_commands() {
     r.add("kick <targets:players> [<reason:message>]", cmd::kAdmins, &C::kick);
     r.add("kill [<targets:entities>]", cmd::kGamemasters, &C::kill);
     r.add("list [uuids]", cmd::kAll, &C::list);
+    // LocateCommand. A biome and a point of interest are named as vanilla names them, and refused.
+    r.add("locate structure <structure:structure>", cmd::kGamemasters, &C::locate_structure);
+    r.add("locate biome <biome:biome_or_tag>", cmd::kGamemasters, &C::locate_other);
+    r.add("locate poi <poi:poi_or_tag>", cmd::kGamemasters, &C::locate_other);
     r.add("msg <targets:players> <message:message>", cmd::kAll, &C::msg);
     r.alias("tell", "msg", cmd::kAll);
     r.alias("w", "msg", cmd::kAll);

@@ -2,9 +2,11 @@
 // What crosses from one owner to another - docs/conventions/dimensions.md, "A connection has one
 // owner at a time" and "What crosses: a traveller".
 //
-// Today one thing crosses: a player that joins, from the hub - which every connection that reaches
-// play is handed to first - to its game. (An entity, and a player between two dimensions, come with
-// step 5 of that file.)
+// Two things cross: a player that joins, from the hub - which every connection that reaches play is
+// handed to first - to its game; and a player that goes from one dimension to another, from its game
+// to that dimension's (server/travel.cpp). The second goes through the hub's hands too: the hub
+// writes the roster, and whatever is said about a player reaches every game in the order the hub
+// heard it. (An entity comes with step 6 of that file.)
 //
 // The order of a handover:
 //   the old owner   posts OutKind::Route after the last byte it will ever send the connection, and
@@ -64,7 +66,35 @@ struct Strays {
     }
 };
 
-// A player on its way from one owner to the next (MailKind::kArrival).
+// How a traveller comes ("Arriving"): a kind and some numbers - never a place that needs a look at
+// the world it goes to, which only the game there can take.
+struct Arrival {
+    enum Kind : u8 {
+        kSaved,  // a join: where its file says, or where a newcomer stands
+        kExact,  // a place and a facing: `execute in <dimension> run tp`
+        // It died and asks to come back: at its respawn place, which is in the dimension it goes to - or, where
+        // that is none, at the world's spawn there.
+        kRespawn,
+        // ...sent on from the dimension its respawn place was in and is no more: at the world's spawn, and it is
+        // told that its bed was missing.
+        kSpawn,
+    };
+    u8 kind = kSaved;
+    // ---- kExact. Where it is, how it is turned and how it moves when it is there - the server's side of
+    // ServerGamePacketListenerImpl.teleport (PositionMoveRotation.calculateAbsolute) and of what
+    // TeleportCommand.performTeleport does behind it, worked out where it left: nothing of it needs the world ...
+    bool on_ground = false;
+    double x = 0, y = 0, z = 0;
+    float yaw = 0, pitch = 0;
+    double vx = 0, vy = 0, vz = 0;
+    // ...and what its client is told of that (player_position): the rotation as the transition has it, and
+    // which parts are offsets from the client's own (Relative: the rotation's and the velocity's - a place in
+    // another dimension is never one).
+    float told_yaw = 0, told_pitch = 0;
+    u32 relatives = 0;
+};
+
+// A player on its way from one owner to the next (MailKind::kTravel to the hub, kArrival from it).
 struct Traveller final : Parcel {
     // ---- its connection: which, the seat the hub gave it (its slot in every entity table, and the id
     // its client is told), and the cipher of its outbound stream as the last owner left it.
@@ -80,6 +110,34 @@ struct Traveller final : Parcel {
     // never was a player here, and whoever takes it lets go of its slot.
     Strays strays;
     bool closed = false;
+    // ---- of one that was a player in another game (`session`; a join has none): how it comes, the player as
+    // it was there - the game's own to read (Game::Crossing): nobody else looks into it - and what its client is
+    // to have behind what its arrival sends: framed packets (a look-at, the answer of the command that sent it:
+    // every connection has one compression threshold, so a frame is the same bytes wherever it was made).
+    // Its file is then what it was when it left - its body, as a file keeps one - and what is written if it
+    // cannot arrive (the server stops): it never left.
+    Arrival arrival;
+    std::unique_ptr<Parcel> session;
+    // (...and what its menus told it as they were taken away where it left: vanilla sends that behind `respawn`
+    // and before the position, which is where the game it arrives in puts it.)
+    std::vector<u8> before_position;
+    std::vector<u8> after;
+    // The tab list as its client has it - who the game it left had told it is on the server, each by its seat
+    // and with its game mode. The game it arrives in tells it what differs from its own: who came or went, in a
+    // dimension the other had not heard of yet.
+    struct Listed {
+        u32 seat;
+        Uuid uuid;
+        u8 mode;
+    };
+    std::vector<Listed> tab;
+    // The hub, as it hands a player on: how many records of what everyone hears it had read of the game the
+    // player goes to. What that game said behind them, it said to its own players before this one was one -
+    // and says to this one as it arrives (Game::arrive).
+    u32 hub_read = 0;
+    // (The game it arrives in: how much of what it owes those who arrive in this loop - what everyone hears,
+    // read behind their arrival and before they were made players - had been read when this one came.)
+    u32 owed_from = 0;
 };
 
 // The new owner's side: the connections it was routed and holds no player of yet.

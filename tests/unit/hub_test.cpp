@@ -443,6 +443,38 @@ TEST(Hub, StopIsToldToEveryGameAndTheHubIsDoneWhenAllHaveStopped) {
     EXPECT_TRUE(rig.hub->done());
 }
 
+// The server stops in two steps. Every game leaves its loop and says so - behind whoever it was sending
+// on to another dimension - and only when all have does the hub say its last word: no traveller is
+// handed to a game behind that, so a game that has read it knows of everyone who was ever on its way.
+TEST(Hub, TheLastWordFollowsWhenEveryGameHasLeftItsLoop) {
+    Rig rig;
+    rig.one.send(kHub, MailKind::kStopAsked);
+    rig.pass();
+    for (Mail::Box* game : {&rig.one, &rig.two}) {
+        const std::vector<Got> got = read_mail(*game);
+        ASSERT_EQ(got.size(), 1u);
+        EXPECT_EQ(got[0].kind, MailKind::kStop);
+    }
+    rig.one.send(kHub, MailKind::kQuiet);
+    rig.pass();
+    EXPECT_TRUE(read_mail(rig.one).empty());  // (the other still ticks: it may yet send somebody here)
+    EXPECT_TRUE(read_mail(rig.two).empty());
+    rig.two.send(kHub, MailKind::kQuiet);
+    rig.pass();
+    for (Mail::Box* game : {&rig.one, &rig.two}) {
+        const std::vector<Got> got = read_mail(*game);
+        ASSERT_EQ(got.size(), 1u);
+        EXPECT_EQ(got[0].kind, MailKind::kLast);
+    }
+    rig.pass();
+    EXPECT_TRUE(read_mail(rig.one).empty());  // said once
+    EXPECT_FALSE(rig.hub->done());
+    rig.one.send(kHub, MailKind::kStopped);
+    rig.two.send(kHub, MailKind::kStopped);
+    rig.pass();
+    EXPECT_TRUE(rig.hub->done());
+}
+
 // A game that waits to be led reads that the server stops: it is begun for it, due or not.
 TEST(Hub, AGameThatWaitsIsBegunToReadThatTheServerStops) {
     Rig rig;
@@ -762,7 +794,7 @@ struct Server {
     // A game's next mail, waited for (five seconds at most): the first game's, or `owner`'s.
     bool next(Got& out, u32 owner = kGame) {
         Mail::Box& box = mail.box(owner);
-        std::vector<Got>& waiting = owner == kGame ? pending : pending_other;
+        std::vector<Got>& waiting = owner == kGame ? pending : owner == 2 ? pending_other : pending_third;
         const u64 until = base::now_ns() + 5 * base::kNsPerSec;
         for (;;) {
             if (!waiting.empty()) {
@@ -789,7 +821,7 @@ struct Server {
         }
         return false;
     }
-    std::vector<Got> pending, pending_other;
+    std::vector<Got> pending, pending_other, pending_third;
 };
 
 std::vector<u8> login(Uuid uuid, std::string_view name) {
@@ -1049,6 +1081,259 @@ TEST(HubJoins, TheRosterIsToldToTheOtherGames) {
     EXPECT_EQ(roster.count(), 0u);
     EXPECT_FALSE(roster.hear(w, {}));     // (nobody: told once)
     EXPECT_TRUE(server.pending.empty());  // the game that reported hears none of it back
+}
+
+// ---------------------------------------------------------------------------- who crosses
+
+// A player goes from one dimension to another: the game it leaves mails the traveller to the hub, the
+// hub's roster says from then on that the other game has it, that game is handed the traveller - behind
+// the player's row, which it has had since the player joined - and a game that neither had it nor gets
+// it hears that it moved. What is for the player afterwards goes to the game that has it.
+TEST(HubJoins, ATravellerIsHandedOnAndTheRosterFollowsIt) {
+    Server server(4, 3);
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    std::unique_ptr<Traveller> t = server.arrival();
+    ASSERT_TRUE(t);
+    const u32 seat = t->seat;
+    const ConnId conn = t->conn;
+    RosterWord arrived{};
+    arrived.what = RosterWord::kArrived, arrived.mode = 1, arrived.seat = seat, arrived.name_len = 5;
+    arrived.uuid_hi = kAlice.hi, arrived.uuid_lo = kAlice.lo;
+    const std::string tail = "alicep";
+    server.game.send_as(kHub, MailKind::kRoster, arrived, {reinterpret_cast<const u8*>(tail.data()), tail.size()});
+    server.game.flush();
+    Got got;
+    Roster third(4);  // the end's copy of the roster
+    for (const u32 game : {2u, 3u}) {
+        ASSERT_TRUE(server.next(got, game));
+        ASSERT_EQ(got.kind, MailKind::kRoster);
+        RosterWord w;
+        std::memcpy(&w, got.bytes.data(), sizeof w);
+        EXPECT_EQ(w.what, RosterWord::kArrived);
+        if (game == 3) {
+            ASSERT_TRUE(third.hear(w, std::span<const u8>(got.bytes).subspan(sizeof w)));
+        }
+    }
+    EXPECT_EQ(third.row(seat)->dimension, 0);
+    // A game sends a player on as Game::leave does: the Route, and the traveller when the reactor has said that
+    // the connection is the other game's (its Routed, to the game that gave it up first).
+    const auto routed = [&](u32 owner) {
+        Record rec;
+        while (server.net.next(owner, rec))
+            if (rec.h.kind == net::InKind::Routed && rec.h.slot == conn.slot) return true;
+        return false;
+    };
+    ASSERT_TRUE(routed(kGame));  // (the hub's handover)
+
+    // ---- the overworld sends it on to the nether.
+    server.net.post(kGame, {conn.slot, conn.gen, net::OutKind::Route, 2, nullptr});
+    ASSERT_TRUE(routed(kGame));
+    server.game.send_as(kHub, MailKind::kTravel, Travel{2, 0, 0}, {}, std::move(t));
+    server.game.flush();
+    std::unique_ptr<Traveller> there = server.arrival(2);
+    ASSERT_TRUE(there);
+    EXPECT_EQ(there->seat, seat);
+    EXPECT_TRUE(there->conn == conn);
+    ASSERT_TRUE(server.next(got, 3));
+    ASSERT_EQ(got.kind, MailKind::kRoster);
+    RosterWord moved;
+    ASSERT_EQ(got.bytes.size(), sizeof moved);
+    std::memcpy(&moved, got.bytes.data(), sizeof moved);
+    EXPECT_EQ(moved.what, RosterWord::kMoved);
+    EXPECT_EQ(moved.seat, seat);
+    EXPECT_EQ(moved.dimension, 1);
+    ASSERT_TRUE(third.hear(moved, {}));
+    EXPECT_EQ(third.row(seat)->dimension, 1);
+    EXPECT_EQ(third.count(), 1u);
+    EXPECT_EQ(server.online.load(), 1u);  // nobody left, nobody joined
+
+    // ---- somebody logs in under its profile: the kick is the nether's to carry out.
+    Client second(server.net.r().port());
+    second.send(login(kAlice, "alice"));
+    ASSERT_TRUE(server.next(got, 2));
+    ASSERT_EQ(got.kind, MailKind::kKick);
+    Kick kick;
+    std::memcpy(&kick, got.bytes.data(), sizeof kick);
+    EXPECT_TRUE(kick.conn == conn);
+    // ...and the nether had sent it on to the end in that very loop: it gives the kick back behind the
+    // traveller, and the hub - whose roster the traveller has just changed - addresses it anew.
+    const std::vector<u8> record = got.bytes;
+    ASSERT_TRUE(routed(2));
+    server.net.post(2, {conn.slot, conn.gen, net::OutKind::Route, 3, nullptr});
+    ASSERT_TRUE(routed(2));
+    server.mail.box(2).send_as(kHub, MailKind::kTravel, Travel{3, 0, 0}, {}, std::move(there));
+    server.mail.box(2).send(kHub, MailKind::kKick, record);
+    server.mail.box(2).flush();
+    there = server.arrival(3);
+    ASSERT_TRUE(there);
+    ASSERT_TRUE(server.next(got, 3));
+    ASSERT_EQ(got.kind, MailKind::kKick);
+    EXPECT_EQ(got.bytes, record);
+    // The overworld, which neither has it nor gets it, heard that it moved; nothing else.
+    ASSERT_TRUE(server.next(got));
+    ASSERT_EQ(got.kind, MailKind::kRoster);
+    std::memcpy(&moved, got.bytes.data(), sizeof moved);
+    EXPECT_EQ(moved.what, RosterWord::kMoved);
+    EXPECT_EQ(moved.dimension, 2);
+    EXPECT_TRUE(server.pending.empty());
+
+    // ---- the end puts it out: the others are told that it is gone, and the newcomer has its seat.
+    server.net.post(3, {conn.slot, conn.gen, net::OutKind::SendClose, 0, nullptr});
+    server.mail.box(3).send_as(kHub, MailKind::kLeft, Left{seat, conn});
+    server.mail.box(3).flush();
+    for (const u32 game : {1u, 2u}) {
+        ASSERT_TRUE(server.next(got, game));
+        ASSERT_EQ(got.kind, MailKind::kRoster);
+        RosterWord gone;
+        std::memcpy(&gone, got.bytes.data(), sizeof gone);
+        EXPECT_EQ(gone.what, RosterWord::kGone);
+        EXPECT_EQ(gone.seat, seat);
+    }
+    const std::unique_ptr<Traveller> again = server.arrival();  // (no file was kept: a newcomer, in the overworld)
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->seat, seat);
+    EXPECT_FALSE(again->conn == conn);
+}
+
+// What the server is told while a player is between two games, the player hears once: from the game it left
+// as long as it was there, from the game it goes to once it is a player there - and what lies between from
+// the hub, which says it to the player alone, behind its arrival. Which records those are, the counts say:
+// how many the game it left had read and said when the player left it.
+TEST(HubJoins, WhatWasSaidWhileAPlayerWasOnItsWayIsSaidToIt) {
+    Server server(4, 3);
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    std::unique_ptr<Traveller> t = server.arrival();
+    ASSERT_TRUE(t);
+    const u32 seat = t->seat;
+    const ConnId conn = t->conn;
+    const auto tell = [&](u32 from, std::string_view frame) {
+        server.mail.box(from).send_as(kHub, MailKind::kTell, Tell{Tell::kEveryone},
+                                      {reinterpret_cast<const u8*>(frame.data()), frame.size()});
+        server.mail.box(from).flush();
+    };
+    // What a game is mailed next: its kind, and the frame of a kTell - of a kFor, of the kTell it holds.
+    struct Heard {
+        MailKind kind;
+        std::string frame;
+        bool operator==(const Heard&) const = default;
+    };
+    const auto next = [&](u32 game) -> Heard {
+        Got got;
+        if (!server.next(got, game)) return {MailKind::kStopped, "nothing"};
+        std::span<const u8> bytes = got.bytes;
+        if (got.kind == MailKind::kFor) {
+            For f;
+            std::memcpy(&f, bytes.data(), sizeof f);
+            EXPECT_EQ(f.seat, seat);
+            EXPECT_TRUE(f.conn == conn);
+            EXPECT_EQ(static_cast<MailKind>(f.kind), MailKind::kTell);
+            bytes = bytes.subspan(sizeof f);
+        } else if (got.kind != MailKind::kTell) {
+            if (got.kind == MailKind::kArrival) t.reset(static_cast<Traveller*>(got.parcel.release()));
+            return {got.kind, ""};
+        }
+        return {got.kind, std::string(bytes.begin() + sizeof(Tell), bytes.end())};
+    };
+    const Heard arrival{MailKind::kArrival, ""};
+    const auto told = [](std::string_view frame) { return Heard{MailKind::kTell, std::string(frame)}; };
+    const auto to_it = [](std::string_view frame) { return Heard{MailKind::kFor, std::string(frame)}; };
+
+    // The nether says two things. The overworld has read the first when alice leaves it, and not the second.
+    tell(2, "one");
+    tell(2, "two");
+    EXPECT_EQ(next(1), told("one"));
+    EXPECT_EQ(next(1), told("two"));
+    EXPECT_EQ(next(3), told("one"));
+    EXPECT_EQ(next(3), told("two"));
+    // ...and the overworld says a thing itself after she left, before it mails her: she heard none of its own.
+    tell(1, "three");
+    server.game.send_as(kHub, MailKind::kTravel, Travel{3, 1, 0}, {}, std::move(t));
+    server.game.flush();
+    EXPECT_EQ(next(3), told("three"));
+    EXPECT_EQ(next(3), arrival);
+    ASSERT_TRUE(t);
+    EXPECT_EQ(t->hub_read, 0u);        // (the end has said nothing the hub has read: what it said, it says to her itself)
+    EXPECT_EQ(next(3), to_it("two"));  // in the order the hub heard them
+    EXPECT_EQ(next(3), to_it("three"));
+    EXPECT_EQ(next(2), told("three"));
+    tell(3, "four");
+    tell(3, "five");
+    for (const u32 game : {1u, 2u}) {
+        EXPECT_EQ(next(game), told("four"));
+        EXPECT_EQ(next(game), told("five"));
+    }
+
+    // She goes on to the nether, having heard everything the end has read and said: nothing is said again -
+    // and the nether is told how much of what it said the hub had read (two things), to say her the rest.
+    // What the hub had for her in the end and the end read when she had left comes back, and follows her.
+    For f{seat, conn, static_cast<u32>(MailKind::kTell)};
+    std::vector<u8> late(sizeof f + sizeof(Tell) + 4);
+    std::memcpy(late.data(), &f, sizeof f);
+    late[sizeof f] = Tell::kEveryone;
+    std::memcpy(late.data() + sizeof f + sizeof(Tell), "late", 4);
+    server.mail.box(3).send_as(kHub, MailKind::kTravel, Travel{2, 3, 2}, {}, std::move(t));
+    server.mail.box(3).send(kHub, MailKind::kFor, late);
+    server.mail.box(3).flush();
+    EXPECT_EQ(next(2), arrival);
+    ASSERT_TRUE(t);
+    EXPECT_EQ(t->hub_read, 2u);
+    EXPECT_EQ(next(2), to_it("late"));
+    Got got;
+    // A setting is what everyone hears too, the game that changed it included: the overworld changes one and
+    // says a thing; the nether has read neither when it sends her back to the overworld.
+    server.game.send(kHub, MailKind::kSet, setting(Setting::kDifficulty, 1, i64{3}));
+    tell(1, "six");
+    for (const u32 game : {1u, 2u, 3u}) EXPECT_EQ(next(game), Heard({MailKind::kSet, ""})) << game;
+    EXPECT_EQ(next(2), told("six"));
+    EXPECT_EQ(next(3), told("six"));
+    server.mail.box(2).send_as(kHub, MailKind::kTravel, Travel{1, 3, 2}, {}, std::move(t));  // ("three", "four", "five")
+    server.mail.box(2).flush();
+    EXPECT_EQ(next(1), arrival);
+    ASSERT_TRUE(t);
+    EXPECT_EQ(t->hub_read, 3u);  // (the overworld: "three", the setting, "six")
+    ASSERT_TRUE(server.next(got));
+    ASSERT_EQ(got.kind, MailKind::kFor);
+    std::memcpy(&f, got.bytes.data(), sizeof f);
+    EXPECT_EQ(static_cast<MailKind>(f.kind), MailKind::kSet);
+    EXPECT_EQ(next(1), to_it("six"));
+    // She leaves the server: nothing more is said to her.
+    server.game.send_as(kHub, MailKind::kLeft, Left{seat, conn});
+    tell(1, "seven");
+    EXPECT_EQ(next(2), told("seven"));
+    EXPECT_EQ(next(3), told("seven"));
+    EXPECT_TRUE(read_mail(server.mail.box(1)).empty());
+}
+
+// A traveller that the roster does not know - of a seat that is nobody's, from a game that does not
+// have the player, to a game there is none of, to the game it comes from - is a bug of the game that
+// sent it: the hub hands it to nobody and its roster stays as it was.
+TEST(HubJoins, ATravellerTheRosterDoesNotKnowIsDropped) {
+    Server server(4, 3);
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    const std::unique_ptr<Traveller> t = server.arrival();
+    ASSERT_TRUE(t);
+    const auto send_on = [&](u32 from, u32 to, u32 seat) {
+        auto copy = std::make_unique<Traveller>();
+        copy->seat = seat;
+        copy->conn = t->conn;
+        server.mail.box(from).send_as(kHub, MailKind::kTravel, Travel{to, 0, 0}, {}, std::move(copy));
+        server.mail.box(from).flush();
+    };
+    send_on(2, 3, t->seat);      // the nether does not have it
+    send_on(1, 1, t->seat);      // to itself
+    send_on(1, 4, t->seat);      // there is no fourth game
+    send_on(1, 0, t->seat);      // the hub is no game
+    send_on(1, 2, t->seat + 1);  // nobody sits there
+    // ...and then a word that does arrive, behind all of them: nothing else was handed to anybody.
+    server.game.send_as(kHub, MailKind::kLeft, Left{t->seat, t->conn});
+    server.game.flush();
+    for (u32 tries = 0; tries < 5000 && server.online.load() != 0; ++tries)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(server.online.load(), 0u);
+    for (const u32 game : {1u, 2u, 3u}) EXPECT_TRUE(read_mail(server.mail.box(game)).empty()) << game;
 }
 
 #endif  // !_WIN32

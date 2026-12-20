@@ -77,9 +77,10 @@ void Game::find_spawn() {
 // nothing stands there.
 void Game::place_spawn() {
     const i32 sx = world_spawn_.has ? world_spawn_.pos[0] : 8, sz = world_spawn_.has ? world_spawn_.pos[2] : 8;
-    // The world's spawn is a place in one dimension. A game of another has no use for it but one
-    // that ends with step 5 of docs/conventions/dimensions.md - who dies here comes back here, for
-    // nobody crosses yet - and reads no chunk for that: the same column, at the spawn's own height.
+    // The world's spawn is a place in one dimension: who is new, and who comes back without a place of
+    // its own, is that dimension's game's (Hub::game_of, Game::respawn). A game of another has one use
+    // for it - a player whose file names this dimension and cannot be read begins anew here - and reads
+    // no chunk for that: the same column, at the spawn's own height.
     if (world_spawn_.dimension != dimension_) {
         spawn_[0] = sx + 0.5, spawn_[1] = world_spawn_.has ? world_spawn_.pos[1] : generator_.spawn_height(),
         spawn_[2] = sz + 0.5;
@@ -201,6 +202,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     border_.reserve(s.max_players);
     for (auto& r : reactors_) slot_to_player_.emplace_back(r->max_conns(), kNone);
     touched_.assign(reactors_.size(), 0);
+    carry_.resize(reactors_.size());
     // The same for every client: the recipe property sets (mcgen), framed once.
     frame_raw(recipes_frame_, s.compression_threshold, {gen::kUpdateRecipesBlob, sizeof gen::kUpdateRecipesBlob});
     init_titles();
@@ -256,6 +258,7 @@ void Game::run() {
         // change acks, the player's own tick), the console, and one flush per player at the end.
         entities_ticked_ = false;
         tick_ms_ = t0 / base::kNsPerMs;
+        watch_games();
         pump_chunks(t0);  // the chunks the workers have ready enter the world
         read_mail();
         if (UNLIKELY(hub_stop_)) break;  // the server stops: a signal, or `/stop` in another game
@@ -263,7 +266,12 @@ void Game::run() {
         // Who the hub handed over become players where those whose files had come did: behind this
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
+        if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
+        // Who asked to come back and could not yet asks again where its client_command was read - among the
+        // packets, before the level ticks (PlayerList.respawn: what the tracker then says of the new player comes
+        // before what its own tick does).
+        if (UNLIKELY(respawn_waits_)) run_waiting_respawns();
         if (UNLIKELY(!suggestion_requests_.empty())) answer_suggestions();
         if (UNLIKELY(!world_.to_spawn().empty())) spawn_pending_chunks();  // (ChunkStatus.SPAWN, of a chunk that is lit)
         if (UNLIKELY(!world_.to_post_process().empty())) post_process_chunks();
@@ -294,22 +302,7 @@ void Game::run() {
         broadcast_changes();
         tend_chunks();  // ChunkMap.tick: what nobody needs is saved and leaves (the change lists are empty here)
         const u64 t1 = base::now_ns();
-        pending_views_.resize(players_.size());
-        u32 cameras_away = 0;
-        for (u32 pi = 0; pi < players_.size(); ++pi) {
-            const ChunkSender& cs = senders_[pi];
-            pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
-            cameras_away |= ents_.flags[pi] & entity::flag::kCameraAway;
-        }
-        tracker_.set_pending_chunks(pending_views_.data());
-        // Who looks through whom, for the tracker - which tells such a one of an entity's
-        // attributes what the entity's own client is told. Looked up only while somebody does.
-        if (UNLIKELY(cameras_away)) {
-            camera_rows_.resize(players_.size());
-            for (u32 pi = 0; pi < players_.size(); ++pi)
-                camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? kNone : ents_.resolve(players_[pi].camera);
-        }
-        tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
+        prepare_tracker();
         update_dirty_effects();  // LivingEntity.updateDataBeforeSync: what effects show, as the tracker is about to send
         tracker_.tick(out_.data());
         if (UNLIKELY(!entity_sounds_.empty())) send_entity_sounds();  // (of what the tracker has just shown)
@@ -360,10 +353,16 @@ void Game::run() {
             for (u32 pi = 0; pi < players_.size(); ++pi) send_commands(pi);
             commands_sent_ = commands_.version();
         }
+        // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
+        // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
+        if (UNLIKELY(!departures_.empty())) leave_marked();
         send_chunks();  // MinecraftServer.tickChildren ends with "send chunks"
         workers_.kick();
         const u64 t2 = base::now_ns();
         sent_bytes += flush();
+        // ...and when the reactor has said so, the hub is handed the rest of each (the reactors were woken by
+        // the flush: as a rule no wait at all).
+        if (UNLIKELY(!departed_.empty())) finish_departures();
         const u64 t3 = base::now_ns();
         flush_ns += t3 - t2;
         const u64 took = t3 - t0;
@@ -435,13 +434,37 @@ void Game::run() {
 // asks for - a player joins behind the loop's packets, the console's lines run after the
 // connections' tick. A loop the hub began reads what was mailed before it began and no more
 // (server/mail.hpp); one this game began by itself reads everything there is.
+// What the tracker reads of the players beside the entity table, as of now: which chunks each still waits
+// for, and who looks through whom.
+void Game::prepare_tracker() {
+    pending_views_.resize(players_.size());
+    u32 cameras_away = 0;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        const ChunkSender& cs = senders_[pi];
+        pending_views_[pi] = {cs.bits, cs.x0, cs.z0, cs.side, cs.pending};
+        cameras_away |= ents_.flags[pi] & entity::flag::kCameraAway;
+    }
+    tracker_.set_pending_chunks(pending_views_.data());
+    // Who looks through whom, for the tracker - which tells such a one of an entity's
+    // attributes what the entity's own client is told. Looked up only while somebody does.
+    if (UNLIKELY(cameras_away)) {
+        camera_rows_.resize(players_.size());
+        for (u32 pi = 0; pi < players_.size(); ++pi)
+            camera_rows_[pi] = players_[pi].camera == Player::kNoCamera ? kNone : ents_.resolve(players_[pi].camera);
+    }
+    tracker_.set_cameras(cameras_away ? camera_rows_.data() : nullptr);
+}
+
 void Game::read_mail() {
     box_.read(kHub, led_ ? begun_ : Mail::kEverything,
               [&](MailKind kind, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel) {
                   switch (kind) {
                       case MailKind::kArrival:
-                          if (parcel) arrivals_.emplace_back(static_cast<Traveller*>(parcel.release()));
+                          if (!parcel) break;
+                          arrivals_.emplace_back(static_cast<Traveller*>(parcel.release()));
+                          arrivals_.back()->owed_from = static_cast<u32>(owed_.size());
                           break;
+                      case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
                       case MailKind::kConsole:
                           console_lines_.emplace_back(reinterpret_cast<const char*>(bytes.data()), bytes.size());
                           break;
@@ -453,12 +476,25 @@ void Game::read_mail() {
                                                                        bytes.size() - sizeof kick)});
                           break;
                       }
-                      case MailKind::kSet: hear_setting(bytes); break;
-                      case MailKind::kTell: hear_tell(bytes); break;
-                      case MailKind::kChat: hear_chat(bytes); break;
+                      // What everyone hears: counted (heard_), said to this game's players - and owed to whoever
+                      // this very mail has brought from another dimension and is no player yet (admit_arrivals):
+                      // the hub passed it on behind that arrival, so the game it left never said it to it.
+                      case MailKind::kSet:
+                      case MailKind::kTell:
+                      case MailKind::kChat:
+                          ++heard_;
+                          if (kind == MailKind::kSet)
+                              hear_setting(bytes);
+                          else if (kind == MailKind::kTell)
+                              hear_tell(bytes);
+                          else
+                              hear_chat(bytes);
+                          if (UNLIKELY(!arrivals_.empty())) owed_.push_back({kind, {bytes.begin(), bytes.end()}});
+                          break;
                       case MailKind::kRoster: hear_roster(bytes); break;
                       case MailKind::kClockSync: hear_clocks(bytes); break;
                       case MailKind::kStop: hub_stop_ = true; break;
+                      case MailKind::kLast: hub_last_ = true; break;
                       default: break;
                   }
               });
@@ -498,18 +534,29 @@ void Game::await_begin(u64 due_ns) {
     box_.set_loop(begun_);  // (what this game mails from here on is this loop's)
 }
 
-// The server stops - `/stop` was run here, which the hub is told now, or the hub has said so.
-// Whoever the hub was handing over when it heard is this game's all the same: the hub says when
-// nobody more comes (MailKind::kStop, its last word), and who came is turned away.
+// The server stops - `/stop` was run here, which the hub is told now, or the hub has said so. This game has
+// left its loop: it sends nobody on any more, and says so (kQuiet) when whoever it had sent on is mailed. Who
+// is handed over to it from here on is its all the same - somebody who joined as the hub heard of the stop,
+// somebody another game sent on in its last loop: the hub says when nobody more comes (MailKind::kLast, its
+// last word, when every game is quiet), and who came is turned away - with what is kept of it, which the hub
+// writes: nobody is lost between two dimensions.
 void Game::stop_with_the_hub() {
+    // (Who was marked to leave when this loop ended has left; who was marked in a loop that did not end stays,
+    // and is put out with the others.)
+    departures_.clear();
+    while (UNLIKELY(!departed_.empty())) {
+        finish_departures();
+        if (!departed_.empty()) std::this_thread::yield();
+    }
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
+    box_.send(kHub, MailKind::kQuiet);
     box_.flush();
     led_ = false;  // (everything is read)
     base::Bell& bell = box_.bell();
     for (;;) {
         const u32 seen = bell.seen();
         read_mail();
-        if (hub_stop_) break;
+        if (hub_last_) break;
         bell.sleep(seen, 50 * base::kNsPerMs);
     }
     for (const auto& t : arrivals_) turn_away(*t, "Server closed");
@@ -521,32 +568,56 @@ void Game::drain(u32 ri) {
     base::ByteBuf* b;
     while (r.recycled(owner_).pop(b)) pool_.put(b);
 
+    // What the last loop's end read ahead of this ring, on its way to a Routed (finish_departures): first, so
+    // that every connection's records are acted on in the order they came.
+    if (UNLIKELY(!carry_[ri].empty())) {
+        std::vector<u8> ahead;
+        ahead.swap(carry_[ri]);
+        for (usize at = 0; at + sizeof(u32) <= ahead.size();) {
+            u32 n;
+            std::memcpy(&n, ahead.data() + at, sizeof n);
+            at += sizeof n;
+            InHeader h;
+            std::memcpy(&h, ahead.data() + at, sizeof h);
+            on_record(ri, h, ahead.data() + at + sizeof h, n - static_cast<u32>(sizeof h));
+            at += n;
+        }
+    }
     base::SpscBytes& in = r.inbound(owner_);
     const u8* rec;
     u32 n;
     while (in.front(rec, n)) {
         InHeader h;
         std::memcpy(&h, rec, sizeof h);
-        const u8* payload = rec + sizeof h;
-        const u32 plen = n - static_cast<u32>(sizeof h);
-        if (LIKELY(h.kind == InKind::Packet)) {
-            const u32 pi = slot_to_player_[ri][h.slot];
-            if (LIKELY(pi != kNone && players_[pi].gen == h.gen)) {
-                on_packet(pi, payload, plen);
-            } else if (UNLIKELY(!routed_.none()) && routed_.packet({ri, h.slot, h.gen}, payload, plen) == Routed::Kept::kFull) {
-                // Nobody's - a player that was put out - or of one on its way here, for whom it is
-                // kept: and one that sends more than is kept is closed, as one that fills a ring is.
-                LOG_WARN("a connection sent too much before its player was here: it is closed");
-                post(ri, {h.slot, h.gen, OutKind::SendClose, 0, nullptr});
-            }
-        } else if (h.kind == InKind::Routed) {
-            routed_.begin({ri, h.slot, h.gen});  // the connection is this game's: its player follows by mail, or is here
-        } else if (h.kind == InKind::Leave) {
-            on_leave(ri, h);
-        }
+        on_record(ri, h, rec + sizeof h, n - static_cast<u32>(sizeof h));
         in.pop(n);
     }
     in.release();
+}
+
+// One record of a reactor's port: a packet of a player of this game's, or what a connection does that changes
+// hands - towards this game (routed_: its player follows by mail) or away from it (departed_).
+void Game::on_record(u32 ri, const InHeader& h, const u8* payload, u32 plen) {
+    if (LIKELY(h.kind == InKind::Packet)) {
+        const u32 pi = slot_to_player_[ri][h.slot];
+        if (LIKELY(pi != kNone && players_[pi].gen == h.gen)) {
+            take_packet(pi, payload, plen);
+        } else if (UNLIKELY(!departed_.empty()) && departed_record(ri, h, payload, plen)) {
+            // Of one that has left for another dimension: it goes along, and is run where it arrives.
+        } else if (UNLIKELY(!routed_.none()) && routed_.packet({ri, h.slot, h.gen}, payload, plen) == Routed::Kept::kFull) {
+            // Nobody's - a player that was put out - or of one on its way here, for whom it is
+            // kept: and one that sends more than is kept is closed, as one that fills a ring is.
+            LOG_WARN("a connection sent too much before its player was here: it is closed");
+            post(ri, {h.slot, h.gen, OutKind::SendClose, 0, nullptr});
+        }
+    } else if (h.kind == InKind::Routed) {
+        // The reactor's word of a handover: of one that left here (its traveller may be mailed), or the
+        // connection is this game's - its player follows by mail, or is here.
+        if (LIKELY(departed_.empty()) || !departed_record(ri, h, payload, plen)) routed_.begin({ri, h.slot, h.gen});
+    } else if (h.kind == InKind::Leave) {
+        if (UNLIKELY(!departed_.empty()) && departed_record(ri, h, payload, plen)) return;  // (the game it goes to lets go of it)
+        on_leave(ri, h);
+    }
 }
 
 u64 Game::flush() {
@@ -592,17 +663,42 @@ void Game::turn_away(const Traveller& t, std::string_view reason) {
         b->tag = net::buf_tag(owner_);
     }
     post(t.conn.reactor, {t.conn.slot, t.conn.gen, OutKind::SendClose, 0, b});
-    box_.send_as(kHub, MailKind::kLeft, Left{t.seat, t.conn});
+    // One that was a player in another dimension a loop ago has a file that no disk holds: it is written as it
+    // left there - it never arrived. (One that joins has what the disk has.)
+    std::unique_ptr<Bytes> kept;
+    if (t.session && keeps_players()) {
+        kept = std::make_unique<Bytes>();
+        kept->data = t.file;
+    }
+    box_.send_as(kHub, MailKind::kLeft, Left{t.seat, t.conn}, {}, std::move(kept));
 }
 
-// Those the hub handed over become players, in the order they came to the server in.
+// Those the hub handed over become players, in the order they came to the server in. Who comes from another
+// dimension comes in two steps (server/travel.cpp): all of them are in this level before any is told what was
+// said behind its teleport - as a command that sends several says what it did when all of them are there.
 void Game::admit_arrivals() {
     for (const auto& t : arrivals_) admit(*t);
+    for (const auto& t : arrivals_)
+        if (t->session) settle(*t);
     arrivals_.clear();
+    owed_.clear();
+}
+
+// One whose `respawn_waiting` is set: asked again with the next loop.
+void Game::wait_to_respawn(u32 pi) {
+    players_[pi].respawn_waiting = true;
+    respawn_waits_ = true;
+}
+
+void Game::run_waiting_respawns() {
+    respawn_waits_ = false;  // (respawn sets it again for whoever still waits)
+    for (u32 pi = 0; pi < players_.size(); ++pi)
+        if (players_[pi].respawn_waiting) respawn(pi);
 }
 
 void Game::admit(Traveller& t) {
-    Strays kept;  // what its connection sent this game while its player was on the way
+    if (t.session) return arrive(t);  // from another dimension (server/travel.cpp)
+    Strays kept;                      // what its connection sent this game while its player was on the way
     routed_.take(t.conn, kept);
     if (t.closed || kept.left) {
         // Gone before anybody held it: it never was a player. The slot is this game's to give back.
@@ -630,98 +726,188 @@ void Game::run_strays(ConnId conn, const Strays& strays) {
         // (A packet may put its player out: what it sent behind that is nobody's.)
         const u32 pi = slot_to_player_[conn.reactor][conn.slot];
         if (pi == kNone || players_[pi].gen != conn.gen) return false;
-        on_packet(pi, body, n);
+        take_packet(pi, body, n);  // (one of them may send it on to another dimension: the rest goes along)
         return true;
     });
 }
 
-// The hub wants these out: somebody logs in under the profile of one that is here. One that left
-// by itself meanwhile has been reported, which is all the hub waits for.
+// The hub wants these out: somebody logs in under the profile of one that is here. One that is not
+// here may have left by itself - which has been reported, and is all the hub waits for - or gone to
+// another dimension: the hub is told that it is not here, and says it to the game the roster names.
+// (Behind the traveller: of one whose traveller is not mailed yet, the kick waits with it.)
 void Game::run_hub_kicks() {
-    for (const HubKick& k : hub_kicks_) {
+    for (HubKick& k : hub_kicks_) {
         const u32 pi = slot_to_player_[k.conn.reactor][k.conn.slot];
-        if (pi != kNone && players_[pi].gen == k.conn.gen) kick(pi, k.reason);
+        if (pi != kNone && players_[pi].gen == k.conn.gen) {
+            kick(pi, k.reason);
+            continue;
+        }
+        const auto on_its_way =
+            std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) { return d.traveller->conn == k.conn; });
+        std::vector<u8> record(sizeof(Kick) + k.reason.size());
+        const Kick kick{k.conn};
+        std::memcpy(record.data(), &kick, sizeof kick);
+        std::memcpy(record.data() + sizeof kick, k.reason.data(), k.reason.size());
+        if (on_its_way != departed_.end())
+            on_its_way->held.push_back({MailKind::kKick, std::move(record)});
+        else
+            box_.send(kHub, MailKind::kKick, record);
     }
     hub_kicks_.clear();
 }
 
-// `saved`: what is kept of this player from its last visit, null for a first one. Its seat - its
-// slot in every entity table, the id its client is told - is the one the hub gave it.
+// What the hub says to one player of what everyone heard (MailKind::kFor): it was between two games when it
+// was said. One that is not here was sent on, or has left: as a kick for it, back to the hub.
+void Game::run_hub_words() {
+    for (HubWord& word : for_one_) {
+        For f;
+        if (word.bytes.size() < sizeof f) continue;
+        std::memcpy(&f, word.bytes.data(), sizeof f);
+        const u32 pi = f.conn.reactor < slot_to_player_.size() ? slot_to_player_[f.conn.reactor][f.conn.slot] : kNone;
+        if (pi != kNone && players_[pi].gen == f.conn.gen) {
+            say_to(pi, static_cast<MailKind>(f.kind), std::span<const u8>(word.bytes).subspan(sizeof f));
+            continue;
+        }
+        const auto on_its_way =
+            std::find_if(departed_.begin(), departed_.end(), [&](const Departed& d) { return d.traveller->conn == f.conn; });
+        if (on_its_way != departed_.end())
+            on_its_way->held.push_back(std::move(word));
+        else
+            box_.send(kHub, MailKind::kFor, word.bytes);
+    }
+    for_one_.clear();
+}
+
+// A record of what everyone hears, to one player: what hear_tell, hear_chat and hear_setting do for all.
+void Game::say_to(u32 pi, MailKind kind, std::span<const u8> record) {
+    switch (kind) {
+        case MailKind::kTell: {
+            Tell tell;
+            if (record.size() <= sizeof tell) break;
+            std::memcpy(&tell, record.data(), sizeof tell);
+            tell_one(pi, tell, record.subspan(sizeof tell));
+            break;
+        }
+        case MailKind::kChat: chat_one(pi, record); break;
+        case MailKind::kSet: {
+            // Of what the server is set to, a player is told by the level it arrives in (its difficulty, its
+            // clocks, how it ticks: Game::arrive) and by its game's copy (who is an operator). What is left is what
+            // a setting does to every player there is: a default game mode that is forced on everyone.
+            SetHeader h;
+            i64 number;
+            if (record.size() != sizeof h + sizeof number) break;
+            std::memcpy(&h, record.data(), sizeof h);
+            std::memcpy(&number, record.data() + sizeof h, sizeof number);
+            if (h.setting == Setting::kDefaultGameMode && s_.force_gamemode) set_game_mode(pi, static_cast<GameType>(number));
+            break;
+        }
+        default: break;
+    }
+}
+
+// The row of a player that is this game's from here on. A player's row in the entity table is its
+// index here (the store keeps players in front), and its seat - its slot in every entity table, the id
+// its client is told - is the one the hub gave it. Whoever is near is shown it by the tracker at the
+// end of this tick, behind its tab-list entry - a client drops an add_entity for a player it has no
+// entry for.
+u32 Game::seat_player(Player&& made, u32 seat, double x, double y, double z, float yaw, float pitch, i32 view, u8 chat_visibility,
+                      bool body) {
+    const u32 pi = static_cast<u32>(players_.size());
+    players_.push_back(std::move(made));
+    const Player& p = players_[pi];
+    entity::Store::Moves moved;
+    const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved, seat);
+    DCHECK(ei == pi && ents_.slot[pi] == seat);
+    (void)ei;
+    if (seat < movers_.size()) movers_[seat] = {};  // (whose slot it was is gone)
+    if (body) {
+        enter_push_grid(seat, x, z, entity_type::kInfo[entity_type::kPlayer].width);
+    } else {
+        if (movers_.size() <= seat) movers_.resize(static_cast<usize>(seat) + 1);
+        ents_.flags[pi] |= entity::flag::kGone;  // out of the level: shown to nobody, and nothing to it
+    }
+    movers_[seat].born = entity_tick_;
+    pcx_.push_back(chunk_of(x));
+    pcz_.push_back(chunk_of(z));
+    pview_.push_back(view);
+    tracker_.set_view_distance(pi, static_cast<u32>(view));
+    senders_.emplace_back();
+    ack_.push_back(-1);
+    chat_index_.push_back(0);
+    chat_visibility_.push_back(chat_visibility);
+    // Its attributes are looked at with its first tick (ServerPlayer.tick: how far it reaches;
+    // LivingEntity.aiStep: its speed).
+    dirty_.push_back(kAttrDirty | kAttrFresh);
+    out_.push_back(pool_.get(kOutInitial));
+    slot_to_player_[p.reactor][p.slot] = pi;
+    return pi;
+}
+
+// What a player's file says of it (ServerPlayer.load, readAdditionalSaveData). `joining`: a new ServerPlayer
+// reads it - else it is the ServerPlayer that was in another dimension a loop ago (server/travel.cpp), which
+// has in its Player what a file says a second time, and is no new one: what vanilla does to a player because
+// it was read from a tag is not done to it.
+void Game::take_saved(u32 pi, PlayerData& saved, bool joining) {
+    Player& p = players_[pi];
+    const u32 slot = ents_.slot[pi];
+    if (saved.on_ground) ents_.flags[pi] |= entity::flag::kOnGround;
+    if (joining) p.flying = saved.flying;
+    for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved.items[i]);
+    for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved.ender[i]);
+    p.menu.inv.selected = saved.selected;
+    // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
+    // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
+    // abilities.getWalkingSpeed())", so the base of a player's speed is its abilities'
+    // 0.1f again with every visit. A modifier on it stays.
+    Reader kept(saved.attributes.data(), saved.attributes.size());
+    if (!saved.attributes.empty()) ents_.attrs.load(slot, kept);
+    if (joining) ents_.attrs.set_base(slot, entity::attr::kMovementSpeed, static_cast<double>(0.1f));
+}
+
+// `saved`: what is kept of this player from its last visit, null for a first one.
 void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     const u32 ri = t.conn.reactor, seat = t.seat;
-    const u32 pi = static_cast<u32>(players_.size());
-    players_.emplace_back();
-    Player& p = players_[pi];
-    p.reactor = ri;
-    p.slot = t.conn.slot;
-    p.gen = t.conn.gen;
-    p.uuid = j.uuid;
-    p.name = std::move(j.name);
+    Player made;
+    made.reactor = ri;
+    made.slot = t.conn.slot;
+    made.gen = t.conn.gen;
+    made.uuid = j.uuid;
+    made.name = std::move(j.name);
     {
         std::vector<ProfileProperty> props;
         for (const auto& pr : j.props) props.push_back({pr.name, pr.value, pr.signature});
-        p.profile_wire.resize(profile_wire_bound(p.name, props) + base::ByteBuf::kSlack);
-        const u8* end = put_profile_wire(p.profile_wire.data(), p.uuid, p.name, props);
-        p.profile_wire.resize(static_cast<usize>(end - p.profile_wire.data()));
+        made.profile_wire.resize(profile_wire_bound(made.name, props) + base::ByteBuf::kSlack);
+        const u8* end = put_profile_wire(made.profile_wire.data(), made.uuid, made.name, props);
+        made.profile_wire.resize(static_cast<usize>(end - made.profile_wire.data()));
     }
-    p.enc = t.transport.enc;
-    p.encrypted = t.transport.encrypted != 0;
-    p.threshold = t.transport.threshold;
-    p.keepalive_sent_ns = base::now_ns();  // first keep-alive one interval from now
-    p.last_action_ms = tick_ms_;           // (new ServerPlayer: "lastActionTime = Util.getMillis()")
-    p.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
-    if (const u32 op = find_op(p.uuid); op != kNone) p.level = ops_[op].level;  // MinecraftServer.getProfilePermissions
-    p.saved_tick = tick_;
+    made.enc = t.transport.enc;
+    made.encrypted = t.transport.encrypted != 0;
+    made.threshold = t.transport.threshold;
+    made.keepalive_sent_ns = base::now_ns();  // first keep-alive one interval from now
+    made.listed_ns = made.keepalive_sent_ns;  // PlayerList.placeNewPlayer: "players.add(player)"
+    made.last_action_ms = tick_ms_;           // (new ServerPlayer: "lastActionTime = Util.getMillis()")
+    made.loaded_at_tick = tick_ + kClientLoadTimeoutTicks;
+    if (const u32 op = find_op(made.uuid); op != kNone) made.level = ops_[op].level;  // MinecraftServer.getProfilePermissions
+    made.saved_tick = tick_;
     // ServerPlayer.calculateGameModeForNewPlayer: the forced mode, or the one it had, or the
     // default. (What it flew as is set below, when the rest of its file is taken.)
-    p.mode = default_mode_;
+    made.mode = default_mode_;
     if (saved && saved->mode >= 0 && !s_.force_gamemode) {
-        p.mode = static_cast<GameType>(saved->mode);
-        p.prev_mode = saved->prev_mode;
+        made.mode = static_cast<GameType>(saved->mode);
+        made.prev_mode = saved->prev_mode;
     }
     // ServerPlayer.load: where it was and how it looked about, or the world's spawn and the way
     // one faces there (PrepareSpawnTask: "new Vec2(respawnData.yaw(), respawnData.pitch())").
     const double x = saved ? saved->x : spawn_[0], y = saved ? saved->y : spawn_[1], z = saved ? saved->z : spawn_[2];
     const float yaw = saved ? saved->yaw : world_spawn_.yaw, pitch = saved ? saved->pitch : world_spawn_.pitch;
-    // The entity: a player's row in the entity table is its index here (the store keeps players
-    // in front). Whoever is near is shown it by the tracker at the end of this tick, after the
-    // tab-list entry below - a client drops an add_entity for a player it has no entry for.
-    entity::Store::Moves moved;
-    const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved, seat);
-    DCHECK(ei == pi && ents_.slot[pi] == seat);
-    (void)ei;
-    if (const u32 slot = ents_.slot[pi]; slot < movers_.size()) movers_[slot] = {};  // (whose slot it was is gone)
-    enter_push_grid(ents_.slot[pi], x, z, entity_type::kInfo[entity_type::kPlayer].width);
-    movers_[ents_.slot[pi]].born = entity_tick_;
+    // ChunkMap.getPlayerViewDistance: what the client asked for, within 2 and the server's own.
+    const i32 view = std::min<i32>(std::max<i32>(j.view_distance, 2), static_cast<i32>(s_.view_distance));
+    const u32 pi = seat_player(std::move(made), seat, x, y, z, yaw, pitch, view, j.chat_visibility, true);
+    Player& p = players_[pi];
     ents_.set_skin_parts(pi, j.skin_parts);  // ServerPlayer.updateOptions
     ents_.set_main_hand(pi, j.main_hand);
-    pcx_.push_back(chunk_of(x));
-    pcz_.push_back(chunk_of(z));
-    // ChunkMap.getPlayerViewDistance: what the client asked for, within 2 and the server's own.
-    pview_.push_back(std::min<i32>(std::max<i32>(j.view_distance, 2), static_cast<i32>(s_.view_distance)));
-    tracker_.set_view_distance(pi, static_cast<u32>(pview_[pi]));
-    senders_.emplace_back();
-    ack_.push_back(-1);
-    chat_index_.push_back(0);
-    chat_visibility_.push_back(j.chat_visibility);
-    // Its attributes are looked at with its first tick (ServerPlayer.tick: how far it reaches;
-    // LivingEntity.aiStep: its speed).
-    dirty_.push_back(kAttrDirty | kAttrFresh);
-    out_.push_back(pool_.get(kOutInitial));
-    slot_to_player_[ri][t.conn.slot] = pi;
     if (saved) {
-        if (saved->on_ground) ents_.flags[pi] |= entity::flag::kOnGround;
-        p.flying = saved->flying;
-        for (u32 i = 0; i < inv::kSize; ++i) p.menu.inv.items[i] = std::move(saved->items[i]);
-        for (u32 i = 0; i < Chest::kSlots; ++i) p.ender[i] = std::move(saved->ender[i]);
-        p.menu.inv.selected = saved->selected;
-        // LivingEntity.readAdditionalSaveData: the attributes it had (read_player has seen that
-        // they can be read) - and Player's, after it: "getAttribute(MOVEMENT_SPEED).setBaseValue(
-        // abilities.getWalkingSpeed())", so the base of a player's speed is its abilities'
-        // 0.1f again with every visit. A modifier on it stays.
-        Reader kept(saved->attributes.data(), saved->attributes.size());
-        if (!saved->attributes.empty()) ents_.attrs.load(ents_.slot[pi], kept);
-        ents_.attrs.set_base(ents_.slot[pi], entity::attr::kMovementSpeed, static_cast<double>(0.1f));
+        take_saved(pi, *saved, true);
         attributes_loaded(pi);
         // Nobody sees it yet: what it wears is known before anybody does - and what that gives
         // its attributes comes over the ones it was saved with (detectEquipmentUpdates, in its first tick).
@@ -837,14 +1023,7 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     broadcast(cb::PlayerInfoAdd{{&self, 1}});
     report_roster(pi, RosterWord::kArrived);
 
-    send_clocks(pi);  // PlayerList.sendLevelInfo: every clock, then the spawn, then the rain if there is any
-    send(pi, spawn_position());
-    send_weather(pi);
-    send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
-    // ServerTickRateManager.updateJoiningPlayer, at the end of sendLevelInfo: how fast the world
-    // ticks, whether it stands still, and how many ticks it is still to step.
-    send(pi, cb::TickingState{rate_.rate, rate_.frozen});
-    send(pi, cb::TickingStep{static_cast<u32>(rate_.frozen_ticks_to_run)});
+    send_level_info(pi);
     // ServerLevel.addNewPlayer -> ChunkMap.updatePlayerStatus: the view is the player's from here
     // on. Its chunks go out batch by batch, from the end of this tick on (send_chunks).
     apply_view(pi, pcx_[pi], pcz_[pi], pview_[pi]);
@@ -852,6 +1031,33 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     // ServerPlayer.initInventoryMenu: the whole menu.
     p.menu.send_all(out(pi), p.threshold);
     update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingStart
+}
+
+// PlayerList.sendLevelInfo: every clock, then the spawn, then the rain if there is any, that the level
+// begins to load - and ServerTickRateManager.updateJoiningPlayer, at its end: how fast the world ticks,
+// whether it stands still, and how many ticks it is still to step.
+void Game::send_level_info(u32 pi) {
+    send_clocks(pi);
+    send(pi, spawn_position());
+    send_weather(pi);
+    send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
+    send(pi, cb::TickingState{rate_.rate, rate_.frozen});
+    send(pi, cb::TickingStep{static_cast<u32>(rate_.frozen_ticks_to_run)});
+}
+
+// ServerPlayer.createCommonSpawnInfo(level), as a `respawn` packet carries it: this game's level, for `p`.
+void Game::fill_respawn(cb::Respawn& packet, const Player& p, u8 data_to_keep) const {
+    packet.dimension_type = dim_.type;
+    packet.dimension = dim_.name;
+    packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
+    packet.game_mode = static_cast<u8>(p.mode);
+    packet.previous_game_mode = p.prev_mode;
+    packet.is_flat = info_.flat;
+    packet.has_death = p.has_death_pos;
+    packet.death_dimension = kDimensions[p.death_dimension].name;
+    packet.death_pos = p.death_pos;
+    packet.sea_level = static_cast<u32>(generator_.sea_level());
+    packet.data_to_keep = data_to_keep;
 }
 
 // PlayerList.respawn(player, keepAllPlayerData: false, KILLED), with what handleClientCommand
@@ -869,21 +1075,41 @@ void Game::respawn(u32 pi) {
     // (TeleportTransition.createDefault, missingRespawnBlock: turned as the world's spawn says.)
     double place[3] = {spawn_[0], spawn_[1], spawn_[2]};
     float place_yaw = world_spawn_.yaw, place_pitch = world_spawn_.pitch;
-    bool missing_respawn_block = false;
-    // A place in another dimension is not come back to yet (step 5 of docs/conventions/dimensions.md:
-    // nobody crosses): it is kept, and the player comes back where a newcomer of this dimension would.
-    if (players_[pi].respawn.set && players_[pi].respawn.dimension == dimension_) {
-        if (!respawn_chunks_ready(players_[pi].respawn.pos)) {
-            players_[pi].respawn_waiting = true;
-            return;
-        }
+    bool missing_respawn_block = players_[pi].no_respawn_block;  // (said by the dimension its place was in)
+    // "respawnLevel = server.getLevel(RespawnConfig.getDimensionOrDefault(respawnConfig))": the place is in a
+    // dimension - its own, or the world's spawn's. One that is another's is that game's to find: the player
+    // goes there as it is - dead, out of the level - and asks again where it arrives (server/travel.cpp:
+    // Arrival::kRespawn; a loop later than vanilla has it there, by docs/conventions/dimensions.md). A game
+    // that stands takes nobody: the player waits, and asks again with its next tick.
+    const auto send_on = [&](u32 dimension, Arrival::Kind kind) {
+        Arrival arrival;
+        arrival.kind = kind;
+        players_[pi].respawn_waiting = false;
+        if (!mark_leaving(pi, dimension, arrival)) wait_to_respawn(pi);
+    };
+    if (UNLIKELY(dirty_[pi] & kLeaving)) return;  // (on its way already: asked twice in one loop)
+    const u32 spawn_dimension = world_spawn_.dimension < kDimensionCount ? world_spawn_.dimension : kOverworldDimension;
+    if (players_[pi].respawn.set) {
+        const u32 in = players_[pi].respawn.dimension;
+        if (in != dimension_ && in < kDimensionCount) return send_on(in, Arrival::kRespawn);
+        if (!respawn_chunks_ready(players_[pi].respawn.pos)) return wait_to_respawn(pi);
         // (PlayerList.respawn: "if (!missingRespawnBlock) copyRespawnPosition" - a place that is none is forgotten.)
         if (!find_respawn_place(players_[pi].respawn, place, place_yaw, place_pitch)) {
             missing_respawn_block = true;
             players_[pi].respawn = {};
+            // TeleportTransition.missingRespawnBlock: "level = server.findRespawnDimension()" - the world's spawn,
+            // which may be in yet another dimension: on it goes, and is told there what was missing.
+            if (spawn_dimension != dimension_) return send_on(spawn_dimension, Arrival::kSpawn);
         }
+    } else if (spawn_dimension != dimension_) {
+        // TeleportTransition.createDefault: where a newcomer stands, which is in the dimension of the world's spawn.
+        return send_on(spawn_dimension, missing_respawn_block ? Arrival::kSpawn : Arrival::kRespawn);
     }
     players_[pi].respawn_waiting = false;
+    players_[pi].no_respawn_block = false;
+    // "players.remove(player) ... players.add(newPlayer)": who comes back is the last of who is online.
+    players_[pi].listed_ns = base::now_ns();
+    report_roster(pi, RosterWord::kListed);                         // (the other games' rows of it: `/list` is typed there too)
     if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);  // ServerLevel.removePlayerImmediately, if it died just now
     effects_of_the_dead(pi, false);                                 // (remove(DISCARDED), then: no effect makes anything of that)
     const u32 slot = ents_.slot[pi];
@@ -908,7 +1134,8 @@ void Game::respawn(u32 pi) {
     mv.body.fire_ticks = -20;  // Entity.remainingFireTicks: -getFireImmuneTicks()
     mv.born = entity_tick_;
     mv.attr_update = false;
-    p.mining = {};  // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
+    p.mining = {};            // (a new ServerPlayerGameMode: what it was breaking it breaks no more)
+    p.container_counter = 0;  // (ServerPlayer.containerCounter is the new player's: the next window it opens is 1 again)
     p.leg_count = 0, p.climbed = 0;
     p.known[0] = p.known[1] = p.known[2] = 0;
     p.combat.clear();
@@ -957,17 +1184,7 @@ void Game::respawn(u32 pi) {
     // "Your home bed was missing or obstructed", which its client says of this event.
     if (missing_respawn_block) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
     cb::Respawn packet{};
-    packet.dimension_type = dim_.type;
-    packet.dimension = dim_.name;
-    packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
-    packet.game_mode = static_cast<u8>(p.mode);
-    packet.previous_game_mode = p.prev_mode;
-    packet.is_flat = info_.flat;
-    packet.has_death = p.has_death_pos;
-    packet.death_dimension = kDimensions[p.death_dimension].name;
-    packet.death_pos = p.death_pos;
-    packet.sea_level = static_cast<u32>(generator_.sea_level());
-    packet.data_to_keep = 0;
+    fill_respawn(packet, p, 0);
     send(pi, packet);
     ++p.teleport_id;  // connection.teleport
     p.awaiting_teleport = true;
@@ -977,12 +1194,7 @@ void Game::respawn(u32 pi) {
     send_experience(pi);            // (the new player's: none)
     p.sent_xp = Player::kXpUnsent;  // restoreFrom: "lastSentExp = -1" - its first tick tells it once more
     // (sendActivePlayerEffects: one that died has none. No post effects.)
-    send_clocks(pi);  // sendLevelInfo: the clocks, the spawn once more, the rain, the level begins to load, how it ticks
-    send(pi, spawn_position());
-    send_weather(pi);
-    send(pi, cb::GameEvent{cb::GameEvent::kLevelChunksLoadStart, 0});
-    send(pi, cb::TickingState{rate_.rate, rate_.frozen});
-    send(pi, cb::TickingStep{static_cast<u32>(rate_.frozen_ticks_to_run)});
+    send_level_info(pi);  // the clocks, the spawn once more, the rain, the level begins to load, how it ticks
     send_permission_level(pi);
     // ServerLevel.addRespawnedPlayer: seen again, and shown the world around it anew.
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
@@ -1049,12 +1261,21 @@ void Game::remove_player(u32 pi) {
             if (chest != kNone && chests_[chest].alive) chest_closed(chest);
     }
 
+    // PlayerList.remove: the entity goes first - whoever saw it gets remove_entities - then the
+    // tab-list entry.
+    drop_player_row(pi);
+    broadcast(cb::PlayerInfoRemove{uuid});  // (the other games' players: by the hub's word that it is gone - hear_roster)
+    update_sleeping_player_list();          // ServerLevel.EntityCallbacks.onTrackingEnd
+}
+
+// The row of a player that is this game's no more - it left the server, or goes to another dimension - out of
+// every table: whoever saw it is told that its entity is gone, its view is given up. The store fills the
+// row with its last player, as we do with ours.
+void Game::drop_player_row(u32 pi) {
     const bool had_view = senders_[pi].has_view;
     const i32 view_x = pcx_[pi], view_z = pcz_[pi], view = pview_[pi];
     if (had_view) move_simulation(true, pcx_[pi], pcz_[pi], false, 0, 0);  // DistanceManager.removePlayer
 
-    // PlayerList.remove: the entity goes first - whoever saw it gets remove_entities - then the
-    // tab-list entry. The store fills the row with its last player, as we do with ours below.
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
     entity::Store::Moves moved;
@@ -1085,8 +1306,6 @@ void Game::remove_player(u32 pi) {
     dirty_.pop_back();
     out_.pop_back();
     if (had_view) forget_view(view_x, view_z, view);
-    broadcast(cb::PlayerInfoRemove{uuid});  // (the other games' players: by the hub's word that it is gone - hear_roster)
-    update_sleeping_player_list();          // ServerLevel.EntityCallbacks.onTrackingEnd
 }
 
 // What is kept of a player, as its file holds it (write_player) - or nothing, where the file holds
@@ -1096,6 +1315,23 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
     Player& p = players_[pi];
     p.saved_tick = tick_;
     PlayerData d;
+    fill_player_data(pi, d, true);
+    player_scratch_.clear();
+    write_player(player_scratch_, d);
+    u64 hash = 0xCBF29CE484222325ull;  // FNV-1a: only ever compared with the one before
+    for (u32 i = 0; i < player_scratch_.len; ++i) hash = (hash ^ player_scratch_.data[i]) * 0x100000001B3ull;
+    hash |= 1;  // (0: never saved)
+    if (hash == p.saved_hash) return nullptr;
+    p.saved_hash = hash;
+    auto bytes = std::make_unique<Bytes>();
+    bytes->data.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
+    return bytes;
+}
+
+// A player as its file has it (ServerPlayer.saveWithoutId). `pearls`: with the pearls of its that are in the
+// air - which leave the world with it when it leaves the server, and stay when it goes to another dimension.
+void Game::fill_player_data(u32 pi, PlayerData& d, bool pearls) {
+    const Player& p = players_[pi];
     d.dimension = static_cast<u8>(dimension_);
     d.x = ents_.x[pi];
     d.y = ents_.y[pi];
@@ -1136,7 +1372,7 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
     // ServerPlayer.addAdditionalSaveData: "ender_pearls" - the pearls of its that are in the air.
     for (const u32 slot : shot_slots_) {
         const Shot& s = shots_[slot];
-        if (s.kind != kShotPearl || !s.has_owner || !(s.owner_uuid == p.uuid)) continue;
+        if (!pearls || s.kind != kShotPearl || !s.has_owner || !(s.owner_uuid == p.uuid)) continue;
         const u32 row = ents_.by_slot(slot);
         PlayerData::Pearl& pearl = d.pearls.emplace_back();
         pearl.uuid = ents_.uuid[row];
@@ -1148,16 +1384,6 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
                             ((ents_.flags[row] & entity::flag::kNoGravity) ? record::kPearlNoGravity : 0));
         pearl.item = ents_.item[row];
     }
-    player_scratch_.clear();
-    write_player(player_scratch_, d);
-    u64 hash = 0xCBF29CE484222325ull;  // FNV-1a: only ever compared with the one before
-    for (u32 i = 0; i < player_scratch_.len; ++i) hash = (hash ^ player_scratch_.data[i]) * 0x100000001B3ull;
-    hash |= 1;  // (0: never saved)
-    if (hash == p.saved_hash) return nullptr;
-    p.saved_hash = hash;
-    auto bytes = std::make_unique<Bytes>();
-    bytes->data.assign(player_scratch_.data, player_scratch_.data + player_scratch_.len);
-    return bytes;
 }
 
 // PlayerList.saveAll, spread out: one player a tick is looked at, and saved when its last save
@@ -1176,12 +1402,23 @@ void Game::autosave_players() {
 // The packet that was just framed into scratch_ and given to this game's players is for the players
 // of the other games too: the hub passes the same bytes on (server/everyone.hpp).
 void Game::tell_everyone(Tell::Audience audience) {
-    if (UNLIKELY(sizeof(Tell) + scratch_.len > Mail::kMaxBytes)) {
+    if (UNLIKELY(sizeof(Tell) + scratch_.len > kMaxSaid)) {
         LOG_WARN("a packet of %u bytes for everyone is not passed on to the other dimensions: more than a record holds",
                  scratch_.len);
         return;
     }
-    box_.send_as(kHub, MailKind::kTell, Tell{audience}, {scratch_.data, scratch_.len});
+    const Tell tell{audience};
+    say(MailKind::kTell, {reinterpret_cast<const u8*>(&tell), sizeof tell}, {scratch_.data, scratch_.len});
+}
+
+// A record of what everyone hears, to the hub - counted, and kept for a while (said_log_).
+void Game::say(MailKind kind, std::span<const u8> head, std::span<const u8> tail) {
+    if (said_log_.empty()) said_log_.resize(kSaidKept);
+    HubWord& kept = said_log_[++said_ % kSaidKept];
+    kept.kind = kind;
+    kept.bytes.assign(head.begin(), head.end());
+    kept.bytes.insert(kept.bytes.end(), tail.begin(), tail.end());
+    box_.send(kHub, kind, kept.bytes);
 }
 
 // What another game told its players and everyone else is to be told: the same bytes, to whoever
@@ -1191,23 +1428,27 @@ void Game::hear_tell(std::span<const u8> record) {
     if (record.size() <= sizeof tell) return;
     std::memcpy(&tell, record.data(), sizeof tell);
     const std::span<const u8> frame = record.subspan(sizeof tell);
+    for (u32 pi = 0; pi < players_.size(); ++pi) tell_one(pi, tell, frame);
+}
+
+void Game::tell_one(u32 pi, const Tell& tell, std::span<const u8> frame) {
     constexpr u8 kFull = sb::ClientInformation::kChatFull, kHidden = sb::ClientInformation::kChatHidden;
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        const u8 chat = chat_visibility_[pi];
-        if (tell.audience == Tell::kChatShown && chat == kHidden) continue;
-        if (tell.audience == Tell::kChatFull && chat != kFull) continue;
-        if (tell.audience == Tell::kOperators && (chat == kHidden || find_op(players_[pi].uuid) == kNone)) continue;
-        out(pi).append(frame.data(), frame.size());
-    }
+    const u8 chat = chat_visibility_[pi];
+    if (tell.audience == Tell::kChatShown && chat == kHidden) return;
+    if (tell.audience == Tell::kChatFull && chat != kFull) return;
+    if (tell.audience == Tell::kOperators && (chat == kHidden || find_op(players_[pi].uuid) == kNone)) return;
+    out(pi).append(frame.data(), frame.size());
 }
 
 // A chat message of a player of another game: everything of player_chat behind the count the
 // server keeps for each recipient, which this game keeps for its own (deliver_chat).
 void Game::hear_chat(std::span<const u8> tail) {
-    for (u32 pi = 0; pi < players_.size(); ++pi) {
-        if (chat_visibility_[pi] != sb::ClientInformation::kChatFull) continue;
-        frame_stored(out(pi), s_.compression_threshold, cb::PlayerChatTail::kId, chat_index_[pi]++, tail);
-    }
+    for (u32 pi = 0; pi < players_.size(); ++pi) chat_one(pi, tail);
+}
+
+void Game::chat_one(u32 pi, std::span<const u8> tail) {
+    if (chat_visibility_[pi] != sb::ClientInformation::kChatFull) return;
+    frame_stored(out(pi), s_.compression_threshold, cb::PlayerChatTail::kId, chat_index_[pi]++, tail);
 }
 
 // This game says of a player of its what the roster keeps: it is one now, its mode changed, its
@@ -1220,6 +1461,7 @@ void Game::report_roster(u32 pi, RosterWord::What what) {
     w.seat = ents_.slot[pi];
     w.latency_ms = p.latency_ms;
     w.uuid_hi = p.uuid.hi, w.uuid_lo = p.uuid.lo;
+    w.listed_ns = p.listed_ns;
     if (what != RosterWord::kArrived) return box_.send_as(kHub, MailKind::kRoster, w);
     w.name_len = static_cast<u32>(p.name.size());
     box_.send(kHub, MailKind::kRoster, word_with(w, {reinterpret_cast<const u8*>(p.name.data()), p.name.size()}, p.profile_wire));
@@ -1255,7 +1497,7 @@ void Game::tell_hub(Setting setting, std::span<const u8> value, Uuid key) {
     h.setting = setting;
     h.from = static_cast<u8>(owner_);
     h.key_hi = key.hi, h.key_lo = key.lo;
-    box_.send_as(kHub, MailKind::kSet, h, value);
+    say(MailKind::kSet, {reinterpret_cast<const u8*>(&h), sizeof h}, value);
     unheard_.changed(setting, key.hi, key.lo);
 }
 

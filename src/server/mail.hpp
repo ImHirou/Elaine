@@ -58,8 +58,13 @@ enum class MailKind : u16 {
     kLeft,       // Left (+ Bytes): a player is gone; what is kept of it, where that is not what its file holds
     kSave,       // Save + Bytes: what is kept of a player that stays (its autosave)
     kWorld,      // a WorldState (server/world_info.hpp): what this game keeps in world.json, as it is now
-    kStopAsked,  // `/stop` was typed here: this game has left its loop, the server is to stop
-    kStopped,    // this game has put its players out and saved its world: it mails nothing more
+    kStopAsked,  // `/stop` was typed here: the server is to stop
+    // This game has left its loop for good: it sends nobody on any more. (What it sent on is in the ring before this.)
+    kQuiet,
+    kStopped,  // this game has put its players out and saved its world: it mails nothing more
+    // Travel + a Traveller (server/travel.hpp): a player of this game is on its way to another - its connection
+    // is that game's already (OutKind::Route), and the hub, which writes the roster, hands the rest on
+    kTravel,
     // ---- a game to the hub, and the hub to every other game in the order it heard them: what
     // everyone hears (server/everyone.hpp)
     kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
@@ -69,8 +74,15 @@ enum class MailKind : u16 {
     // ---- the hub to a game
     kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on
     kConsole,  // a line typed on the server's console
-    kKick,     // Kick + the reason: this connection's player is to go
-    kStop,     // the server stops: the hub mails nothing more
+    // Kick + the reason: this connection's player is to go. From a game, the same record back: its player is not
+    // here - it was sent on - and the hub says it again to the game that has it (the roster's).
+    kKick,
+    // For + a record of what everyone hears (kTell, kChat, kSet) as that record was: passed on while this player
+    // was between two games, and heard in neither - the game that has it says it to it alone. From a game, the
+    // same record back, as a kick comes back: its player is not here.
+    kFor,
+    kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
+    kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
 };
 
 class Mail {
@@ -232,6 +244,22 @@ struct Save {
 // MailKind::kKick, followed by the reason as text.
 struct Kick {
     ConnId conn;
+};
+
+// MailKind::kTravel, with the Traveller.
+struct Travel {
+    u32 to;  // the owner it goes to
+    // What the game it leaves had heard and said of what everyone hears when the player left it - counts of
+    // records (Heard, server/everyone.hpp): the hub says the rest to the player where it arrives.
+    u32 heard;
+    u32 said;
+};
+
+// MailKind::kFor, followed by the record.
+struct For {
+    u32 seat;
+    ConnId conn;
+    u32 kind;  // the MailKind the record came as
 };
 
 }  // namespace server

@@ -2925,6 +2925,9 @@ struct Type {
     bool has_ceiling;
     bool fast_lava;         // EnvironmentAttributes.FAST_LAVA: lava flows as fast and as far as it does in the nether
     bool water_evaporates;  // EnvironmentAttributes.WATER_EVAPORATES: water that is poured here is gone
+    // DimensionType.coordinateScale: how many blocks of the overworld's a block here is across
+    // (getTeleportationScale: the old dimension's over the new one's)
+    double coordinate_scale;
 };
 
 """]
@@ -2942,8 +2945,11 @@ struct Type {
         gameplay = [j.get("attributes", {}).get(f"minecraft:gameplay/{key}", False) for key in ("fast_lava", "water_evaporates")]
         if any(not isinstance(value, bool) for value in gameplay):
             die(f"{name}: fast_lava / water_evaporates is no plain boolean any more - read EnvironmentAttributes again")
+        scale = j["coordinate_scale"]
+        if not isinstance(scale, (int, float)) or not 1.0e-5 <= scale <= 3.0e7:  # DimensionType.DIRECT_CODEC's range
+            die(f"{name}: coordinate_scale is {scale!r}")
         out.append(f"    {{{j['min_y']}, {j['height']}, {str(j['has_skylight']).lower()}, {str(j['has_ceiling']).lower()}, "
-                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}}},  // {name}\n")
+                   f"{str(gameplay[0]).lower()}, {str(gameplay[1]).lower()}, {float(scale)!r}}},  // {name}\n")
     out.append("};\n\n}  // namespace proto::gen::dimension\n")
     return "".join(out)
 

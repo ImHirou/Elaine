@@ -867,6 +867,51 @@ TEST(Tracker, WhatStandsInAChunkStillToComeIsNotShown) {
     w.tracker.set_pending_chunks(nullptr);
 }
 
+// ChunkMap.addEntity as ServerLevel.addDuringTeleport calls it: who comes into a level from another dimension is
+// shown to whoever is to see it, and shown what it is to see, where it comes - inside what its client is told of
+// the change, not with the level's next tick.
+TEST(Tracker, WhoComesIntoALevelIsShownThereAndThen) {
+    World w;
+    const u32 a = w.add_player(8.5, 64, 8.5, 4);
+    const u32 cow = w.add(et::kCow, 24.5, 64, 8.5);   // chunk (1, 0)
+    const u32 pig = w.add(et::kPig, 12.5, 64, 12.5);  // chunk (0, 0)
+    w.tick();
+    take(w.client(a).log);
+    // (A player's row is in front of what is no player: the cow's and the pig's are others from here on.)
+    const i32 cow_id = w.store.net_id(cow), pig_id = w.store.net_id(pig);
+    const u32 b = w.add_player(10.5, 64, 8.5, 4);
+    const auto sees = [&](i32 id) { return w.client(b).seen.count(id) != 0; };
+    // b's window: the chunk the cow stands in waits to be sent to it; the one all the others stand in is not
+    // loaded yet, which is no waiting (PlayerChunkSender.isPending).
+    constexpr u32 kSide = 11;
+    u64 bits[2] = {};
+    const u32 at = 5 * kSide + 6;  // chunk (1, 0) of a window that begins at (-5, -5)
+    bits[at >> 6] |= 1ull << (at & 63);
+    entity::PendingChunks pending[2] = {{}, {bits, -5, -5, kSide, 1}};
+    w.tracker.set_pending_chunks(pending);
+    w.tracker.appear(b, w.outs.data());
+    for (const u32 p : {a, b}) w.client(p).feed(*w.bufs[p]);
+    EXPECT_EQ(take(w.client(a).log), (Log{"bundle", "add 2", "data 2", "bundle"}));
+    EXPECT_TRUE(w.shown(b, a));
+    EXPECT_TRUE(sees(pig_id));
+    EXPECT_FALSE(sees(cow_id)) << "its chunk is still to come";
+    EXPECT_TRUE(w.tracker.sees(a, b) && w.tracker.sees(b, a));
+    // The tick that follows looks at nobody again - coming in asks for no second look - and says what b's first
+    // update says (Tracker.PlayersAreShownEachOtherLikeVanilla).
+    take(w.client(b).log);
+    w.tick();
+    EXPECT_EQ(take(w.client(a).log), (Log{"pos 2", "data 2"}));
+    EXPECT_EQ(take(w.client(b).log), (Log{"data 2"}));
+    EXPECT_FALSE(sees(cow_id));
+    // The cow's chunk goes out, and b says where it is: the cow is shown.
+    bits[at >> 6] = 0;
+    pending[1].count = 0;
+    w.move(b, 10.5, 64, 8.5);
+    w.tick();
+    EXPECT_TRUE(sees(cow_id));
+    w.tracker.set_pending_chunks(nullptr);
+}
+
 TEST(Tracker, OnlyWhatMovedIsLookedAtAgain) {
     // Vanilla re-evaluates a pair when the player sends a movement packet or the entity changes
     // section - not when a mob shuffles inside its section.

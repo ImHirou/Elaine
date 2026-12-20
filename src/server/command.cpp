@@ -17,6 +17,7 @@
 #include "proto/identifier.hpp"
 #include "proto/wire.hpp"
 #include "server/clock.hpp"
+#include "server/dimensions.hpp"
 #include "server/game_mode.hpp"
 #include "text/component.hpp"
 
@@ -217,6 +218,7 @@ constexpr TypeName kTypes[] = {
     {"structure", Type::kStructure},
     {"biome_or_tag", Type::kBiomeOrTag},
     {"poi_or_tag", Type::kPoiOrTag},
+    {"dimension", Type::kDimension},
 };
 
 // The types that take bounds: the numbers, and a time its least.
@@ -427,6 +429,56 @@ bool Registry::alias(std::string_view name, std::string_view target, Level level
     return true;
 }
 
+u32 Registry::find(std::string_view path) const {
+    u32 node = 0;
+    while (!path.empty()) {
+        const usize space = path.find(' ');
+        std::string_view word = path.substr(0, space);
+        path = space == std::string_view::npos ? std::string_view() : path.substr(space + 1);
+        if (word.empty()) continue;
+        if (word.starts_with('<') && word.ends_with('>')) {  // "<name:type>": the argument of that name
+            word = word.substr(1, word.size() - 2);
+            word = word.substr(0, word.find(':'));
+        }
+        u32 next = kNone;
+        for (const u32 c : nodes_[node].children)
+            if (nodes_[c].name == word) next = c;
+        if (next == kNone) return kNone;
+        node = next;
+    }
+    return node;
+}
+
+bool Registry::redirect(std::string_view path, Level level, std::string_view target, Chain chain, std::string& err) {
+    const u32 to = find(target);
+    if (to == kNone) {
+        err = "there is no '" + std::string(target) + "' to go on at";
+        return false;
+    }
+    if (path.find_first_of("[](|)") != std::string_view::npos) {
+        err = "a line that redirects is one path";
+        return false;
+    }
+    if (!add(path, level, nullptr, nullptr, err)) return false;
+    const u32 from = find(path);
+    if (from == kNone || from == 0 || !nodes_[from].children.empty()) {
+        err = "'" + std::string(path) + "' has more behind it: it cannot go on elsewhere";
+        return false;
+    }
+    nodes_[from].redirect = to;
+    nodes_[from].chain = chain;
+    ++version_;
+    return true;
+}
+
+void Registry::redirect(std::string_view path, Level level, std::string_view target, Chain chain) {
+    std::string err;
+    if (!redirect(path, level, target, chain, err)) {
+        LOG_ERROR("command '%.*s': %s", static_cast<int>(path.size()), path.data(), err.c_str());
+        std::abort();
+    }
+}
+
 bool Registry::remove(std::string_view name) {
     std::vector<u32>& top = nodes_[0].children;
     const auto it = std::find_if(top.begin(), top.end(), [&](u32 c) { return nodes_[c].name == name; });
@@ -561,6 +613,7 @@ bool Registry::parse_argument(const Node& n, std::string_view line, u32& cursor,
             }
             [[fallthrough]];
         case Type::kIdentifier:
+        case Type::kDimension:  // DimensionArgument.parse: "Identifier.read(reader)"
         case Type::kSound: ok = read_identifier(r, out.text, err); break;
         case Type::kNbtCompound:
         case Type::kNbtTag: ok = parse_nbt(line, r.at, n.type == Type::kNbtCompound, out.tag, err); break;
@@ -957,6 +1010,7 @@ void Registry::encode_tree(u8 level, base::ByteBuf& out) const {
                 case Type::kNbtPath: p = put_varint(p, argument::kNbtPath); break;
                 case Type::kComponent: p = put_varint(p, argument::kComponent); break;
                 case Type::kSummonable: p = put_str(put_varint(p, argument::kResource), "minecraft:entity_type"); break;
+                case Type::kDimension: p = put_varint(p, argument::kDimension); break;
                 case Type::kMessage: p = put_varint(p, argument::kMessage); break;
                 case Type::kAnchor: p = put_varint(p, argument::kEntityAnchor); break;
                 case Type::kGamemode: p = put_varint(p, argument::kGamemode); break;
@@ -1056,6 +1110,9 @@ void Registry::suggest(std::string_view line, u8 level, Ask ask, void* ctx, Sugg
             asked.clear();
             if (ask) ask(ctx, {n.type, context, typed}, asked);
             for (const std::string& id : asked) offer(start, id);
+        } else if (n.type == Type::kDimension) {  // DimensionArgument.listSuggestions: the levels there are
+            for (const DimensionRow& d : kDimensions)
+                if (suggests_resource(typed, d.name)) offer(start, d.name);
         } else if (n.type == Type::kAttribute) {  // ResourceArgument.listSuggestions: the registry's elements
             for (const entity::attr::Info& info : entity::attr::kInfo)
                 if (suggests_resource(typed, info.name)) offer(start, info.name);

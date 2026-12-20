@@ -329,6 +329,7 @@ bool Game::command_block_perform(BlockPos pos) {
         // (CloseableCommandBlockSource) only while it tracks its output: CommandSource.NULL else.
         cmd::Source source;
         source.level = cmd::kGamemasters;
+        source.dimension = static_cast<u8>(dimension_);
         source.x = pos.x + 0.5, source.y = pos.y + 0.5, source.z = pos.z + 0.5;
         source.yaw = y_rot(facing_of(state));
         source.pitch = 0.0f;

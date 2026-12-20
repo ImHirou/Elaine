@@ -246,6 +246,32 @@ void Tracker::vanish(u32 player, base::ByteBuf* const* outs) {
     s_.flags[player] |= flag::kGone | flag::kMoved;
 }
 
+void Tracker::appear(u32 player, base::ByteBuf* const* outs) {
+    const u32 np = s_.players();
+    find_hiding();
+    for (u32 w = 0; w < np; ++w)
+        if (w != player && !sees(w, player) && in_range(w, player)) pair(w, player, *outs[w]);
+    full_row(player, *outs[player]);
+    drop_bundles();  // (what is paired with the level's tick may have changed by then)
+    // That was the look its creation asks for (a new TrackedEntity's lastSectionPos is where it is: ChunkMap.tick
+    // looks at it again when it moves, or when a chunk it waited for has been sent).
+    s_.flags[player] &= static_cast<u16>(~flag::kMoved);
+}
+
+// Whether any player is hidden from some other, or sees nothing: what shown_to is asked for.
+void Tracker::find_hiding() {
+    u32 player_flags = 0;
+    for (u32 e = 0, np = s_.players(); e < np; ++e) player_flags |= s_.flags[e];
+    hiding_ = (player_flags & (flag::kSpectator | flag::kCameraAway | flag::kGone)) != 0;
+}
+
+// The pairing bundles are an entity's as it is now: made once for all who come to see it together.
+void Tracker::drop_bundles() {
+    for (const u32 e : bundled_) bundle_at_[e] = 0;
+    bundled_.clear();
+    bundles_.clear();
+}
+
 void Tracker::set_view_distance(u32 player, u32 chunks) {
     const double blocks = static_cast<double>(chunks * 16);
     view2_[player] = blocks * blocks;
@@ -990,9 +1016,7 @@ void Tracker::tick(base::ByteBuf* const* outs) {
     // A. Which pairs have to be looked at: ChunkMap.tick re-evaluates an entity when its section
     // changed, ChunkMap.move when a player sent a movement packet; both are in kMoved or found here.
     changed_.clear();
-    u32 player_flags = 0;
-    for (u32 e = 0; e < np; ++e) player_flags |= s_.flags[e];
-    hiding_ = (player_flags & (flag::kSpectator | flag::kCameraAway | flag::kGone)) != 0;
+    find_hiding();
     for (u32 e = 0; e < n; ++e) {
         const u64 sec = section_of(s_.x[e], s_.y[e], s_.z[e]);
         if (UNLIKELY((sec != section_[e]) | ((s_.flags[e] & flag::kMoved) != 0))) {
@@ -1011,9 +1035,7 @@ void Tracker::tick(base::ByteBuf* const* outs) {
         for (const u32 e : changed_) s_.flags[e] &= static_cast<u16>(~flag::kMoved);
         for (const u32 w : retry_) s_.flags[w] |= flag::kMoved;
         retry_.clear();
-        for (const u32 e : bundled_) bundle_at_[e] = 0;
-        bundled_.clear();
-        bundles_.clear();
+        drop_bundles();
     }
 
     // B. Every entity says what changed, once.

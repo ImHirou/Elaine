@@ -187,6 +187,86 @@ TEST(CommandParse, WhatASourceMayNotUseIsNotThere) {
     EXPECT_EQ(read(open, "ping @a", cmd::kGamemasters), "ok");
 }
 
+// A line that goes on elsewhere (Brigadier's CommandNode.redirect): `execute run` at the root, `execute in
+// <dimension>` at `execute` again. What stands before the command that runs is in the steps, each node
+// saying what it does to the rest of the line (cmd::Chain) - the game's to act on.
+TEST(CommandParse, ALineGoesOnWhereItsNodeRedirects) {
+    Registry r = vanilla_like();
+    r.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
+    r.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
+    EXPECT_EQ(read(r, "execute run list"), "ok");
+    EXPECT_EQ(read(r, "execute in minecraft:the_nether run list uuids"), "ok");
+    EXPECT_EQ(read(r, "execute in the_nether in minecraft:the_end run execute run tp @s 1 2 3"), "ok");
+    EXPECT_EQ(read(r, "execute in somewhere:else run list"), "ok");  // (whether there is such a dimension is asked when it runs)
+    // What is not a whole command says so where Brigadier does.
+    EXPECT_EQ(read(r, "execute"), "Unknown or incomplete command. See below for error @7");
+    EXPECT_EQ(read(r, "execute run"), "Unknown or incomplete command. See below for error @11");
+    EXPECT_EQ(read(r, "execute in"), "Unknown or incomplete command. See below for error @10");
+    EXPECT_EQ(read(r, "execute in the_end"), "Unknown or incomplete command. See below for error @18");
+    // (CommandDispatcher.execute: the context of what was read is not empty, so this is an argument that is wrong.)
+    EXPECT_EQ(read(r, "execute in the_end run nonsense"), "Incorrect argument for command @23");
+    EXPECT_EQ(read(r, "execute as @a run list"), "Incorrect argument for command @8");
+    EXPECT_EQ(read(r, "execute in the_end run list", cmd::kAll), "Unknown or incomplete command. See below for error @0");
+
+    cmd::Parsed p;
+    r.parse("execute in the_nether run list uuids", cmd::kOwners, p);
+    ASSERT_TRUE(p.run);
+    ASSERT_EQ(p.steps.size(), 6u);
+    const char* const names[] = {"execute", "in", "dimension", "run", "list", "uuids"};
+    const cmd::Chain chains[] = {cmd::kChainNone, cmd::kChainNone, cmd::kChainIn,
+                                 cmd::kChainRun,  cmd::kChainNone, cmd::kChainNone};
+    for (usize i = 0; i < 6; ++i) {
+        EXPECT_EQ(r.node_name(p.steps[i].node), names[i]) << i;
+        EXPECT_EQ(r.chain(p.steps[i].node), chains[i]) << i;
+    }
+    EXPECT_EQ(p.steps[2].value.text, "minecraft:the_nether");
+    EXPECT_EQ(r.continues_at(p.steps[2].node), r.find("execute"));
+    EXPECT_EQ(r.continues_at(p.steps[3].node), 0u);
+    EXPECT_EQ(r.continues_at(p.steps[4].node), p.steps[4].node);
+    EXPECT_EQ(r.find("execute in <dimension:dimension>"), p.steps[2].node);
+    EXPECT_EQ(r.find("execute at"), cmd::kNone);
+
+    // A line that redirects is one path to a node with nothing behind it, and goes on at a node there is.
+    std::string err;
+    EXPECT_FALSE(r.redirect("execute elsewhere", cmd::kGamemasters, "nowhere", cmd::kChainRun, err));
+    EXPECT_FALSE(r.redirect("execute (a|b)", cmd::kGamemasters, "execute", cmd::kChainRun, err));
+    EXPECT_FALSE(r.redirect("teleport", cmd::kGamemasters, "list", cmd::kChainRun, err));
+    EXPECT_EQ(read(r, "execute elsewhere list"), "Incorrect argument for command @8");
+
+    // The tree a client is sent: `run` goes on at the root, the dimension at `execute`; neither runs.
+    base::ByteBuf out;
+    Registry few;
+    few.add("list", cmd::kAll, &nothing);
+    few.redirect("execute run", cmd::kGamemasters, "", cmd::kChainRun);
+    few.redirect("execute in <dimension:dimension>", cmd::kGamemasters, "execute", cmd::kChainIn);
+    few.encode_tree(cmd::kOwners, out);
+    proto::Reader rd(out.data, out.len);
+    rd.varint();
+    ASSERT_EQ(rd.varint(), 6u);
+    const auto node = [&](u8 flags, std::vector<u32> children) {
+        EXPECT_EQ(rd.u8v(), flags);
+        ASSERT_EQ(rd.varint(), children.size());
+        for (const u32 c : children) EXPECT_EQ(rd.varint(), c);
+    };
+    constexpr u8 kLiteral = 1, kArgument = 2, kRuns = 4, kRedirect = 8, kRestricted = 32;
+    node(0, {1, 2});  // 0: the root
+    node(kLiteral | kRuns, {});
+    EXPECT_EQ(rd.str(99), "list");
+    node(kLiteral | kRestricted, {3, 4});
+    EXPECT_EQ(rd.str(99), "execute");
+    node(kLiteral | kRedirect, {});
+    EXPECT_EQ(rd.varint(), 0u);  // ...to the root
+    EXPECT_EQ(rd.str(99), "run");
+    node(kLiteral, {5});
+    EXPECT_EQ(rd.str(99), "in");
+    node(kArgument | kRedirect, {});
+    EXPECT_EQ(rd.varint(), 2u);  // ...to "execute"
+    EXPECT_EQ(rd.str(99), "dimension");
+    EXPECT_EQ(rd.varint(), argument::kDimension);  // (no properties: DimensionArgument is a SingletonArgumentInfo)
+    EXPECT_EQ(rd.varint(), 0u);                    // the root's index
+    EXPECT_TRUE(rd.done());
+}
+
 TEST(CommandParse, TheErrorIsShownInItsLine) {
     // Commands.finishParsing: ten characters before the cursor, the rest underlined, the marker.
     EXPECT_EQ(cmd::error_context("setblock 1 2 3 stone extra", 21).plain(), "...2 3 stone extra<--[HERE]");

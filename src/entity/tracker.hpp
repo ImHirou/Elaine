@@ -82,6 +82,13 @@ class Tracker {
     // PlayerList.respawn): who saw it is told it is gone, and it is told the same of all it saw.
     // Its row stays; flag::kGone keeps it out of everybody's sight until it is taken off.
     void vanish(u32 player, base::ByteBuf* const* outs);
+    // ChunkMap.addEntity, of a player that comes into a level with its view applied (ServerLevel.addDuringTeleport):
+    // "trackedEntity.updatePlayers(level.players())", then every tracked entity's updatePlayer(player) - whoever
+    // is to see it is shown it there and then, and it is shown what it is to see, not with the level's next tick.
+    // What stands in a chunk that is still to be sent to the one who looks waits for it, as ever - and a chunk that
+    // is not loaded yet is not one of those (PlayerChunkSender.isPending): set_pending_chunks and set_cameras are
+    // to be as of now.
+    void appear(u32 player, base::ByteBuf* const* outs);
 
     // An entity that is created moving, right after spawn(): the ServerEntity constructor takes
     // its velocity as the one viewers know - it is in the add_entity they get.
@@ -168,6 +175,8 @@ class Tracker {
     void partial_row(u32 w, base::ByteBuf& out);
     void pair(u32 w, u32 e, base::ByteBuf& out);
     void unpair(u32 w, u32 e, base::ByteBuf& out);
+    void find_hiding();
+    void drop_bundles();
     void send_changes(u32 e);
     void fan_out(const u64* bits, u32 n, base::ByteBuf& out);
     u32 non_default(u32 e) const;

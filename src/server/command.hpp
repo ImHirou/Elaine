@@ -110,6 +110,17 @@ enum class Type : u8 {
     // vanilla looks up as it reads). Read as written, looked up nowhere: for the commands that are named and refused.
     kBiomeOrTag,
     kPoiOrTag,
+    // dimension: the name of a dimension (DimensionArgument: an identifier as it is read - whether there is such a
+    // dimension is asked when the line runs). A client completes it from the dimensions its login named.
+    kDimension,
+};
+
+// What a node that redirects does to the line that follows it (Brigadier's redirect and its modifier): the
+// game's to act on, before the command at the end of the chain runs (Game::run_command).
+enum Chain : u8 {
+    kChainNone,  // an alias: another word for the node it redirects to
+    kChainRun,   // `execute run`: what follows is a command of its own, read from the root
+    kChainIn,    // `execute in <dimension>`: ...in that dimension (CommandSourceStack.withLevel)
 };
 
 // "~1": relative to where the source is; "^1": along where it looks (all three or none).
@@ -221,9 +232,12 @@ struct Error {
 
 // Who runs a command: CommandSourceStack.
 struct Source {
-    u32 player = kNone;          // index of the player; kNone: the console
-    u64 entity = 0;              // entity::Handle of that player, 0 for the console
-    u8 level = kAll;             // its permission level
+    u32 player = kNone;  // index of the player; kNone: the console
+    u64 entity = 0;      // entity::Handle of that player, 0 for the console
+    u8 level = kAll;     // its permission level
+    // CommandSourceStack.getLevel, by the dimension's index: the game the line is read in - until an
+    // `execute in` says another (Game::run_command), which is then where "here" is while its entity is not.
+    u8 dimension = 0;
     double x = 0, y = 0, z = 0;  // where "~" is
     float yaw = 0, pitch = 0;    // where "^" points
     std::string name;            // getTextName(): the player's name, "Server"
@@ -329,6 +343,11 @@ class Registry {
     void add(std::string_view syntax, Level level, Handler run, void* user = nullptr);
     // `name` becomes another word for the command `target` (a node that redirects: "tp").
     bool alias(std::string_view name, std::string_view target, Level level);
+    // The line `path` - written as add() takes it, without alternatives - goes on at `target`: a command's name,
+    // or nothing for the root (CommandNode.redirect). `chain`: what that does to what follows. Its last node
+    // runs nothing by itself. False, with `err` set, for a path or a target that cannot be.
+    bool redirect(std::string_view path, Level level, std::string_view target, Chain chain, std::string& err);
+    void redirect(std::string_view path, Level level, std::string_view target, Chain chain);
     // Takes a command out again, with everything under it (a plugin that is unloaded).
     bool remove(std::string_view name);
 
@@ -347,6 +366,11 @@ class Registry {
     bool usage(std::string_view line, u8 level, std::vector<std::string>& out) const;
 
     std::string_view node_name(u32 node) const { return nodes_[node].name; }
+    Chain chain(u32 node) const { return nodes_[node].chain; }
+    // Where a line that ends at `node` goes on: the node it redirects to, or itself.
+    u32 continues_at(u32 node) const { return nodes_[node].redirect == kNone ? node : nodes_[node].redirect; }
+    // The node a path of words leads to from the root ("execute"; "execute in dimension"), kNone for none.
+    u32 find(std::string_view path) const;
 
     // ---- suggestions (CommandDispatcher.getCompletionSuggestions). A client completes most of
     // a line by itself; for the arguments the tree marks minecraft:ask_server it asks, and is
@@ -378,6 +402,7 @@ class Registry {
         Handler run = nullptr;
         void* user = nullptr;
         u32 redirect = kNone;
+        Chain chain = kChainNone;
         std::vector<u32> children;
     };
     struct Reading;

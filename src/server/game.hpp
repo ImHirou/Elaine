@@ -168,6 +168,7 @@ class Game {
     static constexpr u8 kEquipDirty = 2;  // hands or armour may differ from what viewers were told
     static constexpr u8 kAttrDirty = 4;   // ServerPlayer.updatePlayerAttributes has something to look at
     static constexpr u8 kAttrFresh = 8;   // its first tick of its own is still to come (LivingEntity.aiStep)
+    static constexpr u8 kLeaving = 16;    // it is marked to go to another dimension when this loop ends (departures_)
 
     // How a block is set: the flags of Level.setBlock that mean something here (Block.UPDATE_*).
     static constexpr u32 kUpdateNeighbors = 1;  // the six neighbours hear neighborChanged
@@ -363,10 +364,62 @@ class Game {
             u8 dimension = 0;  // which the place is in (RespawnData.dimension), by its index
         } respawn;
         bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
+        // When it was put at the end of the list of who is online (PlayerList.players: it joined, it came back from
+        // death): the order of `/list`, which a game's rows do not keep and a player in another dimension has too.
+        u64 listed_ns = 0;
+        // It was sent on from the dimension its respawn place was in and is no more (Arrival::kSpawn): "your bed
+        // was missing" is still to be said, where it comes back (TeleportTransition.missingRespawnBlock).
+        bool no_respawn_block = false;
+        // ServerPlayer.isChangingDimension: it came from another dimension and its client has not confirmed where
+        // it was put - nothing hurts it until then (isInvulnerableTo; handleAcceptTeleportPacket ends it).
+        bool changing_dimension = false;
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
         u8 death_dimension = 0;
+    };
+    // ---- a player between two dimensions (server/travel.cpp; docs/conventions/dimensions.md, "What crosses").
+    // What of it no file holds, on its way to the game it goes to: the Player as it was - moved, without a
+    // stack (item::Patches is a thread's: its inventory is in the file, and comes out of it there) - and what
+    // the tables beside it held.
+    struct Crossing final : Parcel {
+        Player player;
+        // Its connection's: the view it asked for, the chat count its client keeps along, what of the chat it
+        // shows, how fast it takes chunks (PlayerChunkSender: the connection's, whatever level it is in).
+        i32 view = 0;
+        u32 chat_index = 0;
+        u8 chat_visibility = 0;
+        float chunks_desired = 0, chunks_quota = 0;
+        i32 chunks_unacked = 0, chunks_max_unacked = 1;
+        u32 menu_state = 0;  // InventoryMenu.stateId: the same menu's, which its client counts along
+        // Its entity's, which the same ServerPlayer keeps in vanilla and a file does not: the flags and the
+        // pose its viewers are shown, what its client chose, what a hit left behind - and which of its
+        // synchronized data and of its attributes nobody was told yet (a change of its last loop there).
+        u8 shared_flags = 0, pose = 0, skin_parts = 0, main_hand = 0;
+        u64 data_dirty = 0;
+        u64 attributes_to_sync = 0;
+        entity::Vitals vitals;
+        // The modifiers of its attributes that no file keeps (addTransientModifier: of what it wears, of a sprint).
+        struct Transient {
+            u8 attribute, operation;
+            double amount;
+            std::string id;
+        };
+        std::vector<Transient> transients;
+        u64 age = 0;  // the entity ticks it has had (Entity.tickCount)
+        // The three counts of the game it left, as they were: every count of ticks the Player holds is moved
+        // by the difference to the counts of the game it arrives in (rebase).
+        u64 tick = 0, time = 0, entity_tick = 0;
+    };
+    // Somebody who goes to another dimension: marked where that was decided (a command, a respawn), taken out
+    // of this world where the loop ends (leave_marked) - as it then is.
+    struct Departure {
+        entity::Handle who = 0;
+        u32 to = 0;  // the owner it goes to
+        Arrival arrival;
+        base::ByteBuf before;  // framed packets of its leaving this level: behind `respawn` and the permission level
+        base::ByteBuf after;   // framed packets its client is to have behind what its arrival sends
+        Strays early;          // what its connection sent behind the mark, in this loop: read where it arrives
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -383,6 +436,23 @@ class Game {
     struct HubKick {
         ConnId conn;
         std::string reason;
+    };
+    // A record of the hub's mail, as it came: one that is for one player (MailKind::kFor), or one of what
+    // everyone hears that is owed to who arrives in this loop.
+    struct HubWord {
+        MailKind kind;
+        std::vector<u8> bytes;
+    };
+    // ...and one that was taken out: its connection's Route is posted, and its traveller waits here for the
+    // reactor's word that the connection is the other game's (InKind::Routed) - what the connection sent until
+    // then goes along (strays).
+    struct Departed {
+        std::unique_ptr<Traveller> traveller;
+        Travel travel{};  // where to, and what this game had heard and said of what everyone hears when it left
+        bool routed = false;
+        // The hub's, that came for it meanwhile - a kick, something it had not heard: back to the hub, behind
+        // the traveller, which says them to the game that has it then.
+        std::vector<HubWord> held;
     };
     // Level.blockEvent: (b0, b1) for the block at a position, sent to who is near after the
     // tracker (ServerLevel.runBlockEvents).
@@ -472,14 +542,56 @@ class Game {
     void chest_locked(u32 pi, double x, double y, double z, const text::Text& name);
 
     void drain(u32 ri);
+    void on_record(u32 ri, const net::InHeader& h, const u8* payload, u32 plen);
     // ---- the hub's mail (server/mail.hpp), and who comes by it (server/travel.hpp)
     void read_mail();
     void admit_arrivals();
     void admit(Traveller& t);
+    void prepare_tracker();
+    void wait_to_respawn(u32 pi);
+    void run_waiting_respawns();
     void turn_away(const Traveller& t, std::string_view reason);
     void finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved);
     void run_strays(ConnId conn, const Strays& strays);
     void run_hub_kicks();
+    void run_hub_words();
+    void say(MailKind kind, std::span<const u8> head, std::span<const u8> tail = {});
+    void say_to(u32 pi, MailKind kind, std::span<const u8> record);
+    void tell_one(u32 pi, const Tell& tell, std::span<const u8> frame);
+    void chat_one(u32 pi, std::span<const u8> tail);
+    void tell_tab(u32 pi, const Traveller& t);
+    // ---- one way in: what a join, an arrival from another dimension and a respawn share.
+    // The row of a player that is this game's from here on - its entity, the columns beside it. `body`: it
+    // stands in the world (else: flag::kGone, as one that died and waits to come back).
+    u32 seat_player(Player&& made, u32 seat, double x, double y, double z, float yaw, float pitch, i32 view, u8 chat_visibility,
+                    bool body);
+    // What its file says of it (ServerPlayer.load): `joining` - a new ServerPlayer that reads it; else the one
+    // that was in another dimension, which has in its Player what the file says twice.
+    void take_saved(u32 pi, PlayerData& saved, bool joining);
+    void send_level_info(u32 pi);                                                           // PlayerList.sendLevelInfo
+    void fill_respawn(proto::cb::Respawn& packet, const Player& p, u8 data_to_keep) const;  // createCommonSpawnInfo
+    // ---- who goes to another dimension (server/travel.cpp)
+    // A player is to leave for `dimension` when this loop ends. False: it is marked already, it is dead, or the
+    // game of that dimension stands - nothing was marked.
+    bool mark_leaving(u32 pi, u32 dimension, const Arrival& arrival);
+    void take_out(u32 pi, Departure& d);
+    Departure* departure_of(u32 pi);
+    bool game_stands(u32 dimension);
+    void watch_games();
+    void leave_marked();
+    void leave(u32 pi, Departure& d);
+    std::unique_ptr<Traveller> pack_traveller(u32 pi, Departure& d);
+    void finish_departures();
+    void read_ahead(u32 ri);
+    bool departed_record(u32 ri, const net::InHeader& h, const u8* payload, u32 plen);
+    void arrive(Traveller& t);
+    void settle(Traveller& t);
+    u32 unpack_traveller(Traveller& t, Crossing& c, PlayerData& data);
+    void rebase(Player& p, const Crossing& c) const;
+    void fill_player_data(u32 pi, PlayerData& d, bool pearls);
+    void drop_player_row(u32 pi);
+    // Player.remove(CHANGED_DIMENSION): its menus are taken away, and what they held goes back into its inventory.
+    void close_menus_to_leave(u32 pi);
     // A loop of a game that stands or sprints begins when the hub says so (server/hub.hpp, "conducting").
     void await_begin(u64 due_ns);
     void stop_with_the_hub();
@@ -497,6 +609,13 @@ class Game {
     void autosave_players();
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
+    // A packet of a player of this game, from its port or out of what was kept for it: on_packet - but of one that
+    // is marked to go to another dimension, kept to be read where it arrives (server/travel.cpp).
+    void take_packet(u32 pi, const u8* body, u32 n) {
+        if (UNLIKELY(dirty_[pi] & kLeaving)) return keep_for_arrival(pi, body, n);
+        on_packet(pi, body, n);
+    }
+    void keep_for_arrival(u32 pi, const u8* body, u32 n);
 
     // ---- chunks: who sees which, what is loaded, what is saved (server/chunks.cpp)
     void apply_view(u32 pi, i32 cx, i32 cz, i32 distance);
@@ -1385,6 +1504,8 @@ class Game {
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
     bool elsewhere(const cmd::Selector& sel) const;
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true);
+    bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
+    static bool reaches_across(cmd::Handler run);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
     void force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch);
     u32 summon(u32 type, double x, double y, double z, float yaw = 0.0f);
@@ -2628,13 +2749,37 @@ class Game {
     bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
-    u32 owner_;              // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
-    u32 begun_ = 0;          // the last loop the hub told it to begin (Mail::Box::begun)
-    bool led_ = false;       // this loop was begun by the hub: only what was mailed before it is read
-    bool hub_stop_ = false;  // the hub has said that the server stops (MailKind::kStop)
-    Routed routed_;          // the connections that are this game's and whose players are on their way
+    u32 owner_;                   // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
+    u32 begun_ = 0;               // the last loop the hub told it to begin (Mail::Box::begun)
+    bool led_ = false;            // this loop was begun by the hub: only what was mailed before it is read
+    bool hub_stop_ = false;       // the hub has said that the server stops (MailKind::kStop)
+    bool hub_last_ = false;       // ...and that nothing more comes (MailKind::kLast)
+    bool respawn_waits_ = false;  // some player's respawn_waiting may be set: looked at among the next loop's packets
+    Routed routed_;               // the connections that are this game's and whose players are on their way
     std::vector<std::unique_ptr<Traveller>> arrivals_;  // who came by this loop's mail, until they are made players
     std::vector<HubKick> hub_kicks_;
+    // What everyone hears, counted as the hub counts it (Hub::Counts): the records of kTell, kChat and kSet this
+    // game has read from the hub, and those it has mailed it. A player that is sent on takes both along as they
+    // were when it left: the hub knows by them what it heard here and what it did not (Hub::on_travel).
+    u32 heard_ = 0, said_ = 0;
+    // The last of what this game said, as it mailed them - the record whose count is n is at n modulo
+    // kSaidKept: who arrives from another dimension is said those the hub had not read when it handed the
+    // player on (Traveller::hub_read) - this game told its own players then, and nobody else told that one.
+    static constexpr u32 kSaidKept = 64;
+    std::vector<HubWord> said_log_;
+    std::vector<HubWord> for_one_;       // MailKind::kFor, of this loop's mail: said when those who arrived are players
+    std::vector<HubWord> owed_;          // ...and what everyone hears, read behind an arrival of this loop's mail
+    std::vector<Departure> departures_;  // who is marked to leave when this loop ends
+    std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
+    // Per reactor: the records that were read at a loop's end, on the way to a Routed, and are other
+    // connections' - a u32 length before each. The next drain runs them before the ring.
+    std::vector<std::vector<u8>> carry_;
+    // What this game has seen of the others' loops (Mail::Box::loops_of), and when it last saw each move.
+    struct Seen {
+        u32 loops = 0;
+        u64 moved_ms = 0;
+    };
+    Seen seen_[kOwners];
     std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
     Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
     Roster others_;                           // the roster's rows of the players that are in other games
@@ -2912,6 +3057,7 @@ class Game {
     u32 command_frames_version_[cmd::kOwners + 1] = {~0u, ~0u, ~0u, ~0u, ~0u};
     u32 commands_sent_ = 0;  // the tree version the players have
     std::vector<u32> select_scratch_;
+    std::vector<u32> select_order_;  // the rows of the players in the order of who is online (Game::select)
 };
 
 }  // namespace server
