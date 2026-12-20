@@ -114,12 +114,15 @@ int main(int argc, char** argv) {
             if (!name.empty()) names.insert(name);
         }
         std::fclose(f);
-        only.resize(ft::kStepFirst[ft::kSteps]);
-        usize found = 0;
+        // (A place in kStepPlaced: a feature of two presets has one in each, and is counted once.)
+        only.resize(std::size(ft::kStepPlaced));
+        std::set<std::string> found_names;
         for (u32 slot = 0; slot < only.size(); ++slot) {
-            only[slot] = names.count(std::string(ft::kPlacedNames[ft::kStepPlaced[slot]])) != 0;
-            found += only[slot];
+            const std::string name(ft::kPlacedNames[ft::kStepPlaced[slot]]);
+            only[slot] = names.count(name) != 0;
+            if (only[slot]) found_names.insert(name);
         }
+        const usize found = found_names.size();
         if (found != names.size()) {
             std::fprintf(stderr, "%s names %zu features, %zu of them features of a biome\n", argv[4], names.size(), found);
             return 1;

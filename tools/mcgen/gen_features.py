@@ -53,8 +53,13 @@ PORTED_FEATURES = {
     "multiface_growth": "kMultifaceGrowth", "sculk_patch": "kSculkPatch", "monster_room": "kMonsterRoom",
     "template": "kTemplate", "fossil": "kFossil", "block_pile": "kBlockPile", "huge_fungus": "kHugeFungus",
 }
-# ...and the types of the overworld that wait for theirs: none now. A type in neither list stops the run.
-UNPORTED_FEATURES: set[str] = set()
+# ...and the types that wait for theirs: none of the overworld's now; the nether's, then the end's. A type
+# in neither list stops the run.
+UNPORTED_FEATURES: set[str] = {
+    "delta_feature", "netherrack_replace_blobs", "projected_random_patchy_square", "random_neighbor_spread", "scattered_ore",
+    "single_block_pillar", "stepped_column_cluster",
+    "chorus_plant", "end_gateway", "end_island", "end_platform", "end_spike",
+}
 # BlockStateProvider types that wait for theirs: none of the overworld's now.
 UNPORTED_PROVIDERS: set = set()
 
@@ -210,19 +215,19 @@ class Pool:
 
 
 class FeatureTables(TreeTables, CaveTables, TemplateTables):
-    def __init__(self, version: str, vanilla, blocks, settings: dict):
+    def __init__(self, version: str, vanilla, blocks):
         self.vanilla, self.blocks, self.version = vanilla, blocks, version
         self.init_trees()
         self.init_caves()
         self.init_templates()
         self.sets = StateSets(version, vanilla, blocks)
-        self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
         self.biome_ids = {name: i for i, name in enumerate(vanilla.entries("worldgen/biome"))}
         self.order = worldgen.load(version, "features")
         self.ints, self.int_entries = Pool(), Pool()
         self.heights, self.height_entries = Pool(), Pool()
         self.predicates, self.predicate_lists = Pool(), Pool()
         self.doubles = Pool()
+        self.fixed_positions = Pool()
         self.modifiers = Pool()
         self.features, self.chances, self.placed_lists, self.weighted = Pool(), Pool(), Pool(), Pool()
         self.rules, self.rule_lists = Pool(), Pool()
@@ -259,13 +264,24 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         self.waiting: dict[int, str] = {}      # rows that have their place and are still to be read
         self.nested: set[int] = set()          # placed features a feature is made of
         self.making: list[str] = []            # the named features that are being read: one of them again is a circle
-        # The placed features the biomes name come first, in vanilla's order.
-        for names in self.order["steps"]:
-            for name in names:
-                if name in self.named_placed:
-                    die(f"gen_features: {name} is in two decoration steps")
-                self.named_placed[name] = self._new_placed(name)
-                self.waiting[self.named_placed[name]] = name
+        # FeatureSorter's order is a generator's own: the overworld's, then that of every other preset
+        # (features.json, "presets") - each a list of names for every decoration step.
+        self.preset_steps = {"overworld": self.order["steps"]}
+        for preset, of in self.order["presets"].items():
+            self.preset_steps[preset] = of["steps"] + [[] for _ in range(len(STEPS) - len(of["steps"]))]
+        # The placed features the biomes name come first, in vanilla's order - the overworld's, then what
+        # the other presets name beyond those.
+        for preset, steps in self.preset_steps.items():
+            here = set()
+            for names in steps:
+                for name in names:
+                    if name in here:
+                        die(f"gen_features: {name} is in two decoration steps of {preset}")
+                    here.add(name)
+                    if name in self.named_placed:
+                        continue   # (one that two presets name: the same row, at each one's own place)
+                    self.named_placed[name] = self._new_placed(name)
+                    self.waiting[self.named_placed[name]] = name
         self.named = len(self.placed)
         for at in range(self.named):
             self._fill_waiting(at)
@@ -331,30 +347,31 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
                                  key=("kWeightedList", tuple(entries)))
         die(f"gen_features: a number of the type {kind}: src/worldgen has no word for it")
 
-    def anchor(self, value) -> int:
-        """VerticalAnchor.resolveY in a world of the noise settings' height."""
+    def anchor(self, value) -> tuple[str, int]:
+        """A VerticalAnchor: (how, by how much) - a height only in a world (VerticalAnchor.resolveY), and a
+        feature is not one world's: the nether's lava springs are the overworld's."""
+        hows = {"absolute": "kAbsolute", "above_bottom": "kAboveBottom", "below_top": "kBelowTop"}
         if isinstance(value, dict) and len(value) == 1:
             (how, n), = value.items()
-            if how == "absolute":
-                return n
-            if how == "above_bottom":
-                return self.min_y + n
-            if how == "below_top":
-                return self.height - 1 + self.min_y - n
+            if how in hows and isinstance(n, int):
+                return hows[how], n
         die(f"gen_features: a vertical anchor of {value!r}")
 
     def height_provider(self, value) -> int:
         """HeightProvider: (op, min, max, inner)."""
+        absolute = "kAbsolute"
         if isinstance(value, dict) and "type" not in value:
-            return self.heights.add(("kConstant", self.anchor(value), 0, 0))
+            how, n = self.anchor(value)
+            return self.heights.add(("kConstant", n, 0, 0, how, absolute))
         kind = self.kind("a height", value)
         if kind == "constant":
             self.need(kind, value, {"value"})
-            return self.heights.add(("kConstant", self.anchor(value["value"]), 0, 0))
+            how, n = self.anchor(value["value"])
+            return self.heights.add(("kConstant", n, 0, 0, how, absolute))
         if kind == "weighted_list":
             self.need(kind, value, {"distribution"})
             entries = [(self.height_provider(e["data"]), e["weight"]) for e in value["distribution"]]
-            return self.heights.add(("kWeightedList", self.height_entries.run(entries), len(entries), sum(w for _, w in entries)),
+            return self.heights.add(("kWeightedList", self.height_entries.run(entries), len(entries), sum(w for _, w in entries), absolute, absolute),
                                     key=("kWeightedList", tuple(entries)))
         ops = {"uniform": ("kUniform", None), "trapezoid": ("kTrapezoid", "plateau"), "biased_to_bottom": ("kBiasedToBottom", "inner"),
                "very_biased_to_bottom": ("kVeryBiasedToBottom", "inner")}
@@ -363,7 +380,8 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         op, extra = ops[kind]
         self.need(kind, value, {"min_inclusive", "max_inclusive"}, {extra} if extra else set())
         default = {"plateau": 0, "inner": 1}.get(extra, 0)
-        return self.heights.add((op, self.anchor(value["min_inclusive"]), self.anchor(value["max_inclusive"]), value.get(extra, default) if extra else 0))
+        (min_how, low), (max_how, high) = self.anchor(value["min_inclusive"]), self.anchor(value["max_inclusive"])
+        return self.heights.add((op, low, high, value.get(extra, default) if extra else 0, min_how, max_how))
 
     # ---------------------------------------------------------------- predicates
 
@@ -790,6 +808,15 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             self.need(kind, value, {"xz_size", "y_size"}, {"include_edges", "include_interior"})
             flags = int(value.get("include_edges", True)) | int(value.get("include_interior", True)) << 1
             return row("kCuboid", flags=flags, a=self.int_provider(value["xz_size"]), b=self.int_provider(value["y_size"])), True
+        if kind == "count_on_every_layer":
+            self.need(kind, value, {"count"})
+            return row("kCountOnEveryLayer", a=self.int_provider(value["count"])), True
+        if kind == "fixed_placement":
+            self.need(kind, value, {"positions"})
+            positions = [tuple(at) for at in value["positions"]]
+            if any(len(at) != 3 or not all(isinstance(v, int) for v in at) for at in positions):
+                die(f"gen_features: fixed positions of {value['positions']!r}")
+            return row("kFixedPlacement", a=self.fixed_positions.run(positions), b=len(positions)), True
         if kind == "randomly_selected":
             self.need(kind, value, {"placements"})
             made = [self.modifier(v) for v in value["placements"]]
@@ -1203,10 +1230,12 @@ def meal_features(t, version: str, vanilla) -> dict:
     return {"blocks": sorted(of_block), "flat": flat, "biomes": biomes, "grass": grass, "nylium": nylium}
 
 
-def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) -> dict:
+def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -> dict:
     """`pieces`: what the structures that are made by code need of these tables (gen_structures.needs) - the
     templates they place, by name, and the processors their classes build, each list under a name."""
-    t = FeatureTables(version, vanilla, blocks, settings)
+    t = FeatureTables(version, vanilla, blocks)
+    if list(t.preset_steps) != presets:
+        die(f"gen_features: features.json has the presets {list(t.preset_steps)}, the generator's are {presets}")
     for name in pieces["templates"]:
         if name.endswith("/*"):   # (all the templates of a directory)
             for one in sorted(n for n in t.blob.all if n.startswith(name[:-1])):
@@ -1222,11 +1251,12 @@ def emit(hdr: str, version: str, vanilla, blocks, settings: dict, pieces: dict) 
     # their own to stay by - comes last in every table, and no row that a record names moves.)
     meal = meal_features(t, version, vanilla)
     order = t.order
-    if len(order["steps"]) != len(STEPS):
-        die(f"gen_features: {len(order['steps'])} decoration steps: GenerationStep.Decoration had {len(STEPS)}")
+    for preset, steps in t.preset_steps.items():
+        if len(steps) != len(STEPS):
+            die(f"gen_features: {len(steps)} decoration steps in {preset}: GenerationStep.Decoration had {len(STEPS)}")
     cfloat = lambda x: struct.unpack("<f", struct.pack("<f", x))[0].hex() + "f"
     out = [hdr, """
-// What the biomes of the overworld put into a chunk once its terrain is made: placed features
+// What the biomes of a preset put into a chunk once its terrain is made: placed features
 // (where, how often), features (what), and the order vanilla runs them in. Made of the jar's
 // data/minecraft/worldgen/{placed_feature,feature}/ and of features.json (mcgen.py worldgen):
 // tools/mcgen/gen_features.py. Included by src/worldgen/feature.cpp only.
@@ -1252,12 +1282,16 @@ struct Entry {  // of a weighted list: a row of the table it is a list of
     i32 weight;
 };
 
-// HeightProvider, its anchors already heights of this world. kConstant: min. kWeightedList:
-// kHeightEntries[min .. min + max), whose weights add up to inner. kTrapezoid: inner is the plateau.
+// HeightProvider. kConstant: min. kWeightedList: kHeightEntries[min .. min + max), whose weights add
+// up to inner. kTrapezoid: inner is the plateau. min and max are VerticalAnchors - so far above the
+// bottom of the world's noise, or below its top (WorldGenerationContext: getMinGenY, getGenDepth),
+// which is another height in the nether than in the overworld.
 enum class HeightOp : u8 { kConstant, kUniform, kTrapezoid, kBiasedToBottom, kVeryBiasedToBottom, kWeightedList };
+enum class Anchor : u8 { kAbsolute, kAboveBottom, kBelowTop };
 struct Height {
     HeightOp op;
     i32 min, max, inner;
+    Anchor min_anchor = Anchor::kAbsolute, max_anchor = Anchor::kAbsolute;
 };
 
 // BlockPredicate. kStateIn: the block at the offset is in state set a. kNot: not kPredicates[a].
@@ -1290,6 +1324,8 @@ enum class ModifierOp : u8 {
     kNoiseBasedCount,                 // a: the ratio, kDoubles[d]: the factor, kDoubles[d + 1]: the offset
     kCuboid,                          // a: kInts across, b: kInts up; flags 1: edges, 2: the inside
     kRandomlySelected,                // one of kModifiers[a .. a + b)
+    kCountOnEveryLayer,               // a: kInts, on every floor of the column
+    kFixedPlacement,                  // kFixedPositions[a .. a + b), those of them in the chunk
 };
 struct Modifier {
     ModifierOp op;
@@ -1499,7 +1535,7 @@ struct Placed {
 
     entries("kIntEntries", t.int_entries.rows)
     out.append(f"\ninline constexpr Height kHeights[{max(1, len(t.heights.rows))}] = {{\n")
-    out += [f"    {{HeightOp::{op}, {a}, {b}, {c}}},\n" for op, a, b, c in t.heights.rows]
+    out += [f"    {{HeightOp::{op}, {a}, {b}, {c}, Anchor::{ka}, Anchor::{kb}}},\n" for op, a, b, c, ka, kb in t.heights.rows]
     out.append("};\n")
     entries("kHeightEntries", t.height_entries.rows)
     out.append(f"\ninline constexpr Predicate kPredicates[{max(1, len(t.predicates.rows))}] = {{\n")
@@ -1508,6 +1544,8 @@ struct Placed {
     lists = t.predicate_lists.rows
     out.append(f"inline constexpr u16 kPredicateLists[{max(1, len(lists))}] = {{{', '.join(map(str, lists)) or '0'}}};\n")
     out.append(f"inline constexpr double kDoubles[{max(1, len(t.doubles.rows))}] = {{{', '.join(float(d).hex() for d in t.doubles.rows) or '0.0'}}};\n")
+    out.append(f"inline constexpr i32 kFixedPositions[{max(1, len(t.fixed_positions.rows))}][3] = {{"
+               + (", ".join(f"{{{x}, {y}, {z}}}" for x, y, z in t.fixed_positions.rows) or "{0, 0, 0}") + "};\n")
     out.append(f"\ninline constexpr Modifier kModifiers[{max(1, len(t.modifiers.rows))}] = {{\n")
     out += [f"    {{ModifierOp::{op}, {flags}, {a}, {b}, {c}, {cfloat(f)}, {d}}},\n" for op, flags, a, b, c, f, d in t.modifiers.rows]
     out.append("};\n")
@@ -1739,47 +1777,47 @@ struct MealList {
     out.append("};\n")
 
     # The order: per step the placed features by index; per biome and step the indices it has.
-    widest = max(len(names) for names in order["steps"])
+    widest = max(len(names) for steps in t.preset_steps.values() for names in steps)
     words = (widest + 63) // 64
     firsts, flat = [], []
-    for names in order["steps"]:
-        firsts.append(len(flat))
-        flat += [t.named_placed[name] for name in names]
-    firsts.append(len(flat))
+    for steps in t.preset_steps.values():
+        row = []
+        for names in steps:
+            row.append(len(flat))
+            flat += [t.named_placed[name] for name in names]
+        row.append(len(flat))
+        firsts.append(row)
     out.append(f"""
-// GenerationStep.Decoration, and FeatureSorter's order: the placed features of step s are
-// kStepPlaced[kStepFirst[s] .. kStepFirst[s + 1]), and a feature's place among them is the index
-// its random source is seeded with.
+// GenerationStep.Decoration, and FeatureSorter's order - a generator's own, so one a preset
+// (proto::gen::worldgen::kPresets): the placed features of step s of preset p are
+// kStepPlaced[kStepFirst[p][s] .. kStepFirst[p][s + 1]), and a feature's place among them is the
+// index its random source is seeded with.
 inline constexpr u32 kSteps = {len(STEPS)};
-inline constexpr u16 kStepFirst[kSteps + 1] = {{{', '.join(map(str, firsts))}}};
+inline constexpr u16 kStepFirst[{len(firsts)}][kSteps + 1] = {{
+{''.join('    {' + ', '.join(map(str, row)) + '},' + chr(10) for row in firsts)}}};
 inline constexpr u16 kStepPlaced[{len(flat)}] = {{{', '.join(map(str, flat))}}};
 inline constexpr std::string_view kStepNames[kSteps] = {{{', '.join(f'"{s}"' for s in STEPS)}}};
 
 // Which of a step's features a biome has (BiomeGenerationSettings.features, and what hasFeature
-// answers): a bit an index, by the biome's network id. A biome that is none of the overworld's has none.
+// answers): a bit an index - in the order of the biome's own preset - by the biome's network id.
 inline constexpr u32 kStepWords = {words};
 inline constexpr u64 kBiomeFeatures[{len(t.biome_ids)}][kSteps][kStepWords] = {{
 """)
-    possible = [0, 0]
     for name, biome in sorted(t.biome_ids.items(), key=lambda kv: kv[1]):
         of = order["biomes"].get(name)
         rows = []
         for s in range(len(STEPS)):
             bits = 0
-            if of is not None:
+            if of is not None and s < len(of["features"]):   # (a preset that uses no late step has no list for it)
                 if sorted(of["features"][s]) != sorted(of["has"][s]):
                     die(f"gen_features: {name}: hasFeature is not the biome's own list in step {s}: BiomeFilter needs a table of its own")
                 for i in of["features"][s]:
                     bits |= 1 << i
             rows.append("{" + ", ".join(hex(bits >> (64 * w) & (1 << 64) - 1) + "ull" for w in range(words)) + "}")
-        if of is not None:
-            possible[biome >> 6] |= 1 << (biome & 63)
         out.append(f"    {{{', '.join(rows)}}},  // {strip(name)}\n")
     out.append("};\n")
     if set(order["biomes"]) - set(t.biome_ids):
         die(f"gen_features: features.json names biomes the jar has no file for: {sorted(set(order['biomes']) - set(t.biome_ids))[:4]}")
-    out.append(f"// The biomes of the overworld (BiomeSource.possibleBiomes), a bit each.\n"
-               f"inline constexpr u64 kPossibleBiomes[2] = {{{hex(possible[0])}ull, {hex(possible[1])}ull}};\n")
     width = (t.sets.count + 7) // 8
     out.append(f"""
 // Sets of block states, a bit a state: set n is kStateSets[n * kStateSetBytes ..), state s its

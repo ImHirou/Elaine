@@ -659,7 +659,11 @@ final class WorldgenFeatures {
                     throw new IllegalStateException("LevelData." + method.getName() + " was asked");
                 });
             level.source = source;
-            level.type = registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD).value();
+            level.type = registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(switch (world.preset()) {
+                case "nether" -> BuiltinDimensionTypes.NETHER;
+                case "end" -> BuiltinDimensionTypes.END;
+                default -> BuiltinDimensionTypes.OVERWORLD;
+            }).value();
             level.access = registries;
             level.flags = FeatureFlags.DEFAULT_FLAGS;
             level.server = server;
@@ -683,12 +687,20 @@ final class WorldgenFeatures {
             return (long) x << 32 | (z & 0xFFFFFFFFL);
         }
 
+        /** The level the world's preset is the generator of. */
+        net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension() {
+            return switch (world.preset()) {
+                case "nether" -> net.minecraft.world.level.Level.NETHER;
+                case "end" -> net.minecraft.world.level.Level.END;
+                default -> net.minecraft.world.level.Level.OVERWORLD;
+            };
+        }
+
         /** A chunk with nothing in it, of sections that say what is set in them. */
         ProtoChunk empty(int cx, int cz) {
-            var noise = world.settings().noiseSettings();
-            var height = net.minecraft.world.level.LevelHeightAccessor.create(noise.minY(), noise.height());
+            var height = maker.level;  // (the dimension's: twice the noise's in the nether and the end)
             net.minecraft.world.level.chunk.LevelChunkSection[] sections = new net.minecraft.world.level.chunk.LevelChunkSection[height.getSectionsCount()];
-            for (int i = 0; i < sections.length; ++i) sections[i] = new LoggedSection(this, cx * 16, noise.minY() + i * 16, cz * 16);
+            for (int i = 0; i < sections.length; ++i) sections[i] = new LoggedSection(this, cx * 16, height.getMinY() + i * 16, cz * 16);
             return new ProtoChunk(new ChunkPos(cx, cz), net.minecraft.world.level.chunk.UpgradeData.EMPTY, sections,
                 new net.minecraft.world.ticks.ProtoChunkTicks<>(), new net.minecraft.world.ticks.ProtoChunkTicks<>(), height, maker.containers, null);
         }
@@ -756,7 +768,7 @@ final class WorldgenFeatures {
                 set(made, "structureReferences", new TreeMap<net.minecraft.world.level.levelgen.structure.Structure, Object>(
                     java.util.Comparator.comparingInt(registry::getId)));
                 WorldgenGolden.fresh(unused -> maker.generator.createStructures(world.registries(), state, new StructureManager(level, options, null), made,
-                    level.server.templates, net.minecraft.world.level.Level.OVERWORLD));
+                    level.server.templates, dimension()));
                 made.setPersistedStatus(ChunkStatus.STRUCTURE_STARTS);
                 started.put(key(cx, cz), chunk = made);
             }
@@ -1443,13 +1455,30 @@ final class WorldgenFeatures {
             o.i64(e.getValue());
         }
 
-        // The placements. A chunk for every biome that has a feature no chunk before it brought.
+        List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps = featuresPerStep(stand.maker);
+        Map<String, List<int[]>> every = WorldgenGolden.chunksOfEveryBiome(stand.maker);
+        System.err.println("worldgen: golden features: " + sets.size() + " sets of block states");
+        placements(o, world, stand, steps, every);
+        decorations(o, world, steps, every, KINDS_OF_FEATURE);
+        attempts(o, world, steps, every, KINDS_TO_ATTEMPT);
+        WorldgenSurvive.golden(o);
+        WorldgenShape.golden(o);
+        WorldgenHash.golden(o);
+        WorldgenMath.golden(o);
+        return o.save(file);
+    }
+
+    /** FeatureSorter's order of a generator's features: ChunkGenerator.featuresPerStep. */
+    @SuppressWarnings("unchecked")
+    static List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> featuresPerStep(WorldgenGolden.ChunkMaker maker) throws Exception {
         Field field = ChunkGenerator.class.getDeclaredField("featuresPerStep");
         field.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps =
-            ((Supplier<List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData>>) field.get(stand.maker.generator)).get();
-        Map<String, List<int[]>> every = WorldgenGolden.chunksOfEveryBiome(stand.maker);
+        return ((Supplier<List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData>>) field.get(maker.generator)).get();
+    }
+
+    /** The placements. A chunk for every biome that has a feature no chunk before it brought. */
+    static void placements(WorldgenGolden.Out o, WorldgenRef.World world, Stand stand, List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps,
+                           Map<String, List<int[]>> every) throws Exception {
         var biomes = world.registries().lookupOrThrow(Registries.BIOME);
         java.util.Set<Long> brought = new java.util.HashSet<>();
         List<int[]> sites = new ArrayList<>();
@@ -1543,14 +1572,31 @@ final class WorldgenFeatures {
             }
             stand.region = null;
         }
-        System.err.println("worldgen: golden features: " + sets.size() + " sets of block states; " + sites.size() + " chunks, " + placed
+        System.err.println("worldgen: golden features (" + world.preset() + "): " + sites.size() + " chunks, " + placed
             + " placed features in them come to " + positions + " positions (" + unrecorded + " more have a feature of their own written out)");
-        decorations(o, world, steps, every);
-        attempts(o, world, steps, every);
-        WorldgenSurvive.golden(o);
-        WorldgenShape.golden(o);
-        WorldgenHash.golden(o);
-        WorldgenMath.golden(o);
+    }
+
+    /**
+     * The decoration of the nether, or of the end (features_nether.bin, features_end.bin - a file each, so that
+     * one changes without the other): as features.bin has the overworld's - where the placed features of every
+     * biome come to be placed, whole decorations of every feature that is ported, and kinds placed again and again.
+     */
+    static int goldenOf(Path file, WorldgenRef.World overworld, String preset) throws Exception {
+        WorldgenRef.World world = WorldgenRef.world(overworld.registries(), overworld.seed(), preset);
+        WorldgenGolden.Out o = new WorldgenGolden.Out();
+        o.magic("WGDFEA01");
+        o.str(preset);
+        o.i64(world.seed());
+        Stand stand = new Stand(world);
+        List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps = featuresPerStep(stand.maker);
+        Map<String, List<int[]>> every = WorldgenGolden.chunksOfEveryBiome(stand.maker);
+        placements(o, world, stand, steps, every);
+        String[] ported = new String[2 + every.size()];
+        ported[0] = "ported";
+        int at = 2;
+        for (String biome : every.keySet()) ported[at++] = biome;
+        decorations(o, world, steps, every, new String[][] {ported});
+        attempts(o, world, steps, every, preset.equals("nether") ? NETHER_KINDS_TO_ATTEMPT : END_KINDS_TO_ATTEMPT);
         return o.save(file);
     }
 
@@ -1616,10 +1662,10 @@ final class WorldgenFeatures {
      * and the long its source gave afterwards; then what each of the sixteen chunks has become.
      */
     static void decorations(WorldgenGolden.Out o, WorldgenRef.World world, List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps,
-                            Map<String, List<int[]>> every) throws Exception {
-        o.i32(KINDS_OF_FEATURE.length);
+                            Map<String, List<int[]>> every, String[][] kinds) throws Exception {
+        o.i32(kinds.length);
         var names = world.registries().lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE);
-        for (String[] kind : KINDS_OF_FEATURE) {
+        for (String[] kind : kinds) {
             java.util.function.Predicate<net.minecraft.world.level.levelgen.placement.PlacedFeature> wanted;
             if (kind[1] != null) {
                 Class<?> type = Class.forName(kind[1]);
@@ -1691,7 +1737,7 @@ final class WorldgenFeatures {
                 for (int dz = 0; dz < 4; ++dz)
                     for (int dx = 0; dx < 4; ++dx) chunkState(o, stand, stand.terrain(x0 + dx, z0 + dz));
             }
-            System.err.println("worldgen: golden features: " + kind[0] + ": " + (kind.length - 2) + " areas, " + ran + " features placed");
+            System.err.println("worldgen: golden features (" + world.preset() + "): " + kind[0] + ": " + (kind.length - 2) + " areas, " + ran + " features placed");
         }
     }
 
@@ -1752,6 +1798,10 @@ final class WorldgenFeatures {
             "minecraft:dark_forest", "minecraft:ocean"},
     };
 
+    /** The same of the nether's biomes, and of the end's: a kind is entered when its feature is ported. */
+    static final String[][] NETHER_KINDS_TO_ATTEMPT = {};
+    static final String[][] END_KINDS_TO_ATTEMPT = {};
+
     /**
      * A kind of feature placed again and again in one place: nine chunks of terrain, and every placed feature of
      * the kind that the biomes there have, each tried with source after source - seeded as a decoration seeds a
@@ -1761,10 +1811,10 @@ final class WorldgenFeatures {
      * afterwards; then the nine chunks.
      */
     static void attempts(WorldgenGolden.Out o, WorldgenRef.World world, List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps,
-                         Map<String, List<int[]>> every) throws Exception {
-        o.i32(KINDS_TO_ATTEMPT.length);
+                         Map<String, List<int[]>> every, String[][] kinds) throws Exception {
+        o.i32(kinds.length);
         var names = world.registries().lookupOrThrow(net.minecraft.core.registries.Registries.PLACED_FEATURE);
-        for (String[] kind : KINDS_TO_ATTEMPT) {
+        for (String[] kind : kinds) {
             java.util.function.Predicate<net.minecraft.world.level.levelgen.placement.PlacedFeature> type;
             if (kind[1].startsWith("=")) {
                 java.util.Set<String> wanted = java.util.Set.of(kind[1].substring(1).split(","));
@@ -1798,7 +1848,8 @@ final class WorldgenFeatures {
                 wrote += counted[0];
                 tried += counted[1];
             }
-            System.err.println("worldgen: golden features: " + kind[0] + ": " + places.size() + " places, " + tried + " attempts, " + wrote + " of them wrote");
+            System.err.println("worldgen: golden features (" + world.preset() + "): " + kind[0] + ": " + places.size() + " places, " + tried + " attempts, " + wrote
+                + " of them wrote");
         }
     }
 
@@ -1892,44 +1943,54 @@ final class WorldgenFeatures {
      */
     @SuppressWarnings("unchecked")
     static JsonObject features(RegistryAccess registries) throws Exception {
-        WorldgenGolden.ChunkMaker maker = new WorldgenGolden.ChunkMaker(WorldgenRef.world(registries, WorldgenRef.SEED_A));
-        Field field = ChunkGenerator.class.getDeclaredField("featuresPerStep");
-        field.setAccessible(true);
-        List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps =
-            ((Supplier<List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData>>) field.get(maker.generator)).get();
         var placed = registries.lookupOrThrow(Registries.PLACED_FEATURE);
         JsonObject root = new JsonObject();
         root.addProperty("version", SharedConstants.getCurrentVersion().name());
-        JsonArray stepsOut = new JsonArray();
-        for (net.minecraft.world.level.biome.FeatureSorter.StepFeatureData step : steps) {
-            JsonArray names = new JsonArray();
-            for (net.minecraft.world.level.levelgen.placement.PlacedFeature feature : step.features()) {
-                var key = placed.getResourceKey(feature);
-                if (key.isEmpty()) WorldgenRef.problem("a biome has a placed feature that is in no registry: " + feature);
-                names.add(key.map(k -> k.identifier().toString()).orElse("?"));
+        // The order is a generator's own: FeatureSorter sorts the features of its source's biomes. The
+        // overworld's as ever; the others' under "presets". A biome is one preset's ("preset").
+        JsonObject biomes = new JsonObject(), presets = new JsonObject();
+        for (String preset : WorldgenRef.PRESETS) {
+            WorldgenGolden.ChunkMaker maker = new WorldgenGolden.ChunkMaker(WorldgenRef.world(registries, WorldgenRef.SEED_A, preset));
+            List<net.minecraft.world.level.biome.FeatureSorter.StepFeatureData> steps = featuresPerStep(maker);
+            JsonArray stepsOut = new JsonArray();
+            for (net.minecraft.world.level.biome.FeatureSorter.StepFeatureData step : steps) {
+                JsonArray names = new JsonArray();
+                for (net.minecraft.world.level.levelgen.placement.PlacedFeature feature : step.features()) {
+                    var key = placed.getResourceKey(feature);
+                    if (key.isEmpty()) WorldgenRef.problem("a biome has a placed feature that is in no registry: " + feature);
+                    names.add(key.map(k -> k.identifier().toString()).orElse("?"));
+                }
+                stepsOut.add(names);
             }
-            stepsOut.add(names);
-        }
-        root.add("steps", stepsOut);
-        JsonObject biomes = new JsonObject();
-        for (var biome : maker.biomeSource.possibleBiomes()) {
-            var settings = maker.generator.getBiomeGenerationSettings(biome);
-            JsonArray own = new JsonArray(), has = new JsonArray();
-            for (int s = 0; s < steps.size(); ++s) {
-                JsonArray indices = new JsonArray();
-                if (s < settings.features().size())
-                    for (var feature : settings.features().get(s)) indices.add(steps.get(s).indexMapping().applyAsInt(feature.value()));
-                own.add(indices);
-                JsonArray answered = new JsonArray();
-                for (int i = 0; i < steps.get(s).features().size(); ++i)
-                    if (settings.hasFeature(steps.get(s).features().get(i))) answered.add(i);
-                has.add(answered);
+            if (preset.equals("overworld")) {
+                root.add("steps", stepsOut);
+            } else {
+                JsonObject of = new JsonObject();
+                of.add("steps", stepsOut);
+                presets.add(preset, of);
             }
-            JsonObject of = new JsonObject();
-            of.add("features", own);
-            of.add("has", has);
-            biomes.add(biome.getRegisteredName(), of);
+            for (var biome : maker.biomeSource.possibleBiomes()) {
+                var settings = maker.generator.getBiomeGenerationSettings(biome);
+                JsonArray own = new JsonArray(), has = new JsonArray();
+                for (int s = 0; s < steps.size(); ++s) {
+                    JsonArray indices = new JsonArray();
+                    if (s < settings.features().size())
+                        for (var feature : settings.features().get(s)) indices.add(steps.get(s).indexMapping().applyAsInt(feature.value()));
+                    own.add(indices);
+                    JsonArray answered = new JsonArray();
+                    for (int i = 0; i < steps.get(s).features().size(); ++i)
+                        if (settings.hasFeature(steps.get(s).features().get(i))) answered.add(i);
+                    has.add(answered);
+                }
+                JsonObject of = new JsonObject();
+                of.addProperty("preset", preset);
+                of.add("features", own);
+                of.add("has", has);
+                if (biomes.has(biome.getRegisteredName())) WorldgenRef.problem(biome.getRegisteredName() + " is a biome of two presets: the tables have one order of features for a biome");
+                biomes.add(biome.getRegisteredName(), of);
+            }
         }
+        root.add("presets", presets);
         root.add("biomes", biomes);
         JsonArray self = new JsonArray(), above = new JsonArray();
         for (net.minecraft.world.level.block.Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {

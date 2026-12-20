@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -31,6 +32,13 @@ namespace {
 
 constexpr unsigned char kFeatures[] = {
 #embed "data/worldgen_features.bin"
+};
+// The nether's and the end's (WorldgenFeatures.goldenOf): a file each.
+constexpr unsigned char kNetherFeatures[] = {
+#embed "data/worldgen_features_nether.bin"
+};
+constexpr unsigned char kEndFeatures[] = {
+#embed "data/worldgen_features_end.bin"
 };
 
 struct In {
@@ -163,7 +171,7 @@ TEST(WorldgenFeature, NumbersAreDrawnAsVanillaDrawsThem) {
         provider.inner = in.num<i32>();
         FeatureRandom random{XoroshiroRandom(in.num<i64>())};
         for (u32 i = 0; i < 12; ++i)
-            ASSERT_EQ(sample(provider, random), in.num<i32>())
+            ASSERT_EQ(sample(provider, random, settings::kPresets[settings::preset::kOverworld]), in.num<i32>())
                 << "a height of kind " << static_cast<u32>(provider.op) << " (" << provider.min << ", " << provider.max << ", "
                 << provider.inner << "), draw " << i;
         ASSERT_EQ(random.next_long(), in.num<i64>()) << "the source after a height of kind " << static_cast<u32>(provider.op);
@@ -192,22 +200,14 @@ TEST(WorldgenFeature, StateSetsAreVanillasPredicates) {
     }
 }
 
-// The placed features of the biomes, on real terrain: where each comes to be placed - through
-// counts, squares, heights and heightmaps, the biome of a block, what is scanned for - and what
-// its source gives next.
-TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
-    Script s;
-    s.skip_ints();
-    s.skip_heights();
-    s.skip_sets();
-    In& in = s.in;
-    NoiseGenerator generator(s.seed);
+// `in`: at the placements of a script. Returns how many placed features were compared.
+void expect_placements(In& in, NoiseGenerator& generator, u32& compared, u32& waiting) {
+    const u16* first = ft::kStepFirst[generator.world().preset_id()];
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     const u32 sites = in.num<u32>();
     ASSERT_GT(sites, 0u);
-    u32 compared = 0, waiting = 0;
-    std::vector<bool> seen(ft::kNamedPlaced);
+    std::vector<bool> seen(std::size(ft::kPlaced));
     for (u32 site = 0; site < sites; ++site) {
         const i32 cx = in.num<i32>(), cz = in.num<i32>();
         const bool whole = in.num<u8>() != 0;
@@ -226,7 +226,7 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
         decorator.set_record(&at);
         const Pos origin{cx * 16, region.min_y(), cz * 16};
         FeatureRandom random{XoroshiroRandom{u64{0}, u64{0}}};
-        const i64 decoration_seed = random.set_decoration_seed(s.seed, origin.x, origin.z);
+        const i64 decoration_seed = random.set_decoration_seed(generator.world().seed(), origin.x, origin.z);
 
         // What the decoration itself runs, and in which order: vanilla's list for this chunk.
         std::vector<Decorator::Top> ran, wanted;
@@ -240,8 +240,8 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
         for (u32 n = 0; n < count; ++n) {
             const u32 step = in.num<u8>(), index = static_cast<u32>(in.num<i32>());
             ASSERT_LT(step, ft::kSteps);
-            ASSERT_LT(ft::kStepFirst[step] + index, ft::kStepFirst[step + 1]);
-            const u32 placed = ft::kStepPlaced[ft::kStepFirst[step] + index];
+            ASSERT_LT(first[step] + index, first[step + 1]);
+            const u32 placed = ft::kStepPlaced[first[step] + index];
             const std::string_view name = ft::kPlacedNames[placed];
             const i32 positions = in.num<i32>();
             ASSERT_GE(positions, 0) << name;
@@ -289,24 +289,28 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
         EXPECT_EQ(all, placed_in_all) << "all of a decoration's positions around chunk " << cx << ", " << cz;
         region.commit();
     }
-    // Between them the chunks have every feature a biome of the overworld names.
-    for (u32 placed = 0; placed < ft::kNamedPlaced; ++placed) EXPECT_TRUE(seen[placed]) << ft::kPlacedNames[placed];
-    EXPECT_GT(compared, 1000u);
-    RecordProperty("placements_waiting", static_cast<int>(waiting));
+    // Between them the chunks have every feature a biome of the preset names.
+    for (u32 slot = first[0]; slot < first[ft::kSteps]; ++slot)
+        EXPECT_TRUE(seen[ft::kStepPlaced[slot]]) << ft::kPlacedNames[ft::kStepPlaced[slot]];
 }
 
-// Whole decorations: areas of 4 x 4 chunks of terrain, the inner four decorated one after the
-// other - with the features of one kind alone, kind by kind, and with every feature that is
-// ported, which is the server's decoration. Every feature that runs writes what vanilla's writes
-// and leaves its source where vanilla's is; and the sixteen chunks end as vanilla's do.
-TEST(WorldgenFeature, DecorationsAreVanillas) {
+// The placed features of the biomes, on real terrain: where each comes to be placed - through
+// counts, squares, heights and heightmaps, the biome of a block, what is scanned for - and what
+// its source gives next.
+TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
     Script s;
     s.skip_ints();
     s.skip_heights();
     s.skip_sets();
-    s.skip_placements();
-    In& in = s.in;
     NoiseGenerator generator(s.seed);
+    u32 compared = 0, waiting = 0;
+    expect_placements(s.in, generator, compared, waiting);
+    EXPECT_GT(compared, 1000u);
+    RecordProperty("placements_waiting", static_cast<int>(waiting));
+}
+
+void expect_decorations(In& in, NoiseGenerator& generator) {
+    const u16* first = ft::kStepFirst[generator.world().preset_id()];
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     namespace hm = world::heightmap;
@@ -320,7 +324,7 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
         if (name == "ore") type = ft::FeatureType::kOre;
         ASSERT_TRUE(everything || type != ft::FeatureType::kUnported)
             << "the script has decorations of " << name << ", which is no kind this test knows";
-        std::vector<u8> only(ft::kStepFirst[ft::kSteps]);
+        std::vector<u8> only(std::size(ft::kStepPlaced));
         for (u32 slot = 0; slot < only.size(); ++slot) {
             const ft::Placed& placed = ft::kPlaced[ft::kStepPlaced[slot]];
             only[slot] = everything ? placed.ported : ft::kFeatures[placed.feature].type == type;
@@ -351,7 +355,7 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
                     const i64 next = in.num<i64>();
                     ASSERT_EQ(t.step, step);
                     ASSERT_EQ(t.index, index);
-                    const std::string_view placed = ft::kPlacedNames[ft::kStepPlaced[ft::kStepFirst[step] + index]];
+                    const std::string_view placed = ft::kPlacedNames[ft::kStepPlaced[first[step] + index]];
                     ASSERT_EQ(t.writes, writes) << placed << " in chunk " << cx << ", " << cz << ": what it wrote";
                     ASSERT_EQ(t.next, next) << placed << " in chunk " << cx << ", " << cz << ": its source afterwards";
                 }
@@ -386,30 +390,31 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
                     for (const u32 map : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
                         EXPECT_TRUE(std::equal(std::begin(t.height[map]), std::end(t.height[map]), std::begin(c.height[map])));
                 }
-                expect_chunk(in, c, name);
+                expect_chunk(in, c, name, generator.world().level_min_y());
             }
         }
     }
 }
 
-// A kind of feature placed again and again in one place - nine chunks of terrain, every placed
-// feature of the kind that the biomes there have, with source after source: what rarely happens in
-// a chunk happens here, and what was built is in the way of what comes after. Every attempt writes
-// what vanilla's writes - or nothing, where vanilla's writes nothing - and leaves its source where
-// vanilla's is; and the nine chunks end as vanilla's do.
-TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
+// Whole decorations: areas of 4 x 4 chunks of terrain, the inner four decorated one after the
+// other - with the features of one kind alone, kind by kind, and with every feature that is
+// ported, which is the server's decoration. Every feature that runs writes what vanilla's writes
+// and leaves its source where vanilla's is; and the sixteen chunks end as vanilla's do.
+TEST(WorldgenFeature, DecorationsAreVanillas) {
     Script s;
     s.skip_ints();
     s.skip_heights();
     s.skip_sets();
     s.skip_placements();
-    s.skip_decorations();
-    In& in = s.in;
     NoiseGenerator generator(s.seed);
+    expect_decorations(s.in, generator);
+}
+
+void expect_attempts(In& in, NoiseGenerator& generator) {
+    const u16* first = ft::kStepFirst[generator.world().preset_id()];
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     const u32 kinds = in.num<u32>();
-    ASSERT_GT(kinds, 0u);
     for (u32 kind = 0; kind < kinds; ++kind) {
         const std::string name = in.str();
         u32 wrote = 0;
@@ -432,7 +437,7 @@ TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
                 const u32 step = in.num<u8>(), index = static_cast<u32>(in.num<i32>());
                 const i32 attempts = in.num<i32>();
                 u32 writers = in.num<u32>();
-                const u32 row = ft::kStepPlaced[ft::kStepFirst[step] + index];
+                const u32 row = ft::kStepPlaced[first[step] + index];
                 const std::string_view placed_name = ft::kPlacedNames[row];
                 ASSERT_TRUE(ft::kPlaced[row].ported) << placed_name << " is in the script and not ported";
                 const Decorator::Top top{step, index};
@@ -475,11 +480,54 @@ TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
             // (No block at the edge of a tree was of a class whose updateShape is not ported.)
             EXPECT_EQ(region.counts().unported_shapes, 0u) << name << " at chunk " << cx << ", " << cz;
             region.commit();
-            for (const world::GenChunk* c : nine) expect_chunk(in, *c, name);
+            for (const world::GenChunk* c : nine) expect_chunk(in, *c, name, generator.world().level_min_y());
         }
         EXPECT_GT(wrote, 0u) << "nothing of the kind " << name << " was ever placed";
     }
 }
+
+// A kind of feature placed again and again in one place - nine chunks of terrain, every placed
+// feature of the kind that the biomes there have, with source after source: what rarely happens in
+// a chunk happens here, and what was built is in the way of what comes after. Every attempt writes
+// what vanilla's writes - or nothing, where vanilla's writes nothing - and leaves its source where
+// vanilla's is; and the nine chunks end as vanilla's do.
+TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
+    Script s;
+    s.skip_ints();
+    s.skip_heights();
+    s.skip_sets();
+    s.skip_placements();
+    s.skip_decorations();
+    NoiseGenerator generator(s.seed);
+    expect_attempts(s.in, generator);
+}
+
+// The nether's biomes and the end's, the same three ways: where their placed features come to be
+// placed, whole decorations of everything that is ported, and kinds placed again and again.
+void expect_dimension(std::span<const unsigned char> script, std::string_view name) {
+    In in;
+    in.p = script.data();
+    in.end = script.data() + script.size();
+    ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGDFEA01");
+    in.skip(8);
+    ASSERT_EQ(in.str(), name);
+    const u32 preset = preset_named(name);
+    ASSERT_LT(preset, settings::preset::kCount);
+    NoiseGenerator generator(in.num<i64>(), 0, preset);
+    u32 compared = 0, waiting = 0;
+    expect_placements(in, generator, compared, waiting);
+    if (::testing::Test::HasFailure()) return;
+    EXPECT_GT(compared, 0u);
+    ::testing::Test::RecordProperty("placements_waiting", static_cast<int>(waiting));
+    expect_decorations(in, generator);
+    if (::testing::Test::HasFailure()) return;
+    expect_attempts(in, generator);
+    if (::testing::Test::HasFailure()) return;
+    EXPECT_EQ(in.p, in.end) << "the script was not read to its end";
+}
+
+TEST(WorldgenFeature, TheNethersDecorationIsVanillas) { expect_dimension(kNetherFeatures, "nether"); }
+TEST(WorldgenFeature, TheEndsDecorationIsVanillas) { expect_dimension(kEndFeatures, "end"); }
 
 // The rules a block stays by (BlockState.canSurvive: survive.hpp), each held to the method itself in
 // worlds drawn at random - the blocks within one of the place and two above and below it, any

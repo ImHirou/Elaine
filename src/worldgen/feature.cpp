@@ -81,35 +81,47 @@ i32 sample(const ft::Int& p, FeatureRandom& random) {
     return 0;
 }
 
-i32 sample(const ft::Height& p, FeatureRandom& random) {
+// VerticalAnchor.resolveY: WorldGenerationContext.getMinGenY and getGenDepth are the noise's, which lies
+// within the dimension's height.
+i32 resolve(ft::Anchor anchor, i32 by, const settings::Preset& preset) {
+    switch (anchor) {
+        case ft::Anchor::kAbsolute: return by;
+        case ft::Anchor::kAboveBottom: return preset.min_y + by;
+        case ft::Anchor::kBelowTop: return preset.height - 1 + preset.min_y - by;
+    }
+    return by;
+}
+
+i32 sample(const ft::Height& p, FeatureRandom& random, const settings::Preset& preset) {
+    if (p.op == ft::HeightOp::kWeightedList)
+        return sample(ft::kHeights[pick(ft::kHeightEntries, static_cast<u32>(p.min), static_cast<u32>(p.max), p.inner, random)],
+                      random, preset);
+    const i32 min = resolve(p.min_anchor, p.min, preset), max = resolve(p.max_anchor, p.max, preset);
     switch (p.op) {
-        case ft::HeightOp::kConstant: return p.min;
+        case ft::HeightOp::kConstant: return min;
         case ft::HeightOp::kUniform:
-            if (p.min > p.max) return p.min;
-            return random.next_int(p.max - p.min + 1) + p.min;
+            if (min > max) return min;
+            return random.next_int(max - min + 1) + min;
         case ft::HeightOp::kTrapezoid: {
-            if (p.min > p.max) return p.min;
-            const i32 range = p.max - p.min;
-            if (p.inner >= range) return random.next_int(range + 1) + p.min;
+            if (min > max) return min;
+            const i32 range = max - min;
+            if (p.inner >= range) return random.next_int(range + 1) + min;
             const i32 plateau_start = (range - p.inner) / 2, plateau_end = range - plateau_start;
             const i32 first = random.next_int(plateau_end + 1);
-            return p.min + first + random.next_int(plateau_start + 1);
+            return min + first + random.next_int(plateau_start + 1);
         }
         case ft::HeightOp::kBiasedToBottom: {
-            if (p.max - p.min - p.inner + 1 <= 0) return p.min;
-            const i32 limit = random.next_int(p.max - p.min - p.inner + 1);
-            return random.next_int(limit + p.inner) + p.min;
+            if (max - min - p.inner + 1 <= 0) return min;
+            const i32 limit = random.next_int(max - min - p.inner + 1);
+            return random.next_int(limit + p.inner) + min;
         }
         case ft::HeightOp::kVeryBiasedToBottom: {
-            if (p.max - p.min - p.inner + 1 <= 0) return p.min;
-            const i32 upper = next_between(random, p.min + p.inner, p.max);
-            const i32 biased = next_between(random, p.min, upper - 1);
-            return next_between(random, p.min, biased - 1 + p.inner);
+            if (max - min - p.inner + 1 <= 0) return min;
+            const i32 upper = next_between(random, min + p.inner, max);
+            const i32 biased = next_between(random, min, upper - 1);
+            return next_between(random, min, biased - 1 + p.inner);
         }
-        case ft::HeightOp::kWeightedList:
-            return sample(
-                ft::kHeights[pick(ft::kHeightEntries, static_cast<u32>(p.min), static_cast<u32>(p.max), p.inner, random)],
-                random);
+        case ft::HeightOp::kWeightedList: break;
     }
     return 0;
 }
@@ -173,7 +185,9 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
             out.push_back({x, at.y, z});
             return;
         }
-        case ft::ModifierOp::kHeightRange: out.push_back({at.x, sample(ft::kHeights[m.a], random), at.z}); return;
+        case ft::ModifierOp::kHeightRange:
+            out.push_back({at.x, sample(ft::kHeights[m.a], random, region.world().preset()), at.z});
+            return;
         case ft::ModifierOp::kHeightmap: {
             const i32 height = region.height(static_cast<u32>(m.a), at.x, at.z);
             if (height > region.min_y()) out.push_back({at.x, height, at.z});
@@ -263,6 +277,44 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
         }
         case ft::ModifierOp::kRandomlySelected:  // Util.getRandom
             modify(ft::kModifiers[static_cast<u32>(m.a) + static_cast<u32>(random.next_int(m.b))], random, at, top, out);
+            return;
+        case ft::ModifierOp::kCountOnEveryLayer: {
+            // CountOnEveryLayerPlacement: so many places on the topmost floor of their columns, then on the
+            // floor under that, and so on down while any column had one. (The count is drawn before every
+            // place and once more at the end of a layer: "i < count.sample(random)".)
+            const auto empty = [](u16 state) {
+                const u32 block = world::block_of(state);
+                return world::is_air(state) || block == world::block_of(blk::kWater) || block == world::block_of(blk::kLava);
+            };
+            for (i32 layer = 0;; ++layer) {
+                bool found_any = false;
+                for (i32 i = 0; i < sample(ft::kInts[m.a], random); ++i) {
+                    const i32 x = random.next_int(16) + at.x;
+                    const i32 z = random.next_int(16) + at.z;
+                    // findOnGroundYPosition: the layer-th block, from the top, that is empty over one that is not.
+                    i32 floors = 0;
+                    u16 current = region.block(x, region.height(hm::kMotionBlocking, x, z), z);
+                    for (i32 y = region.height(hm::kMotionBlocking, x, z); y >= region.min_y() + 1; --y) {
+                        const u16 below = region.block(x, y - 1, z);
+                        if (!empty(below) && empty(current) && world::block_of(below) != world::block_of(blk::kBedrock)) {
+                            if (floors == layer) {
+                                out.push_back({x, y, z});
+                                found_any = true;
+                                break;
+                            }
+                            ++floors;
+                        }
+                        current = below;
+                    }
+                }
+                if (!found_any) return;
+            }
+        }
+        case ft::ModifierOp::kFixedPlacement:
+            for (i32 i = 0; i < m.b; ++i) {
+                const i32* p = ft::kFixedPositions[m.a + i];
+                if (p[0] >> 4 == at.x >> 4 && p[2] >> 4 == at.z >> 4) out.push_back({p[0], p[1], p[2]});
+            }
             return;
     }
 }
@@ -922,7 +974,7 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
     if (world::block_of(region.block(origin.x, origin.y - 1, origin.z)) != world::block_of(fungus.base)) return false;
     i32 total = 4 + random.next_int(10);  // Mth.nextInt(random, 4, 13)
     if (random.next_int(12) == 0) total *= 2;
-    if (!fungus.planted && origin.y + total + 1 >= region.world_height()) return false;  // chunkGenerator.getGenDepth()
+    if (!fungus.planted && origin.y + total + 1 >= region.world().height()) return false;  // chunkGenerator.getGenDepth(): the noise's
     bool huge = false;
     if (!fungus.planted) huge = random.next_float() < 0.06f;
     region.set_block(origin.x, origin.y, origin.z, world::kAir, 260);
@@ -1572,7 +1624,7 @@ void Decorator::decorate() {
         for (u32 word = 0; word < ft::kStepWords; ++word)
             for (u64 bits = has[word]; bits; bits &= bits - 1) {
                 const u32 index = word * 64 + static_cast<u32>(std::countr_zero(bits));
-                const u32 slot = ft::kStepFirst[step] + index;
+                const u32 slot = ft::kStepFirst[region.world().preset_id()][step] + index;
                 const u32 placed = ft::kStepPlaced[slot];
                 if (!only_.empty() && !only_[slot]) continue;
                 if (record_ ? !ft::kPlaced[placed].where : !ft::kPlaced[placed].ported) continue;

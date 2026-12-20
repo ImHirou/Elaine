@@ -107,7 +107,9 @@ struct FeatureWork {
 
 // IntProvider.sample, HeightProvider.sample.
 i32 sample(const ft::Int& provider, FeatureRandom& random);
-i32 sample(const ft::Height& provider, FeatureRandom& random);
+// `preset`: the world's - an anchor is so far above the bottom of its noise, or below its top
+// (VerticalAnchor.resolveY in a WorldGenerationContext).
+i32 sample(const ft::Height& provider, FeatureRandom& random, const settings::Preset& preset);
 
 // Whether block state `state` is in state set `set` (a tag, a list of blocks, a fluid, "solid"...).
 ALWAYS_INLINE bool in_state_set(u32 set, u32 state) {

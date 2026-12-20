@@ -19,6 +19,8 @@
 //   features.bin what a chunk's decoration is made of (WorldgenFeatures.golden): numbers as their
 //                providers draw them, the block states a predicate holds for, and where the placed
 //                features of the biomes come to be placed on real terrain
+//   features_nether.bin, features_end.bin  the placements and decorations of the nether's biomes, and
+//                of the end's (WorldgenFeatures.goldenOf)
 //   noise.bin    every noise of the overworld for one seed: what the seed made of each layer
 //                (permutation, offsets), its value at points, and what it adds to a buffer over
 //                a volume - the two ways vanilla samples a noise, which are not the same bits
@@ -980,6 +982,8 @@ final class WorldgenGolden {
         FILES.put("dimensions", WorldgenGolden::dimensions);
         FILES.put("spawn", WorldgenGolden::spawn);
         FILES.put("features", WorldgenFeatures::golden);
+        FILES.put("features_nether", (file, world) -> WorldgenFeatures.goldenOf(file, world, "nether"));
+        FILES.put("features_end", (file, world) -> WorldgenFeatures.goldenOf(file, world, "end"));
         FILES.put("structures", WorldgenStructures::golden);
         FILES.put("loot", WorldgenLoot::golden);
     }

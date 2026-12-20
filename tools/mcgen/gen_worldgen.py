@@ -1192,7 +1192,7 @@ inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values
     out.append(emit_spawn(settings["overworld"], dict(roots["overworld"])))
     out.append(emit_presets(vanilla, blocks, settings, rows, biomes))
     out.append("\n}  // namespace proto::gen::worldgen\n")
-    features = gen_features.emit(hdr, version, vanilla, blocks, settings["overworld"], gen_structures.needs(version))
+    features = gen_features.emit(hdr, version, vanilla, blocks, list(PRESETS), gen_structures.needs(version))
     structures = gen_structures.emit(hdr, version, vanilla, biomes["overworld"], blocks, features["_template_ids"], features["_jigsaw_params"])
     climate_nodes = sum(len(tree[0]) for tree in trees.values())
     return {"worldgen.hpp": "".join(out), "worldgen_climate.hpp": climate_text,
