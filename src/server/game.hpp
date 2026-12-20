@@ -1897,6 +1897,10 @@ class Game {
     u32 count_entities(const world::Aabb& box, bool living_only);
     void entity_inside(u32 row, proto::BlockPos pos);
     void entities_told(u32 slot);
+    // ---- who is in a portal (server/portals.cpp). A portal is known by the class of its block
+    // (PortalProcessor.isSamePortal: the Block itself).
+    enum class PortalKind : u8 { kNether, kEnd, kGateway };
+    void set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos);
     u32 plate_signal_strength(proto::BlockPos pos, const world::BlockInfo& info);
     void plate_check_pressed(proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, u32 old_signal);
     static world::Aabb tripwire_box(world::BlockState state, proto::BlockPos pos);
