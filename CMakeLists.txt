@@ -343,6 +343,7 @@ add_library(core STATIC
   src/worldgen/fortress.cpp
   src/worldgen/monument.cpp
   src/worldgen/mansion.cpp
+  src/worldgen/end_city.cpp
   src/worldgen/template_pieces.cpp
   src/worldgen/jigsaw.cpp
   src/worldgen/generator.cpp

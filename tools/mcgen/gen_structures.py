@@ -45,6 +45,7 @@ PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid",
                                "igloo", "shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm",
                                "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
                                "ruined_portal_ocean", "ruined_portal_nether", "nether_fossil", "fortress", "bastion_remnant",
+                               "end_city",
                                "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
                                "village_plains", "village_desert", "village_savanna", "village_snowy", "village_taiga", "stronghold", "monument", "mansion",
                                *(f"abandoned_camp_{biome}" for biome in (
@@ -55,7 +56,7 @@ PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid",
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
 PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT",
               "IGLOO_CHEST", "UNDERWATER_RUIN_BIG", "UNDERWATER_RUIN_SMALL", "STRONGHOLD_CORRIDOR", "STRONGHOLD_LIBRARY", "STRONGHOLD_CROSSING",
-              "WOODLAND_MANSION", "NETHER_BRIDGE"]
+              "WOODLAND_MANSION", "NETHER_BRIDGE", "END_CITY_TREASURE"]
 
 PORTAL_PLACEMENTS = ["on_land_surface", "partly_buried", "on_ocean_floor", "in_mountain", "underground", "in_nether"]   # RuinedPortalPiece.VerticalPlacement
 
@@ -112,6 +113,7 @@ def piece_processors(loot: dict) -> dict[str, list]:
 
 
 MANSION_TEMPLATES = "minecraft:woodland_mansion/"
+END_CITY_TEMPLATES = "minecraft:end_city/"
 
 
 def needs(version: str) -> dict:
@@ -126,6 +128,7 @@ def needs(version: str) -> dict:
             die(f"gen_structures: {cls} has no {field} any more: read the class")
         templates += [value] if isinstance(value, str) else value
     templates.append(MANSION_TEMPLATES + "*")   # (WoodlandMansionPieces names its templates piece by piece: all there are)
+    templates.append(END_CITY_TEMPLATES + "*")   # (and EndCityPieces: all there are)
     jigsaw = [s["name"] for s in made["structures"] if s["type"] == "jigsaw" and s["name"] in PORTED_STRUCTURES]
     return {"templates": templates, "processors": piece_processors(made["loot_tables"]), "jigsaw": jigsaw}
 
@@ -436,6 +439,8 @@ class StructureTables:
             self.fossil_heights.append((anchors.index(min_how), low, anchors.index(max_how), high))
             return len(self.fossil_heights) - 1
         if kind == "fortress":
+            fields()
+        if kind == "end_city":
             fields()
         return 0
 
@@ -837,6 +842,13 @@ struct MansionTemplate {{
 }};
 inline constexpr MansionTemplate kMansionTemplates[{len(mansion)}] = {{
 """ + "".join(f"    {{{cstr(name)}, {at}}},\n" for name, at in mansion) + "};\n")
+    city = sorted((name[len(END_CITY_TEMPLATES):], at) for name, at in template_ids.items() if name.startswith(END_CITY_TEMPLATES))
+    if len(city) < 19:
+        die("gen_structures: the templates of the end city are not in the tables")
+    out.append(f"""
+// The templates of the end city, by the name EndCityPieces gives each (MansionTemplate's kind of row).
+inline constexpr MansionTemplate kEndCityTemplates[{len(city)}] = {{
+""" + "".join(f"    {{{cstr(name)}, {at}}},\n" for name, at in city) + "};\n")
     igloo = held["IglooPieces"]
     parts = [igloo["STRUCTURE_LOCATION_IGLOO"], igloo["STRUCTURE_LOCATION_LADDER"], igloo["STRUCTURE_LOCATION_LABORATORY"]]
     triple = lambda v: "{" + ", ".join(map(str, v)) + "}"

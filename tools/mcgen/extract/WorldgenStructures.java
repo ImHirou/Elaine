@@ -1187,7 +1187,10 @@ final class WorldgenStructures {
             var pos = entity.getListOrEmpty("Pos");
             for (int i = 0; i < 3; ++i) o.f64(pos.getDoubleOr(i, Double.NaN));
             var rotation = entity.getListOrEmpty("Rotation");
-            for (int i = 0; i < 2; ++i) o.f32(rotation.getFloatOr(i, Float.NaN));
+            // (An end city's shulker is made and put in place, never turned: it keeps the yaw LivingEntity's
+            // constructor drew from the entity's own source, which no seed makes - NaN, which is not compared.)
+            boolean own = entity.getStringOr("id", "").equals("minecraft:shulker");
+            for (int i = 0; i < 2; ++i) o.f32(own && i == 0 ? Float.NaN : rotation.getFloatOr(i, Float.NaN));
         }
         return chunk.getEntities().size();
     }
@@ -1227,6 +1230,25 @@ final class WorldgenStructures {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (Object[] site : found)
             if (WIDE.contains((String) site[1]) && seen.add(site[0] + " " + site[1])) sites.add(site);
+        // An end city's ship - the elytra in its frame, its chests, its ender chest, the dragon's head - lies seventy
+        // blocks and more out from the bridge it hangs off: of the first city of each world that has one, the square once
+        // more, around the ship.
+        java.util.Set<Long> shipped = new java.util.HashSet<>();
+        for (Object[] site : found) {
+            long seed = (Long) site[0];
+            if (!"end_city".equals(site[1]) || shipped.contains(seed)) continue;
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed, preset), true);
+            stand.onlySets = sets;
+            var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(WorldgenFeatures.resources,
+                registries, stand.level.server.templates);
+            for (StructureStart start : stand.starts((Integer) site[2], (Integer) site[3]).getAllStarts().values())
+                for (StructurePiece piece : start.isValid() ? start.getPieces() : List.<StructurePiece>of())
+                    if (!shipped.contains(seed) && piece.createTag(context).getStringOr("Template", "").equals("ship")) {
+                        BoundingBox box = piece.getBoundingBox();
+                        sites.add(new Object[] {seed, "end_city", (box.minX() + box.maxX()) / 2 >> 4, (box.minZ() + box.maxZ()) / 2 >> 4});
+                        shipped.add(seed);
+                    }
+        }
         // WORLDGEN_WIDE_AT=<seed>:<structure>:<chunk x>:<chunk z>,...: wide sites of one's own choosing, for looking into
         // a place where a server's world and src/worldgen part ways.
         for (String spec : System.getenv().getOrDefault("WORLDGEN_WIDE_AT", "").split(","))

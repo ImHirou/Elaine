@@ -335,6 +335,11 @@ final class WorldgenFeatures {
             return light;
         }
 
+        /** A sound an entity makes as a structure makes it (an end city's item frame, as its elytra is put in): nobody hears it. */
+        @Override
+        public void playSound(net.minecraft.world.entity.Entity except, double x, double y, double z, net.minecraft.sounds.SoundEvent sound,
+                              net.minecraft.sounds.SoundSource source, float volume, float pitch) {}
+
         int entities;
         Stand stand;
 

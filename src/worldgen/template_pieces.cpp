@@ -32,6 +32,8 @@ enum : u32 { kTemplate, kRotation, kAtX, kAtY, kAtZ, kOwnA, kOwnB, kOwnC };
 // ruined portal's: its mirror, its setup (st::kPortalSetups), and what it found out as it started.
 enum : u32 { kHeightAdjusted = kOwnA, kIntegrity = kOwnA, kLarge = kOwnB, kMirror = kOwnA, kSetup = kOwnB, kPortalFlags = kOwnC };
 enum : i32 { kPortalCold = 1, kPortalAirPocket = 2 };
+// An end city's: whether the air of its template is set (overwrite).
+enum : u32 { kOverwrite = kOwnA };
 
 Pos triple(const i32 (&v)[3]) { return {v[0], v[1], v[2]}; }
 Pos at_of(const Piece& piece) { return {piece.own[kAtX], piece.own[kAtY], piece.own[kAtZ]}; }
@@ -526,6 +528,88 @@ void place_nether_fossil(Placing& p, const Piece& piece) {
     region.set_block(x, y, z, turned_state(ps::kDriedGhast, 0, turn), 2);
 }
 
+// ---------------------------------------------------------------------------- the end city
+
+namespace {
+
+// EndCityPiece.makeSettings: air is set where the piece overwrites, and kept where it does not.
+TemplateSettings end_city_settings(u32 rotation, bool overwrite) {
+    TemplateSettings s;
+    s.ignore_entities = true;
+    s.add(overwrite ? piece::kIgnoreStructureBlock : piece::kIgnoreStructureAndAir);
+    s.rotation = rotation;
+    return s;
+}
+
+// What an end city's marker makes: an entity, as the tag it is to be made of - what it is, where,
+// and how it is turned.
+void begin_entity(nbt::Writer& w, std::string_view id, double x, double y, double z, float yaw) {
+    w.root(nbt::kCompound);
+    w.put_string("id", id);
+    w.begin_list("Pos", nbt::kDouble, 3);
+    w.put_double(x);
+    w.put_double(y);
+    w.put_double(z);
+    w.begin_list("Rotation", nbt::kFloat, 2);
+    w.put_float(yaw);
+    w.put_float(0.0f);
+}
+
+// EndCityPiece.handleDataMarker: the city's loot in the chest under a "Chest"; where the marker is
+// in the chunk (and the world), a shulker for a "Sentry" - made, put in the middle of the block and
+// no more: no finalizeSpawn, so nothing is drawn - or for an "Elytra" an item frame with one, on
+// the wall the piece's turn makes of the south.
+void end_city_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
+    Region& region = p.region;
+    if (word.starts_with("Chest")) {
+        if (p.chunk.contains(at.x, at.y - 1, at.z)) loot_into_chest(p, {at.x, at.y - 1, at.z}, st::loot::kEndCityTreasure);
+        return;
+    }
+    // (Level.isInSpawnableBounds: within the world's border of thirty million, and twenty million up and down)
+    const bool spawnable =
+        at.y >= -20000000 && at.y < 20000000 && at.x >= -30000000 && at.x < 30000000 && at.z >= -30000000 && at.z < 30000000;
+    if (!p.chunk.contains(at.x, at.y, at.z) || !spawnable) return;
+    base::ByteBuf tag;
+    nbt::Writer w(tag);
+    if (word.starts_with("Sentry")) {
+        // (Shulker.setPos: to the middle of the block, at its foot)
+        begin_entity(w, "minecraft:shulker", at.x + 0.5, at.y, at.z + 0.5, 0.0f);
+    } else if (word.starts_with("Elytra")) {
+        // new ItemFrame(level, position, rotation.rotate(SOUTH)): HangingEntity.recalculateBoundingBox puts it
+        // in the middle of its box, a sixteenth thick against the wall behind it (ItemFrame.createBoundingBox),
+        // looking the way it faces (setDirection: yaw by Direction.get2DDataValue - which is the rotation's
+        // number, from the south).
+        static constexpr i32 kStepX[4] = {0, -1, 0, 1}, kStepZ[4] = {1, 0, -1, 0};  // south, west, north, east
+        static constexpr u8 kFacing[4] = {kSouth, kWest, kNorth, kEast};
+        const double x = at.x + 0.5 + -0.46875 * kStepX[rotation], z = at.z + 0.5 + -0.46875 * kStepZ[rotation];
+        begin_entity(w, "minecraft:item_frame", x, at.y + 0.5, z, static_cast<float>(rotation * 90));
+        const i32 block_pos[3] = {at.x, at.y, at.z};
+        w.put_int_array("block_pos", block_pos);
+        w.begin_compound("Item");
+        w.put_string("id", "minecraft:elytra");
+        w.put_int("count", 1);
+        w.end_compound();
+        w.put_byte("ItemRotation", 0);
+        w.put_float("ItemDropChance", 1.0f);
+        w.put_byte("Facing", static_cast<i8>(kFacing[rotation]));
+        w.put_byte("Invisible", 0);
+        w.put_byte("Fixed", 0);
+    } else {
+        return;
+    }
+    w.end_compound();
+    region.add_entity(at.x, at.z, {tag.data, tag.len});
+}
+
+void place_end_city(Placing& p, const Piece& piece) {
+    const u32 rotation = static_cast<u32>(piece.own[kRotation]);
+    TemplateSettings s = end_city_settings(rotation, piece.own[kOverwrite] != 0);
+    place_template(p, static_cast<u32>(piece.own[kTemplate]), at_of(piece), s,
+                   [&](Pos marker, std::string_view word) { end_city_marker(p, rotation, marker, word); });
+}
+
+}  // namespace
+
 // ---------------------------------------------------------------------------- how they start
 
 // NetherFossilStructure.findGenerationPoint and NetherFossilPieces.addPieces: from a height drawn
@@ -834,6 +918,36 @@ void after_mansion(Region& region, const References::Of& of) {
         }
 }
 
+// EndCityStructure.findGenerationPoint: seven blocks into the chunk, where one of its biomes can be
+// in the column, turned some way, on the lowest ground at the corners of five blocks from there
+// (Structure.getLowestYIn5by5Box) - no lower than 60 - and the city planned at once (end_city.cpp).
+// (There is no isValidBiome of the place it found: the stub is made without one.)
+bool start_end_city(StartContext& ctx, u32 structure, StartRandom& random) {
+    const i32 x = ctx.cx * 16 + 7, z = ctx.cz * 16 + 7;
+    if (!ctx.climate.could_exist_in_column(ctx.placements.biomes(structure), x, z, ctx.world.level_min_y() - 1,
+                                           ctx.world.level_min_y() + ctx.world.level_height() - 1))
+        return false;
+    const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
+    const i32 dx = rotation == kClockwise90 || rotation == kClockwise180 ? -5 : 5;
+    const i32 dz = rotation == kClockwise180 || rotation == kCounterclockwise90 ? -5 : 5;
+    const i32 y = std::min(
+        std::min(first_occupied(ctx, x, z, wg::kWorldSurfaceWg), first_occupied(ctx, x, z + dz, wg::kWorldSurfaceWg)),
+        std::min(first_occupied(ctx, x + dx, z, wg::kWorldSurfaceWg), first_occupied(ctx, x + dx, z + dz, wg::kWorldSurfaceWg)));
+    if (y < 60) return false;
+    std::vector<EndCityPart> parts;
+    generate_end_city(random, {x, y, z}, rotation, parts);
+    PieceList list;
+    for (const EndCityPart& part : parts) {
+        Piece piece =
+            template_piece(PieceType::kEndCityPiece, part.tmpl, part.at, end_city_settings(part.rotation, part.overwrite));
+        piece.gen_depth = part.gen_depth;
+        piece.own[kOverwrite] = part.overwrite;
+        list.pieces.push_back(piece);
+    }
+    add_start(ctx, structure, list);
+    return true;
+}
+
 // The template of a mansion's piece, by the name WoodlandMansionPieces gives it.
 u16 mansion_template(std::string_view name) {
     for (const st::MansionTemplate& t : st::kMansionTemplates)
@@ -852,6 +966,7 @@ void place_template_piece(Placing& p, const Piece& piece, const References::Of& 
         case PieceType::kOceanRuin: place_ocean_ruin(p, piece, st::kOceanRuins[structure.param].cold); break;
         case PieceType::kWoodlandMansionPiece: place_mansion(p, piece); break;
         case PieceType::kNetherFossil: place_nether_fossil(p, piece); break;
+        case PieceType::kEndCityPiece: place_end_city(p, piece); break;
         default: place_portal(p, piece); break;
     }
 }
@@ -869,6 +984,8 @@ void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece
     name += template_name(static_cast<u32>(piece.own[kTemplate]));
     // (A mansion's piece keeps the name its plan gave it - "entrance" - not the template's.)
     if (static_cast<PieceType>(piece.type) == PieceType::kWoodlandMansionPiece) name = name.substr(name.rfind('/') + 1);
+    // (Nor does an end city's: its templateName is "base_floor", the template end_city/base_floor.)
+    if (static_cast<PieceType>(piece.type) == PieceType::kEndCityPiece) name = name.substr(name.rfind('/') + 1);
     w.put_string("Template", name);
     const std::string_view rotation = kRotations[piece.own[kRotation]];
     switch (static_cast<PieceType>(piece.type)) {
@@ -888,6 +1005,10 @@ void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece
         case PieceType::kWoodlandMansionPiece:
             w.put_string("Rot", rotation);
             w.put_string("Mi", kMirrors[piece.own[kMirror]]);
+            break;
+        case PieceType::kEndCityPiece:
+            w.put_string("Rot", rotation);
+            w.put_byte("OW", piece.own[kOverwrite] ? 1 : 0);
             break;
         default: {
             const st::PortalSetup& setup = st::kPortalSetups[piece.own[kSetup]];

@@ -344,6 +344,25 @@ u16 mansion_template(std::string_view name);
 bool start_mansion(StartContext& ctx, u32 structure, StartRandom& random);
 void after_mansion(Region& region, const References::Of& of);
 
+// ---------------------------------------------------------------------------- end_city.cpp
+
+// A piece of an end city as its plan names it: a template (tpl::kTemplates), turned, whether air in
+// it is set (overwrite: BlockIgnoreProcessor.STRUCTURE_BLOCK, else STRUCTURE_AND_AIR), the genDepth
+// it is left with, where it lies, and its box.
+struct EndCityPart {
+    u16 tmpl;
+    u8 rotation;
+    bool overwrite;
+    i32 gen_depth;
+    Region::Pos at;
+    Box box;
+};
+// EndCityPieces.startHouseTower: the city's pieces, in vanilla's order.
+void generate_end_city(StartRandom& random, Region::Pos origin, u32 rotation, std::vector<EndCityPart>& out);
+// The template a name stands for. (template_pieces.cpp) The city's start.
+u16 end_city_template(std::string_view name);
+bool start_end_city(StartContext& ctx, u32 structure, StartRandom& random);
+
 // ---------------------------------------------------------------------------- mineshaft.cpp
 
 // MineshaftStructure.findGenerationPoint, and the start it comes to.

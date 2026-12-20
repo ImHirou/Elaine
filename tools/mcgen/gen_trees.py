@@ -146,6 +146,8 @@ SHAPES = {
     "AttachedStemBlock": "kAttachedStem",
     "RedstoneWireBlock": "kRedstoneWire",
     "FaceAttachedHorizontalDirectionalBlock": "kFaceAttached",
+    # What stands in an end city's ship.
+    "EnderChestBlock": "kWaterTick",
 }
 # ...and of a class that is many blocks' with a rule that goes by the block (GrowingPlantBodyBlock: which way it
 # grows, what its head is), the blocks whose rule is written: the block, its rule.
