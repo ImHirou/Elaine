@@ -120,6 +120,7 @@ SHAPES = {
     # What the templates of structures are built of (template.cpp tells every block of one of its neighbours).
     "TrapDoorBlock": "kWaterTick",
     "IronBarsBlock": "kFence",        # (an arm to what stands on that side: CrossCollisionBlock's, like a fence's)
+    "ChainBlock": "kWaterTick",       # (what the bars of a portal are in the nether: BlackstoneReplaceProcessor)
     "WallBlock": "kWall",
     "LadderBlock": "kWallHung",
     "WallSignBlock": "kWallHung",

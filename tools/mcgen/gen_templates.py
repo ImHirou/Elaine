@@ -242,8 +242,38 @@ def cfloat(v: float) -> str:
     return struct.unpack("<f", struct.pack("<f", v))[0].hex() + "f"
 
 
+# BlackstoneReplaceProcessor: the map its constructor fills, which no file of the jar has - a block, and the block
+# of blackstone it becomes (with the facing, the half and the slab's type it had, where it has them).
+BLACKSTONE = {
+    "cobblestone": "blackstone", "mossy_cobblestone": "blackstone", "stone": "polished_blackstone",
+    "stone_bricks": "polished_blackstone_bricks", "mossy_stone_bricks": "polished_blackstone_bricks",
+    "cobblestone_stairs": "blackstone_stairs", "mossy_cobblestone_stairs": "blackstone_stairs", "stone_stairs": "polished_blackstone_stairs",
+    "stone_brick_stairs": "polished_blackstone_brick_stairs", "mossy_stone_brick_stairs": "polished_blackstone_brick_stairs",
+    "cobblestone_slab": "blackstone_slab", "mossy_cobblestone_slab": "blackstone_slab", "smooth_stone_slab": "polished_blackstone_slab",
+    "stone_slab": "polished_blackstone_slab", "stone_brick_slab": "polished_blackstone_brick_slab",
+    "mossy_stone_brick_slab": "polished_blackstone_brick_slab", "stone_brick_wall": "polished_blackstone_brick_wall",
+    "mossy_stone_brick_wall": "polished_blackstone_brick_wall", "cobblestone_wall": "blackstone_wall", "mossy_cobblestone_wall": "blackstone_wall",
+    "chiseled_stone_bricks": "chiseled_polished_blackstone", "cracked_stone_bricks": "cracked_polished_blackstone_bricks", "iron_bars": "iron_chain",
+}
+
+
 class TemplateTables:
+    def blackstone(self) -> list[tuple[int, int]]:
+        """What BlackstoneReplaceProcessor makes of each state it changes: (state, the state it becomes), by state."""
+        if not self.blackstone_states:
+            for old, new in BLACKSTONE.items():
+                # (StairBlock.FACING, StairBlock.HALF, SlabBlock.TYPE: by name - `half` is a door's too, of other values,
+                # and no block of the map is one.)
+                for s in self.blocks.blocks["minecraft:" + old]["states"]:
+                    kept = {k: v for k, v in s.get("properties", {}).items() if k in ("facing", "half", "type")}
+                    to = self.blocks.state({"id": "minecraft:" + new, "properties": kept})
+                    self.blackstone_states.append((s["id"], to))
+                    self.template_states.add(to)
+            self.blackstone_states.sort()
+        return self.blackstone_states
+
     def init_templates(self) -> None:
+        self.blackstone_states: list[tuple[int, int]] = []
         from gen_features import Pool
         self.blob = TemplateBlob(self.version)
         self.template_states: set[int] = set()    # every state a processor can put down
@@ -284,6 +314,11 @@ class TemplateTables:
                 if set(p) != {"processor_type"}:
                     die(f"gen_features: a {kind} processor written as {p!r}")
                 rows.append(("kLavaSubmerged", 0.0, 0, 0, 0))
+            elif kind == "blackstone_replace":
+                if set(p) != {"processor_type"}:
+                    die(f"gen_features: a {kind} processor written as {p!r}")
+                self.blackstone()
+                rows.append(("kBlackstoneReplace", 0.0, 0, 0, 0))
             elif kind == "capped":
                 if set(p) != {"processor_type", "delegate", "limit"} or not isinstance(p["limit"], int):
                     die(f"gen_features: a capped processor written as {p!r}: src/worldgen/template.cpp caps at a number")
@@ -481,11 +516,13 @@ def emit_templates(t, out: list[str]) -> None:
 // kRule: kProcessorRules[rules .. rules + rule_count), the first that holds says what the block
 // becomes. kBlockAge: stone cracks and gathers moss, `value` its mossiness. kLavaSubmerged: lava
 // stays where the block does not fill its place. kCapped: its rules, for no more than `set` blocks
-// of the whole template. (BlackstoneReplaceProcessor is the nether's.) And two that no file names,
+// of the whole template. kBlackstoneReplace: stone becomes blackstone (kBlackstone). And two that no file names,
 // which a piece of a jigsaw structure has (SinglePoolElement.getSettings): kJigsawReplacement - a
 // jigsaw block becomes the state it names; kGravity - a block lies on the ground of its column, as
 // high over it as it is in the template less one (GravityProcessor on WORLD_SURFACE_WG, -1).
-enum class ProcessorOp : u8 { kBlockIgnore, kBlockRot, kProtectedBlocks, kRule, kBlockAge, kLavaSubmerged, kCapped, kJigsawReplacement, kGravity };
+enum class ProcessorOp : u8 {
+    kBlockIgnore, kBlockRot, kProtectedBlocks, kRule, kBlockAge, kLavaSubmerged, kCapped, kJigsawReplacement, kGravity, kBlackstoneReplace,
+};
 struct Processor {
     ProcessorOp op;
     float value;
@@ -521,6 +558,11 @@ struct Fossil {
     emit_age(t, out)
     out.append(f"inline constexpr Processor kProcessors[{max(1, len(t.processors.rows))}] = {{"
                + ", ".join(f"{{ProcessorOp::{op}, {cfloat(integrity)}, {in_set}, {rules}, {count}}}" for op, integrity, in_set, rules, count in t.processors.rows) + "};\n")
+    out.append("// BlackstoneReplaceProcessor: a state, and the state it becomes - in the order of the first.\n"
+               "struct Replaced {\n    u16 from, to;\n};\n"
+               f"inline constexpr u32 kBlackstoneCount = {len(t.blackstone_states)};\n"
+               f"inline constexpr Replaced kBlackstone[{max(1, len(t.blackstone_states))}] = {{"
+               + ", ".join(f"{{{a}, {b}}}" for a, b in t.blackstone_states) + "};\n")
     out.append(f"inline constexpr ProcessorRule kProcessorRules[{max(1, len(t.processor_rules.rows))}] = {{"
                + ", ".join("{" + ", ".join(map(str, r)) + "}" for r in t.processor_rules.rows) + "};\n")
     out.append(f"inline constexpr std::string_view kLootTables[{len(t.loot_tables)}] = {{" + ", ".join(f'"{name}"' for name in t.loot_tables) + "};\n")

@@ -407,8 +407,24 @@ final class WorldgenStructures {
             j.add("biomes", biomes);
             structures.add(j);
         }
+        // Every set, in the order of the registry: the sets of a world are those of them one of whose structures
+        // has a biome of the world, in that order (ChunkGeneratorStructureState.createForNormal) - checked here for
+        // each kind of world, since the order is the one a chunk tries them in.
+        List<Holder.Reference<StructureSet>> every = sets.listElements().toList();
+        for (String preset : WorldgenRef.PRESETS) {
+            WorldgenRef.World of = WorldgenRef.world(registries, WorldgenRef.SEED_A, preset);
+            WorldgenGolden.ChunkMaker ofMaker = new WorldgenGolden.ChunkMaker(of);
+            var has = ofMaker.generator.getBiomeSource().possibleBiomes();
+            List<String> filtered = new ArrayList<>(), told = new ArrayList<>();
+            for (var set : every)
+                if (set.value().structures().stream().anyMatch(entry -> entry.structure().value().biomes().stream().anyMatch(has::contains)))
+                    filtered.add(set.getRegisteredName());
+            for (Holder<StructureSet> set : ofMaker.generator.createState(sets, of.state(), of.seed()).possibleStructureSets()) told.add(set.getRegisteredName());
+            if (!filtered.equals(told))
+                WorldgenRef.problem("the structure sets of the " + preset + " are " + told + ", which is not the registry's order of those with a biome there: " + filtered);
+        }
         JsonArray possible = new JsonArray();
-        for (Holder<StructureSet> set : state.possibleStructureSets()) {
+        for (Holder<StructureSet> set : every) {
             JsonObject j = new JsonObject();
             j.addProperty("name", strip(set.getRegisteredName()));
             JsonArray entries = new JsonArray();
@@ -1011,7 +1027,16 @@ final class WorldgenStructures {
         System.err.println("worldgen: golden structures: " + placed + " chunks where a structure may start, " + columns.size() + " columns (" + whole
             + " whole), " + scripts * questions + " questions about biomes (" + biomeNames.size() + " biomes; " + yes[0] + " columns that could), " + orders
             + " sets of chunks, " + beards + " beards");
-        sites(o, registries);
+        sites(o, registries, "overworld");
+        return o.save(file);
+    }
+
+    /** structures_nether.bin, structures_end.bin: the sites of the structures of another dimension (sites()). */
+    static int goldenOf(java.nio.file.Path file, WorldgenRef.World overworld, String preset) throws Exception {
+        WorldgenGolden.Out o = new WorldgenGolden.Out();
+        o.magic("WGDSTR01");
+        o.str(preset);
+        sites(o, overworld.registries(), preset);
         return o.save(file);
     }
 
@@ -1027,8 +1052,9 @@ final class WorldgenStructures {
     }
 
     /**
-     * The structures that are ported, each where it starts, in a world that has those and no other
-     * (a set that is not ported is none of the world's: Stand.onlySets) - for two seeds, the first
+     * The structures that are ported, each where it starts, in a world of one dimension that has those and no other
+     * (a set that is not ported is none of the world's: Stand.onlySets; of the ported structures those are listed
+     * whose set has a structure with a biome of the dimension) - for two seeds, the first
      * starts of each structure in rings around the origin. Of every site:
      *   - what starts in the squares of 16 x 16 chunks a task at the site is handed (the chunks eight
      *     before and eleven behind the area's first): every start as the tag a chunk saves it as, as text
@@ -1038,22 +1064,33 @@ final class WorldgenStructures {
      *     source (WorldGenRegion.getRandom); then what each of the sixteen chunks has become
      *     (WorldgenFeatures.chunkState) and the entities put into it: what each is, and where.
      */
-    static void sites(WorldgenGolden.Out o, RegistryAccess registries) throws Exception {
+    static void sites(WorldgenGolden.Out o, RegistryAccess registries, String preset) throws Exception {
         java.nio.file.Path list = WorldgenRef.out.resolve("ported_structures.txt");
-        List<String> ported = java.nio.file.Files.exists(list) ? java.nio.file.Files.readAllLines(list) : List.of();
+        List<String> all = java.nio.file.Files.exists(list) ? java.nio.file.Files.readAllLines(list) : List.of();
+        Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
+        // (The dimension's own: a structure of a set that the dimension has, whether it starts there itself or not.)
+        var inDimension = new WorldgenGolden.ChunkMaker(WorldgenRef.world(registries, WorldgenRef.SEED_A, preset)).generator.getBiomeSource().possibleBiomes();
+        java.util.Set<String> ofDimension = new java.util.HashSet<>();
+        registries.lookupOrThrow(Registries.STRUCTURE_SET).listElements().forEach(set -> {
+            if (set.value().structures().stream().anyMatch(entry -> entry.structure().value().biomes().stream().anyMatch(inDimension::contains)))
+                for (var entry : set.value().structures()) ofDimension.add(strip(entry.structure().getRegisteredName()));
+        });
+        List<String> ported = new ArrayList<>();
+        for (String name : all)
+            if (ofDimension.contains(name)) ported.add(name);
         o.i32(ported.size());
         for (String name : ported) o.str(name);
         if (ported.isEmpty()) {
             o.i32(0);
+            o.i32(0);  // (and no wide sites)
             return;
         }
-        java.util.Set<String> sets = portedSets(registries, ported);
-        Registry<Structure> registry = registries.lookupOrThrow(Registries.STRUCTURE);
+        java.util.Set<String> sets = portedSets(registries, all);
         final int per = WorldgenFeatures.env("WORLDGEN_SITES", 2), radius = WorldgenFeatures.env("WORLDGEN_RADIUS", 1200);
         long[] seeds = {WorldgenRef.SEED_A, WorldgenRef.SEED_B};
         List<Object[]> found = new ArrayList<>();  // seed, structure, cx, cz
         for (long seed : seeds) {
-            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed, preset), true);
             stand.onlySets = sets;
             stand.starts(0, 0);
             // (A structure none of whose biomes is the overworld's - the nether's ruined portal, which shares a set
@@ -1091,7 +1128,7 @@ final class WorldgenStructures {
             long seed = (Long) site[0];
             int cx = (Integer) site[2], cz = (Integer) site[3], x0 = cx - 1, z0 = cz - 1;
             // (a stand a site: what it made for one is no use to the next)
-            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed, preset), true);
             stand.onlySets = sets;
             var context = new net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext(WorldgenFeatures.resources,
                 registries, stand.level.server.templates);
@@ -1136,7 +1173,7 @@ final class WorldgenStructures {
             System.err.println("worldgen: golden structures: " + site[1] + " at " + cx + ", " + cz + " of the world " + seed + ": " + count + " starts around");
         }
         System.err.println("worldgen: golden structures: " + found.size() + " sites of " + ported.size() + " structures, " + starts + " starts, " + entities + " entities");
-        wide(o, registries, sets, found);
+        wide(o, registries, preset, sets, found);
     }
 
     /** What a chunk has become (WorldgenFeatures.chunkState), and the entities put into it: what each is, and where. */
@@ -1174,7 +1211,7 @@ final class WorldgenStructures {
     /** The structures whose pieces reach further than the four chunks a site decorates. */
     static final List<String> WIDE = List.of("mineshaft", "mineshaft_mesa", "ocean_ruin_cold", "ocean_ruin_warm", "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
         "abandoned_camp_forest", "abandoned_camp_taiga", "village_plains", "village_desert", "village_savanna",
-        "village_snowy", "village_taiga", "stronghold", "monument", "mansion");
+        "village_snowy", "village_taiga", "stronghold", "monument", "mansion", "fortress", "bastion_remnant", "end_city");
 
     /**
      * Of every structure of WIDE that is ported, the first site of each world once more, and wide: a square of
@@ -1183,7 +1220,7 @@ final class WorldgenStructures {
      * its middle decorated, in the pipeline's order (order()): pass by pass, area by area. Of each of those chunks,
      * where it is and the next long of the region's source after it; then what every chunk of the square has become.
      */
-    static void wide(WorldgenGolden.Out o, RegistryAccess registries, java.util.Set<String> sets, List<Object[]> found) throws Exception {
+    static void wide(WorldgenGolden.Out o, RegistryAccess registries, String preset, java.util.Set<String> sets, List<Object[]> found) throws Exception {
         final int n = WorldgenFeatures.env("WORLDGEN_WIDE", 3);
         List<Object[]> sites = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
@@ -1202,7 +1239,7 @@ final class WorldgenStructures {
             long seed = (Long) site[0];
             int cx = (Integer) site[2], cz = (Integer) site[3];
             int x0 = Math.floorDiv(cx, 4) * 4 - 4 * (n / 2), z0 = Math.floorDiv(cz, 4) * 4 - 4 * (n / 2), side = 4 * n;
-            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed), true);
+            WorldgenFeatures.Stand stand = new WorldgenFeatures.Stand(WorldgenRef.world(registries, seed, preset), true);
             stand.onlySets = sets;
             o.i64(seed);
             o.str((String) site[1]);

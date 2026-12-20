@@ -394,7 +394,7 @@ TemplateSettings portal_settings(const Piece& piece) {
     s.add(ft::Processor{ft::ProcessorOp::kBlockAge, setup.mossiness, 0, 0, 0});
     s.add(piece::kPortalProtected);
     s.add(piece::kLavaSubmerged);
-    DCHECK(!setup.replace_with_blackstone);  // (BlackstoneReplaceProcessor: the nether's portals only)
+    if (setup.replace_with_blackstone) s.add(piece::kBlackstoneReplace);
     return s;
 }
 
@@ -418,12 +418,16 @@ void place_portal(Placing& p, const Piece& piece) {
     p.chunk.take_in(box);
     place_template(p, tmpl, at, s, [](Pos, std::string_view) {});
 
-    // canBlockBeReplacedByNetherrackOrMagma, placeNetherrackOrMagma
-    const auto place_netherrack = [&](i32 x, i32 y, i32 z) {
+    // canBlockBeReplacedByNetherrackOrMagma: lava too, of a portal in the nether.
+    const bool lava_stays = setup.placement != Placement::kInNether;
+    const auto may_replace = [&](i32 x, i32 y, i32 z) {
         const u16 state = region.block(x, y, z);
-        if (state == ps::kAir || is_block(state, ps::kObsidian) || in(st::kSetFeaturesCannotReplace, state) ||
-            is_block(state, ps::kLava))
-            return;
+        return !(state == ps::kAir || is_block(state, ps::kObsidian) || in(st::kSetFeaturesCannotReplace, state) ||
+                 (lava_stays && is_block(state, ps::kLava)));
+    };
+    // placeNetherrackOrMagma
+    const auto place_netherrack = [&](i32 x, i32 y, i32 z) {
+        if (!may_replace(x, y, z)) return;
         const bool magma = !cold && random.next_float() < 0.07f;
         region.set_block(x, y, z, magma ? ps::kMagmaBlock : ps::kNetherrack, 3);
     };
@@ -455,10 +459,7 @@ void place_portal(Placing& p, const Piece& piece) {
             const i32 surface = region.height(heightmap, x, z) - 1;
             const i32 y = on_ground ? surface : std::min(box.y0, surface);
             if (std::abs(y - box.y0) > 3) continue;
-            const u16 state = region.block(x, y, z);
-            if (state == ps::kAir || is_block(state, ps::kObsidian) || in(st::kSetFeaturesCannotReplace, state) ||
-                is_block(state, ps::kLava))
-                continue;
+            if (!may_replace(x, y, z)) continue;
             place_netherrack(x, y, z);
             if (setup.overgrown) leaves_above(x, y, z);
             drip(x, y - 1, z);

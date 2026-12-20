@@ -6,8 +6,9 @@ Two sources, both vanilla's: the JSON under data/minecraft/worldgen/ in the jar 
 a structure is), structure_set/ (where its starts are spread) - and structures.json of `mcgen.py
 worldgen`, which says what no file says: the order of the registry (a structure's place among those
 of its decoration step is what its random source is seeded with - structures of every dimension
-count), the biomes a structure's tag comes to, and which sets a world of the overworld has, in the
-order a chunk tries them.
+count), the biomes a structure's tag comes to, and the sets in the order of their registry - a world
+has those of them one of whose structures has a biome of the world, and a chunk tries them in that order
+(the extractor checks it for each dimension).
 
 Not every structure is ported. One src/worldgen has no code for is in the tables all the same -
 its place in the order is another's seed - and is not `ported`: a world has it as vanilla has a
@@ -105,6 +106,7 @@ def piece_processors(loot: dict) -> dict[str, list]:
         "kPortalRulesOceanCold": rules(gold, becomes(block("lava"), "magma_block")),
         "kPortalProtected": [{"processor_type": "minecraft:protected_blocks", "value": "#minecraft:features_cannot_replace"}],
         "kLavaSubmerged": [{"processor_type": "minecraft:lava_submerged_block"}],
+        "kBlackstoneReplace": [{"processor_type": "minecraft:blackstone_replace"}],   # BlackstoneReplaceProcessor.INSTANCE: a nether portal's
     }
 
 

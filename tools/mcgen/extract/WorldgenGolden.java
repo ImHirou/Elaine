@@ -21,6 +21,8 @@
 //                features of the biomes come to be placed on real terrain
 //   features_nether.bin, features_end.bin  the placements and decorations of the nether's biomes, and
 //                of the end's (WorldgenFeatures.goldenOf)
+//   structures_nether.bin, structures_end.bin  the sites of the structures of the nether, and of the
+//                end (WorldgenStructures.goldenOf)
 //   noise.bin    every noise of the overworld for one seed: what the seed made of each layer
 //                (permutation, offsets), its value at points, and what it adds to a buffer over
 //                a volume - the two ways vanilla samples a noise, which are not the same bits
@@ -985,6 +987,8 @@ final class WorldgenGolden {
         FILES.put("features_nether", (file, world) -> WorldgenFeatures.goldenOf(file, world, "nether"));
         FILES.put("features_end", (file, world) -> WorldgenFeatures.goldenOf(file, world, "end"));
         FILES.put("structures", WorldgenStructures::golden);
+        FILES.put("structures_nether", (file, world) -> WorldgenStructures.goldenOf(file, world, "nether"));
+        FILES.put("structures_end", (file, world) -> WorldgenStructures.goldenOf(file, world, "end"));
         FILES.put("loot", WorldgenLoot::golden);
     }
 }

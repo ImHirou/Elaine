@@ -182,6 +182,14 @@ struct Placer {
                         !in_state_set(ft::kSetShapeFull, b.state))
                         b.state = static_cast<u16>(blk::kLava);
                     break;
+                case ft::ProcessorOp::kBlackstoneReplace: {
+                    // BlackstoneReplaceProcessor: stone, its bricks and its cobble are blackstone in the nether.
+                    const ft::Replaced* end = ft::kBlackstone + ft::kBlackstoneCount;
+                    const ft::Replaced* found = std::lower_bound(
+                        ft::kBlackstone, end, b.state, [](const ft::Replaced& row, u16 state) { return row.from < state; });
+                    if (found != end && found->from == b.state) b.state = found->to;
+                    break;
+                }
                 case ft::ProcessorOp::kCapped: break;  // (all of its work is done once every block is through: cap)
                 case ft::ProcessorOp::kJigsawReplacement: {
                     // JigsawReplacementProcessor: a jigsaw block is the state its tag names - nothing, where
@@ -421,9 +429,12 @@ struct Placer {
             if (!whole && s.boxed && !s.box.contains(b.pos.x, b.pos.y, b.pos.z)) continue;
             if (!process(b, s, made.y)) continue;
             // (A block entity's tag goes with the block it was made for: a processor that made another
-            // block of it and left the tag is one this has no word for.)
+            // block of it and left the tag is one this has no word for - but for a chest that lava took,
+            // LavaSubmergedBlockProcessor: the tag is still there, and nothing reads it, as lava has no
+            // block entity.)
             if (b.tag != 0 && b.loot == 0 && tpl::kTags[b.tag - 1].kind == tpl::TagKind::kBlockEntity &&
-                world::block_of(b.state) != world::block_of(made.state)) {
+                world::block_of(b.state) != world::block_of(made.state) &&
+                world::block_of(b.state) != world::block_of(blk::kLava)) {
                 trace_unported("a block entity's tag left with the state", b.state);
                 ++unported;
             }

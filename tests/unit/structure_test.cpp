@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,9 @@ namespace {
 
 constexpr unsigned char kStructures[] = {
 #embed "data/worldgen_structures.bin"
+};
+constexpr unsigned char kNetherStructures[] = {
+#embed "data/worldgen_structures_nether.bin"
 };
 
 struct In {
@@ -604,9 +608,22 @@ void expect_entities(In& in, const world::GenChunk& c, const std::string& where,
 // about the start, its inner four decorated - structures, then features, step by step - is
 // vanilla's: blocks, heightmaps, marks, ticks, block entities with their tags, the entities with
 // their places, and the region's source after each chunk as far on as vanilla's.
-TEST(Structure, PortedStructuresAreVanillas) {
-    In in;
-    in.p = golden().sites;
+void expect_sites(In& in, u32 preset) {
+    const i32 min_y = settings::kPresets[preset].level_min_y;
+    // The dimension's own: the structures of the sets one of whose structures has a biome there.
+    u64 of_dimension = 0;
+    for (u32 set = 0; set < st::kSetCount; ++set) {
+        const st::Set& s = st::kSets[set];
+        u64 members = 0;
+        bool has = false;
+        for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
+            const st::Structure& of = st::kStructures[st::kEntries[e].structure];
+            members |= u64{1} << st::kEntries[e].structure;
+            has |= ((of.biomes[0] & settings::kPresets[preset].biomes[0]) |
+                    (of.biomes[1] & settings::kPresets[preset].biomes[1])) != 0;
+        }
+        if (has) of_dimension |= members;
+    }
     std::vector<std::string> ported(in.num<u32>());
     u64 mask = 0;
     for (std::string& name : ported) {
@@ -615,7 +632,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
         ASSERT_NE(id, ~0u) << name;
         mask |= u64{1} << id;
     }
-    ASSERT_EQ(mask, ported_structures())
+    ASSERT_EQ(mask, ported_structures() & of_dimension)
         << "the script was written for other structures than are ported now: mcgen.py worldgen golden --emit";
     const u32 sites = in.num<u32>();
     ASSERT_TRUE(sites != 0 || ported.empty());
@@ -629,7 +646,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
         const i32 cx = in.num<i32>(), cz = in.num<i32>(), x0 = cx - 1, z0 = cz - 1;
         const std::string where =
             name + " at " + std::to_string(cx) + ", " + std::to_string(cz) + " of the world " + std::to_string(seed);
-        if (!generator || generator->world().seed() != seed) generator = std::make_unique<NoiseGenerator>(seed, ~u64{0});
+        if (!generator || generator->world().seed() != seed) generator = std::make_unique<NoiseGenerator>(seed, ~u64{0}, preset);
         ASSERT_TRUE(generator->has_starts());
 
         // What starts in the squares a task there is handed.
@@ -725,7 +742,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
             EXPECT_EQ(differ, 0u) << where << ": chunk " << c.x << ", " << c.z << " as a task of the generator's";
             EXPECT_EQ(t.entities, c.entities);
             EXPECT_EQ(t.tags, c.tags);
-            expect_chunk(in, c, where);
+            expect_chunk(in, c, where, min_y);
             expect_entities(in, c, where, entities_seen);
         }
     }
@@ -742,7 +759,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
         const std::string where =
             name + ", wide, from " + std::to_string(x0) + ", " + std::to_string(z0) + " of the world " + std::to_string(seed);
         ASSERT_TRUE(n >= 1 && n <= 4) << where;
-        if (!generator || generator->world().seed() != seed) generator = std::make_unique<NoiseGenerator>(seed, ~u64{0});
+        if (!generator || generator->world().seed() != seed) generator = std::make_unique<NoiseGenerator>(seed, ~u64{0}, preset);
         const i32 sx0 = (x0 - 8) >> 4, sz0 = (z0 - 8) >> 4, sx1 = (x0 + side - 1 + 8) >> 4, sz1 = (z0 + side - 1 + 8) >> 4;
         ASSERT_LE(sx1 - sx0, 2) << where;
         ASSERT_LE(sz1 - sz0, 2) << where;
@@ -794,7 +811,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
                 }
         ASSERT_EQ(seen, decorated) << where;
         for (const std::unique_ptr<world::GenChunk>& c : chunks) {
-            expect_chunk(in, *c, where);
+            expect_chunk(in, *c, where, min_y);
             expect_entities(in, *c, where, entities_seen);
         }
     }
@@ -802,10 +819,31 @@ TEST(Structure, PortedStructuresAreVanillas) {
     if (!ported.empty()) {
         EXPECT_GT(starts_seen, 0u);
     }
-    if (ported_structures() >> find_structure("swamp_hut") & 1) {
+    if (preset == settings::preset::kOverworld && (ported_structures() >> find_structure("swamp_hut") & 1)) {
         EXPECT_GT(entities_seen, 0u);
     }
 }
+
+TEST(Structure, PortedStructuresAreVanillas) {
+    In in;
+    in.p = golden().sites;
+    expect_sites(in, settings::preset::kOverworld);
+}
+
+// The same of another dimension (WorldgenStructures.goldenOf): its name, then its sites.
+void expect_sites_of(std::span<const unsigned char> script, std::string_view name) {
+    In in;
+    in.p = script.data();
+    in.end = script.data() + script.size();
+    ASSERT_EQ(std::string_view(reinterpret_cast<const char*>(in.p), 8), "WGDSTR01");
+    in.p += 8;
+    ASSERT_EQ(in.str(), name);
+    const u32 preset = preset_named(name);
+    ASSERT_LT(preset, settings::preset::kCount);
+    expect_sites(in, preset);
+}
+
+TEST(Structure, TheNethersStructuresAreVanillas) { expect_sites_of(kNetherStructures, "nether"); }
 
 // A world without structures has no square to wait for, and a square of a world none of whose
 // structures is made yet is empty.

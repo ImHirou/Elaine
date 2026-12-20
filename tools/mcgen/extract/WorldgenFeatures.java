@@ -1622,6 +1622,26 @@ final class WorldgenFeatures {
     };
 
     static void chunkState(WorldgenGolden.Out o, Stand stand, ProtoChunk chunk) {
+        // WORLDGEN_BLOCKS=<chunk x>:<chunk z>:<file>: every block of that chunk that is not air - "x y z state", a line
+        // each - added to the file each time the chunk is written down. (tests/unit/golden_chunk.hpp does the same of
+        // its chunk: the two files differ where src/worldgen and the game do.)
+        String dump = System.getenv("WORLDGEN_BLOCKS");
+        if (dump != null && dump.startsWith(chunk.getPos().x() + ":" + chunk.getPos().z() + ":")) {
+            StringBuilder lines = new StringBuilder("chunk\n");
+            for (int s = 0; s < chunk.getSectionsCount(); ++s)
+                for (int y = 0; y < 16; ++y)
+                    for (int z = 0; z < 16; ++z)
+                        for (int x = 0; x < 16; ++x) {
+                            int id = net.minecraft.world.level.block.Block.getId(chunk.getSection(s).getBlockState(x, y, z));
+                            if (id != 0) lines.append(x).append(' ').append(chunk.getMinY() + s * 16 + y).append(' ').append(z).append(' ').append(id).append('\n');
+                        }
+            try {
+                java.nio.file.Files.writeString(Path.of(dump.split(":", 3)[2]), lines, java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
         long blocks = 0xcbf29ce484222325L;
         for (int s = 0; s < chunk.getSectionsCount(); ++s) {
             var section = chunk.getSection(s);
