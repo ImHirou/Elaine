@@ -78,8 +78,8 @@ thread: it has no tick, and sleeps until it is rung) owns what a server has one 
 seat, joins, the players' files, `world.json`, `ops.json`, the console, stopping; **workers** (`work-N`: one pool,
 `base::WorkerPool`, with a port for each owner, `base::Workers`) do what would block or hold up a tick - reading and
 writing region files, inflating, deflating, generating. They share nothing mutable but `server::Shared` (rule 1).
-A game never reads another game's memory: what crosses is mail. What is whose, how far it is built (nobody crosses
-between dimensions yet), and where it differs from vanilla: `docs/conventions/dimensions.md`.
+A game never reads another game's memory: what crosses is mail. What is whose, how far it is built (a player
+crosses; no entity, no portal, no command's reach yet), and where it differs from vanilla: `docs/conventions/dimensions.md`.
 
 1. **Threads exchange data only through SPSC rings** (`base/spsc.hpp`; the hub and a game: `server::Mail`, whole
    things only, as a worker is handed one). No mutex, no atomics-as-locks, no shared containers on any per-packet
@@ -87,8 +87,9 @@ between dimensions yet), and where it differs from vanilla: `docs/conventions/di
    `server::Shared` - what the server has one of and a game needs in the tick it asks: the world's random
    sequences, the maps' numbers; nothing is added there that a tick could want twice).
 2. **One writer per outbound stream.** Before `promote_to_play` the reactor thread writes a connection's
-   output; after it only the connection's owner does - the hub, then the game the hub hands it to. The owner
-   changes in one way, `OutKind::Route`, and the cipher state travels with the player (`server/travel.hpp`).
+   output; after it only the connection's owner does - the hub, then the game the hub hands it to, then the game
+   that one sends its player on to. The owner changes in one way, `OutKind::Route`, posted behind the last bytes the
+   old owner sends, and the cipher state travels with the player (`server/travel.hpp`, `server/travel.cpp`).
 3. **Inbound play packets** are decrypted, split and inflated on the reactor thread, then copied once into
    the ring of the connection's owner (`Reactor::Port`); the tick thread drains every ring at the start of each
    tick.
@@ -262,4 +263,4 @@ changing that area:
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
-| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-4 of 9 built: three games, nobody crosses yet**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
+| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**steps 1-5 of 9 built: three games, and a player crosses - by `execute in ... run tp` and by coming back from death**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |

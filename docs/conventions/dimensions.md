@@ -1,9 +1,10 @@
-# Dimensions (designed 2026-12-20; steps 1-4 of 9 built)
+# Dimensions (designed 2026-12-20; steps 1-5 of 9 built)
 
 The server has three dimensions - the overworld, the nether, the end: three games, each on a thread of its own,
-beside the hub. **Nobody crosses yet** (step 5): a player is in the dimension its file says, a newcomer in the one
-the world's spawn is in, and the nether and the end have no terrain of their own - they are what an import brought,
-over nothing. This file is what the three are built to. Build it in the order of "The order to build it in", and
+beside the hub. **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
+to a place that is in another dimension - and nothing else does yet: no portal, no entity, no command's reach. A
+player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
+have no terrain of their own - they are what an import brought, over nothing. This file is what the three are built to. Build it in the order of "The order to build it in", and
 keep the file true as the work changes it - the names of things that do not exist yet (a `Traveller` that is an
 entity, `Pull`...) are proposals, the rules are not. What is built is marked **(built)** where it is described, with
 the file it is in; what was built otherwise than first written here says so, and why.
@@ -181,8 +182,39 @@ of the roster, posts `Route`, and mails the `Traveller` when it has read its own
 read on the way (`Strays`, 256 KiB at most). The game keeps what its port brings of a connection whose player is
 not here yet (`server::Routed`), makes the player where `admit_joining()` was - behind the loop's packets - and
 runs the strays, then what it kept, through `on_packet`. A connection that closed on the way was never a player:
-whoever owns it last gives the slot back. The parts of the loop above that begin with "leave" are step 5's: no
-game gives a player away yet.
+whoever owns it last gives the slot back.
+
+**Built** (step 5: a game to a game; `server/travel.cpp` is all of it, and its head says the order): `mark_leaving`
+where it is decided - and there and then the player is out of the level (`take_out`:
+`ServerLevel.removePlayerImmediately` - who saw it sees it no more, it is told that all it saw is gone
+(`Tracker::vanish`: one `remove_entities` an entity, as `ChunkMap.removeEntity` sends them), its menus are closed),
+as in vanilla, where the rest of the command finds it in the other level already. What that wrote to it is taken
+out of the loop's bytes and travels (`Departure::before`: it belongs between `commands` and the position of the
+burst it is sent where it arrives); what the command says to it afterwards - its feedback, the line the operators
+read - is written behind the burst (`Departure::after`). Its row stays until the loop ends, and the menus' sync and
+what a player touches leave it alone (`kLeaving`, `flag::kGone`). What its connection sends behind the mark in
+that loop is not read here: it is kept (`Game::take_packet`, `Departure::early`) and goes along in front of the
+strays, to be read where the player arrives - two lines `execute in ... run tp` in one loop are two crossings, a
+loop apart. (But a keep-alive and a ping, which are the connection's: a vanilla server answers those from its
+network's thread, and here whoever reads them does.) `leave_marked` before the loop's `send_chunks` - the player is written as a file is
+(`pack_traveller`), its bytes of this loop are encrypted by themselves and posted, then its `Route`; a departure
+that cannot go after all (the other game stopped looping meanwhile) puts the player back into the level and gives
+it both lists of bytes - and `finish_departures` behind the flush: the reactors' ports are read on (`read_ahead`; what is another
+connection's goes into `carry_`, a list of records for each reactor that the next loop's `drain` runs before the
+ring) until each `Routed` has come - a quarter of a millisecond at most for a game that paces itself, until it has
+come for one that is conducted or stops (five seconds, then the log says that something is broken) - and the
+traveller is mailed. `Game::on_record` is the one reader of a port's record, from the ring or from the carry;
+`departed_record` is what it asks of a connection that is on its way out.
+
+**The traveller goes through the hub** (`MailKind::kTravel` to the hub, `kArrival` from it; `Hub::on_travel`), not
+from game to game as first written here, though the `Route` is the leaving game's own to post. The roster is the
+hub's: it says from that record on that the other game has the player, so that a kick - and whatever else is for
+one player - is addressed to the game that has it; the games that neither had it nor get it hear that it moved
+(`RosterWord::kMoved`: no client is told); and the game it goes to has had the player's row since the player
+joined the server, and has every word the hub passed on before the arrival, in the hub's order. What is for the
+player and reaches a game that has sent it on is not passed on by that game: it is given back to the hub
+(`kKick`, `kFor` from a game), behind the traveller if that is not mailed yet, and the hub says it to the game its
+roster names by then.
 
 ## What crosses: a traveller
 
@@ -205,9 +237,23 @@ there is riding).
   asked for, the chat count and visibility, the chunk sender's pace, skin parts, main hand). What the client
   knows is the client's across the change: the cipher, the keep-alive that is out, the teleport id, the chat
   index, the batches it has not acknowledged. Losing one of them is a disconnect some seconds later.
-- What is on its cursor and in its crafting grid is not in the file; it crosses as stacks in the form a client
-  sends them in, beside it.
+- What is on its cursor and in its crafting grid is not in the file - and does not cross beside it, as was first
+  written here: vanilla puts it back into the inventory as the player leaves the level (`Player.remove` with
+  `CHANGED_DIMENSION`: `inventoryMenu.removed`, then `doCloseContainer` - `dropOrPlaceInInventory` places it,
+  where a player that leaves the server drops it), slot by slot, each told to its client. So does the game it
+  leaves (`Game::close_menus_to_leave`, `Menu::own_removed`), and those packets go along as bytes
+  (`Traveller::before_position`): vanilla sends them behind the permission level and before the place.
 - Its strays, and whether its connection closed on the way (then it is saved where it arrives and never shown).
+- What it is to be told behind its arrival by the command that sent it - where it looks, the command's answer -
+  as framed packets (`Traveller::after`; `Game::system_message` and `look_at` write there for one that is marked
+  to leave). Every connection has one compression threshold, so a frame is the same bytes in either game.
+
+**Built** (step 5, players): `Game::Crossing` (`server/game.hpp`) is the session - the `Player`, and beside it the
+view, the chat count and visibility, the chunk sender's pace, the count of its own menu's states, its shared
+flags, pose, skin parts and main hand, which of its entity data and attributes its client has not been told yet
+(so that nothing is told that vanilla would not tell: a level that changes dirties nothing), its `Vitals`, the
+modifiers on its attributes that no file keeps, its age, and the three counts. `Game::rebase` moves the counts
+of ticks. Its pearls stay in the world they fly in (step 8: where one lands for an owner who is elsewhere).
 
 What a traveller may not carry, and what is done about each in `pack_traveller`:
 
@@ -254,12 +300,30 @@ is put.
   the difficulty and its permission level in the loop that takes it (`ServerPlayer.teleport`'s first three; a
   join: `login` and what `placeNewPlayer` sends before the position), and the rest - its position, its abilities,
   `sendLevelInfo`, its inventory, its effects - when its place is known. Nothing of the world is sent before its
-  position: its view is applied then.
+  position: its view is applied then. (Built, `Game::arrive`: an *exact* arrival knows its place, so all of
+  `ServerPlayer.teleport` is sent in the loop that takes it, in that method's order, and the player has its body
+  at once. One that died and comes back - *respawn*, *spawn* - is the body-less player of this paragraph, told
+  nothing: it asks `Game::respawn` where its `client_command` would have been read - among the loop's packets
+  (`run_waiting_respawns`), so that what the tracker says of the new player comes before what its own tick does,
+  as behind `PlayerList.respawn` - which waits for the chunks of its place as it does for one that died here, and
+  sends what `PlayerList.respawn` sends.)
+- **Who arrives in one loop arrives together** (built: `admit_arrivals` - `arrive` for each, then `settle` for
+  each). `TeleportCommand` moves its targets one after the other in one tick, and `ChunkMap.addEntity` shows each
+  to whoever is there already and is to see it, in the burst itself: `arrive` makes the player, tells its tab list
+  what it missed first (`tell_tab`), and sends the burst with `Tracker::appear` where `addDuringTeleport` is -
+  behind the position and the centre of its view. What stands in a chunk that waits to be sent to the one who
+  looks is not shown yet, and a chunk that is not loaded is not one that waits (`PlayerChunkSender.isPending`): two
+  who come together into chunks nobody had are shown to each other at once. `settle` then runs what belongs behind
+  the burst: what the command said (`Traveller::after`), what was for the player alone, what everyone heard
+  meanwhile, the strays.
 - **One way in.** A join (`placeNewPlayer`), a respawn (`PlayerList.respawn`) and an arrival from another
-  dimension (`ServerPlayer.teleport`) are one function with three orders of packets read from those three methods,
-  not three functions that drift apart. `finish_join` and `respawn` become it.
-- An arrival whose seat the game's copy of the roster does not know yet waits a loop: the tab-list entry must
-  reach a client before the `add_entity` of that player, or the client drops it.
+  dimension (`ServerPlayer.teleport`) are made of the same parts, not three functions that drift apart (built:
+  `seat_player` - the row and its columns; `take_saved` - what a file says; `send_level_info`; `fill_respawn`;
+  `drop_player_row` on the way out - used by `finish_join`, `respawn` and `arrive`, each with the order of packets
+  read from its method. Not one function, as first written: the three orders share less than their parts do).
+- A traveller never arrives before its row: it comes through the hub, behind every word the hub passed on ("A
+  connection has one owner at a time"). What it must be told is the other way about - who came, went or changed
+  its game mode while it was between the two games ("What everyone hears": *who is on its way*).
 - **What is done to it once it stands** travels with it as bits and numbers (`After`): the portal's sound, the
   portal ticket, a pearl's five points of damage and the fall that is forgotten, a spectator's camera on a UUID.
   Never a function.
@@ -268,7 +332,16 @@ is put.
   marks it to leave, or - if it has gone on - passes the request on.
 - A game does not send a traveller to a game that stands: every game counts its loops in a number the others may
   read, and a portal into a dimension that has not looped for five seconds does nothing, as one whose destination
-  is null does nothing in vanilla.
+  is null does nothing in vanilla. (Built: `Game::watch_games`, `game_stands`; a command says so, one that died
+  waits and asks again.)
+- Built of the table so far: *saved* (a join), *exact*, *respawn*, *spawn*. `After` is not: what a command says
+  behind an arrival travels as the packets themselves.
+- **The list of who is online has one order for every game** (built: `Player::listed_ns`, `RosterWord::listed_ns`
+  and `kListed`). `PlayerList.players` is in the order they joined; who dies and comes back is taken out and put
+  at its end; a change of dimension does not touch it. `/list` and a selector that is not bound to one level
+  (`@a`, `@p` without a distance: `EntitySelector.findPlayers`) read it in that order, so each player carries
+  when it was put there - one clock for every thread - and the games' rosters carry it for those who are
+  elsewhere. A selector that is bound to a level reads the level's own list, which is this game's rows.
 
 ## Ids and handles
 
@@ -369,9 +442,33 @@ back in the next; here it is always the next.
   its parts (built: `MailKind::kChat`, a `PlayerChatTail`; `Game::hear_chat`), and each game's `deliver_chat` counts
   for its own players. Nothing else sends `player_chat`, as now.
 - **Something for one player** (`/tell`, a kick, a `Pull`) goes to the game the roster names. A game that gets
-  mail for a player it has sent on passes it on: it remembers where each went until the roster says so. (Not built:
-  it comes with the commands that reach across, step 7. Until then `/msg` to one who is elsewhere is refused as
-  every such command is. The hub's kick of a second login goes to the game the roster names already.)
+  mail for a player it has sent on gives it back to the hub - behind the traveller, if that is not mailed yet
+  (`Game::Departed::held`) - and the hub says it again to the game its roster names by then (built for the two
+  there are: the kick of a second login, `Hub::on_kick_returned`, and `kFor` below, `on_for_returned`. Not as
+  first written, where the game was to remember where each went: the roster knows). `/msg` to one who is
+  elsewhere comes with the commands that reach across, step 7, and is refused until then as every such command.
+- **Who is on its way hears everything once** (built with step 5). A player is in no game for a loop, and what
+  the server is told in that loop would reach it from neither. It hears it from the game it left as long as it
+  was there, from the game it arrives in from then on, and what lies between is said to it alone:
+  - *The hub counts* what everyone hears (`kTell`, `kChat`, `kSet`: `Hub::Counts`) - the records read from each
+    game and sent to each - and keeps the last of them (`Hub::Said`, 256). A game counts the same two
+    (`Game::heard_`, `said_`) and says both of a player it sends on as they were when the player left
+    (`Travel`). The hub then says to the player alone, behind its arrival (`MailKind::kFor`), what it had sent
+    the game the player left behind that count, and what that game said itself behind its own.
+  - *The game it arrives in* is told with the traveller how many of its own records the hub had read
+    (`Traveller::hub_read`): what it said behind those it said to its own players before this one was one, and
+    says it to this one as it arrives (`Game::said_log_`, its last 64). And what it reads of the hub's mail
+    behind the arrival and before it has made the player - in the same reading of its mail - it owes it
+    (`Game::owed_`).
+  - *The tab list* is not said again word by word: the traveller carries what its client has
+    (`Traveller::tab`: the roster of the game it left - seat, UUID, game mode), and the game it arrives in tells
+    it what differs from its own (`Game::tell_tab`).
+  - Of a setting, a player is told by the level it arrives in (the difficulty, the clocks, the weather, how it
+    ticks) and by that game's copy (who is an operator: its permission level is read there anew); what is left
+    is a default game mode that is forced on everyone (`Game::say_to`).
+  One game's words reach it in the order that game said them (`Game::arrive`: the hub's, then the game's own,
+  then what it owes). `what_everyone_hears_is_heard_on_the_way` and `a_frozen_server_lets_a_player_cross` fail
+  without any one of the four.
 - **The roster** is written by the hub alone. A game reports (arrived, left - with the file's bytes -, mode,
   latency); the hub writes and tells the others. A UUID is in the world once: a join for one that is still in
   the roster has the old one kicked and waits for its `Left`, whose bytes are what the newcomer is given
@@ -420,11 +517,23 @@ back in the next; here it is always the next.
 ## Commands
 
 A command runs in the game of its source: a player's dimension, a command block's, and the overworld for the
-console (the hub reads the console and hands the line on). `cmd::Source` gains the dimension (with step 5, which
-is the first to send a source anywhere: until then a source is of the game it runs in).
+console (the hub reads the console and hands the line on). `cmd::Source` has the dimension (built:
+`Source::dimension`, `CommandSourceStack.getLevel` - the game it is read in, until an `execute in` says another).
 
 - `execute in <dimension> run ...` is the line and its source mailed to that game and run there; what it answers
-  is mailed back to whoever typed it.
+  is mailed back to whoever typed it. (Step 7. **Built with step 5**: the two parts of `/execute` there are -
+  `run`, which goes on at the root, and `in <dimension>`, which goes on at `execute` - as nodes that redirect
+  (`cmd::Registry::redirect`, `cmd::Chain`; a client is sent them as vanilla's), and `Game::run_command` does to
+  the source what each says before the command behind them runs: `CommandSourceStack.withLevel` - another
+  dimension, and where "~" is moved by what a block of the one is across in the other
+  (`dimension_type::Type::coordinate_scale`). The line is not mailed: it runs where it is typed, and of the
+  commands one acts on a source whose dimension is another - `/teleport` (`Game::reaches_across`), whose player
+  targets leave for it with an *exact* arrival (`Game::teleport_across`: `TeleportCommand.getRelatives` of
+  another dimension, the angles and the speed worked out where the player still is). Refused in words of our own,
+  before anything moves: every other command there, a target that is no player (step 6), a selector that looks
+  around a place in the other dimension (who is there is not this game's to say), a dimension that does not
+  tick - and the parts of `/execute` that are not here (`as`, `at`, `if`, `store`...), which to a client's eye are
+  no command at all.)
 - **A selector reaches every dimension unless it is world-limited** (`EntitySelector.findEntities`: every level;
   `Selector::world_limited`, which a position, a distance or a volume sets) - and so does a name, and a UUID.
   `Game::select` finds who is here. A command whose targets may be elsewhere is held a loop: the selector is
@@ -476,10 +585,13 @@ is a game's, and a command a plugin adds is added in each.
 
 - **Built**: a signal rings the hub; `/stop` ends the loop of the game it is run in,
   which tells the hub (`kStopAsked`). The hub lets nobody in any more, turns away who was joining, hands over
-  whoever was on its way to a game already, and then tells every game (`kStop`, its last word to them). A game
-  turns away who arrives, puts its players out - each `kLeft` with what is kept of it - saves its world, hands
+  whoever was on its way to a game already, and tells every game to leave its loop (`kStop`). A game that has -
+  and has mailed whoever it had sent on to another dimension - says so (`kQuiet`); when all have, nobody is
+  between two games that the hub has not handed on, and it says its last word (`kLast`). A game reads its mail
+  until then, turns away who arrived - one that came from another dimension with what is kept of it, as it left
+  there: it never arrived - puts its players out, each `kLeft` with what is kept of it, saves its world, hands
   over what `world.json` keeps and says `kStopped`; the hub has written everything when its `run` returns, and
-  only then do the reactors stop.
+  only then do the reactors stop. (`leaving_and_stopping_on_the_way`.)
 - Stop (a signal, `/stop`) is the hub's: every game is told. A game ends its loop, tells the others it will mail
   nothing more, reads its mail until all have said the same, places the arrivals that are still waiting (their
   chunks loaded on its own thread, as start-up loads), puts its players out - which saves them through the hub -
@@ -509,7 +621,8 @@ The whole list. Each is the decision's price, not a gap to be closed later.
 6. Two containers of one loot table opened in two dimensions in the same tick draw in either order; so do two
    maps made in the same tick take their numbers.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
-8. Until step 7: selectors do not reach other dimensions.
+8. Until step 7: selectors do not reach other dimensions, and of the commands only `/teleport` is run for another
+   one (`execute in`): the others say that they do not reach there yet.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.
@@ -536,23 +649,47 @@ their order; every id a client is told.
   waits for the first to leave, a full server, a server that stops). The hub's conducting and its settings are
   played with two games by hand (`Hub::pass`) - and so are, since step 4, what everyone hears, the first loop, a
   game that stands and `world.json` out of several games' hands; a player handed to the game of its file's
-  dimension and the roster's words are played on threads. What is still to come with step 5: a second route
-  before the first is through.
+  dimension and the roster's words are played on threads. With step 5: a traveller through the hub and the roster's word that it moved, a kick that
+  finds its player gone on, a second route before the first is through, a traveller the roster does not know,
+  what was said while a player was on its way (the counts, in every order of who read what), and the two steps
+  of a stop; the roster's words that a player moved and was listed anew (`dimensions_test.cpp`), and the
+  tracker's `appear` (`entity_test.cpp`, `Tracker.WhoComesIntoALevelIsShownThereAndThen`).
 - A scenario for each road across (`tests/integration/run.py`; `mcproto.py` learns `respawn` into another
   dimension), counting ticks and waiting for the arrival, never for time. Built for what crosses so far:
   `three_dimensions` - a player whose file was put into the nether beside one in the overworld: the login, the tab
   list, chat, `/say`, `/list`, `/op`, a game mode, a clock set from the nether, the weather, the world's spawn set
   in the nether and a newcomer that appears there, what is kept. It waits for what crosses (`pass_ticks`): a word
-  of another game is there a loop or two later, never in a counted tick.
-- Compared with vanilla by `tools/vanilla/command_probe.py`, section `dimension`: bots in two dimensions, the game
-  frozen, `execute in ... run tp` there and back. A step across is one loop late on our side by this file; the
-  probe says which steps those are, and nothing else may differ.
+  of another game is there a loop or two later, never in a counted tick. For who crosses (step 5):
+  `a_player_crosses` (there and back and on to the end; every packet of the burst in `ServerPlayer.teleport`'s
+  order; what is refused), `what_a_player_has_crosses_with_it` (the cursor, the crafting grid, an open chest, its
+  health, effects, experience, the slot it holds, a spectator), `two_cross_at_once`,
+  `who_dies_comes_back_in_another_dimension`, `a_frozen_server_lets_a_player_cross` (conducted: the arrival is in
+  the loop after the leaving, and the tab list of one that was on its way), `what_everyone_hears_is_heard_on_the_way`
+  (chat, joins and leaves while a player keeps crossing: each heard once, in order) and
+  `leaving_and_stopping_on_the_way` (a connection that closes, a second login, a server that stops while a player
+  is between two games).
+- Compared with vanilla by `tools/vanilla/command_probe.py`, section `dimension` (built; `compare.py command_probe
+  -k dimension`, half a minute): bots in two dimensions, the game frozen - `execute in ... run tp` there and back,
+  facing, relative, of another player and of both at once (`@a`, into chunks nobody had), what a traveller has
+  with it, `/list` from both sides, and the three respawns (no place of its own, a place in the other dimension,
+  that place filled). Every packet of a crossing is a row, in its order. A step across is one loop late on our
+  side by this file - the probe waits for the arrival, so no step differs for it. What the section records and
+  does not compare, each said where the normaliser does it: the two lines this server refuses in words of its own
+  (`OWN_WORDS`); an entity taken away and shown again within a step (a client's answer to the teleport read while
+  the chunk it stands in waits to be sent - `ChunkMap.move` asks `isChunkTracked` - which is a matter of when
+  that chunk is ready on either server); where among a respawned player's own packets its neighbours appear (a
+  vanilla server shows them with the client's next movement packet, this one with the tracker's next look when
+  the chunk has gone out); and the blocks under a player that a vanilla server sends again
+  (`forceSendPlayerSupportBlocks`: this server keeps no body of a player). A vanilla server unloads a level's
+  chunks as its last player leaves and this one keeps them for `chunk-unload-seconds`: a step that sends two
+  players into chunks "nobody had" goes to a place the probe has not been to.
 - The gate gains a build with ThreadSanitizer for the scenarios that cross: ASan does not see a game reading
   another's memory, and that is the mistake this design makes possible. Until it has one, the build is made by
   hand, in a tree of its own (`cmake -S . -B build/tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMC_SANITIZE=thread
   -DMC_BENCH=OFF`, then `server_exe` and `unit_tests`), and run over what a step touched: for the hub, the
   scenarios that go through it (`run.py build/tsan/<exe> -k join -k duplicate_login -k server_full -k tick_command
-  -k kick_stop -k setworldspawn -k is_kept -k three_dimensions -k the_nether_and_the_end -k chat -j 2`) and the
+  -k kick_stop -k setworldspawn -k is_kept -k three_dimensions -k the_nether_and_the_end -k chat -j 2`; for who
+  crosses, `-k cross -k on_the_way -k another_dimension`) and the
   suites with threads (`unit_tests --gtest_filter='Workers*:Hub*:ReactorPorts*:Mail*:Shared*'`).
   A report makes the server leave with 66, which a scenario takes for a failure.
 
@@ -598,7 +735,7 @@ ticks it, and a thread that ran several games would have to give each its own).
 
 ## The order to build it in
 
-Each step leaves the server whole and the gate green. Steps 1 to 4 are built (2026-12-20); the rest is not.
+Each step leaves the server whole and the gate green. Steps 1 to 5 are built (2026-12-20); the rest is not.
 
 1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
    before and after. Nothing else changes.
@@ -619,7 +756,12 @@ Each step leaves the server whole and the gate green. Steps 1 to 4 are built (20
    scenarios put one there.)
 5. **A player crosses**: travellers, arriving - by `execute in` and `run` of `/execute` (the rest of it refused in
    our own words), and by a respawn whose place is in another dimension (who dies in the nether comes back in the
-   overworld from the first day one can be there); the probe's section.
+   overworld from the first day one can be there); the probe's section. (Built with what later steps replace:
+   a target of `execute in ... run tp` that is no player is refused, step 6; every other command under `execute
+   in` another dimension is, step 7; a pearl in the air stays where it flies and does nothing for an owner who
+   has gone, and who watches a player through its eyes is not taken along, step 8. And one thing is left open,
+   to be asked: who has died within the last second - its body still falls over - is not sent across by a
+   command, where vanilla moves the dying entity.)
 6. **Entities cross**: the portal blocks (`docs/blocks-roadmap.md`, section 12), the portal index, bounce.
 7. **Commands reach across**: find, act, report.
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn.

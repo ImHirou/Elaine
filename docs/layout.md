@@ -161,12 +161,16 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               and the files of who joins, world.json, ops.json, what the server is set to, the console, when a game that
               stands begins a loop, stopping), mail.* (how the hub and the games talk: a ring each way, records stamped
               with the loop they were sent in, parcels), travel.hpp (what crosses with a connection from one owner to
-              the next: a Traveller, the Strays it sent on the way, what the new owner keeps until the player is here),
+              the next: a Traveller, how it arrives, the Strays it sent on the way, what the new owner keeps until the
+              player is here), travel.cpp (a player from one dimension to another: marked, taken out of its game at
+              the loop's end, mailed when the reactor has said that its connection is the other game's, made a player
+              where it arrives - `Game::leave_marked`, `finish_departures`, `arrive`),
               setting.hpp (the settings a command can change, as the hub passes them on - a clock and the weather
               among them; which of the hub's words a game applies; an entry of ops.json),
               dimensions.hpp (the table of dimensions - kDimensions: the one place that says there are three, and what
               each is; whose a clock is, who has weather), everyone.hpp (what one game says to the whole server, as
-              it is mailed: a Tell, a word of the roster - and a game's copy of the rows of who is elsewhere),
+              it is mailed: a Tell, a word of the roster - and a game's copy of the rows of who is elsewhere; what
+              is said again to one who was between two games is the hub's, hub.cpp `say` / `on_travel`),
               shared.hpp (what the server has one of and a game needs in the tick it asks, behind the one mutex: the
               world's random sequences, the maps' numbers),
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time

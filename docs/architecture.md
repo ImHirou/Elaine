@@ -38,7 +38,7 @@ The tick thread is one **game**: a dimension and everything in it. There are thr
 nether's, the end's (`server::kDimensions`) - each on its thread, and that is what the **hub** is for: what
 a server has one of belongs to no dimension. A game never reads another's memory; what one says to the
 whole server reaches the others as mail, through the hub, a loop later. `docs/conventions/dimensions.md` is
-the design, and says how far it is built (nobody crosses from one dimension to another yet). Where this
+the design, and says how far it is built (a player crosses from one dimension to another; nothing else does yet). Where this
 document says "the tick thread", it is the thread of the game in question.
 
 There is no shared mutable state on any hot path. Each arrow between threads is a single-producer /
@@ -708,7 +708,14 @@ across workers.
 - (Until chunks were paced, a newcomer was shown everything around it at the end of its join
   tick. Now it is vanilla's rule: an entity is shown once the chunk it stands in has gone out -
   `ChunkMap.isChunkTracked` - and the pair is looked at again when the player next says where it
-  is, which a client does every tick and at the least once a second.)
+  is, which a client does every tick and at the least once a second.) On purpose, one thing more:
+  the row of a player is also looked at again in the tick after chunks went out to it
+  (`Game::send_chunks`), so that one who stands still - or says nothing, as a test's client - is
+  shown what stands in them without waiting for its word. Where that falls among the player's own
+  packets of that tick is therefore this server's, not a vanilla server's with a given client.
+- (A player that comes into a level from another dimension is paired there and then, inside what
+  its client is told of the change - `Tracker::appear`, which is `ChunkMap.addEntity` as
+  `ServerLevel.addDuringTeleport` calls it. A join and a respawn are paired by the tick.)
 
 ### What is not there yet
 
