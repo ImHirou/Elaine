@@ -293,23 +293,54 @@ public final class WorldgenRef {
         for (Field f : Graph.fields(v.getClass())) walk(f.get(v), seen, visitor);
     }
 
-    /** The overworld of one seed: its random state, what it compiled, and its noises by name. */
+    /**
+     * The noise settings a world is made by: the overworld's, the nether's, the end's (WorldPresets.NORMAL names one
+     * for each dimension). Everything that is said of a world here is said of one of them.
+     */
+    static final List<String> PRESETS = List.of("overworld", "nether", "end");
+
+    static ResourceKey<NoiseGeneratorSettings> settingsKey(String preset) {
+        return switch (preset) {
+            case "overworld" -> NoiseGeneratorSettings.OVERWORLD;
+            case "nether" -> NoiseGeneratorSettings.NETHER;
+            case "end" -> NoiseGeneratorSettings.END;
+            default -> throw new IllegalArgumentException("no noise settings '" + preset + "'");
+        };
+    }
+
+    /** A dimension of one seed: its random state, what it compiled, and its noises by name. */
     record World(RegistryAccess registries, long seed, NoiseGeneratorSettings settings, RandomState state, Map<String, DensitySampler> samplers,
-                 Map<String, Noise> noises) {}
+                 Map<String, Noise> noises, String preset) {}
 
     static World world(RegistryAccess registries, long seed) throws Exception {
-        NoiseGeneratorSettings settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
+        return world(registries, seed, "overworld");
+    }
+
+    static World world(RegistryAccess registries, long seed, String preset) throws Exception {
+        NoiseGeneratorSettings settings = registries.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(settingsKey(preset)).value();
         var registry = registries.lookupOrThrow(Registries.NOISE);
         RandomState state = RandomState.create(registry, seed, settings);
         Map<String, DensitySampler> samplers = new LinkedHashMap<>();
         for (Map.Entry<String, DensityFunction> e : roots(settings).entrySet()) samplers.put(e.getKey(), state.getSampler(e.getValue()));
         // A noise is made once per RandomState and shared by whatever names it: every noise of
-        // the registry, whether a density function asked for it or not (the nether's two are
-        // made another way, by the nether's own generator).
+        // the registry, whether a density function asked for it or not. The nether's two are not
+        // made that way where the random source is the legacy one (RandomState's CompileContext:
+        // NormalNoise.createForLegacyNetherBiome, from the seed and the seed + 1): there they are
+        // what the samplers that name them hold. In a world of the other kind nothing asks for
+        // them, and they are left out.
         Map<String, Noise> noises = new java.util.TreeMap<>();
         for (var key : registry.listElementIds().toList()) {
             if (key.identifier().getPath().startsWith("nether/")) continue;
             noises.put(key.identifier().toString(), state.getOrCreateNoise(key));
+        }
+        if (settings.useLegacyRandomSource()) {
+            for (String which : new String[] {"temperature", "vegetation"}) {
+                Object sampler = samplers.get("router/" + which);
+                // (a noise without a y scale is compiled into a slice of itself)
+                if (sampler.getClass().getName().endsWith("SliceFunction$YSampler")) sampler = field(sampler, "input");
+                if (!sampler.getClass().getName().endsWith("NoiseFunction$Sampler")) continue;  // (the end's are constants)
+                noises.put("minecraft:nether/" + which, (Noise) field(sampler, "noise"));
+            }
         }
         // old_blended_noise makes three stacks of its own, from the seed of "minecraft:terrain":
         // Lerp(Clamp(ConstAdd(main)), minLimit, maxLimit) - BlendedNoise.compileSampler.
@@ -322,12 +353,13 @@ public final class WorldgenRef {
                 Object min = field(first, "noise"), max = field(second, "noise");
                 if (!min.getClass().getName().endsWith("NoiseStack$SmearedPerlin")) return;
                 Object main = field(field(field(field(o, "alpha"), "input"), "left"), "noise");
+                if (noises.containsKey("blended:main") && noises.get("blended:main") != main) problem(preset + ": more than one old_blended_noise");
                 noises.put("blended:min_limit", (Noise) min);
                 noises.put("blended:max_limit", (Noise) max);
                 noises.put("blended:main", (Noise) main);
             });
-        if (!noises.containsKey("blended:main")) problem("old_blended_noise is not compiled into Lerp(Clamp(ConstAdd(main)), min, max) any more");
-        return new World(registries, seed, settings, state, samplers, noises);
+        if (!noises.containsKey("blended:main")) problem(preset + ": old_blended_noise is not compiled into Lerp(Clamp(ConstAdd(main)), min, max) any more");
+        return new World(registries, seed, settings, state, samplers, noises, preset);
     }
 
     record Program(Graph graph, JsonObject roots, JsonObject noises) {}
@@ -367,14 +399,14 @@ public final class WorldgenRef {
         }
     }
 
-    static JsonObject program(RegistryAccess registries) throws Exception {
-        Program a = dump(world(registries, SEED_A)), b = dump(world(registries, SEED_B));
+    /** The program of one of the noise settings: what gen_worldgen.py makes that preset's tables of. */
+    static JsonObject program(RegistryAccess registries, String preset) throws Exception {
+        Program a = dump(world(registries, SEED_A, preset)), b = dump(world(registries, SEED_B, preset));
         Map<String, Class<?>> classes = new LinkedHashMap<>();
         for (Object o : a.graph().ids.keySet()) classes.put(a.graph().nodes.get(a.graph().ids.get(o)).getAsJsonObject().get("c").getAsString(), o.getClass());
         sameProgram(a, b, classes);
         JsonObject root = new JsonObject();
-        root.addProperty("version", SharedConstants.getCurrentVersion().name());
-        root.addProperty("settings", NoiseGeneratorSettings.OVERWORLD.identifier().toString());
+        root.addProperty("settings", settingsKey(preset).identifier().toString());
         root.addProperty("seed", SEED_A);
         root.add("roots", a.roots());
         root.add("noises", a.noises());
@@ -383,18 +415,62 @@ public final class WorldgenRef {
         return root;
     }
 
+    /** The overworld's program at the top, as it always was; the others' under "presets", by name. */
+    static JsonObject program(RegistryAccess registries) throws Exception {
+        JsonObject root = program(registries, "overworld");
+        root.addProperty("version", SharedConstants.getCurrentVersion().name());
+        JsonObject presets = new JsonObject();
+        for (String preset : PRESETS)
+            if (!preset.equals("overworld")) presets.add(preset, program(registries, preset));
+        root.add("presets", presets);
+        return root;
+    }
+
     // ------------------------------------------------------------------------------- climate
 
-    static JsonObject climate(RegistryAccess registries) throws Exception {
-        MultiNoiseBiomeSourceParameterList list =
-            registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD).value();
+    /** The biome source of a preset: what WorldPresets.NORMAL gives the dimension of those noise settings. */
+    static net.minecraft.world.level.biome.BiomeSource biomeSource(RegistryAccess registries, String preset) {
+        var lists = registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST);
+        return switch (preset) {
+            case "overworld" -> net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(lists.getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+            case "nether" -> net.minecraft.world.level.biome.MultiNoiseBiomeSource.createFromPreset(lists.getOrThrow(MultiNoiseBiomeSourceParameterLists.NETHER));
+            case "end" -> net.minecraft.world.level.biome.TheEndBiomeSource.create(registries.lookupOrThrow(Registries.BIOME));
+            default -> throw new IllegalArgumentException("no biome source for '" + preset + "'");
+        };
+    }
+
+    static JsonObject climate(RegistryAccess registries, ResourceKey<MultiNoiseBiomeSourceParameterList> key) throws Exception {
+        MultiNoiseBiomeSourceParameterList list = registries.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST).getOrThrow(key).value();
         Climate.ParameterList<?> parameters = list.parameters();
         Graph g = new Graph();
         JsonObject root = new JsonObject();
-        root.addProperty("version", SharedConstants.getCurrentVersion().name());
         root.add("list", g.value(parameters));
         root.add("schemas", g.schemas);
         root.add("nodes", g.nodes);
+        return root;
+    }
+
+    /**
+     * The overworld's list at the top, as it always was; the nether's under "presets"; and of every preset the
+     * biomes its source can give ("biomes": BiomeSource.possibleBiomes, in the order of the biome registry).
+     */
+    static JsonObject climate(RegistryAccess registries) throws Exception {
+        JsonObject root = climate(registries, MultiNoiseBiomeSourceParameterLists.OVERWORLD);
+        root.addProperty("version", SharedConstants.getCurrentVersion().name());
+        JsonObject presets = new JsonObject();
+        presets.add("nether", climate(registries, MultiNoiseBiomeSourceParameterLists.NETHER));
+        root.add("presets", presets);
+        JsonObject biomes = new JsonObject();
+        var registry = registries.lookupOrThrow(Registries.BIOME);
+        for (String preset : PRESETS) {
+            var possible = biomeSource(registries, preset).possibleBiomes();
+            JsonArray names = new JsonArray();
+            for (var key : registry.listElementIds().toList())
+                if (possible.contains(registry.getOrThrow(key))) names.add(key.identifier().toString());
+            if (names.size() != possible.size()) problem("climate: " + preset + " has a biome that is not of the registry");
+            biomes.add(preset, names);
+        }
+        root.add("biomes", biomes);
         return root;
     }
 

@@ -87,7 +87,66 @@ ALWAYS_INLINE double fiddled_distance(i64 seed, i32 x, i32 y, i32 z, double dx, 
 
 }  // namespace
 
-i32 climate_search(const ClimateTarget& target, i32 last) { return search(0, target, last); }
+i32 climate_search(const ClimateTarget& target, i32 last, u32 root) { return search(static_cast<i32>(root), target, last); }
+
+namespace {
+
+// TheEndBiomeSource.getNoiseBiome: the middle island within 64 chunks of the middle of the world;
+// further out, by how high the islands stand (the router's erosion) at the middle of the cell's
+// chunk. (The squares are longs' in vanilla.)
+u16 end_biome(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 qz) {
+    namespace biome = proto::reg::worldgen_biome;
+    const i32 chunk_x = (qx << 2) >> 4, chunk_z = (qz << 2) >> 4;
+    if (static_cast<i64>(chunk_x) * chunk_x + static_cast<i64>(chunk_z) * chunk_z <= 4096)
+        return static_cast<u16>(biome::kTheEnd);
+    const double height =
+        static_cast<double>(sampler.value(preset.erosion, (chunk_x * 2 + 1) * 8, qy << 2, (chunk_z * 2 + 1) * 8));
+    if (height > 0.25) return static_cast<u16>(biome::kEndHighlands);
+    if (height >= -0.0625) return static_cast<u16>(biome::kEndMidlands);
+    return static_cast<u16>(height < -0.21875 ? biome::kSmallEndIslands : biome::kEndBarrens);
+}
+
+// The six functions of a multi-noise preset's climate over a volume of cells, one volume each, in
+// vanilla's order (MultiNoiseBiomeSource.createResolverForChunk).
+struct ClimateVolumes {
+    float *temperature, *vegetation, *continents, *erosion, *depth, *ridges;
+
+    ClimateVolumes(Sampler& sampler, const wg::Preset& preset, const Volume& v) {
+        Scratch& scratch = sampler.scratch();
+        const u32 size = v.size();
+        temperature = scratch.take(size);
+        vegetation = scratch.take(size);
+        continents = scratch.take(size);
+        erosion = scratch.take(size);
+        depth = scratch.take(size);
+        ridges = scratch.take(size);
+        sampler.volume(preset.temperature, temperature, v);
+        sampler.volume(preset.vegetation, vegetation, v);
+        sampler.volume(preset.continents, continents, v);
+        sampler.volume(preset.erosion, erosion, v);
+        sampler.volume(preset.depth, depth, v);
+        sampler.volume(preset.ridges, ridges, v);
+    }
+    ClimateTarget target(u32 i) const {
+        return climate_target(temperature[i], vegetation[i], continents[i], erosion[i], depth[i], ridges[i]);
+    }
+};
+
+}  // namespace
+
+u16 biome_by_value(Sampler& sampler, const wg::Preset& preset, i32 qx, i32 qy, i32 qz, i32& last) {
+    if (preset.biome_source == wg::BiomeSource::kTheEnd) return end_biome(sampler, preset, qx, qy, qz);
+    // Climate.Sampler.sample: the six functions at the cell's block, each by itself.
+    const i32 x = qx << 2, y = qy << 2, z = qz << 2;
+    const float temperature = sampler.value(preset.temperature, x, y, z);
+    const float vegetation = sampler.value(preset.vegetation, x, y, z);
+    const float continents = sampler.value(preset.continents, x, y, z);
+    const float erosion = sampler.value(preset.erosion, x, y, z);
+    const float depth = sampler.value(preset.depth, x, y, z);
+    const float ridges = sampler.value(preset.ridges, x, y, z);
+    last = climate_search(climate_target(temperature, vegetation, continents, erosion, depth, ridges), last, preset.climate_root);
+    return climate_biome(last);
+}
 
 QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     const i32 ax = x - 2, ay = y - 2, az = z - 2;
@@ -108,48 +167,39 @@ QuartCell zoom_cell(i64 zoom_seed, i32 x, i32 y, i32 z) {
     return {(nearest & 4) == 0 ? px : px + 1, (nearest & 2) == 0 ? py : py + 1, (nearest & 1) == 0 ? pz : pz + 1};
 }
 
-u16 CarverBiomes::at(const QuartCell& cell) {
-    // Climate.Sampler.sample: the six functions at the cell's block, each by itself.
-    const i32 x = cell.x << 2, y = cell.y << 2, z = cell.z << 2;
-    const float temperature = climate.value(wg::root::kRouterTemperature, x, y, z);
-    const float vegetation = climate.value(wg::root::kRouterVegetation, x, y, z);
-    const float continents = climate.value(wg::root::kRouterContinents, x, y, z);
-    const float erosion = climate.value(wg::root::kRouterErosion, x, y, z);
-    const float depth = climate.value(wg::root::kRouterDepth, x, y, z);
-    const float ridges = climate.value(wg::root::kRouterRidges, x, y, z);
-    last = climate_search(climate_target(temperature, vegetation, continents, erosion, depth, ridges), last);
-    return climate_biome(last);
-}
+u16 CarverBiomes::at(const QuartCell& cell) { return biome_by_value(climate, preset, cell.x, cell.y, cell.z, last); }
 
-void fill_biome_grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, BiomeGrid& grid, u16* own) {
+void fill_biome_grid(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections,
+                     BiomeGrid& grid, u16* own) {
     constexpr i32 kW = BiomeGrid::kWidth;
     grid.qx0 = chunk_x * 4 - 1;
     grid.qy0 = min_y >> 2;
     grid.qz0 = chunk_z * 4 - 1;
     grid.height = static_cast<i32>(sections) * 4;
     grid.present[0] = grid.present[1] = 0;
+    if (preset.biome_source == wg::BiomeSource::kTheEnd) {
+        // A cell's biome is a function of the cell alone here (no search remembers the one before): the
+        // chunk's own cells and its neighbours' are asked the same way.
+        for (i32 x = 0; x < kW; ++x)
+            for (i32 z = 0; z < kW; ++z)
+                for (i32 y = 0; y < grid.height; ++y) {
+                    const u16 biome = end_biome(sampler, preset, grid.qx0 + x, grid.qy0 + y, grid.qz0 + z);
+                    grid.cells[(x * kW + z) * grid.height + y] = biome;
+                    grid.present[biome >> 6] |= 1ull << (biome & 63);
+                    if (x >= 1 && x <= 4 && z >= 1 && z <= 4)
+                        own[static_cast<u32>(y >> 2) * 64 + static_cast<u32>((y & 3) << 4 | (z - 1) << 2 | (x - 1))] = biome;
+                }
+        return;
+    }
     // The six functions over the cells of the grid. (For the chunk's own cells these are the
     // values of fill_biomes' smaller volume: the functions of the climate come out the same
     // whichever volume they are sampled over.)
     const Volume v{kW, grid.height, kW, grid.qx0 * 4, min_y, grid.qz0 * 4, 4, 4, 4};
-    const u32 size = v.size();
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
-    float* temperature = scratch.take(size);
-    float* vegetation = scratch.take(size);
-    float* continents = scratch.take(size);
-    float* erosion = scratch.take(size);
-    float* depth = scratch.take(size);
-    float* ridges = scratch.take(size);
-    sampler.volume(wg::root::kRouterTemperature, temperature, v);
-    sampler.volume(wg::root::kRouterVegetation, vegetation, v);
-    sampler.volume(wg::root::kRouterContinents, continents, v);
-    sampler.volume(wg::root::kRouterErosion, erosion, v);
-    sampler.volume(wg::root::kRouterDepth, depth, v);
-    sampler.volume(wg::root::kRouterRidges, ridges, v);
-    const auto target = [&](u32 i) {
-        return climate_target(temperature[i], vegetation[i], continents[i], erosion[i], depth[i], ridges[i]);
-    };
+    const ClimateVolumes climate(sampler, preset, v);
+    const u32 root = preset.climate_root;
+    const auto target = [&](u32 i) { return climate.target(i); };
     const auto cell = [&](i32 x, i32 y, i32 z) -> u16& { return grid.cells[(x * kW + z) * grid.height + y]; };
 
     // The chunk's own cells, in the order vanilla fills them.
@@ -159,7 +209,7 @@ void fill_biome_grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, i32 min_y, u32 
             for (i32 y = 0; y < 4; ++y) {
                 for (i32 z = 0; z < 4; ++z) {
                     const i32 gy = static_cast<i32>(s) * 4 + y;
-                    last = climate_search(target(v.index(x + 1, gy, z + 1)), last);
+                    last = climate_search(target(v.index(x + 1, gy, z + 1)), last, root);
                     const u16 biome = climate_biome(last);
                     own[s * 64 + static_cast<u32>(y << 4 | z << 2 | x)] = biome;
                     cell(x + 1, gy, z + 1) = biome;
@@ -176,9 +226,9 @@ void fill_biome_grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, i32 min_y, u32 
             bool& unsure = ambiguous[x == 0 ? 0 : x == 5 ? 2 : 1][z == 0 ? 0 : z == 5 ? 2 : 1];
             for (i32 y = 0; y < grid.height; ++y) {
                 const ClimateTarget t = target(v.index(x, y, z));
-                last = climate_search(t, last);
+                last = climate_search(t, last, root);
                 cell(x, y, z) = climate_biome(last);
-                if (!unsure && tied(0, t, last, distance(wg::kClimate[last], t))) unsure = true;
+                if (!unsure && tied(static_cast<i32>(root), t, last, distance(wg::kClimate[last], t))) unsure = true;
             }
         }
     }
@@ -189,7 +239,7 @@ void fill_biome_grid(Sampler& sampler, i32 chunk_x, i32 chunk_z, i32 min_y, u32 
             u16 theirs[96 * 16];
             DCHECK(sections * 64 <= std::size(theirs));
             sampler.reset();
-            fill_biomes(sampler, chunk_x + nx - 1, chunk_z + nz - 1, min_y, sections, theirs);
+            fill_biomes(sampler, preset, chunk_x + nx - 1, chunk_z + nz - 1, min_y, sections, theirs);
             for (i32 x = 0; x < kW; ++x) {
                 for (i32 z = 0; z < kW; ++z) {
                     if ((x == 0 ? 0 : x == 5 ? 2 : 1) != nx || (z == 0 ? 0 : z == 5 ? 2 : 1) != nz) continue;
@@ -257,25 +307,28 @@ void spawn_origin(Sampler& sampler, i32& x, i32& z) {
     z = best_z;
 }
 
-void fill_biomes(Sampler& sampler, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, u16* out, u8* tied_cells) {
+void fill_biomes(Sampler& sampler, const wg::Preset& preset, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sections, u16* out,
+                 u8* tied_cells) {
+    if (preset.biome_source == wg::BiomeSource::kTheEnd) {
+        // (BiomeSource.createResolverForChunk: the resolver every cell asks by itself.)
+        for (u32 s = 0; s < sections; ++s)
+            for (i32 x = 0; x < 4; ++x)
+                for (i32 y = 0; y < 4; ++y)
+                    for (i32 z = 0; z < 4; ++z) {
+                        const u32 cell = s * 64 + static_cast<u32>(y << 4 | z << 2 | x);
+                        out[cell] = end_biome(sampler, preset, chunk_x * 4 + x, (min_y >> 2) + static_cast<i32>(s) * 4 + y,
+                                              chunk_z * 4 + z);
+                        if (tied_cells) tied_cells[cell] = 0;
+                    }
+        return;
+    }
     // MultiNoiseBiomeSource.createResolverForChunk: the six functions over the chunk's cells, one
     // volume each, in this order.
     const Volume v{4, static_cast<i32>(sections) * 4, 4, chunk_x * 16, min_y, chunk_z * 16, 4, 4, 4};
-    const u32 size = v.size();
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
-    float* temperature = scratch.take(size);
-    float* vegetation = scratch.take(size);
-    float* continents = scratch.take(size);
-    float* erosion = scratch.take(size);
-    float* depth = scratch.take(size);
-    float* ridges = scratch.take(size);
-    sampler.volume(wg::root::kRouterTemperature, temperature, v);
-    sampler.volume(wg::root::kRouterVegetation, vegetation, v);
-    sampler.volume(wg::root::kRouterContinents, continents, v);
-    sampler.volume(wg::root::kRouterErosion, erosion, v);
-    sampler.volume(wg::root::kRouterDepth, depth, v);
-    sampler.volume(wg::root::kRouterRidges, ridges, v);
+    const ClimateVolumes climate(sampler, preset, v);
+    const u32 root = preset.climate_root;
     // ChunkAccess.fillBiomesFromNoise, LevelChunkSection.fillBiomesFromNoise: every cell asks the
     // tree, beginning where the cell before it ended.
     i32 last = kNoLeaf;
@@ -284,12 +337,11 @@ void fill_biomes(Sampler& sampler, i32 chunk_x, i32 chunk_z, i32 min_y, u32 sect
             for (i32 y = 0; y < 4; ++y) {
                 for (i32 z = 0; z < 4; ++z) {
                     const u32 i = v.index(x, static_cast<i32>(s) * 4 + y, z);
-                    const ClimateTarget t =
-                        climate_target(temperature[i], vegetation[i], continents[i], erosion[i], depth[i], ridges[i]);
-                    last = climate_search(t, last);
+                    const ClimateTarget t = climate.target(i);
+                    last = climate_search(t, last, root);
                     const u32 cell = s * 64 + static_cast<u32>(y << 4 | z << 2 | x);
                     out[cell] = climate_biome(last);
-                    if (tied_cells) tied_cells[cell] = tied(0, t, last, distance(wg::kClimate[last], t));
+                    if (tied_cells) tied_cells[cell] = tied(static_cast<i32>(root), t, last, distance(wg::kClimate[last], t));
                 }
             }
         }

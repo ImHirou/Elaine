@@ -273,7 +273,7 @@ struct Placer {
     // what its kind draws from the region's source - which whatever asks that source next goes on
     // from. A kind that is no mob draws nothing; one that is not written here is counted.
     void finalize(std::string_view id, u32 word, bool has_bonus) {
-        XoroshiroRandom& source = region.random();
+        WorldRandom& source = region.random();
         // Mob.finalizeSpawn: how far it follows (RandomSource.triangle: two doubles) - unless the template
         // saved it with that already - and whether it is left-handed.
         const auto mob = [&]() {
@@ -650,9 +650,12 @@ bool Decorator::place_fossil(const ft::Fossil& fossil, FeatureRandom& random, Po
     settings.random = &random;
     // (Nothing beyond the chunks around the one it is in, at any height of the world.)
     settings.boxed = true;
-    settings.box = {
-        chunk_x * 16 - 16,     Region::kMinY, chunk_z * 16 - 16, chunk_x * 16 + 15 + 16, Region::kMinY + Region::kHeight - 1,
-        chunk_z * 16 + 15 + 16};
+    settings.box = {chunk_x * 16 - 16,
+                    region.min_y(),
+                    chunk_z * 16 - 16,
+                    chunk_x * 16 + 15 + 16,
+                    region.min_y() + region.world_height() - 1,
+                    chunk_z * 16 + 15 + 16};
     // StructureTemplate.getSize(rotation)
     const bool quarter = rotation == kClockwise90 || rotation == kCounterclockwise90;
     const i32 size_x = quarter ? base.z : base.x, size_z = quarter ? base.x : base.z;
@@ -662,7 +665,7 @@ bool Decorator::place_fossil(const ft::Fossil& fossil, FeatureRandom& random, Po
         for (i32 z = 0; z < size_z; ++z)
             lowest = std::min(lowest, region.height(world::heightmap::kOceanFloorWg, low.x + x, low.z + z));
     const i32 depth = random.next_int(10);
-    const i32 target_y = std::max(lowest - 15 - depth, Region::kMinY + 10);
+    const i32 target_y = std::max(lowest - 15 - depth, region.min_y() + 10);
     // getZeroPositionWithTransform: where the template's own corner comes to lie once it is turned.
     Pos target{low.x, target_y, low.z};
     switch (rotation) {

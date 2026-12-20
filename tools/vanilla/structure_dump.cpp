@@ -36,7 +36,7 @@ namespace st = proto::gen::worldgen::structure;
 namespace {
 
 int attempts(i64 seed, bool ported) {
-    const Overworld world(seed);
+    const NoiseWorld world(seed);
     const StructurePlacements placements(world, ported ? ported_structures() : (u64{1} << st::kStructureCount) - 1);
     RingSearch search(world.noises());
     struct Told {
@@ -76,7 +76,7 @@ int main(int argc, char** argv) {
     if (argc >= 3 && std::strcmp(argv[1], "attempts") == 0)
         return attempts(std::strtoll(argv[2], nullptr, 10), argc > 3 && std::strcmp(argv[3], "ported") == 0);
     if (argc >= 7 && std::strcmp(argv[1], "locate") == 0) {
-        OverworldGenerator generator(std::strtoll(argv[2], nullptr, 10), ported_structures());
+        NoiseGenerator generator(std::strtoll(argv[2], nullptr, 10), ported_structures());
         for (int i = 6; i < argc; ++i) {
             Search search;
             search.x = std::atoi(argv[3]), search.y = std::atoi(argv[4]), search.z = std::atoi(argv[5]);

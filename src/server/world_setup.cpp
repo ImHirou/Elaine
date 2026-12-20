@@ -44,7 +44,7 @@ bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
         LOG_WARN("Failed to parse level-type %s, defaulting to minecraft:normal", s.level_type.c_str());
     out.flat = false;
     out.noise = true;
-    out.sea_level = worldgen::settings::kSeaLevel;
+    out.sea_level = worldgen::settings::kPresets[worldgen::settings::preset::kOverworld].sea_level;
     out.structures = s.generate_structures ? worldgen::ported_structures() : 0;
     return true;
 }

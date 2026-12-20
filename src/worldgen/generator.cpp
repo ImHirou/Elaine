@@ -26,7 +26,7 @@ namespace {
 // the terrain while it is made. Kept between chunks: nothing is allocated for the second chunk a
 // thread makes.
 struct Work {
-    const Overworld* world;
+    const NoiseWorld* world;
     Sampler biomes, terrain_sampler, uncached;
     // What starts in a chunk asks the climate through one context (ChunkGenerator.createStructures);
     // the search for a stronghold's place has its own, and may come between two such questions.
@@ -37,9 +37,9 @@ struct Work {
     Beard beard;            // ...as a density
     BiomeGrid grid;
     CarvingMask mask;
-    u16 biome[Terrain::kSections * 64];
+    u16 biome[Terrain::kMaxSections * 64];
 
-    explicit Work(const Overworld& w)
+    explicit Work(const NoiseWorld& w)
         : world(&w),
           biomes(w.noises()),
           terrain_sampler(w.noises()),
@@ -49,7 +49,7 @@ struct Work {
           rings(w.noises()) {}
 };
 
-Work& work_for(const Overworld& world) {
+Work& work_for(const NoiseWorld& world) {
     thread_local std::unique_ptr<Work> work;
     if (!work || work->world != &world) work = std::make_unique<Work>(world);
     return *work;
@@ -57,22 +57,23 @@ Work& work_for(const Overworld& world) {
 
 // A chunk as the `biomes` and `terrain` statuses leave it: its cells' biomes in w.biome, and the
 // terrain.
-Terrain& make_terrain(Work& w, const Overworld& world, i32 cx, i32 cz, const Beard* beard) {
+Terrain& make_terrain(Work& w, const NoiseWorld& world, i32 cx, i32 cz, const Beard* beard) {
     w.biomes.reset();
-    fill_biome_grid(w.biomes, cx, cz, settings::kMinY, Terrain::kSections, w.grid, w.biome);
+    fill_biome_grid(w.biomes, world.preset(), cx, cz, world.level_min_y(), world.level_sections(), w.grid, w.biome);
     Terrain& t = w.terrain;
-    t.begin(cx, cz);
+    t.begin(world, cx, cz);
     NoiseChunk chunk(world, w.terrain_sampler, cx, cz, beard);
     fill_from_noise(chunk, t);
     build_surface(world, chunk, w.grid, t);
-    CarverBiomes carver_biomes{w.uncached};
+    CarverBiomes carver_biomes{w.uncached, world.preset()};
     carve(world, chunk, carver_biomes, w.mask, t);
     return t;
 }
 
 }  // namespace
 
-bool OverworldGenerator::spawn_origin(i32& x, i32& z) {
+bool NoiseGenerator::spawn_origin(i32& x, i32& z) {
+    if (world_.preset_id() != settings::preset::kOverworld) return false;
     Work& w = work_for(world_);
     worldgen::spawn_origin(w.biomes, x, z);
     return true;
@@ -81,10 +82,10 @@ bool OverworldGenerator::spawn_origin(i32& x, i32& z) {
 namespace {
 
 // ChunkGenerator.createStructures: what starts in the chunk, added to `made`.
-void chunk_starts(Work& w, const Overworld& world, const StructurePlacements& placements, i32 cx, i32 cz, StartsBuilder& made) {
+void chunk_starts(Work& w, const NoiseWorld& world, const StructurePlacements& placements, i32 cx, i32 cz, StartsBuilder& made) {
     // One climate sampler for everything the chunk tries.
     w.starts.reset();
-    StartClimate climate{w.starts};
+    StartClimate climate{w.starts, world.preset()};
     StartContext chunk{world, placements, climate, w.column, cx, cz, made};
     create_structures(
         placements, world.seed(), cx, cz, w.rings,
@@ -93,7 +94,7 @@ void chunk_starts(Work& w, const Overworld& world, const StructurePlacements& pl
 
 }  // namespace
 
-world::GenStarts* OverworldGenerator::make_starts(i32 sx, i32 sz) {
+world::GenStarts* NoiseGenerator::make_starts(i32 sx, i32 sz) {
     Work& w = work_for(world_);
     StartsBuilder made;
     for (i32 x = 0; x < 1 << world::kStartsShift; ++x)
@@ -104,7 +105,7 @@ world::GenStarts* OverworldGenerator::make_starts(i32 sx, i32 sz) {
     return square;
 }
 
-void OverworldGenerator::locate(Search& search) {
+void NoiseGenerator::locate(Search& search) {
     namespace st = proto::gen::worldgen::structure;
     Work& w = work_for(world_);
     StartsBuilder made;
@@ -130,7 +131,7 @@ void OverworldGenerator::locate(Search& search) {
         for (u64 left = structures; left != 0 && !could; left &= left - 1) {
             made.clear();
             w.starts.reset();
-            StartClimate climate{w.starts};
+            StartClimate climate{w.starts, world_.preset()};
             StartContext asked{world_, placements_, climate, w.column, chunk.x, chunk.z, made, true};
             could = make_start(asked, static_cast<u32>(std::countr_zero(left)));
         }
@@ -183,12 +184,12 @@ void OverworldGenerator::locate(Search& search) {
                   start_z = map_center(search.at[2], search.zoom) / scale - 64;
         const i64 zoom_seed = obfuscate_seed(world_.seed());
         w.starts.reset();
-        StartClimate climate{w.starts};
+        StartClimate climate{w.starts, world_.preset()};
         search.watery.resize(128 * 128);
         for (i32 row = 0; row < 128; ++row)
             for (i32 column = 0; column < 128; ++column) {
                 const QuartCell cell =
-                    zoom_cell(zoom_seed, (start_x + column) * scale, settings::kSeaLevel, (start_z + row) * scale);
+                    zoom_cell(zoom_seed, (start_x + column) * scale, world_.sea_level(), (start_z + row) * scale);
                 const u16 biome = climate.biome(cell.x, cell.y, cell.z);
                 search.watery[static_cast<usize>(row * 128 + column)] = (st::kWaterOnMapOutlines[biome >> 6] >> (biome & 63)) & 1;
             }
@@ -233,7 +234,7 @@ void OverworldGenerator::locate(Search& search) {
         u64 ring_structures = 0;
         for (const u16 structure : search.wanted) {
             const u64* biomes = placements_.biomes(structure);
-            if (!((biomes[0] & st::kPossibleBiomes[0]) | (biomes[1] & st::kPossibleBiomes[1]))) continue;
+            if (!((biomes[0] & world_.preset().biomes[0]) | (biomes[1] & world_.preset().biomes[1]))) continue;
             for (u32 set = 0; set < st::kSetCount; ++set) {
                 const st::Set& s = st::kSets[set];
                 bool has = false;
@@ -295,7 +296,7 @@ void OverworldGenerator::locate(Search& search) {
     if (any || ++search.radius > search.max_radius) finish();
 }
 
-void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {
+void NoiseGenerator::make_base(i32 cx, i32 cz, const world::GenAround& around, world::GenChunk& out) {
     namespace wg = proto::gen::worldgen;
     namespace hm = world::heightmap;
     Work& w = work_for(world_);
@@ -309,36 +310,38 @@ void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround& aroun
     const Terrain& t = make_terrain(w, world_, cx, cz, beard);
     out.x = cx;
     out.z = cz;
-    out.sections_count = static_cast<u8>(Terrain::kSections);
+    const u32 sections = t.sections;
+    const i32 min_y = t.min_y;
+    out.sections_count = static_cast<u8>(sections);
     out.version = 0;
     out.decorated = false;
-    for (u32 si = 0; si < Terrain::kSections; ++si) out.sections[si].assign(out.alloc, &t.blocks[si * 4096]);
-    std::copy(std::begin(w.biome), std::end(w.biome), out.cells);
+    for (u32 si = 0; si < sections; ++si) out.sections[si].assign(out.alloc, &t.blocks[si * 4096]);
+    std::copy_n(w.biome, sections * 64, out.cells);
     out.biomes_present[0] = out.biomes_present[1] = 0;
-    for (const u16 biome : w.biome) out.biomes_present[biome >> 6] |= u64{1} << (biome & 63);
+    for (u32 i = 0; i < sections * 64; ++i) out.biomes_present[w.biome[i] >> 6] |= u64{1} << (w.biome[i] & 63);
 
     // The two heightmaps the terrain was made by stay as they are; the four a chunk keeps are
     // counted now, each column from the top down to the first block that counts for it.
-    const i32 top = (t.highest_filled_section() + 1) * 16 + settings::kMinY;
+    const i32 top = (t.highest_filled_section() + 1) * 16 + min_y;
     for (u32 i = 0; i < 256; ++i) {
         const i32 x = static_cast<i32>(i & 15), z = static_cast<i32>(i >> 4);
-        out.height[hm::kWorldSurfaceWg][i] = static_cast<i16>(t.world_surface_wg[i] - settings::kMinY);
-        out.height[hm::kOceanFloorWg][i] = static_cast<i16>(t.ocean_floor_wg[i] - settings::kMinY);
+        out.height[hm::kWorldSurfaceWg][i] = static_cast<i16>(t.world_surface_wg[i] - min_y);
+        out.height[hm::kOceanFloorWg][i] = static_cast<i16>(t.ocean_floor_wg[i] - min_y);
         u32 open = wg::kWorldSurface | wg::kOceanFloor | wg::kMotionBlocking | wg::kMotionBlockingNoLeaves;
         for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
             out.height[type][i] = 0;
-        for (i32 y = top - 1; y >= settings::kMinY && open; --y) {
+        for (i32 y = top - 1; y >= min_y && open; --y) {
             const u32 found = wg::kHeightmaps[t.block(x, y, z)] & open;
             if (!found) continue;
             for (const u32 type : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
-                if (found >> type & 1) out.height[type][i] = static_cast<i16>(y + 1 - settings::kMinY);
+                if (found >> type & 1) out.height[type][i] = static_cast<i16>(y + 1 - min_y);
             open &= ~found;
         }
     }
 
     // What is to be let flow when the chunk first ticks, section by section.
     out.marks.clear();
-    for (u32 si = 0; si < Terrain::kSections; ++si)
+    for (u32 si = 0; si < sections; ++si)
         for (const u16 mark : t.post_process[si]) out.marks.push_back(si << 12 | mark);
     out.block_ticks.clear();
     out.fluid_ticks.clear();
@@ -349,7 +352,7 @@ void OverworldGenerator::make_base(i32 cx, i32 cz, const world::GenAround& aroun
     out.entity_count = 0;
 }
 
-void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) {
+void NoiseGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, u32 pass, const world::GenAround& around) {
     // What a thread decorates with: three megabytes of blocks spread out, kept from one area to the next.
     struct Decoration {
         RegionWork region;
@@ -377,8 +380,8 @@ void OverworldGenerator::decorate(world::GenChunk* const* area, i32 x0, i32 z0, 
     }
 }
 
-bool OverworldGenerator::generate_whole(world::LoadedChunk& out) {
-    DCHECK(out.chunk.sections_count == Terrain::kSections);
+bool NoiseGenerator::generate_whole(world::LoadedChunk& out) {
+    DCHECK(out.chunk.sections_count == world_.level_sections());
     world::GenChunk made;
     make_base(out.chunk.x, out.chunk.z, world::GenAround{}, made);
     world::finish_chunk(made, out);

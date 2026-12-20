@@ -19,24 +19,32 @@ namespace {
 constexpr u32 kKept[] = {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves};
 
 // Where in its chunk a block is, as a block entity and a scheduled tick are kept: (y - min_y) << 8 | z << 4 | x.
-u32 place_of(i32 x, i32 y, i32 z) {
-    return static_cast<u32>(y - settings::kMinY) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15);
+u32 place_of(i32 min_y, i32 x, i32 y, i32 z) {
+    return static_cast<u32>(y - min_y) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15);
 }
 
 }  // namespace
 
-Region::Region(RegionWork& work, const Overworld& world, world::GenChunk* const* chunks, i32 x0, i32 z0, u32 width, u32 depth)
-    : work_(work), world_(world), x0_(x0), z0_(z0), width_(width), depth_(depth) {
+Region::Region(RegionWork& work, const NoiseWorld& world, world::GenChunk* const* chunks, i32 x0, i32 z0, u32 width, u32 depth)
+    : work_(work),
+      world_(world),
+      x0_(x0),
+      z0_(z0),
+      width_(width),
+      depth_(depth),
+      min_y_(world.level_min_y()),
+      height_(static_cast<u32>(world.level_height())),
+      sections_(world.level_sections()) {
     DCHECK(width * depth <= RegionWork::kChunks);
     for (u32 slot = 0; slot < width * depth; ++slot) {
         world::GenChunk* c = chunks[slot];
         DCHECK(c && c->x == x0 + static_cast<i32>(slot % width) && c->z == z0 + static_cast<i32>(slot / width));
-        DCHECK(c->sections_count == Terrain::kSections);
+        DCHECK(c->sections_count == sections_);
         chunks_[slot] = c;
         dirty_[slot] = 0;
-        for (u32 si = 0; si < Terrain::kSections; ++si) {
-            flat_[slot * Terrain::kSections + si] = nullptr;
-            non_air_[slot * Terrain::kSections + si] = c->sections[si].non_air;
+        for (u32 si = 0; si < sections_; ++si) {
+            flat_[slot * sections_ + si] = nullptr;
+            non_air_[slot * sections_ + si] = c->sections[si].non_air;
         }
     }
     // The ticks the chunks came with: a second one for a block and type is not taken (ProtoChunkTicks).
@@ -69,7 +77,7 @@ void Region::begin(i32 chunk_x, i32 chunk_z) {
 u16* Region::spread(u32 section) {
     DCHECK(used_ < RegionWork::kSections);
     u16* states = &work_.flat[usize{used_++} * 4096];
-    const world::Section& packed = chunks_[section / Terrain::kSections]->sections[section % Terrain::kSections];
+    const world::Section& packed = chunks_[section / sections_]->sections[section % sections_];
     if (packed.uniform())
         std::fill_n(states, 4096, packed.single);
     else
@@ -83,7 +91,7 @@ void Region::commit() {
         world::GenChunk& c = *chunks_[slot];
         for (u32 bits = dirty_[slot]; bits; bits &= bits - 1) {
             const u32 si = static_cast<u32>(std::countr_zero(bits));
-            c.sections[si].assign(c.alloc, flat_[slot * Terrain::kSections + si]);
+            c.sections[si].assign(c.alloc, flat_[slot * sections_ + si]);
         }
         dirty_[slot] = 0;
     }
@@ -94,15 +102,15 @@ void Region::commit() {
 // set where the column's top was, lets the column fall to the next that does.
 void Region::update_height(world::GenChunk& chunk, u32 slot, u32 type, i32 x, i32 y, i32 z, u16 state) {
     i16& first = chunk.height[type][(static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4];
-    const i32 up = y - kMinY;
+    const i32 up = y - min_y_;
     if (up <= first - 2) return;
     if (wg::kHeightmaps[state] >> type & 1) {
         if (up >= first) first = static_cast<i16>(up + 1);
     } else if (first - 1 == up) {
         (void)slot;
-        for (i32 below = y - 1; below >= kMinY; --below) {
+        for (i32 below = y - 1; below >= min_y_; --below) {
             if (wg::kHeightmaps[block(x, below, z)] >> type & 1) {
-                first = static_cast<i16>(below + 1 - kMinY);
+                first = static_cast<i16>(below + 1 - min_y_);
                 return;
             }
         }
@@ -116,14 +124,14 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
         ++counts_.refused_writes;
         return false;
     }
-    const u32 up = static_cast<u32>(y - kMinY);
-    if (UNLIKELY(up >= static_cast<u32>(kHeight))) {
+    const u32 up = static_cast<u32>(y - min_y_);
+    if (UNLIKELY(up >= height_)) {
         // (ProtoChunk.setBlockState answers void air and sets nothing; the region goes on to leave a
         // block entity's placeholder beyond the world. Nothing of vanilla's does this.)
         ++counts_.outside_height;
         return true;
     }
-    const u32 section = slot * Terrain::kSections + (up >> 4);
+    const u32 section = slot * sections_ + (up >> 4);
     // ProtoChunk.setBlockState: air into a section of nothing but air is not set at all.
     if (non_air_[section] == 0 && state == world::kAir) return true;
     u16* states = flat_[section];
@@ -142,9 +150,9 @@ bool Region::set_block(i32 x, i32 y, i32 z, u16 state, u32 flags) {
     // WorldGenRegion.setBlock: a block that has a block entity gets a placeholder for it, whatever
     // was there; one that has none takes the block entity of the block it replaces away.
     if (UNLIKELY(world::flags_of(state) & world::state::kBlockEntity))
-        put_placeholder(chunk, place_of(x, y, z));
+        put_placeholder(chunk, place_of(min_y_, x, y, z));
     else if (UNLIKELY(world::flags_of(old) & world::state::kBlockEntity))
-        drop_block_entity(chunk, place_of(x, y, z));
+        drop_block_entity(chunk, place_of(min_y_, x, y, z));
     // BlockState.getPostProcessPos: the block itself, or the one above it.
     if (const u32 marks = wg::kStateFacts[state] & (wg::kMarksItself | wg::kMarksAbove); UNLIKELY(marks) && !(flags & 16))
         mark_post_process(x, marks & wg::kMarksItself ? y : y + 1, z);
@@ -157,9 +165,9 @@ bool Region::put_raw(i32 x, i32 y, i32 z, u16 state) {
         ++counts_.refused_writes;
         return false;
     }
-    const u32 up = static_cast<u32>(y - kMinY);
-    DCHECK(up < static_cast<u32>(kHeight));
-    const u32 section = slot * Terrain::kSections + (up >> 4);
+    const u32 up = static_cast<u32>(y - min_y_);
+    DCHECK(up < height_);
+    const u32 section = slot * sections_ + (up >> 4);
     u16* states = flat_[section];
     if (!states) states = spread(section);
     const u32 i = (up & 15) << 8 | (static_cast<u32>(z) & 15) << 4 | (static_cast<u32>(x) & 15);
@@ -198,7 +206,7 @@ u16 Region::biome(i32 x, i32 y, i32 z) const {
     DCHECK(slot != kNoSlot);
     if (UNLIKELY(slot == kNoSlot)) return 0;
     // ChunkAccess.getNoiseBiome: y clamped into the world.
-    const i32 qy = std::clamp(cell.y - (kMinY >> 2), 0, (kHeight >> 2) - 1);
+    const i32 qy = std::clamp(cell.y - (min_y_ >> 2), 0, (world_height() >> 2) - 1);
     return chunks_[slot]
         ->cells[static_cast<u32>(qy >> 2) * 64 +
                 (static_cast<u32>(qy & 3) << 4 | static_cast<u32>(cell.z & 3) << 2 | static_cast<u32>(cell.x & 3))];
@@ -221,7 +229,7 @@ void Region::mark_post_process(i32 x, i32 y, i32 z) {
         ++counts_.far_marks;
         return;
     }
-    const u32 up = static_cast<u32>(y - kMinY);
+    const u32 up = static_cast<u32>(y - min_y_);
     chunks_[slot]->marks.push_back((up >> 4) << 12 | (static_cast<u32>(x) & 15) | (up & 15) << 4 |
                                    (static_cast<u32>(z) & 15) << 8);
 }
@@ -285,7 +293,7 @@ void Region::schedule_tick(i32 x, i32 y, i32 z, u32 type, bool fluid, i32 priori
         ++counts_.far_ticks;
         return;
     }
-    const u32 up = static_cast<u32>(y - kMinY);
+    const u32 up = static_cast<u32>(y - min_y_);
     const u8 lx = static_cast<u8>(x & 15), lz = static_cast<u8>(z & 15);
     if (!tick_is_new(u64{fluid} << 63 | u64{slot} << 48 | u64{type} << 17 | u64{up} << 8 | u64{lz} << 4 | lx)) return;
     world::GenChunk& chunk = *chunks_[slot];
@@ -296,7 +304,7 @@ bool Region::has_block_tick(i32 x, i32 y, i32 z, u32 block) const {
     const u32 slot = slot_of(x >> 4, z >> 4);
     if (UNLIKELY(slot == kNoSlot || outside_height(y))) return false;
     const std::vector<u64>& table = work_.ticks;
-    const u64 key = u64{slot} << 48 | u64{block} << 17 | u64{static_cast<u32>(y - kMinY)} << 8 |
+    const u64 key = u64{slot} << 48 | u64{block} << 17 | u64{static_cast<u32>(y - min_y_)} << 8 |
                     u64{static_cast<u32>(z & 15)} << 4 | static_cast<u32>(x & 15);
     const usize mask = table.size() - 1;
     for (usize at = (key * 0x9E3779B97F4A7C15ull) >> 20 & mask;; at = (at + 1) & mask) {
@@ -327,7 +335,7 @@ void Region::reset_countdown(i32 x, i32 y, i32 z) {
 const world::GenBlockEntity* Region::block_entity(i32 x, i32 y, i32 z) const {
     const u32 slot = slot_of(x >> 4, z >> 4);
     if (slot == kNoSlot || outside_height(y)) return nullptr;
-    const u32 at = place_of(x, y, z);
+    const u32 at = place_of(min_y_, x, y, z);
     for (const world::GenBlockEntity& e : chunks_[slot]->block_entities)
         if (e.at == at) return &e;
     return nullptr;
@@ -343,7 +351,7 @@ bool Region::set_block_entity_tag(i32 x, i32 y, i32 z, std::span<const u8> tag) 
     const u32 slot = slot_of(x >> 4, z >> 4);
     if (slot == kNoSlot || outside_height(y)) return false;
     world::GenChunk& chunk = *chunks_[slot];
-    const u32 at = place_of(x, y, z);
+    const u32 at = place_of(min_y_, x, y, z);
     for (world::GenBlockEntity& e : chunk.block_entities) {
         if (e.at != at) continue;
         // (A tag that is replaced stays where it lies until the chunk is finished: few are, ever.)

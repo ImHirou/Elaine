@@ -73,8 +73,13 @@ def ident(name: str) -> str:
 class Program:
     """program.json: a graph of the objects vanilla compiled, by node index."""
 
-    def __init__(self, version: str):
+    def __init__(self, version: str, preset: str = "overworld"):
         root = worldgen.load(version, "program")
+        if preset != "overworld":
+            if preset not in root.get("presets", {}):
+                die(f"gen_worldgen: program.json has no preset {preset!r} - run: mcgen.py worldgen")
+            root = root["presets"][preset]
+        self.preset = preset
         self.nodes, self.roots, self.noises, self.schemas = root["nodes"], root["roots"], root["noises"], root["schemas"]
 
     def node(self, ref) -> dict:
@@ -92,45 +97,88 @@ class Program:
         return node
 
 
-def noise_tables(vanilla, program: Program) -> tuple[list, list, list, dict]:
-    """(noises, their layers, the blended noise's layers, name -> index)."""
+PRESETS = ("overworld", "nether", "end")  # WorldgenRef.PRESETS: noise_settings/<name>.json, each a dimension of the preset "normal"
+# The noises RandomState's CompileContext makes another way where the random source is the legacy one
+# (createNoiseSampler: NormalNoise.createForLegacyNetherBiome, from the seed plus this number).
+LEGACY_NETHER_NOISES = {"minecraft:nether/temperature": 0, "minecraft:nether/vegetation": 1}
+
+
+def noise_tables(vanilla, programs: dict) -> tuple[list, list, dict, dict]:
+    """(noises, their layers, the blended noise's layers by preset, name -> index).
+
+    A noise of the registry is the same stack of layers in every preset - what differs is the random
+    source its layers are seeded from - but for the nether's two, which a legacy preset makes its own way."""
     noises, layers, index = [], [], {}
-    names = sorted(n for n in program.noises if not n.startswith("blended:"))
+    over = programs["overworld"]
+    # (Every noise of the registry is named in every preset - but the nether's two, in the legacy ones alone.)
+    names = sorted({n for program in programs.values() for n in program.noises if not n.startswith("blended:")})
     for name in names:
-        stack = program.need(program.node(program.noises[name]), "NoiseStack$Perlin", "layers", "range")
         path = name.split(":", 1)[1]
         params = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/noise/{path}.json"))
+        if set(params) - {"base_octave", "octave_count", "amplitude_modifiers", "base_amplitude"}:
+            die(f"gen_worldgen: noise {name} has fields {sorted(params)}: 'normalize' or something new, which src/worldgen does not read")
         base, count = params["base_octave"], params.get("octave_count", 1)
         modifiers = params.get("amplitude_modifiers") or [1.0] * count
         if len(modifiers) != count:
             die(f"gen_worldgen: noise {name}: {len(modifiers)} amplitude modifiers for {count} octaves")
         octaves = [base + i for i in range(count) if modifiers[i] != 0]
-        made = [program.need(program.node(l), "NoiseStack$Layer", "noise", "frequency", "amplitude") for l in stack["layers"]]
-        # NormalNoise.create: an octave is two PerlinNoise of one amplitude, the second a little faster.
-        if len(made) != 2 * len(octaves):
-            die(f"gen_worldgen: noise {name}: vanilla stacked {len(made)} layers, its JSON gives {len(octaves)} octaves")
         first = len(layers)
-        for k, octave in enumerate(octaves):
-            a, b = made[2 * k], made[2 * k + 1]
-            frequency = 2.0 ** octave
-            if a["frequency"] != frequency or b["frequency"] != frequency * INPUT_FACTOR or a["amplitude"] != b["amplitude"]:
-                die(f"gen_worldgen: noise {name}, octave {octave}: its two layers are not what NormalNoise.create makes")
-            for second, layer in enumerate((a, b)):
-                program.need(program.node(layer["noise"]), "PerlinNoise", "perms", "offsetX", "offsetY", "offsetZ")
-                layers.append((layer["frequency"], layer["amplitude"], octave, second))
+        if name in LEGACY_NETHER_NOISES:
+            # LegacyFbmInitializer.createForLegacyNetherBiome, twice: a stack of the octaves, then the same a
+            # little faster - the first stack's layers before the second's (NoiseStack.Builder.addStack).
+            program = programs["nether"]
+            stack = program.need(program.node(program.noises[name]), "NoiseStack$Perlin", "layers", "range")
+            made = [program.need(program.node(l), "NoiseStack$Layer", "noise", "frequency", "amplitude") for l in stack["layers"]]
+            if len(made) != 2 * len(octaves) or base + count - 1 > 0:
+                die(f"gen_worldgen: noise {name}: vanilla stacked {len(made)} layers of the legacy kind, its JSON gives {len(octaves)} octaves")
+            for second in (0, 1):
+                for k, octave in enumerate(octaves):
+                    layer = made[second * len(octaves) + k]
+                    frequency = 2.0 ** octave * (INPUT_FACTOR if second else 1.0)
+                    if layer["frequency"] != frequency:
+                        die(f"gen_worldgen: noise {name}, octave {octave}: not the layer createForLegacyNetherBiome makes")
+                    program.need(program.node(layer["noise"]), "PerlinNoise", "perms", "offsetX", "offsetY", "offsetZ")
+                    layers.append((layer["frequency"], layer["amplitude"], octave, second))
+            index[name] = len(noises)
+            noises.append((name, first, 2 * len(octaves), base, count, 1 + LEGACY_NETHER_NOISES[name]))
+            continue
+        rows = None
+        for preset, program in programs.items():
+            if name not in program.noises:
+                die(f"gen_worldgen: noise {name} is not made in the preset {preset}")
+            stack = program.need(program.node(program.noises[name]), "NoiseStack$Perlin", "layers", "range")
+            made = [program.need(program.node(l), "NoiseStack$Layer", "noise", "frequency", "amplitude") for l in stack["layers"]]
+            # NormalNoise.create: an octave is two PerlinNoise of one amplitude, the second a little faster.
+            if len(made) != 2 * len(octaves):
+                die(f"gen_worldgen: noise {name}: vanilla stacked {len(made)} layers, its JSON gives {len(octaves)} octaves")
+            here = []
+            for k, octave in enumerate(octaves):
+                a, b = made[2 * k], made[2 * k + 1]
+                frequency = 2.0 ** octave
+                if a["frequency"] != frequency or b["frequency"] != frequency * INPUT_FACTOR or a["amplitude"] != b["amplitude"]:
+                    die(f"gen_worldgen: noise {name}, octave {octave}: its two layers are not what NormalNoise.create makes")
+                for second, layer in enumerate((a, b)):
+                    program.need(program.node(layer["noise"]), "PerlinNoise", "perms", "offsetX", "offsetY", "offsetZ")
+                    here.append((layer["frequency"], layer["amplitude"], octave, second))
+            if rows is not None and rows != here:
+                die(f"gen_worldgen: noise {name} is other layers in the preset {preset}")
+            rows = here
+        layers += rows
         index[name] = len(noises)
-        noises.append((name, first, 2 * len(octaves)))
+        noises.append((name, first, 2 * len(octaves), base, count, 0))
     # old_blended_noise (BlendedNoise.createFbmSet): three stacks, their layers made one after the
-    # other from one random source - min limit, max limit, main.
-    blended = []
-    for name, want in (("blended:min_limit", 16), ("blended:max_limit", 16), ("blended:main", 8)):
-        stack = program.need(program.node(program.noises[name]), "NoiseStack$SmearedPerlin", "layers", "range")
-        if len(stack["layers"]) != want:
-            die(f"gen_worldgen: {name} has {len(stack['layers'])} layers, expected {want}")
-        for l in stack["layers"]:
-            layer = program.need(program.node(l), "NoiseStack$Layer", "noise", "frequency", "amplitude")
-            smeared = program.need(program.node(layer["noise"]), "SmearedPerlinNoise", "perms", "offsetX", "offsetY", "offsetZ", "fudgeYScale")
-            blended.append((layer["frequency"], layer["amplitude"], smeared["fudgeYScale"]))
+    # other from one random source - min limit, max limit, main. A preset has one, with its own smear.
+    blended = {}
+    for preset, program in programs.items():
+        blended[preset] = []
+        for name, want in (("blended:min_limit", 16), ("blended:max_limit", 16), ("blended:main", 8)):
+            stack = program.need(program.node(program.noises[name]), "NoiseStack$SmearedPerlin", "layers", "range")
+            if len(stack["layers"]) != want:
+                die(f"gen_worldgen: {preset}: {name} has {len(stack['layers'])} layers, expected {want}")
+            for l in stack["layers"]:
+                layer = program.need(program.node(l), "NoiseStack$Layer", "noise", "frequency", "amplitude")
+                smeared = program.need(program.node(layer["noise"]), "SmearedPerlinNoise", "perms", "offsetX", "offsetY", "offsetZ", "fudgeYScale")
+                blended[preset].append((layer["frequency"], layer["amplitude"], smeared["fudgeYScale"]))
     return noises, layers, blended, index
 
 
@@ -179,6 +227,8 @@ SAMPLERS = {
     "ContextBoundSampler": ("kContextBound", {"fallbackSampler": "a", "key": "key"}),
     "IntervalSelectFunction$Sampler": ("kIntervalSelect", {"input": "a", "thresholds": "thresholds", "samplers": "samplers"}),
     "SplineFunction$Sampler": ("kSpline", {"sampler": "spline", "coordinateCount": "count"}),
+    "DistanceToPointFunction$Sampler": ("kDistanceToPoint", {"x": "i0", "y": "i1", "z": "i2", "metric": "metric"}),
+    "EndIslandFunction$Sampler": ("kEndIslands", {"islandNoise": "simplex"}),
 }
 OPS = sorted({op for op, _ in SAMPLERS.values()})
 CONTEXT_KEYS = {"minecraft:blender/alpha": 0, "minecraft:blender/offset": 1, "minecraft:beardifier": 2}
@@ -188,17 +238,21 @@ AXES = {"X": 0, "Y": 1, "Z": 2}
 class ProgramTables:
     """The compiled samplers as a flat table: a node per sampler object, children first."""
 
-    def __init__(self, program: Program, noise_index: dict):
-        self.p, self.noise_index = program, noise_index
+    def __init__(self, noise_index: dict):
+        self.p, self.noise_index = None, noise_index
         self.nodes: list[dict] = []          # the emitted nodes, by index
-        self.index: dict[int, int] = {}      # dump node -> emitted node
+        self.index: dict[int, int] = {}      # dump node -> emitted node, of the program in hand
         self.thresholds: list[float] = []    # interval selects: their thresholds...
         self.select: list[int] = []          # ...and the samplers they choose between
         self.coordinates: list[int] = []     # splines: the samplers of their coordinates
         self.splines: list[tuple] = []       # (coordinate, first point, points)
         self.points: list[tuple] = []        # (location, derivative, value, child spline or -1)
         self.cells = 0
-        self.roots = [(name, self.sampler(ref)) for name, ref in program.roots.items()]
+
+    def add(self, program: Program) -> list[tuple[str, int]]:
+        """The samplers of one preset's program, after those there are: its roots, by name."""
+        self.p, self.index = program, {}
+        return [(name, self.sampler(ref)) for name, ref in program.roots.items()]
 
     def noise(self, ref) -> int:
         """A noise by what the extractor called it: one of the registry, or one of the blended three."""
@@ -256,6 +310,11 @@ class ProgramTables:
                 self.coordinates += [coordinates[i] for i in range(len(coordinates))]
             elif slot == "count":
                 out["count"] = v
+            elif slot == "metric":
+                if v != "EUCLIDEAN":
+                    die(f"gen_worldgen: a distance to a point by the metric {v}: src/worldgen has the euclidean one")
+            elif slot == "simplex":
+                self.p.need(self.p.node(v), "SimplexNoise", "perms", "offsetX", "offsetY", "offsetZ")
             else:
                 out[slot] = v
         if op == "kCache":
@@ -286,12 +345,14 @@ class ProgramTables:
         return len(self.splines) - 1
 
 
-def emit_program(t: ProgramTables) -> str:
+def emit_program(t: ProgramTables, roots: list) -> str:
     out = ["""
 // ---------------------------------------------------------------------------------------------
 // The density functions, as vanilla compiled them (RandomState.getSampler): a node is a sampler
 // object, and comes after the nodes it reads. What a field means is the op's to say
-// (worldgen/density.cpp, which names the vanilla class of each).
+// (worldgen/density.cpp, which names the vanilla class of each). The programs of the presets stand
+// one after the other - the overworld's, the nether's, the end's - and share nothing: a preset's
+// functions are named by its row (kPresets).
 enum class Op : u8 {
 """]
     out += [f"    {op},\n" for op in OPS]
@@ -316,7 +377,7 @@ struct SplinePoint {
     i32 spline;  // -1: `value`
 };
 """)
-    out.append(f"\ninline constexpr u32 kCacheCells = {t.cells};  // CachingDensitySampler ids are 0..kCacheCells-1\n")
+    out.append(f"\ninline constexpr u32 kCacheCells = {t.cells};  // CachingDensitySampler ids are 0..kCacheCells-1, in each preset\n")
     out.append("// What a kContextBound node is bound to (its i0): a ContextKey. Nothing blends in a world that is\n"
                "// all new; the beardifier is what a chunk's structures add to its density (worldgen/beard.hpp).\n"
                "inline constexpr i32 " + ", ".join(f"kContext{''.join(w.capitalize() for w in re.split('[/_]', key.removeprefix('minecraft:')))} = {i}"
@@ -340,18 +401,18 @@ struct SplinePoint {
     out += [f"    {{{cfloat(l)}, {cfloat(d)}, {cfloat(v)}, {child}}},\n" for l, d, v, child in t.points]
     out.append("};\n")
     out.append("""
-// The functions a generator asks for (NoiseRouter, Aquifer.Config, the spawn target, the ore
-// veins of the material rules), by where vanilla names them.
+// The functions the overworld's generator asks for (NoiseRouter, Aquifer.Config, the spawn target,
+// the ore veins of the material rules), by where vanilla names them. (A preset's router: kPresets.)
 struct Root {
     std::string_view name;
     u16 node;
 };
 """)
-    out.append(f"inline constexpr Root kRoots[{len(t.roots)}] = {{\n")
-    out += [f'    {{"{name}", {node}}},\n' for name, node in t.roots]
+    out.append(f"inline constexpr Root kRoots[{len(roots)}] = {{\n")
+    out += [f'    {{"{name}", {node}}},\n' for name, node in roots]
     out.append("};\nnamespace root {\n")
     seen = set()
-    for name, node in t.roots:
+    for name, node in roots:
         const = ident(re.sub(r"([a-z])([A-Z])", r"\1_\2", name.replace("minecraft:", "")))
         if const in seen:
             die(f"gen_worldgen: two roots named {const}")
@@ -361,11 +422,13 @@ struct Root {
     return "".join(out)
 
 
-def climate_table(version: str, vanilla) -> tuple[list, list]:
-    """The overworld's biome search tree (Climate.RTree) as nodes, a node's children side by side:
+def climate_table(version: str, vanilla, preset: str = "overworld") -> tuple[list, list]:
+    """A preset's biome search tree (Climate.RTree) as nodes, a node's children side by side:
     (nodes, the names of the biomes its leaves give). A node is (mins[7], maxs[7], first child or
     the leaf's biome, children)."""
     root = worldgen.load(version, "climate")
+    if preset != "overworld":
+        root = root["presets"][preset]
     graph = root["nodes"]
 
     def node(ref, cls, *fields):
@@ -413,12 +476,21 @@ def climate_table(version: str, vanilla) -> tuple[list, list]:
     return nodes, sorted(used)
 
 
-def emit_climate(hdr: str, nodes: list) -> str:
+def emit_climate(hdr: str, trees: dict) -> tuple[str, dict]:
+    """The trees of the presets that have one, one after the other: (the header, preset -> its root)."""
+    nodes, roots = [], {}
+    for preset, tree in trees.items():
+        base = len(nodes)
+        roots[preset] = base
+        nodes += [(mins, maxs, first + base if children else first, children) for mins, maxs, first, children in tree]
+    if len(nodes) > 65535:
+        die("gen_worldgen: climate: more nodes than 16 bits count")
     out = [hdr, """
-// The overworld's biomes by climate: the R-tree vanilla searches (Climate.RTree, built over
-// MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD - which is code, not data), node by node as
-// vanilla built it. A node's children lie side by side, in the order the search visits them: who
-// comes first wins a tie. Included by worldgen/climate.cpp only.
+// The biomes of a multi-noise preset by climate: the R-tree vanilla searches (Climate.RTree, built
+// over MultiNoiseBiomeSourceParameterList.Preset.OVERWORLD and NETHER - which are code, not data),
+// node by node as vanilla built it. A node's children lie side by side, in the order the search
+// visits them: who comes first wins a tie. The trees stand one after the other; a preset's root is
+// in its row (kPresets). Included by worldgen/climate.cpp only.
 
 #include "base/types.hpp"
 
@@ -437,7 +509,7 @@ struct ClimateNode {
     for mins, maxs, first, children in nodes:
         out.append(f"    {{{{{', '.join(map(str, mins))}}}, {{{', '.join(map(str, maxs))}}}, {first}, {children}}},\n")
     out.append("};\n\n}  // namespace proto::gen::worldgen\n")
-    return "".join(out)
+    return "".join(out), roots
 
 
 class Blocks:
@@ -463,20 +535,9 @@ class Blocks:
         die(f"gen_worldgen: {name} has no state {properties}")
 
 
-def emit_settings(settings: dict, blocks: Blocks) -> str:
-    """noise_settings/overworld.json: what the whole generator goes by."""
-    noise = settings["noise"]
-    if set(noise) != {"min_y", "height"}:
-        die(f"gen_worldgen: noise settings of {sorted(noise)}: the generator knows min_y and height")
-    if "aquifers" not in settings:
-        die("gen_worldgen: the overworld has no aquifers: src/worldgen has only the noise-based kind")
+def emit_state_tables(blocks: Blocks) -> str:
     return f"""
 // ---------------------------------------------------------------------------------------------
-// noise_settings/overworld.json
-inline constexpr i32 kMinY = {noise['min_y']}, kHeight = {noise['height']};
-inline constexpr i32 kSeaLevel = {settings['sea_level']};
-inline constexpr u16 kDefaultBlock = {blocks.state(settings['default_block'])};  // {settings['default_block']}
-inline constexpr u16 kDefaultFluid = {blocks.state(settings['default_fluid'])};  // {settings['default_fluid']}
 inline constexpr u16 kLava = {blocks.state('minecraft:lava')};  // (NoiseBasedChunkGenerator.createFluidPicker: below y -54)
 
 // Which of vanilla's heightmaps a block state counts for: a bit a heightmap, by Heightmap.Types' ordinal.
@@ -494,6 +555,91 @@ inline constexpr unsigned char kStateFacts[] = {{
 #embed "worldgen_state_facts.bin"
 }};
 """
+
+
+def emit_presets(vanilla, blocks: Blocks, settings: dict, rows: dict, biomes: dict) -> str:
+    """noise_settings/<preset>.json and what else is a preset's own: kPresets, a row a preset.
+
+    `rows[preset]`: what the other tables say of it - its router's nodes, the root of its material rule, its
+    carvers, the root of its biomes' tree (or none), where its blended noise's layers begin."""
+    world_preset = json.loads(vanilla.zip.read("data/minecraft/worldgen/world_preset/normal.json"))["dimensions"]
+    out = ["""
+// ---------------------------------------------------------------------------------------------
+// A preset: one of the noise settings (noise_settings/<name>.json) with what the world preset "normal"
+// puts around it - the dimension it makes, that dimension's height, its source of biomes. The
+// generator is one for all of them (NoiseBasedChunkGenerator); what differs is a row here.
+enum class BiomeSource : u8 {
+    kMultiNoise,  // MultiNoiseBiomeSource: the nearest of a list by climate (kClimate from `climate_root`)
+    kTheEnd,      // TheEndBiomeSource: five biomes by how far out and how high the islands are
+};
+struct Preset {
+    std::string_view name;       // "nether": noise_settings/nether.json
+    std::string_view dimension;  // "minecraft:the_nether": the dimension the world preset gives it
+    i32 min_y, height;           // NoiseSettings: where its noise is; never more than the dimension's
+    i32 level_min_y, level_height;  // DimensionType: the chunk's own, which features and structures go by
+    i32 sea_level;
+    u16 default_block, default_fluid;
+    bool legacy_random;   // RandomState's source is LegacyRandomSource: the noises and every named random are seeded its way
+    bool aquifers;        // Aquifer.create; else Aquifer.createDisabled - the sea, and lava under y -54
+    bool mob_generation;  // !disable_mob_generation: NoiseBasedChunkGenerator.spawnOriginalMobs
+    BiomeSource biome_source;
+    u16 climate_root;     // kClimate[climate_root]: the root of its biomes' tree (multi-noise)
+    // NoiseRouter, as nodes of the program
+    u16 temperature, vegetation, continents, erosion, depth, ridges, chunk_surface_level, final_density;
+    u16 material_root;    // kMaterialRules[material_root]
+    u16 first_carver, carvers;  // kCarvers[first_carver ..]: what every biome of it names, in the order a chunk runs them
+    u16 blended_layers;   // kBlendedLayers[blended_layers ..]: its old_blended_noise
+    u64 biomes[2];        // BiomeSource.possibleBiomes: a bit a biome
+};
+namespace preset {
+"""]
+    for i, name in enumerate(PRESETS):
+        out.append(f"inline constexpr u32 {ident(name)} = {i};\n")
+    out.append(f"inline constexpr u32 kCount = {len(PRESETS)};\n}}  // namespace preset\n")
+    out.append(f"inline constexpr Preset kPresets[{len(PRESETS)}] = {{\n")
+    biome_ids = {name: i for i, name in enumerate(vanilla.entries("worldgen/biome"))}
+    if len(biome_ids) > 128:
+        die("gen_worldgen: more than 128 biomes: a set of them is two words")
+    heights = []
+    for name in PRESETS:
+        st, row = settings[name], rows[name]
+        noise = st["noise"]
+        if set(noise) != {"min_y", "height"}:
+            die(f"gen_worldgen: noise settings of {sorted(noise)}: the generator knows min_y and height")
+        known = {"aquifers", "debug_functions", "default_block", "default_fluid", "disable_mob_generation", "legacy_random_source",
+                 "material_rule", "noise", "noise_router", "sea_level", "spawn_target"}
+        if set(st) - known:
+            die(f"gen_worldgen: noise settings {name} have {sorted(set(st) - known)}: read NoiseGeneratorSettings again")
+        dimension = [d for d, v in world_preset.items() if v["generator"].get("settings") == f"minecraft:{name}"]
+        if len(dimension) != 1 or world_preset[dimension[0]]["generator"]["type"] != "minecraft:noise":
+            die(f"gen_worldgen: the world preset 'normal' does not make one dimension of the noise settings {name}")
+        source = world_preset[dimension[0]]["generator"]["biome_source"]
+        if source == {"type": "minecraft:multi_noise", "preset": f"minecraft:{name}"}:
+            biome_source = "kMultiNoise"
+            if row["climate_root"] is None:
+                die(f"gen_worldgen: the extractor has no climate tree for {name}")
+        elif source == {"type": "minecraft:the_end"}:
+            biome_source = "kTheEnd"
+        else:
+            die(f"gen_worldgen: {dimension[0]} has the biome source {source}: src/worldgen has no word for it")
+        kind = json.loads(vanilla.zip.read(f"data/minecraft/dimension_type/{world_preset[dimension[0]]['type'].split(':', 1)[1]}.json"))
+        if noise["min_y"] < kind["min_y"] or noise["min_y"] + noise["height"] > kind["min_y"] + kind["height"] or noise["min_y"] % 16 or noise["height"] % 16:
+            die(f"gen_worldgen: {name}: the noise does not lie in the dimension, section by section")
+        heights.append(kind["height"])
+        bits = [0, 0]
+        for biome in biomes[name]:
+            bits[biome_ids[biome] >> 6] |= 1 << (biome_ids[biome] & 63)
+        r = row["router"]
+        out.append(f'    {{"{name}", "{dimension[0]}", {noise["min_y"]}, {noise["height"]}, {kind["min_y"]}, {kind["height"]}, {st["sea_level"]},\n'
+                   f'     {blocks.state(st["default_block"])}, {blocks.state(st["default_fluid"])},  // {st["default_block"]}, {st["default_fluid"]}\n'
+                   f'     {str(bool(st["legacy_random_source"])).lower()}, {str("aquifers" in st).lower()}, {str(not st["disable_mob_generation"]).lower()}, '
+                   f'BiomeSource::{biome_source}, {row["climate_root"] or 0},\n'
+                   f'     {r["temperature"]}, {r["vegetation"]}, {r["continents"]}, {r["erosion"]}, {r["depth"]}, {r["ridges"]}, {r["chunkSurfaceLevel"]}, {r["finalDensity"]},\n'
+                   f'     {row["material_root"]}, {row["first_carver"]}, {row["carvers"]}, {row["blended_layers"]}, {{{chex(bits[0])}, {chex(bits[1])}}}}},\n')
+    out.append("};\n")
+    out.append(f"// The tallest dimension a preset makes: what a thread's arrays of a chunk are sized for.\n"
+               f"inline constexpr i32 kMaxLevelHeight = {max(heights)};\n")
+    return "".join(out)
 
 
 def heightmap_bits(version: str) -> bytes:
@@ -558,28 +704,32 @@ def state_bits(version: str, vanilla, blocks: Blocks) -> bytes:
 
 
 class CarverTables:
-    """The carvers of the overworld (worldgen/carver/*.json), in the order a chunk runs them.
+    """The carvers of a preset (worldgen/carver/*.json), in the order a chunk runs them.
 
     Which carvers run is a biome's (`carvers`), asked of the biome at each chunk around; every
-    biome of the overworld names the same ones, so the tables are a list and no biome is asked.
+    biome of a preset names the same ones, so the tables are a list a preset and no biome is asked.
     The generator stops when that is no longer so."""
 
-    def __init__(self, vanilla, biomes: list[str], settings: dict):
+    def __init__(self):
+        self.rows: list[str] = []
+
+    def add(self, vanilla, preset: str, biomes: list[str], settings: dict) -> tuple[int, int]:
+        """The carvers of the preset's biomes: (the first of them in the table, how many)."""
         self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
+        first = len(self.rows)
         lists = {}
         for name in biomes:
             biome = json.loads(vanilla.zip.read(f"data/minecraft/worldgen/biome/{name.split(':', 1)[1]}.json"))
             carvers = biome.get("carvers", [])
             lists.setdefault(json.dumps([carvers] if isinstance(carvers, str) else carvers), []).append(name)
         if len(lists) != 1:
-            die("gen_worldgen: the overworld's biomes do not all have the same carvers any more "
+            die(f"gen_worldgen: the biomes of {preset} do not all have the same carvers any more "
                 f"({ {k: len(v) for k, v in lists.items()} }): src/worldgen/carver.cpp runs one list for every chunk")
-        self.names = json.loads(next(iter(lists)))
-        self.rows = []
-        for name in self.names:
+        for name in json.loads(next(iter(lists))):
             if not isinstance(name, str):
                 die(f"gen_worldgen: a carver written out in a biome: {name}")
             self.rows.append(self.carver(name, json.loads(vanilla.zip.read(f"data/minecraft/worldgen/carver/{name.split(':', 1)[1]}.json"))))
+        return first, len(self.rows) - first
 
     def need(self, what: str, value: dict, fields: set, optional: set = frozenset()) -> None:
         if not fields <= set(value) or set(value) - fields - optional:
@@ -644,8 +794,9 @@ class CarverTables:
 def emit_carvers(t: CarverTables) -> str:
     return """
 // ---------------------------------------------------------------------------------------------
-// The carvers every biome of the overworld has (worldgen/carver), in the order a chunk runs them:
-// CaveWorldCarver and CanyonWorldCarver with what each was made with. A number that is drawn is
+// The carvers every biome of a preset has (worldgen/carver), preset after preset (kPresets:
+// first_carver, carvers), in the order a chunk runs them: CaveWorldCarver and CanyonWorldCarver with
+// what each was made with - a height in the noise of the preset that names it. A number that is drawn is
 // a FloatProvider: a constant (a), uniform from a up to b, or a trapezoid from a to b with a
 // plateau of c.
 enum class FloatKind : u8 { kConstant, kUniform, kTrapezoid };
@@ -705,14 +856,13 @@ CONDITION_OPS = ["kBiome", "kNoiseThreshold", "kVerticalGradient", "kYAbove", "k
 
 
 class MaterialTables:
-    """The overworld's material rule (noise_settings' `material_rule`) as flat tables.
+    """The material rules of the presets (noise_settings' `material_rule`) as flat tables, one after the other.
 
     A rule or a condition that is named - a file of its own - is compiled anew wherever it is
     named, as vanilla compiles it (MaterialRule.HolderHolder): every use is a node of its own."""
 
-    def __init__(self, vanilla, blocks, noise_index: dict, roots: dict, settings: dict):
-        self.vanilla, self.blocks, self.noise_index, self.roots = vanilla, blocks, noise_index, roots
-        self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
+    def __init__(self, vanilla, blocks, noise_index: dict):
+        self.vanilla, self.blocks, self.noise_index, self.roots = vanilla, blocks, noise_index, {}
         self.biome_ids = {name: i for i, name in enumerate(vanilla.entries("worldgen/biome"))}
         self.rules: list[tuple] = []        # (op, a, b)
         self.children: list[int] = []       # a sequence's rules
@@ -720,7 +870,12 @@ class MaterialTables:
         self.biomes: list[int] = []         # the biomes of the biome conditions
         self.veins: list[tuple] = []
         self.randoms: list[str] = []        # the names vertical gradients draw by
-        self.root = self.rule(settings["material_rule"])
+
+    def add(self, settings: dict, roots: dict) -> int:
+        """The rule of one preset - `roots`: the named functions of its program - and where it begins."""
+        self.roots = roots
+        self.min_y, self.height = settings["noise"]["min_y"], settings["noise"]["height"]
+        return self.rule(settings["material_rule"])
 
     def load(self, kind: str, name: str):
         path = f"data/minecraft/worldgen/{kind}/{name.split(':', 1)[1]}.json"
@@ -825,10 +980,10 @@ class MaterialTables:
 def emit_material(t: MaterialTables, blocks: Blocks) -> str:
     out = ["""
 // ---------------------------------------------------------------------------------------------
-// The material rule of the overworld (data/minecraft/worldgen/material_rule, material_condition):
-// what a block of the terrain's stone becomes - bedrock, an ore vein, the surface of its biome,
-// deepslate. A rule gives a block state or nothing; a sequence is the first of its rules that
-// gives one. worldgen/material.cpp says what each op does (MaterialRule's and MaterialCondition's
+// The material rules of the presets (data/minecraft/worldgen/material_rule, material_condition), one
+// after the other - a preset's begins at its `material_root`: what a block of the terrain's stone
+// becomes - bedrock, an ore vein, the surface of its biome, deepslate; netherrack's soul sand and
+// basalt. A rule gives a block state or nothing; a sequence is the first of its rules that gives one. worldgen/material.cpp says what each op does (MaterialRule's and MaterialCondition's
 // classes in net.minecraft.world.level.levelgen.material).
 enum class RuleOp : u8 {
 """]
@@ -855,8 +1010,7 @@ struct OreVein {
     u16 density, richness, filler_gap;
 };
 """)
-    out.append(f"\ninline constexpr u32 kMaterialRoot = {t.root};\n")
-    out.append(f"inline constexpr MaterialRule kMaterialRules[{len(t.rules)}] = {{\n")
+    out.append(f"\ninline constexpr MaterialRule kMaterialRules[{len(t.rules)}] = {{\n")
     out += [f"    {{RuleOp::{op}, {a}, {b}}},\n" for op, a, b in t.rules]
     out.append("};\n")
     out.append(f"inline constexpr u16 kRuleChildren[{len(t.children)}] = {{{', '.join(map(str, t.children))}}};\n")
@@ -879,6 +1033,9 @@ struct OreVein {
     for name in names:
         a, b = md5_seed(name)
         out.append(f"    {{{chex(a)}, {chex(b)}}},  // {name}\n")
+    out.append("};\n// ...and as text: a legacy source is seeded by String.hashCode of the name.\n")
+    out.append(f"inline constexpr std::string_view kRandomNameText[{len(names)}] = {{\n")
+    out += [f'    "{name}",\n' for name in names]
     out.append("};\nnamespace random_name {\n")
     for i, name in enumerate(names):
         out.append(f"inline constexpr u32 {ident(name)} = {i};\n")
@@ -921,16 +1078,20 @@ struct BiomeTemperature {
 
 def emit(hdr: str, version: str, vanilla) -> dict:
     """The generated files, by name - and "_stats"."""
-    settings = json.loads(vanilla.zip.read("data/minecraft/worldgen/noise_settings/overworld.json"))
-    if settings.get("legacy_random_source") is not False:
-        die("gen_worldgen: the overworld draws from the legacy random source: src/worldgen takes it for Xoroshiro")
-    program = Program(version)
-    noises, layers, blended, noise_index = noise_tables(vanilla, program)
-    tables = ProgramTables(program, noise_index)
+    settings = {name: json.loads(vanilla.zip.read(f"data/minecraft/worldgen/noise_settings/{name}.json")) for name in PRESETS}
+    if settings["overworld"].get("legacy_random_source") is not False or "aquifers" not in settings["overworld"]:
+        die("gen_worldgen: the overworld draws from the legacy random source, or has no aquifers: read the settings again")
+    programs = {name: Program(version, name) for name in PRESETS}
+    noises, layers, blended, noise_index = noise_tables(vanilla, programs)
+    tables = ProgramTables(noise_index)
+    roots = {name: tables.add(programs[name]) for name in PRESETS}
+    if len(tables.nodes) > 65535:
+        die("gen_worldgen: more density nodes than 16 bits count")
 
     out = [hdr, """
-// The tables of src/worldgen: the overworld's generator. Made of data/minecraft/worldgen/ in the
-// jar and of what vanilla built from it once loaded (mcgen.py worldgen): tools/mcgen/gen_worldgen.py.
+// The tables of src/worldgen: the generator of the overworld, the nether and the end. Made of
+// data/minecraft/worldgen/ in the jar and of what vanilla built from it once loaded (mcgen.py worldgen):
+// tools/mcgen/gen_worldgen.py.
 
 #include <string_view>
 
@@ -956,6 +1117,13 @@ struct Noise {
     std::string_view name;
     Hash hash;
     u16 first_layer, layers;
+    i8 base_octave;   // NormalNoise.Parameters
+    u8 octave_count;
+    // 0: made by NormalNoise.create from the world's source, in every preset. Else one of the nether's
+    // two, which only a preset of the legacy source makes (RandomState's CompileContext.createNoiseSampler):
+    // NormalNoise.createForLegacyNetherBiome from LegacyRandomSource(seed + legacy_nether - 1) - its layers
+    // are that method's, a stack and then the same a little faster.
+    u8 legacy_nether;
 };
 // A layer of old_blended_noise: a SmearedPerlinNoise.
 struct BlendedLayer {
@@ -977,40 +1145,62 @@ struct BlendedLayer {
         out.append(f"    {{{cdouble(frequency)}, {cfloat(amplitude)}, {octave}, {second}}},\n")
     out.append("};\n")
     out.append(f"\ninline constexpr Noise kNoises[{len(noises)}] = {{\n")
-    for name, first, count in noises:
+    for name, first, count, base, octave_count, legacy in noises:
         a, b = md5_seed(name)
-        out.append(f'    {{"{name}", {{{chex(a)}, {chex(b)}}}, {first}, {count}}},\n')
+        out.append(f'    {{"{name}", {{{chex(a)}, {chex(b)}}}, {first}, {count}, {base}, {octave_count}, {legacy}}},\n')
     out.append("};\n\nnamespace noise {\n")
-    for i, (name, _, _) in enumerate(noises):
-        out.append(f"inline constexpr u32 {ident(name)} = {i};\n")
+    for i, row in enumerate(noises):
+        out.append(f"inline constexpr u32 {ident(row[0])} = {i};\n")
     out.append(f"inline constexpr u32 kCount = {len(noises)};\n}}  // namespace noise\n")
     a, b = md5_seed("minecraft:terrain")  # BlendedNoise.NOISE_SEED
     out.append(f"""
 // old_blended_noise: the layers of its three stacks - min limit, max limit, main - in the order
-// they are made, all from the one source of "minecraft:terrain".
+// they are made, all from the one source of "minecraft:terrain" (a legacy preset: from the seed
+// itself). A preset has its own (kPresets: blended_layers).
 inline constexpr Hash kBlendedHash = {{{chex(a)}, {chex(b)}}};
 inline constexpr u32 kBlendedMinLimit = 16, kBlendedMaxLimit = 16, kBlendedMain = 8;
-inline constexpr BlendedLayer kBlendedLayers[{len(blended)}] = {{
+inline constexpr BlendedLayer kBlendedLayers[{sum(len(v) for v in blended.values())}] = {{
 """)
-    for frequency, amplitude, fudge in blended:
-        out.append(f"    {{{cdouble(frequency)}, {cfloat(amplitude)}, {cdouble(fudge)}}},\n")
+    blended_first = {}
+    at = 0
+    for name in PRESETS:
+        blended_first[name] = at
+        at += len(blended[name])
+        for frequency, amplitude, fudge in blended[name]:
+            out.append(f"    {{{cdouble(frequency)}, {cfloat(amplitude)}, {cdouble(fudge)}}},\n")
     out.append("};\n")
-    out.append(emit_program(tables))
+    out.append(emit_program(tables, roots["overworld"]))
     blocks = Blocks(version)
-    out.append(emit_settings(settings, blocks))
-    material = MaterialTables(vanilla, blocks, noise_index, dict(tables.roots), settings)
+    out.append(emit_state_tables(blocks))
+    material = MaterialTables(vanilla, blocks, noise_index)
+    material_roots = {name: material.add(settings[name], dict(roots[name])) for name in PRESETS}
     out.append(emit_material(material, blocks))
-    climate, biomes = climate_table(version, vanilla)
-    out.append(emit_carvers(CarverTables(vanilla, biomes, settings)))
-    out.append(emit_spawn(settings, dict(tables.roots)))
+    trees = {name: climate_table(version, vanilla, name) for name in ("overworld", "nether")}
+    climate_text, climate_roots = emit_climate(hdr, {name: tree[0] for name, tree in trees.items()})
+    biomes = worldgen.load(version, "climate")["biomes"]
+    for name, (_, used) in trees.items():
+        if sorted(used) != sorted(biomes[name]):
+            die(f"gen_worldgen: the leaves of {name}'s climate tree are not the biomes its source can give")
+    carvers = CarverTables()
+    rows = {}
+    for name in PRESETS:
+        first_carver, carver_count = carvers.add(vanilla, name, biomes[name], settings[name])
+        router = {key.removeprefix("router/"): node for key, node in roots[name] if key.startswith("router/")}
+        rows[name] = {"router": router, "material_root": material_roots[name], "first_carver": first_carver, "carvers": carver_count,
+                      "climate_root": climate_roots.get(name), "blended_layers": blended_first[name]}
+    out.append(emit_carvers(carvers))
+    out.append(emit_spawn(settings["overworld"], dict(roots["overworld"])))
+    out.append(emit_presets(vanilla, blocks, settings, rows, biomes))
     out.append("\n}  // namespace proto::gen::worldgen\n")
-    features = gen_features.emit(hdr, version, vanilla, blocks, settings, gen_structures.needs(version))
-    structures = gen_structures.emit(hdr, version, vanilla, biomes, blocks, features["_template_ids"], features["_jigsaw_params"])
-    return {"worldgen.hpp": "".join(out), "worldgen_climate.hpp": emit_climate(hdr, climate),
+    features = gen_features.emit(hdr, version, vanilla, blocks, settings["overworld"], gen_structures.needs(version))
+    structures = gen_structures.emit(hdr, version, vanilla, biomes["overworld"], blocks, features["_template_ids"], features["_jigsaw_params"])
+    climate_nodes = sum(len(tree[0]) for tree in trees.values())
+    return {"worldgen.hpp": "".join(out), "worldgen_climate.hpp": climate_text,
             "worldgen_heightmaps.bin": state_bits(version, vanilla, blocks),
             "worldgen_state_facts.bin": state_facts(version, blocks),
             **{name: text for name, text in features.items() if not name.startswith("_")},
             **{name: text for name, text in structures.items() if name != "_stats"},
-            "_stats": {**features["_stats"], **structures["_stats"], "noises": len(noises), "noise_layers": len(layers) + len(blended), "density_nodes": len(tables.nodes),
-                       "climate_nodes": len(climate), "climate_biomes": len(biomes),
+            "_stats": {**features["_stats"], **structures["_stats"], "noises": len(noises),
+                       "noise_layers": len(layers) + sum(len(v) for v in blended.values()), "density_nodes": len(tables.nodes),
+                       "climate_nodes": climate_nodes, "climate_biomes": sum(len(tree[1]) for tree in trees.values()),
                        "material_rules": len(material.rules), "material_conditions": len(material.conditions)}}

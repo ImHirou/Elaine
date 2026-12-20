@@ -83,7 +83,7 @@ bool make_start(StartContext& ctx, u32 structure) {
             const i32 b = first_occupied(ctx, min_x, min_z + depth, wg::kWorldSurfaceWg);
             const i32 c = first_occupied(ctx, min_x + width, min_z, wg::kWorldSurfaceWg);
             const i32 d = first_occupied(ctx, min_x + width, min_z + depth, wg::kWorldSurfaceWg);
-            if (std::min(std::min(a, b), std::min(c, d)) < settings::kSeaLevel) return false;
+            if (std::min(std::min(a, b), std::min(c, d)) < ctx.world.sea_level()) return false;
             const i32 y = first_occupied(ctx, mid_x, mid_z, wg::kWorldSurfaceWg);
             if (!valid_biome(ctx, biomes, mid_x, y, mid_z)) return false;
             const i32 direction = random_direction(random);
@@ -207,7 +207,7 @@ void add_mob(Region& region, std::string_view id, Region::Pos at) {
 // Mob.finalizeSpawn, as far as the region's source goes - which the next thing in the chunk that
 // asks it goes on from: how much further than its kind the mob follows (RandomSource.triangle:
 // two doubles), and whether it is left-handed.
-void finalize_mob(XoroshiroRandom& region_random) {
+void finalize_mob(WorldRandom& region_random) {
     region_random.next_double();
     region_random.next_double();
     region_random.next_float();
@@ -223,7 +223,7 @@ namespace {
 void place_buried_treasure(Placing& p) {
     Region& region = p.region;
     const i32 x = p.box.x0, z = p.box.z0;
-    for (i32 y = region.height(hm::kOceanFloorWg, x, z); y > Region::kMinY; --y) {
+    for (i32 y = region.height(hm::kOceanFloorWg, x, z); y > region.min_y(); --y) {
         const u16 current = region.block(x, y, z), below = region.block(x, y - 1, z);
         if (!in(st::kSetTreasureFloor, below)) continue;
         const auto open = [](u16 state) {
@@ -282,7 +282,7 @@ void place_swamp_hut(Placing& p, const Piece& piece) {
     // can be - and its voice.
     const Region::Pos at = p.world_pos(2, 2, 5);
     if (!p.chunk.contains(at.x, at.y, at.z)) return;
-    XoroshiroRandom& region_random = p.region.random();
+    WorldRandom& region_random = p.region.random();
     add_mob(p.region, "minecraft:witch", at);
     finalize_mob(region_random);
     add_mob(p.region, "minecraft:cat", at);

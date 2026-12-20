@@ -48,7 +48,7 @@ namespace worldgen {
 // second area a thread works on.
 struct RegionWork {
     static constexpr u32 kChunks = 16;  // an area of 4 x 4
-    static constexpr u32 kSections = kChunks * Terrain::kSections;
+    static constexpr u32 kSections = kChunks * Terrain::kMaxSections;
 
     RegionWork() : flat(new u16[usize{kSections} * 4096]) {}
     std::unique_ptr<u16[]> flat;
@@ -70,7 +70,7 @@ class Region {
 
     // `chunks`: width * depth of them, by x + z * width, the first at (x0, z0); at most
     // RegionWork::kChunks. They are the Region's until commit().
-    Region(RegionWork& work, const Overworld& world, world::GenChunk* const* chunks, i32 x0, i32 z0, u32 width, u32 depth);
+    Region(RegionWork& work, const NoiseWorld& world, world::GenChunk* const* chunks, i32 x0, i32 z0, u32 width, u32 depth);
     ~Region() { DCHECK(used_ == 0); }
     Region(const Region&) = delete;
     Region& operator=(const Region&) = delete;
@@ -90,21 +90,25 @@ class Region {
     world::GenChunk& center() { return *chunks_[nine_ + 1 + width_]; }
     i32 center_x() const { return center_x_; }
     i32 center_z() const { return center_z_; }
-    const Overworld& world() const { return world_; }
+    const NoiseWorld& world() const { return world_; }
     const Counts& counts() const { return counts_; }
     void note_unported_shapes(u64 count) { counts_.unported_shapes += count; }
 
-    static constexpr i32 kMinY = settings::kMinY, kHeight = settings::kHeight;
-    static bool outside_height(i32 y) { return static_cast<u32>(y - kMinY) >= static_cast<u32>(kHeight); }
+    // The dimension's own height (WorldGenRegion.getMinY, getHeight: the level's) - which in the nether
+    // and the end is twice what the generator's noise fills (NoiseWorld::min_y, height: getMinY and
+    // getGenDepth of the ChunkGenerator). Code asks the one vanilla's asks.
+    i32 min_y() const { return min_y_; }
+    i32 world_height() const { return static_cast<i32>(height_); }
+    bool outside_height(i32 y) const { return static_cast<u32>(y - min_y_) >= height_; }
 
     // ProtoChunk.getBlockState: void air beyond the world's height, and plain air wherever a section
     // holds nothing but air of some kind.
     ALWAYS_INLINE u16 block(i32 x, i32 y, i32 z) {
-        const u32 up = static_cast<u32>(y - kMinY);
-        if (UNLIKELY(up >= static_cast<u32>(kHeight))) return proto::gen::block::kVoidAir;
+        const u32 up = static_cast<u32>(y - min_y_);
+        if (UNLIKELY(up >= height_)) return proto::gen::block::kVoidAir;
         const u32 slot = slot_of(x >> 4, z >> 4);
         if (UNLIKELY(slot == kNoSlot)) return far_read();
-        const u32 section = slot * Terrain::kSections + (up >> 4);
+        const u32 section = slot * sections_ + (up >> 4);
         if (non_air_[section] == 0) return world::kAir;
         const u16* states = flat_[section];
         if (UNLIKELY(!states)) states = spread(section);
@@ -113,11 +117,11 @@ class Region {
     // What a section itself holds, as BulkSectionAccess reads it (an ore): no air where air of another
     // kind is, and air beyond the world's height.
     ALWAYS_INLINE u16 raw(i32 x, i32 y, i32 z) {
-        const u32 up = static_cast<u32>(y - kMinY);
-        if (UNLIKELY(up >= static_cast<u32>(kHeight))) return world::kAir;
+        const u32 up = static_cast<u32>(y - min_y_);
+        if (UNLIKELY(up >= height_)) return world::kAir;
         const u32 slot = slot_of(x >> 4, z >> 4);
         if (UNLIKELY(slot == kNoSlot)) return far_read();
-        const u32 section = slot * Terrain::kSections + (up >> 4);
+        const u32 section = slot * sections_ + (up >> 4);
         const u16* states = flat_[section];
         if (UNLIKELY(!states)) {
             const world::Section& packed = chunks_[slot]->sections[up >> 4];
@@ -138,9 +142,9 @@ class Region {
         const u32 slot = slot_of(x >> 4, z >> 4);
         if (UNLIKELY(slot == kNoSlot)) {
             ++counts_.far_reads;
-            return kMinY;
+            return min_y_;
         }
-        return chunks_[slot]->height[type][(static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4] + kMinY;
+        return chunks_[slot]->height[type][(static_cast<u32>(x) & 15) | (static_cast<u32>(z) & 15) << 4] + min_y_;
     }
 
     // LevelReader.getBiome: the biome of the cell BiomeManager picks for the block.
@@ -191,8 +195,8 @@ class Region {
     void destroy_block(i32 x, i32 y, i32 z);
 
     // WorldGenRegion.getRandom: one source for the whole decoration of a chunk, made from where the
-    // chunk is ("worldgen_region_random").
-    XoroshiroRandom& random() { return random_; }
+    // chunk is ("worldgen_region_random") - of the kind the world's sources are.
+    WorldRandom& random() { return random_; }
 
     // WorldGenRegion.addFreshEntity: an entity, as the tag it is to be made of (one nameless NBT
     // compound), into the chunk the block (x, z) is in.
@@ -225,10 +229,12 @@ class Region {
     bool tick_is_new(u64 key);
 
     RegionWork& work_;
-    const Overworld& world_;
+    const NoiseWorld& world_;
     world::GenChunk* chunks_[RegionWork::kChunks];
     i32 x0_, z0_;
     u32 width_, depth_;
+    i32 min_y_;              // the dimension's lowest block...
+    u32 height_, sections_;  // ...its height, and the sections a chunk of it has
     i32 center_x_ = 0, center_z_ = 0;
     u32 nine_ = 0;  // the slot of the chunk at (center - 1, center - 1)
     u32 used_ = 0;  // sections spread out so far
@@ -241,7 +247,7 @@ class Region {
     std::vector<i32>* trace_ = nullptr;
     std::vector<u32>* trace_flags_ = nullptr;
     u32 writing_ = 3;  // the flags of the set_block that is being logged
-    XoroshiroRandom random_{0, 0};
+    WorldRandom random_{XoroshiroRandom{u64{0}, u64{0}}};
     Counts counts_;
 };
 

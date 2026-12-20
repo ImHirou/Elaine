@@ -1208,7 +1208,7 @@ bool Decorator::place_monster_room(FeatureRandom& random, Pos origin) {
                 const Pos p{origin.x + dx, origin.y + dy, origin.z + dz};
                 const u16 state = at(p.x, p.y, p.z);
                 if (dx == min_x || dy == -1 || dz == min_z || dx == max_x || dy == 4 || dz == max_z) {
-                    if (p.y >= Region::kMinY && !solid(p.x, p.y - 1, p.z)) {
+                    if (p.y >= region.min_y() && !solid(p.x, p.y - 1, p.z)) {
                         region.set_block(p.x, p.y, p.z, air, 2);
                     } else if (in_state_set(ft::kSetSolid, state) && !is_block(state, blk::kChest)) {
                         if (dy == -1 && random.next_int(4) != 0)

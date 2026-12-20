@@ -279,13 +279,12 @@ bool start_mineshaft(StartContext& ctx, u32 structure, StartRandom& random) {
         const i32 mid_x = around.x0 + (around.x1 - around.x0 + 1) / 2, mid_y = around.y0 + (around.y1 - around.y0 + 1) / 2,
                   mid_z = around.z0 + (around.z1 - around.z0 + 1) / 2;
         const i32 surface = base_height(ctx.world, ctx.column, mid_x, mid_z, wg::kWorldSurfaceWg);
-        const i32 target = surface <= settings::kSeaLevel
-                               ? settings::kSeaLevel
-                               : random.next_int(surface - settings::kSeaLevel + 1) + settings::kSeaLevel;
+        const i32 sea = ctx.world.sea_level();
+        const i32 target = surface <= sea ? sea : random.next_int(surface - sea + 1) + sea;
         dy = target - mid_y;
     } else {
-        const i32 max_y = settings::kSeaLevel - 10;
-        i32 top = (around.y1 - around.y0 + 1) + settings::kMinY + 1;
+        const i32 max_y = ctx.world.sea_level() - 10;
+        i32 top = (around.y1 - around.y0 + 1) + ctx.world.min_y() + 1;
         if (top < max_y) top += random.next_int(max_y - top);
         dy = top - around.y1;
     }
@@ -477,7 +476,7 @@ void pillar_or_chain(Placing& p, const Kind& kind, i32 x, i32 y, i32 z) {
                 fill(kind.wood, py + 1, at.y);
                 return;
             }
-            below = distance <= 20 && empty && py > Region::kMinY + 1;
+            below = distance <= 20 && empty && py > region.min_y() + 1;
         }
         if (above) {
             const i32 py = at.y + distance;
@@ -488,7 +487,7 @@ void pillar_or_chain(Placing& p, const Kind& kind, i32 x, i32 y, i32 z) {
                 fill(ps::kIronChain, at.y + 2, py);
                 return;
             }
-            above = distance <= 50 && empty && py < Region::kMinY + Region::kHeight - 1;
+            above = distance <= 50 && empty && py < region.min_y() + region.world_height() - 1;
         }
     }
 }

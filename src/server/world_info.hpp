@@ -94,7 +94,7 @@ struct WorldInfo {
     std::string dir;         // empty: nothing is kept
     std::string player_dir;  // where players' files are; empty: nothing of a player is kept
     // The generator. Flat: `layers` from the bottom of the world up, in `biome`. Noise: the
-    // overworld's terrain, from the seed (worldgen::OverworldGenerator). Neither: nothing
+    // overworld's terrain, from the seed (worldgen::NoiseGenerator). Neither: nothing
     // (world::EmptyGenerator) - what lies beyond the chunks of an imported vanilla world.
     bool flat = true;
     bool noise = false;

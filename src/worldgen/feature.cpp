@@ -126,7 +126,7 @@ bool test(Region& region, const ft::Predicate& p, Pos at) {
             for (u32 i = p.a; i < p.a + p.b; ++i)
                 if (test(region, ft::kPredicates[ft::kPredicateLists[i]], at)) return true;
             return false;
-        case ft::PredicateOp::kInsideWorld: return !Region::outside_height(at.y + p.dy);
+        case ft::PredicateOp::kInsideWorld: return !region.outside_height(at.y + p.dy);
         case ft::PredicateOp::kVolume: {
             const ft::Predicate& match = ft::kPredicates[p.a];
             for (i32 x = p.dx; x <= p.to[0]; ++x)
@@ -176,7 +176,7 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
         case ft::ModifierOp::kHeightRange: out.push_back({at.x, sample(ft::kHeights[m.a], random), at.z}); return;
         case ft::ModifierOp::kHeightmap: {
             const i32 height = region.height(static_cast<u32>(m.a), at.x, at.z);
-            if (height > Region::kMinY) out.push_back({at.x, height, at.z});
+            if (height > region.min_y()) out.push_back({at.x, height, at.z});
             return;
         }
         case ft::ModifierOp::kBiome: {
@@ -213,7 +213,7 @@ void Decorator::modify(const ft::Modifier& m, FeatureRandom& random, Pos at, con
                     return;
                 }
                 pos.y += m.flags & 1 ? 1 : -1;
-                if (Region::outside_height(pos.y)) return;
+                if (region.outside_height(pos.y)) return;
                 if (!test(region, allowed, pos)) break;
             }
             if (test(region, target, pos)) out.push_back(pos);
@@ -471,7 +471,7 @@ bool Decorator::place_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin)
                 for (i32 z = z_min; z <= z_max; ++z) {
                     const double zd = (static_cast<double>(z) + 0.5 - zz) / r;
                     if (xd * xd + yd * yd + zd * zd >= 1.0) continue;
-                    if (Region::outside_height(y)) continue;
+                    if (region.outside_height(y)) continue;
                     const u32 bit = static_cast<u32>((x - x_start) + (y - y_start) * size_xz + (z - z_start) * size_xz * size_y);
                     if (tested.get(bit)) continue;
                     tested.set(bit);
@@ -517,7 +517,7 @@ constexpr i32 kBlockLight = 0;
 // Biome.shouldFreeze(level, pos, false): cold, and a source of water in a block of water.
 bool should_freeze(Region& region, u16 biome, i32 x, i32 y, i32 z) {
     if (warm_enough_to_rain(biome, x, y, z)) return false;
-    if (Region::outside_height(y) || kBlockLight >= 10) return false;
+    if (region.outside_height(y) || kBlockLight >= 10) return false;
     const u16 state = region.block(x, y, z);
     return world::holds_water_source(state) && is_water(state);
 }
@@ -525,7 +525,7 @@ bool should_freeze(Region& region, u16 biome, i32 x, i32 y, i32 z) {
 // Biome.shouldSnow: snow falls there, and a layer of it can lie on what is below.
 bool should_snow(Region& region, u16 biome, i32 x, i32 y, i32 z) {
     if (!has_precipitation(biome) || warm_enough_to_rain(biome, x, y, z)) return false;
-    if (Region::outside_height(y) || kBlockLight >= 10) return false;
+    if (region.outside_height(y) || kBlockLight >= 10) return false;
     const u16 state = region.block(x, y, z);
     if (!world::is_air(state) && !is_snow_layer(state)) return false;
     return in_state_set(ft::kSetSnowSurvivesOn, region.block(x, y - 1, z));
@@ -782,7 +782,7 @@ bool Decorator::place_bamboo(const ft::Bamboo& bamboo, FeatureRandom& random, Po
 // further out - each block where there is air over something firm, or, by the toss of a coin, over a path.
 bool Decorator::place_block_pile(const ft::Provider& provider, FeatureRandom& random, Pos o) {
     Region& region = region_;
-    if (o.y < Region::kMinY + 5) return false;
+    if (o.y < region.min_y() + 5) return false;
     const i32 xr = 2 + random.next_int(2);
     const i32 zr = 2 + random.next_int(2);
     const auto try_place = [&](i32 x, i32 y, i32 z) {
@@ -922,7 +922,7 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
     if (world::block_of(region.block(origin.x, origin.y - 1, origin.z)) != world::block_of(fungus.base)) return false;
     i32 total = 4 + random.next_int(10);  // Mth.nextInt(random, 4, 13)
     if (random.next_int(12) == 0) total *= 2;
-    if (!fungus.planted && origin.y + total + 1 >= Region::kHeight) return false;  // chunkGenerator.getGenDepth()
+    if (!fungus.planted && origin.y + total + 1 >= region.world_height()) return false;  // chunkGenerator.getGenDepth()
     bool huge = false;
     if (!fungus.planted) huge = random.next_float() < 0.06f;
     region.set_block(origin.x, origin.y, origin.z, world::kAir, 260);
@@ -1019,7 +1019,7 @@ bool Decorator::place_huge_mushroom(const ft::Mushroom& mushroom, bool red, Feat
     if (random.next_int(12) == 0) height *= 2;
     // isValidPosition. (The red mushroom's radius is asked for with a height of -1 and is 0 at every
     // level: only the place of the stem is looked at.)
-    if (origin.y < Region::kMinY + 1 || origin.y + height + 1 > Region::kMinY + Region::kHeight - 1) return false;
+    if (origin.y < region.min_y() + 1 || origin.y + height + 1 > region.min_y() + region.world_height() - 1) return false;
     if (!test(region, ft::kPredicates[mushroom.can_place_on], {origin.x, origin.y - 1, origin.z})) return false;
     for (i32 dy = 0; dy <= height; ++dy) {
         const i32 radius = red || dy <= 3 ? 0 : mushroom.foliage_radius;
@@ -1141,8 +1141,8 @@ bool Decorator::place_underwater_magma(const ft::Magma& magma, FeatureRandom& ra
 // that it may lie on (the mossy rocks of an old forest).
 bool Decorator::place_block_blob(u16 state, const ft::Predicate& can_place_on, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    while (origin.y > Region::kMinY + 3 && !test(region, can_place_on, {origin.x, origin.y - 1, origin.z})) --origin.y;
-    if (origin.y <= Region::kMinY + 3) return false;
+    while (origin.y > region.min_y() + 3 && !test(region, can_place_on, {origin.x, origin.y - 1, origin.z})) --origin.y;
+    if (origin.y <= region.min_y() + 3) return false;
     for (i32 c = 0; c < 3; ++c) {
         const i32 xr = random.next_int(2);
         const i32 yr = random.next_int(2);
@@ -1185,7 +1185,7 @@ bool Decorator::place_spring(const ft::Spring& spring, Pos o) {
 // fluid, its upper half with air, and walled in with a barrier where the ground was solid.
 bool Decorator::place_lake(const ft::Lake& lake, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    if (origin.y <= Region::kMinY + 4) return false;
+    if (origin.y <= region.min_y() + 4) return false;
     origin = {origin.x - 8, origin.y - 4, origin.z - 8};
     bool grid[2048] = {};
     const auto in = [&](i32 xx, i32 zz, i32 yy) -> bool& { return grid[(xx * 16 + zz) * 8 + yy]; };
@@ -1270,7 +1270,7 @@ bool Decorator::place_blue_ice(FeatureRandom& random, Pos o) {
     Region& region = region_;
     static constexpr i32 kStep[6][3] = {{0, -1, 0}, {0, 1, 0},  {0, 0, -1},
                                         {0, 0, 1},  {-1, 0, 0}, {1, 0, 0}};  // Direction.values()
-    if (o.y > settings::kSeaLevel - 1) return false;
+    if (o.y > region.world().sea_level() - 1) return false;
     if (!is_water(region.block(o.x, o.y, o.z)) && !is_water(region.block(o.x, o.y - 1, o.z))) return false;
     bool packed = false;
     for (u32 d = 1; d < 6 && !packed; ++d)
@@ -1303,7 +1303,7 @@ bool Decorator::place_blue_ice(FeatureRandom& random, Pos o) {
 bool Decorator::place_spike(u16 state, const ft::Predicate& can_place_on, const ft::Predicate& can_replace, FeatureRandom& random,
                             Pos origin) {
     Region& region = region_;
-    while (world::is_air(region.block(origin.x, origin.y, origin.z)) && origin.y > Region::kMinY + 2) --origin.y;
+    while (world::is_air(region.block(origin.x, origin.y, origin.z)) && origin.y > region.min_y() + 2) --origin.y;
     if (!test(region, can_place_on, origin)) return false;
     origin.y += random.next_int(4);
     const i32 height = random.next_int(4) + 7;
@@ -1390,7 +1390,7 @@ bool is_iceberg(u16 state) { return state == blk::kPackedIce || state == blk::kS
 // one below it, smoothed, and sometimes with a bay cut out of it.
 bool Decorator::place_iceberg(u16 main, FeatureRandom& random, Pos origin) {
     Region& region = region_;
-    origin.y = settings::kSeaLevel;
+    origin.y = region.world().sea_level();
     const bool snow_on_top = random.next_double() > 0.7;
     const double shape_angle = random.next_double() * 2.0 * 3.141592653589793;
     const i32 shape_ellipse_a = 11 - random.next_int(5);
@@ -1550,15 +1550,15 @@ bool Decorator::place_freeze_top_layer(Pos origin) {
 void Decorator::decorate() {
     Region& region = region_;
     // SectionPos.origin of the chunk at the world's lowest section: its corner, at the bottom.
-    const Pos origin{region.center_x() * 16, Region::kMinY, region.center_z() * 16};
+    const Pos origin{region.center_x() * 16, region.min_y(), region.center_z() * 16};
     // (One source for the whole of it, as vanilla has: a second number of a gaussian that a
     // feature left undrawn is the next feature's first.)
     FeatureRandom random{XoroshiroRandom{u64{0}, u64{0}}};
     const i64 decoration_seed = random.set_decoration_seed(region.world().seed(), origin.x, origin.z);
     u64 biomes[2];
     region.possible_biomes(biomes);
-    biomes[0] &= ft::kPossibleBiomes[0];
-    biomes[1] &= ft::kPossibleBiomes[1];
+    biomes[0] &= region.world().preset().biomes[0];
+    biomes[1] &= region.world().preset().biomes[1];
     for (u32 step = 0; step < ft::kSteps; ++step) {
         // The structures of the step come before its features.
         if (starts_ && !record_) place_structures(region, work_, random, decoration_seed, step, *starts_);

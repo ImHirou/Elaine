@@ -24,7 +24,7 @@ namespace worldgen {
 
 // Structure.GenerationContext: what a structure that tries to start in a chunk has to go by.
 struct StartContext {
-    const Overworld& world;
+    const NoiseWorld& world;
     const StructurePlacements& placements;
     StartClimate& climate;  // the chunk's one sampler, for every structure it tries
     Sampler& column;        // for the columns of terrain a start asks for: begun anew for each

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The overworld's generator: a chunk as vanilla's NoiseBasedChunkGenerator makes it from the
-// world's seed and the chunk's position alone - its biomes (the `biomes` status) and its terrain
-// (the `terrain` status). Called by workers, several chunks at once; what a call works with is
-// its thread's own.
+// The generator of a dimension made of noise - the overworld, the nether, the end, each by its
+// preset (proto::gen::worldgen::kPresets): a chunk as vanilla's NoiseBasedChunkGenerator makes it
+// from the world's seed and the chunk's position alone - its biomes (the `biomes` status) and its
+// terrain (the `terrain` status). Called by workers, several chunks at once; what a call works
+// with is its thread's own.
 #pragma once
 
 #include "world/block.hpp"
@@ -13,12 +14,12 @@
 
 namespace worldgen {
 
-class OverworldGenerator final : public world::ChunkGenerator {
+class NoiseGenerator final : public world::ChunkGenerator {
   public:
     // `structures`: the structures the world has, a bit each (worldgen/structure.hpp) - of which
     // it gets the ones src/worldgen makes. None: a world without structures.
-    explicit OverworldGenerator(i64 seed, u64 structures = 0)
-        : world_(seed), placements_(world_, structures & ported_structures()) {}
+    explicit NoiseGenerator(i64 seed, u64 structures = 0, u32 preset = settings::preset::kOverworld)
+        : world_(seed, preset), placements_(world_, structures & ported_structures()) {}
 
     // The chunk as the `biomes` and `terrain` statuses leave it, with the heightmaps a chunk keeps
     // from then on (Heightmap.primeHeightmaps, at the end of buildTerrain).
@@ -35,26 +36,28 @@ class OverworldGenerator final : public world::ChunkGenerator {
     // A chunk of terrain alone, in one go: make_base, handed on as it is (tests and tools; a world's
     // chunks come by the stages above).
     bool generate_whole(world::LoadedChunk& out) override;
-    i32 sea_level() const override { return settings::kSeaLevel; }
+    i32 sea_level() const override { return world_.sea_level(); }
     i32 spawn_height() const override { return 64; }  // ChunkGenerator.getSpawnHeight
-    // NoiseSpawnFinder: the block the climate picks for the world to begin around.
+    // NoiseSpawnFinder: the block the climate picks for the world to begin around (the overworld's:
+    // the settings of the others name no climate to begin in, and no world begins in them).
     bool spawn_origin(i32& x, i32& z) override;
     bool is_flat() const override { return false; }
-    const Overworld& world() const { return world_; }
+    const NoiseWorld& world() const { return world_; }
     const StructurePlacements& placements() const { return placements_; }
 
   private:
-    Overworld world_;
+    NoiseWorld world_;
     StructurePlacements placements_;
 };
 
 // PlayerSpawnFinder.getSpawnPosInChunk, getLevelRespawnPos: the first column of a chunk - x, then
 // z - with ground on top of it that is no water's bed, and above that ground a block to stand on.
-// `block(x, y, z)`: the chunk's blocks, by x and z within it. True: `spawn` is that place.
+// `block(x, y, z)`: the chunk's blocks, by x and z within it; `min_y`, `height`: the dimension's.
+// True: `spawn` is that place.
 template <class BlockAt>
-bool spawn_in_chunk(i32 chunk_x, i32 chunk_z, BlockAt&& block, i32 spawn[3]) {
+bool spawn_in_chunk(i32 chunk_x, i32 chunk_z, i32 min_y, i32 height, BlockAt&& block, i32 spawn[3]) {
     namespace wg = proto::gen::worldgen;
-    const i32 min_y = settings::kMinY, top_of_world = settings::kMinY + settings::kHeight - 1;
+    const i32 top_of_world = min_y + height - 1;
     for (i32 x = 0; x < 16; ++x) {
         for (i32 z = 0; z < 16; ++z) {
             // ChunkAccess.getHeight of three heightmaps: the highest block that counts for each.

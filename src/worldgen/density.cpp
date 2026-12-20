@@ -45,6 +45,31 @@ ALWAYS_INLINE u32 select_index(const Node& n, float input) {
     return n.count - 1u;
 }
 
+// EndIslandFunction.getHeightValue: how high the end's outer islands stand at a place, counted in
+// eighths of a chunk - the nearest of the islands that the noise puts, one here and one there, on
+// the chunks further than 64 from the middle. (The sum of squares is a long's in vanilla: the
+// chunks are longs there.)
+float end_island_height(const Simplex& noise, i32 section_x, i32 section_z) {
+    const i32 chunk_x = section_x / 2, chunk_z = section_z / 2;
+    const i32 sub_x = section_x % 2, sub_z = section_z % 2;
+    float height = -100.0f;
+    for (i32 xo = -12; xo <= 12; ++xo) {
+        for (i32 zo = -12; zo <= 12; ++zo) {
+            const i64 total_x = static_cast<i64>(chunk_x + xo), total_z = static_cast<i64>(chunk_z + zo);
+            if (total_x * total_x + total_z * total_z <= 4096) continue;
+            if (!(noise.get(static_cast<double>(total_x), static_cast<double>(total_z)) < -0.9f)) continue;
+            const float size =
+                std::fmod(std::fabs(static_cast<float>(total_x)) * 3439.0f + std::fabs(static_cast<float>(total_z)) * 147.0f,
+                          13.0f) +
+                9.0f;
+            const float xd = static_cast<float>(sub_x - xo * 2), zd = static_cast<float>(sub_z - zo * 2);
+            const float here = 100.0f - static_cast<float>(std::sqrt(static_cast<double>(xd * xd + zd * zd))) * size;
+            height = java_max(height, clamp(here, -100.0f, 80.0f));
+        }
+    }
+    return height;
+}
+
 // CubicSpline.Multipoint.linearExtend
 ALWAYS_INLINE float linear_extend(float input, const wg::SplinePoint& p, float value) {
     return p.derivative == 0.0f ? value : value + p.derivative * (input - p.location);
@@ -271,6 +296,13 @@ float Sampler::value(u32 id, i32 x, i32 y, i32 z) {
         case Op::kSliceY: return value(n.a, x, n.i0, z);
         case Op::kSliceXz: return value(n.a, n.i0, y, n.i1);
         case Op::kGradient: return gradient(n, n.axis == 0 ? x : n.axis == 1 ? y : z);
+        case Op::kDistanceToPoint: {
+            // DistanceMetric.EUCLIDEAN: Mth.length of the way from the block to the point, in floats.
+            const float dx = static_cast<float>(n.i0 - x), dy = static_cast<float>(n.i1 - y), dz = static_cast<float>(n.i2 - z);
+            return static_cast<float>(std::sqrt(static_cast<double>((dx * dx + dy * dy) + dz * dz)));
+        }
+        // EndIslandFunction.Sampler.sampleValue (y is not asked)
+        case Op::kEndIslands: return (end_island_height(noises_.end_islands(), x / 8, z / 8) - 8.0f) / 128.0f;
         case Op::kNoise:
             return noise(n.noise).get(static_cast<double>(x) * n.d0, static_cast<double>(y) * n.d1,
                                       static_cast<double>(z) * n.d0);
@@ -558,6 +590,19 @@ void Sampler::volume(u32 id, float* out, const Volume& v) {
             }
             break;
         }
+        case Op::kDistanceToPoint: {
+            u32 index = 0;
+            for (i32 z = 0; z < v.size_z; ++z)
+                for (i32 x = 0; x < v.size_x; ++x)
+                    for (i32 y = 0; y < v.size_y; ++y) out[index++] = value(id, v.block_x(x), v.block_y(y), v.block_z(z));
+            break;
+        }
+        case Op::kEndIslands:
+            // One value a column, at y 0, for all of it.
+            for (i32 z = 0; z < v.size_z; ++z)
+                for (i32 x = 0; x < v.size_x; ++x)
+                    std::fill_n(out + v.index(x, 0, z), v.size_y, value(id, v.block_x(x), 0, v.block_z(z)));
+            break;
         case Op::kGradient:
             if (n.axis == 0) {
                 for (i32 x = 0; x < v.size_x; ++x) {

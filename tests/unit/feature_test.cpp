@@ -201,7 +201,7 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
     s.skip_heights();
     s.skip_sets();
     In& in = s.in;
-    OverworldGenerator generator(s.seed);
+    NoiseGenerator generator(s.seed);
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     const u32 sites = in.num<u32>();
@@ -224,7 +224,7 @@ TEST(WorldgenFeature, PlacementsComeToWhereVanillasDo) {
         Decorator decorator(region, feature_work);
         std::vector<Pos> at;
         decorator.set_record(&at);
-        const Pos origin{cx * 16, Region::kMinY, cz * 16};
+        const Pos origin{cx * 16, region.min_y(), cz * 16};
         FeatureRandom random{XoroshiroRandom{u64{0}, u64{0}}};
         const i64 decoration_seed = random.set_decoration_seed(s.seed, origin.x, origin.z);
 
@@ -306,7 +306,7 @@ TEST(WorldgenFeature, DecorationsAreVanillas) {
     s.skip_sets();
     s.skip_placements();
     In& in = s.in;
-    OverworldGenerator generator(s.seed);
+    NoiseGenerator generator(s.seed);
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     namespace hm = world::heightmap;
@@ -405,7 +405,7 @@ TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
     s.skip_placements();
     s.skip_decorations();
     In& in = s.in;
-    OverworldGenerator generator(s.seed);
+    NoiseGenerator generator(s.seed);
     const auto work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
     const u32 kinds = in.num<u32>();
@@ -425,7 +425,7 @@ TEST(WorldgenFeature, FeaturesPlacedAgainAndAgainAreVanillas) {
             Region region(*work, generator.world(), nine, cx - 1, cz - 1, 3, 3);
             region.begin(cx, cz);
             Decorator decorator(region, feature_work);
-            const Pos origin{cx * 16, Region::kMinY, cz * 16};
+            const Pos origin{cx * 16, region.min_y(), cz * 16};
             FeatureRandom random{XoroshiroRandom{u64{0}, u64{0}}};
             const i64 decoration_seed = random.set_decoration_seed(generator.world().seed(), origin.x, origin.z);
             for (u32 placed = in.num<u32>(); placed; --placed) {

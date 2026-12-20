@@ -164,7 +164,7 @@ void place_shipwreck(Placing& p, const Piece& piece, bool beached, const world::
         } else {
             const Pos size = template_size(tmpl);
             const u32 type = beached ? hm::kWorldSurfaceWg : hm::kOceanFloorWg;
-            i32 lowest = Region::kMinY + Region::kHeight, mean = 0;
+            i32 lowest = region.min_y() + region.world_height(), mean = 0;
             if (size.x * size.z == 0) {
                 mean = region.height(type, at.x, at.z);
             } else {
@@ -213,7 +213,7 @@ TemplateSettings ocean_ruin_settings(u32 rotation, float integrity, bool cold) {
 // multiplier is 0 until a world is old or hard).
 void add_drowned(Placing& p, Pos at) {
     Region& region = p.region;
-    XoroshiroRandom& random = region.random();
+    WorldRandom& random = region.random();
     finalize_mob(random);
     random.next_float();  // (canPickUpLoot)
     const bool baby = random.next_float() < 0.05f;
@@ -285,7 +285,7 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
             for (;; --floor) {
                 const u16 state = region.block(x, floor, z);
                 const bool open = world::is_air(state) || in_state_set(ft::kSetHoldsWater, state) || in(st::kSetIce, state);
-                if (!open || floor <= Region::kMinY + 1) break;
+                if (!open || floor <= region.min_y() + 1) break;
             }
             lowest = std::min(lowest, floor);
             if (floor < top - 2) ++area;
@@ -302,7 +302,7 @@ void place_ocean_ruin(Placing& p, const Piece& piece, bool cold) {
                                p.random.next_long());
         } else if (word == "drowned") {
             add_drowned(p, marker);
-            region.set_block(marker.x, marker.y, marker.z, marker.y > settings::kSeaLevel ? ps::kAir : ps::kWater, 2);
+            region.set_block(marker.x, marker.y, marker.z, marker.y > region.world().sea_level() ? ps::kAir : ps::kWater, 2);
         }
     });
 }
@@ -346,7 +346,7 @@ void mansion_marker(Placing& p, u32 rotation, Pos at, std::string_view word) {
         if (region.block_entity(at.x, at.y, at.z)) set_chest_loot(region, at, st::loot::kWoodlandMansion, p.random.next_long());
         return;
     }
-    XoroshiroRandom& source = region.random();
+    WorldRandom& source = region.random();
     const auto mob = [&](std::string_view id) {
         add_mob(region, id, at);
         finalize_mob(source);
@@ -652,7 +652,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     const u8 heightmap = ocean ? wg::kOceanFloorWg : wg::kWorldSurfaceWg;
     const i32 surface = base_height(ctx.world, ctx.column, mid_x, mid_z, heightmap) - 1;
     // findSuitableY
-    const i32 span = box.y1 - box.y0 + 1, lowest = settings::kMinY + 15;
+    const i32 span = box.y1 - box.y0 + 1, lowest = ctx.world.level_min_y() + 15;
     const auto between = [&](i32 low, i32 high) { return random.next_int(high - low + 1) + low; };  // Mth.randomBetweenInclusive
     const auto within = [&](i32 preferred, i32 most) {
         return preferred < most ? between(preferred, most) : most;
@@ -674,7 +674,7 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
         case Placement::kPartlyBuried: y = surface - span + between(2, 8); break;
         default: break;
     }
-    static thread_local u16 columns[4][settings::kHeight];
+    static thread_local u16 columns[4][settings::kMaxLevelHeight];  // (a NoiseColumn: the generator's own height)
     base_column(ctx.world, ctx.column, box.x0, box.z0, columns[0]);
     base_column(ctx.world, ctx.column, box.x1, box.z0, columns[1]);
     base_column(ctx.world, ctx.column, box.x0, box.z1, columns[2]);
@@ -682,8 +682,8 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
     for (; y > lowest; --y) {
         i32 on_ground = 0;
         for (const auto& column : columns) {
-            const u32 up = static_cast<u32>(y - settings::kMinY);
-            const u16 state = up < static_cast<u32>(settings::kHeight) ? column[up] : world::kAir;
+            const u32 up = static_cast<u32>(y - ctx.world.min_y());
+            const u16 state = up < static_cast<u32>(ctx.world.height()) ? column[up] : world::kAir;
             on_ground += (wg::kHeightmaps[state] & heightmap) != 0;
         }
         if (on_ground >= 3) break;
@@ -717,7 +717,8 @@ bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random) 
 bool start_mansion(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 x = ctx.cx * 16 + 7, z = ctx.cz * 16 + 7;
     const u64* biomes = ctx.placements.biomes(structure);
-    if (!ctx.climate.could_exist_in_column(biomes, x, z, settings::kMinY - 1, settings::kMinY + settings::kHeight - 1))
+    if (!ctx.climate.could_exist_in_column(biomes, x, z, ctx.world.level_min_y() - 1,
+                                           ctx.world.level_min_y() + ctx.world.level_height() - 1))
         return false;
     const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
     // Structure.getLowestYIn5by5Box
@@ -754,7 +755,7 @@ void after_mansion(Region& region, const References::Of& of) {
             bool inside = false;  // PiecesContainer.isInsidePiece
             for (u32 i = 0; i < of.start->pieces && !inside; ++i) inside = pieces[i].box.contains(x, floor, z);
             if (!inside) continue;
-            for (i32 y = floor - 1; y > Region::kMinY; --y) {
+            for (i32 y = floor - 1; y > region.min_y(); --y) {
                 const u16 state = region.block(x, y, z);
                 if (!world::is_air(state) && !in_state_set(ft::kSetLiquid, state)) break;
                 region.set_block(x, y, z, ps::kCobblestone, 2);

@@ -68,11 +68,11 @@ void put(std::vector<u8>& out, T value) {
 
 using At = std::pair<i32, i32>;
 
-void put_ticks(std::vector<u8>& out, const world::GenChunk& c, const std::vector<world::SavedTick>& ticks) {
+void put_ticks(std::vector<u8>& out, const world::GenChunk& c, const std::vector<world::SavedTick>& ticks, i32 min_y) {
     put(out, static_cast<u32>(ticks.size()));
     for (const world::SavedTick& t : ticks) {
         put(out, t.type);
-        const i32 fields[5] = {c.x * 16 + t.x, static_cast<i32>(t.y) + Region::kMinY, c.z * 16 + t.z, t.delay, t.priority};
+        const i32 fields[5] = {c.x * 16 + t.x, static_cast<i32>(t.y) + min_y, c.z * 16 + t.z, t.delay, t.priority};
         put(out, fields, 5);
     }
 }
@@ -126,7 +126,15 @@ int main(int argc, char** argv) {
         }
     }
 
-    OverworldGenerator generator(seed, structures ? ~u64{0} : 0);
+    // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
+    u32 preset = settings::preset::kOverworld;
+    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == settings::preset::kCount) {
+        std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
+        return 2;
+    }
+    NoiseGenerator generator(seed, structures ? ~u64{0} : 0, preset);
+    const i32 min_y = generator.world().level_min_y();
+    const u32 sections = generator.world().level_sections();
     // What starts in a square of chunks, made when a chunk within reach of it is first named.
     std::map<At, std::unique_ptr<world::GenStarts>> squares;
     const auto around_of = [&](i32 x, i32 z) {
@@ -222,29 +230,29 @@ int main(int argc, char** argv) {
     const u64 counted[6] = {counts.far_reads, counts.refused_writes, counts.far_marks,
                             counts.far_ticks, counts.outside_height, counts.unported_shapes};
     put(out, counted, 6);
-    std::vector<u16> blocks(usize{Terrain::kSections} * 4096);
+    std::vector<u16> blocks(usize{sections} * 4096);
     namespace hm = world::heightmap;
     for (const auto& [at, chunk] : chunks) {
         const world::GenChunk& c = *chunk;
         const i32 place[2] = {c.x, c.z};
         put(out, place, 2);
         put(out, static_cast<u8>(c.decorated));
-        for (u32 s = 0; s < Terrain::kSections; ++s)
+        for (u32 s = 0; s < sections; ++s)
             for (u32 b = 0; b < 4096; ++b) blocks[usize{s} * 4096 + b] = static_cast<u16>(c.sections[s].get(b));
         world::deflate_bytes({reinterpret_cast<const u8*>(blocks.data()), blocks.size() * 2}, packed);
         put(out, static_cast<u32>(packed.size()));
         put(out, packed.data(), packed.size());
         for (const u32 map : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
-            for (u32 column = 0; column < 256; ++column) put(out, static_cast<i32>(c.height[map][column] + Region::kMinY));
+            for (u32 column = 0; column < 256; ++column) put(out, static_cast<i32>(c.height[map][column] + min_y));
         std::vector<u32> marks = c.marks;
         std::stable_sort(marks.begin(), marks.end(), [](u32 a, u32 b) { return a >> 12 < b >> 12; });
         put(out, static_cast<u32>(marks.size()));
         put(out, marks.data(), marks.size());
-        put_ticks(out, c, c.block_ticks);
-        put_ticks(out, c, c.fluid_ticks);
+        put_ticks(out, c, c.block_ticks, min_y);
+        put_ticks(out, c, c.fluid_ticks, min_y);
         put(out, static_cast<u32>(c.block_entities.size()));
         for (const world::GenBlockEntity& e : c.block_entities) {
-            const i32 where[3] = {c.x * 16 + static_cast<i32>(e.at & 15), static_cast<i32>(e.at >> 8) + Region::kMinY,
+            const i32 where[3] = {c.x * 16 + static_cast<i32>(e.at & 15), static_cast<i32>(e.at >> 8) + min_y,
                                   c.z * 16 + static_cast<i32>(e.at >> 4 & 15)};
             put(out, where, 3);
             put(out, e.len);

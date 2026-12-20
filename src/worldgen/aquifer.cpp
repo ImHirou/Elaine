@@ -3,6 +3,8 @@
 
 #include <limits>
 
+#include "worldgen/terrain.hpp"
+
 namespace worldgen {
 
 namespace wg = proto::gen::worldgen;
@@ -40,13 +42,18 @@ double map(double value, double from_min, double from_max, double to_min, double
 
 }  // namespace
 
-Aquifer::Aquifer(Sampler& sampler, const XoroshiroPositional& random, const Volume& volume, i32 sea_level, u16 water, u16 lava)
+Aquifer::Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume)
     : sampler_(sampler),
-      random_(random),
-      sea_level_(sea_level),
-      lava_below_(std::min(-54, sea_level)),
-      water_(water),
-      lava_(lava) {
+      random_(world.aquifer_random()),
+      sea_level_(world.sea_level()),
+      lava_below_(std::min(-54, world.sea_level())),
+      water_(world.default_fluid()),
+      lava_(wg::kLava) {
+    if (!world.preset().aquifers) {
+        // Aquifer.createDisabled: every open place is above what a cell would be asked for.
+        skip_above_y_ = std::numeric_limits<i32>::min();
+        return;
+    }
     const i32 max_x = volume.min_x + volume.size_x * volume.step_x - 1, max_y = volume.min_y + volume.size_y * volume.step_y - 1;
     const i32 max_z = volume.min_z + volume.size_z * volume.step_z - 1;
     min_gx_ = grid_xz(volume.min_x - 5);

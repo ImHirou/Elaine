@@ -54,6 +54,14 @@ constexpr unsigned char kTerrain[] = {
 constexpr unsigned char kSpawn[] = {
 #embed "data/worldgen_spawn.bin"
 };
+constexpr unsigned char kDimensions[] = {
+#embed "data/worldgen_dimensions.bin"
+};
+
+// The overworld's heights, which most of the scripts are of.
+constexpr const settings::Preset& kOverworld = settings::kPresets[settings::preset::kOverworld];
+constexpr i32 kMinY = kOverworld.min_y, kHeight = kOverworld.height;
+constexpr u32 kSections = static_cast<u32>(kHeight) / 16;
 
 // A script being read.
 struct In {
@@ -311,7 +319,10 @@ TEST(Worldgen, NoisesAreWhatTheSeedMakesThem) {
     const i64 seed = in.i64_();
     const Noises noises(seed);
     const u32 count = in.num<u32>();
-    ASSERT_EQ(count, wg::noise::kCount + 3);
+    // (All but the nether's two, which a world of the overworld's kind never makes: the dimensions' script has those.)
+    u32 named = 3;
+    for (const wg::Noise& n : wg::kNoises) named += n.legacy_nether == 0;
+    ASSERT_EQ(count, named);
     u32 layers = 0, points = 0, cells = 0;
     for (u32 n = 0; n < count; ++n) {
         const std::string name = in.str();
@@ -464,7 +475,7 @@ TEST(Worldgen, BiomesOfAChunkAreVanillas) {
     for (u32 c = 0; c < chunks; ++c) {
         const i32 cx = in.i32_(), cz = in.i32_();
         sampler.reset();  // (a chunk's biomes have a context of their own)
-        fill_biomes(sampler, cx, cz, min_y, sections, got.data());
+        fill_biomes(sampler, kOverworld, cx, cz, min_y, sections, got.data());
         for (u32 s = 0; s < sections; ++s)
             for (u32 x = 0; x < 4; ++x)
                 for (u32 y = 0; y < 4; ++y)
@@ -490,8 +501,9 @@ constexpr u64 kFnv = 0xcbf29ce484222325ull;
 // A stage of the script against the chunk as it stands. The script has a few chunks whole - there
 // a difference is told block by block - and of the rest a hash of each part.
 void expect_stage(In& in, const Terrain& t, bool whole, const std::string& what) {
+    const u32 block_count = t.sections * 4096;
     u64 blocks = kFnv;
-    for (const u16 state : t.blocks) blocks = fnv(blocks, state);
+    for (u32 i = 0; i < block_count; ++i) blocks = fnv(blocks, t.blocks[i]);
     const u64 want_blocks = in.num<u64>();
     u64 heights = kFnv;
     for (const i32* map : {t.world_surface_wg, t.ocean_floor_wg})
@@ -506,7 +518,7 @@ void expect_stage(In& in, const Terrain& t, bool whole, const std::string& what)
     EXPECT_EQ(heights, in.num<u64>()) << what << ": the heightmaps";
     // The marks, section by section and in each in the order they were made.
     std::vector<u32> made;
-    for (u32 s = 0; s < Terrain::kSections; ++s)
+    for (u32 s = 0; s < t.sections; ++s)
         for (const u16 mark : t.post_process[s]) made.push_back(s << 12 | mark);
     const u32 count = in.num<u32>();
     EXPECT_EQ(made.size(), count) << what << ": how many blocks are marked to be let flow";
@@ -525,13 +537,13 @@ void expect_stage(In& in, const Terrain& t, bool whole, const std::string& what)
         std::vector<u8> raw;
         ASSERT_TRUE(world::inflate_zlib({in.p, packed}, raw));
         in.p += packed;
-        ASSERT_EQ(raw.size(), sizeof t.blocks);
+        ASSERT_EQ(raw.size(), block_count * sizeof(u16));
         u32 differ = 0;
-        for (u32 i = 0; i < std::size(t.blocks); ++i) {
+        for (u32 i = 0; i < block_count; ++i) {
             const u16 want = load_le<u16>(raw.data() + 2 * i);
             if (t.blocks[i] == want) continue;
             if (++differ <= 8)
-                ADD_FAILURE() << what << ": block " << (i & 15) << ", " << static_cast<i32>(i >> 8) + settings::kMinY << ", "
+                ADD_FAILURE() << what << ": block " << (i & 15) << ", " << static_cast<i32>(i >> 8) + t.min_y << ", "
                               << (i >> 4 & 15) << " is " << world::block_name(world::block_of(t.blocks[i])) << " (state "
                               << t.blocks[i] << "), vanilla's is " << world::block_name(world::block_of(want)) << " (state "
                               << want << ")";
@@ -541,42 +553,64 @@ void expect_stage(In& in, const Terrain& t, bool whole, const std::string& what)
     EXPECT_EQ(blocks, want_blocks) << what << ": the blocks";
 }
 
+// What a script of terrain was found to hold.
+struct TerrainScript {
+    u32 chunks = 0, whole = 0, carved = 0;
+    u64 seen[2] = {0, 0};  // the biomes that stood in its chunks
+};
+
 // Whole chunks, step by step as vanilla's `terrain` status makes them: after the density and the
 // aquifers have said what every block is (doFill), after the material rule has made the surface
 // of it (buildSurface), and after the carvers (generateCarvers) - of those also what they marked.
-// The script has a chunk for every biome of the overworld.
-TEST(Worldgen, TerrainOfAChunkIsVanillas) {
-    In in(kTerrain);
-    in.magic("WGTERR03");
-    const Overworld world(in.i64_());
+// `with_biomes`: each chunk's biomes come first, a byte a cell.
+void expect_terrain(In& in, const NoiseWorld& world, bool with_biomes, TerrainScript& script) {
+    std::vector<u32> biome;  // the script's biomes as network ids
+    if (with_biomes)
+        for (u32 n = in.num<u32>(), i = 0; i < n; ++i) {
+            const std::string name = in.str();
+            biome.push_back(world::find_biome(name));
+            ASSERT_NE(biome.back(), world::kNoId) << name;
+        }
     const u32 chunks = in.num<u32>(), stages = in.num<u32>();
     ASSERT_EQ(stages, 3u);
+    script.chunks = chunks;
     Sampler sampler(world.noises()), climate(world.noises()), uncached(world.noises(), false);
     const auto terrain = std::make_unique<Terrain>();
     const auto grid = std::make_unique<BiomeGrid>();
     const auto mask = std::make_unique<CarvingMask>();
-    std::vector<u16> own(Terrain::kSections * 64);
-    u64 seen[2] = {0, 0};
-    u32 whole = 0, carved = 0;
+    const u32 sections = world.level_sections();
+    std::vector<u16> own(sections * 64);
     for (u32 c = 0; c < chunks; ++c) {
         const i32 cx = in.i32_(), cz = in.i32_();
         const bool all = in.u8_() != 0;
-        whole += all;
-        const std::string where = "chunk " + std::to_string(cx) + ", " + std::to_string(cz);
-        terrain->begin(cx, cz);
+        script.whole += all;
+        const std::string where = std::string(world.preset().name) + ", chunk " + std::to_string(cx) + ", " + std::to_string(cz);
+        terrain->begin(world, cx, cz);
         climate.reset();
-        fill_biome_grid(climate, cx, cz, settings::kMinY, Terrain::kSections, *grid, own.data());
-        seen[0] |= grid->present[0];
-        seen[1] |= grid->present[1];
+        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), sections, *grid, own.data());
+        script.seen[0] |= grid->present[0];
+        script.seen[1] |= grid->present[1];
+        if (with_biomes) {
+            ASSERT_EQ(in.i32_(), world.level_min_y()) << where;
+            ASSERT_EQ(in.num<u32>(), sections) << where;
+            for (u32 s = 0; s < sections; ++s)
+                for (u32 x = 0; x < 4; ++x)
+                    for (u32 y = 0; y < 4; ++y)
+                        for (u32 z = 0; z < 4; ++z) {
+                            const u32 want = biome[in.u8_()], got = own[s * 64 + (y << 4 | z << 2 | x)];
+                            ASSERT_EQ(got, want) << where << ", section " << s << ", cell " << x << ", " << y << ", " << z << ": "
+                                                 << world::biome_name(got) << ", vanilla's is " << world::biome_name(want);
+                        }
+        }
         NoiseChunk chunk(world, sampler, cx, cz);
         fill_from_noise(chunk, *terrain);
         expect_stage(in, *terrain, all, where + " after doFill");
         build_surface(world, chunk, *grid, *terrain);
         expect_stage(in, *terrain, all, where + " after buildSurface");
 
-        mark_carved(world.seed(), cx, cz, *mask);
+        mark_carved(world, cx, cz, *mask);
         u32 bits = 0, last_word = 0;
-        for (u32 i = 0; i < std::size(mask->words); ++i) {
+        for (u32 i = 0; i < static_cast<u32>(mask->bits + 63) / 64; ++i) {
             bits += static_cast<u32>(std::popcount(mask->words[i]));
             if (mask->words[i]) last_word = i + 1;
         }
@@ -585,28 +619,65 @@ TEST(Worldgen, TerrainOfAChunkIsVanillas) {
             hash = fnv(fnv(hash, static_cast<u32>(mask->words[i])), static_cast<u32>(mask->words[i] >> 32));
         EXPECT_EQ(bits, in.num<u32>()) << where << ": how many blocks the carvers mark";
         EXPECT_EQ(hash, in.num<u64>()) << where << ": which blocks the carvers mark";
-        carved += bits != 0;
+        script.carved += bits != 0;
         // Which of two biomes that are exactly as near a block has is the one vanilla's thread found
         // last, and the script's thread had asked this before it came to the blocks: the biome of
         // each of the 289 chunks around (generateCarvers, where there is no region of chunks to
         // remember them in).
-        CarverBiomes carver_biomes{uncached};
+        CarverBiomes carver_biomes{uncached, world.preset()};
         for (i32 dx = -8; dx <= 8; ++dx)
             for (i32 dz = -8; dz <= 8; ++dz) carver_biomes.at({(cx + dx) * 4, 0, (cz + dz) * 4});
         if (!mask->empty()) apply_carving_mask(world, chunk, carver_biomes, *mask, *terrain);
         expect_stage(in, *terrain, all, where + " after generateCarvers");
         if (::testing::Test::HasFailure()) return;  // (one chunk's differences say enough)
     }
+}
+
+// The script has a chunk for every biome of the overworld.
+TEST(Worldgen, TerrainOfAChunkIsVanillas) {
+    In in(kTerrain);
+    in.magic("WGTERR03");
+    const NoiseWorld world(in.i64_());
+    TerrainScript script;
+    expect_terrain(in, world, false, script);
+    if (::testing::Test::HasFailure()) return;
     EXPECT_EQ(in.p, in.end) << "the script was not read to its end";
-    EXPECT_GE(chunks, 60u);
-    EXPECT_EQ(whole, 4u);
-    EXPECT_GE(carved, chunks / 2) << "the carvers came to few of the chunks";
+    EXPECT_GE(script.chunks, 60u);
+    EXPECT_EQ(script.whole, 4u);
+    EXPECT_GE(script.carved, script.chunks / 2) << "the carvers came to few of the chunks";
     // Every biome the overworld's climate can give stood in one of them.
-    u64 possible[2] = {0, 0};
-    for (const proto::gen::worldgen::ClimateNode& n : proto::gen::worldgen::kClimate)
-        if (n.children == 0) possible[n.first >> 6] |= 1ull << (n.first & 63);
-    EXPECT_EQ(seen[0] & possible[0], possible[0]);
-    EXPECT_EQ(seen[1] & possible[1], possible[1]);
+    EXPECT_EQ(script.seen[0] & kOverworld.biomes[0], kOverworld.biomes[0]);
+    EXPECT_EQ(script.seen[1] & kOverworld.biomes[1], kOverworld.biomes[1]);
+}
+
+// The nether and the end, the same way - each chunk with its biomes too: the nether's climate of
+// two noises that are seeded as no other is, the end's rings around its middle. One generator
+// makes all three, by its preset.
+TEST(Worldgen, TerrainOfTheNetherAndTheEndIsVanillas) {
+    In in(kDimensions);
+    in.magic("WGDIMS01");
+    const u32 presets = in.num<u32>();
+    ASSERT_EQ(presets, 2u);
+    for (u32 p = 0; p < presets; ++p) {
+        const std::string name = in.str();
+        u32 preset = 0;
+        while (preset < settings::preset::kCount && settings::kPresets[preset].name != name) ++preset;
+        ASSERT_LT(preset, settings::preset::kCount) << name;
+        const NoiseWorld world(in.i64_(), preset);
+        TerrainScript script;
+        expect_terrain(in, world, true, script);
+        if (::testing::Test::HasFailure()) return;
+        EXPECT_GE(script.chunks, 28u) << name;
+        EXPECT_EQ(script.whole, 4u) << name;
+        // (The end has no carver.)
+        if (world.preset().carvers != 0) {
+            EXPECT_GE(script.carved, script.chunks / 2) << name << ": the carvers came to few of the chunks";
+        }
+        const u64* possible = world.preset().biomes;
+        EXPECT_EQ(script.seen[0] & possible[0], possible[0]) << name;
+        EXPECT_EQ(script.seen[1] & possible[1], possible[1]) << name;
+    }
+    EXPECT_EQ(in.p, in.end) << "the script was not read to its end";
 }
 
 // Where a world begins: the block NoiseSpawnFinder picks, for a handful of seeds.
@@ -636,20 +707,20 @@ TEST(Worldgen, AWorldBeginsWhereVanillasDoes) {
 TEST(Worldgen, BiomeGridIsWhatTheNeighboursAreFilledWith) {
     In in(kTerrain);
     in.magic("WGTERR03");
-    const Overworld world(in.i64_());
+    const NoiseWorld world(in.i64_());
     Sampler sampler(world.noises());
     const auto grid = std::make_unique<BiomeGrid>();
-    const u32 sections = Terrain::kSections;
+    const u32 sections = kSections;
     std::vector<u16> own(sections * 64), theirs(sections * 64);
     LegacyRandom script(20261124);
     for (u32 c = 0; c < 24; ++c) {
         const i32 cx = script.next_int(4000) - 2000, cz = script.next_int(4000) - 2000;
         sampler.reset();
-        fill_biome_grid(sampler, cx, cz, settings::kMinY, sections, *grid, own.data());
+        fill_biome_grid(sampler, kOverworld, cx, cz, kMinY, sections, *grid, own.data());
         for (i32 nx = -1; nx <= 1; ++nx)
             for (i32 nz = -1; nz <= 1; ++nz) {
                 sampler.reset();
-                fill_biomes(sampler, cx + nx, cz + nz, settings::kMinY, sections, theirs.data());
+                fill_biomes(sampler, kOverworld, cx + nx, cz + nz, kMinY, sections, theirs.data());
                 if (nx == 0 && nz == 0) {
                     EXPECT_EQ(own, theirs) << "chunk " << cx << ", " << cz;
                 }
@@ -661,7 +732,7 @@ TEST(Worldgen, BiomeGridIsWhatTheNeighboursAreFilledWith) {
                             const u16 want = theirs[static_cast<u32>(qy >> 2) * 64 + (static_cast<u32>(qy & 3) << 4 |
                                                                                       static_cast<u32>(qz & 3) << 2 |
                                                                                       static_cast<u32>(qx & 3))];
-                            differ += grid->at(cx * 4 + qx, (settings::kMinY >> 2) + qy, cz * 4 + qz) != want;
+                            differ += grid->at(cx * 4 + qx, (kMinY >> 2) + qy, cz * 4 + qz) != want;
                         }
                     }
                 EXPECT_EQ(differ, 0u) << "chunk " << cx << ", " << cz << ": cells of the neighbour " << nx << ", " << nz;
@@ -681,26 +752,26 @@ TEST(Worldgen, GeneratorHandsAWorkerItsChunk) {
     // The chunk as the steps above make it - a thread that begins a chunk has searched for no biome.
     u64 want_blocks = kFnv;
     {
-        const Overworld world(seed);
+        const NoiseWorld world(seed);
         Sampler sampler(world.noises()), climate(world.noises()), uncached(world.noises(), false);
         const auto terrain = std::make_unique<Terrain>();
         const auto grid = std::make_unique<BiomeGrid>();
         const auto mask = std::make_unique<CarvingMask>();
-        std::vector<u16> own(Terrain::kSections * 64);
-        terrain->begin(cx, cz);
-        fill_biome_grid(climate, cx, cz, settings::kMinY, Terrain::kSections, *grid, own.data());
+        std::vector<u16> own(kSections * 64);
+        terrain->begin(world, cx, cz);
+        fill_biome_grid(climate, kOverworld, cx, cz, kMinY, kSections, *grid, own.data());
         NoiseChunk chunk(world, sampler, cx, cz);
         fill_from_noise(chunk, *terrain);
         build_surface(world, chunk, *grid, *terrain);
-        CarverBiomes carver_biomes{uncached};
+        CarverBiomes carver_biomes{uncached, kOverworld};
         carve(world, chunk, carver_biomes, *mask, *terrain);
         for (const u16 state : terrain->blocks) want_blocks = fnv(want_blocks, state);
     }
 
-    OverworldGenerator generator(seed);
+    NoiseGenerator generator(seed);
     EXPECT_FALSE(generator.is_flat());
     EXPECT_EQ(generator.sea_level(), 63);
-    const world::Layout layout{settings::kMinY, settings::kMinY >> 4, Terrain::kSections, true};
+    const world::Layout layout{kMinY, kMinY >> 4, kSections, true};
     // A chunk of this generator is made in stages: what a worker has of it before they are run
     // says so, and then takes the blocks as they come - here from the first stage alone.
     EXPECT_TRUE(generator.staged());
@@ -715,14 +786,14 @@ TEST(Worldgen, GeneratorHandsAWorkerItsChunk) {
     EXPECT_FALSE(made.unmade);
     // Its blocks are vanilla's (the hash the script has of them).
     u64 blocks = kFnv;
-    for (u32 si = 0; si < Terrain::kSections; ++si)
+    for (u32 si = 0; si < kSections; ++si)
         for (u32 i = 0; i < 4096; ++i) blocks = fnv(blocks, made.chunk.sections[si].get(i));
     EXPECT_EQ(blocks, want_blocks);
     // ...and its biomes those of the cells, a section's palette in the order vanilla comes to them.
     Sampler sampler(generator.world().noises());
-    std::vector<u16> biome(Terrain::kSections * 64);
-    fill_biomes(sampler, cx, cz, settings::kMinY, Terrain::kSections, biome.data());
-    for (u32 si = 0; si < Terrain::kSections; ++si) {
+    std::vector<u16> biome(kSections * 64);
+    fill_biomes(sampler, kOverworld, cx, cz, kMinY, kSections, biome.data());
+    for (u32 si = 0; si < kSections; ++si) {
         const world::BiomeSection* b = made.chunk.biomes && made.chunk.biomes[si].count ? &made.chunk.biomes[si] : nullptr;
         u16 first[64];
         u32 kinds = 0;
@@ -753,15 +824,15 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     in.num<u32>();
     in.num<u32>();
     const i32 cx = in.i32_(), cz = in.i32_();
-    OverworldGenerator generator(seed);
+    NoiseGenerator generator(seed);
     world::GenChunk made;
     generator.make_base(cx, cz, world::GenAround{}, made);
     EXPECT_EQ(made.x, cx);
     EXPECT_EQ(made.z, cz);
-    EXPECT_EQ(made.sections_count, Terrain::kSections);
+    EXPECT_EQ(made.sections_count, kSections);
     EXPECT_FALSE(made.decorated);
     const auto block = [&](u32 x, i32 y, u32 z) {
-        const u32 from_bottom = static_cast<u32>(y - settings::kMinY);
+        const u32 from_bottom = static_cast<u32>(y - kMinY);
         return made.sections[from_bottom >> 4].get(x, from_bottom & 15, z);
     };
     namespace hm = world::heightmap;
@@ -770,9 +841,9 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     for (u32 z = 0; z < 16; ++z)
         for (u32 x = 0; x < 16; ++x) {
             for (const u32 type : kept) {
-                i32 y = settings::kMinY + settings::kHeight - 1;
-                while (y >= settings::kMinY && !(wg::kHeightmaps[block(x, y, z)] >> type & 1)) --y;
-                differ += made.height[type][x + z * 16] != y + 1 - settings::kMinY;
+                i32 y = kMinY + kHeight - 1;
+                while (y >= kMinY && !(wg::kHeightmaps[block(x, y, z)] >> type & 1)) --y;
+                differ += made.height[type][x + z * 16] != y + 1 - kMinY;
             }
             // The two the terrain was made by are still there, and never above the ones that count more.
             EXPECT_LE(made.height[hm::kOceanFloorWg][x + z * 16], made.height[hm::kWorldSurfaceWg][x + z * 16]);
@@ -784,7 +855,7 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
 
     // Finished, it is the chunk a worker hands on: the same blocks, its marks section by section.
     u64 blocks = kFnv;
-    for (u32 si = 0; si < Terrain::kSections; ++si)
+    for (u32 si = 0; si < kSections; ++si)
         for (u32 i = 0; i < 4096; ++i) blocks = fnv(blocks, made.sections[si].get(i));
     std::vector<u32> marks = made.marks;
     std::stable_sort(marks.begin(), marks.end(), [](u32 a, u32 b) { return a >> 12 < b >> 12; });
@@ -807,7 +878,7 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     world::LoadedChunk out;
     out.chunk.x = cx;
     out.chunk.z = cz;
-    out.chunk.sections_count = static_cast<u8>(Terrain::kSections);
+    out.chunk.sections_count = static_cast<u8>(kSections);
     out.chunk.keep = {sizeof imported, imported};
     world::finish_chunk(made, out);
     {
@@ -827,7 +898,7 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     EXPECT_EQ(load_le<u32>(handed_on.data() + 12), sizeof tag);
     EXPECT_EQ(std::memcmp(handed_on.data() + 16, tag, sizeof tag), 0);
     u64 handed = kFnv;
-    for (u32 si = 0; si < Terrain::kSections; ++si)
+    for (u32 si = 0; si < kSections; ++si)
         for (u32 i = 0; i < 4096; ++i) handed = fnv(handed, out.chunk.sections[si].get(i));
     EXPECT_EQ(handed, blocks);
     ASSERT_EQ(out.chunk.post_process.len, marks.size() * 4);

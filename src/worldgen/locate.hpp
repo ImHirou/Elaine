@@ -4,7 +4,7 @@
 //
 // The answer is a function of the seed and the place asked from. Vanilla finds it on the server's
 // own thread, and the server stands still meanwhile - for seconds, where the structure is rare.
-// Here a search is a record that is taken a step at a time (OverworldGenerator::locate), each step
+// Here a search is a record that is taken a step at a time (NoiseGenerator::locate), each step
 // a task of its own on a worker: the rings of the strongholds, then one square ring of the spread
 // sets a step, as vanilla goes through them.
 //

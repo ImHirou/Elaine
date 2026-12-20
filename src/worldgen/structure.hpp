@@ -51,11 +51,12 @@ u64 ported_structures();
 // begins at the leaf the search before found (in vanilla, at whatever its thread searched last:
 // a chunk here begins with none).
 struct StartClimate {
-    Sampler& sampler;  // begun anew for the chunk
+    Sampler& sampler;                            // begun anew for the chunk
+    const proto::gen::worldgen::Preset& preset;  // the world's: whose functions, and which source of biomes
     i32 last = kNoLeaf;
 
-    // BiomeResolver.getNoiseBiome (MultiNoiseBiomeSource.createResolver): the biome of a quart
-    // cell, its climate asked at the one point.
+    // BiomeResolver.getNoiseBiome (BiomeSource.createResolver): the biome of a quart cell, its
+    // climate asked at the one point.
     u16 biome(i32 qx, i32 qy, i32 qz);
     // Structure.GenerationContext.couldStructureExistInColumn: whether a cell of the column at
     // (x, z), from min_y up to max_y (blocks), has one of `biomes` - the column's climate asked as
@@ -80,7 +81,7 @@ class StructurePlacements {
     // `enabled`: a bit a structure (proto::gen::worldgen::structure::kStructures). A structure that
     // is not enabled is in the world as one whose biomes a data pack emptied: it never starts, and
     // a set none of whose structures can start anywhere is none of the world's.
-    StructurePlacements(const Overworld& world, u64 enabled);
+    StructurePlacements(const NoiseWorld& world, u64 enabled);
 
     u64 enabled() const { return enabled_; }
     bool any() const { return possible_ != 0; }
@@ -109,7 +110,7 @@ class StructurePlacements {
     };
     bool placement_chunk(u32 set, i32 cx, i32 cz, RingSearch& search) const;
 
-    const Overworld& world_;
+    const NoiseWorld& world_;
     u64 enabled_;
     u32 possible_ = 0;
     u32 ring_set_ = ~0u, ring_count_ = 0;

@@ -3015,7 +3015,7 @@ class Game {
     bool made_by_world_;                      // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
-    std::unique_ptr<worldgen::OverworldGenerator> noise_generator_;  // the overworld's terrain, of a world that has it
+    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;      // the overworld's terrain, of a world that has it
     std::unique_ptr<LiveFeatures, LiveFeaturesFree> live_features_;  // what a tree grows with, once one has (server/trees.cpp)
     world::ChunkGenerator& generator_;
     world::Dimension world_;

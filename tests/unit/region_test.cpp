@@ -16,8 +16,9 @@ namespace block = proto::gen::block;
 
 namespace {
 
-constexpr i32 kMinY = settings::kMinY;
-constexpr u32 kSections = Terrain::kSections;
+constexpr i32 kMinY = settings::kPresets[settings::preset::kOverworld].level_min_y;
+constexpr i32 kHeight = settings::kPresets[settings::preset::kOverworld].level_height;
+constexpr u32 kSections = static_cast<u32>(kHeight) / 16;
 
 // A chunk of stone up to `ground`, water from there to y 62, and a pocket of cave air low down.
 std::unique_ptr<world::GenChunk> chunk_at(i32 cx, i32 cz, i32 ground) {
@@ -54,7 +55,7 @@ struct Nine {
 };
 
 i32 counted(Region& r, u32 type, i32 x, i32 z) {
-    i32 y = kMinY + settings::kHeight - 1;
+    i32 y = kMinY + kHeight - 1;
     while (y >= kMinY && !(wg::kHeightmaps[r.block(x, y, z)] >> type & 1)) --y;
     return y + 1;
 }
@@ -62,7 +63,7 @@ i32 counted(Region& r, u32 type, i32 x, i32 z) {
 }  // namespace
 
 TEST(WorldgenRegion, ReadsWhatAProtoChunkAnswers) {
-    const Overworld world(1);
+    const NoiseWorld world(1);
     RegionWork work;
     Nine nine;
     Region r(work, world, nine.chunks, 10, -7, 3, 3);
@@ -72,7 +73,7 @@ TEST(WorldgenRegion, ReadsWhatAProtoChunkAnswers) {
     EXPECT_EQ(r.block(11 * 16 + 3, 100, -6 * 16 + 5), world::kAir);
     // Beyond the world's height: void air. In a section of air and cave air: air, whichever it is.
     EXPECT_EQ(r.block(11 * 16, kMinY - 1, -6 * 16), block::kVoidAir);
-    EXPECT_EQ(r.block(11 * 16, kMinY + settings::kHeight, -6 * 16), block::kVoidAir);
+    EXPECT_EQ(r.block(11 * 16, kMinY + kHeight, -6 * 16), block::kVoidAir);
     EXPECT_EQ(r.block(11 * 16, 200, -6 * 16), world::kAir);
     // The heightmaps are those of the blocks.
     EXPECT_EQ(r.height(hm::kOceanFloor, 11 * 16 + 3, -6 * 16 + 5), 44);      // (the fifth chunk: stone below 44)
@@ -93,7 +94,7 @@ TEST(WorldgenRegion, ReadsWhatAProtoChunkAnswers) {
 }
 
 TEST(WorldgenRegion, WritesMoveTheHeightmapsAChunkKeeps) {
-    const Overworld world(1);
+    const NoiseWorld world(1);
     RegionWork work;
     Nine nine;
     Region r(work, world, nine.chunks, 10, -7, 3, 3);
@@ -108,8 +109,8 @@ TEST(WorldgenRegion, WritesMoveTheHeightmapsAChunkKeeps) {
         // Many of them along a few columns and near their tops, where a heightmap has something to do.
         const i32 x = 10 * 16 + static_cast<i32>(rng() % 48), z = -7 * 16 + static_cast<i32>(rng() % 48);
         const i32 top = r.height(hm::kWorldSurface, x, z);
-        const i32 y = rng() % 4 ? std::clamp(top - 3 + static_cast<i32>(rng() % 6), kMinY, kMinY + settings::kHeight - 1)
-                                : kMinY + static_cast<i32>(rng() % static_cast<u32>(settings::kHeight));
+        const i32 y = rng() % 4 ? std::clamp(top - 3 + static_cast<i32>(rng() % 6), kMinY, kMinY + kHeight - 1)
+                                : kMinY + static_cast<i32>(rng() % static_cast<u32>(kHeight));
         const u16 state = kinds[rng() % std::size(kinds)];
         ASSERT_TRUE(r.set_block(x, y, z, state));
         if (n % 97 == 0)
@@ -128,14 +129,14 @@ TEST(WorldgenRegion, WritesMoveTheHeightmapsAChunkKeeps) {
     std::vector<u16> seen;
     for (i32 x = 10 * 16; x < 13 * 16; x += 5)
         for (i32 z = -7 * 16; z < -4 * 16; z += 3)
-            for (i32 y = kMinY; y < kMinY + settings::kHeight; ++y) seen.push_back(r.block(x, y, z));
+            for (i32 y = kMinY; y < kMinY + kHeight; ++y) seen.push_back(r.block(x, y, z));
     r.commit();
     Region again(work, world, nine.chunks, 10, -7, 3, 3);
     again.begin(11, -6);
     usize at = 0;
     for (i32 x = 10 * 16; x < 13 * 16; x += 5)
         for (i32 z = -7 * 16; z < -4 * 16; z += 3)
-            for (i32 y = kMinY; y < kMinY + settings::kHeight; ++y) ASSERT_EQ(again.block(x, y, z), seen[at++]);
+            for (i32 y = kMinY; y < kMinY + kHeight; ++y) ASSERT_EQ(again.block(x, y, z), seen[at++]);
     // A chunk's heightmaps, counted anew from its packed sections, are the ones that were kept.
     for (u32 slot = 0; slot < 9; ++slot) {
         world::GenChunk& c = *nine.chunks[slot];
@@ -149,7 +150,7 @@ TEST(WorldgenRegion, WritesMoveTheHeightmapsAChunkKeeps) {
 }
 
 TEST(WorldgenRegion, AirIntoNothingButAirIsNotSet) {
-    const Overworld world(1);
+    const NoiseWorld world(1);
     RegionWork work;
     Nine nine;
     Region r(work, world, nine.chunks, 10, -7, 3, 3);
@@ -171,7 +172,7 @@ TEST(WorldgenRegion, AirIntoNothingButAirIsNotSet) {
 }
 
 TEST(WorldgenRegion, MarksTicksAndBlockEntities) {
-    const Overworld world(1);
+    const NoiseWorld world(1);
     RegionWork work;
     Nine nine;
     Region r(work, world, nine.chunks, 10, -7, 3, 3);
@@ -249,7 +250,7 @@ TEST(WorldgenRegion, MarksTicksAndBlockEntities) {
 TEST(WorldgenRegion, AChunkIsDecoratedTheSameInAnyRectangle) {
     // The nine of a chunk inside an area of sixteen: what lies outside the nine is not there to
     // the chunk that is decorated, though the region holds it.
-    const Overworld world(1);
+    const NoiseWorld world(1);
     RegionWork work;
     Nine area(4);
     Region r(work, world, area.chunks, 10, -7, 4, 4);

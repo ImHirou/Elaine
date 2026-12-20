@@ -48,8 +48,8 @@ inline i32 first_occupied(StartContext& ctx, i32 x, i32 z, u8 heightmap) {
 
 // Structure.GenerationContext.couldValidBiomeExistOnTopOfChunkCenter
 inline bool could_exist_on_chunk_centre(StartContext& ctx, const u64* biomes) {
-    return ctx.climate.could_exist_in_column(biomes, ctx.cx * 16 + 8, ctx.cz * 16 + 8, settings::kMinY - 1,
-                                             settings::kMinY + settings::kHeight - 1);
+    return ctx.climate.could_exist_in_column(biomes, ctx.cx * 16 + 8, ctx.cz * 16 + 8, ctx.world.level_min_y() - 1,
+                                             ctx.world.level_min_y() + ctx.world.level_height() - 1);
 }
 
 // Structure.GenerationContext.isValidBiome: the biome of the cell the place is in.
@@ -104,10 +104,10 @@ struct Placing {
           work(thread),
           random(source),
           chunk{r.center_x() * 16,
-                Region::kMinY + 1,
+                region.min_y() + 1,
                 r.center_z() * 16,
                 r.center_x() * 16 + 15,
-                Region::kMinY + Region::kHeight - 1,
+                region.min_y() + region.world_height() - 1,
                 r.center_z() * 16 + 15},
           box(piece.box),
           orientation(piece.orientation),
@@ -241,7 +241,7 @@ struct Placing {
         Region::Pos at = world_pos(x, start_y, z);
         if (!chunk.contains(at.x, at.y, at.z)) return;
         for (;; --at.y) {
-            if (!replaceable_by_structures(region.block(at.x, at.y, at.z)) || at.y <= Region::kMinY + 1) return;
+            if (!replaceable_by_structures(region.block(at.x, at.y, at.z)) || at.y <= region.min_y() + 1) return;
             region.set_block(at.x, at.y, at.z, state, 2);
         }
     }
@@ -249,7 +249,7 @@ struct Placing {
     // lowest ground under any of it - in whichever chunk - the first time it is placed.
     bool update_height_position_to_lowest_ground_height(i32& height_position, i32 offset) {
         if (height_position >= 0) return true;
-        i32 lowest = Region::kMinY + Region::kHeight;
+        i32 lowest = region.min_y() + region.world_height();
         for (i32 z = box.z0; z <= box.z1; ++z)
             for (i32 x = box.x0; x <= box.x1; ++x) lowest = std::min(lowest, region.height(hm::kMotionBlockingNoLeaves, x, z));
         height_position = lowest;
@@ -292,7 +292,7 @@ void set_chest_loot(Region& region, Region::Pos at, std::string_view loot, i64 s
 // A mob a piece makes, as the tag it is to be made of; and what Mob.finalizeSpawn draws from the
 // region's source.
 void add_mob(Region& region, std::string_view id, Region::Pos at);
-void finalize_mob(XoroshiroRandom& region_random);
+void finalize_mob(WorldRandom& region_random);
 
 // What a note of a piece is kept under (world::GenNote): the start, and which of its pieces.
 inline world::GenNote note_key(const Start& start, u32 piece) {

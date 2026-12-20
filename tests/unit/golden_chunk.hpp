@@ -16,10 +16,11 @@
 
 // A chunk as the script has it (WorldgenFeatures.chunkState): its blocks, the four heightmaps it
 // keeps, its marks section by section - each as one number - and how many ticks and block entities.
+// `min_y`: the lowest block of the chunk's dimension (the overworld's, where nothing is said).
 template <class In>
-void expect_chunk(In& in, const world::GenChunk& c, const std::string& name) {
+void expect_chunk(In& in, const world::GenChunk& c, const std::string& name,
+                  i32 min_y = worldgen::settings::kPresets[worldgen::settings::preset::kOverworld].level_min_y) {
     namespace hm = world::heightmap;
-    using worldgen::Region;
     constexpr u64 kFnv = 0xcbf29ce484222325ull;
     const auto fnv = [](u64 h, u32 v) {
         for (u32 i = 0; i < 4; ++i) h = (h ^ ((v >> (8 * i)) & 0xFF)) * 0x100000001b3ull;
@@ -31,8 +32,7 @@ void expect_chunk(In& in, const world::GenChunk& c, const std::string& name) {
     EXPECT_EQ(blocks, in.template num<u64>()) << name << ": the blocks of chunk " << c.x << ", " << c.z;
     u64 heights = kFnv;
     for (const u32 map : {hm::kWorldSurface, hm::kOceanFloor, hm::kMotionBlocking, hm::kMotionBlockingNoLeaves})
-        for (u32 column = 0; column < 256; ++column)
-            heights = fnv(heights, static_cast<u32>(c.height[map][column] + Region::kMinY));
+        for (u32 column = 0; column < 256; ++column) heights = fnv(heights, static_cast<u32>(c.height[map][column] + min_y));
     EXPECT_EQ(heights, in.template num<u64>()) << name << ": the heightmaps of chunk " << c.x << ", " << c.z;
     std::vector<u32> marks = c.marks;
     std::stable_sort(marks.begin(), marks.end(), [](u32 a, u32 b) { return a >> 12 < b >> 12; });
@@ -54,7 +54,7 @@ void expect_chunk(In& in, const world::GenChunk& c, const std::string& name) {
         std::string text;
         if (e.len == 0) {
             text = "{id:\"DUMMY\",x:" + std::to_string(c.x * 16 + static_cast<i32>(e.at & 15)) +
-                   ",y:" + std::to_string(static_cast<i32>(e.at >> 8) + Region::kMinY) +
+                   ",y:" + std::to_string(static_cast<i32>(e.at >> 8) + min_y) +
                    ",z:" + std::to_string(c.z * 16 + static_cast<i32>(e.at >> 4 & 15)) + "}";
         } else {
             nbt::Doc doc;

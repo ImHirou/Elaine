@@ -357,8 +357,8 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const i32 center_x = (center.box.x1 + center.box.x0) / 2, center_z = (center.box.z1 + center.box.z0) / 2;
     i32 bottom_y = adjusted.y;
     if (j.heightmap != 0) {
-        if (!ctx.climate.could_exist_in_column(biomes, center_x, center_z, settings::kMinY,
-                                               settings::kMinY + settings::kHeight - 1))
+        if (!ctx.climate.could_exist_in_column(biomes, center_x, center_z, ctx.world.level_min_y(),
+                                               ctx.world.level_min_y() + ctx.world.level_height() - 1))
             return false;
         bottom_y = start.y + base_height(ctx.world, ctx.column, center_x, center_z, j.heightmap);
     }
@@ -366,9 +366,8 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     center.box.y0 += up, center.box.y1 += up;
     center.at.y += up;
     // isStartTooCloseToWorldHeightLimits
-    const i32 world_top = settings::kMinY + settings::kHeight - 1;
-    if ((j.pad_bottom | j.pad_top) != 0 &&
-        (center.box.y0 < settings::kMinY + j.pad_bottom || center.box.y1 > world_top - j.pad_top))
+    const i32 world_bottom = ctx.world.level_min_y(), world_top = world_bottom + ctx.world.level_height() - 1;
+    if ((j.pad_bottom | j.pad_top) != 0 && (center.box.y0 < world_bottom + j.pad_bottom || center.box.y1 > world_top - j.pad_top))
         return false;
     const i32 center_y = bottom_y + local.y;
     if (!valid_biome(ctx, biomes, center_x, center_y, center_z)) return false;
@@ -379,7 +378,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
     const Box center_box = center.box;
     placer.pieces.push_back(std::move(center));
     if (j.max_depth > 0) {
-        Room around{{center_x - j.max_horizontal, std::max(center_y - j.max_vertical, settings::kMinY + j.pad_bottom),
+        Room around{{center_x - j.max_horizontal, std::max(center_y - j.max_vertical, world_bottom + j.pad_bottom),
                      center_z - j.max_horizontal, center_x + j.max_horizontal,
                      std::min(center_y + j.max_vertical + 1, world_top + 1 - j.pad_top) - 1, center_z + j.max_horizontal},
                     {center_box}};

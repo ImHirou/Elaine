@@ -44,12 +44,19 @@ int main(int argc, char** argv) {
     std::vector<std::pair<i32, i32>> wanted;
     for (int x, z; std::scanf("%d %d", &x, &z) == 2;) wanted.push_back({x, z});
 
-    const Overworld world(seed);
+    // WORLDGEN_PRESET=nether|end: that dimension's generator (the overworld's without it).
+    u32 preset = settings::preset::kOverworld;
+    if (const char* name = std::getenv("WORLDGEN_PRESET"); name && (preset = preset_named(name)) == settings::preset::kCount) {
+        std::fprintf(stderr, "WORLDGEN_PRESET=%s: no such preset\n", name);
+        return 2;
+    }
+    const NoiseWorld world(seed, preset);
+    const u32 sections = world.level_sections();
     Sampler sampler(world.noises()), climate(world.noises()), uncached(world.noises(), false);
     const auto terrain = std::make_unique<Terrain>();
     const auto grid = std::make_unique<BiomeGrid>();
     const auto mask = std::make_unique<CarvingMask>();
-    constexpr u32 kCells = Terrain::kSections * 64;
+    const u32 kCells = sections * 64;
     std::vector<u16> own(kCells), again(kCells);
     std::vector<u8> tied(kCells), packed, out;
     out.insert(out.end(), {'T', 'E', 'R', 'R', 'D', 'M', 'P', '1'});
@@ -57,17 +64,17 @@ int main(int argc, char** argv) {
     const u32 count = static_cast<u32>(wanted.size());
     put(out, &count, 1);
     for (const auto& [cx, cz] : wanted) {
-        // As OverworldGenerator::generate_whole makes a chunk (worldgen/generator.cpp).
-        terrain->begin(cx, cz);
+        // As NoiseGenerator::generate_whole makes a chunk (worldgen/generator.cpp).
+        terrain->begin(world, cx, cz);
         climate.reset();
-        fill_biome_grid(climate, cx, cz, settings::kMinY, Terrain::kSections, *grid, own.data());
+        fill_biome_grid(climate, world.preset(), cx, cz, world.level_min_y(), sections, *grid, own.data());
         NoiseChunk chunk(world, sampler, cx, cz);
         fill_from_noise(chunk, *terrain);
         build_surface(world, chunk, *grid, *terrain);
-        CarverBiomes carver_biomes{uncached};
+        CarverBiomes carver_biomes{uncached, world.preset()};
         carve(world, chunk, carver_biomes, *mask, *terrain);
         climate.reset();
-        fill_biomes(climate, cx, cz, settings::kMinY, Terrain::kSections, again.data(), tied.data());
+        fill_biomes(climate, world.preset(), cx, cz, world.level_min_y(), sections, again.data(), tied.data());
 
         const i32 at[2] = {cx, cz};
         put(out, at, 2);
@@ -76,9 +83,9 @@ int main(int argc, char** argv) {
         put(out, terrain->world_surface_wg, 256);
         put(out, terrain->ocean_floor_wg, 256);
         std::vector<u32> marks;
-        for (u32 s = 0; s < Terrain::kSections; ++s)
+        for (u32 s = 0; s < sections; ++s)
             for (const u16 mark : terrain->post_process[s]) marks.push_back(s << 12 | mark);
-        world::deflate_bytes({reinterpret_cast<const u8*>(terrain->blocks), sizeof terrain->blocks}, packed);
+        world::deflate_bytes({reinterpret_cast<const u8*>(terrain->blocks), usize{sections} * 4096 * sizeof(u16)}, packed);
         const u32 sizes[2] = {static_cast<u32>(marks.size()), static_cast<u32>(packed.size())};
         put(out, sizes, 2);
         put(out, marks.data(), marks.size());

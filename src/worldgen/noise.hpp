@@ -124,11 +124,13 @@ struct Noise {
     void add_to_volume(float* buffer, const Volume& v, double xz_scale, double y_scale, float amplitude) const;
 };
 
-// Every noise of a world: RandomState.getOrCreateNoise for each of the registry, and the three
-// stacks of old_blended_noise.
+// Every noise of a world - of one of its dimensions, a preset of proto::gen::worldgen::kPresets:
+// RandomState.getOrCreateNoise for each of the registry, the three stacks of old_blended_noise,
+// and what the preset's functions make for themselves (the nether's two climate noises, the end's
+// islands). The same names are other noises in another preset: its random source is another.
 class Noises {
   public:
-    explicit Noises(i64 seed);
+    explicit Noises(i64 seed, u32 preset = proto::gen::worldgen::preset::kOverworld);
     Noises(const Noises&) = delete;
     Noises& operator=(const Noises&) = delete;
 
@@ -137,14 +139,19 @@ class Noises {
     const Noise& blended_min_limit() const { return blended_[0]; }
     const Noise& blended_max_limit() const { return blended_[1]; }
     const Noise& blended_main() const { return blended_[2]; }
+    // EndIslandFunction's SimplexNoise: seeded in every world, asked in the end's.
+    const Simplex& end_islands() const { return end_islands_; }
     // RandomState.random: what the seed of everything else in the world is forked from.
-    const XoroshiroPositional& random() const { return random_; }
+    const WorldPositional& random() const { return random_; }
+    // RandomState.getOrCreateRandomFactory(name): "random.fromHashOf(name).forkPositional()".
+    WorldPositional random_factory(std::string_view name, Seed128 hash) const;
 
   private:
-    XoroshiroPositional random_;
+    WorldPositional random_;
     std::vector<Layer> layers_;
     Noise noises_[proto::gen::worldgen::noise::kCount];
     Noise blended_[3];
+    Simplex end_islands_;
 };
 
 }  // namespace worldgen

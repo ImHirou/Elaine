@@ -58,36 +58,30 @@ u64 ported_structures() {
 
 // ---------------------------------------------------------------------------- the climate of a start
 
-u16 StartClimate::biome(i32 qx, i32 qy, i32 qz) {
-    // Climate.Sampler.sample: the six functions at the cell's block, each by itself.
-    const i32 x = qx << 2, y = qy << 2, z = qz << 2;
-    const float temperature = sampler.value(wg::root::kRouterTemperature, x, y, z);
-    const float vegetation = sampler.value(wg::root::kRouterVegetation, x, y, z);
-    const float continents = sampler.value(wg::root::kRouterContinents, x, y, z);
-    const float erosion = sampler.value(wg::root::kRouterErosion, x, y, z);
-    const float depth = sampler.value(wg::root::kRouterDepth, x, y, z);
-    const float ridges = sampler.value(wg::root::kRouterRidges, x, y, z);
-    last = climate_search(climate_target(temperature, vegetation, continents, erosion, depth, ridges), last);
-    return climate_biome(last);
-}
+u16 StartClimate::biome(i32 qx, i32 qy, i32 qz) { return biome_by_value(sampler, preset, qx, qy, qz, last); }
 
 bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 min_y, i32 max_y) {
     const i32 qx = x >> 2, qz = z >> 2, min_qy = min_y >> 2, max_qy = max_y >> 2;
+    if (preset.biome_source != wg::BiomeSource::kMultiNoise) {
+        // BiomeSource.createResolverForChunk: the resolver itself, a cell at a time.
+        for (i32 qy = min_qy; qy <= max_qy; ++qy)
+            if (has(biomes, biome(qx, qy, qz))) return true;
+        return false;
+    }
     // MultiNoiseBiomeSource.createResolverForChunk: the six functions over the column's cells, each as a volume.
     const Volume v{1, max_qy - min_qy + 1, 1, qx << 2, min_qy << 2, qz << 2, 4, 4, 4};
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
     const u32 size = v.size();
     float* climate = scratch.take(size * 6);
-    static constexpr u32 kRoots[6] = {wg::root::kRouterTemperature, wg::root::kRouterVegetation, wg::root::kRouterContinents,
-                                      wg::root::kRouterErosion,     wg::root::kRouterDepth,      wg::root::kRouterRidges};
-    for (u32 i = 0; i < 6; ++i) sampler.volume(kRoots[i], climate + i * size, v);
+    const u32 roots[6] = {preset.temperature, preset.vegetation, preset.continents, preset.erosion, preset.depth, preset.ridges};
+    for (u32 i = 0; i < 6; ++i) sampler.volume(roots[i], climate + i * size, v);
     bool could = false;
     for (i32 qy = 0; qy < v.size_y && !could; ++qy) {
         const u32 at = v.index(0, qy, 0);
         last = climate_search(climate_target(climate[at], climate[size + at], climate[2 * size + at], climate[3 * size + at],
                                              climate[4 * size + at], climate[5 * size + at]),
-                              last);
+                              last, preset.climate_root);
         could = has(biomes, climate_biome(last));
     }
     scratch.release(mark);
@@ -96,14 +90,14 @@ bool StartClimate::could_exist_in_column(const u64 biomes[2], i32 x, i32 z, i32 
 
 // ---------------------------------------------------------------------------- placements
 
-StructurePlacements::StructurePlacements(const Overworld& world, u64 enabled) : world_(world), enabled_(enabled) {
+StructurePlacements::StructurePlacements(const NoiseWorld& world, u64 enabled) : world_(world), enabled_(enabled) {
     static_assert(st::kStructureCount <= 64 && st::kSetCount <= 32);
     for (u32 set = 0; set < st::kSetCount; ++set) {
         const st::Set& s = st::kSets[set];
         // ChunkGeneratorStructureState.hasBiomesForStructureSet: one of its structures has a biome of this world.
         for (u32 e = s.first; e < static_cast<u32>(s.first + s.entries); ++e) {
             const u64* of = biomes(st::kEntries[e].structure);
-            if ((of[0] & st::kPossibleBiomes[0]) | (of[1] & st::kPossibleBiomes[1])) possible_ |= 1u << set;
+            if ((of[0] & world.preset().biomes[0]) | (of[1] & world.preset().biomes[1])) possible_ |= 1u << set;
         }
         if (!s.rings || !possible(set)) continue;
         // ChunkGeneratorStructureState.generateRingPositions: the places the rings alone give, and
@@ -192,7 +186,7 @@ ChunkAt StructurePlacements::ring(u32 index, RingSearch& search) const {
     const i32 centre_x = (ring.x * 16 + 8) >> 2, centre_z = (ring.z * 16 + 8) >> 2;
     constexpr i32 kRadius = 112 >> 2;
     search.sampler.reset();  // (createCachingResolver: a context of the search's own)
-    StartClimate climate{search.sampler};
+    StartClimate climate{search.sampler, world_.preset()};
     LegacyRandom random(ring.fork);
     ChunkAt at = {ring.x, ring.z};
     i32 found = 0;

@@ -79,8 +79,8 @@ void carve_ellipsoid(const Target& t, double x, double y, double z, double horiz
     const i32 chunk_min_x = t.chunk_x * 16, chunk_min_z = t.chunk_z * 16;
     const i32 min_x = std::max(floor_int(x - horizontal_radius) - chunk_min_x - 1, 0);
     const i32 max_x = std::min(floor_int(x + horizontal_radius) - chunk_min_x, 15);
-    const i32 min_y = std::max(floor_int(y - vertical_radius) - 1, CarvingMask::kMinY);
-    const i32 max_y = std::min(floor_int(y + vertical_radius) + 1, CarvingMask::kMaxY);
+    const i32 min_y = std::max(floor_int(y - vertical_radius) - 1, t.mask.min_y);
+    const i32 max_y = std::min(floor_int(y + vertical_radius) + 1, t.mask.max_y);
     const i32 min_z = std::max(floor_int(z - horizontal_radius) - chunk_min_z - 1, 0);
     const i32 max_z = std::min(floor_int(z + horizontal_radius) - chunk_min_z, 15);
     for (i32 xi = min_x; xi <= max_x; ++xi) {
@@ -193,9 +193,11 @@ void canyon(const wg::Carver& c, const Target& t, i64 seed, double x, double y, 
             float horizontal_rotation, float vertical_rotation, i32 step, i32 distance, double y_scale) {
     LegacyRandom r(seed);
     // initWidthFactors: how wide the canyon is at each height - the same for a few blocks, then another.
-    float width[settings::kHeight];
+    // (One a block of the world's noise: "new float[context.getGenDepth()]". The mask begins a block above its bottom.)
+    const i32 depth = t.mask.max_y + 7 - t.mask.min_y + 2;
+    float width[settings::kMaxLevelHeight];
     float factor = 1.0f;
-    for (i32 i = 0; i < settings::kHeight; ++i) {
+    for (i32 i = 0; i < depth; ++i) {
         if (i == 0 || r.next_int(c.width_smoothness) == 0) {
             const float a = r.next_float();
             const float b = r.next_float();
@@ -204,8 +206,9 @@ void canyon(const wg::Carver& c, const Target& t, i64 seed, double x, double y, 
         width[i] = factor * factor;
     }
     // CanyonWorldCarver.shouldSkip
-    const auto skip = [&width](double xd, double yd, double zd, i32 world_y) {
-        return (xd * xd + zd * zd) * static_cast<double>(width[world_y - settings::kMinY - 1]) + yd * yd / 6.0 >= 1.0;
+    const i32 min_gen_y = t.mask.min_y - 1;
+    const auto skip = [&width, min_gen_y](double xd, double yd, double zd, i32 world_y) {
+        return (xd * xd + zd * zd) * static_cast<double>(width[world_y - min_gen_y - 1]) + yd * yd / 6.0 >= 1.0;
     };
     float y_rota = 0.0f, x_rota = 0.0f;
     for (i32 current = step; current < distance; ++current) {
@@ -256,38 +259,47 @@ void carve_canyon(const wg::Carver& c, Random& r, const Target& t, i32 source_x,
     canyon(c, t, seed, x, static_cast<double>(y), z, thickness, horizontal_rotation, vertical_rotation, 0, distance, y_scale);
 }
 
-// The first bit at or after `from` that is set (or clear); kBits when there is none.
+// The first bit at or after `from` that is set (or clear); `bits` when there is none.
 i32 next_bit(const CarvingMask& m, i32 from, bool set) {
-    while (from < CarvingMask::kBits) {
+    while (from < m.bits) {
         const u32 word = static_cast<u32>(from) >> 6, bit = static_cast<u32>(from) & 63;
         const u64 rest = (set ? m.words[word] : ~m.words[word]) >> bit;
-        if (rest) return std::min(from + std::countr_zero(rest), CarvingMask::kBits);
+        if (rest) return std::min(from + std::countr_zero(rest), m.bits);
         from = static_cast<i32>((word + 1) << 6);
     }
-    return CarvingMask::kBits;
+    return m.bits;
 }
 
 bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFluid; }
 
 }  // namespace
 
-void CarvingMask::clear() { std::memset(words, 0, sizeof words); }
+void CarvingMask::begin(const NoiseWorld& world) {
+    min_y = world.min_y() + 1;
+    max_y = world.min_y() + world.height() - 1 - 7;
+    column = max_y - min_y + 1;
+    bits = 256 * column;
+    std::memset(words, 0, (static_cast<usize>(bits) + 63) / 64 * sizeof(u64));
+}
 
 bool CarvingMask::empty() const {
-    for (const u64 word : words)
-        if (word) return false;
+    for (i32 i = 0; i < (bits + 63) / 64; ++i)
+        if (words[i]) return false;
     return true;
 }
 
-void mark_carved(i64 seed, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
-    mask.clear();
+void mark_carved(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
+    mask.begin(world);
     const Target t{chunk_x, chunk_z, mask};
+    const wg::Preset& preset = world.preset();
+    const i64 seed = world.seed();
     WorldgenRandom<LegacyRandom> random{LegacyRandom(0)};
     for (i32 dx = -8; dx <= 8; ++dx) {
         for (i32 dz = -8; dz <= 8; ++dz) {
             const i32 source_x = chunk_x + dx, source_z = chunk_z + dz;
-            for (u32 index = 0; index < std::size(wg::kCarvers); ++index) {
-                const wg::Carver& c = wg::kCarvers[index];
+            // (The carvers of the biome at the source chunk: every biome of a preset has the same.)
+            for (u32 index = 0; index < preset.carvers; ++index) {
+                const wg::Carver& c = wg::kCarvers[preset.first_carver + index];
                 random.set_large_feature_seed(static_cast<i64>(static_cast<u64>(seed) + index), source_x, source_z);
                 if (!(random.next_float() <= c.probability)) continue;  // isStartChunk
                 if (c.canyon)
@@ -299,18 +311,18 @@ void mark_carved(i64 seed, i32 chunk_x, i32 chunk_z, CarvingMask& mask) {
     }
 }
 
-void apply_carving_mask(const Overworld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
+void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
                         Terrain& terrain) {
     Aquifer& aquifer = chunk.aquifer();
     const i32 min_x = terrain.chunk_x * 16, min_z = terrain.chunk_z * 16;
     // CarvingMask.visit: every run of marked blocks, a column's part of it at a time, each from its
     // top down.
-    for (i32 start = next_bit(mask, 0, true); start < CarvingMask::kBits;) {
+    for (i32 start = next_bit(mask, 0, true); start < mask.bits;) {
         const i32 end = next_bit(mask, start, false) - 1;
-        for (i32 column = start / CarvingMask::kColumn; column <= end / CarvingMask::kColumn; ++column) {
-            const i32 x = column >> 4 & 15, z = column & 15, base = column * CarvingMask::kColumn;
-            const i32 bottom = std::max(start - base, 0) + CarvingMask::kMinY;
-            const i32 top = std::min(end - base, CarvingMask::kColumn - 1) + CarvingMask::kMinY;
+        for (i32 column = start / mask.column; column <= end / mask.column; ++column) {
+            const i32 x = column >> 4 & 15, z = column & 15, base = column * mask.column;
+            const i32 bottom = std::max(start - base, 0) + mask.min_y;
+            const i32 top = std::min(end - base, mask.column - 1) + mask.min_y;
             bool has_grass = false;
             for (i32 y = top; y >= bottom; --y) {
                 const u16 old = terrain.block(x, y, z);

@@ -10,7 +10,7 @@
 // aquifer, top down in each run of them, which makes them air, water or lava - or leaves them.
 // Where grass goes, the dirt under it becomes what the material rule says the top of a column is.
 //
-// Which carvers run is the same for every biome of the overworld (generated: kCarvers).
+// Which carvers run is the same for every biome of a preset (generated: kCarvers, a list a preset).
 #pragma once
 
 #include "worldgen/climate.hpp"
@@ -20,31 +20,31 @@ namespace worldgen {
 
 // CarvingMask: a bit a block of the chunk, by column (x, then z) and up each from the bottom.
 struct CarvingMask {
-    static constexpr i32 kMinY = settings::kMinY + 1;  // (the lowest layer is never carved)
-    // (Nor the seven under the top of the world: protectedBlocksOnTop, of a chunk that is not being upgraded.)
-    static constexpr i32 kMaxY = settings::kMinY + settings::kHeight - 1 - 7;
-    static constexpr i32 kColumn = kMaxY - kMinY + 1;
-    static constexpr i32 kBits = 256 * kColumn;
-    u64 words[(kBits + 63) / 64];
+    // Where the world's noise is (WorldGenerationContext.getMinGenY, getGenDepth), less the lowest
+    // layer, which is never carved - nor are the seven under the top (protectedBlocksOnTop, of a
+    // chunk that is not being upgraded).
+    i32 min_y = 0, max_y = 0, column = 0, bits = 0;
+    u64 words[(256 * (settings::kMaxLevelHeight - 8) + 63) / 64];
 
-    void clear();
+    // Empty, for a chunk of `world`.
+    void begin(const NoiseWorld& world);
     bool empty() const;
     void carve(i32 x, i32 y, i32 z) {
-        const u32 i = static_cast<u32>((y - kMinY) + (z + (x << 4)) * kColumn);
+        const u32 i = static_cast<u32>((y - min_y) + (z + (x << 4)) * column);
         words[i >> 6] |= 1ull << (i & 63);
     }
 };
 
 // What the carvers that begin in the chunks around (chunk_x, chunk_z) mark in it.
-void mark_carved(i64 seed, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
+void mark_carved(const NoiseWorld& world, i32 chunk_x, i32 chunk_z, CarvingMask& mask);
 
 // NoiseBasedChunkGenerator.applyCarvingMask
-void apply_carving_mask(const Overworld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
+void apply_carving_mask(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const CarvingMask& mask,
                         Terrain& terrain);
 
 // generateCarvers: both. `mask` is the caller's to keep between chunks.
-inline void carve(const Overworld& world, NoiseChunk& chunk, CarverBiomes& biomes, CarvingMask& mask, Terrain& terrain) {
-    mark_carved(world.seed(), terrain.chunk_x, terrain.chunk_z, mask);
+inline void carve(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, CarvingMask& mask, Terrain& terrain) {
+    mark_carved(world, terrain.chunk_x, terrain.chunk_z, mask);
     if (!mask.empty()) apply_carving_mask(world, chunk, biomes, mask, terrain);
 }
 

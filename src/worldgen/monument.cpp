@@ -274,7 +274,7 @@ struct Building {
 // OceanMonumentStructure.findGenerationPoint: where every biome within 29 blocks of the chunk's
 // middle - at the height of the sea, cell by cell - is one a monument may have around it.
 bool start_monument(StartContext& ctx, u32 structure, StartRandom& random) {
-    const i32 x = ctx.cx * 16 + 9, z = ctx.cz * 16 + 9, y = settings::kSeaLevel;
+    const i32 x = ctx.cx * 16 + 9, z = ctx.cz * 16 + 9, y = ctx.world.sea_level();
     for (i32 qz = (z - 29) >> 2; qz <= (z + 29) >> 2; ++qz)
         for (i32 qx = (x - 29) >> 2; qx <= (x + 29) >> 2; ++qx)
             for (i32 qy = (y - 29) >> 2; qy <= (y + 29) >> 2; ++qy)
@@ -314,7 +314,7 @@ void water_box(Placing& p, i32 x0, i32 y0, i32 z0, i32 x1, i32 y1, i32 z1) {
         for (i32 x = x0; x <= x1; ++x)
             for (i32 z = z0; z <= z1; ++z) {
                 if (in(st::kSetMonumentKeeps, p.get_block(x, y, z))) continue;
-                p.place_block(p.world_y(y) >= settings::kSeaLevel ? ps::kAir : ps::kWater, x, y, z);
+                p.place_block(p.world_y(y) >= p.region.world().sea_level() ? ps::kAir : ps::kWater, x, y, z);
             }
 }
 
@@ -1351,7 +1351,7 @@ void place_wing_room(Placing& p, const Piece& piece) {
 
 // MonumentBuilding.postProcess
 void place_building(Placing& p, const Piece& piece, const References::Of& of) {
-    const i32 water_height = std::max(settings::kSeaLevel, 64) - p.box.y0;
+    const i32 water_height = std::max(p.region.world().sea_level(), 64) - p.box.y0;
     water_box(p, 0, 0, 0, 58, water_height, 58);
     wing(p, false, 0);
     wing(p, true, 33);

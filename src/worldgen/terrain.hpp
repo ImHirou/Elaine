@@ -4,8 +4,9 @@
 // shape of the ground out of the density and the aquifers (doFill), then the surface and the caves.
 //
 // Three things take part, as in vanilla:
-//   Overworld   what a world has one of: its noises and the random sources its parts draw from
-//               (RandomState)
+//   NoiseWorld  what a dimension has one of: the preset it is made by (the overworld's noise
+//               settings, the nether's, the end's), its noises and the random sources its parts
+//               draw from (RandomState)
 //   NoiseChunk  what one chunk's making has: a context for the density functions, with its
 //               caches, and the chunk's aquifer (NoiseChunk)
 //   Terrain     the chunk as it is while it is made: blocks, the two heightmaps generation goes
@@ -19,49 +20,74 @@
 
 namespace worldgen {
 
-namespace settings = proto::gen::worldgen;  // (kMinY, kHeight, kSeaLevel, the default block and fluid)
+namespace settings = proto::gen::worldgen;  // (the presets, the blocks and biomes vanilla's code names)
 
-class Overworld {
+// The preset by its name ("nether": noise_settings/nether.json); preset::kCount: there is none.
+constexpr u32 preset_named(std::string_view name) {
+    for (u32 i = 0; i < settings::preset::kCount; ++i)
+        if (settings::kPresets[i].name == name) return i;
+    return settings::preset::kCount;
+}
+
+class NoiseWorld {
   public:
-    explicit Overworld(i64 seed);
+    explicit NoiseWorld(i64 seed, u32 preset = settings::preset::kOverworld);
 
     i64 seed() const { return seed_; }
     // The seed as clients are told it, and as the biome of a block is zoomed by (BiomeManager).
     i64 zoom_seed() const { return zoom_seed_; }
+    const settings::Preset& preset() const { return *preset_; }
+    u32 preset_id() const { return static_cast<u32>(preset_ - settings::kPresets); }
+    // NoiseSettings: where the noise is - what the terrain is made in (WorldGenerationContext's
+    // getMinGenY and getGenDepth: the noise never reaches beyond the dimension).
+    i32 min_y() const { return preset_->min_y; }
+    i32 height() const { return preset_->height; }
+    // The dimension's own (LevelHeightAccessor): what a chunk has sections for, and features and
+    // structures go by. The nether and the end are twice as tall as their noise.
+    i32 level_min_y() const { return preset_->level_min_y; }
+    i32 level_height() const { return preset_->level_height; }
+    u32 level_sections() const { return static_cast<u32>(preset_->level_height) / 16; }
+    i32 sea_level() const { return preset_->sea_level; }
+    u16 default_block() const { return preset_->default_block; }
+    u16 default_fluid() const { return preset_->default_fluid; }
     const Noises& noises() const { return noises_; }
     // RandomState.getOrCreateRandomFactory(name): proto::gen::worldgen::random_name::k* - an
-    // aquifer's points, an ore vein's blocks, the gradients of bedrock and deepslate.
-    const XoroshiroPositional& random(u32 name) const { return randoms_[name]; }
-    const XoroshiroPositional& aquifer_random() const { return randoms_[settings::random_name::kAquifer]; }
+    // aquifer's points, an ore vein's blocks, the gradients of bedrock and deepslate, a region's source.
+    const WorldPositional& random(u32 name) const { return randoms_[name]; }
+    // (An aquifer that is made of noise is the overworld's: a Xoroshiro world's.)
+    const XoroshiroPositional& aquifer_random() const { return randoms_[settings::random_name::kAquifer].xoroshiro; }
     // MaterialSystem.clayBands: the bands of the badlands, 192 blocks of them one over the other.
     const u16* clay_bands() const { return clay_bands_; }
 
   private:
     i64 seed_, zoom_seed_;
+    const settings::Preset* preset_;
     Noises noises_;
-    XoroshiroPositional randoms_[settings::random_name::kCount];
+    WorldPositional randoms_[settings::random_name::kCount];
     u16 clay_bands_[192];
 };
 
 struct Terrain {
-    static constexpr u32 kSections = static_cast<u32>(settings::kHeight) / 16;
+    static constexpr u32 kMaxSections = static_cast<u32>(settings::kMaxLevelHeight) / 16;
 
     i32 chunk_x = 0, chunk_z = 0;
+    // The dimension's: the chunk's lowest block and how many sections it has.
+    i32 min_y = 0;
+    u32 sections = 0;
     // Block states by section, and in one by y << 8 | z << 4 | x (what world::Section::assign takes).
-    u16 blocks[kSections * 4096];
+    u16 blocks[kMaxSections * 4096];
     // Heightmap.Types.WORLD_SURFACE_WG and OCEAN_FLOOR_WG: the first free y of a column, by
     // x + z * 16 - kept as blocks are set, the way Heightmap.update keeps them.
     i32 world_surface_wg[256], ocean_floor_wg[256];
     // ProtoChunk.markPosForPostProcessing: the marks of each section in the order of marking,
     // x | y << 4 | z << 8 within the section. (The game goes through them section by section.)
-    std::vector<u16> post_process[kSections];
+    std::vector<u16> post_process[kMaxSections];
 
-    void begin(i32 cx, i32 cz);
+    void begin(const NoiseWorld& world, i32 cx, i32 cz);
+    i32 max_y() const { return min_y + static_cast<i32>(sections) * 16 - 1; }
     u16 block(i32 x, i32 y, i32 z) const { return blocks[index(x, y, z)]; }
     // ProtoChunk.getBlockState: above and below the world there is air.
-    u16 block_or_air(i32 x, i32 y, i32 z) const {
-        return y < settings::kMinY || y >= settings::kMinY + settings::kHeight ? u16{0} : blocks[index(x, y, z)];
-    }
+    u16 block_or_air(i32 x, i32 y, i32 z) const { return y < min_y || y > max_y() ? u16{0} : blocks[index(x, y, z)]; }
     // ChunkAccess.getHighestFilledSectionIndex: the highest section that is not all air; -1: none.
     i32 highest_filled_section() const;
     // LevelChunkSection.setBlockState and the heightmaps' update (x and z within the chunk).
@@ -69,7 +95,7 @@ struct Terrain {
     void mark_post_process(i32 x, i32 y, i32 z);
 
   private:
-    static u32 index(i32 x, i32 y, i32 z) { return static_cast<u32>(((y - settings::kMinY) << 8) | (z << 4) | x); }
+    u32 index(i32 x, i32 y, i32 z) const { return static_cast<u32>(((y - min_y) << 8) | (z << 4) | x); }
     void update_heightmap(i32* map, u8 bit, i32 x, i32 y, i32 z, u16 state);
 };
 
@@ -78,13 +104,15 @@ class NoiseChunk {
     // `sampler` is begun anew: a chunk's context has no memory of another's. `beard`: what the
     // structures that reach into the chunk add to its density (Beardifier.forStructuresInChunk), if
     // any do; it is the caller's, and there as long as the chunk is made.
-    NoiseChunk(const Overworld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z, const Beard* beard = nullptr);
+    NoiseChunk(const NoiseWorld& world, Sampler& sampler, i32 chunk_x, i32 chunk_z, const Beard* beard = nullptr);
 
+    const NoiseWorld& world() const { return world_; }
     const Volume& volume() const { return volume_; }
     Sampler& sampler() { return sampler_; }
     Aquifer& aquifer() { return aquifer_; }
 
   private:
+    const NoiseWorld& world_;
     Sampler& sampler_;
     Volume volume_;
     Aquifer aquifer_;
@@ -103,8 +131,8 @@ void fill_from_noise(NoiseChunk& chunk, Terrain& terrain);
 // ChunkGenerator.getBaseHeight: the first free y above the highest block of the column that
 // counts for a heightmap - `heightmap` is its bit (proto::gen::worldgen::kWorldSurfaceWg ...) -
 // or the bottom of the world where none does.
-i32 base_height(const Overworld& world, Sampler& sampler, i32 x, i32 z, u8 heightmap);
-// ChunkGenerator.getBaseColumn: every block of the column, settings::kHeight states from the bottom up.
-void base_column(const Overworld& world, Sampler& sampler, i32 x, i32 z, u16* out);
+i32 base_height(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, u8 heightmap);
+// ChunkGenerator.getBaseColumn: every block of the column, world.height() states from world.min_y() up.
+void base_column(const NoiseWorld& world, Sampler& sampler, i32 x, i32 z, u16* out);
 
 }  // namespace worldgen

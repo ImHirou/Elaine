@@ -52,7 +52,8 @@ void Game::find_spawn() {
             const i32 x0 = (cx + dx) * 16, z0 = (cz + dz) * 16;
             world_.load(cx + dx, cz + dz);
             if (worldgen::spawn_in_chunk(
-                    cx + dx, cz + dz, [&](i32 x, i32 y, i32 z) { return world_.block(x0 + x, y, z0 + z); }, world_spawn_.pos))
+                    cx + dx, cz + dz, world_.min_y(), static_cast<i32>(world_.sections() * 16),
+                    [&](i32 x, i32 y, i32 z) { return world_.block(x0 + x, y, z0 + z); }, world_spawn_.pos))
                 break;
         }
         if (dx == dz || (dx < 0 && dx == -dz) || (dx > 0 && dx == 1 - dz)) {
@@ -140,8 +141,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       made_by_world_(dim_.generator == DimensionRow::kWorld),
       flat_generator_(type_of(dim_).min_y, static_cast<u32>(type_of(dim_).height) / 16, world.layers, world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      noise_generator_(
-          made_by_world_ && world.noise ? std::make_unique<worldgen::OverworldGenerator>(world.seed, world.structures) : nullptr),
+      noise_generator_(made_by_world_ && world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures)
+                                                     : nullptr),
       generator_(made_by_world_ && world.flat    ? static_cast<world::ChunkGenerator&>(flat_generator_)
                  : made_by_world_ && world.noise ? static_cast<world::ChunkGenerator&>(*noise_generator_)
                                                  : empty_generator_),

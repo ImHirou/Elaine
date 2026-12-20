@@ -252,6 +252,50 @@ struct LegacyPositional {
 
 inline LegacyPositional LegacyRandom::fork_positional() { return {next_long()}; }
 
+// A source whose kind is its world's: NoiseGeneratorSettings.useLegacyRandomSource - Xoroshiro in
+// the overworld, the legacy one in the nether and the end (RandomState's `random`, and everything
+// forked from it by name or by place). One branch a draw, so it is for draws that come one at a
+// time - the level's source in a region, the depth of a column's surface, a block of bedrock - and
+// not for a loop of them.
+struct WorldRandom : RandomDefaults<WorldRandom> {
+    using RandomDefaults<WorldRandom>::next_int;
+    bool legacy;
+    XoroshiroRandom xoroshiro;
+    LegacyRandom old;
+
+    WorldRandom(const XoroshiroRandom& r) : legacy(false), xoroshiro(r), old(0) {}
+    WorldRandom(const LegacyRandom& r) : legacy(true), xoroshiro(u64{0}, u64{0}), old(r) {}
+
+    i64 next_long() { return legacy ? old.next_long() : xoroshiro.next_long(); }
+    i32 next_int() { return legacy ? old.next_int() : xoroshiro.next_int(); }
+    i32 next_int(i32 bound) { return legacy ? old.next_int(bound) : xoroshiro.next_int(bound); }
+    bool next_boolean() { return legacy ? old.next_boolean() : xoroshiro.next_boolean(); }
+    float next_float() { return legacy ? old.next_float() : xoroshiro.next_float(); }
+    double next_double() { return legacy ? old.next_double() : xoroshiro.next_double(); }
+    double next_gaussian() { return legacy ? old.next_gaussian() : xoroshiro.next_gaussian(); }
+    void consume_count(i32 rounds) { legacy ? old.consume_count(rounds) : xoroshiro.consume_count(rounds); }
+};
+
+// ...and its PositionalRandomFactory.
+struct WorldPositional {
+    bool legacy = false;
+    XoroshiroPositional xoroshiro{0, 0};
+    LegacyPositional old{0};
+
+    WorldPositional() = default;
+    WorldPositional(const XoroshiroPositional& p) : legacy(false), xoroshiro(p) {}
+    WorldPositional(const LegacyPositional& p) : legacy(true), old(p) {}
+
+    ALWAYS_INLINE WorldRandom at(i32 x, i32 y, i32 z) const {
+        return legacy ? WorldRandom(old.at(x, y, z)) : WorldRandom(xoroshiro.at(x, y, z));
+    }
+    // fromHashOf(name): `hash` is the name's (RandomSupport.seedFromHashOf - what the generated tables
+    // hold), which only a Xoroshiro factory goes by; a legacy one takes String.hashCode of the name.
+    WorldRandom from_hash_of(std::string_view name, Seed128 hash) const {
+        return legacy ? WorldRandom(old.from_hash_of(name)) : WorldRandom(xoroshiro.from_hash(hash));
+    }
+};
+
 // WorldgenRandom over one of the two: a BitRandomSource whose bits are the inner source's, and
 // the seeds a chunk's carvers, decoration and features begin from. Its gaussian is its own, and
 // vanilla does not forget the second number when the seed is set (WorldgenRandom.setSeed

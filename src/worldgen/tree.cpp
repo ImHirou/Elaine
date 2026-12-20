@@ -818,7 +818,7 @@ struct TreeBuilder {
         if (tree->roots) trunk_origin.y += sample(ft::kInts[roots().trunk_offset_y], random);
         const i32 min_y = std::min(origin.y, trunk_origin.y);
         const i32 max_y = std::max(origin.y, trunk_origin.y) + tree_height + 1;
-        if (min_y < Region::kMinY + 1 || max_y > Region::kMinY + Region::kHeight) return false;
+        if (min_y < region.min_y() + 1 || max_y > region.min_y() + region.world_height()) return false;
         const i32 min_clipped = ft::kTreeSizes[tree->size].min_clipped_height;
         const i32 clipped = max_free_tree_height(tree_height, trunk_origin);
         if (clipped < tree_height && (min_clipped < 0 || clipped < min_clipped)) return false;

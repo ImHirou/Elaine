@@ -49,9 +49,9 @@ struct LiveFeatures {
     worldgen::RegionWork region;
     worldgen::FeatureWork work;
     world::GenChunk chunks[9];
-    // RandomState's seeds, of a world whose chunks the overworld's generator does not make (a flat one):
-    // a Region is one of a world. Nothing a tree does asks it.
-    std::unique_ptr<worldgen::Overworld> overworld;
+    // RandomState's seeds, of a dimension whose chunks no generator of noise makes (a flat one): a Region is
+    // one of a world - its height, its sea. Nothing a tree does asks it for more.
+    std::unique_ptr<worldgen::NoiseWorld> own_world;
     std::vector<i32> trace;  // x, y, z, state of every block the features set, in that order...
     std::vector<u32> flags;  // ...and how each was set (Region::set_trace_flags)
     u64 folded = 0;
@@ -106,7 +106,12 @@ u32 distance_at(BlockState s) {
 // read what they made (live_block): nothing of it is in the world until live_end. False - and nothing begun -
 // where the chunks around are not all there, which vanilla would wait for.
 bool Game::live_begin(BlockPos around) {
-    if (world_.min_y() != worldgen::Region::kMinY || world_.sections() != worldgen::Terrain::kSections) return false;
+    // (A dimension is its preset's, by its place in both tables.)
+    static_assert(std::size(worldgen::settings::kPresets) == kDimensionCount);
+    DCHECK(worldgen::settings::kPresets[dimension_].dimension == dim_.name);
+    const proto::gen::worldgen::Preset& preset = worldgen::settings::kPresets[dimension_];
+    const u32 sections = static_cast<u32>(preset.level_height) / 16;
+    if (world_.min_y() != preset.level_min_y || world_.sections() != sections) return false;
     const i32 cx = around.x >> 4, cz = around.z >> 4;
     const world::Chunk* live[9];
     for (i32 i = 0; i < 9; ++i)
@@ -114,14 +119,14 @@ bool Game::live_begin(BlockPos around) {
     if (!live_features_) live_features_.reset(new LiveFeatures());
     LiveFeatures& lf = *live_features_;
     DCHECK(!lf.at);
-    if (!noise_generator_ && !lf.overworld) lf.overworld = std::make_unique<worldgen::Overworld>(info_.seed);
+    if (!noise_generator_ && !lf.own_world) lf.own_world = std::make_unique<worldgen::NoiseWorld>(info_.seed, dimension_);
     world::GenChunk* chunks[9];
     for (u32 i = 0; i < 9; ++i) {
         world::GenChunk& g = lf.chunks[i];
         const world::Chunk& c = *live[i];
         g.x = c.x, g.z = c.z;
-        g.sections_count = static_cast<u8>(worldgen::Terrain::kSections);
-        for (u32 si = 0; si < worldgen::Terrain::kSections; ++si) {
+        g.sections_count = static_cast<u8>(sections);
+        for (u32 si = 0; si < sections; ++si) {
             g.sections[si] = c.sections[si];
             // The biome of every cell, as the chunk has it (a flower of bone meal is its biome's).
             const world::BiomeSection* cells = c.biomes && c.biomes[si].count ? &c.biomes[si] : nullptr;
@@ -141,7 +146,7 @@ bool Game::live_begin(BlockPos around) {
     lf.flags.clear();
     lf.edges.clear();
     lf.folded = 0;
-    lf.at.emplace(lf.region, noise_generator_ ? noise_generator_->world() : *lf.overworld, chunks, cx - 1, cz - 1, 3, 3);
+    lf.at.emplace(lf.region, noise_generator_ ? noise_generator_->world() : *lf.own_world, chunks, cx - 1, cz - 1, 3, 3);
     lf.at->begin(cx, cz);
     lf.at->set_log(&lf.folded);
     lf.at->set_trace(&lf.trace);
@@ -186,7 +191,7 @@ void Game::live_end() {
     // The sections are the world's again before the world changes.
     region.discard();
     for (world::GenChunk& g : lf.chunks)
-        for (u32 si = 0; si < worldgen::Terrain::kSections; ++si) g.sections[si] = world::Section{};
+        for (u32 si = 0; si < g.sections_count; ++si) g.sections[si] = world::Section{};
     static constexpr u32 kKnown = kUpdateNeighbors | kUpdateClients | kUpdateUnseen | kUpdateKnownShape | kUpdateSuppressDrops |
                                   kUpdateMoveByPiston | kUpdateSkipContainer | kUpdateSkipOnPlace;
     for (usize i = 0; i * 4 + 4 <= lf.trace.size(); ++i) {

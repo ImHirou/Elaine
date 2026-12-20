@@ -19,6 +19,8 @@
 
 namespace worldgen {
 
+class NoiseWorld;
+
 // Aquifer.FluidStatus: a fluid up to (not including) a level. `fluid` is a block state.
 struct FluidStatus {
     i32 level;
@@ -31,10 +33,11 @@ class Aquifer {
   public:
     static constexpr u32 kSolid = 0xFFFFFFFFu;  // computeSubstance's null: not a fluid's place - the terrain's block
 
-    // `random`: RandomState.getOrCreateRandomFactory("minecraft:aquifer"). `volume`: the blocks
-    // this aquifer will be asked about (a chunk's). The constructor asks for the surface level
-    // around the volume: the first thing a chunk's context is asked.
-    Aquifer(Sampler& sampler, const XoroshiroPositional& random, const Volume& volume, i32 sea_level, u16 water, u16 lava);
+    // `volume`: the blocks this aquifer will be asked about (a chunk's). In a world whose settings
+    // have aquifers (the overworld) the constructor asks for the surface level around the volume: the
+    // first thing a chunk's context is asked. In one that has none (Aquifer.createDisabled: the
+    // nether, the end) an open place holds what the sea is at its height, and nothing is asked.
+    Aquifer(Sampler& sampler, const NoiseWorld& world, const Volume& volume);
 
     // Aquifer.computeSubstance: the block state of an open place - or kSolid.
     u32 compute_substance(i32 x, i32 y, i32 z, double density);

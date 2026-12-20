@@ -17,13 +17,14 @@ namespace {
 constexpr u32 kNothing = 0xFFFFFFFFu;  // a rule that gives no block (RuleEvaluator.tryApply: null)
 constexpr i32 kNoWater = std::numeric_limits<i32>::min();
 constexpr i32 kWayBelowMinY = -32512;  // DimensionType.WAY_BELOW_MIN_Y
-constexpr i32 kMinY = settings::kMinY, kMaxY = settings::kMinY + settings::kHeight - 1;
+// (What the surface's own additions - the badlands' pillars, the icebergs - ask about: the overworld's water.)
+constexpr u16 kWater = wg::kPresets[wg::preset::kOverworld].default_fluid;
 
 bool is_air(u16 state) { return world::is_air(state); }
 bool has_fluid(u16 state) { return world::flags_of(state) & world::state::kHasFluid; }
 // MaterialSystem.isStone: what the surface is built on and of - neither air nor a fluid.
 bool is_stone(u16 state) { return !is_air(state) && !has_fluid(state); }
-bool is_water(u16 state) { return world::block_of(state) == world::block_of(settings::kDefaultFluid); }
+bool is_water(u16 state) { return world::block_of(state) == world::block_of(kWater); }
 
 // Mth.map: where `value` lies between two numbers, taken between two others.
 double map(double value, double from_min, double from_max, double to_min, double to_max) {
@@ -86,7 +87,7 @@ bool melts_iceberg_slightly(u16 biome, i32 x, i32 z) { return modified_temperatu
 // MaterialRuleContext, with the rule compiled over it: where the surface is being asked about,
 // and what was worked out for this column or this block already.
 struct Context {
-    const Overworld& world;
+    const NoiseWorld& world;
     Sampler& sampler;
     // Where the biome of a block is read: the cells the chunks were filled with (buildSurface), or
     // the climate asked anew (topMaterial, for a carver).
@@ -111,11 +112,13 @@ struct Context {
     u64 noise2_stamp[wg::noise::kCount] = {}, noise3_stamp[wg::noise::kCount] = {};
     double noise2[wg::noise::kCount], noise3[wg::noise::kCount];
 
-    Context(const Overworld& w, Sampler& s, const BiomeGrid* b, CarverBiomes* c, const Volume& v)
+    Context(const NoiseWorld& w, Sampler& s, const BiomeGrid* b, CarverBiomes* c, const Volume& v)
         : world(w), sampler(s), biomes(b), carver_biomes(c), expected(v), preliminary_volume{v.size_x, 1, v.size_z,
                                                                                              v.min_x,  0, v.min_z} {
-        compile(wg::kMaterialRoot);
+        compile(root());
     }
+
+    u32 root() const { return world.preset().material_root; }
 
     // MaterialRule.compile, for what it does besides making an evaluator: an ore vein samples its
     // density and its richness over the whole volume, in the order the rules come.
@@ -146,7 +149,7 @@ struct Context {
         // noise and a little by chance.
         const double noise =
             static_cast<double>(world.noises()[wg::noise::kSurface].get(static_cast<double>(x), 0.0, static_cast<double>(z)));
-        XoroshiroRandom r = world.noises().random().at(x, 0, z);
+        WorldRandom r = world.noises().random().at(x, 0, z);
         surface_depth = static_cast<i32>(noise * 2.75 + 3.0 + r.next_double() * 0.25);
     }
     void update_y(i32 above, i32 below, i32 water, i32 block_y) {
@@ -183,11 +186,11 @@ struct Context {
             if (index != -1) {
                 if (!preliminary) {
                     preliminary = sampler.scratch().take(preliminary_volume.size());
-                    sampler.volume(wg::root::kRouterChunkSurfaceLevel, preliminary, preliminary_volume);
+                    sampler.volume(world.preset().chunk_surface_level, preliminary, preliminary_volume);
                 }
                 level = preliminary[index];
             } else {
-                level = sampler.value(wg::root::kRouterChunkSurfaceLevel, x, 0, z);
+                level = sampler.value(world.preset().chunk_surface_level, x, 0, z);
             }
             min_surface = floor_int(level) + surface_depth - 8;
         }
@@ -239,7 +242,7 @@ struct Context {
                 if (y >= c.i1) return false;
                 const double probability =
                     map(static_cast<double>(y), static_cast<double>(c.i0), static_cast<double>(c.i1), 1.0, 0.0);
-                XoroshiroRandom r = world.random(static_cast<u32>(c.i2)).at(x, y, z);
+                WorldRandom r = world.random(static_cast<u32>(c.i2)).at(x, y, z);
                 return static_cast<double>(r.next_float()) < probability;
             }
             case ConditionOp::kYAbove: return y + (c.flag ? stone_above : 0) >= c.i0 + surface_depth * c.i1;
@@ -293,7 +296,7 @@ struct Context {
         const wg::OreVein& vein = wg::kOreVeins[which];
         const float density = ahead(vein_density[which], vein.density);
         if (!(density > 0.0f)) return kNothing;
-        XoroshiroRandom r = world.random(wg::random_name::kOre).at(x, y, z);
+        WorldRandom r = world.random(wg::random_name::kOre).at(x, y, z);
         if (r.next_float() > density) return kNothing;
         const float richness = ahead(vein_richness[which], vein.richness);
         if (r.next_float() < richness && sampler.value(vein.filler_gap, x, y, z) < 0.0f)
@@ -328,7 +331,7 @@ struct Column {
 
     u16 get(i32 y) const { return terrain.block_or_air(x, y, z); }
     void set(i32 y, u16 state) const {
-        if (y < kMinY || y > kMaxY) return;
+        if (y < terrain.min_y || y > terrain.max_y()) return;
         terrain.set_block(x, y, z, state);
         if (has_fluid(state)) terrain.mark_post_process(x, y, z);
     }
@@ -343,7 +346,9 @@ i32 gradient_z(const Terrain& t, i32 x, i32 z) {
 }
 
 // erodedBadlandsExtension: pillars of the terrain's block on top of the eroded badlands.
-void eroded_badlands_extension(const Noises& noises, const Column& column, i32 block_x, i32 block_z, i32 height) {
+void eroded_badlands_extension(const NoiseWorld& world, const Column& column, i32 block_x, i32 block_z, i32 height) {
+    const Noises& noises = world.noises();
+    const i32 min_y = column.terrain.min_y;
     const double bx = static_cast<double>(block_x), bz = static_cast<double>(block_z);
     const double buffer = java_min(std::fabs(static_cast<double>(noises[wg::noise::kBadlandsSurface].get(bx, 0.0, bz)) * 8.25),
                                    static_cast<double>(noises[wg::noise::kBadlandsPillar].get(bx * 0.2, 0.0, bz * 0.2) * 15.0f));
@@ -353,19 +358,19 @@ void eroded_badlands_extension(const Noises& noises, const Column& column, i32 b
     const double top = 64.0 + java_min(buffer * buffer * 2.5, std::ceil(floor_ * 50.0) + 24.0);
     const i32 start = floor_int(top);
     if (height > start) return;
-    for (i32 y = start; y >= kMinY; --y) {
+    for (i32 y = start; y >= min_y; --y) {
         const u16 old = column.get(y);
-        if (world::block_of(old) == world::block_of(settings::kDefaultBlock)) break;
+        if (world::block_of(old) == world::block_of(world.default_block())) break;
         if (is_water(old)) return;
     }
-    for (i32 y = start; y >= kMinY && is_air(column.get(y)); --y) column.set(y, settings::kDefaultBlock);
+    for (i32 y = start; y >= min_y && is_air(column.get(y)); --y) column.set(y, world.default_block());
 }
 
 // frozenOceanExtension: icebergs - packed ice with a cap of snow - on and in the frozen oceans.
-void frozen_ocean_extension(const Overworld& world, i32 min_surface_level, u16 biome, const Column& column, i32 block_x,
+void frozen_ocean_extension(const NoiseWorld& world, i32 min_surface_level, u16 biome, const Column& column, i32 block_x,
                             i32 block_z, i32 height) {
     const Noises& noises = world.noises();
-    const i32 sea = settings::kSeaLevel;
+    const i32 sea = world.sea_level();
     const double bx = static_cast<double>(block_x), bz = static_cast<double>(block_z);
     const double iceberg =
         java_min(std::fabs(static_cast<double>(noises[wg::noise::kIcebergSurface].get(bx, 0.0, bz)) * 8.25),
@@ -378,7 +383,7 @@ void frozen_ocean_extension(const Overworld& world, i32 min_surface_level, u16 b
     if (!(top > 2.0)) return;
     const double bottom = static_cast<double>(sea) - top - 7.0;
     top = top + static_cast<double>(sea);
-    XoroshiroRandom r = noises.random().at(block_x, 0, block_z);
+    WorldRandom r = noises.random().at(block_x, 0, block_z);
     const i32 max_snow_depth = 2 + r.next_int(4);
     const i32 min_snow_height = sea + 18 + r.next_int(10);
     i32 snow_depth = 0;
@@ -398,7 +403,8 @@ void frozen_ocean_extension(const Overworld& world, i32 min_surface_level, u16 b
 
 }  // namespace
 
-void build_surface(const Overworld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain) {
+void build_surface(const NoiseWorld& world, NoiseChunk& chunk, const BiomeGrid& biomes, Terrain& terrain) {
+    const i32 kMinY = terrain.min_y, kMaxY = terrain.max_y();  // (the chunk's: LevelHeightAccessor)
     Sampler& sampler = chunk.sampler();
     Scratch& scratch = sampler.scratch();
     const Scratch::Mark mark = scratch.mark();
@@ -414,8 +420,7 @@ void build_surface(const Overworld& world, NoiseChunk& chunk, const BiomeGrid& b
             const Column column{terrain, x, z};
             const i32 starting_height = terrain.world_surface_wg[x + z * 16];  // (getHeight(...) + 1)
             const u16 surface_biome = zoomed_biome(biomes, world.zoom_seed(), block_x, starting_height, block_z);
-            if (surface_biome == sf::kErodedBadlands)
-                eroded_badlands_extension(world.noises(), column, block_x, block_z, starting_height);
+            if (surface_biome == sf::kErodedBadlands) eroded_badlands_extension(world, column, block_x, block_z, starting_height);
             const i32 height = terrain.world_surface_wg[x + z * 16];
             context.update_xz(block_x, block_z, gradient_x(terrain, x, z), gradient_z(terrain, x, z));
             i32 stone_above = 0, water_height = kNoWater, next_ceiling_stone = std::numeric_limits<i32>::max();
@@ -443,7 +448,7 @@ void build_surface(const Overworld& world, NoiseChunk& chunk, const BiomeGrid& b
                 ++stone_above;
                 context.update_y(stone_above, y - next_ceiling_stone + 1, water_height, y);
                 if (y > kMaxY) continue;
-                const u32 state = context.apply(wg::kMaterialRoot);
+                const u32 state = context.apply(context.root());
                 if (state != kNothing) column.set(y, static_cast<u16>(state));
             }
             if (surface_biome == sf::kFrozenOcean || surface_biome == sf::kDeepFrozenOcean)
@@ -454,7 +459,7 @@ void build_surface(const Overworld& world, NoiseChunk& chunk, const BiomeGrid& b
     scratch.release(mark);
 }
 
-bool top_material(const Overworld& world, NoiseChunk& chunk, CarverBiomes& biomes, const Terrain& terrain, i32 x, i32 y, i32 z,
+bool top_material(const NoiseWorld& world, NoiseChunk& chunk, CarverBiomes& biomes, const Terrain& terrain, i32 x, i32 y, i32 z,
                   bool under_fluid, u16& out) {
     Sampler& sampler = chunk.sampler();
     Scratch& scratch = sampler.scratch();
@@ -462,7 +467,7 @@ bool top_material(const Overworld& world, NoiseChunk& chunk, CarverBiomes& biome
     Context context(world, sampler, nullptr, &biomes, Volume{1, 1, 1, x, y, z});
     context.update_xz(x, z, gradient_x(terrain, x & 15, z & 15), gradient_z(terrain, x & 15, z & 15));
     context.update_y(1, 1, under_fluid ? y + 1 : kNoWater, y);
-    const u32 state = context.apply(wg::kMaterialRoot);
+    const u32 state = context.apply(context.root());
     scratch.release(mark);
     if (state == kNothing) return false;
     out = static_cast<u16>(state);
@@ -471,10 +476,10 @@ bool top_material(const Overworld& world, NoiseChunk& chunk, CarverBiomes& biome
 
 float biome_info_noise(double x, double z) { return biome_noises().info.get(x, z); }
 
-bool warm_enough_to_rain(u16 biome, i32 x, i32 y, i32 z) {
+bool warm_enough_to_rain(u16 biome, i32 x, i32 y, i32 z, i32 sea_level) {
     // Biome.getHeightAdjustedTemperature (what getTemperature remembers of it changes nothing).
     float temperature = modified_temperature(biome, x, z);
-    const i32 snow_level = settings::kSeaLevel + 17;
+    const i32 snow_level = sea_level + 17;
     if (y > snow_level) {
         const float v = biome_noises().temperature.get(static_cast<double>(static_cast<float>(x) / 8.0f),
                                                        static_cast<double>(static_cast<float>(z) / 8.0f)) *

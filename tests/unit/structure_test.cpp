@@ -278,7 +278,7 @@ std::string show(const std::vector<ChunkAt>& chunks) {
 // villages, and the strongholds that lie there.
 TEST(Structure, SetsHaveTheChunksVanillasHave) {
     for (const Golden::World& w : golden().worlds) {
-        const Overworld world(w.seed);
+        const NoiseWorld world(w.seed);
         const StructurePlacements placements(world, kAll);
         RingSearch search(world.noises());
         std::vector<u32> sets;  // the world's sets, in the order a chunk tries them
@@ -306,7 +306,7 @@ TEST(Structure, SetsHaveTheChunksVanillasHave) {
 // the rings, and the biome each of them moved to.
 TEST(Structure, StrongholdsAreWhereVanillasAre) {
     for (const Golden::World& w : golden().worlds) {
-        const Overworld world(w.seed);
+        const NoiseWorld world(w.seed);
         const StructurePlacements placements(world, kAll);
         RingSearch search(world.noises());
         ASSERT_EQ(placements.ring_count(), w.rings.size());
@@ -322,9 +322,9 @@ TEST(Structure, StrongholdsAreWhereVanillasAre) {
 // ChunkGenerator.getBaseHeight and getBaseColumn: a column of terrain asked without a chunk.
 TEST(Structure, AColumnOfTerrainIsVanillas) {
     const Golden& g = golden();
-    const Overworld world(g.worlds[0].seed);
+    const NoiseWorld world(g.worlds[0].seed);
     Sampler sampler(world.noises());
-    std::vector<u16> column(static_cast<usize>(settings::kHeight));
+    std::vector<u16> column(static_cast<usize>(world.height()));
     u32 whole = 0;
     for (const Golden::Column& c : g.columns) {
         ASSERT_EQ(base_height(world, sampler, c.x, c.z, settings::kWorldSurfaceWg), c.surface) << c.x << ", " << c.z;
@@ -335,7 +335,7 @@ TEST(Structure, AColumnOfTerrainIsVanillas) {
             u32 y = 0;
             for (const auto& [count, state] : c.runs)
                 for (i32 i = 0; i < count; ++i, ++y)
-                    ASSERT_EQ(column[y], state) << c.x << ", " << y + settings::kMinY << ", " << c.z << ": "
+                    ASSERT_EQ(column[y], state) << c.x << ", " << y + world.min_y() << ", " << c.z << ": "
                                                 << world::block_name(world::block_of(column[y])) << ", vanilla's is "
                                                 << world::block_name(world::block_of(static_cast<u16>(state)));
             ASSERT_EQ(y, column.size());
@@ -351,7 +351,7 @@ TEST(Structure, AColumnOfTerrainIsVanillas) {
 // column, asked one after the other of one climate sampler as a chunk's starts ask.
 TEST(Structure, AStartIsToldTheBiomesVanillaTellsIt) {
     const Golden& g = golden();
-    const Overworld world(g.worlds[0].seed);
+    const NoiseWorld world(g.worlds[0].seed);
     const StructurePlacements placements(world, kAll);
     Sampler sampler(world.noises());
     std::vector<u32> biome;
@@ -363,7 +363,7 @@ TEST(Structure, AStartIsToldTheBiomesVanillaTellsIt) {
     for (u32 s = 0; s < g.scripts.size(); ++s) {
         const Golden::Script& script = g.scripts[s];
         sampler.reset();
-        StartClimate climate{sampler};
+        StartClimate climate{sampler, world.preset()};
         for (u32 k = 0; k < script.questions.size(); ++k) {
             const Golden::Question& q = script.questions[k];
             if (q.kind == 0) {
@@ -526,14 +526,14 @@ TEST(Structure, TheGroundGivesWayAsVanillas) {
 // and a chunk without one is the chunk it was.
 TEST(Structure, ABeardIsAddedToTheFinalDensity) {
     namespace wg = proto::gen::worldgen;
-    const Overworld world(golden().worlds[0].seed);
+    const NoiseWorld world(golden().worlds[0].seed);
     Sampler bound(world.noises()), plain(world.noises());
     const i32 cx = 3, cz = -7;
     Beard beard;
     beard.add(Box{cx * 16 + 2, 70, cz * 16 + 3, cx * 16 + 11, 76, cz * 16 + 12}, Beard::kBeardThin, 1);
     beard.add(Box{cx * 16 - 9, 20, cz * 16 + 1, cx * 16 + 4, 30, cz * 16 + 9}, Beard::kBury, 0);
     beard.add_junction(cx * 16 + 14, 68, cz * 16 + 14);
-    const Volume v{16, settings::kHeight, 16, cx * 16, settings::kMinY, cz * 16};
+    const Volume v{16, world.height(), 16, cx * 16, world.min_y(), cz * 16};
     std::vector<float> with(v.size()), without(v.size()), below(v.size()), added(v.size());
     bound.reset();
     bound.bind_beard(&beard);
@@ -621,7 +621,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
     ASSERT_TRUE(sites != 0 || ported.empty());
     const auto region_work = std::make_unique<RegionWork>();
     FeatureWork feature_work;
-    std::unique_ptr<OverworldGenerator> generator;
+    std::unique_ptr<NoiseGenerator> generator;
     u32 starts_seen = 0, entities_seen = 0;
     for (u32 site = 0; site < sites; ++site) {
         const i64 seed = in.num<i64>();
@@ -629,7 +629,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
         const i32 cx = in.num<i32>(), cz = in.num<i32>(), x0 = cx - 1, z0 = cz - 1;
         const std::string where =
             name + " at " + std::to_string(cx) + ", " + std::to_string(cz) + " of the world " + std::to_string(seed);
-        if (!generator || generator->world().seed() != seed) generator = std::make_unique<OverworldGenerator>(seed, ~u64{0});
+        if (!generator || generator->world().seed() != seed) generator = std::make_unique<NoiseGenerator>(seed, ~u64{0});
         ASSERT_TRUE(generator->has_starts());
 
         // What starts in the squares a task there is handed.
@@ -742,7 +742,7 @@ TEST(Structure, PortedStructuresAreVanillas) {
         const std::string where =
             name + ", wide, from " + std::to_string(x0) + ", " + std::to_string(z0) + " of the world " + std::to_string(seed);
         ASSERT_TRUE(n >= 1 && n <= 4) << where;
-        if (!generator || generator->world().seed() != seed) generator = std::make_unique<OverworldGenerator>(seed, ~u64{0});
+        if (!generator || generator->world().seed() != seed) generator = std::make_unique<NoiseGenerator>(seed, ~u64{0});
         const i32 sx0 = (x0 - 8) >> 4, sz0 = (z0 - 8) >> 4, sx1 = (x0 + side - 1 + 8) >> 4, sz1 = (z0 + side - 1 + 8) >> 4;
         ASSERT_LE(sx1 - sx0, 2) << where;
         ASSERT_LE(sz1 - sz0, 2) << where;
@@ -810,9 +810,9 @@ TEST(Structure, PortedStructuresAreVanillas) {
 // A world without structures has no square to wait for, and a square of a world none of whose
 // structures is made yet is empty.
 TEST(Structure, NothingStartsWhereNothingIsMade) {
-    OverworldGenerator none(20261123);
+    NoiseGenerator none(20261123);
     EXPECT_FALSE(none.has_starts());
-    OverworldGenerator all(20261123, ~u64{0});
+    NoiseGenerator all(20261123, ~u64{0});
     EXPECT_EQ(all.placements().enabled(), ported_structures());
     EXPECT_EQ(all.has_starts(), ported_structures() != 0);
     const std::unique_ptr<world::GenStarts> square(all.make_starts(-3, 5));
@@ -847,7 +847,7 @@ TEST(Structure, TablesAreWhole) {
 
 namespace {
 
-Search located(OverworldGenerator& generator, std::string_view name, i32 x, i32 y, i32 z) {
+Search located(NoiseGenerator& generator, std::string_view name, i32 x, i32 y, i32 z) {
     Search search;
     search.x = x, search.y = y, search.z = z;
     if (name.starts_with('#')) {
@@ -883,7 +883,7 @@ TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
         structures |= u64{1} << find_structure(name);
     }
     ASSERT_EQ(structures & ~ported_structures(), 0u);
-    OverworldGenerator generator(20261123, structures);
+    NoiseGenerator generator(20261123, structures);
     struct Case {
         std::string_view asked;
         i32 x, y, z;
@@ -915,7 +915,7 @@ TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
         EXPECT_EQ(search.at[2], c.at_z);
     }
     // A world without structures has none to find, and a search of it is one step.
-    OverworldGenerator bare(20261123, 0);
+    NoiseGenerator bare(20261123, 0);
     EXPECT_FALSE(located(bare, "#village", 0, 64, 0).found);
 }
 
@@ -925,7 +925,7 @@ TEST(WorldgenLocate, TheNearestStartIsTheOneAVanillaServerNames) {
 // no start of a ring before the one that was found, and of that ring the first, x by x and z by z.
 TEST(WorldgenLocate, NoRingBeforeTheOneFoundHasAStart) {
     const u32 treasure = find_structure("buried_treasure");
-    OverworldGenerator generator(20261123, ported_structures());
+    NoiseGenerator generator(20261123, ported_structures());
     const Search search = located(generator, "buried_treasure", 40, 70, -25);
     ASSERT_TRUE(search.found);
     const i32 origin_x = 40 >> 4, origin_z = -25 >> 4;
