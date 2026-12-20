@@ -95,7 +95,8 @@ class Stdin {
 // From now on `flag` is set when the server is asked to stop: SIGINT and SIGTERM; on Windows
 // Ctrl+C and the window's close button (not a logoff or a shutdown: platform_win.cpp says why),
 // where it also makes the console the server's - UTF-8, no QuickEdit. Called once, before any
-// thread is started.
-void on_stop_request(std::atomic<bool>& flag);
+// thread is started. `rung`: called with `ctx` when the flag has been set, to wake whoever acts on
+// it - from a signal handler on Linux, so it does what one may: atomics, a futex (base::Bell::ring).
+void on_stop_request(std::atomic<bool>& flag, void (*rung)(void*) = nullptr, void* ctx = nullptr);
 
 }  // namespace base

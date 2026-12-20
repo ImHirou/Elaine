@@ -120,21 +120,21 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         }
         yyjson_val* spawn = yyjson_obj_get(root, "spawn");
         if (yyjson_arr_size(spawn) == 3) {
-            for (usize i = 0; i < 3; ++i) out.spawn[i] = static_cast<i32>(yyjson_get_sint(yyjson_arr_get(spawn, i)));
-            out.has_spawn = true;
+            for (usize i = 0; i < 3; ++i) out.spawn.pos[i] = static_cast<i32>(yyjson_get_sint(yyjson_arr_get(spawn, i)));
+            out.spawn.has = true;
             // The way one faces there: absent in a world from before /setworldspawn, which faces south.
             yyjson_val* angle = yyjson_obj_get(root, "spawn_angle");
             const double yaw = yyjson_get_num(yyjson_arr_get(angle, 0)), pitch = yyjson_get_num(yyjson_arr_get(angle, 1));
             if (yyjson_arr_size(angle) == 2 && yaw >= -180.0 && yaw <= 180.0 && pitch >= -90.0 && pitch <= 90.0) {
-                out.spawn_yaw = static_cast<float>(yaw);
-                out.spawn_pitch = static_cast<float>(pitch);
+                out.spawn.yaw = static_cast<float>(yaw);
+                out.spawn.pitch = static_cast<float>(pitch);
             }
         }
         out.imported = yyjson_get_bool(yyjson_obj_get(root, "imported"));
         // The time: absent in a world saved before there was any, which then begins at 0. A
         // clock is taken whole or left as new (ClockState.CODEC: a rate is positive).
         yyjson_val* time = yyjson_obj_get(root, "time");
-        out.time.game_time = std::max<i64>(0, yyjson_get_sint(yyjson_obj_get(time, "game")));
+        out.kept.time.game_time = std::max<i64>(0, yyjson_get_sint(yyjson_obj_get(time, "game")));
         yyjson_val* clocks = yyjson_obj_get(time, "clocks");
         for (u32 i = 0; i < kClocks; ++i) {
             yyjson_val* c = yyjson_obj_getn(clocks, clock_name(i).data(), clock_name(i).size());
@@ -147,7 +147,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             read.paused = yyjson_get_bool(yyjson_obj_get(c, "paused"));
             if (read.total_ticks >= 0 && read.partial_tick >= 0.0f && read.partial_tick < 1.0f && read.rate > 0.0f &&
                 std::isfinite(read.rate))
-                out.time.clocks[i] = read;
+                out.kept.time.clocks[i] = read;
         }
         // The weather (WeatherData.CODEC's names): absent in a world from before there was any, which is
         // then clear with a cycle that begins anew. Taken whole or not at all - a timer is no less than 0.
@@ -157,22 +157,22 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             const i64 thunder = yyjson_get_sint(yyjson_obj_get(weather, "thunder_time"));
             constexpr i64 kMost = 0x7fffffff;
             if (clear >= 0 && clear <= kMost && rain >= 0 && rain <= kMost && thunder >= 0 && thunder <= kMost)
-                out.time.weather = {static_cast<i32>(clear), static_cast<i32>(rain), static_cast<i32>(thunder),
-                                    yyjson_get_bool(yyjson_obj_get(weather, "raining")),
-                                    yyjson_get_bool(yyjson_obj_get(weather, "thundering"))};
+                out.kept.time.weather = {static_cast<i32>(clear), static_cast<i32>(rain), static_cast<i32>(thunder),
+                                         yyjson_get_bool(yyjson_obj_get(weather, "raining")),
+                                         yyjson_get_bool(yyjson_obj_get(weather, "thundering"))};
         }
     }
     if (ok) {  // the maps: how many there are, and where they led
         if (yyjson_val* last = yyjson_obj_get(root, "last_map"); yyjson_is_int(last))
-            out.last_map = static_cast<i32>(std::max<i64>(-1, yyjson_get_sint(last)));
+            out.kept.last_map = static_cast<i32>(std::max<i64>(-1, yyjson_get_sint(last)));
         usize at, count;
         yyjson_val* start;
         yyjson_arr_foreach(yyjson_obj_get(root, "map_starts"), at, count, start) {
             yyjson_val* name = yyjson_arr_get(start, 0);
             if (yyjson_arr_size(start) != 3 || !yyjson_is_str(name)) continue;
-            out.map_starts.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
-                                      static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 1))),
-                                      static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 2)))});
+            out.kept.map_starts.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
+                                           static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 1))),
+                                           static_cast<i32>(yyjson_get_sint(yyjson_arr_get(start, 2)))});
         }
     }
     if (ok) {  // a sequence is two numbers, or it is not kept: it begins anew when it is asked for
@@ -183,8 +183,8 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
             yyjson_val* lo = yyjson_arr_get(words, 0);
             yyjson_val* hi = yyjson_arr_get(words, 1);
             if (yyjson_arr_size(words) != 2 || !yyjson_is_int(lo) || !yyjson_is_int(hi)) continue;
-            out.sequences.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
-                                     static_cast<u64>(yyjson_get_sint(lo)), static_cast<u64>(yyjson_get_sint(hi))});
+            out.kept.sequences.push_back({std::string(yyjson_get_str(name), yyjson_get_len(name)),
+                                          static_cast<u64>(yyjson_get_sint(lo)), static_cast<u64>(yyjson_get_sint(hi))});
         }
     }
     yyjson_doc_free(doc);
@@ -193,7 +193,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
 
 bool write_meta(const std::string& path, const WorldInfo& info, std::string& err) {
     // Written beside it and moved into place: a world.json is whole or not there.
-    const std::string tmp = path + ".tmp", json = world_json(info, info.time);
+    const std::string tmp = path + ".tmp", json = world_json(info, info.spawn, info.kept);
     FILE* f = std::fopen(tmp.c_str(), "wb");
     bool ok = f && std::fwrite(json.data(), 1, json.size(), f) == json.size();
     if (f) ok = std::fclose(f) == 0 && ok;
@@ -204,7 +204,8 @@ bool write_meta(const std::string& path, const WorldInfo& info, std::string& err
 
 }  // namespace
 
-std::string world_json(const WorldInfo& info, const WorldTime& now) {
+std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldKept& kept) {
+    const WorldTime& now = kept.time;
     yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
     yyjson_mut_val* root = yyjson_mut_obj(doc);
     yyjson_mut_doc_set_root(doc, root);
@@ -230,12 +231,12 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
             yyjson_mut_obj_add_int(doc, layer, "height", l.height);
         }
     }
-    if (info.has_spawn) {
+    if (at.has) {
         yyjson_mut_val* spawn = yyjson_mut_obj_add_arr(doc, root, "spawn");
-        for (const i32 v : info.spawn) yyjson_mut_arr_add_int(doc, spawn, v);
+        for (const i32 v : at.pos) yyjson_mut_arr_add_int(doc, spawn, v);
         yyjson_mut_val* angle = yyjson_mut_obj_add_arr(doc, root, "spawn_angle");
-        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(info.spawn_yaw));
-        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(info.spawn_pitch));
+        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(at.yaw));
+        yyjson_mut_arr_add_real(doc, angle, static_cast<double>(at.pitch));
     }
     yyjson_mut_obj_add_bool(doc, root, "imported", info.imported);
     yyjson_mut_val* time = yyjson_mut_obj_add_obj(doc, root, "time");
@@ -256,19 +257,19 @@ std::string world_json(const WorldInfo& info, const WorldTime& now) {
     yyjson_mut_obj_add_int(doc, weather, "thunder_time", now.weather.thunder_time);
     yyjson_mut_obj_add_bool(doc, weather, "raining", now.weather.raining);
     yyjson_mut_obj_add_bool(doc, weather, "thundering", now.weather.thundering);
-    if (!info.sequences.empty()) {  // (a word as the long it is in vanilla's file)
+    if (!kept.sequences.empty()) {  // (a word as the long it is in vanilla's file)
         yyjson_mut_val* sequences = yyjson_mut_obj_add_obj(doc, root, "random_sequences");
-        for (const WorldInfo::Sequence& s : info.sequences) {
+        for (const RandomSequence& s : kept.sequences) {
             yyjson_mut_val* words = yyjson_mut_arr(doc);
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.lo));
             yyjson_mut_arr_add_sint(doc, words, static_cast<i64>(s.hi));
             yyjson_mut_obj_add(sequences, yyjson_mut_strncpy(doc, s.name.data(), s.name.size()), words);
         }
     }
-    if (info.last_map >= 0) yyjson_mut_obj_add_int(doc, root, "last_map", info.last_map);
-    if (!info.map_starts.empty()) {
+    if (kept.last_map >= 0) yyjson_mut_obj_add_int(doc, root, "last_map", kept.last_map);
+    if (!kept.map_starts.empty()) {
         yyjson_mut_val* starts = yyjson_mut_obj_add_arr(doc, root, "map_starts");
-        for (const WorldInfo::MapStart& s : info.map_starts) {
+        for (const MapStart& s : kept.map_starts) {
             yyjson_mut_val* start = yyjson_mut_arr_add_arr(doc, starts);
             yyjson_mut_arr_add_strcpy(doc, start, s.structure.c_str());
             yyjson_mut_arr_add_int(doc, start, s.cx);
@@ -309,6 +310,13 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
     if (out.lock_fd < 0 || !base::lock_file(out.lock_fd)) {
         err = "the world in " + out.dir + " is in use by another server (" + lock + " is locked)";
         return false;
+    }
+    // Where players' files are (server/player_data.hpp). Without it nothing of a player is kept.
+    out.player_dir = out.dir + "/playerstate";
+    std::filesystem::create_directories(out.player_dir, ec);
+    if (ec) {
+        LOG_ERROR("cannot make %s: %s - nothing of a player will be kept", out.player_dir.c_str(), ec.message().c_str());
+        out.player_dir.clear();
     }
 
     const std::string meta = out.dir + "/world.json";

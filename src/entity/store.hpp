@@ -75,8 +75,8 @@ inline constexpr u32 next_generation(u32 g) {
 
 // Who hands out seats: a player's slot in every Store is its seat, a number below max-players
 // that is its own while it is online (see the top). The lowest free one, so that ids stay small -
-// the first 127 players have one-byte ids. The game holds it today; from step 3 of
-// docs/conventions/dimensions.md it is the hub's. A join and a leave: a cold path.
+// the first 127 players have one-byte ids. The hub's (server/hub.hpp): one for the whole server,
+// whichever dimension the player is in. A join and a leave: a cold path.
 class Seats {
   public:
     explicit Seats(u32 count);

@@ -1,0 +1,356 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Mail between the hub and the games (server/mail.hpp), what crosses with a connection
+// (server/travel.hpp), and which of the hub's words about a setting a game applies (server/setting.hpp).
+#include <gtest/gtest.h>
+
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "base/clock.hpp"
+#include "server/mail.hpp"
+#include "server/setting.hpp"
+#include "server/travel.hpp"
+
+using namespace server;
+
+namespace {
+
+struct Got {
+    MailKind kind;
+    std::string bytes;
+    bool parcel;
+};
+
+std::vector<Got> read_all(Mail::Box& box, u32 from, u32 before = Mail::kEverything) {
+    std::vector<Got> out;
+    box.read(from, before, [&](MailKind kind, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel) {
+        out.push_back({kind, std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), parcel != nullptr});
+    });
+    return out;
+}
+
+std::span<const u8> text(std::string_view s) { return {reinterpret_cast<const u8*>(s.data()), s.size()}; }
+
+// A parcel that says when it is freed.
+struct Counted final : Parcel {
+    explicit Counted(int& freed) : freed_(freed) {}
+    ~Counted() override { ++freed_; }
+    int& freed_;
+};
+
+}  // namespace
+
+TEST(Mail, NothingIsSeenBeforeTheFlushAndTheOrderIsTheSenders) {
+    Mail mail(3);
+    Mail::Box& hub = mail.box(kHub);
+    Mail::Box& game = mail.box(1);
+    game.send(kHub, MailKind::kSet, text("one"));
+    game.send(kHub, MailKind::kLeft, text("two"));
+    EXPECT_TRUE(read_all(hub, 1).empty());
+    const u32 rung = mail.bell(kHub).seen();
+    game.flush();
+    EXPECT_NE(mail.bell(kHub).seen(), rung);  // whoever was sent something is rung
+    const std::vector<Got> got = read_all(hub, 1);
+    ASSERT_EQ(got.size(), 2u);
+    EXPECT_EQ(got[0].kind, MailKind::kSet);
+    EXPECT_EQ(got[0].bytes, "one");
+    EXPECT_EQ(got[1].kind, MailKind::kLeft);
+    EXPECT_EQ(got[1].bytes, "two");
+    EXPECT_TRUE(read_all(hub, 1).empty());
+    EXPECT_TRUE(read_all(hub, 2).empty());  // a ring each way between any two
+    EXPECT_TRUE(read_all(mail.box(2), 1).empty());
+}
+
+TEST(Mail, APlainStructAndWhatIsBehindIt) {
+    Mail mail(2);
+    mail.box(kHub).send_as(1, MailKind::kKick, Kick{{3, 4, 5}}, text("why"));
+    mail.box(kHub).flush();
+    const std::vector<Got> got = read_all(mail.box(1), kHub);
+    ASSERT_EQ(got.size(), 1u);
+    ASSERT_EQ(got[0].bytes.size(), sizeof(Kick) + 3);
+    Kick kick;
+    std::memcpy(&kick, got[0].bytes.data(), sizeof kick);
+    EXPECT_EQ(kick.conn, (ConnId{3, 4, 5}));
+    EXPECT_EQ(got[0].bytes.substr(sizeof kick), "why");
+}
+
+TEST(Mail, AParcelIsTheReadersAndOneNobodyReadIsFreedWithTheRings) {
+    int freed = 0;
+    {
+        Mail mail(2);
+        Mail::Box& hub = mail.box(kHub);
+        hub.send(1, MailKind::kArrival, {}, std::make_unique<Counted>(freed));
+        hub.send(1, MailKind::kArrival, {}, std::make_unique<Counted>(freed));
+        hub.send(1, MailKind::kArrival, {}, std::make_unique<Counted>(freed));
+        std::unique_ptr<Parcel> kept;
+        u32 seen = 0;
+        hub.flush();
+        mail.box(1).read(kHub, Mail::kEverything, [&](MailKind, std::span<const u8>, std::unique_ptr<Parcel>& parcel) {
+            ASSERT_TRUE(parcel);
+            if (seen++ == 0) kept = std::move(parcel);  // taken: the reader's from here on
+        });
+        EXPECT_EQ(seen, 3u);
+        EXPECT_EQ(freed, 2);  // what the reader left in place is freed
+        kept.reset();
+        EXPECT_EQ(freed, 3);
+        hub.send(1, MailKind::kArrival, {}, std::make_unique<Counted>(freed));  // in the ring, read by nobody
+        hub.flush();
+        hub.send(1, MailKind::kArrival, {}, std::make_unique<Counted>(freed));  // sent, and not even flushed
+    }
+    EXPECT_EQ(freed, 5);
+}
+
+// A game that is led reads what was mailed before its loop began, and no more.
+TEST(Mail, ALedGameReadsOnlyWhatIsOlderThanItsLoop) {
+    Mail mail(2);
+    Mail::Box& hub = mail.box(kHub);
+    Mail::Box& game = mail.box(1);
+    hub.send(1, MailKind::kConsole, text("in loop 0"));
+    EXPECT_EQ(game.begun(), 0u);
+    hub.begin(1, 1);  // flushes what was mailed before it
+    hub.set_loop(1);
+    EXPECT_EQ(game.begun(), 1u);
+    hub.send(1, MailKind::kConsole, text("in loop 1"));
+    hub.send(1, MailKind::kConsole, text("in loop 1 too"));
+    hub.flush();
+    std::vector<Got> got = read_all(game, kHub, game.begun());
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].bytes, "in loop 0");
+    EXPECT_TRUE(read_all(game, kHub, game.begun()).empty());  // however often it looks
+    hub.begin(1, 2);
+    hub.set_loop(2);
+    got = read_all(game, kHub, game.begun());
+    ASSERT_EQ(got.size(), 2u);
+    EXPECT_EQ(got[0].bytes, "in loop 1");
+    EXPECT_EQ(got[1].bytes, "in loop 1 too");
+    // ...and a game that paces itself reads everything.
+    hub.send(1, MailKind::kConsole, text("in loop 2"));
+    hub.flush();
+    EXPECT_EQ(read_all(game, kHub).size(), 1u);
+}
+
+// A sender never waits: what does not fit is kept, and goes out later in its place.
+TEST(Mail, AFullRingKeepsTheOrder) {
+    Mail mail(2, 4 * Mail::kMaxBytes);
+    Mail::Box& game = mail.box(1);
+    Mail::Box& hub = mail.box(kHub);
+    std::string big(Mail::kMaxBytes - 8, 'x');
+    int freed = 0;
+    constexpr u32 kSent = 12;  // three rings' worth
+    for (u32 i = 0; i < kSent; ++i) {
+        big[0] = static_cast<char>('a' + i);
+        game.send(kHub, MailKind::kSave, text(big), i % 2 ? std::make_unique<Counted>(freed) : nullptr);
+    }
+    game.send(kHub, MailKind::kStopped, text("last"));
+    EXPECT_FALSE(game.settled());
+    u32 seen = 0;
+    bool last = false;
+    for (u32 round = 0; round < 64 && !last; ++round) {
+        game.flush();
+        hub.read(1, Mail::kEverything, [&](MailKind kind, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel) {
+            if (kind == MailKind::kStopped) {
+                EXPECT_EQ(seen, kSent);
+                last = true;
+                return;
+            }
+            ASSERT_EQ(bytes.size(), big.size());
+            EXPECT_EQ(bytes[0], static_cast<u8>('a' + seen));
+            EXPECT_EQ(parcel != nullptr, seen % 2 == 1);
+            ++seen;
+        });
+    }
+    EXPECT_TRUE(last);
+    EXPECT_TRUE(game.settled());
+    EXPECT_EQ(freed, static_cast<int>(kSent / 2));
+}
+
+TEST(Mail, TwoThreads) {
+    Mail mail(2);
+    constexpr u32 kN = 200'000;
+    std::thread sender([&] {
+        Mail::Box& game = mail.box(1);
+        for (u32 i = 0; i < kN; ++i) {
+            game.send_as(kHub, MailKind::kSet, i);
+            if (i % 7 == 0) game.flush();
+        }
+        while (!game.settled()) {
+            game.flush();
+            std::this_thread::yield();
+        }
+        game.flush();
+    });
+    Mail::Box& hub = mail.box(kHub);
+    u32 expect = 0;
+    while (expect < kN) {
+        const u32 seen = hub.bell().seen();
+        const u32 n = hub.read(1, Mail::kEverything, [&](MailKind, std::span<const u8> bytes, std::unique_ptr<Parcel>&) {
+            u32 v;
+            ASSERT_EQ(bytes.size(), sizeof v);
+            std::memcpy(&v, bytes.data(), sizeof v);
+            ASSERT_EQ(v, expect);
+            ++expect;
+        });
+        if (n == 0) hub.bell().sleep(seen, 10 * base::kNsPerMs);
+    }
+    sender.join();
+}
+
+// ---------------------------------------------------------------------------- what crosses with a connection
+
+namespace {
+std::vector<std::string> packets(const Strays& strays) {
+    std::vector<std::string> out;
+    strays.each([&](const u8* body, u32 n) {
+        out.emplace_back(reinterpret_cast<const char*>(body), n);
+        return true;
+    });
+    return out;
+}
+bool add(Strays& strays, std::string_view packet) {
+    return strays.add(reinterpret_cast<const u8*>(packet.data()), static_cast<u32>(packet.size()));
+}
+}  // namespace
+
+TEST(Strays, KeepTheOrderAndTheirBound) {
+    Strays strays;
+    EXPECT_TRUE(add(strays, "first"));
+    EXPECT_TRUE(add(strays, ""));
+    EXPECT_TRUE(add(strays, "third"));
+    EXPECT_EQ(packets(strays), (std::vector<std::string>{"first", "", "third"}));
+    // A walk ends where its player does.
+    u32 walked = 0;
+    strays.each([&](const u8*, u32) { return ++walked < 2; });
+    EXPECT_EQ(walked, 2u);
+    // More than is kept for one that is no player yet: refused, and from then on everything is.
+    const std::string big(Strays::kMaxBytes / 2, 'x');
+    EXPECT_TRUE(add(strays, big));
+    EXPECT_FALSE(strays.full);
+    EXPECT_FALSE(add(strays, big));
+    EXPECT_TRUE(strays.full);
+    EXPECT_FALSE(add(strays, "small"));
+    EXPECT_EQ(packets(strays).size(), 4u);
+}
+
+// The new owner of a connection: its Routed and the packets behind it may come before the player's
+// mail, or after - and what the connection sent is run once, in its order, either way.
+TEST(Routed, TheRingBeforeTheMail) {
+    Routed routed;
+    const ConnId conn{0, 7, 3}, other{0, 8, 1};
+    const auto packet = [&](ConnId c, std::string_view body) {
+        return routed.packet(c, reinterpret_cast<const u8*>(body.data()), static_cast<u32>(body.size()));
+    };
+    EXPECT_TRUE(routed.none());
+    EXPECT_EQ(packet(conn, "nobody's"), Routed::Kept::kNo);  // never routed here: a player that was put out
+    routed.begin(conn);
+    EXPECT_FALSE(routed.none());
+    EXPECT_EQ(packet(conn, "a"), Routed::Kept::kYes);
+    EXPECT_EQ(packet(other, "x"), Routed::Kept::kNo);
+    EXPECT_EQ(packet(conn, "b"), Routed::Kept::kYes);
+    Strays kept;
+    EXPECT_TRUE(routed.take(conn, kept));  // the player is here
+    EXPECT_EQ(packets(kept), (std::vector<std::string>{"a", "b"}));
+    EXPECT_FALSE(kept.left);
+    EXPECT_TRUE(routed.none());
+    EXPECT_EQ(packet(conn, "c"), Routed::Kept::kNo);  // (held now: the game runs it)
+    EXPECT_EQ(routed.early(), 0u);
+}
+
+TEST(Routed, TheMailBeforeTheRing) {
+    Routed routed;
+    const ConnId conn{1, 7, 3};
+    Strays kept;
+    EXPECT_FALSE(routed.take(conn, kept));  // the player came first
+    EXPECT_TRUE(packets(kept).empty());
+    EXPECT_EQ(routed.early(), 1u);
+    routed.begin(conn);  // ...and its Routed finds it here: nothing is kept for it
+    EXPECT_TRUE(routed.none());
+    EXPECT_EQ(routed.early(), 0u);
+    EXPECT_EQ(routed.left(conn), Routed::Kept::kNo);
+    // The same slot again, another connection: it is kept for.
+    const ConnId next{1, 7, 4};
+    routed.begin(next);
+    EXPECT_EQ(routed.waiting(), 1u);
+}
+
+TEST(Routed, AConnectionThatClosedOrSentTooMuchBeforeItsPlayerCame) {
+    Routed routed;
+    const ConnId conn{0, 1, 1}, greedy{0, 2, 1};
+    routed.begin(conn);
+    routed.begin(greedy);
+    EXPECT_EQ(routed.packet(conn, reinterpret_cast<const u8*>("a"), 1), Routed::Kept::kYes);
+    EXPECT_EQ(routed.left(conn), Routed::Kept::kYes);
+    const std::string big(Strays::kMaxBytes / 2, 'x');
+    const auto send_big = [&] {
+        return routed.packet(greedy, reinterpret_cast<const u8*>(big.data()), static_cast<u32>(big.size()));
+    };
+    EXPECT_EQ(send_big(), Routed::Kept::kYes);
+    EXPECT_EQ(send_big(), Routed::Kept::kFull);  // said once: its owner closes it
+    EXPECT_EQ(send_big(), Routed::Kept::kYes);   // ...and what else it sends is dropped with it
+    Strays kept;
+    EXPECT_TRUE(routed.take(conn, kept));
+    EXPECT_TRUE(kept.left);
+    EXPECT_EQ(packets(kept), (std::vector<std::string>{"a"}));
+    Strays too_much;
+    EXPECT_TRUE(routed.take(greedy, too_much));
+    EXPECT_TRUE(too_much.full);
+    EXPECT_EQ(packets(too_much).size(), 1u);
+}
+
+// ---------------------------------------------------------------------------- settings
+
+// Two games change one setting in the same loop. The hub hears game 1 first, and passes both
+// changes on to both, in that order: both end with what it heard last.
+TEST(Unheard, TwoGamesEndWithWhatTheHubHeardLast) {
+    struct Copy {
+        Unheard unheard;
+        int value = 0;
+        void change(int to) {
+            value = to;
+            unheard.changed(Setting::kDifficulty);
+        }
+        void hear(int word, bool own) {
+            if (unheard.heard(Setting::kDifficulty, 0, 0, own)) value = word;
+        }
+    } one, two, three;
+    one.change(1);
+    two.change(2);
+    // The hub's words, in its order: game 1's change, then game 2's.
+    one.hear(1, true), one.hear(2, false);
+    two.hear(1, false), two.hear(2, true);
+    three.hear(1, false), three.hear(2, false);
+    EXPECT_EQ(one.value, 2);
+    EXPECT_EQ(two.value, 2);  // never 1: its own change was on the way, and is newer than what came first
+    EXPECT_EQ(three.value, 2);
+    EXPECT_TRUE(one.unheard.settled() && two.unheard.settled() && three.unheard.settled());
+}
+
+TEST(Unheard, AGameThatChangesTwiceNeverSeesItsFirstValueAgain) {
+    Unheard unheard;
+    int value = 0;
+    const auto hear = [&](int word, bool own) {
+        if (unheard.heard(Setting::kTickRate, 0, 0, own)) value = word;
+    };
+    value = 1, unheard.changed(Setting::kTickRate);
+    value = 2, unheard.changed(Setting::kTickRate);
+    hear(1, true);
+    EXPECT_EQ(value, 2);
+    EXPECT_FALSE(unheard.settled());
+    hear(9, false);  // another's, heard between this game's two: this game's second is newer
+    EXPECT_EQ(value, 2);
+    hear(2, true);
+    EXPECT_EQ(value, 2);
+    EXPECT_TRUE(unheard.settled());
+    hear(5, false);
+    EXPECT_EQ(value, 5);
+}
+
+TEST(Unheard, ASettingThereAreManyOfIsKeptByItsKey) {
+    Unheard unheard;
+    unheard.changed(Setting::kOperator, 1, 2);
+    EXPECT_FALSE(unheard.heard(Setting::kOperator, 1, 2, false));  // this operator: this game's change is on the way
+    EXPECT_TRUE(unheard.heard(Setting::kOperator, 1, 3, false));   // another operator
+    EXPECT_TRUE(unheard.heard(Setting::kDifficulty, 1, 2, false));
+    EXPECT_FALSE(unheard.heard(Setting::kOperator, 1, 2, true));
+    EXPECT_TRUE(unheard.settled());
+}

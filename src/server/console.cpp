@@ -18,7 +18,8 @@ Console::~Console() {
     }
 }
 
-void Console::start() {
+void Console::start(base::Bell* bell) {
+    bell_ = bell;
     if (!in_.ok()) return;
     auto start = [](void* self) -> void* {
         base::set_thread_name("console");
@@ -39,7 +40,8 @@ void Console::run() {
         if (n <= 0) return;  // end of input, not ours to read (a background job), or told to stop
         // The lines of one read are handed over together: what was written at once - a command
         // and the mark behind it (tools/vanilla/pace.py) - is read by one loop of the game,
-        // never the first line by one and the second by the next.
+        // never the first line by one and the second by the next. (The hub passes them on as it
+        // finds them: together.)
         bool any = false;
         for (isize i = 0; i < n; ++i) {
             const char c = buf[i];
@@ -52,7 +54,7 @@ void Console::run() {
             }
             if (!pending.empty() && pending.back() == '\r') pending.pop_back();
             if (!overlong && !pending.empty()) {
-                // A full ring means the tick thread is not running: the line is dropped.
+                // A full ring means nobody reads the console: the line is dropped.
                 if (u8* p = lines_.alloc(static_cast<u32>(pending.size()))) {
                     std::memcpy(p, pending.data(), pending.size());
                     lines_.commit();
@@ -62,7 +64,10 @@ void Console::run() {
             pending.clear();
             overlong = false;
         }
-        if (any) lines_.publish();
+        if (any) {
+            lines_.publish();
+            if (bell_) bell_->ring();
+        }
     }
 }
 

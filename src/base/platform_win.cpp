@@ -275,9 +275,12 @@ void Stdin::stop() {
 
 namespace {
 std::atomic<bool>* g_stop = nullptr;
+void (*g_rung)(void*) = nullptr;
+void* g_rung_ctx = nullptr;
 
 BOOL WINAPI on_console_event(DWORD event) {
     g_stop->store(true, std::memory_order_relaxed);
+    if (g_rung) g_rung(g_rung_ctx);
     // Ctrl+C and Ctrl+Break: handled, the server goes on to save and stop. A closed window: the
     // process is ended when this function returns, so it does not return - main() ends the
     // process when it is done, and the system gives it five seconds, which a large world may
@@ -291,8 +294,10 @@ BOOL WINAPI on_console_event(DWORD event) {
 }
 }  // namespace
 
-void on_stop_request(std::atomic<bool>& flag) {
+void on_stop_request(std::atomic<bool>& flag, void (*rung)(void*), void* ctx) {
     g_stop = &flag;
+    g_rung = rung;
+    g_rung_ctx = ctx;
     SetConsoleCtrlHandler(on_console_event, TRUE);
     // The log is UTF-8, and so is what the console shows of it from here on. (A console keeps its
     // code page when the process is gone: it is put back.)

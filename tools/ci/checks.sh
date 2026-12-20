@@ -41,8 +41,9 @@ python3 - <<'EOF' || fail=1
 import re, subprocess, sys
 allowed = {  # file: variables
     "src/base/log.cpp": {"g_level"},                   # an atomic, shared on purpose: the log level
-    "src/base/platform_linux.cpp": {"g_stop"},         # set once before any thread, read by the signal handler
-    "src/base/platform_win.cpp": {"g_stop", "_dowildcard"},  # the same; and the C runtime's, read before main
+    # set once before any thread, read by the signal handler: the flag, and whom to wake when it is set
+    "src/base/platform_linux.cpp": {"g_stop", "g_rung", "g_rung_ctx"},
+    "src/base/platform_win.cpp": {"g_stop", "g_rung", "g_rung_ctx", "_dowildcard"},  # the same; and the C runtime's, read before main
     "src/main.cpp": {"g_stop"},                        # an atomic, shared on purpose: the stop request
     "src/text/component.cpp": {"item_components"},     # set once, by the first item::Patches (a thread-safe static)
 }

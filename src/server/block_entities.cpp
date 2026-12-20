@@ -271,7 +271,7 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
         begun = {kept_sequence->lo, kept_sequence->hi};
     } else if (seed == 0) {
         begun = worldgen::sequence_seed(info_.seed, name);
-        for (const WorldInfo::Sequence& s : info_.sequences)
+        for (const RandomSequence& s : kept_.sequences)
             if (s.name == name) begun = {s.lo, s.hi};
     }
     struct Run {
@@ -329,11 +329,11 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
 
 // MinecraftServer.getRandomSequence: the world's sequence of that name, begun from the world's
 // seed and the name where nobody drew from it before (RandomSequences.get). Kept with the world.
-WorldInfo::Sequence& Game::random_sequence(std::string_view name) {
-    for (WorldInfo::Sequence& s : info_.sequences)
+RandomSequence& Game::random_sequence(std::string_view name) {
+    for (RandomSequence& s : kept_.sequences)
         if (s.name == name) return s;
     const worldgen::Seed128 seed = worldgen::sequence_seed(info_.seed, name);
-    return info_.sequences.emplace_back(WorldInfo::Sequence{std::string(name), seed.lo, seed.hi});
+    return kept_.sequences.emplace_back(RandomSequence{std::string(name), seed.lo, seed.hi});
 }
 
 // LevelReader.getBiome(pos): BiomeManager.getBiome - the cell the block is nearest to, by the

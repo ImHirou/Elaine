@@ -162,6 +162,14 @@ bool Reactor::listen(std::string& err) {
         return false;
     }
     listen_ = static_cast<base::Socket>(s);
+    listen_port_ = cfg_.port;
+    if (listen_port_ == 0) {  // (any free port: the one the system gave)
+        sockaddr_storage ss{};
+        int sl = sizeof ss;
+        if (getsockname(s, reinterpret_cast<sockaddr*>(&ss), &sl) == 0)
+            listen_port_ = ntohs(ss.ss_family == AF_INET6 ? reinterpret_cast<sockaddr_in6*>(&ss)->sin6_port
+                                                          : reinterpret_cast<sockaddr_in*>(&ss)->sin_port);
+    }
     return true;
 }
 
@@ -251,7 +259,7 @@ void Reactor::run() {
                 on_send(c, res);
         }
 
-        inbound_.publish();  // everything parsed in this batch becomes visible to the tick thread at once
+        publish_ports();  // everything parsed in this batch becomes visible to its owner at once
         for (u32 slot : rearm_) {
             Conn& c = conns_[slot];
             if (c.open && !c.closing && !c.recv_armed && c.fd >= 0) arm_recv(c);

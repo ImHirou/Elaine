@@ -1,0 +1,533 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "server/hub.hpp"
+
+#include <yyjson.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <thread>
+
+#include "base/clock.hpp"
+#include "base/log.hpp"
+#include "proto/packets.hpp"
+#include "text/text.hpp"
+
+namespace server {
+
+using net::InHeader;
+using net::InKind;
+using net::OutKind;
+using net::OutMsg;
+
+static_assert(kHub == net::kHubOwner);
+
+namespace {
+constexpr std::string_view kElsewhere = "You logged in from another location";
+}  // namespace
+
+// ---------------------------------------------------------------------------- ops.json
+
+void load_ops(const std::string& path, std::vector<Op>& out) {
+    out.clear();
+    yyjson_doc* doc = yyjson_read_file(path.c_str(), 0, nullptr, nullptr);
+    if (!doc) return;  // no file: no operators
+    yyjson_val* entry;
+    yyjson_arr_iter it;
+    if (yyjson_arr_iter_init(yyjson_doc_get_root(doc), &it)) {
+        while ((entry = yyjson_arr_iter_next(&it))) {
+            const char* uuid = yyjson_get_str(yyjson_obj_get(entry, "uuid"));
+            const char* name = yyjson_get_str(yyjson_obj_get(entry, "name"));
+            yyjson_val* level = yyjson_obj_get(entry, "level");
+            Op op{};
+            unsigned long long a = 0, b = 0, c = 0, d = 0, e = 0;
+            if (!uuid || !name || std::sscanf(uuid, "%8llx-%4llx-%4llx-%4llx-%12llx", &a, &b, &c, &d, &e) != 5) continue;
+            op.uuid = {a << 32 | b << 16 | c, d << 48 | e};
+            op.name = name;
+            op.level = static_cast<u8>(std::clamp<i64>(yyjson_is_int(level) ? yyjson_get_sint(level) : 0, 0, 4));  // (4: owners)
+            op.bypasses_player_limit = yyjson_get_bool(yyjson_obj_get(entry, "bypassesPlayerLimit"));
+            out.push_back(std::move(op));
+        }
+    }
+    yyjson_doc_free(doc);
+    LOG_INFO("%zu operator(s) in %s", out.size(), path.c_str());
+}
+
+void save_ops(const std::string& path, const std::vector<Op>& ops) {
+    yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
+    yyjson_mut_val* root = yyjson_mut_arr(doc);
+    yyjson_mut_doc_set_root(doc, root);
+    for (const Op& op : ops) {
+        yyjson_mut_val* entry = yyjson_mut_arr_add_obj(doc, root);
+        yyjson_mut_obj_add_strcpy(doc, entry, "uuid", text::uuid_string(op.uuid).c_str());
+        yyjson_mut_obj_add_strcpy(doc, entry, "name", op.name.c_str());
+        yyjson_mut_obj_add_int(doc, entry, "level", op.level);
+        yyjson_mut_obj_add_bool(doc, entry, "bypassesPlayerLimit", op.bypasses_player_limit);
+    }
+    yyjson_write_err err;
+    if (!yyjson_mut_write_file(path.c_str(), doc, YYJSON_WRITE_PRETTY, nullptr, &err))
+        LOG_ERROR("cannot write %s: %s", path.c_str(), err.msg);
+    yyjson_mut_doc_free(doc);
+}
+
+// ---------------------------------------------------------------------------- the hub
+
+Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, std::atomic<u32>& online,
+         Console* console, const WorldInfo& world, std::vector<Op> ops)
+    : s_(s),
+      reactors_(reactors),
+      box_(mail.box(kHub)),
+      online_(online),
+      console_(console),
+      info_(world),
+      io_(1, &mail.bell(kHub), "hub-io"),
+      files_(io_, s.sync_chunk_writes),
+      touched_(reactors.size(), 0),
+      roster_(s.max_players),
+      seats_(s.max_players),
+      spawn_(world.spawn),
+      ops_(std::move(ops)),
+      loops_(mail.owners()) {
+    DCHECK(mail.owners() >= 2);
+}
+
+Hub::~Hub() = default;
+
+void Hub::post(u32 ri, const OutMsg& m) {
+    net::Reactor& r = *reactors_[ri];
+    while (UNLIKELY(!r.post(kHub, m))) {  // outbox full: the reactor is behind; let it catch up
+        r.wake();
+        std::this_thread::yield();
+    }
+    touched_[ri] = 1;
+}
+
+bool Hub::done() const {
+    for (u32 game = 1; game <= games(); ++game)
+        if (!loops_[game].stopped) return false;
+    return true;
+}
+
+void Hub::run(const std::atomic<bool>& stop) {
+    base::Bell& bell = box_.bell();
+    for (;;) {
+        // The count first, then the look at everything it is rung for: base/bell.hpp.
+        const u32 seen = bell.seen();
+        if (UNLIKELY(stop.load(std::memory_order_relaxed))) begin_stop();
+        pass(base::now_ns());
+        if (done()) break;
+        // Until it is rung - or until a loop is due that the games wait for. (Four times a second
+        // at the least: nothing depends on it, and a ring that was lost would not hang the server.)
+        const u64 now = base::now_ns();
+        if (next_begin_ == 0)
+            bell.sleep(seen, 250 * base::kNsPerMs);
+        else if (next_begin_ > now)
+            bell.sleep(seen, next_begin_ - now);
+    }
+    // What the games handed over as they stopped is on the disk before the reactors stop.
+    files_.finish();
+}
+
+// Everything that is there for the hub, once: the reactors' records, the games' mail, the files its
+// worker has read, the joins those let go on, the console, the loops that are due.
+void Hub::pass(u64 now) {
+    for (u32 ri = 0; ri < reactors_.size(); ++ri) drain(ri);
+    for (u32 game = 1; game <= games(); ++game) read_mail(game);
+    io_.poll();
+    advance_joins();
+    // Whoever is still joining when the server stops was turned away (begin_stop); when the last
+    // connection that was on its way to a game has been handed over, the games are told - and that
+    // is the hub's last word to them. (A game that waits to be led is begun with it: conduct.)
+    if (UNLIKELY(stopping_) && !stop_sent_ && joining_.empty()) {
+        for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kStop);
+        stop_sent_ = true;
+    }
+    if (!stop_sent_) read_console();
+    conduct(now);
+    box_.flush();
+    io_.kick();
+    for (u32 ri = 0; ri < reactors_.size(); ++ri) {
+        if (touched_[ri]) reactors_[ri]->wake();
+        touched_[ri] = 0;
+    }
+}
+
+void Hub::drain(u32 ri) {
+    net::Reactor& r = *reactors_[ri];
+    base::ByteBuf* b;
+    while (r.recycled(kHub).pop(b)) pool_.put(b);
+
+    base::SpscBytes& in = r.inbound(kHub);
+    const u8* rec;
+    u32 n;
+    bool any = false;
+    while (in.front(rec, n)) {
+        InHeader h;
+        std::memcpy(&h, rec, sizeof h);
+        const u8* payload = rec + sizeof h;
+        const u32 plen = n - static_cast<u32>(sizeof h);
+        const ConnId conn{ri, h.slot, h.gen};
+        switch (h.kind) {
+            case InKind::Join: on_join(ri, h, payload, plen); break;
+            case InKind::Packet:
+                // Nobody holds this connection's player yet: what it sends goes along with it. One
+                // that sends more than is kept is closed, as one that fills a ring is.
+                // (One that is being routed may be its game's already: that closes it, when it has it.)
+                if (Joining* j = joining(conn); j && !j->strays.full && !j->strays.add(payload, plen)) {
+                    LOG_WARN("%s sent too much before it was a player: its connection is closed", j->name.c_str());
+                    if (j->state != Joining::kRouting) post(ri, {h.slot, h.gen, OutKind::SendClose, 0, nullptr});
+                }
+                break;
+            case InKind::Leave: on_leave(conn); break;
+            case InKind::Routed: on_routed(conn); break;
+        }
+        in.pop(n);
+        any = true;
+    }
+    if (any) in.release();
+}
+
+void Hub::read_mail(u32 game) {
+    box_.read(game, Mail::kEverything, [&](MailKind kind, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel) {
+        switch (kind) {
+            case MailKind::kLoopEnded: {
+                LoopEnded ended;
+                if (bytes.size() != sizeof ended) break;
+                std::memcpy(&ended, bytes.data(), sizeof ended);
+                loops_[game].waiting = true;
+                loops_[game].due_ns = ended.due_ns;
+                break;
+            }
+            case MailKind::kSet: on_set(game, bytes); break;
+            case MailKind::kLeft: {
+                Left left;
+                if (bytes.size() != sizeof left) break;
+                std::memcpy(&left, bytes.data(), sizeof left);
+                on_left(left, parcel);
+                break;
+            }
+            case MailKind::kSave: {
+                Save save;
+                if (bytes.size() != sizeof save || !parcel || !keeps_players()) break;
+                std::memcpy(&save, bytes.data(), sizeof save);
+                files_.write(player_path({save.uuid_hi, save.uuid_lo}), static_cast<Bytes&>(*parcel).data);
+                break;
+            }
+            case MailKind::kWorld:
+                if (!parcel) break;
+                kept_.reset(static_cast<WorldState*>(parcel.release()));
+                write_world();
+                break;
+            case MailKind::kStopAsked: begin_stop(); break;
+            case MailKind::kStopped: loops_[game].stopped = true; break;
+            default: break;
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------- joins
+
+Hub::Joining* Hub::joining(ConnId conn) {
+    for (Joining& j : joining_)
+        if (j.conn == conn) return &j;
+    return nullptr;
+}
+
+std::string Hub::player_path(Uuid uuid) const { return info_.player_dir + "/" + text::uuid_string(uuid) + ".bin"; }
+
+void Hub::refuse(ConnId conn, const net::JoinTransport& t, std::string_view reason) {
+    base::ByteBuf* b = pool_.get(256);
+    proto::write_packet(*b, t.threshold, proto::cb::Disconnect{reason});
+    if (t.encrypted) {
+        crypto::Cfb8 enc = t.enc;
+        enc.encrypt(b->data, b->len);
+    }
+    b->tag = net::buf_tag(kHub);
+    post(conn.reactor, {conn.slot, conn.gen, OutKind::SendClose, 0, b});
+}
+
+// PlayerList.canPlayerLogin and the head of placeNewPlayer: who may come in, and what is kept of it.
+void Hub::on_join(u32 ri, const InHeader& h, const u8* payload, u32 n) {
+    const ConnId conn{ri, h.slot, h.gen};
+    net::JoinTransport t;
+    JoinInfo info;
+    if (n < sizeof t) return;
+    std::memcpy(&t, payload, sizeof t);
+    if (!decode_join(payload + sizeof t, n - sizeof t, info)) return refuse(conn, t, "Internal error");
+    if (stopping_) return refuse(conn, t, "Server closed");
+    // A UUID is in the world once. Whoever is still on its way in under this profile is turned
+    // away; whoever is here makes way - its game puts it out, which saves it, and what it had is
+    // what the newcomer is given (Files answers from memory while a write is out).
+    usize coming = 0;  // those on their way in who have no seat yet
+    for (usize i = 0; i < joining_.size();) {
+        const Joining& j = joining_[i];
+        const bool seated = j.state == Joining::kRouting;  // (one that is being routed is in the roster)
+        if (!seated && j.uuid == info.uuid) {
+            refuse(j.conn, j.t, kElsewhere);
+            joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));
+            continue;
+        }
+        coming += !seated;
+        ++i;
+    }
+    bool waits = false;
+    for (const Online& o : roster_) {
+        if (!o.here || !(o.uuid == info.uuid)) continue;
+        kick(o.conn, o.game);
+        waits = true;
+        break;
+    }
+    // (Who makes way is not counted: its seat is the newcomer's, as it was when one thread did both.)
+    if (online_count_ - (waits ? 1 : 0) + coming >= s_.max_players) return refuse(conn, t, "The server is full!");
+    Joining& j = joining_.emplace_back();
+    j.id = ++join_seq_;
+    j.conn = conn;
+    j.t = t;
+    j.uuid = info.uuid;
+    j.name = std::move(info.name);
+    j.blob.assign(payload + sizeof t, payload + n);
+    j.state = Joining::kWaits;
+    if (!waits) begin_read(j);
+}
+
+// Somebody logs in under the profile of one that is here: its game puts it out. One whose
+// connection is still on its way to its game is put out when the game has it - a word that ran
+// ahead of the player would find nobody.
+void Hub::kick(ConnId conn, u32 game) {
+    if (Joining* j = joining(conn); j && j->state == Joining::kRouting) {
+        j->kick = true;
+        return;
+    }
+    box_.send_as(game, MailKind::kKick, Kick{conn}, {reinterpret_cast<const u8*>(kElsewhere.data()), kElsewhere.size()});
+}
+
+// PlayerList.loadPlayerData: its file - a worker reads it, or it is still in memory.
+void Hub::begin_read(Joining& j) {
+    if (!keeps_players()) {
+        j.state = Joining::kRead;
+        return;
+    }
+    j.state = Joining::kReads;
+    const u64 id = j.id;
+    files_.read(player_path(j.uuid), this, id, &file_read);  // (may answer at once: `j` is not touched after it)
+}
+
+// A player's file has been read (on the hub's thread: from Workers::poll, or from Files::read
+// itself). Only noted here: whoever calls is in the middle of something.
+void Hub::file_read(void* hub, u64 id, std::span<const u8> bytes, bool found) {
+    Hub& self = *static_cast<Hub*>(hub);
+    for (Joining& j : self.joining_) {
+        if (j.id != id) continue;
+        j.state = Joining::kRead;
+        j.has_file = found;
+        j.file.assign(bytes.begin(), bytes.end());
+        return;
+    }
+    // Nobody: gone, or pushed out by a later login, while its file was read.
+}
+
+// Those whose files have come are given a seat and sent on their way, in the order they came in.
+void Hub::advance_joins() {
+    for (usize i = 0; i < joining_.size();) {
+        if (joining_[i].state != Joining::kRead || route(joining_[i])) {
+            ++i;
+            continue;
+        }
+        joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));  // (turned away: no seat)
+    }
+}
+
+// The player is the server's from here: a seat, a row of the roster - and its connection is given
+// to its game, which is handed the rest when the reactor says the connection is the game's.
+bool Hub::route(Joining& j) {
+    // A seat is free: on_join turned away whoever would have made the players and those on their
+    // way in more than max-players. Should that ever be untrue, it is a full server, not a crash.
+    j.seat = seats_.take();
+    if (UNLIKELY(j.seat == kNone)) {
+        refuse(j.conn, j.t, "The server is full!");
+        return false;
+    }
+    roster_[j.seat] = {true, j.uuid, j.name, j.conn, kOverworldGame};
+    online_.store(++online_count_, std::memory_order_relaxed);
+    j.state = Joining::kRouting;
+    post(j.conn.reactor, {j.conn.slot, j.conn.gen, OutKind::Route, kOverworldGame, nullptr});
+    return true;
+}
+
+void Hub::on_routed(ConnId conn) {
+    for (usize i = 0; i < joining_.size(); ++i) {
+        Joining& j = joining_[i];
+        if (!(j.conn == conn) || j.state != Joining::kRouting) continue;
+        auto t = std::make_unique<Traveller>();
+        t->conn = j.conn;
+        t->seat = j.seat;
+        t->transport = j.t;
+        t->join = std::move(j.blob);
+        t->has_file = j.has_file;
+        t->file = std::move(j.file);
+        t->strays = std::move(j.strays);
+        t->closed = j.closed;
+        const u32 game = roster_[j.seat].game;
+        const bool kicked = j.kick;
+        box_.send(game, MailKind::kArrival, {}, std::move(t));
+        joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));
+        if (kicked) kick(conn, game);
+        return;
+    }
+}
+
+// A connection of the hub's has closed.
+void Hub::on_leave(ConnId conn) {
+    for (usize i = 0; i < joining_.size(); ++i) {
+        Joining& j = joining_[i];
+        if (!(j.conn == conn)) continue;
+        if (j.state == Joining::kRouting) {
+            // On its way to its game, which owns the slot when it has it: it is told, and lets go of it.
+            j.closed = true;
+            return;
+        }
+        joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));  // gone before it was a player: it never was one
+        break;
+    }
+    post(conn.reactor, {conn.slot, conn.gen, OutKind::Release, 0, nullptr});  // the slot is the hub's to give back
+}
+
+// A game says a player of its is gone (PlayerList.remove): what is kept of it is written, its seat
+// is free, and whoever waited for its profile goes on with what it left.
+void Hub::on_left(const Left& left, std::unique_ptr<Parcel>& bytes) {
+    if (left.seat >= roster_.size() || !roster_[left.seat].here || !(roster_[left.seat].conn == left.conn)) return;
+    Online& o = roster_[left.seat];
+    const Uuid uuid = o.uuid;
+    if (bytes && keeps_players()) files_.write(player_path(uuid), static_cast<Bytes&>(*bytes).data);
+    o = {};
+    seats_.give(left.seat);
+    online_.store(--online_count_, std::memory_order_relaxed);
+    for (Joining& j : joining_)
+        if (j.state == Joining::kWaits && j.uuid == uuid) begin_read(j);
+}
+
+// ---------------------------------------------------------------------------- settings, world.json
+
+// A game changed a setting (it has it already). What the hub keeps of it is brought up to date, and
+// every game is told - the one that said it too, which is how it knows that the hub has heard it.
+void Hub::on_set(u32 from, std::span<const u8> record) {
+    SetHeader h;
+    if (record.size() < sizeof h) return;
+    std::memcpy(&h, record.data(), sizeof h);
+    const std::span<const u8> value = record.subspan(sizeof h);
+    switch (h.setting) {
+        case Setting::kWorldSpawn:
+            // (world.json has it when the game next hands over what it keeps there, as level.dat has.)
+            if (value.size() == sizeof spawn_) std::memcpy(&spawn_, value.data(), sizeof spawn_);
+            break;
+        case Setting::kOperator: {
+            OpValue v;
+            if (value.size() < sizeof v) break;
+            std::memcpy(&v, value.data(), sizeof v);
+            const Uuid uuid{h.key_hi, h.key_lo};
+            std::erase_if(ops_, [&](const Op& op) { return op.uuid == uuid; });
+            if (v.op)
+                ops_.push_back({uuid,
+                                std::string(reinterpret_cast<const char*>(value.data()) + sizeof v, value.size() - sizeof v),
+                                v.level, v.bypasses_player_limit != 0});
+            save_ops(s_.ops_file, ops_);
+            break;
+        }
+        case Setting::kPace: {
+            Pace pace;
+            if (value.size() != sizeof pace) break;
+            std::memcpy(&pace, value.data(), sizeof pace);
+            conducting_ = pace.frozen || pace.scheduled_sprint_ticks > 0;
+            break;
+        }
+        default: break;  // a number: the games have it, and the hub has no use of its own for it
+    }
+    h.from = static_cast<u8>(from);
+    std::vector<u8> word(record.begin(), record.end());
+    std::memcpy(word.data(), &h, sizeof h);
+    for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kSet, word);
+}
+
+// world.json: what the world was opened with, the spawn it has now, and what the game last handed
+// over - through the worker, as every file.
+void Hub::write_world() {
+    if (info_.dir.empty()) return;
+    const std::string json = world_json(info_, spawn_, kept_ ? kept_->kept : info_.kept);
+    files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
+}
+
+// ---------------------------------------------------------------------------- conducting
+
+// The games that wait are told to begin. A game that paces itself never waits. One that is
+// frozen or sprinting does, after every loop, and says when its next is due: then every game is
+// begun together, when all have ended and the latest of them is due - a frozen server is one
+// sequence of loops (docs/conventions/dimensions.md, "Time"). A game that waits while the server is
+// not conducted - it has not heard yet that the game runs again - is begun by itself, when it is due.
+void Hub::conduct(u64 now) {
+    next_begin_ = 0;
+    const bool together = conducting_ && !stopping_;  // (a server that stops leads nobody: each game ends by itself)
+    bool all = true, any = false;
+    u64 latest = 0;
+    for (u32 game = 1; game <= games(); ++game) {
+        const Loop& l = loops_[game];
+        if (l.stopped) continue;
+        all &= l.waiting;
+        any |= l.waiting;
+        latest = std::max(latest, l.due_ns);
+    }
+    if (!any) return;
+    const auto due = [&](u64 at) {
+        if (stop_sent_ || at <= now) return true;  // (a game that waits is to read that the server stops: at once)
+        next_begin_ = next_begin_ ? std::min(next_begin_, at) : at;
+        return false;
+    };
+    if (together) {
+        if (!all || !due(latest)) return;  // the others are still in their loops, or the loop is not due
+        ++loop_;
+        for (u32 game = 1; game <= games(); ++game) {
+            if (!loops_[game].waiting) continue;
+            loops_[game].waiting = false;
+            box_.begin(game, loop_);
+        }
+        box_.set_loop(loop_);  // (what is mailed from here on is this loop's: the next reads it)
+        return;
+    }
+    for (u32 game = 1; game <= games(); ++game) {
+        Loop& l = loops_[game];
+        if (!l.waiting || !due(l.due_ns)) continue;
+        l.waiting = false;
+        box_.begin(game, ++loop_);
+        box_.set_loop(loop_);
+    }
+}
+
+// ---------------------------------------------------------------------------- the console, stopping
+
+// DedicatedServer.handleConsoleInputs: what was typed on stdin runs in the overworld's game. The
+// lines the console's thread handed over together are mailed together: one loop of the game
+// reads them all, never the first by one loop and the second by the next.
+void Hub::read_console() {
+    if (!console_) return;
+    std::string line;
+    while (console_->next(line)) {
+        if (line.size() > Mail::kMaxBytes) continue;
+        box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(line.data()), line.size()});
+    }
+}
+
+// The server stops: a signal, or `/stop` in a game. Nobody joins from here on; whoever was on its
+// way in and is not a game's yet is turned away.
+void Hub::begin_stop() {
+    if (stopping_) return;
+    stopping_ = true;
+    for (usize i = 0; i < joining_.size();) {
+        Joining& j = joining_[i];
+        if (j.state == Joining::kRouting) {
+            ++i;
+            continue;
+        }
+        refuse(j.conn, j.t, "Server closed");
+        joining_.erase(joining_.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+}
+
+}  // namespace server

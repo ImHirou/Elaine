@@ -95,6 +95,14 @@ bool Reactor::listen(std::string& err) {
         return false;
     }
     listen_fd_ = fd;
+    listen_port_ = cfg_.port;
+    if (listen_port_ == 0) {  // (any free port: the one the system gave)
+        sockaddr_storage ss{};
+        socklen_t sl = sizeof ss;
+        if (getsockname(fd, reinterpret_cast<sockaddr*>(&ss), &sl) == 0)
+            listen_port_ = ntohs(ss.ss_family == AF_INET6 ? reinterpret_cast<sockaddr_in6*>(&ss)->sin6_port
+                                                          : reinterpret_cast<sockaddr_in*>(&ss)->sin_port);
+    }
     return true;
 }
 
@@ -234,7 +242,7 @@ void Reactor::run() {
         }
         io_uring_cq_advance(&ring_, seen);
 
-        inbound_.publish();  // everything parsed in this batch becomes visible to the tick thread at once
+        publish_ports();  // everything parsed in this batch becomes visible to its owner at once
         if (br_pending_) {
             io_uring_buf_ring_advance(br_, static_cast<int>(br_pending_));
             br_pending_ = 0;

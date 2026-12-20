@@ -290,8 +290,8 @@ void Game::kick(u32 pi, const Text& reason) {
     send(pi, cb::DisconnectComponent{{text_scratch_.data, text_scratch_.len}});
     base::ByteBuf* b = out_[pi];
     if (p.encrypted) p.enc.encrypt(b->data, b->len);
-    b->tag = net::kBufOwnerTick;
-    post(p.reactor, {p.slot, p.gen, net::OutKind::SendClose, b});
+    b->tag = net::buf_tag(owner_);
+    post(p.reactor, {p.slot, p.gen, net::OutKind::SendClose, 0, b});
     out_[pi] = pool_.get(kOutInitial);
     remove_player(pi);
 }
@@ -358,11 +358,14 @@ void Game::on_chat_command(u32 pi, const sb::ChatCommand& c) {
     if (pi < players_.size()) detect_spam(pi, false);
 }
 
-// DedicatedServer.handleConsoleInputs: what was typed on stdin since the last tick.
+// DedicatedServer.handleConsoleInputs: what was typed on stdin since the last tick - which the hub
+// reads, and mails to the overworld's game (read_mail).
 void Game::run_console() {
-    if (!console_) return;
-    std::string line;
-    while (console_->next(line)) {
+    if (LIKELY(console_lines_.empty())) return;
+    // (A line may be `/stop`, or anything else: the list is this function's own while it runs.)
+    std::vector<std::string> lines;
+    lines.swap(console_lines_);
+    for (const std::string& line : lines) {
         std::string_view command = line;
         if (command.starts_with('/')) command.remove_prefix(1);  // Commands.trimOptionalPrefix
         run_command(console_source(), command);
@@ -398,47 +401,31 @@ u32 Game::find_op(Uuid uuid) const {
     return kNone;
 }
 
-// ops.json, as vanilla keeps it: [{"uuid": ..., "name": ..., "level": 4, "bypassesPlayerLimit": false}].
-void Game::load_ops() {
-    ops_.clear();
-    yyjson_doc* doc = yyjson_read_file(s_.ops_file.c_str(), 0, nullptr, nullptr);
-    if (!doc) return;  // no file: no operators
-    yyjson_val* entry;
-    yyjson_arr_iter it;
-    if (yyjson_arr_iter_init(yyjson_doc_get_root(doc), &it)) {
-        while ((entry = yyjson_arr_iter_next(&it))) {
-            const char* uuid = yyjson_get_str(yyjson_obj_get(entry, "uuid"));
-            const char* name = yyjson_get_str(yyjson_obj_get(entry, "name"));
-            yyjson_val* level = yyjson_obj_get(entry, "level");
-            Op op{};
-            unsigned long long a = 0, b = 0, c = 0, d = 0, e = 0;
-            if (!uuid || !name || std::sscanf(uuid, "%8llx-%4llx-%4llx-%4llx-%12llx", &a, &b, &c, &d, &e) != 5) continue;
-            op.uuid = {a << 32 | b << 16 | c, d << 48 | e};
-            op.name = name;
-            op.level = static_cast<u8>(std::clamp<i64>(yyjson_is_int(level) ? yyjson_get_sint(level) : 0, 0, cmd::kOwners));
-            op.bypasses_player_limit = yyjson_get_bool(yyjson_obj_get(entry, "bypassesPlayerLimit"));
-            ops_.push_back(std::move(op));
-        }
-    }
-    yyjson_doc_free(doc);
-    LOG_INFO("%zu operator(s) in %s", ops_.size(), s_.ops_file.c_str());
+// ServerOpList.add / remove, by `/op` and `/deop` here: this game's list at once - the next command
+// asks it - and the hub is told, which writes ops.json and tells the other games. False: nothing changed.
+bool Game::set_op(Uuid uuid, std::string_view name, bool op) {
+    if (op == (find_op(uuid) != kNone)) return false;
+    OpValue value{};
+    value.op = op;
+    value.level = static_cast<u8>(s_.op_permission_level);
+    apply_op(uuid, name, value);
+    u8 bytes[sizeof value + 200];
+    name = name.substr(0, 200);
+    std::memcpy(bytes, &value, sizeof value);
+    if (!name.empty()) std::memcpy(bytes + sizeof value, name.data(), name.size());
+    tell_hub(Setting::kOperator, {bytes, sizeof value + name.size()}, uuid);
+    return true;
 }
 
-void Game::save_ops() const {
-    yyjson_mut_doc* doc = yyjson_mut_doc_new(nullptr);
-    yyjson_mut_val* root = yyjson_mut_arr(doc);
-    yyjson_mut_doc_set_root(doc, root);
-    for (const Op& op : ops_) {
-        yyjson_mut_val* entry = yyjson_mut_arr_add_obj(doc, root);
-        yyjson_mut_obj_add_strcpy(doc, entry, "uuid", text::uuid_string(op.uuid).c_str());
-        yyjson_mut_obj_add_strcpy(doc, entry, "name", op.name.c_str());
-        yyjson_mut_obj_add_int(doc, entry, "level", op.level);
-        yyjson_mut_obj_add_bool(doc, entry, "bypassesPlayerLimit", op.bypasses_player_limit);
+// ...and as every game applies it: the list, and whoever it is, if it is here (PlayerList.sendPlayerPermissionLevel).
+void Game::apply_op(Uuid uuid, std::string_view name, const OpValue& value) {
+    std::erase_if(ops_, [&](const Op& op) { return op.uuid == uuid; });
+    if (value.op) ops_.push_back({uuid, std::string(name), value.level, value.bypasses_player_limit != 0});
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (!(players_[pi].uuid == uuid)) continue;
+        players_[pi].level = value.op ? value.level : static_cast<u8>(cmd::kAll);
+        send_permission_level(pi);
     }
-    yyjson_write_err err;
-    if (!yyjson_mut_write_file(s_.ops_file.c_str(), doc, YYJSON_WRITE_PRETTY, nullptr, &err))
-        LOG_ERROR("cannot write %s: %s", s_.ops_file.c_str(), err.msg);
-    yyjson_mut_doc_free(doc);
 }
 
 // ---------------------------------------------------------------------------- who a selector names
@@ -1058,6 +1045,7 @@ struct Game::Commands {
     static i32 setidletimeout(Invocation& in) {
         const i32 minutes = in.integer("minutes");
         in.game.idle_timeout_ = minutes;
+        in.game.tell_hub(Setting::kIdleTimeout, minutes);
         if (minutes > 0)
             in.success(tr("commands.setidletimeout.success").arg(minutes));
         else
@@ -2258,6 +2246,7 @@ struct Game::Commands {
         Game& g = in.game;
         const GameType mode = static_cast<GameType>(in.value("gamemode")->integer);
         g.default_mode_ = mode;
+        g.tell_hub(Setting::kDefaultGameMode, static_cast<i64>(mode));
         i32 count = 0;
         if (g.s_.force_gamemode)
             for (u32 pi = 0; pi < g.players_.size(); ++pi) count += g.set_game_mode(pi, mode);
@@ -2292,6 +2281,7 @@ struct Game::Commands {
             if (g.natural_regeneration_ == on)
                 return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(on)));
             g.natural_regeneration_ = on;
+            g.tell_hub(Setting::kNaturalHealthRegeneration, on);
             in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(on)));
             return on;
         }
@@ -2308,6 +2298,7 @@ struct Game::Commands {
             const bool on = value->flag;
             if (g.advance_weather_ == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(on)));
             g.advance_weather_ = on;
+            g.tell_hub(Setting::kAdvanceWeather, on);
             in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(on)));
             return on;
         }
@@ -2320,23 +2311,26 @@ struct Game::Commands {
     struct BoolRule {
         std::string_view name;  // GameRule.id(): its path
         bool Game::* field;
+        Setting setting;  // what the other games hear it as (server/setting.hpp)
     };
     struct IntRule {
         std::string_view name;
         i32 Game::* field;
+        Setting setting;
     };
     static constexpr BoolRule kBoolRules[] = {
-        {"command_blocks_work", &Game::command_blocks_work_},
-        {"command_block_output", &Game::command_block_output_},
-        {"log_admin_commands", &Game::log_admin_commands_},
-        {"send_command_feedback", &Game::send_command_feedback_},
-        {"spawner_blocks_work", &Game::spawner_blocks_work_},
+        {"command_blocks_work", &Game::command_blocks_work_, Setting::kCommandBlocksWork},
+        {"command_block_output", &Game::command_block_output_, Setting::kCommandBlockOutput},
+        {"log_admin_commands", &Game::log_admin_commands_, Setting::kLogAdminCommands},
+        {"send_command_feedback", &Game::send_command_feedback_, Setting::kSendCommandFeedback},
+        {"spawner_blocks_work", &Game::spawner_blocks_work_, Setting::kSpawnerBlocksWork},
         // Do mobs spawn by themselves - and, of them, the ones that are no friends (ServerLevel.isSpawningMonsters
         // asks both: server/spawning.cpp)?
-        {"spawn_mobs", &Game::spawn_mobs_},
-        {"spawn_monsters", &Game::spawn_monsters_},
+        {"spawn_mobs", &Game::spawn_mobs_, Setting::kSpawnMobs},
+        {"spawn_monsters", &Game::spawn_monsters_, Setting::kSpawnMonsters},
     };
-    static constexpr IntRule kIntRules[] = {{"max_command_sequence_length", &Game::max_command_sequence_length_}};
+    static constexpr IntRule kIntRules[] = {
+        {"max_command_sequence_length", &Game::max_command_sequence_length_, Setting::kMaxCommandSequenceLength}};
     static i32 gamerule_bool(Invocation& in) {
         const BoolRule& rule = *static_cast<const BoolRule*>(in.user);
         bool& field = in.game.*rule.field;
@@ -2345,6 +2339,7 @@ struct Game::Commands {
             const bool on = value->flag;
             if (field == on) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(on)));
             field = on;
+            in.game.tell_hub(rule.setting, on);
             in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(on)));
             return on;
         }
@@ -2359,6 +2354,7 @@ struct Game::Commands {
             const i32 now = in.integer("value");
             if (field == now) return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(rule.name)).arg(said(now)));
             field = now;
+            in.game.tell_hub(rule.setting, now);
             in.success(tr("commands.gamerule.set").arg(Text::literal(rule.name)).arg(said(now)));
             return now;
         }
@@ -2448,6 +2444,7 @@ struct Game::Commands {
             if (g.sleeping_percentage_ == now)
                 return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
             g.sleeping_percentage_ = now;
+            g.tell_hub(Setting::kPlayersSleepingPercentage, now);
             in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
             return now;
         }
@@ -2466,6 +2463,7 @@ struct Game::Commands {
             if (g.random_tick_speed_ == now)
                 return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
             g.random_tick_speed_ = now;
+            g.tell_hub(Setting::kRandomTickSpeed, now);
             in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
             return now;
         }
@@ -2484,6 +2482,7 @@ struct Game::Commands {
             if (g.fire_spread_radius_ == now)
                 return in.fail(tr("commands.gamerule.not_set").arg(Text::literal(kRule)).arg(said(now)));
             g.fire_spread_radius_ = now;
+            g.tell_hub(Setting::kFireSpreadRadiusAroundPlayer, now);
             in.success(tr("commands.gamerule.set").arg(Text::literal(kRule)).arg(said(now)));
             return now;
         }
@@ -2530,18 +2529,7 @@ struct Game::Commands {
         if (!profiles(in, "targets", who)) return 0;
         i32 count = 0;
         for (const Profile& profile : who) {
-            const u32 at = g.find_op(profile.uuid);
-            if (op == (at != kNone)) continue;
-            if (op)
-                g.ops_.push_back({profile.uuid, profile.name, static_cast<u8>(g.s_.op_permission_level), false});
-            else
-                g.ops_.erase(g.ops_.begin() + at);
-            g.save_ops();
-            for (u32 pi = 0; pi < g.players_.size(); ++pi) {  // PlayerList.sendPlayerPermissionLevel
-                if (!(g.players_[pi].uuid == profile.uuid)) continue;
-                g.players_[pi].level = op ? static_cast<u8>(g.s_.op_permission_level) : static_cast<u8>(cmd::kAll);
-                g.send_permission_level(pi);
-            }
+            if (!g.set_op(profile.uuid, profile.name, op)) continue;
             ++count;
             in.success(tr(op ? "commands.op.success" : "commands.deop.success").arg(profile.name));
         }

@@ -14,6 +14,9 @@
 //
 // Workers(0) has no threads: submit() runs the work at once, poll() the `done`s. Tests use it, and
 // so does anything that wants the pipeline without the timing.
+//
+// A worker that finishes rings the owner's bell (base/bell.hpp): the pool's own, or the one the
+// owner sleeps on for everything else it waits for - its mail, the loop it is told to begin.
 #pragma once
 
 #include <pthread.h>
@@ -22,6 +25,7 @@
 #include <memory>
 #include <vector>
 
+#include "base/bell.hpp"
 #include "base/spsc.hpp"
 #include "base/types.hpp"
 
@@ -39,7 +43,9 @@ struct Task {
 
 class Workers {
   public:
-    explicit Workers(u32 threads);
+    // `bell`: what a worker rings when it has finished a task - the owner's, where it sleeps on one
+    // for more than its workers; null: the pool's own. `name`: the threads are "<name>-<n>".
+    explicit Workers(u32 threads, Bell* bell = nullptr, const char* name = "work");
     ~Workers();  // runs what is queued, then joins; `done` of what never came back is not called
     Workers(const Workers&) = delete;
     Workers& operator=(const Workers&) = delete;
@@ -56,20 +62,18 @@ class Workers {
     // Sleep until a task has finished or now_ns() reaches `deadline_ns`. True: poll() has something
     // to take. For the owner's idle time: what one task's `done` starts need not wait for a tick.
     bool wait(u64 deadline_ns);
+    // poll() has something to take: for an owner that sleeps on its bell by itself (Bell::seen()
+    // first, then this, then Bell::sleep()).
+    bool ready();
     // Block until everything submitted has come back (shutdown, tests).
     void drain();
 
   private:
-    // What wakes an owner that sleeps in wait(): a count of finished tasks to sleep on (a futex),
-    // and whether anybody does - a worker that finishes makes a system call only then.
-    struct Owner {
-        CACHE_ALIGNED std::atomic<u32> finished{0};
-        std::atomic<u32> sleeping{0};
-    };
     struct Worker {
         explicit Worker(u32 ring) : in(ring), out(ring) {}
         SpscRing<Task> in, out;
-        Owner* owner = nullptr;
+        Bell* bell = nullptr;  // the owner's: rung for every task that is finished
+        const char* name = "";
         CACHE_ALIGNED std::atomic<u32> signal{0};
         std::atomic<bool> stop{false};
         pthread_t thread{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
@@ -79,7 +83,8 @@ class Workers {
     };
     static void run(Worker& w);
 
-    Owner owner_;
+    Bell own_bell_;
+    Bell* bell_;
     std::vector<std::unique_ptr<Worker>> workers_;
     std::vector<Task> inline_done_;  // Workers(0): finished, `done` not yet run
     std::vector<Task> held_;         // finished, taken out of a full ring by submit(), `done` not yet run

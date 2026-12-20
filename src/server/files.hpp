@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Files: the small files of a world - a player's, world.json - read and written by the workers,
-// and what the tick thread knows about them in between.
+// Files: the small files of a world - a player's, world.json, a map's - read and written by workers,
+// and what their owner knows about them in between.
 //
 // A file is written whole and beside its place, then moved there (`<path>.tmp`, rename): what a
 // reader finds is one write or another, never part of one. One write of a file is out at a time;
@@ -8,8 +8,9 @@
 // back a file is answered from memory - a player who leaves and is back the next tick, or who logs
 // in from another place, gets what it had, not what the disk still says.
 //
-// The owner is one thread (the tick thread): it calls everything here, and `done` runs on it -
-// from Workers::poll(), or from read() itself when the bytes are still in memory.
+// The owner is one thread - the hub, for the players' files and world.json (server/hub.hpp); a game,
+// for its maps: it calls everything here, and `done` runs on it - from Workers::poll(), or from
+// read() itself when the bytes are still in memory.
 #pragma once
 
 #include <span>

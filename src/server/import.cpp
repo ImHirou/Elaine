@@ -643,20 +643,20 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         const std::string_view dimension = text(spawn.get("dimension"));
         if (pos.type == nbt::kIntArray && pos.size() == 3 && (dimension.empty() || dimension == "minecraft:overworld")) {
             u32 i = 0;
-            for (const nbt::Tag v : pos.elements()) info.spawn[i++] = v.as_int();
-            info.has_spawn = true;
+            for (const nbt::Tag v : pos.elements()) info.spawn.pos[i++] = v.as_int();
+            info.spawn.has = true;
             // ...and how one faces there (Codec.floatRange(-180, 180) and (-90, 90): what is outside is no angle).
             const nbt::Tag yaw = spawn.get("yaw"), pitch = spawn.get("pitch");
             if (yaw.numeric() && pitch.numeric()) {
                 const float y = static_cast<float>(yaw.as_double()), p = static_cast<float>(pitch.as_double());
-                if (y >= -180.0f && y <= 180.0f && p >= -90.0f && p <= 90.0f) info.spawn_yaw = y, info.spawn_pitch = p;
+                if (y >= -180.0f && y <= 180.0f && p >= -90.0f && p <= 90.0f) info.spawn.yaw = y, info.spawn.pitch = p;
             }
         }
     }
     // What time it is: the level's count of ticks (LevelData "Time"), and its clocks
     // (data/minecraft/world_clocks.dat: ServerClockManager's saved data - PackedClockStates, a
     // ClockState by clock; what a state leaves out is its default).
-    if (const nbt::Tag time = data.get("Time"); time.numeric()) info.time.game_time = std::max<i64>(0, time.as_long());
+    if (const nbt::Tag time = data.get("Time"); time.numeric()) info.kept.time.game_time = std::max<i64>(0, time.as_long());
     std::vector<u8> clock_bytes;
     nbt::Doc clock_doc;
     if (read_nbt_gz(dir + "/data/minecraft/world_clocks.dat", clock_bytes, clock_doc)) {
@@ -670,7 +670,7 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
             if (const nbt::Tag v = state.get("rate"); v.numeric()) c.rate = static_cast<float>(v.as_double());
             if (const nbt::Tag v = state.get("paused"); v.numeric()) c.paused = v.as_double() != 0;
             if (c.total_ticks >= 0 && c.partial_tick >= 0.0f && c.partial_tick < 1.0f && c.rate > 0.0f && std::isfinite(c.rate))
-                info.time.clocks[i] = c;
+                info.kept.time.clocks[i] = c;
         }
     }
     // The overworld's generator (data/minecraft/world_gen_settings.dat). A flat world is made as

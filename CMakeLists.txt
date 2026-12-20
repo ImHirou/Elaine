@@ -378,6 +378,8 @@ add_library(core STATIC
   src/server/command.cpp
   src/server/command_args.cpp
   src/server/console.cpp
+  src/server/hub.cpp
+  src/server/mail.cpp
 )
 target_link_libraries(core
   PUBLIC mc_flags ${MC_SYSTEM_LIBS} Threads::Threads
@@ -450,6 +452,8 @@ if(MC_TESTS)
       tests/unit/frame_test.cpp
       tests/unit/crypto_test.cpp
       tests/unit/spsc_test.cpp
+      tests/unit/mail_test.cpp
+      tests/unit/hub_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
       tests/unit/player_data_test.cpp

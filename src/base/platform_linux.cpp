@@ -132,11 +132,18 @@ void Stdin::stop() {
 
 namespace {
 std::atomic<bool>* g_stop = nullptr;
-void on_signal(int) { g_stop->store(true, std::memory_order_relaxed); }
+void (*g_rung)(void*) = nullptr;
+void* g_rung_ctx = nullptr;
+void on_signal(int) {
+    g_stop->store(true, std::memory_order_relaxed);
+    if (g_rung) g_rung(g_rung_ctx);
+}
 }  // namespace
 
-void on_stop_request(std::atomic<bool>& flag) {
+void on_stop_request(std::atomic<bool>& flag, void (*rung)(void*), void* ctx) {
     g_stop = &flag;
+    g_rung = rung;
+    g_rung_ctx = ctx;
     struct sigaction sa{};
     sa.sa_handler = on_signal;
     sigaction(SIGINT, &sa, nullptr);

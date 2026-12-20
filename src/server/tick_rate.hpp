@@ -34,6 +34,9 @@ struct TickRate {
     u64 sprint_time_spent = 0;
     i64 scheduled_sprint_ticks = 0;
     bool previous_frozen = false;
+    // Ours: the owner whose game was asked for the sprint (server/setting.hpp, Pace). That game counts
+    // its ticks and says when they are done; every other sprints until it hears so.
+    u8 sprint_by = 0;
 
     void set_rate(float r) {
         rate = std::max(r, 1.0f);

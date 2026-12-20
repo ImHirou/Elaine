@@ -16,16 +16,17 @@ namespace {
 constexpr u32 kRing = 4096;  // tasks queued per worker; a full ring makes the owner wait for room
 }  // namespace
 
-Workers::Workers(u32 threads) {
+Workers::Workers(u32 threads, Bell* bell, const char* name) : bell_(bell ? bell : &own_bell_) {
     for (u32 i = 0; i < threads; ++i) {
         workers_.push_back(std::make_unique<Worker>(kRing));
         Worker* w = workers_.back().get();
         w->index = i;
-        w->owner = &owner_;
+        w->bell = bell_;
+        w->name = name;
         auto start = [](void* arg) -> void* {
             Worker& me = *static_cast<Worker*>(arg);
             char name[16];
-            std::snprintf(name, sizeof name, "work-%u", me.index);
+            std::snprintf(name, sizeof name, "%s-%u", me.name, me.index);
             set_thread_name(name);
             run(me);
             return nullptr;
@@ -58,10 +59,7 @@ void Workers::run(Worker& w) {
             any = true;
             t.work(t);
             while (UNLIKELY(!w.out.push(t))) std::this_thread::yield();  // the owner is behind with poll()
-            // An owner that sleeps until something is done (wait()) is woken. The count first, then
-            // the look: the owner says it sleeps first, then looks at the count.
-            w.owner->finished.fetch_add(1, std::memory_order_seq_cst);
-            if (UNLIKELY(w.owner->sleeping.load(std::memory_order_seq_cst) != 0)) wake_one(w.owner->finished);
+            w.bell->ring();                                              // an owner that sleeps until something is done is woken
         }
         if (any) continue;
         if (w.stop.load(std::memory_order_acquire)) return;
@@ -148,21 +146,24 @@ u32 Workers::poll(u64 deadline_ns) {
     return n;
 }
 
+bool Workers::ready() {
+    if (workers_.empty()) return !inline_done_.empty();
+    if (held_at_ < held_.size()) return true;
+    for (auto& w : workers_)
+        if (!w->out.empty()) return true;
+    return false;
+}
+
 bool Workers::wait(u64 deadline_ns) {
     if (workers_.empty()) return !inline_done_.empty();
     for (;;) {
-        const u32 seen = owner_.finished.load(std::memory_order_seq_cst);
-        if (held_at_ < held_.size()) return true;
-        for (auto& w : workers_)
-            if (!w->out.empty()) return true;
+        const u32 seen = bell_->seen();
+        if (ready()) return true;
         const u64 now = now_ns();
         if (now >= deadline_ns) return false;
-        // Whatever finished before `seen` was read is in a ring and was found above; whatever
-        // finishes after it changes the count, and the kernel does not sleep on a count that is
-        // not `seen` - or finds `sleeping` set, and wakes.
-        owner_.sleeping.store(1, std::memory_order_seq_cst);
-        wait_on(owner_.finished, seen, deadline_ns - now);
-        owner_.sleeping.store(0, std::memory_order_seq_cst);
+        // (A bell that is the owner's is rung for more than tasks: then this wakes, finds none
+        // finished, and sleeps again.)
+        bell_->sleep(seen, deadline_ns - now);
     }
 }
 

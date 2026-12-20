@@ -295,7 +295,7 @@ i32 Game::map_id_of(const ItemStack& stack) const {
 // MapItem.applyNewSavedData: a map of the square of the world that holds (x, z) at that scale -
 // MapItemSavedData.createFresh - under the next number (MapIndex.getNextMapId: from 0).
 u32 Game::new_map(i32 x, i32 z, u32 scale) {
-    const u32 id = static_cast<u32>(++info_.last_map);
+    const u32 id = static_cast<u32>(++kept_.last_map);
     if (maps_.size() <= id) maps_.resize(id + 1);
     maps_[id] = std::make_unique<MapData>();
     MapData& map = *maps_[id];
@@ -410,7 +410,7 @@ void Game::load_maps() {
             digits &= name[i] >= '0' && name[i] <= '9';
             id = id * 10 + static_cast<u32>(name[i] - '0');
         }
-        if (!digits || static_cast<i64>(id) > info_.last_map) continue;  // (a number the world has not given out)
+        if (!digits || static_cast<i64>(id) > kept_.last_map) continue;  // (a number the world has not given out)
         std::FILE* f = std::fopen(entry.path().string().c_str(), "rb");
         if (!f) continue;
         std::vector<u8> bytes(kMapFileSize + 1);
@@ -628,7 +628,7 @@ void Game::locate_for_map(MapWork& work) {
     search.zoom = map.zoom;
     search.skip_known = map.skip;
     if (map.skip)
-        for (const WorldInfo::MapStart& s : info_.map_starts)
+        for (const MapStart& s : kept_.map_starts)
             if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
                 search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
     queue_map_search(work, std::move(search));
@@ -643,9 +643,9 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
     }
     const auto claim = [&](const worldgen::Search::Claim& c) {
         const std::string name(worldgen::structure_name(c.structure));
-        for (const WorldInfo::MapStart& s : info_.map_starts)
+        for (const MapStart& s : kept_.map_starts)
             if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
-        info_.map_starts.push_back({name, c.cx, c.cz});
+        kept_.map_starts.push_back({name, c.cx, c.cz});
     };
     if (search.skip_known) {
         if (search.inside) claim(search.here);

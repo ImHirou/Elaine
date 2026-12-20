@@ -25,14 +25,57 @@
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
+#include "server/mail.hpp"
 #include "server/settings.hpp"
 #include "world/generator.hpp"
 
 namespace server {
 
+// Where players appear: a block position, and the middle of that block is where they stand.
+// Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
+// (LevelData.RespawnData: yaw within [-180, 180), pitch within [-90, 90]) - /setworldspawn's.
+// The hub's; each game has a copy (docs/conventions/dimensions.md, "Who owns what").
+struct WorldSpawn {
+    bool has = false;
+    i32 pos[3] = {0, 0, 0};
+    float yaw = 0.0f, pitch = 0.0f;
+};
+
+// RandomSequences: a source of numbers the world keeps by name - a loot table's, for a container
+// that names no seed - as far as it has been drawn from (a XoroshiroRandomSource's two words).
+// One is begun when it is first asked for.
+struct RandomSequence {
+    std::string name;
+    u64 lo = 0, hi = 0;
+};
+// A structure a map was made to (StructureStart.references, which is one at most): by its name and
+// the chunk it starts in. The next map of the kind leads elsewhere.
+struct MapStart {
+    std::string structure;
+    i32 cx = 0, cz = 0;
+};
+
+// What a game keeps in world.json: what time it is - its count of ticks, the clocks, the weather -
+// and, until they are the server's own (server::Shared, step 4 of dimensions.md), how far the random
+// sequences have been drawn, the number of the map that was made last (MapIndex.lastMapId; -1 before
+// there was one) and where maps have led.
+struct WorldKept {
+    WorldTime time;
+    std::vector<RandomSequence> sequences;
+    i32 last_map = -1;
+    std::vector<MapStart> map_starts;
+};
+// ...as a game hands it to the hub, which writes the file (MailKind::kWorld).
+struct WorldState final : Parcel {
+    WorldKept kept;
+};
+
+// What the server was started with. Nothing here changes once the threads run: what does change of a
+// world - its spawn, what it keeps - is copied out of it by whoever owns that.
 struct WorldInfo {
-    std::string dir;        // empty: nothing is kept
-    std::string chunk_dir;  // the overworld's regions; empty with `dir`
+    std::string dir;         // empty: nothing is kept
+    std::string chunk_dir;   // the overworld's regions; empty with `dir`
+    std::string player_dir;  // where players' files are; empty: nothing of a player is kept
     // The generator. Flat: `layers` from the bottom of the world up, in `biome`. Noise: the
     // overworld's terrain, from the seed (worldgen::OverworldGenerator). Neither: nothing
     // (world::EmptyGenerator) - what lies beyond the chunks of an imported vanilla world.
@@ -50,32 +93,11 @@ struct WorldInfo {
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.
     u64 structures = 0;
-    // Where players appear: a block position, and the middle of that block is where they stand.
-    // Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
-    // (LevelData.RespawnData: yaw within [-180, 180), pitch within [-90, 90]) - /setworldspawn's.
-    bool has_spawn = false;
-    i32 spawn[3] = {0, 0, 0};
-    float spawn_yaw = 0.0f, spawn_pitch = 0.0f;
+    WorldSpawn spawn;       // as the world was opened with it
     bool imported = false;  // made from a vanilla world
-    // What time it was when the world was last saved: its count of ticks and its clocks.
-    WorldTime time;
-    // RandomSequences: the sources of numbers the world keeps by name - a loot table's, for a
-    // container that names no seed - each as far as it has been drawn from (a
-    // XoroshiroRandomSource's two words). One is begun when it is first asked for.
-    struct Sequence {
-        std::string name;
-        u64 lo = 0, hi = 0;
-    };
-    std::vector<Sequence> sequences;
-    // MapIndex.lastMapId: the number of the map that was made last; -1 before there was one.
-    i32 last_map = -1;
-    // The structures a map was made to (StructureStart.references, which is one at most): each by
-    // its name and the chunk it starts in. The next map of the kind leads elsewhere.
-    struct MapStart {
-        std::string structure;
-        i32 cx = 0, cz = 0;
-    };
-    std::vector<MapStart> map_starts;
+    WorldKept kept;         // what it kept when it was last saved
+    using Sequence = RandomSequence;
+    using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;
 
     WorldInfo() = default;
@@ -84,8 +106,8 @@ struct WorldInfo {
     ~WorldInfo();
 };
 
-// world.json as text: what `info` says of the world, at the time `now`.
-std::string world_json(const WorldInfo& info, const WorldTime& now);
+// world.json as text: what `info` says of the world, with the spawn it has now and what it keeps.
+std::string world_json(const WorldInfo& info, const WorldSpawn& spawn, const WorldKept& kept);
 
 // Open the world `s.level_name` names: lock it, read what is known of it - or import the vanilla
 // world that is there, or begin a new one. False with `err` when the world cannot be used: it is

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The server console: lines typed on stdin, handed to the tick thread to be run as commands
-// (vanilla's "Server console handler" thread and DedicatedServer.handleConsoleInputs).
+// The server console: lines typed on stdin, handed to the hub - which mails them to the overworld's
+// game - to be run as commands (vanilla's "Server console handler" thread and
+// DedicatedServer.handleConsoleInputs).
 //
 // A thread of its own blocks on stdin (base::Stdin); each line travels through an SPSC ring, as
 // everything between threads does. When stdin ends (a service started with </dev/null) or
@@ -12,6 +13,7 @@
 
 #include <string>
 
+#include "base/bell.hpp"
 #include "base/platform.hpp"
 #include "base/spsc.hpp"
 
@@ -24,8 +26,9 @@ class Console {
     Console(const Console&) = delete;
     Console& operator=(const Console&) = delete;
 
-    void start();
-    // Tick thread: the next line that was typed, if there is one.
+    // `bell`: rung when lines have been typed - whoever reads them sleeps on it (the hub).
+    void start(base::Bell* bell = nullptr);
+    // The reader's thread: the next line that was typed, if there is one.
     bool next(std::string& line);
 
   private:
@@ -35,6 +38,7 @@ class Console {
     base::SpscBytes lines_{1u << 17};
     pthread_t thread_{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
     bool running_ = false;
+    base::Bell* bell_ = nullptr;
     base::Stdin in_;
 };
 

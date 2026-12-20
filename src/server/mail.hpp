@@ -1,0 +1,223 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Mail: how the hub and the games talk - docs/conventions/dimensions.md, "Rings". A ring of bytes
+// each way between any two of them (base/spsc.hpp), a bell for each to sleep on (base/bell.hpp),
+// and a count for each game of the loops it was told to begin.
+//
+// An owner is the hub (0) or a game (its dimension's index + 1). It has a Box: what it sends with
+// and what it reads with, on its own thread and no other.
+//
+//   * A record is a kind, the loop it was sent in, and bytes - or those and one Parcel: a thing on
+//     the heap that nobody else holds, whose owner changes with the push. What is mailed is a whole
+//     thing, as a worker is handed one. Never a pointer into a world, a buffer of a pool, a stack
+//     (item::Patches is a thread's), or anything the sender goes on using.
+//   * A sender never waits for a reader. A record that does not fit its ring is kept on a list of
+//     the sender's and goes out with a later flush(), in its place: the order of one owner's
+//     records to another is the order they were sent in, always.
+//   * Nothing is seen before flush(): what one loop sends becomes visible together, and the readers
+//     are rung then.
+//   * A game that is conducted - frozen, stepping or sprinting: the hub starts its loops - reads only
+//     what was sent in an earlier loop than its own (read()'s `before`). So what one loop sends the
+//     next reads, whichever thread was faster: a frozen server is one sequence of loops, on every run.
+//     The count of loops is the hub's and is never reset; a game that paces itself keeps the number
+//     it was last told and reads everything.
+//
+// Nothing outside this file knows that a ring joins two owners directly: a sender names the owner.
+#pragma once
+
+#include <atomic>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "base/bell.hpp"
+#include "base/spsc.hpp"
+#include "base/types.hpp"
+
+namespace server {
+
+inline constexpr u32 kHub = 0;  // the hub as an owner; a game is its dimension's index + 1
+
+// What is mailed whole and is no bytes. Whoever reads the record owns it; one that nobody read is
+// freed with the rings.
+struct Parcel {
+    Parcel() = default;
+    Parcel(const Parcel&) = delete;
+    Parcel& operator=(const Parcel&) = delete;
+    virtual ~Parcel() = default;
+};
+// Bytes that are too many for a ring (a player's file).
+struct Bytes final : Parcel {
+    std::vector<u8> data;
+};
+
+enum class MailKind : u16 {
+    // ---- a game to the hub
+    kLoopEnded,  // LoopEnded: a conducted game has ended a loop and waits to be told to begin the next
+    kSet,        // SetHeader + the value: a setting was changed here; from the hub: its word, to every game
+    kLeft,       // Left (+ Bytes): a player is gone; what is kept of it, where that is not what its file holds
+    kSave,       // Save + Bytes: what is kept of a player that stays (its autosave)
+    kWorld,      // a WorldState (server/world_info.hpp): what this game keeps in world.json, as it is now
+    kStopAsked,  // `/stop` was typed here: this game has left its loop, the server is to stop
+    kStopped,    // this game has put its players out and saved its world: it mails nothing more
+    // ---- the hub to a game
+    kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on
+    kConsole,  // a line typed on the server's console
+    kKick,     // Kick + the reason: this connection's player is to go
+    kStop,     // the server stops: the hub mails nothing more
+};
+
+class Mail {
+  public:
+    static constexpr u32 kEverything = ~0u;  // read(): no loop is too late
+    // The bytes of one record at most: what is larger travels as a Parcel.
+    static constexpr u32 kMaxBytes = 64u << 10;
+
+    explicit Mail(u32 owners, u32 ring_bytes = 1u << 20);
+    ~Mail();
+    Mail(const Mail&) = delete;
+    Mail& operator=(const Mail&) = delete;
+
+    u32 owners() const { return owners_; }
+    // What `owner` sleeps on: rung by whoever mails it, and by whatever else is its (its workers, its
+    // reactors' ports).
+    base::Bell& bell(u32 owner) { return bells_[owner]; }
+
+    class Box {
+      public:
+        u32 owner() const { return owner_; }
+        u32 owners() const { return mail_->owners_; }
+        base::Bell& bell() { return mail_->bell(owner_); }
+
+        // Never waits: see the top.
+        void send(u32 to, MailKind kind, std::span<const u8> bytes = {}, std::unique_ptr<Parcel> parcel = nullptr);
+        // ...a record that is one plain struct, and some bytes behind it (few: a name, a reason).
+        template <class T>
+        void send_as(u32 to, MailKind kind, const T& value, std::span<const u8> tail = {},
+                     std::unique_ptr<Parcel> parcel = nullptr) {
+            static_assert(std::is_trivially_copyable_v<T>);
+            u8 buf[sizeof(T) + 256];
+            DCHECK(tail.size() <= 256);
+            std::memcpy(buf, &value, sizeof value);
+            if (!tail.empty()) std::memcpy(buf + sizeof value, tail.data(), tail.size());
+            send(to, kind, std::span<const u8>(buf, sizeof value + tail.size()), std::move(parcel));
+        }
+        // What was sent becomes visible, and who was sent something is rung.
+        void flush();
+        // Nothing waits for room in a ring: everything sent is in one (for a sender that is about to end).
+        bool settled() const {
+            for (const Out& out : out_)
+                if (!out.kept.empty()) return false;
+            return true;
+        }
+
+        // The records `from` sent, in order: fn(MailKind, std::span<const u8> bytes,
+        // std::unique_ptr<Parcel>&) - the bytes are the ring's until fn returns; a parcel fn leaves
+        // in place is freed. `before`: only records of an earlier loop than this (kEverything: all).
+        template <class F>
+        u32 read(u32 from, u32 before, F&& fn) {
+            base::SpscBytes& ring = mail_->ring(from, owner_);
+            const u8* rec;
+            u32 n, count = 0;
+            while (ring.front(rec, n)) {
+                Header h;
+                std::memcpy(&h, rec, sizeof h);
+                if (h.loop >= before) break;
+                const u8* p = rec + sizeof h;
+                std::unique_ptr<Parcel> parcel;
+                if (h.has_parcel) {
+                    Parcel* raw;
+                    std::memcpy(&raw, p, sizeof raw);
+                    parcel.reset(raw);
+                    p += sizeof raw;
+                }
+                fn(static_cast<MailKind>(h.kind), std::span<const u8>(p, static_cast<usize>(rec + n - p)), parcel);
+                ring.pop(n);
+                ++count;
+            }
+            if (count) ring.release();
+            return count;
+        }
+
+        // The loop this owner's records are stamped with. The hub: its count of the loops it has
+        // begun. A game: the loop it was last told to begin (begun()).
+        u32 loop() const { return loop_; }
+        void set_loop(u32 loop) { loop_ = loop; }
+
+        // ---- conducting: a count for each game, written by the hub and read by that game - as
+        // Reactor::sockets() is read by whoever asks.
+        // The hub: `game` begins the loop `loop`. What was mailed to it is flushed first, so that
+        // everything stamped with an earlier loop is in its ring when it looks.
+        void begin(u32 game, u32 loop);
+        // A game: the last loop it was told to begin.
+        u32 begun() const { return mail_->begun_[owner_].value.load(std::memory_order_acquire); }
+
+      private:
+        friend class Mail;
+        struct Kept {  // a record that waits for room in its ring
+            MailKind kind;
+            u32 loop;
+            std::vector<u8> bytes;
+            std::unique_ptr<Parcel> parcel;
+        };
+        struct Out {
+            std::vector<Kept> kept;
+            usize kept_at = 0;    // how many of them have gone out
+            bool unseen = false;  // committed to the ring since the last publish
+        };
+        bool push(u32 to, MailKind kind, u32 loop, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel);
+
+        Mail* mail_ = nullptr;
+        u32 owner_ = 0;
+        u32 loop_ = 0;
+        std::vector<Out> out_;  // by whom it is to
+    };
+    Box& box(u32 owner) { return boxes_[owner]; }
+
+  private:
+    struct Header {
+        u16 kind;
+        u16 has_parcel;
+        u32 loop;
+    };
+    struct Count {
+        CACHE_ALIGNED std::atomic<u32> value{0};
+    };
+    base::SpscBytes& ring(u32 from, u32 to) { return *rings_[from * owners_ + to]; }
+
+    u32 owners_;
+    std::unique_ptr<base::Bell[]> bells_;
+    std::unique_ptr<Count[]> begun_;
+    std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none from an owner to itself
+    std::vector<Box> boxes_;
+};
+
+// ---- what the records hold (plain data, read with memcpy)
+
+// MailKind::kLoopEnded.
+struct LoopEnded {
+    u64 due_ns;  // when this game's next loop is due by its own pace; 0: at once (a tick of a sprint)
+};
+
+// A connection, as the reactors know it: what names a player to whoever does not hold it.
+struct ConnId {
+    u32 reactor, slot, gen;
+    bool operator==(const ConnId&) const = default;
+};
+
+// MailKind::kLeft, with a Bytes when what is kept of the player is not what its file holds.
+struct Left {
+    u32 seat;
+    ConnId conn;
+};
+
+// MailKind::kSave, with a Bytes.
+struct Save {
+    u64 uuid_hi, uuid_lo;
+};
+
+// MailKind::kKick, followed by the reason as text.
+struct Kick {
+    ConnId conn;
+};
+
+}  // namespace server

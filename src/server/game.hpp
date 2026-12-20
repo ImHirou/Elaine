@@ -36,13 +36,16 @@
 #include "server/files.hpp"
 #include "server/food.hpp"
 #include "server/inventory.hpp"
+#include "server/mail.hpp"
 #include "server/maps.hpp"
 #include "server/player_data.hpp"
 #include "server/prelogin.hpp"
+#include "server/setting.hpp"
 #include "server/settings.hpp"
 #include "server/sleep.hpp"
 #include "server/spawning.hpp"
 #include "server/tick_rate.hpp"
+#include "server/travel.hpp"
 #include "server/world_info.hpp"
 #include "world/collide.hpp"
 #include "world/dimension.hpp"
@@ -124,14 +127,19 @@ struct RailState;
 
 class Game {
   public:
-    // `console`: where the server's own command lines come from, null for none. `world`: where
-    // the world is kept and what makes its chunks (server/world_info.hpp); `workers`: the threads
-    // that read, write and generate them.
-    Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, std::atomic<u32>& online, Console* console,
-         WorldInfo& world, base::Workers& workers);
+    // `mail`, `owner`: which of the server's owners this game is, and how it talks to the hub
+    // (server/hub.hpp) - which has what a server has one of: a player comes from it, what is kept
+    // of one goes to it, and so do the console's lines and the word to stop. `world`: where the
+    // world is kept and what makes its chunks (server/world_info.hpp); `workers`: the threads that
+    // read, write and generate them - which ring this game's bell (Mail::bell). `ops`: the operators,
+    // as ops.json has them.
+    Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 owner, const WorldInfo& world,
+         base::Workers& workers, std::vector<Op> ops);
     ~Game();
 
-    void run(const std::atomic<bool>& stop);  // blocks; call on the tick thread
+    // Blocks, on this game's thread: until the hub says the server stops, or `/stop` is run here -
+    // and then until the players are out and the world is on the disk.
+    void run();
 
     // The command tree: where a command is added (server/command.hpp says how). Players are
     // sent the tree again at the end of the tick in which it changed.
@@ -364,17 +372,11 @@ class Game {
         text::Text shown;
         bool system() const { return sender == Uuid{}; }
     };
-    // Somebody whose connection is the tick thread's already and whose file is still being
-    // read: a player from the moment it is (finish_join).
-    struct Joining {
-        u64 id;
-        u32 reactor;
-        net::InHeader h;
-        net::JoinTransport t;
-        JoinInfo info;
-        bool ready = false;  // its file has been read...
-        bool has_data = false;
-        PlayerData data;  // ...and held this
+    // The hub wants a player of this game out (MailKind::kKick): by its connection - its seat may
+    // be another's by the time this is read.
+    struct HubKick {
+        ConnId conn;
+        std::string reason;
     };
     // Level.blockEvent: (b0, b1) for the block at a position, sent to who is near after the
     // tracker (ServerLevel.runBlockEvents).
@@ -464,15 +466,28 @@ class Game {
     void chest_locked(u32 pi, double x, double y, double z, const text::Text& name);
 
     void drain(u32 ri);
-    void on_join(u32 ri, const net::InHeader& h, const u8* payload, u32 n);
-    void finish_join(u32 ri, const net::InHeader& h, const net::JoinTransport& t, JoinInfo& j, PlayerData* saved);
-    // What is kept of a player (server/player_data.hpp): read before it joins, written when it
-    // leaves and every autosave-seconds while it stays.
-    bool keeps_players() const { return !player_dir_.empty(); }
-    std::string player_path(Uuid uuid) const;
-    static void player_file_read(void* game, u64 id, std::span<const u8> bytes, bool found);
-    void admit_joining();
-    void save_player(u32 pi);
+    // ---- the hub's mail (server/mail.hpp), and who comes by it (server/travel.hpp)
+    void read_mail();
+    void admit_arrivals();
+    void admit(Traveller& t);
+    void turn_away(const Traveller& t, std::string_view reason);
+    void finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved);
+    void run_strays(ConnId conn, const Strays& strays);
+    void run_hub_kicks();
+    // A loop of a game that stands or sprints begins when the hub says so (server/hub.hpp, "conducting").
+    void await_begin(u64 due_ns);
+    void stop_with_the_hub();
+    // What the server is set to (server/setting.hpp): this game has changed its copy, and says so;
+    // and the hub's word of a change, here or elsewhere.
+    void tell_hub(Setting setting, i64 value);
+    void tell_hub(Setting setting, std::span<const u8> value, Uuid key = {});
+    void hear_setting(std::span<const u8> record);
+    void hear_number(Setting setting, i64 value);
+    void pace_changed(Pace::Told told);
+    // What is kept of a player (server/player_data.hpp): the hub reads it before the player joins,
+    // and is handed it when the player leaves and every autosave-seconds while it stays.
+    bool keeps_players() const { return !info_.player_dir.empty(); }
+    std::unique_ptr<Bytes> save_player(u32 pi);
     void autosave_players();
     void on_leave(u32 ri, const net::InHeader& h);
     void on_packet(u32 pi, const u8* body, u32 n);
@@ -513,7 +528,6 @@ class Game {
     void kick(u32 pi, std::string_view reason);
     void kick(u32 pi, const text::Text& reason);
     void remove_player(u32 pi);
-    void refuse(u32 ri, const net::InHeader& h, const net::JoinTransport& t, std::string_view reason);
     void post(u32 ri, const net::OutMsg& m);
     void init_titles();
 
@@ -1307,6 +1321,7 @@ class Game {
     static void ask_server(void* who, const cmd::Registry::Asked& asked, std::vector<std::string>& out);
     // ---- how fast the game ticks (server/time.cpp): ServerTickRateManager, with who is told
     void set_tick_rate(float rate);
+    void freeze(bool frozen);
     void set_frozen(bool frozen);
     bool step_game_if_paused(i32 ticks);
     bool stop_stepping();
@@ -1330,12 +1345,6 @@ class Game {
     text::Text join_names(const std::vector<u32>& slots) const;
 
     // ---- commands (server/commands.cpp)
-    struct Op {  // an entry of ops.json (ServerOpListEntry)
-        Uuid uuid;
-        std::string name;
-        u8 level;
-        bool bypasses_player_limit;
-    };
     void init_commands();
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
     bool run_command(const cmd::Source& source, std::string_view line);
@@ -1436,9 +1445,10 @@ class Game {
     void remove_entity(u32 slot);
     bool destroy_block_with_drops(proto::BlockPos pos);
     bool place_block_input(proto::BlockPos pos, const cmd::BlockArg& block, u32 flags);
-    void load_ops();
-    void save_ops() const;
     u32 find_op(Uuid uuid) const;
+    // ServerOpList.add / remove: an operator from now on, or none - here, and (told by this game) everywhere.
+    bool set_op(Uuid uuid, std::string_view name, bool op);
+    void apply_op(Uuid uuid, std::string_view name, const OpValue& value);
 
     // ---- a block changes, and what follows from it (server/block_updates.cpp)
     bool set_block(proto::BlockPos pos, world::BlockState state, u32 flags = kUpdateAll, i32 limit = kUpdateLimit);
@@ -2420,7 +2430,7 @@ class Game {
     // `slots`: how many of its stacks the container has (Game::container_size) - 0: as the block that stands there says.
     bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0);
     Used cannot_watch(u32 pi);
-    WorldInfo::Sequence& random_sequence(std::string_view name);
+    RandomSequence& random_sequence(std::string_view name);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     u16 noise_biome_at(i32 x, i32 y, i32 z) const;
     u16 biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const;
@@ -2584,23 +2594,34 @@ class Game {
     // What a spear reaches (entities_along): kept, so that a spear held out costs no allocation a tick.
     std::vector<entity::Handle> stab_hits_, stab_near_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
-    std::atomic<u32>& online_;
     base::Workers& workers_;
-    WorldInfo& info_;  // (the server's; the game gives a new world of terrain its spawn)
+    const WorldInfo& info_;  // what the server was started with: nothing of it changes
+    // ---- this game among the server's owners (docs/conventions/dimensions.md)
+    Mail::Box& box_;
+    u32 owner_;              // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
+    u32 begun_ = 0;          // the last loop the hub told it to begin (Mail::Box::begun)
+    bool led_ = false;       // this loop was begun by the hub: only what was mailed before it is read
+    bool hub_stop_ = false;  // the hub has said that the server stops (MailKind::kStop)
+    Routed routed_;          // the connections that are this game's and whose players are on their way
+    std::vector<std::unique_ptr<Traveller>> arrivals_;  // who came by this loop's mail, until they are made players
+    std::vector<HubKick> hub_kicks_;
+    std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
+    Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
+    WorldSpawn world_spawn_;                  // the world's spawn: the hub's, and this is this game's copy
+    // What world.json keeps and this game counts: the random sequences, the maps' numbers and where
+    // they led (until they are the server's own: step 4 of dimensions.md). Its time is filled in when it is handed over.
+    WorldKept kept_;
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
     std::unique_ptr<worldgen::OverworldGenerator> noise_generator_;  // the overworld's terrain, of a world that has it
     std::unique_ptr<LiveFeatures, LiveFeaturesFree> live_features_;  // what a tree grows with, once one has (server/trees.cpp)
     world::ChunkGenerator& generator_;
     world::Dimension world_;
-    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as info_ says
+    double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as world_spawn_ says
 
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;
     entity::Tracker tracker_;
-    // Which seats are taken: a player's seat is its slot in ents_, taken where its row is made
-    // (finish_join) and given back where it goes (remove_player).
-    entity::Seats seats_;
 
     // hot (SoA), index = player index = entity index
     std::vector<i32> pcx_, pcz_, pview_;  // chunk the client's view is centred on, and its radius
@@ -2616,12 +2637,9 @@ class Game {
     std::vector<ChunkSender> senders_;
     std::vector<Player> players_;
     std::vector<std::vector<u32>> slot_to_player_;  // [reactor][slot] -> player index
-    std::vector<Joining> joining_;
-    u64 join_seq_ = 0;
-    std::string player_dir_;  // where players' files are; empty: nothing of a player is kept
-    u32 autosave_at_ = 0;     // autosave_players(): whose turn it is
+    u32 autosave_at_ = 0;                           // autosave_players(): whose turn it is
     base::ByteBuf player_scratch_;
-    Files files_;  // (after everything its answers touch: it waits for them when it goes)
+    Files files_;  // the maps' files (after everything its answers touch: it waits for them when it goes)
 
     base::BufPool pool_;
     base::ByteBuf scratch_;
@@ -2854,10 +2872,9 @@ class Game {
     };
     std::vector<Knock> knock_;
 
-    // Commands: the tree, who may use how much of it, and the console.
+    // Commands: the tree, and who may use how much of it.
     cmd::Registry commands_;
-    Console* console_;
-    bool stop_requested_ = false;  // /stop
+    bool stop_requested_ = false;  // /stop was run here
     std::vector<Op> ops_;
     // The `commands` packet per permission level, framed: built when first asked for after a
     // change of the tree, then copied to whoever has that level.

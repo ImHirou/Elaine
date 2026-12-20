@@ -1200,11 +1200,13 @@ void Game::tick_player_health(u32 pi) {
     if (UNLIKELY(p.xp.total != p.sent_xp)) send_experience(pi);
 }
 
-// MinecraftServer.setDifficulty: everyone is told. (Nothing locks it, and nothing but hunger asks
-// it yet: damage that scales with it is what it is on normal, and monsters stay in a peaceful world.)
+// MinecraftServer.setDifficulty: everyone is told - here, and by the other games, which hear it from
+// the hub. (Nothing locks it, and nothing but hunger asks it yet: damage that scales with it is what
+// it is on normal, and monsters stay in a peaceful world.)
 void Game::set_difficulty(Difficulty difficulty) {
     difficulty_ = difficulty;
     broadcast(cb::ChangeDifficulty{static_cast<u8>(difficulty)});
+    tell_hub(Setting::kDifficulty, static_cast<i64>(difficulty));
 }
 
 // Player.causeFoodExhaustion: not of one nothing hurts (a creative player, a spectator).

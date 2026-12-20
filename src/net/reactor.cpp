@@ -22,13 +22,10 @@ u32 max_frame_for(Phase p) {
 }  // namespace
 
 Reactor::Reactor(const ReactorConfig& cfg, PreSink& sink, u32 index)
-    : cfg_(cfg),
-      sink_(sink),
-      index_(index),
-      conns_(cfg.max_conns),
-      inbound_(cfg.inbound_ring_bytes),
-      recycled_(16384),
-      outbox_(16384) {
+    : cfg_(cfg), sink_(sink), index_(index), conns_(cfg.max_conns) {
+    DCHECK(cfg.owners >= 1 && cfg.owners <= 250);
+    for (u32 owner = 0; owner < cfg.owners; ++owner)
+        ports_.push_back(std::make_unique<Port>(owner == kHubOwner ? cfg.hub_ring_bytes : cfg.inbound_ring_bytes));
     free_slots_.reserve(cfg.max_conns);
     for (u32 i = cfg.max_conns; i-- > 0;) {
         conns_[i].slot = i;
@@ -46,10 +43,12 @@ Reactor::~Reactor() {
         }
     }
     // Buffers that were in transit between the threads when the server stopped.
-    base::ByteBuf* b;
-    while (recycled_.pop(b)) delete b;
-    OutMsg m;
-    while (outbox_.pop(m)) delete m.buf;
+    for (auto& port : ports_) {
+        base::ByteBuf* b;
+        while (port->recycled.pop(b)) delete b;
+        OutMsg m;
+        while (port->outbox.pop(m)) delete m.buf;
+    }
     io_close();
 }
 
@@ -82,13 +81,15 @@ void Reactor::turn(u64& next_house) {
     }
     dirty_.clear();
 
-    if (!pending_leave_.empty()) {
-        usize kept = 0;
-        for (u32 slot : pending_leave_)
-            if (!push_leave(conns_[slot])) pending_leave_[kept++] = slot;
-        pending_leave_.resize(kept);
-        inbound_.publish();
+    // What found a ring full, in its order - and whatever this pass wrote after the completions
+    // were handled (a Routed, a Leave) becomes visible.
+    for (auto& port : ports_) {
+        if (LIKELY(port->backlog.empty())) continue;
+        usize sent = 0;
+        while (sent < port->backlog.size() && try_control(*port, port->backlog[sent])) ++sent;
+        port->backlog.erase(port->backlog.begin(), port->backlog.begin() + static_cast<std::ptrdiff_t>(sent));
     }
+    publish_ports();
 
     const u64 now = base::now_ns();
     if (now >= next_house) {
@@ -115,31 +116,71 @@ void Reactor::drain_tasks() {
 }
 
 void Reactor::drain_outbox() {
-    OutMsg m;
-    while (outbox_.pop(m)) {
-        Conn* c = m.slot < cfg_.max_conns ? &conns_[m.slot] : nullptr;
-        const bool valid = c && c->open && c->gen == m.gen;
-        switch (m.kind) {
-            case OutKind::Send:
-                if (valid && !c->closing && !c->close_after_send)
-                    queue_send(*c, m.buf);
-                else
-                    recycle(m.buf);
-                break;
-            case OutKind::SendClose:
-                if (valid && !c->closing && !c->close_after_send) {
-                    if (m.buf) queue_send(*c, m.buf);
-                    c->close_after_send = true;
-                    c->deadline_ns = base::now_ns() + kLingerNs;
-                    if (!c->send_busy && !c->send_head) begin_linger(*c);
-                } else if (m.buf) {
-                    recycle(m.buf);
-                }
-                break;
-            case OutKind::Release:
-                if (valid && c->zombie) free_slot(*c);
-                break;
+    for (u32 owner = 0; owner < ports_.size(); ++owner) {
+        OutMsg m;
+        while (ports_[owner]->outbox.pop(m)) {
+            Conn* c = m.slot < cfg_.max_conns ? &conns_[m.slot] : nullptr;
+            // Only a connection's owner speaks for it: what another says of it is a mistake of
+            // that owner's, and is not acted on. (A new owner's first word is posted after the old
+            // one has read that it gave the connection up, which is after this loop took the Route.)
+            const bool valid = c && c->open && c->gen == m.gen && c->phase == Phase::Play && c->owner == owner;
+            DCHECK(valid || !c || !c->open || c->gen != m.gen);
+            switch (m.kind) {
+                case OutKind::Send:
+                    if (valid && !c->closing && !c->close_after_send)
+                        queue_send(*c, m.buf);
+                    else
+                        recycle(m.buf);
+                    break;
+                case OutKind::SendClose:
+                    if (valid && !c->closing && !c->close_after_send) {
+                        if (m.buf) queue_send(*c, m.buf);
+                        c->close_after_send = true;
+                        c->deadline_ns = base::now_ns() + kLingerNs;
+                        if (!c->send_busy && !c->send_head) begin_linger(*c);
+                    } else if (m.buf) {
+                        recycle(m.buf);
+                    }
+                    break;
+                case OutKind::Release:
+                    if (valid && c->zombie) free_slot(*c);
+                    break;
+                case OutKind::Route:
+                    // Whatever the old owner sent is queued (the Sends before this one in its
+                    // outbox); what is read of the connection from here on goes to the new one. The
+                    // old owner is told first: it passes the player on when it has read this.
+                    if (valid && m.to < ports_.size() && m.to != owner) {
+                        c->owner = static_cast<u8>(m.to);
+                        const InHeader routed{m.slot, m.gen, InKind::Routed, 0};
+                        push_control(*ports_[owner], routed);
+                        push_control(*ports_[m.to], routed);
+                    }
+                    break;
+            }
         }
+    }
+}
+
+bool Reactor::try_control(Port& port, const InHeader& h) {
+    u8* rec = port.inbound.alloc(sizeof h);
+    if (!rec) return false;
+    std::memcpy(rec, &h, sizeof h);
+    port.inbound.commit();
+    port.unseen = true;
+    return true;
+}
+
+void Reactor::push_control(Port& port, const InHeader& h) {
+    if (LIKELY(port.backlog.empty()) && LIKELY(try_control(port, h))) return;
+    port.backlog.push_back(h);
+}
+
+void Reactor::publish_ports() {
+    for (auto& port : ports_) {
+        if (!port->unseen) continue;
+        port->unseen = false;
+        port->inbound.publish();
+        if (port->bell) port->bell->ring();
     }
 }
 
@@ -198,8 +239,12 @@ HOT void Reactor::process(Conn& c, u8* data, u32 n) {
         p += used;
 
         if (LIKELY(c.phase == Phase::Play)) {
-            u8* rec = inbound_.alloc(static_cast<u32>(sizeof(InHeader) + body.size()));
-            if (UNLIKELY(!rec)) {  // tick thread is not draining: shed this connection rather than block the loop
+            Port& port = *ports_[c.owner];
+            // (A port with a backlog is one whose ring was full a moment ago: nothing is written
+            // past what waits there.)
+            u8* rec =
+                LIKELY(port.backlog.empty()) ? port.inbound.alloc(static_cast<u32>(sizeof(InHeader) + body.size())) : nullptr;
+            if (UNLIKELY(!rec)) {  // its owner is not draining: shed this connection rather than block the loop
                 LOG_WARN("%s: inbound ring full, dropping connection", c.remote.c_str());
                 close(c);
                 return;
@@ -207,7 +252,8 @@ HOT void Reactor::process(Conn& c, u8* data, u32 n) {
             const InHeader h{c.slot, c.gen, InKind::Packet, 0};
             std::memcpy(rec, &h, sizeof h);
             std::memcpy(rec + sizeof h, body.data(), body.size());
-            inbound_.commit();
+            port.inbound.commit();
+            port.unseen = true;
         } else {
             sink_.on_frame(*this, c, body);
             if (c.closing || c.close_after_send) return;
@@ -286,10 +332,10 @@ void Reactor::on_send(Conn& c, int res) {
 void Reactor::recycle(base::ByteBuf* b) {
     if (!b) return;
     b->next = nullptr;
-    if (b->tag == kBufOwnerTick) {
-        if (!recycled_.push(b)) delete b;
-    } else {
+    if (b->tag == kBufOwnerNet) {
         pool_.put(b);
+    } else if (b->tag > ports_.size() || !ports_[b->tag - 1]->recycled.push(b)) {
+        delete b;
     }
 }
 
@@ -310,7 +356,9 @@ void Reactor::set_phase(Conn& c, Phase p) {
 
 bool Reactor::promote_to_play(Conn& c, std::span<const u8> blob) {
     flush_staged(c);
-    u8* rec = inbound_.alloc(static_cast<u32>(sizeof(InHeader) + sizeof(JoinTransport) + blob.size()));
+    Port& port = *ports_[kHubOwner];
+    u8* rec = port.backlog.empty() ? port.inbound.alloc(static_cast<u32>(sizeof(InHeader) + sizeof(JoinTransport) + blob.size()))
+                                   : nullptr;
     if (!rec) return false;
     const InHeader h{c.slot, c.gen, InKind::Join, 0};
     JoinTransport t;
@@ -320,7 +368,9 @@ bool Reactor::promote_to_play(Conn& c, std::span<const u8> blob) {
     std::memcpy(rec, &h, sizeof h);
     std::memcpy(rec + sizeof h, &t, sizeof t);
     std::memcpy(rec + sizeof h + sizeof t, blob.data(), blob.size());
-    inbound_.commit();
+    port.inbound.commit();
+    port.unseen = true;
+    c.owner = kHubOwner;
     set_phase(c, Phase::Play);
     c.pre = nullptr;
     return true;
@@ -361,21 +411,12 @@ void Reactor::finish_close(Conn& c) {
     }
     c.send_tail = nullptr;
     if (c.phase == Phase::Play) {
-        c.zombie = true;  // the tick thread still references this slot; wait for its Release
-        if (!push_leave(c)) pending_leave_.push_back(c.slot);
+        c.zombie = true;  // its owner still references this slot; wait for its Release
+        push_control(*ports_[c.owner], {c.slot, c.gen, InKind::Leave, 0});
     } else {
         sink_.on_close(*this, c);
         free_slot(c);
     }
-}
-
-bool Reactor::push_leave(const Conn& c) {
-    u8* rec = inbound_.alloc(sizeof(InHeader));
-    if (!rec) return false;
-    const InHeader h{c.slot, c.gen, InKind::Leave, 0};
-    std::memcpy(rec, &h, sizeof h);
-    inbound_.commit();
-    return true;
 }
 
 void Reactor::free_slot(Conn& c) {
@@ -383,6 +424,7 @@ void Reactor::free_slot(Conn& c) {
     ++c.gen;
     c.phase = Phase::Handshake;
     c.encrypted = c.recv_armed = c.send_busy = c.closing = c.close_after_send = false;
+    c.owner = 0;
     c.lingering = c.zombie = c.dirty = c.crypt_switched = false;
     c.threshold = proto::kNoCompression;
     c.pre = nullptr;

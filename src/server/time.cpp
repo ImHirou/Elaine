@@ -61,30 +61,53 @@ void Game::clock_changed(u32 clock) {
     update_sky_brightness();
 }
 
-// What time it is, and what weather, into world.json (through a worker: server/files.hpp).
+// What time it is, and what weather, and what else of this game's world.json keeps: handed to the
+// hub, which writes the file (server/hub.cpp) - with the maps' own files, which are this game's.
 void Game::save_time() {
     if (info_.dir.empty()) return;
-    WorldTime now;
+    auto state = std::make_unique<WorldState>();
+    state->kept = kept_;
+    WorldTime& now = state->kept.time;
     now.game_time = static_cast<i64>(time_);
     for (u32 i = 0; i < kClocks; ++i) now.clocks[i] = clocks_[i];
     now.weather = weather_;
-    const std::string json = world_json(info_, now);
-    files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
+    box_.send(kHub, MailKind::kWorld, {}, std::move(state));
     save_maps();  // (with what the world knows of them: their count, where they led)
 }
 
 // ---------------------------------------------------------------------------- the tick rate
 
+// The tick rate is the server's: what a `/tick` command writes is written here at once - it acts
+// in this loop, as ever - and the hub is told, which tells every other game (server/setting.hpp:
+// kTickRate, and kPace for everything else). Each function below that a command runs says so once,
+// when it has done its part, with what this game's players were told: the others' are told the same.
+void Game::pace_changed(Pace::Told told) {
+    Pace pace{};
+    pace.scheduled_sprint_ticks = rate_.scheduled_sprint_ticks;
+    pace.remaining_sprint_ticks = rate_.remaining_sprint_ticks;
+    pace.frozen_ticks_to_run = rate_.frozen_ticks_to_run;
+    pace.frozen = rate_.frozen;
+    pace.previous_frozen = rate_.previous_frozen;
+    pace.sprint_by = rate_.sprint_by;
+    pace.told = told;
+    tell_hub(Setting::kPace, {reinterpret_cast<const u8*>(&pace), sizeof pace});
+}
+
 // ServerTickRateManager.setTickRate: everyone is told (updateStateToClients).
 void Game::set_tick_rate(float rate) {
     rate_.set_rate(rate);
     broadcast(cb::TickingState{rate_.rate, rate_.frozen});
+    tell_hub(Setting::kTickRate, static_cast<i64>(std::bit_cast<u32>(rate_.rate)));
 }
 
 // setFrozen: everyone is told, whether it changed or not.
-void Game::set_frozen(bool frozen) {
+void Game::freeze(bool frozen) {
     rate_.frozen = frozen;
     broadcast(cb::TickingState{rate_.rate, rate_.frozen});
+}
+void Game::set_frozen(bool frozen) {
+    freeze(frozen);
+    pace_changed(Pace::kState);
 }
 
 // stepGameIfPaused: only a frozen game steps. A client counts the steps down by itself.
@@ -92,6 +115,7 @@ bool Game::step_game_if_paused(i32 ticks) {
     if (!rate_.frozen) return false;
     rate_.frozen_ticks_to_run = ticks;
     broadcast(cb::TickingStep{static_cast<u32>(ticks)});
+    pace_changed(Pace::kStep);
     return true;
 }
 
@@ -99,6 +123,7 @@ bool Game::stop_stepping() {
     if (rate_.frozen_ticks_to_run <= 0) return false;
     rate_.frozen_ticks_to_run = 0;
     broadcast(cb::TickingStep{0});
+    pace_changed(Pace::kStep);
     return true;
 }
 
@@ -116,12 +141,15 @@ bool Game::request_game_to_sprint(i32 ticks) {
     rate_.scheduled_sprint_ticks = ticks;
     rate_.remaining_sprint_ticks = ticks;
     rate_.previous_frozen = rate_.frozen;
-    set_frozen(false);
+    rate_.sprint_by = static_cast<u8>(owner_);
+    freeze(false);
+    pace_changed(Pace::kState);
     return interrupted;
 }
 
 // finishTickSprint: the server says how fast it was - to its log and to the operators - and the
-// game is frozen again if it was.
+// game is frozen again if it was. (The game that was asked for the sprint comes here when its ticks
+// are done, and what it says is how fast it was itself; the others stop sprinting when they hear.)
 void Game::finish_tick_sprint() {
     const i64 ticks = rate_.scheduled_sprint_ticks - rate_.remaining_sprint_ticks;
     const double ms = std::max(1.0, static_cast<double>(rate_.sprint_time_spent)) / static_cast<double>(base::kNsPerMs);
@@ -132,7 +160,8 @@ void Game::finish_tick_sprint() {
     rate_.sprint_time_spent = 0;
     command_success(console_source(), Text::translatable("commands.tick.sprint.report").arg(per_second).arg(ms_per_tick), true);
     rate_.remaining_sprint_ticks = 0;
-    set_frozen(rate_.previous_frozen);
+    freeze(rate_.previous_frozen);
+    pace_changed(Pace::kState);
 }
 
 // checkShouldSprintThisTick, asked at the top of a loop while a sprint is scheduled: a tick of
@@ -140,6 +169,10 @@ void Game::finish_tick_sprint() {
 // game from the console begins a tick later, after one tick at the usual pace.
 bool Game::check_should_sprint_this_tick() {
     if (!rate_.run_game_elements) return false;
+    if (UNLIKELY(rate_.sprint_by != owner_)) {  // another game's sprint: that one counts, and says when it is over
+        rate_.sprint_tick_start = base::now_ns();
+        return true;
+    }
     if (rate_.remaining_sprint_ticks > 0) {
         rate_.sprint_tick_start = base::now_ns();
         --rate_.remaining_sprint_ticks;
