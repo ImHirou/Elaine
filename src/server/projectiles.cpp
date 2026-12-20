@@ -449,6 +449,7 @@ void Game::tick_thrown(u32 slot, u32 row) {
     Shot& s = shots_[slot];
     // ThrownEnderpearl.tick: the pearl of a player who has died is gone (the game rule ender_pearls_vanish_on_death,
     // which is as it is made).
+    // (An owner that died in another dimension: its game says so - Note::kOwnerDied, Game::owner_died.)
     if (s.kind == kShotPearl) {
         if (const u32 owner = shot_owner(slot); owner != kNone && owner < players_.size() && dead_or_dying(owner))
             return remove_shot(slot);
@@ -674,33 +675,70 @@ void Game::egg_hit(u32 slot) {
 
 // ThrownEnderpearl.onHit: who threw it is where the pearl was as this tick began - if that one is here, alive
 // and awake - turned as it is, with no fall behind it, and five points the worse for it; one time in twenty an
-// endermite is left where it stood (not in a peaceful world).
+// endermite is left where it stood (not in a peaceful world). An owner in another dimension comes here too, if
+// it lives (isAllowedToTeleportOwner: "owner.canUsePortal(true)") - its game is asked for it (pull_owner).
 void Game::pearl_hit(u32 slot) {
-    const u32 owner = shot_owner(slot);
-    if (owner == kNone || owner >= players_.size()) return;  // (nothing but a player throws one here)
-    if (dead_or_dying(owner) || sleeping(owner)) return;     // isAllowedToTeleportOwner
     const double to[3] = {shots_[slot].old_pos[0], shots_[slot].old_pos[1], shots_[slot].old_pos[2]};
+    const u32 owner = shot_owner(slot);
+    if (owner == kNone) return pull_owner(slot, to);
+    if (owner >= players_.size()) return;                            // (nothing but a player throws one here)
+    if (dead_or_dying(owner) || sleeping(owner)) return;             // isAllowedToTeleportOwner
+    const bool cooldown = portal_cooldown(ents_.by_slot(slot)) > 0;  // "if (this.isOnPortalCooldown())"
+    pearl_takes(owner, to, random_float() < 0.05f && difficulty_ != Difficulty::kPeaceful, cooldown);
+}
+
+// ...the rest of it, for an owner that is in this level: `mite` - the endermite was drawn; `cooldown` - the pearl
+// had come through a portal a moment ago, and its owner is not to be taken by the one it may land in.
+void Game::pearl_takes(u32 owner, const double to[3], bool mite, bool cooldown) {
     const entity::Handle who = ents_.handle(owner);
-    if (random_float() < 0.05f && difficulty_ != Difficulty::kPeaceful) {
+    if (mite) {
         // "endermite.snapTo(owner.getX(), owner.getY(), owner.getZ(), owner.getYRot(), owner.getXRot())"
         const double x = ents_.x[owner], y = ents_.y[owner], z = ents_.z[owner];
         const float yaw = ents_.yaw[owner], pitch = ents_.pitch[owner];
         if (!ents_.full()) {
-            const u32 mite = ents_.by_slot(summon(entity_type::kEndermite, x, y, z, yaw));
-            ents_.pitch[mite] = pitch;
+            const u32 made = ents_.by_slot(summon(entity_type::kEndermite, x, y, z, yaw));
+            ents_.pitch[made] = pitch;
         }
     }
     u32 pi = ents_.resolve(who);
+    if (cooldown) set_portal_cooldown(pi);  // "owner.setPortalCooldown()"
     // "player.teleport(new TeleportTransition(level, teleportPos, Vec3.ZERO, 0.0f, 0.0f, Relative.ROTATION, ...))":
     // there, still, and turned as it was.
-    constexpr u32 kRelYRot = 8, kRelXRot = 16;  // Relative, as player_position has them (Game::teleport)
-    if (teleport(pi, to[0], to[1], to[2], kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi], false)) {
-        movers_[ents_.slot[pi]].body.fall_distance = 0;  // resetFallDistance
-        reset_impulse(pi);                               // resetCurrentImpulseContext
-        hurt(pi, entity::damage_of(dmg::kEnderPearl), 5.0f);
-    }
+    if (teleport(pi, to[0], to[1], to[2], kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi], false))
+        return pearl_lands_with(pi, to);
     // "level.playSound(null, x, y, z, SoundEvents.PLAYER_TELEPORT, SoundSource.PLAYERS)"
     play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, to[0], to[1], to[2], 1.0f, 1.0f);
+}
+
+// What the pearl does to its owner once that stands where it landed - here, or having come from another
+// dimension for it (Game::arrive): "newOwner.resetFallDistance(); newOwner.resetCurrentImpulseContext();
+// newOwner.hurtServer(player.level(), this.damageSources().enderPearl(), 5.0F)", and the sound of it.
+void Game::pearl_lands_with(u32 pi, const double at[3]) {
+    movers_[ents_.slot[pi]].body.fall_distance = 0;
+    reset_impulse(pi);
+    hurt(pi, entity::damage_of(dmg::kEnderPearl), 5.0f);
+    play_sound(gen::sound::kEntityPlayerTeleport, cb::Sound::kSourcePlayers, at[0], at[1], at[2], 1.0f, 1.0f);
+}
+
+// A pearl landed and who threw it is not in this level. A player that is online in another dimension is asked
+// for (Note::kPull): the game that has it sends it here, and what the pearl does to it is done when it stands.
+// The endermite is drawn here, where the pearl is - before it is known whether the owner lives (vanilla draws
+// only then: one number of this level's random more, where the owner is dead).
+void Game::pull_owner(u32 slot, const double to[3]) {
+    const Shot& s = shots_[slot];
+    if (!s.has_owner) return;
+    bool online = false;
+    others_.each_seat([&](u32, const Roster::Row& row) { online |= row.uuid == s.owner_uuid; });
+    if (!online) return;
+    Note note;
+    note.kind = Note::kPull;
+    note.to = Note::kWhoHas;
+    note.home = static_cast<u8>(dimension_);
+    note.who_hi = s.owner_uuid.hi, note.who_lo = s.owner_uuid.lo;
+    note.x = to[0], note.y = to[1], note.z = to[2];
+    note.mite = random_float() < 0.05f && difficulty_ != Difficulty::kPeaceful;
+    note.cooldown = portal_cooldown(ents_.by_slot(slot)) > 0;
+    send_note(note, {});
 }
 
 // Projectile.hitTargetOrDeflectSelf + onHit, of a block: one that is air by now is no hit at all - it flies on

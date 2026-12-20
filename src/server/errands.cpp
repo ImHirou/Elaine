@@ -111,6 +111,7 @@ cmd::Named Game::named(u32 row) const {
     n.player = row < players_.size();
     n.slot = ents_.slot[row];
     n.order = n.player ? players_[row].listed_ns : 0;
+    n.type = ents_.type[row];
     n.x = ents_.x[row], n.y = ents_.y[row], n.z = ents_.z[row];
     n.yaw = ents_.yaw[row], n.pitch = ents_.pitch[row];
     // Entity.getEyeHeight(): a type's own; a player's follows its pose (Avatar.POSES).

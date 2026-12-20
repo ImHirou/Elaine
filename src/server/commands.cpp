@@ -821,6 +821,17 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
 // does, and dies on where it arrives (LivingEntity.tickDeath is the entity's, whatever level it is in).
 bool Game::teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch) {
     if ((ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving)) return false;
+    if (!mark_leaving(pi, dimension, exact_arrival(pi, x, y, z, relatives, yaw, pitch))) return false;
+    // ServerPlayer.teleportTo: who slept is up, and who looked through another's eyes looks through its own -
+    // before it is anywhere else.
+    if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
+    set_camera(pi, pi);
+    return true;
+}
+
+// A place and a facing in another dimension, as an arrival: the server's side of
+// ServerGamePacketListenerImpl.teleport (PositionMoveRotation.calculateAbsolute), worked out where it leaves.
+Arrival Game::exact_arrival(u32 pi, double x, double y, double z, u32 relatives, float yaw, float pitch) const {
     Arrival a;
     a.kind = Arrival::kExact;
     a.x = x, a.y = y, a.z = z;
@@ -834,12 +845,7 @@ bool Game::teleport_across(u32 pi, u32 dimension, double x, double y, double z, 
     // ...then performTeleport takes the fall out of it and puts it on the ground, as Game::teleport does.
     a.vy = 0.0;
     a.on_ground = true;
-    if (!mark_leaving(pi, dimension, a)) return false;
-    // ServerPlayer.teleportTo: who slept is up, and who looked through another's eyes looks through its own -
-    // before it is anywhere else.
-    if (UNLIKELY(sleeping(pi))) stop_sleep_in_bed(pi, true, true);
-    set_camera(pi, pi);
-    return true;
+    return a;
 }
 
 // EntityType.create + Level.addFreshEntity, for what /summon makes: the entity's slot. A
@@ -1276,8 +1282,22 @@ struct Game::Commands {
         const u32 pi = g.ents_.by_slot(player);
         if (target == player && target != kNone) return in.fail(tr("commands.spectate.self"));
         if (!g.players_[pi].spectator()) return in.fail(tr("commands.spectate.not_spectator").arg(g.display_name(pi)));
-        if (in.has("target") && target == kNone)
-            return in.fail(Text::literal("That entity is in another dimension: a spectator does not follow it there yet"));
+        if (in.has("target") && target == kNone) {
+            // The target is in another dimension. ServerPlayer.setCamera: "teleportTo(camera's level, its place,
+            // Set.of(), getYRot(), getXRot(), false)" - the spectator goes there, turned as it is, and looks
+            // through it when it stands (Arrival::camera: whose eyes, by UUID).
+            if (entity_type::kInfo[watched.type].tracking_range == 0)
+                return in.fail(tr("commands.spectate.cannot_spectate").arg(Text::encoded(watched.shown)));
+            Arrival a = g.exact_arrival(pi, watched.x, watched.y, watched.z, 0, g.ents_.yaw[pi], g.ents_.pitch[pi]);
+            a.has_camera = true;
+            a.camera = watched.uuid;
+            if (g.game_stands(watched.game) || (g.dirty_[pi] & kLeaving))
+                return in.fail(Text::literal("That dimension does not tick: nobody is sent there"));
+            g.drop_camera(pi);  // (what it looked through until now is let go of without a word: setCamera says one thing)
+            g.mark_leaving(pi, watched.game, a);
+            in.success(tr("commands.spectate.success.started").arg(Text::encoded(watched.shown)), false);
+            return 1;
+        }
         const u32 row = target == kNone ? pi : g.ents_.by_slot(target);
         if (target != kNone && entity_type::kInfo[g.ents_.type[row]].tracking_range == 0)
             return in.fail(tr("commands.spectate.cannot_spectate").arg(g.display_name(row)));

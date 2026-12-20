@@ -129,6 +129,20 @@ struct Arrival {
     // another dimension is never one).
     float told_yaw = 0, told_pitch = 0;
     u32 relatives = 0;
+    // ---- what is done to a player once it stands, behind its teleport - as bits and numbers, never a function.
+    // A pearl of its landed there (ThrownEnderpearl.onHit): no fall behind it, five points the worse for it, and
+    // the sound of it where it stands; `mite`: an endermite where it stood - the numbers of the place it left,
+    // in the level it comes to, as vanilla has it ("endermite.snapTo(owner.getX(), ...)").
+    bool pearl = false, mite = false;
+    double mite_at[3] = {0, 0, 0};
+    float mite_yaw = 0, mite_pitch = 0;
+    // A spectator sent to what it is to look through (ServerPlayer.setCamera, of an entity in another level): by
+    // UUID - it is looked for when the spectator is there.
+    bool has_camera = false;
+    Uuid camera{};
+    // A spectator that followed what it looked through (Entity.teleportSpectators): "serverPlayer.teleport(
+    // transition); serverPlayer.setCamera(null)" - its own eyes again, said where it arrives.
+    bool own_eyes = false;
 };
 
 // Where an arrival stands and how it moves there, once that is known (PositionMoveRotation.calculateAbsolute's

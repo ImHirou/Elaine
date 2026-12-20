@@ -11,6 +11,7 @@
 #include "base/log.hpp"
 #include "proto/packets.hpp"
 #include "server/errand.hpp"
+#include "server/note.hpp"
 #include "server/player_data.hpp"
 #include "text/text.hpp"
 
@@ -267,6 +268,25 @@ void Hub::read_mail(u32 game) {
                     break;
                 }
                 box_.send(to, MailKind::kErrand, {}, std::move(parcel));
+                break;
+            }
+            // A word of one game for another: to the one it names, to all the others, or to wherever the player
+            // it is about is by now.
+            case MailKind::kNote: {
+                Note note;
+                if (bytes.size() < sizeof note) break;
+                std::memcpy(&note, bytes.data(), sizeof note);
+                if (note.to == Note::kEveryOther) {
+                    pass_on(game, kind, bytes);
+                } else if (note.to == Note::kWhoHas) {
+                    const Uuid who{note.who_hi, note.who_lo};
+                    // (To the game that wrote it too: the player may have come to it since. A note counts how
+                    // often it was handed back - Note::hops - and is dropped by the game that has had enough.)
+                    for (const Online& o : roster_)
+                        if (o.here && o.uuid == who && !loops_[o.game].stopped) box_.send(o.game, kind, bytes);
+                } else if (const u32 to = owner_of(note.to); to != kHub && to <= games() && to != game && !loops_[to].stopped) {
+                    box_.send(to, kind, bytes);
+                }
                 break;
             }
             case MailKind::kKick: on_kick_returned(game, bytes); break;

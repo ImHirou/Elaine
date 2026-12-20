@@ -76,7 +76,101 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
     d.arrival = arrival;
     dirty_[pi] |= kLeaving;
     take_out(pi, d);
+    // ServerPlayer.teleport ends with "this.teleportSpectators(transition, oldLevel)" - not PlayerList.respawn.
+    if (!arrival.comes_back()) take_spectators(ents_.handle(pi), dimension, arrival);  // (`d` may be elsewhere by now)
     return true;
+}
+
+// Entity.teleportSpectators: "for (ServerPlayer player : List.copyOf(oldLevel.players())) if (player.getCamera() ==
+// this) { player.teleport(transition); player.setCamera(null); }" - whoever looks through what leaves for another
+// dimension goes the same way, to the same place, and has its own eyes again when it is there. A place that the
+// game it comes to has to find (a portal's other side) is found for each of them from the same numbers; what a
+// transition takes against the traveller's own - how it is turned - a spectator has as its camera has it
+// (ServerPlayer.tick: absSnapTo the camera, every tick).
+void Game::take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival) {
+    if (LIKELY(camera_rows_.empty())) return;  // (nobody looks through anybody)
+    for (u32 q = 0; q < players_.size(); ++q) {
+        if (players_[q].camera != watched || (dirty_[q] & kLeaving) || (ents_.flags[q] & entity::flag::kGone)) continue;
+        Arrival follows = arrival;
+        follows.pearl = follows.mite = follows.has_camera = false;
+        follows.own_eyes = true;
+        drop_camera(q);  // (said where it arrives: vanilla's setCamera(null) comes behind the teleport)
+        mark_leaving(q, dimension, follows);
+    }
+}
+
+// What it looked through is let go of, and its client is not told here.
+void Game::drop_camera(u32 pi) {
+    players_[pi].camera = Player::kNoCamera;
+    ents_.flags[pi] = static_cast<u16>(ents_.flags[pi] & ~entity::flag::kCameraAway);
+}
+
+// ---------------------------------------------------------------------------- notes (server/note.hpp)
+
+void Game::send_note(const Note& note, std::span<const u8> tail) {
+    Note n = note;
+    n.from = static_cast<u8>(dimension_);
+    std::vector<u8> bytes(sizeof n + tail.size());
+    std::memcpy(bytes.data(), &n, sizeof n);
+    if (!tail.empty()) std::memcpy(bytes.data() + sizeof n, tail.data(), tail.size());
+    box_.send(kHub, MailKind::kNote, bytes);
+}
+
+void Game::run_notes() {
+    std::vector<std::vector<u8>> notes = std::move(notes_in_);
+    notes_in_.clear();
+    for (const std::vector<u8>& bytes : notes) {
+        Note note;
+        if (bytes.size() < sizeof note) continue;
+        std::memcpy(&note, bytes.data(), sizeof note);
+        const std::span<const u8> tail = std::span<const u8>(bytes).subspan(sizeof note);
+        switch (note.kind) {
+            case Note::kPull: on_pull(note); break;
+            case Note::kOwnerDied: owner_died({note.who_hi, note.who_lo}); break;
+            case Note::kMapWatch: map_watched(note, tail); break;
+            case Note::kMapPart: map_part(note, tail); break;
+            default: break;
+        }
+    }
+}
+
+// Another dimension's game asks for a player: a pearl of its landed there (ThrownEnderpearl.onHit). It goes, if
+// it lives ("owner.canUsePortal(true)": a passenger too) - there, still, turned as it is - and what the pearl does
+// to it is done when it stands (Arrival::pearl).
+void Game::on_pull(Note note) {
+    const Uuid who{note.who_hi, note.who_lo};
+    u32 pi = kNone;
+    for (u32 i = 0; i < players_.size(); ++i)
+        if (players_[i].uuid == who) pi = i;
+    if (pi == kNone || (dirty_[pi] & kLeaving)) {
+        // It has left this game since: the hub knows for where. (One that is nowhere is not asked for for ever.)
+        if (++note.hops < 4) send_note(note, {});
+        return;
+    }
+    if ((ents_.flags[pi] & entity::flag::kGone) || dead_or_dying(pi)) return;
+    const double to[3] = {note.x, note.y, note.z};
+    if (note.home == dimension_) {  // it came here in the meantime: as a pearl takes an owner of its own level
+        if (!sleeping(pi)) pearl_takes(pi, to, note.mite, note.cooldown);
+        return;
+    }
+    if (game_stands(note.home)) return;
+    if (note.cooldown) set_portal_cooldown(pi);  // "if (this.isOnPortalCooldown()) owner.setPortalCooldown()"
+    // "new TeleportTransition(level, teleportPos, Vec3.ZERO, 0.0F, 0.0F, Relative.ROTATION, DO_NOTHING)"
+    Arrival a = exact_arrival(pi, note.x, note.y, note.z, kRelYRot | kRelXRot, ents_.yaw[pi], ents_.pitch[pi]);
+    a.pearl = true;
+    a.mite = note.mite;
+    a.mite_at[0] = ents_.x[pi], a.mite_at[1] = ents_.y[pi], a.mite_at[2] = ents_.z[pi];
+    a.mite_yaw = ents_.yaw[pi], a.mite_pitch = ents_.pitch[pi];
+    mark_leaving(pi, note.home, a);
+}
+
+// A player died in another dimension: the pearls it has here are gone (ThrownEnderpearl.tick: "owner instanceof
+// ServerPlayer && !owner.isAlive() && !wonGame && ENDER_PEARLS_VANISH_ON_DEATH" - discard).
+void Game::owner_died(Uuid who) {
+    for (usize i = shot_slots_.size(); i-- > 0;) {
+        const Shot& s = shots_[shot_slots_[i]];
+        if (s.kind == kShotPearl && s.has_owner && s.owner_uuid == who) remove_shot(shot_slots_[i]);
+    }
 }
 
 // ServerPlayer.teleport: "oldLevel.removePlayerImmediately(this, CHANGED_DIMENSION)", and stopUsingItem - of one
@@ -247,7 +341,7 @@ std::unique_ptr<Traveller> Game::pack_traveller(u32 pi, Departure& d) {
 
     // (It is out of this level since it was marked: take_out.)
     t->before_position.assign(d.before.data, d.before.data + d.before.len);
-    if (UNLIKELY(!maps_.empty())) leave_maps(pi);  // (it holds no map here any more: where it arrives it is told anew)
+    if (UNLIKELY(!maps_.empty())) leave_maps(pi, true);  // (it holds no map here any more: where it arrives it is told anew)
     t->after.assign(d.after.data, d.after.data + d.after.len);
     // Its tab list is this game's roster as it is now: its own players (this one among them) and the rows of
     // those that are elsewhere.
@@ -594,6 +688,29 @@ void Game::arrive(Traveller& t) {
         if (UNLIKELY(death_over(pi))) {
             u32 row = pi;
             end_death(row);
+        }
+        // What whoever sent it does behind the teleport (Arrival: bits and numbers). A pearl of its that landed
+        // here - the endermite where it stood, in vanilla made before it is sent; a spectator at what it is to
+        // look through (ServerPlayer.setCamera: the packet, behind the teleport that brought it); a spectator
+        // that followed its camera ("setCamera(null)": the teleport to where it is, and its own eyes).
+        if (UNLIKELY(a.pearl)) {
+            const entity::Handle who = ents_.handle(pi);
+            if (a.mite && !ents_.full()) {
+                const u32 made =
+                    ents_.by_slot(summon(entity_type::kEndermite, a.mite_at[0], a.mite_at[1], a.mite_at[2], a.mite_yaw));
+                ents_.pitch[made] = a.mite_pitch;
+            }
+            const double at[3] = {a.x, a.y, a.z};
+            if (const u32 row = ents_.resolve(who); row != kNone) pearl_lands_with(row, at);
+        } else if (UNLIKELY(a.has_camera)) {
+            for (u32 row = 0, n = ents_.size(); row < n; ++row) {
+                if (!(ents_.uuid[row] == a.camera) || row == pi) continue;
+                set_camera(pi, row, false);
+                break;
+            }
+        } else if (UNLIKELY(a.own_eyes)) {
+            teleport(pi, ents_.x[pi], ents_.y[pi], ents_.z[pi], 0, ents_.yaw[pi], ents_.pitch[pi], false);
+            send(pi, cb::SetCamera{ents_.net_id(pi)});
         }
     } else {
         // It died and comes back where its place is - here: a player with no body, as it was where it died

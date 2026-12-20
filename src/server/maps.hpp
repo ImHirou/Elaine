@@ -44,19 +44,33 @@ struct MapData {
         bool dirty_decorations = true;
         i32 tick = 0;
         i32 step = 0;
+        // No player but another dimension's game, which has players that carry this map (Game::map_watched): what
+        // changes on it is that game's to be told as a holder is (the same marks), and `away` are the names its
+        // holders are on the map by - a mark of theirs stays as it was when they left this dimension
+        // (tickCarriedBy adds one only for who is in the map's own).
+        static constexpr u8 kPlayer = 0xFF;
+        u8 game = kPlayer;
+        std::vector<std::string> away;
     };
 
     i32 center_x = 0, center_z = 0;
     u8 scale = 0;  // 0..4: a point is 1 << scale blocks
     bool tracking = true, unlimited = true, locked = false;
-    bool unsaved = true;                  // its colours are not what its file holds
+    bool unsaved = true;  // its colours are not what its file holds
+    // A copy of a map that is another dimension's (docs/conventions/dimensions.md, "A map held where it is not
+    // drawn"): nobody draws on it here and it is no file of this game's; what it shows is what the game that
+    // owns it sends (MapPart) for as long as somebody here carries it. `known`: something came.
+    bool foreign = false, known = false;
+    std::string told;                     // a copy: the names of its holders as the other games were told them last
     item::PatchId statics = 0;            // the stack's patch whose MAP_DECORATIONS were put on last (0: none yet)
     std::vector<Decoration> decorations;  // a LinkedHashMap: in the order they first came
     std::vector<Holder> carried_by;
     u8 colors[kSide * kSide] = {};
 
     Holder* find_holder(const Uuid& who);
-    Holder& holder(const Uuid& who);  // getHoldingPlayer: the one there is, or a new one
+    Holder* watcher(u8 game);                   // the Holder that is that game
+    bool vouched(std::string_view name) const;  // a holder here, or one of a game that watches, is on the map by it
+    Holder& holder(const Uuid& who);            // getHoldingPlayer: the one there is, or a new one
     // updateColor / setColor: the point is that colour, and whoever carries the map is to be told.
     bool update_color(i32 x, i32 y, u8 color);
     bool has(std::string_view key) const;
@@ -72,6 +86,18 @@ inline constexpr u32 kNone = 0, kWater = 12, kOrange = 15, kBrown = 26;  // MapC
 inline constexpr u32 kLow = 0, kNormal = 1, kHigh = 2, kLowest = 3;      // MapColor.Brightness, by id
 constexpr u8 packed(u32 color, u32 brightness) { return static_cast<u8>(color << 2 | (brightness & 3)); }
 }  // namespace map_color
+
+// Note::kMapPart begins with this (behind the Note): what a map is, the rectangle of its colours that follows
+// (`width` * `height` bytes; none: 0), and then - `has_marks` - its marks, `marks` of them: a type, x, y, a
+// rotation (a byte each) and the key, ended by a 0.
+struct MapPart {
+    i32 center_x = 0, center_z = 0;
+    u8 scale = 0, flags = 0;  // flags: 1 tracking, 2 unlimited, 4 locked
+    u8 x = 0, y = 0;
+    u16 width = 0, height = 0;
+    u8 has_marks = 0, pad = 0;
+    u16 marks = 0;
+};
 
 // The id of a map_decoration_type by its name ("minecraft:player"); 0xFF: there is none.
 u32 map_decoration_type(std::string_view name);

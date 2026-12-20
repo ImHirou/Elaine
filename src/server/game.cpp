@@ -352,6 +352,9 @@ void Game::run() {
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
         run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/errands.cpp)
+        if (UNLIKELY(!notes_in_.empty())) run_notes();
+        if (UNLIKELY(!copies_.empty())) tend_copies();
+        if (UNLIKELY(!watched_.empty() || !map_gone_.empty())) tend_watched();
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
         // Not t0: a player who joined during drain() has keepalive_sent_ns > t0, and the unsigned
@@ -479,6 +482,7 @@ void Game::read_mail() {
                       case MailKind::kErrand:
                           if (parcel) errands_in_.emplace_back(static_cast<Errand*>(parcel.release()));
                           break;
+                      case MailKind::kNote: notes_in_.emplace_back(bytes.begin(), bytes.end()); break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
                       case MailKind::kConsole:
                           console_lines_.emplace_back(reinterpret_cast<const char*>(bytes.data()), bytes.size());

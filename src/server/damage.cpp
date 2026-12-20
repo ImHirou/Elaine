@@ -1127,6 +1127,15 @@ Text Game::death_message(u32 pi) {
 // that, what it carried lies where it fell, it is seen to fall over - and from here on it waits
 // for its client to ask for it back (on_client_command).
 void Game::player_dies(u32 pi, const DamageSource&) {
+    // ThrownEnderpearl.tick asks whether its owner lives, in whichever level that is: the pearls it has in the
+    // other dimensions are gone with their next tick (the game rule ender_pearls_vanish_on_death, which is as it
+    // is made). The others are told (Note::kOwnerDied); its pearls here see it for themselves (tick_thrown).
+    {
+        Note note;
+        note.kind = Note::kOwnerDied;
+        note.who_hi = players_[pi].uuid.hi, note.who_lo = players_[pi].uuid.lo;
+        send_note(note, {});
+    }
     // ServerPlayer.die begins with "gameEvent(GameEvent.ENTITY_DIE)": a sculk catalyst that hears it takes the
     // experience the player would have left (server/sculk.cpp).
     const bool consumed = catalyst_hears_death(pi);

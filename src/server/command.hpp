@@ -272,6 +272,7 @@ struct Named {
     double x = 0, y = 0, z = 0;
     float yaw = 0, pitch = 0;
     float eyes = 0;         // Entity.getEyeHeight
+    u32 type = 0;           // its entity type
     std::vector<u8> shown;  // Entity.getDisplayName, as it is sent
 };
 // Whom one selector of a line names.

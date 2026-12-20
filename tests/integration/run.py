@@ -14918,6 +14918,19 @@ def crossed(c: Client, said: bool = True, view: int = 2, pongs: tuple = ()) -> d
             if name == "pong_response":
                 assert r.i64() == 0xC8A0 + i
                 break
+            if name == "set_camera":
+                # ServerPlayer.setCamera behind a teleport into another level: whose eyes - and, of a spectator
+                # that followed its camera ("setCamera(null)"), the teleport to where it is, in front of that.
+                out["camera"] = r.varint()
+                r.done()
+                continue
+            if name == "player_position" and "camera" not in out:
+                own = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                       "rot": (r.f32(), r.f32()), "relative": r.i32()}
+                r.done()
+                accept_teleport(c, own)
+                out["own"] = own
+                continue
             assert name in ("player_info_update", "player_info_remove"), f"unexpected {name} behind a change of dimension"
             out.setdefault("tab", []).append((name, r))
     order, c.order = c.order, None
@@ -15021,6 +15034,172 @@ def a_command_reaches_into_another_dimension(srv: Server):
     went = crossed(a)
     assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["teleport"]["pos"] == (8.5, 70.0, 8.5), went
     assert went["said"] == [tr("commands.teleport.success.entity.single", alice, bob)], went["said"]
+
+
+@test()
+def a_pearl_brings_its_owner_from_another_dimension(srv: Server):
+    """ThrownEnderpearl.onHit, of an owner that is in another level: it comes to where its pearl landed ("owner.
+    canUsePortal(true)": if it lives) - still, turned as it was, five points the worse - and the game it is in is
+    asked for it (server/note.hpp: kPull). A pearl whose owner dies elsewhere is gone (ThrownEnderpearl.tick)."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    a.send("chat_command", mc.mc_str("gamemode survival Bob"))
+    pass_ticks((a, b), lambda got: any(c is b and name == "player_abilities" for c, name, _ in got))
+
+    def to_the_nether() -> None:
+        b.order = []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5 30 10"))
+        crossed(b, said=False)
+        b.send("player_loaded")
+        settle(a, b)
+
+    to_the_nether()
+    owner = ",".join(map(str, struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid("Bob")))))
+    # A pearl of Bob's falls to the ground of the overworld, beside Alice.
+    b.order = []
+    srv.console(f"summon ender_pearl 4.5 -58 4.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,-0.5d,0.0d]}}")
+    got = crossed(b, said=False)
+    b.send("player_loaded")
+    assert b.respawns[-1]["dimension"] == "minecraft:overworld", b.respawns[-1]
+    x, y, z = got["teleport"]["pos"]
+    # "teleportPos = this.oldPosition()": where the pearl was as its last tick began - above the ground it hit;
+    # "Relative.ROTATION" with 0, 0: turned as it was.
+    assert (x, z) == (4.5, 4.5) and -60.0 < y < -58.0 and got["teleport"]["relative"] == 0x18 and got["teleport"]["rot"] == (0.0, 0.0), got
+    pass_ticks((a, b), lambda got: b.health == 15.0)                     # hurtServer(enderPearl(), 5.0F)
+    assert not of_type(a, "kEnderPearl") and b.entity_id in a.entities
+
+    # ...and one that hangs in the air of the overworld while he dies in the nether.
+    to_the_nether()
+    srv.console(f"summon ender_pearl 4.5 -50 4.5 {{Owner:[I;{owner}],LeftOwner:1b,NoGravity:1b}}")
+    pass_ticks((a, b), lambda got: len(of_type(a, "kEnderPearl")) == 1)
+    a.send("chat_command", mc.mc_str("kill Bob"))
+    pass_ticks((a, b), lambda got: not of_type(a, "kEnderPearl"))
+
+
+@test()
+def a_spectator_follows_into_another_dimension(srv: Server):
+    """Entity.teleportSpectators: who looks through what leaves for another level goes the same way, to the same
+    place, and has its own eyes again there ("player.teleport(transition); player.setCamera(null)").
+    ServerPlayer.setCamera of an entity in another level takes the spectator there (`/spectate`), and so does a
+    spectator's teleport_to_entity ("for (ServerLevel level : server.getAllLevels())")."""
+    a, b = srv.client(), srv.client()
+    ja = join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    ida, idb = ja["login"]["entity_id"], jb["login"]["entity_id"]
+
+    def cameras(c: Client, got: list) -> list:
+        out = []
+        for who, name, r in got:
+            if who is c and name == "set_camera":
+                out.append(r.varint())
+        return out
+
+    def send_bob(line: str) -> None:
+        b.order = []
+        a.send("chat_command", mc.mc_str(line))
+        crossed(b, said=False)
+        b.send("player_loaded")
+
+    a.send("chat_command", mc.mc_str("gamemode spectator"))
+    pass_ticks((a, b), lambda got: any(c is a and name == "player_abilities" for c, name, _ in got))
+    a.send("chat_command", mc.mc_str("spectate Bob"))
+    pass_ticks((a, b), lambda got: cameras(a, got) == [idb])
+    # Bob is sent to the nether: Alice, who looks through him, is there too - where he is, and herself again.
+    a.order = []
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    there = crossed(a, said=False)
+    a.send("player_loaded")
+    assert a.respawns[-1]["dimension"] == "minecraft:the_nether" and there["teleport"]["pos"] == (8.5, 70.0, 8.5), there
+    # "serverPlayer.setCamera(null)", behind the teleport: where it is, and its own eyes.
+    assert there["camera"] == ida and there["own"]["pos"] == (8.5, 70.0, 8.5) and there["own"]["relative"] == 0, there
+    settle(a, b)
+
+    # Bob goes home alone - nobody looks through him - and `/spectate Bob` takes Alice to him.
+    send_bob("execute in minecraft:overworld run tp Bob 2.5 -60 6.5")
+    settle(a, b)
+    assert a.respawns[-1]["dimension"] == "minecraft:the_nether"
+    a.order = []
+    a.send("chat_command", mc.mc_str("spectate Bob"))
+    there = crossed(a, said=False)
+    a.send("player_loaded")
+    assert a.respawns[-1]["dimension"] == "minecraft:overworld" and there["teleport"]["pos"] == (2.5, -60.0, 6.5), there
+    # (ServerPlayer.setCamera: one teleport - the one that brought it - and the camera behind it.)
+    assert there["camera"] == idb and "own" not in there, there
+    assert there["said"] == [tr("commands.spectate.success.started", player_name("Bob"))], there["said"]
+    settle(a, b)
+
+    # Her own eyes again; Bob in the nether; and a spectator's teleport_to_entity finds him there.
+    a.send("chat_command", mc.mc_str("spectate"))
+    pass_ticks((a, b), lambda got: cameras(a, got) == [ida])
+    send_bob("execute in minecraft:the_nether run tp Bob 8.5 70 8.5 90 0")
+    settle(a, b)
+    assert a.respawns[-1]["dimension"] == "minecraft:overworld"
+    a.order = []
+    a.send("teleport_to_entity", bytes.fromhex(mc.offline_uuid("Bob")))
+    there = crossed(a, said=False)
+    a.send("player_loaded")
+    assert a.respawns[-1]["dimension"] == "minecraft:the_nether" and there["teleport"]["pos"] == (8.5, 70.0, 8.5), there
+    assert there["teleport"]["rot"] == (90.0, 0.0) and "camera" not in there and there["said"] == [], there
+
+
+@test()
+def a_map_is_shown_in_another_dimension(srv: Server):
+    """MapItem.inventoryTick: whoever carries a map is told what is on it, in any level (tickCarriedBy) - it is
+    drawn only in its own ("level.dimension() == data.dimension"). The game of the dimension a holder is in keeps a
+    copy, which the map's own game keeps up to date (server/maps.cpp); the holder's own mark stays where it was
+    when it left the map's dimension."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    I = mc.ITEM
+    give(a, 36, I["kMap"], 1)
+    a.send("set_carried_item", struct.pack(">h", 0))
+    settle(a, b)
+    a.ignore.add("block_changed_ack")
+    a.send("use_item", varint(0) + varint(1) + struct.pack(">ff", 0.0, 0.0))
+    a.send("set_carried_item", struct.pack(">h", 1))        # (a creative player keeps its empty map: the new one is beside it)
+    pass_ticks((a, b), lambda got: 0 in a.maps and a.maps[0]["marks"] and any(a.maps[0]["colors"]))
+    settle(a, b, ticks=40)                                  # (drawn: a sixteenth of its columns a tick)
+    drawn, marks = bytes(a.maps[0]["colors"]), list(a.maps[0]["marks"])
+    assert len(marks) == 1 and any(drawn), marks
+
+    # Into the nether with it: all of the map again, as it is - and her mark where she left.
+    a.maps.clear()
+    cross_over(a, "execute in minecraft:the_nether run tp @s 8.5 70 8.5")
+    a.send("player_loaded")
+    pass_ticks((a, b), lambda got: 0 in a.maps and a.maps[0]["marks"] is not None and any(a.maps[0]["colors"]))
+    assert bytes(a.maps[0]["colors"]) == drawn and a.maps[0]["marks"] == marks, (a.maps[0]["marks"], marks)
+
+    # Bob carries the same map in the overworld and the ground under him changes: he draws it, she is shown it.
+    reaches(a, "give Bob minecraft:filled_map[minecraft:map_id=0]", (b,))
+    reaches(a, "execute in minecraft:overworld run fill 0 -61 0 15 -61 15 minecraft:gold_block", (b,))
+
+    def same(got: list) -> bool:
+        return 0 in b.maps and bytes(a.maps[0]["colors"]) == bytes(b.maps[0]["colors"]) != drawn and a.maps[0]["marks"] == b.maps[0]["marks"]
+
+    pass_ticks((a, b), same)
+    assert len(a.maps[0]["marks"]) == 2, a.maps[0]["marks"]      # hers, where she left, and his
+
+    # He puts it away for good: his mark is gone from her copy too.
+    reaches(a, "clear Bob minecraft:filled_map", (b,))
+    pass_ticks((a, b), lambda got: a.maps[0]["marks"] == marks)
 
 
 @test()
@@ -15139,10 +15318,8 @@ def a_command_answers_once_for_two_dimensions(srv: Server):
     # ---- what cannot be done across yet, refused before anything is done.
     for line in ("damage Alice 1 generic by Bob", "damage Bob 1 generic by Alice"):
         only(line, [failure("The entity that deals the damage is in another dimension")])
+    # (A spectator is taken to what it is to look through: a_spectator_follows_into_another_dimension.)
     only("spectate Bob", [failure(tr("commands.spectate.not_spectator", alice))])
-    reaches(a, "gamemode spectator", (b,))
-    only("spectate Bob", [failure("That entity is in another dimension: a spectator does not follow it there yet")])
-    reaches(a, "gamemode creative", (b,))
 
     # ---- `execute in` of /spawnpoint, typed in the overworld: Alice's place to come back to is in the nether.
     said = reaches(a, "execute in minecraft:the_nether run spawnpoint @s 10 70 10", (b,))

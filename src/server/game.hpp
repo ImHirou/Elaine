@@ -41,6 +41,7 @@
 #include "server/inventory.hpp"
 #include "server/mail.hpp"
 #include "server/maps.hpp"
+#include "server/note.hpp"
 #include "server/player_data.hpp"
 #include "server/prelogin.hpp"
 #include "server/setting.hpp"
@@ -586,6 +587,17 @@ class Game {
     // A player is to leave for `dimension` when this loop ends. False: it is marked already, it is dead, or the
     // game of that dimension stands - nothing was marked.
     bool mark_leaving(u32 pi, u32 dimension, const Arrival& arrival);
+    Arrival exact_arrival(u32 pi, double x, double y, double z, u32 relatives, float yaw, float pitch) const;
+    void take_spectators(entity::Handle watched, u32 dimension, const Arrival& arrival);
+    void drop_camera(u32 pi);
+    // What another game says that is no command's (server/note.hpp): this loop's, run behind the errands.
+    void send_note(const Note& note, std::span<const u8> tail);
+    void run_notes();
+    void on_pull(Note note);
+    void owner_died(Uuid who);
+    void map_watched(const Note& note, std::span<const u8> tail);
+    void map_part(const Note& note, std::span<const u8> tail);
+    std::vector<std::vector<u8>> notes_in_;
     void take_out(u32 pi, Departure& d);
     Departure* departure_of(u32 pi);
     bool game_stands(u32 dimension);
@@ -708,7 +720,7 @@ class Game {
     void on_drop_key(u32 pi, bool all);
     void on_swap_hands(u32 pi);
     bool set_game_mode(u32 pi, GameType mode);
-    void set_camera(u32 pi, u32 row);
+    void set_camera(u32 pi, u32 row, bool move = true);
     void tick_camera(u32 pi);
     bool within_entity_reach(u32 pi, u32 row, double buffer) const;
     void on_spectator_action(u32 pi, const proto::sb::SpectatorAction& a);
@@ -843,6 +855,9 @@ class Game {
     void thrown_hit(u32 slot);
     void egg_hit(u32 slot);
     void pearl_hit(u32 slot);
+    void pearl_takes(u32 pi, const double to[3], bool mite, bool cooldown);
+    void pearl_lands_with(u32 pi, const double at[3]);
+    void pull_owner(u32 slot, const double to[3]);
     u32 shoot_from(u32 type, u32 shooter, ItemStack stack, float y_offset, float power, float uncertainty);
     Used throw_item(u32 pi, const ItemStack& held, u32 hand);
     u32 shoot_towards(u32 type, const double at[3], const double towards[3], ItemStack stack, float power, float uncertainty);
@@ -1993,6 +2008,7 @@ class Game {
         bool process = false, inside = false;
     };
     i32 portal_cooldown(u32 row) const;
+    void set_portal_cooldown(u32 row);
     InPortal* in_portal(u32 row);
     InPortal& watch_portal(u32 row);
     i32 portal_transition_time(u32 row, PortalKind kind) const;
@@ -2030,6 +2046,7 @@ class Game {
     enum class Found : u8 { kPlaced, kWaits, kBounces, kGoesOn };
     struct Coming {  // what arrives, as far as finding its place asks: how large it is, how it was turned and moved
         bool player = false;
+        bool pearl = false;  // a thrown pearl: an end gateway stops it (EndGatewayBlock.getPortalDestination)
         float width = 0, height = 0;
         float yaw = 0, pitch = 0;
         double vx = 0, vy = 0, vz = 0;
@@ -2783,7 +2800,11 @@ class Game {
     void carry_map(u32 pi, const ItemStack& stack, MapData& map);
     void send_map(u32 pi, u32 id, MapData& map, MapData::Holder& holder);
     void tick_maps(u32 pi);
-    void leave_maps(u32 pi);
+    void leave_maps(u32 pi, bool crossing = false);
+    bool carry_copy(u32 pi, const ItemStack& stack);
+    void tend_copies();
+    bool drop_stale_holders(u32 id);
+    void tend_watched();
     bool hides_from_maps(u32 pi) const;
     // `but`: a player who is not sent it - the one whose client makes the sound itself (Level.playSound(player, ...)).
     void play_sound(u32 sound, u32 source, double x, double y, double z, float volume, float pitch, u32 but = kNone);
@@ -3103,6 +3124,18 @@ class Game {
     // neither burn nor could start to are skipped by one test (Furnace::idle).
     std::vector<Chest> chests_;
     std::vector<std::unique_ptr<MapData>> maps_;  // by MapId; null: the world has no map of that number
+    // A map held where it is not drawn (server/maps.cpp): the copies this game keeps of other dimensions' maps,
+    // the maps of its own that other games watch, and who left carrying one and was not vouched for yet.
+    struct MapGone {
+        u32 map;
+        std::string name;
+        u64 until;
+    };
+    std::vector<u32> copies_, watched_;
+    std::vector<MapGone> map_gone_;
+    bool copies_changed_ = false;
+    bool maps_elsewhere_ = false;  // another game has a map: what this game's players carry is looked at
+    bool maps_told_ = false;       // ...and the others were told that this one has
     MapWorkList map_work_;
     std::vector<Furnace> furnaces_;
     std::vector<u32> chest_free_, furnace_free_;

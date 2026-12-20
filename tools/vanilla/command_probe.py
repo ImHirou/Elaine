@@ -2519,6 +2519,33 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     step(f"B is sent home", lambda: burst(f"execute in minecraft:overworld run tp {name_b} {home[b]}", b), ticks=10,
          until=loaded(b) if wanted() else None)
     cross(f"tp {name_b}")                                     # A to B: out of the nether
+
+    # ---- who looks through what leaves for another dimension goes the same way and has its own eyes again there
+    # (Entity.teleportSpectators); `/spectate` of what is elsewhere takes the spectator to it (ServerPlayer.setCamera);
+    # a pearl brings its owner to where it landed, from any dimension (ThrownEnderpearl.onHit).
+    def lands(bot):
+        """until=: the bot was sent into another dimension in one of the step's ticks, and is loaded there."""
+        arrived, there_ = got_burst(bot), loaded(bot)
+        return lambda log: arrived(None) and there_(log)
+    run(f"gamemode spectator {name_b}")
+    run(f"spectate @s {name_b}")                              # B looks through A
+    # (To a place nobody was at: a vanilla server lets go of a level's chunks when its last player leaves, this one
+    # keeps them a while - and who stands in a chunk that is there is shown with the chunk, not with the arrival.)
+    cross(f"execute in minecraft:the_nether run tp @s {there(-400)}", bots=(a, b))
+    cross(f"execute in minecraft:overworld run tp @s {home_a(10)}")   # (B stays: it looks through nobody now)
+    step(f"/spectate @s {name_b} (B is taken to A, out of the nether)", lambda: burst(f"spectate @s {name_b}", b), ticks=10,
+         until=loaded(b) if wanted() else None)
+    run(f"tp {name_b} {home[b]}")                             # its own eyes again
+    cross(f"execute in minecraft:the_nether run tp @s {there(-304)}")
+    reach(f"gamemode creative {name_b}")
+    run(f"setblock {nx - 302} {ny - 1} {nz} minecraft:stone")
+    owner = ",".join(str(v) for v in struct.unpack(">iiii", bytes.fromhex(mc.offline_uuid(name_b))))
+    pearl = f"summon minecraft:ender_pearl {nx - 302}.5 {ny + 1} {nz}.5 {{Owner:[I;{owner}],LeftOwner:1b,Motion:[0.0d,-0.5d,0.0d]}}"
+    step(f"a pearl of B's lands beside A{REACHES}", lambda: a.say(pearl), ticks=12, until=lands(b) if wanted() else None)
+    step("B is sent home from its pearl", lambda: burst(f"execute in minecraft:overworld run tp {name_b} {home[b]}", b), ticks=10,
+         until=loaded(b) if wanted() else None)
+    run(f"setblock {nx - 302} {ny - 1} {nz} minecraft:air")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(11)}")
     run("effect clear @a")
     run(f"experience set @a 0 levels")
     run(f"experience set @a 0 points")

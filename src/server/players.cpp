@@ -302,7 +302,7 @@ void Game::tick_players() {
             show_equipment(pi);
         }
         // Inventory.tick, of what ticks there: a map (and nothing, in a world that has none).
-        if (UNLIKELY(!maps_.empty())) tick_maps(pi);
+        if (UNLIKELY(!maps_.empty() || maps_elsewhere_)) tick_maps(pi);
     }
     std::copy_n(ents_.yaw, n, ents_.head_yaw);  // Player.aiStep: yHeadRot = getYRot()
     // ...then it touches what is around it (items), and Player.tick ends with the pose. (One that is out of the
@@ -345,7 +345,7 @@ void Game::tick_players() {
 
 // ServerPlayer.setCamera: the entity `pi` looks through from now on - `row`; itself, if that is
 // its own. Where that is another than before, it is taken there and its client told.
-void Game::set_camera(u32 pi, u32 row) {
+void Game::set_camera(u32 pi, u32 row, bool move) {
     Player& p = players_[pi];
     const entity::Handle now = row == pi ? Player::kNoCamera : ents_.handle(row);
     if (now == p.camera) return;
@@ -353,7 +353,8 @@ void Game::set_camera(u32 pi, u32 row) {
     // (ServerPlayer.broadcastToPlayer: a spectator is not shown who looks through another.)
     ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~flag::kCameraAway) | (row == pi ? 0 : flag::kCameraAway));
     // teleportTo(camera's place, its own rotation, resetCamera: false) - to where it is, if it is its own again.
-    teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[pi], ents_.pitch[pi], false);
+    // (`move` false: it was sent into the camera's level a moment ago, to that place - one teleport, as vanilla's.)
+    if (move) teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[pi], ents_.pitch[pi], false);
     send(pi, cb::SetCamera{ents_.net_id(row)});
     // What a camera reads of the entity it is in - how fast it is (the field of view), how far
     // behind it the camera hangs - a mere viewer was never told: now, and from now on with the
@@ -404,6 +405,14 @@ void Game::on_teleport_to_entity(u32 pi, Uuid uuid) {
         teleport(pi, ents_.x[row], ents_.y[row], ents_.z[row], 0, ents_.yaw[row], ents_.pitch[row]);
         return;
     }
+    // "for (ServerLevel level : server.getAllLevels())": it may be in another dimension, where this game cannot
+    // look. `/teleport <destination>` asks the games that could have it and sends the spectator there
+    // (server/errands.cpp) - run for it with nobody told (TeleportCommand.performTeleport and this packet's
+    // teleportTo differ in nothing a spectator would see: it flies, and the command takes a fall out of who does not).
+    cmd::Source source = source_of(pi);
+    source.silent = true;
+    source.level = cmd::kGamemasters;  // (the packet asks no permission but being a spectator)
+    run_command(source, "teleport " + text::uuid_string(uuid));
 }
 
 // Entity.baseTick, the part a player's swimming is made of: wasEyeInWater is what its last look

@@ -76,6 +76,7 @@ bool Game::cross_entity(u32 row, u32 dimension, const Arrival& arrival) {
     one.arrival = arrival;
     one.arrival.from = static_cast<u8>(dimension_);
     if (arrival.kind != Arrival::kExact) describe_arrival(row, one.arrival);
+    take_spectators(ents_.handle(row), dimension, one.arrival);  // Entity.teleportSpectators
     cross_scratch_.clear();
     write_entity(slot, cross_scratch_);
     one.record.assign(cross_scratch_.data, cross_scratch_.data + cross_scratch_.len);
@@ -346,8 +347,9 @@ Game::Found Game::find_place(Arrival& a, const Coming& who, bool at_once, Placed
             if (!chunks_here(to.x, to.z, to.x, to.z, at_once)) return Found::kWaits;
             out.x = to.x + 0.5, out.y = to.y, out.z = to.z + 0.5;  // Vec3.atBottomCenterOf
             // "new TeleportTransition(currentLevel, teleportPosition, Vec3.ZERO, 0.0F, 0.0F, Relative.union(DELTA,
-            // ROTATION), PLACE_PORTAL_TICKET)" (a thrown pearl's: step 8).
-            settle_motion(who, 0.0f, 0.0f, kDelta | kRotation, out);
+            // ROTATION), PLACE_PORTAL_TICKET)" - of a thrown pearl "Set.of()": it is still there, and falls. (Who
+            // threw it is brought to where it lands then, as by any pearl.)
+            settle_motion(who, 0.0f, 0.0f, who.pearl ? 0 : kDelta | kRotation, out);
             out.ticket = out.ticket_here = true;
             return Found::kPlaced;
         }
@@ -423,6 +425,12 @@ void Game::after_arrival(u32 row, const Placed& at) {
 }
 
 // ---------------------------------------------------------------------------- portals: who is in one
+
+// Entity.setPortalCooldown
+void Game::set_portal_cooldown(u32 row) {
+    ents_.make_cold(row).portal_cooldown = row < players_.size() ? kPlayerDelay : kEntityDelay;
+    watch_portal(row);
+}
 
 i32 Game::portal_cooldown(u32 row) const {
     const entity::Cold* c = ents_.cold(row);
@@ -1163,7 +1171,8 @@ void Game::place_locals() {
         const bool player = row < players_.size();
         Arrival a = l.arrival;
         describe_arrival(row, a);  // (as it is now: it has not left)
-        const Coming who = coming(a, player, player ? &players_[row].respawn : nullptr);
+        Coming who = coming(a, player, player ? &players_[row].respawn : nullptr);
+        who.pearl = ents_.type[row] == entity_type::kEnderPearl;
         Placed at;
         const Found found = find_place(a, who, false, at);
         if (found == Found::kWaits) {
