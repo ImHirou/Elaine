@@ -36,7 +36,9 @@ tick - lying still, and drawn to a player - what a player that takes one has the
 that dies leaves and comes back with - and /clear (section clear): what it counts and takes from the
 inventory, the crafting grid and the cursor, the slots that change and the grid's result after them -
 and the world's spawn (section spawn): /setworldspawn, who is told, where the dead come back and how
-they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after) - and /version, /rotate (a
+they face there (vanilla's respawn_radius is 0 for it, and each world's spawn is given back after) - and another
+dimension (section dimension): `execute in ... run tp`, all a player who goes is told in its order, what the one it
+leaves is shown, and the dead who come back in the dimension of their place - and /version, /rotate (a
 player told player_rotation), /swing (whose arm, which, how and for how long; a mob's in the first half of a swing
 or past it), /spectate, /setidletimeout and /transfer (who is told to leave for where). A player's ticks are its
 server's loops, which a step does not count: what belongs together is sent in one write
@@ -90,7 +92,8 @@ LOGGED = {"system_chat", "player_chat", "disguised_chat", "set_time", "ticking_s
           "set_held_slot", "game_event", "player_abilities", "player_info_update", "set_camera", "update_attributes",
           "set_health", "damage_event", "hurt_animation", "player_combat_kill", "player_combat_enter", "player_combat_end",
           "respawn", "set_entity_motion", "change_difficulty", "update_mob_effect", "remove_mob_effect", "animate",
-          "set_experience", "set_default_spawn_position", "set_cursor_item", "swing_animation", "player_rotation", "transfer"}
+          "set_experience", "set_default_spawn_position", "set_cursor_item", "swing_animation", "player_rotation", "transfer",
+          "set_chunk_cache_center", "container_set_content", "player_info_remove", "forget_level_chunk"}
 # What this server tells whoever merely sees an entity of its attributes (entity::kShown): the ones a
 # client reads of what it sees. A vanilla server tells every viewer all of them: of another's
 # attributes the rest is left out of both recordings, on purpose.
@@ -141,7 +144,7 @@ class Prober(Actor):
 
 SECTIONS = ("basics", "locate", "blocks", "give", "clear", "moving", "entities", "nbt", "signs", "eggs", "tellraw", "sounds", "talking",
             "time", "tick", "gamemode", "attribute", "damage", "death", "sleep", "weather", "spawn", "difficulty", "food", "effect", "experience",
-            "permissions")
+            "dimension", "permissions")
 
 
 # ----------------------------------------------------------------------------- the sums of an attribute
@@ -2229,6 +2232,206 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"{xp} set @a 0 points")
     run("gamemode creative @a")
 
+    # ---- another dimension: `execute in <dimension> run tp`, what the player who goes is told (ServerPlayer.teleport,
+    # of a TeleportTransition into another level: the new level and all that is said of it again, in its order), what
+    # the one it left is shown, and where the dead come back (PlayerList.respawn) - in the dimension of their place.
+    # (Vanilla's nether and end are real terrain, this server's not: the places in the nether are over its roof, in the
+    # air on both; a player's body is its client's, and the bots do not move. Places are written out in full - the
+    # same on both servers - and every line names one of its own, so that every step's name is its own.)
+    section("dimension")
+    nx, ny, nz = _nether_spot(origin)
+    if wanted():
+        # Where the dead come back to: the world's spawn, beside the spot - each world's own is given back afterwards
+        # (and vanilla's respawn_radius is 0 for it: section spawn). Hurt is what stays hurt: no healing by itself.
+        was = next(spawn for name, spawn in reversed(a.log) if name == "set_default_spawn_position")
+        r_was = mc.Reader(bytes.fromhex(was))
+        world_spawn = (r_was.str(), mc.unpack_block_pos(r_was.u64()), r_was.f32(), r_was.f32())
+        type_on_console("gamerule minecraft:respawn_radius 0")
+        type_on_console("difficulty normal")
+        type_on_console("gamerule minecraft:natural_health_regeneration false")
+    run(f"tp @s {home[a]}")
+    run(f"tp {name_b} {home[b]}")
+    run("clear @a")
+
+    def got_burst(*bots):
+        """Each of these was sent a `respawn` and, behind it, the slot it holds - the end of what
+        ServerPlayer.teleport says (behind which the command's answer comes in the same loop)."""
+        marks = {bot: len(bot.log) for bot in bots}
+
+        def done(_log) -> bool:
+            for bot, m in marks.items():
+                names = [n for n, _ in bot.log[m:]]
+                if "respawn" not in names or "set_held_slot" not in names[names.index("respawn"):]:
+                    return False
+            return True
+        return done
+
+    def loaded(*bots):
+        """until=: the chunks of each one's new level have come, and it has said that it is in it and where (as a
+        client does: player_loaded), and four loops have passed since - who stands there is shown a loop or two after
+        the chunk it stands in, by either server."""
+        told, after = set(), [0]
+
+        def done(_log) -> bool:
+            for bot in bots:
+                if bot in told or bot.watch.centre is None or mc.view_chunks(*bot.watch.centre, VIEW) - bot.watch.chunks:
+                    continue
+                bot.c.send_together(("player_loaded", b""), ("move_player_status_only", b"\x01"))
+                told.add(bot)
+            if len(told) < len(bots):
+                return False
+            after[0] += 1
+            return after[0] > 4
+        return done
+
+    def burst(line: str, *bots, by=a) -> None:
+        """The line, and what the server is sent then is read until the change of dimension is there - before any
+        tick is asked for: a vanilla server runs a command in a later loop than the one that read it
+        (ServerGamePacketListenerImpl.handleChatCommand: a chain of futures), and what keeps step takes a sprint's
+        ticking_step, and a mark's ticking_state, for its own (pace.py). So: pings, not marks."""
+        arrived, end = got_burst(*bots), time.time() + 30
+        by.say(line)
+        while not arrived(None):
+            if time.time() > end:
+                raise SystemExit(f"/{line}: no change of dimension came")
+            lock._pongs()
+
+    def cross(line: str, ticks: int = 5, bots=(a,), by=a) -> None:
+        """A line - A's, or `by`'s - that sends `bots` into another dimension: all they are told up to where they are
+        in it."""
+        step(("" if by is a else "B: ") + "/" + line, lambda: burst(line, *bots, by=by), ticks=ticks,
+             until=loaded(*bots) if wanted() else None)
+
+    # What /execute has of its own: incomplete, unknown, the dimension that is none, and `run` that goes on.
+    run("execute")
+    run("execute run")
+    run("execute in")
+    run("execute in minecraft:the_end")
+    run("execute in minecraft:the_end run nonsense")
+    run("execute in minecraft:nowhere run tp @s 0 80 0")
+    run("execute run seed")
+    run("execute in minecraft:overworld run seed")    # the dimension it is in
+    run("execute in minecraft:the_nether run seed")   # (ours: only /tp reaches into another dimension yet)
+    run("execute as @s run seed")                     # (ours: of /execute only `in` and `run` are here)
+    run(f"execute in minecraft:overworld run tp @s {ox + 4}.5 {oy} {oz}.5")     # the same dimension: a teleport as any
+
+    def there(k: int) -> str:
+        return f"{nx + k}.5 {ny} {nz}.5"
+
+    def home_a(yaw: int) -> str:
+        return f"{ox}.5 {oy} {oz}.5 {yaw} 0"
+    run(f"tp @s {home[a]}")
+    # Into the nether, to a place and a way to face; who saw A sees it no more, and has it in the tab list still.
+    cross(f"execute in minecraft:the_nether run tp @s {there(0)} 90 10")
+    run("list")
+    run("list", b)
+    run("tp @s ~ ~1 ~")                               # in the nether, a teleport as any
+    # "~" of another dimension: a block of the nether is eight of the overworld (DimensionType.getTeleportationScale).
+    cross("execute in minecraft:overworld run tp @s ~ ~ ~")
+    cross("execute in minecraft:the_nether run tp @s ~ ~ ~ ~10 ~-5")
+    # ...turned to face a place, behind the burst; next to B again.
+    cross(f"execute in minecraft:overworld run tp @s {ox}.5 {oy} {oz}.5 facing {ox + 2}.5 {oy + 1} {oz + 3}.5")
+    run(f"tp @s {home_a(0)}")
+
+    # What its menus hold goes back into its inventory: two on the cursor, one in the crafting grid.
+    diamond = mc.ITEM["kDiamond"]
+    step("A is given three diamonds", lambda: a.give(36, "kDiamond", 3))
+    step("A takes them on its cursor", lambda: a.click(36, 0, PICKUP, changed={36: None}, carried=(diamond, 3)))
+    step("...and puts one in the crafting grid", lambda: a.click(1, 1, PICKUP, changed={1: (diamond, 1)}, carried=(diamond, 2)))
+    cross(f"execute in minecraft:the_nether run tp @s {there(1)}")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(1)}")
+    # A chest that is open as it goes, with the diamonds of the hotbar on the cursor of the chest's menu.
+    run(f"setblock {ox} {oy} {oz + 2} chest")
+    window = [0]
+
+    def open_chest():
+        a.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(ox, oy, oz + 2) + mc.varint(1) +
+                 struct.pack(">fff", 0.5, 0.5, 0.5) + b"\x00\x00" + mc.varint(4001))
+    opened = len(a.log)
+    step("A opens the chest", open_chest, until=lambda log: any(n == "open_screen" for n, _ in a.log[opened:]))
+    if wanted():
+        window[0] = mc.Reader(bytes.fromhex(next(d for n, d in a.log[opened:] if n == "open_screen"))).varint()
+
+    def take_from_chest_menu():
+        body = mc.varint(window[0]) + mc.varint(a.state_id) + struct.pack(">hb", 54, 0) + mc.varint(PICKUP)
+        body += mc.varint(1) + struct.pack(">h", 54) + mc.hashed_stack(None)
+        a.c.send("container_click", body + mc.hashed_stack((diamond, 3)))
+    step("A takes the diamonds of its hotbar on the chest menu's cursor", take_from_chest_menu)
+    # (The end: frozen for as long as A is there - a game that ticks there begins the dragon's fight, which ours has not.)
+    cross("execute in minecraft:the_end run tp @s 0.5 80 0.5", ticks=0)
+    cross(f"execute in minecraft:the_nether run tp @s {there(2)}")       # from the end, straight into the nether
+    cross(f"execute in minecraft:overworld run tp @s {home_a(2)}")
+    run("clear @s")
+
+    # What is said again in the new level: an effect, health that is not whole, experience.
+    run("effect give @s minecraft:strength infinite 1")
+    run("damage @s 3 minecraft:out_of_world", ticks=20)
+    run("experience add @s 100")
+    cross(f"execute in minecraft:the_nether run tp @s {there(3)}")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(3)}")
+    run("effect clear @s")
+    run("experience set @s 0 points")
+    run("experience set @s 0 levels")
+
+    # Two by one command; B an operator, who reads what A did behind its own arrival. Into chunks nobody has been
+    # near, both ways: who comes into chunks that are not loaded is shown at once who is there, and shown to them
+    # (ChunkMap.addEntity: a chunk that is not loaded is not one a player waits for, isChunkTracked) - where what
+    # stands in a loaded chunk is shown with the chunk, a tick later. And a vanilla server lets go of a chunk when
+    # its last player leaves, where this one keeps it for a while (chunk-unload-seconds): only chunks that never
+    # were loaded are the same on both.
+    if wanted():
+        type_on_console(f"op {name_b}")
+    cross(f"execute in minecraft:the_nether run tp @a {nx + 300}.5 {ny} {nz}.5", bots=(a, b))
+    cross(f"execute in minecraft:overworld run tp @a {ox + 2400}.5 {oy} {oz}.5 4 0", bots=(a, b))
+    # Home again, each by itself. B first, while it may: A sees it go and - an operator - reads what B did, in
+    # that order. Then A, to where B stands.
+    cross(f"execute in minecraft:the_nether run tp @s {there(6)}", bots=(b,), by=b)
+    cross(f"execute in minecraft:overworld run tp @s {home[b]}", bots=(b,), by=b)
+    if wanted():
+        type_on_console(f"deop {name_b}")
+    cross(f"execute in minecraft:the_nether run tp @s {there(4)}")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(4)}")
+
+    # Who dies comes back in the dimension of its place: none of its own - the world's spawn, in the overworld; one
+    # /spawnpoint gave it in the nether - there; that place with no room - the world's spawn, and told so first.
+    # (A dead body falls on a vanilla server, and a player's does not on ours: each dies standing on a block.)
+    run(f"setworldspawn {ox + 6} {oy} {oz + 2}")
+
+    def respawns() -> None:
+        """The death screen's button, and what it sends read up to the menu - by pings, as burst() reads."""
+        mark, end = len(a.log), time.time() + 30
+        a.c.send("client_command", mc.varint(0))
+        while True:
+            names = [n for n, _ in a.log[mark:]]
+            if "respawn" in names and "container_set_content" in names[names.index("respawn"):]:
+                return
+            if time.time() > end:
+                raise SystemExit("A pressed respawn: it did not come back")
+            lock._pongs()
+
+    def dies_away(where: str) -> None:
+        step(f"/kill @s ({where})", lambda: a.say("kill @s"), ticks=25)
+        step(f"A presses respawn ({where})", respawns, until=loaded(a) if wanted() else None)
+
+    cross(f"execute in minecraft:the_nether run tp @s {there(12)}")
+    run(f"setblock {nx + 12} {ny - 1} {nz} stone")
+    dies_away("in the nether, with no place of its own")
+    cross(f"execute in minecraft:the_nether run tp @s {nx}.5 {ny + 9} {nz}.5")
+    run(f"spawnpoint @s {nx} {ny + 9} {nz}")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(5)}")
+    dies_away("in the overworld, with its place in the nether")
+    run("tp @s ~ ~2 ~")                               # (out of the way of the block, in the nether - and in the same chunk)
+    run(f"setblock {nx} {ny + 9} {nz} stone")
+    cross(f"execute in minecraft:overworld run tp @s {home_a(6)}")
+    dies_away("in the overworld, its place in the nether filled")
+    run(f"tp @s {home[a]}")
+    if wanted():
+        type_on_console("gamerule minecraft:respawn_radius 10")
+        type_on_console("difficulty peaceful")
+        type_on_console("gamerule minecraft:natural_health_regeneration true")
+        dimension, (x, y, z), yaw, pitch = world_spawn
+        type_on_console(f"setworldspawn {x} {y} {z} {yaw!r} {pitch!r}")
+
     # ---- what is not a command, and who may run what
     section("permissions")
     run("nonsense")
@@ -2393,7 +2596,8 @@ def _plain(v) -> str:
 
 
 # Commands of which this server has some of the ways to write them: their line of `help` is another.
-PARTLY = {"data"}   # `data get` alone: no merge, modify, remove
+PARTLY = {"data",        # `data get` alone: no merge, modify, remove
+          "execute"}     # `in` and `run` alone (docs/conventions/dimensions.md)
 
 # What an entity saves, of the entries this server writes too (server/saved_tags.cpp) - but for
 # those that are chance on vanilla (a mob is left-handed one time in twenty, its attributes come
@@ -2611,6 +2815,173 @@ def _damage_rows(name: str, hexdata: str, st: dict, whose, origin, bots: set):
     return None
 
 
+_ITEM_NAMES: dict[int, str] = {}
+
+
+def _stack(stack) -> str:
+    if stack is None:
+        return "nothing"
+    if not _ITEM_NAMES:
+        _ITEM_NAMES.update({v: k for k, v in mc.ITEM.items()})
+    item, count, components = stack
+    return f"{_ITEM_NAMES.get(item, item)} x{count}" + (f" {_canonical(components)}" if components else "")
+
+
+def _nether_spot(origin) -> tuple:
+    """Where the section dimension goes in the nether: under the spot, as the nether is to the overworld (an eighth),
+    so that coming back by "~" is coming back near it - and not seven thousand blocks off, which is an advancement
+    with experience in it on a vanilla server (nether/fast_travel). Over the nether's roof of bedrock: in the air on
+    both servers (a vanilla server sets the pose of a player that is in a block)."""
+    return (origin[0] // 8, 131, origin[2] // 8)
+
+
+# Section dimension: what this server refuses in words of its own where a vanilla server runs the line - of the
+# commands only /teleport reaches into another dimension, and of /execute there is `in` and `run`
+# (docs/conventions/dimensions.md, "Where this differs from vanilla"). Recorded on both; the answers are not compared.
+OWN_WORDS = {"/execute in minecraft:the_nether run seed", "/execute as @s run seed"}
+
+
+def _shown_once(packets: list) -> list:
+    """Section dimension: an entity that was shown, taken away and shown again within one step is taken as shown.
+    Two players who come together into chunks that are not loaded are shown to each other at once
+    (ChunkMap.addEntity), and are taken away again if a movement of either - its answer to the teleport is one - is
+    read while the chunk they stand in waits to be sent (ChunkMap.move: isChunkTracked), to be shown anew behind
+    it. Whether that happens is a matter of when the chunk is ready, on a vanilla server as on this one: here the
+    chunks of an empty nether are there a loop later, with the answer; a vanilla server makes its terrain for
+    longer. The row that stands for the second showing is not compared."""
+    def entity(hexdata: str) -> int:
+        return mc.Reader(bytes.fromhex(hexdata)).varint()
+
+    pairing = ("set_entity_data", "update_attributes", "set_equipment", "rotate_head", "entity_position_sync")
+    out, shown, i = [], set(), 0
+    while i < len(packets):
+        name, hexdata = packets[i]
+        if name == "add_entity":
+            shown.add(entity(hexdata))
+        elif name == "remove_entities":
+            r = mc.Reader(bytes.fromhex(hexdata))
+            ids = [r.varint() for _ in range(r.varint())]
+            again = next((j for j in range(i + 1, len(packets))
+                          if packets[j][0] == "add_entity" and [entity(packets[j][1])] == ids), None)
+            if len(ids) == 1 and ids[0] in shown and again is not None:
+                end = again + 1
+                while end < len(packets) and packets[end][0] in pairing and entity(packets[end][1]) == ids[0]:
+                    end += 1
+                out.extend(packets[i + 1:again])
+                out.append(("(shown again)", ""))
+                i = end
+                continue
+        out.append(packets[i])
+        i += 1
+    return out
+
+
+def _dimension_rows(name: str, hexdata: str, st: dict, bots: set, origin):
+    """Section dimension: every packet of a change of dimension in its order, places as they are (the probe names
+    each in full, the same on both servers). None: the other sections' way (_damage_rows, then _normalise's)."""
+    r = mc.Reader(bytes.fromhex(hexdata))
+    nether_spot = nx, ny, nz = _nether_spot(origin)
+    set_there = {(nx + 12, ny - 1, nz), (nx, ny + 9, nz)}     # (what /setblock does there)
+    if name == "system_chat" and st["step"] in OWN_WORDS:
+        return [("  (not compared)", "a vanilla server's answer, and this server's refusal in its own words")], []
+    if name == "respawn":
+        kind, dimension, _seed = r.varint(), r.str(), r.i64()      # (the seed's hash is each world's own)
+        mode, before, debug, flat = r.varint(), r.varint() - 1, r.bool(), r.bool()
+        died = (r.str(), mc.unpack_block_pos(r.u64())) if r.bool() else None
+        cooldown, sea, kept = r.varint(), r.varint(), r.u8()
+        r.done()
+        return [(name, f"dimension type {kind} {dimension} mode {mode} before {before} debug {debug} flat {flat} died at {died} "
+                       f"portal {cooldown} sea {sea} kept {kept}")], []
+    if name == "change_difficulty":
+        return [(name, f"{r.varint()} locked {r.bool()}")], []
+    if name == "commands":
+        return [(name, "(the tree: compared with the one of `joined`)")], []
+    if name == "player_position":
+        tid = r.varint()
+        pos, delta = (r.f64(), r.f64(), r.f64()), (r.f64(), r.f64(), r.f64())
+        rot, flags = (r.f32(), r.f32()), r.i32()
+        if "presses respawn" in st["step"] and max(abs(v) for v in pos) > 30_000:
+            pos = "(far from the spot)"
+        return [(name, f"pos {pos} delta {delta} rot {rot} relative {flags:#x}")], []
+    if name == "set_chunk_cache_center":
+        return [(name, f"{(r.svarint(), r.svarint())}")], []
+    if name == "forget_level_chunk":    # (counted where they come in a row: _normalise)
+        return [(name, "1 chunk")], []
+    if name == "player_abilities":
+        return [(name, f"flags {r.u8()} flying at {round(r.f32(), 4)} walking at {round(r.f32(), 4)}")], []
+    if name == "set_time":
+        r.i64()     # the game time: each server's own
+        names = mc.load_registry("world_clock")
+        clocks = []
+        for _ in range(r.varint()):
+            clock = r.varint()
+            _ticks, partial, rate = r.varlong(), r.f32(), r.f32()
+            clocks.append(f"{names[clock]} (its ticks its own) + {partial} at rate {rate}")
+        r.done()
+        if not clocks:      # the beat of every twentieth tick: falls where it falls
+            return [("  (not compared)", "the game time")], []
+        return [(name, "; ".join(sorted(clocks)))], []
+    if name in ("block_update", "section_blocks_update"):
+        # Near the spot: what a command did. Elsewhere: the terrain of vanilla's nether and end, which ours has not -
+        # what flows and burns there as it is made.
+        changed = dict([mc.parse_block_update(r)]) if name == "block_update" else mc.parse_section_blocks_update(r)
+        # ...and a block by itself in a step that sets none: the blocks under a player, which a vanilla server sends
+        # again when a client says it stands on the ground and the server's player was not seen to land there
+        # (forceSendPlayerSupportBlocks: "standing on air - force-sending blocks below", once in 200 ticks a
+        # connection - in which step is drawn). This server keeps no body of a player to ask.
+        if name == "block_update" and not st["step"].startswith("/setblock"):
+            return [("  (not compared)", "the blocks under a player, sent again")], []
+        near = {tuple(p - o for p, o in zip(pos, origin)): state for pos, state in changed.items()
+                if max(abs(p - o) for p, o in zip(pos, origin)) < 64 or pos in set_there}
+        return ([("blocks", str(sorted(near.items())))] if near else []) + \
+            ([("  (not compared)", "the terrain's own blocks")] if len(near) < len(changed) else []), []
+    if name == "game_event":
+        return [(name, f"{r.u8()} with {r.f32()!r}")], []
+    if name == "ticking_step":
+        return [(name, f"{r.varint()} steps")], []
+    if name == "container_set_content":
+        container, _state = r.varint(), r.varint()
+        items = [mc.read_item(r) for _ in range(r.varint())]
+        carried = mc.read_item(r)
+        held = ", ".join(f"{i}: {_stack(s)}" for i, s in enumerate(items) if s is not None)
+        return [(name, f"container {container}, {len(items)} slots, {held or 'all empty'}; cursor {_stack(carried)}")], []
+    if name == "container_set_slot":
+        container, _state, slot = r.varint(), r.varint(), r.i16()
+        return [(name, f"container {container} slot {slot} {_stack(mc.read_item(r))}")], []
+    if name == "set_player_inventory":
+        return [(name, f"slot {r.varint()} {_stack(mc.read_item(r))}")], []
+    if name == "set_cursor_item":
+        return [(name, _stack(mc.read_item(r)))], []
+    if name == "set_held_slot":
+        return [(name, f"slot {r.varint()}")], []
+    if name == "open_screen":
+        window = r.varint()
+        return [(name, f"window {window} menu {r.varint()} title {mc.snbt(r.nbt())}")], []
+    if name == "sound":
+        holder = r.varint()
+        sound = _sound_names()[holder - 1] if holder else r.str()
+        if not holder and r.bool():
+            r.f32()
+        source = r.varint()
+        pos = (r.i32() / 8, r.i32() / 8, r.i32() / 8)
+        volume, pitch = r.f32(), r.f32()
+        drawn = "chest" in sound or "player" not in sound      # (a lid's pitch is drawn: ChestBlockEntity.playSound)
+        return [(name, f"{sound} source {source} at {pos} volume {volume} pitch {'<drawn>' if drawn else pitch}")], []
+    if name == "player_look_at":
+        anchor, pos = r.varint(), (r.f64(), r.f64(), r.f64())
+        to = f" of an entity, its anchor {(r.varint(), r.varint())[1]}" if r.bool() else ""
+        return [(name, f"from {anchor} at {pos}{to}")], []
+    if name in ("player_info_update", "player_info_remove"):
+        if name == "player_info_remove":
+            return [(name, ", ".join("a bot" if r.uuid() in bots else "another" for _ in range(r.varint())))], []
+        actions = r.u8()
+        count = r.varint()
+        if actions == 0x10:     # UPDATE_LATENCY alone: every 600 loops (ServerCommonPacketListenerImpl's keep-alive), where it falls
+            return [("  (not compared)", "latencies")], []
+        return [(name, f"actions {actions:#x} of {count}")], []
+    return None
+
+
 def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, list], dict]:
     origin = rec["origin"]
     bots = {mc.offline_uuid(n) for n in rec["names"]}
@@ -2626,14 +2997,34 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
     for st in rec["steps"]:
         rows, appeared = [], []
         blocks = {}
-        for name, hexdata in st.get(who, []):
+        if who == "C":      # (a third bot is there for one step, and is another one every time: so is its id)
+            own_id = None
+        for name, hexdata in (_shown_once(st.get(who, [])) if st.get("section") == "dimension" else st.get(who, [])):
+            if name == "(shown again)":
+                rows.append(("  (not compared)", "an entity taken away and shown again as the chunk it stands in came"))
+                continue
             r = mc.Reader(bytes.fromhex(hexdata))
             if name == "add_entity":
                 eid, uuid = r.varint(), r.uuid()
                 if uuid in letters:
                     bot_ids[eid] = letters[uuid] + "'s"
                 r = mc.Reader(bytes.fromhex(hexdata))
-            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience") and \
+            if st.get("section") == "dimension" and (made := _dimension_rows(name, hexdata, st, bots, origin)) is not None:
+                if name == "forget_level_chunk" and rows and rows[-1][0] == name:
+                    rows[-1] = (name, f"{int(rows[-1][1].split()[0]) + 1} chunks")
+                    continue
+                rows.extend(made[0])
+                appeared.extend(made[1])
+                continue
+            # Who stands where one comes back is shown to it when the chunk they stand in has gone out and - on a
+            # vanilla server - its client has moved since (ChunkMap.move: the probe says so when all its chunks have
+            # come), here with the tracker's next look at it. Before or behind the word of its own attributes, which
+            # the same tick has, is each server's own: like the other packets of who appears, at the end of the step.
+            if st.get("section") == "dimension" and name == "set_entity_data" and "presses respawn" in st["step"] and \
+                    whose(mc.Reader(bytes.fromhex(hexdata)).varint()) != "its own":
+                appeared.extend(_damage_rows(name, hexdata, st, whose, origin, bots)[0])
+                continue
+            if st.get("section") in ("damage", "death", "sleep", "spawn", "food", "effect", "experience", "dimension") and \
                     (made := _damage_rows(name, hexdata, st, whose, origin, bots)) is not None:
                 for row in made[0]:     # (a hit's set_entity_motion comes twice from vanilla: once is enough)
                     if not (row[0] == "set_entity_motion" and rows and rows[-1] == row):
