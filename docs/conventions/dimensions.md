@@ -857,8 +857,9 @@ Each step leaves the server whole and the gate green. Steps 1 to 8 are built (20
    game's word of a setting or of the pace is written and has nobody to say it yet.)
 4. **Three games**: the table of dimensions ("How many dimensions") and everything made by walking it - three
    threads, the workers' ports, `server::Shared`; `login` names three dimensions; the nether
-   and the end are what an import brought, over nothing (`EmptyGenerator`), until their terrain is ported
-   (`world-generation.md`). What everyone hears crosses. Nobody can cross yet. (Built with what step 5 replaces:
+   and the end were what an import brought, over nothing (`EmptyGenerator`) - and are, since their terrain is ported
+   (`world-generation.md`, "The nether and the end"), a generator each in a world that has them
+   (`WorldInfo::nether_and_end`, `DimensionRow::kOwn`). What everyone hears crosses. Nobody can cross yet. (Built with what step 5 replaces:
    who dies comes back in the dimension it died in - at its own place if that is in this dimension, else at the
    column of the world's spawn - because there is no road to the overworld yet; a respawn place in another dimension is kept
    and not used. And a player reaches the nether only by its file or by the world's spawn, which is how the

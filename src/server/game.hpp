@@ -3015,9 +3015,10 @@ class Game {
     bool made_by_world_;                      // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
-    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;      // the overworld's terrain, of a world that has it
+    std::unique_ptr<worldgen::NoiseGenerator> noise_generator_;      // this dimension's terrain, of a world that has it
     std::unique_ptr<LiveFeatures, LiveFeaturesFree> live_features_;  // what a tree grows with, once one has (server/trees.cpp)
     world::ChunkGenerator& generator_;
+    i32 sea_level_;  // generator_.sea_level(): Level.getSeaLevel of this dimension
     world::Dimension world_;
     double spawn_[3] = {8.5, 0, 8.5};  // where a player joins (place_spawn), turned as world_spawn_ says
 

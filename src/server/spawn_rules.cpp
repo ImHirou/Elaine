@@ -107,7 +107,7 @@ bool Game::dark_enough_to_spawn(BlockPos pos) {
 // LevelReader.canSeeSkyFromBelowWater: at the sea's level or over, the sky; under it, the sky seen from the sea's
 // level and nothing but what lets light through, or is a liquid, between.
 bool Game::sees_sky_from_below_water(BlockPos pos) const {
-    const i32 sea = info_.sea_level;
+    const i32 sea = sea_level_;
     if (pos.y >= sea) return sees_sky(pos);
     if (!sees_sky({pos.x, sea, pos.z})) return false;
     for (i32 y = sea - 1; y > pos.y; --y) {
@@ -136,7 +136,7 @@ bool Game::check_spawn_rules(u32 type, SpawnReason why, BlockPos pos) {
     if (!(t.flags & sp::kPeaceful) && peaceful) return false;
     const bool spawner = why == SpawnReason::kSpawner;  // (EntitySpawnReason.isSpawner; a trial spawner is not here)
     const world::BlockState below = world_.block(pos.x, pos.y - 1, pos.z);
-    const i32 sea = info_.sea_level;
+    const i32 sea = sea_level_;
     // Animal.isBrightEnoughToSpawn: "level.getRawBrightness(pos, 0) > 8" - the sky's light at noon, whatever the hour.
     const auto bright = [&] { return raw_brightness(pos, 0) > 8; };
     // Mob.checkMobSpawnRules: a spawner asks nothing of the block.
@@ -329,7 +329,7 @@ bool Game::mob_may_spawn(u32 type, SpawnReason why, double x, double y, double z
         case sp::kObstructUnobstructed: return unobstructed();
         case sp::kObstructNoLiquid: return !liquid();
         case sp::kObstructOcelot: {
-            if (!unobstructed() || liquid() || at.y < info_.sea_level) return false;
+            if (!unobstructed() || liquid() || at.y < sea_level_) return false;
             const world::BlockState below = world_.block(at.x, at.y - 1, at.z);
             return world::block_of(below) == world::block_of(gen::block::kGrassBlock) ||
                    listed(sp::kLeaves.first, sp::kLeaves.count, below);

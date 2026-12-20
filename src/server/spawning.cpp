@@ -351,6 +351,8 @@ void Game::spawn_pending_chunks() {
 // (A flat world has none: FlatLevelSource.spawnOriginalMobs is empty, and its chunks are not marked.)
 void Game::spawn_generation_mobs(world::Chunk& c) {
     if (!spawn_mobs_) return;
+    // (NoiseGeneratorSettings.disableMobGeneration: the end's chunks are made with nobody in them.)
+    if (noise_generator_ && !noise_generator_->world().preset().mob_generation) return;
     const i32 xo = c.x * 16, zo = c.z * 16;
     // "sourcePos = center.getWorldPosition().atY(worldGenRegion.getMaxY())": the chunk's corner, at the top.
     const u32 biome = biome_at(xo, world_.max_y(), zo);

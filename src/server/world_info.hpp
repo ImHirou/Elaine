@@ -98,6 +98,10 @@ struct WorldInfo {
     // (world::EmptyGenerator) - what lies beyond the chunks of an imported vanilla world.
     bool flat = true;
     bool noise = false;
+    // The nether and the end have their terrain (worldgen::NoiseGenerator of their presets, from the same seed),
+    // whatever makes the overworld's. Not so: they are the void - a world from before this server made them, an
+    // imported one, one made with generate-nether-and-end=false.
+    bool nether_and_end = false;
     std::vector<world::FlatGenerator::Layer> layers = world::FlatGenerator::default_layers();
     u16 biome = 0;
     i32 sea_level = -63;  // ChunkGenerator.getSeaLevel(): -63 for a flat world, 63 for the overworld's noise
@@ -105,7 +109,8 @@ struct WorldInfo {
     // client zooms biomes with. A world has one from the day it is made: `level-seed`, or a
     // random one; an imported world has vanilla's.
     i64 seed = 0;
-    // The structures a world of terrain has, a bit each (worldgen/structure.hpp): the ones this
+    // The structures a world of terrain has - the overworld's, the nether's and the end's - a bit each
+    // (worldgen/structure.hpp): the ones this
     // server made when the world was made (`generate-structures`), and those ever after - a
     // structure that came to the server later would end at the edge of what was there before it.
     // None in a world from before there were any.

@@ -51,6 +51,11 @@ struct Settings {
     // this server makes (WorldOptions.generateStructures; vanilla's default). A world that is
     // there keeps the structures it was made with (world.json), whatever this says.
     bool generate_structures = true;
+    // generate-nether-and-end: whether the nether and the end of a world that is made new have their terrain - what
+    // vanilla makes there whatever level-type says, and the default. Without it they are the void, as they were
+    // before this server made them (and as the tests want them: a place with nothing in it). A world that is there
+    // keeps what it was made with (world.json).
+    bool generate_nether_and_end = true;
     bool sync_chunk_writes = true;  // sync-chunk-writes: fdatasync around every write of a region (world/region.hpp)
     u32 worker_threads = 0;         // worker-threads: threads that read, write and generate chunks; 0 = by the machine
     u32 chunk_unload_seconds = 10;  // chunk-unload-seconds: how long a chunk stays loaded once nobody is near

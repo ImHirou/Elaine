@@ -6,6 +6,7 @@
     terrain_probe.py ours <exe> <out.json>       # the same chunks as the generator here makes them
     terrain_probe.py diff <vanilla.json> <ours.json>
     tools/vanilla/compare.py terrain_probe       # all three
+    ... --dimension=the_nether | the_end         # (each of the three steps) that level instead of the overworld
 
 The unit tests hold every step of the generator to vanilla's own classes, called one by one
 (`mcgen.py worldgen golden`). This holds the whole of it to a vanilla *server*: the chunks a
@@ -46,6 +47,7 @@ from __future__ import annotations
 import base64
 import gzip
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -73,6 +75,10 @@ REACH = 7           # chunks around a stop that `ours` makes: as far as vanilla 
 # The statuses of a chunk whose terrain is made and in which nothing has ticked yet (ChunkStatus).
 BARE = ("terrain", "features", "initialize_light", "light", "spawn")
 MIN_Y, SECTIONS = -64, 24
+# --dimension=the_nether | the_end: that level instead - its name, its generator here (terrain_dump's
+# WORLDGEN_PRESET), and where its sections begin and how many it has (its dimension type).
+DIMENSION = "overworld"
+DIMENSIONS = {"overworld": (None, -64, 24), "the_nether": ("nether", 0, 16), "the_end": ("end", 0, 16)}
 
 
 # ----------------------------------------------------------------------------- vanilla's world
@@ -120,7 +126,7 @@ def write_world(path: Path, seed: int, pack=write_pack, pack_name: str = PACK, s
         "WasModded": mc.Byte(0), "allowCommands": mc.Byte(0),
         "difficulty_settings": {"difficulty": "peaceful", "hardcore": mc.Byte(0), "locked": mc.Byte(0)},
         "initialized": mc.Byte(1),
-        "spawn": {"dimension": "minecraft:overworld", "pitch": mc.Float(0.0), "pos": mc.IntArray((x, 200, z)), "yaw": mc.Float(0.0)},
+        "spawn": {"dimension": f"minecraft:{DIMENSION}", "pitch": mc.Float(0.0), "pos": mc.IntArray((x, 200, z)), "yaw": mc.Float(0.0)},
         "version": 19133, "version_history": mc.IntArray((version,))}}
     (path / "level.dat").write_bytes(gzip.compress(named(level)))
     noise = lambda preset, settings, kind: {
@@ -240,7 +246,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
             bot = Bot(PORT, name or fresh_name("Tp"))
             bot.join()
             for cx, cz in STOPS:
-                v.cmd(f"tp {bot.name} {cx * 16 + 8} 200 {cz * 16 + 8}")
+                v.cmd(f"execute in minecraft:{DIMENSION} run tp {bot.name} {cx * 16 + 8} 200 {cz * 16 + 8}")
                 # Until the chunks of the view have come and nothing more does.
                 seen, quiet, end = set(), 0, time.time() + 60
                 while time.time() < end and (quiet < 15 or len(seen) < 25):
@@ -260,7 +266,7 @@ def record_vanilla(out: str, seed: int, name: str | None = None) -> None:
         states = States()
         biome_ids = {name: i for i, name in enumerate(mc.load_registry("worldgen_biome"))}
         chunks, statuses = {}, {}
-        for region in sorted((world / "dimensions" / "minecraft" / "overworld" / "region").glob("*.mca")):
+        for region in sorted((world / "dimensions" / "minecraft" / DIMENSION / "region").glob("*.mca")):
             for tag in region_chunks(region):
                 statuses[tag["Status"]] = statuses.get(tag["Status"], 0) + 1
                 chunk = read_chunk(tag, states, biome_ids)
@@ -283,7 +289,10 @@ def record_ours(exe: str, out: str, seed: int) -> None:
         raise SystemExit(f"could not build {tool}:\n{built.stdout[-3000:]}{built.stderr[-3000:]}")
     wanted = sorted({(cx + dx, cz + dz) for cx, cz in STOPS for dx in range(-REACH, REACH + 1) for dz in range(-REACH, REACH + 1)})
     asked = "".join(f"{x} {z}\n" for x, z in wanted)
-    made = subprocess.run([str(tool), str(seed), out], input=asked, text=True, capture_output=True)
+    env = dict(os.environ)
+    if DIMENSIONS[DIMENSION][0]:
+        env["WORLDGEN_PRESET"] = DIMENSIONS[DIMENSION][0]
+    made = subprocess.run([str(tool), str(seed), out], input=asked, text=True, capture_output=True, env=env)
     if made.returncode != 0:
         raise SystemExit(f"terrain_dump failed:\n{made.stdout[-2000:]}{made.stderr[-2000:]}")
     print(f"{len(wanted)} chunks of seed {seed} -> {out}")
@@ -378,6 +387,11 @@ def diff(a_path: str, b_path: str) -> int:
 def main() -> int:
     args = [a for a in sys.argv[1:] if not a.startswith("-")]      # (compare.py hands on -v and --only: not this probe's)
     seed = next((int(a.split("=", 1)[1]) for a in sys.argv[1:] if a.startswith("--seed=")), SEED)
+    global DIMENSION, MIN_Y, SECTIONS
+    DIMENSION = next((a.split("=", 1)[1] for a in sys.argv[1:] if a.startswith("--dimension=")), DIMENSION)
+    if DIMENSION not in DIMENSIONS:
+        raise SystemExit(f"--dimension={DIMENSION}: one of {', '.join(DIMENSIONS)}")
+    _, MIN_Y, SECTIONS = DIMENSIONS[DIMENSION]
     if len(args) >= 2 and args[0] == "vanilla":
         record_vanilla(args[1], seed, args[2] if len(args) > 2 else None)   # (compare.py names the bot)
     elif len(args) >= 3 and args[0] == "ours":

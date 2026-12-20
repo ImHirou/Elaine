@@ -31,7 +31,9 @@ build/release/bench [filter]                               # micro-benchmarks (r
 build/release/elaine --online-mode=false --server-port=25565   # run; any server.properties key works as --key=value
                                                            # (`level-seed`, `level-type` - minecraft:normal, the default as in
                                                            # vanilla, or minecraft:flat - say what a world that is made new is,
-                                                           # `generate-structures` whether it has the structures this server makes)
+                                                           # `generate-structures` whether it has the structures this server makes,
+                                                           # `generate-nether-and-end` - on, as in vanilla - whether its nether and
+                                                           # its end have their terrain or are the void)
                                                            # (`difficulty`: peaceful, easy, normal - the default here - or hard; `natural-health-regeneration`
                                                            # and `pvp`: the game rules of those names; `players-sleeping-percentage`:
                                                            # that rule too - how many of a hundred must sleep for a night to pass)

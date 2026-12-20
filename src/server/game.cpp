@@ -136,16 +136,19 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
       others_(s.max_players),
       world_spawn_(world.spawn),
       // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
-      // terrain, or nothing - or, of a dimension whose terrain is not made here, nothing: what an
-      // import brought lies over the void.
+      // terrain, or nothing - or, of the nether and the end, their own terrain in a world that has
+      // it, and nothing in one that has not: what an import brought lies over the void.
       made_by_world_(dim_.generator == DimensionRow::kWorld),
       flat_generator_(type_of(dim_).min_y, static_cast<u32>(type_of(dim_).height) / 16, world.layers, world.biome),
       empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
-      noise_generator_(made_by_world_ && world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures)
-                                                     : nullptr),
-      generator_(made_by_world_ && world.flat    ? static_cast<world::ChunkGenerator&>(flat_generator_)
-                 : made_by_world_ && world.noise ? static_cast<world::ChunkGenerator&>(*noise_generator_)
-                                                 : empty_generator_),
+      noise_generator_(
+          made_by_world_ ? world.noise ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures) : nullptr
+          : world.nether_and_end ? std::make_unique<worldgen::NoiseGenerator>(world.seed, world.structures, dim_.preset)
+                                 : nullptr),
+      generator_(made_by_world_ && world.flat ? static_cast<world::ChunkGenerator&>(flat_generator_)
+                 : noise_generator_           ? static_cast<world::ChunkGenerator&>(*noise_generator_)
+                                              : empty_generator_),
+      sea_level_(generator_.sea_level()),
       world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
              s.sync_chunk_writes),
       ents_(s.max_players, dimension),

@@ -148,3 +148,37 @@ many pieces as a number made of its tag: `WORLDGEN_TEXTS` and `STRUCTURE_TEXTS` 
 the area about it decorated, chunk for chunk; one whose pieces reach further is entered in `WIDE` there too, and is decorated over a
 square of nine areas in the pipeline's own order - and its test in `tests/unit/structure_test.cpp`, then `compare.py structure_probe` before it
 is called done.
+**The nether and the end** are the same generator with other settings: a `NoiseWorld` is made of a seed and a preset
+(`settings::kPresets`, gen_worldgen.py: `preset::kOverworld`, `kNether`, `kEnd` - the noise settings of
+`noise_settings/{overworld,nether,end}.json` and the dimension's biome source), and everything that is a table - the density
+program, the climate boxes, the material rule, the carvers, the one order of features (`features.json`: a list a preset) - is
+one for each. Nothing in `src/worldgen` asks which dimension it is in: what differs is a number of the preset (its heights, its
+sea, `legacy_random_source`, `mob_generation`) or a row of its tables; the end's islands are a sampler as any other. Two heights
+are two things there: the generator's (`NoiseWorld::min_y`, `height` - the nether's 128 blocks) and the dimension's
+(`Region::min_y`, `world_height`, `Preset::level_min_y` - its 256): a feature's anchors, a structure's box and a piece's "inside the
+chunk" go by the dimension's, the terrain's cells by the generator's. A feature type that only they place is in
+`nether_feature.cpp` or `end_feature.cpp`; the end's spikes are the level's (`EndSpikeFeature.getSpikesForLevel`: ten, from the seed),
+and the dragon's fight is not generation and is not here. A golden of a dimension is a file of its own
+(`WORLDGEN_GOLDEN=features_nether`, `features_end`, `structures_nether`, `structures_end`; `dimensions` for the terrain), emitted and
+tested alone - seconds - so the overworld's long files are written again only for what they hold themselves: a new set of block
+states, a survive or a shape rule is `worldgen_features.bin`'s whichever dimension wanted it (`golden --emit` copies every golden of
+`.cache` into `tests/unit/data`: in a tree whose `.cache` is older than its sources, look at `git status` afterwards).
+**Structures of a dimension**: the tables hold every set, in the registry's order, and a world has those with a structure that has a
+biome of it (`StructurePlacements`, by the preset's biomes), in that order - which is the order a chunk tries them in. A set is
+ported whole (gen_structures.py refuses one in part: the fortress and the bastion share `nether_complexes`). A fortress is written
+by hand as the stronghold is (`fortress.cpp`: the two lists of weights, the bridge that breaks off - which draws its seed even
+where it is thrown away); the end city's plan (`end_city.cpp`) keeps vanilla's lists of *shared* pieces - a genDepth set through
+one list is set in all - as indices into one pool. A mob of a jigsaw's template draws as it spawns (`template.cpp`, `finalize`: a
+kind that is not written there is counted as unported); what those draws go by in the mob's saved tag - a piglin's weapon and
+armour - is looked at by the generator (`gen_templates.py`), not assumed. The extractor's level (`WorldgenFeatures.FakeLevel`) says
+which dimension it is to a stand of the nether or the end (a piglin brute's home is saved with it), and to the overworld's what it
+always did: nothing, as its goldens were written. Two aids for a site that differs: `WORLDGEN_BLOCKS=<chunk x>:<chunk z>:<file>`, set
+for the emit and for the test, makes both append that chunk's blocks ("x y z state") to the file, to be diffed (`*:<file>` in a
+test: every chunk it compares - what a golden covers); `WORLDGEN_UNPORTED=<file>` names the shapes and spawns that were counted.
+**The server** gives the nether and the end a generator each where the world has them (`WorldInfo::nether_and_end`,
+`server/dimensions.hpp`: `generate-nether-and-end`, on as in vanilla under any `level-type`; the tests' worlds are made without). Each of the three games has a pipeline of its own, and `generation-cache-mb` is what each may keep - three times the number, where all three are walked at once.
+**Held to a running vanilla server**: their terrain and biomes, by `terrain_probe.py ... --dimension=the_nether` (`the_end`) - the
+three steps by hand, each with the option: the world's spawn is put in that dimension and its region files are read (2026-12-20:
+0 cells and 0 chunks differ in either). **Not yet**: their features and structures - `feature_probe` and `structure_probe` write an
+overworld and read its files; a dimension there is what to build before a change to what the nether's or the end's biomes place
+is called done by more than its goldens.

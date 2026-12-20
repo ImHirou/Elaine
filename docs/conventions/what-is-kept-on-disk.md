@@ -22,3 +22,8 @@ is in - the hub reads those two bytes to know whose player it is, and no more. `
 kind for the server (the spawn and its dimension, the weather, the sequences) and one for each dimension where each
 has its own (`time.game` the overworld's count of ticks, `time.games` the others'; a clock by its name): what is
 added there says which of the two it is, and a game hands over only what is its own (`WorldState`).
+Its `generator` says what makes the world where the files have nothing: the overworld's `type` (flat with its `layers`,
+noise, or void), `structures` - the list the world was made with, the nether's and the end's among them - and
+`nether_and_end`: the nether and the end have their terrain. Absent, they are the void - a world from before they were
+made here, an imported one, one made with `generate-nether-and-end=false` - and stay it: nothing turns it on for a
+world that is there, whose chunks would end at a wall of what came later.

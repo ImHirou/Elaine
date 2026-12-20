@@ -31,7 +31,13 @@ i64 random_seed() {
 // (DedicatedServerProperties.WorldDimensionData.create).
 bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
     const std::string type = s.level_type.find(':') == std::string::npos ? "minecraft:" + s.level_type : s.level_type;
-    if (type == "minecraft:flat") return true;  // (as WorldInfo begins)
+    // (WorldPresets: every preset has the nether and the end of a normal world beside its overworld.)
+    out.nether_and_end = s.generate_nether_and_end;
+    const u64 structures = s.generate_structures ? worldgen::ported_structures() : 0;
+    if (type == "minecraft:flat") {  // (as WorldInfo begins; the structures are its nether's and its end's)
+        if (out.nether_and_end) out.structures = structures;
+        return true;
+    }
     for (const char* missing : {"minecraft:large_biomes", "minecraft:amplified", "minecraft:single_biome_surface",
                                 "minecraft:debug_all_block_states"}) {
         if (type != missing) continue;
@@ -45,7 +51,7 @@ bool new_generator(const Settings& s, WorldInfo& out, std::string& err) {
     out.flat = false;
     out.noise = true;
     out.sea_level = worldgen::settings::kPresets[worldgen::settings::preset::kOverworld].sea_level;
-    out.structures = s.generate_structures ? worldgen::ported_structures() : 0;
+    out.structures = structures;
     return true;
 }
 
@@ -79,6 +85,7 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
         out.flat = !type || std::string_view(type) == "flat";
         out.noise = type && std::string_view(type) == "noise";
         out.sea_level = static_cast<i32>(yyjson_get_sint(yyjson_obj_get(gen, "sea_level")));
+        out.nether_and_end = yyjson_get_bool(yyjson_obj_get(gen, "nether_and_end"));  // (absent: a world from before them)
         if (const char* biome = yyjson_get_str(yyjson_obj_get(gen, "biome"))) {
             if (const u32 id = world::find_biome(biome); id != world::kNoId) out.biome = static_cast<u16>(id);
         }
@@ -230,7 +237,8 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
     yyjson_mut_obj_add_str(doc, gen, "type", info.flat ? "flat" : info.noise ? "noise" : "void");
     yyjson_mut_obj_add_strcpy(doc, gen, "biome", std::string(world::biome_name(info.biome)).c_str());
     yyjson_mut_obj_add_int(doc, gen, "sea_level", info.sea_level);
-    if (info.noise) {
+    if (info.nether_and_end) yyjson_mut_obj_add_bool(doc, gen, "nether_and_end", true);
+    if (info.noise || info.nether_and_end) {
         yyjson_mut_val* structures = yyjson_mut_obj_add_arr(doc, gen, "structures");
         for (u32 i = 0; i < worldgen::structure_count(); ++i)
             if (info.structures >> i & 1)

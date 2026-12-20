@@ -12,7 +12,7 @@ The whole of them; AGENTS.md has the gate.
   a stale state id): the way to see what the server holds rather than what the client believes.
 - Every server a scenario starts has a world of its own (`Server` in run.py: a temporary `level-name`, removed
   when it stops; `world=` runs a directory that is kept, for scenarios that stop a server and start it again) -
-  a flat one (`Server` says `level-type=minecraft:flat`; the server's own default is terrain) unless the scenario
+  a flat one, with a nether and an end of nothing (`Server` says `level-type=minecraft:flat` and `generate-nether-and-end=false`; the server's own defaults are terrain, in all three) unless the scenario
   asks for terrain (`@test(level_type="minecraft:normal")`), and so do the probes that start ours (`compare.py`,
   `block_probe.py`) -
   and no random ticks (`random-tick-speed=0`) unless the scenario asks for them (`@test(random_tick_speed=4096)`):

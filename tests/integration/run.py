@@ -97,10 +97,12 @@ class Server:
         # Nor do mobs spawn by themselves (@test(spawn_mobs="true")): a sheep that walks into a scenario is
         # no part of it.
         # A flat world unless a scenario asks for terrain (the server's default, as vanilla's): what most
-        # scenarios stand on and count is the flat world's ground.
+        # scenarios stand on and count is the flat world's ground. And a nether and an end with nothing in
+        # them (the default is their terrain, as vanilla's): what a scenario puts there is all there is.
         opts = {"server-ip": "127.0.0.1", "server-port": self.port, "online-mode": "false", "debug": "true",
                 "config": "/nonexistent/server.properties", "ops-file": self.ops_file, "level-name": self.world,
-                "level-type": "minecraft:flat", "random-tick-speed": 0, "tick-rate": TICK_RATE,
+                "level-type": "minecraft:flat", "generate-nether-and-end": "false", "random-tick-speed": 0,
+                "tick-rate": TICK_RATE,
                 "natural-health-regeneration": "false", "spawn-mobs": "false"}
         start_timeout = float(args.pop("start_timeout", 5))  # (importing a world takes its time)
         opts.update({k.replace("_", "-"): v for k, v in args.items()})
@@ -450,6 +452,60 @@ def a_world_of_terrain(srv: Server):
     assert len(seen) > 1 and "minecraft:the_void" not in seen, seen
 
 
+@test(heavy=True, generate_nether_and_end="true", level_seed=20261123)
+def the_nether_and_the_end_have_their_terrain(srv: Server):
+    """generate-nether-and-end (the default, and what vanilla does under any level-type): the nether and the
+    end are made from the world's seed by their own noise settings, whatever the overworld is - here flat.
+    (What they are block for block is the unit tests' to say, against the jar; this is that a game of its
+    own makes them, tells their sea and sends them whole.)"""
+    srv.console("tick freeze")          # (lava that the terrain left hanging would run, and say so)
+    srv.wait_log("The game is frozen")
+    c = srv.client()
+    join(c, "Steve")
+    c.send("player_loaded")
+    settle(c)
+    make_op(srv, c, "Steve")
+    c.ignore = {"light_update"}         # (what glows lights the chunk beside it as that one comes)
+    biomes = mc.load_registry("worldgen_biome")
+    bedrock = mc.BLOCK["kBedrock"]
+
+    def columns(sections: int) -> tuple[dict, set, set]:
+        chunks, kinds, seen = {}, set(), set()
+        for key in mc.view_chunks(0, 0, 2):
+            ch = chunks[key] = mc.parse_chunk(mc.Reader(c.chunks.raw(key)), sections=sections)
+            kinds |= {mc.chunk_block(ch, 8, y, 8, min_y=0) for y in range(sections * 16)}
+            for section in ch["sections"]:
+                seen |= {biomes[mc.paletted_get(section["biomes"], cell)] for cell in range(64)}
+        return chunks, kinds, seen
+
+    # The nether: bedrock under it and over it at y 127, nothing above that, netherrack between, its biomes.
+    c.order = []
+    c.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Steve 8.5 70 8.5"))
+    went = crossed(c)
+    assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["respawn"]["sea_level"] == 32, went["respawn"]
+    chunks, kinds, seen = columns(16)
+    for ch in chunks.values():
+        column = [mc.chunk_block(ch, 8, y, 8, min_y=0) for y in range(256)]
+        assert column[0] == bedrock and column[127] == bedrock and set(column[128:]) == {0}, column
+    assert mc.BLOCK["kNetherrack"] in kinds, kinds
+    assert seen and seen <= {"minecraft:nether_wastes", "minecraft:soul_sand_valley", "minecraft:crimson_forest",
+                             "minecraft:warped_forest", "minecraft:basalt_deltas"}, seen
+
+    # The end: the island in the middle, of end stone, in the biome of that name - and the first of the ten
+    # spikes, forty-two blocks east of the middle: obsidian from the bottom up.
+    c.order = []
+    c.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Steve 8.5 90 8.5"))
+    went = crossed(c)
+    assert went["respawn"]["dimension"] == "minecraft:the_end" and went["respawn"]["sea_level"] == 0, went["respawn"]
+    chunks, kinds, seen = columns(16)
+    assert mc.BLOCK["kEndStone"] in kinds and bedrock not in kinds, kinds
+    assert seen == {"minecraft:the_end"}, seen
+    assert mc.chunk_block(chunks[(2, 0)], 10, 70, 0, min_y=0) == mc.BLOCK["kObsidian"]
+    # The world says what it has: a server that starts on it again makes the same nether.
+    with open(os.path.join(srv.world, "world.json")) as f:
+        assert json.load(f)["generator"]["nether_and_end"] is True
+
+
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123)
 def a_structure_is_in_the_world(srv):
     """A world of terrain has the structures the server makes (generate-structures, vanilla's default):
@@ -536,7 +592,10 @@ def a_village_is_in_the_world(srv):
     assert len(paths) > 100, len(paths)
     with open(os.path.join(srv.world, "world.json")) as f:
         structures = json.load(f)["generator"]["structures"]
-    assert len(structures) == 48 and {"minecraft:village_plains", "minecraft:stronghold", "minecraft:mansion"} <= set(structures), structures
+    # (All of this version's: the overworld's forty-eight, and the nether's and the end's - whose bits a world keeps
+    # with the rest, also one whose nether and end are the void.)
+    assert len(structures) == 52 and {"minecraft:village_plains", "minecraft:stronghold", "minecraft:mansion",
+                                      "minecraft:fortress", "minecraft:end_city"} <= set(structures), structures
 
 
 @test(heavy=True, level_type="minecraft:normal", level_seed=20261123, generate_structures="false")
@@ -741,14 +800,15 @@ def a_world_of_terrain_comes_back():
             meta = json.load(f)
         had = meta["generator"]["structures"]
         assert isinstance(had, list) and all(name.startswith("minecraft:") for name in had), meta["generator"]
-        meta["generator"]["structures"] = had + ["minecraft:fortress"]
+        # (Every structure of this version is made here by now: a name of none stands for one a later version brings.)
+        meta["generator"]["structures"] = had + ["minecraft:sky_castle"]
         with open(os.path.join(world, "world.json"), "w") as f:
             json.dump(meta, f)
         try:
             Server(EXE, world=world).stop()
             raise AssertionError("a world with a structure the server does not make was taken")
         except RuntimeError as e:
-            assert "the world has the structure fortress, which this server does not make" in str(e), e
+            assert "the world has the structure sky_castle, which this server does not make" in str(e), e
     finally:
         if srv:
             srv.stop()

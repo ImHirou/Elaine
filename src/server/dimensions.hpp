@@ -25,25 +25,29 @@ namespace server {
 struct DimensionRow {
     // What makes its chunks where the disk has none.
     enum Generator : u8 {
-        kWorld,    // what the world was made with (world.json): flat layers, the overworld's terrain, or nothing
-        kNothing,  // nothing (world::EmptyGenerator): the chunks an import brought, over the void
+        kWorld,  // what the world was made with (world.json): flat layers, the overworld's terrain, or nothing
+        // Its own terrain (worldgen::NoiseGenerator of `preset`) in a world that has the nether and the end
+        // (WorldInfo::nether_and_end); in one that has not, nothing (world::EmptyGenerator): the void, and over it
+        // the chunks an import brought.
+        kOwn,
     };
     std::string_view name;  // "minecraft:the_nether": ResourceKey<Level>, what a client is told
     std::string_view path;  // "the_nether": its directory under chunks/minecraft/, and vanilla's under dimensions/minecraft/
     const char* thread;     // its game's thread (15 characters at most)
     u32 type;               // reg::dimension_type
     Generator generator;
-    u16 biome;      // of a chunk its generator makes of nothing (kWorld: the world's own)
-    i32 sea_level;  // ChunkGenerator.getSeaLevel of it (kWorld: the world's own)
+    u8 preset;      // worldgen::settings::preset: the noise settings of its terrain
+    u16 biome;      // of a chunk of the void (kWorld: the world's own)
+    i32 sea_level;  // ChunkGenerator.getSeaLevel of the void there (kWorld: the world's own)
 };
 
 inline constexpr DimensionRow kDimensions[] = {
-    {"minecraft:overworld", "overworld", "tick-overworld", proto::reg::dimension_type::kOverworld, DimensionRow::kWorld, 0, 0},
-    // The nether's and the end's terrain is not made here yet (docs/conventions/world-generation.md):
-    // the sea levels are their noise settings' (data/minecraft/worldgen/noise_settings/{nether,end}.json).
-    {"minecraft:the_nether", "the_nether", "tick-the_nether", proto::reg::dimension_type::kTheNether, DimensionRow::kNothing,
+    {"minecraft:overworld", "overworld", "tick-overworld", proto::reg::dimension_type::kOverworld, DimensionRow::kWorld, 0, 0, 0},
+    // (The presets are worldgen::settings::preset's kNether and kEnd - Game's constructor looks; the sea levels
+    // of the void are their noise settings': data/minecraft/worldgen/noise_settings/{nether,end}.json.)
+    {"minecraft:the_nether", "the_nether", "tick-the_nether", proto::reg::dimension_type::kTheNether, DimensionRow::kOwn, 1,
      static_cast<u16>(proto::reg::worldgen_biome::kNetherWastes), 32},
-    {"minecraft:the_end", "the_end", "tick-the_end", proto::reg::dimension_type::kTheEnd, DimensionRow::kNothing,
+    {"minecraft:the_end", "the_end", "tick-the_end", proto::reg::dimension_type::kTheEnd, DimensionRow::kOwn, 2,
      static_cast<u16>(proto::reg::worldgen_biome::kTheEnd), 0},
 };
 inline constexpr u32 kDimensionCount = static_cast<u32>(std::size(kDimensions));

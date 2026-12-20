@@ -503,7 +503,7 @@ def areas(version: str, vanilla, game: dict, blocks: list, placeable: dict[str, 
 DONE_AREAS = [
     "Protocol 26.3", "Encryption", "Chunks & light", "World saving", "Anvil worldtype import", "Physics",
     "Entity tracking", "Inventory", "Fluids", "Game modes", "Combat", "Mob effects", "Attributes", "Day & night", "Chat",
-    "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes",
+    "Terrain generation", "Experience", "Redstone", "Health & hunger", "Enchanting", "Recipes", "Nether",
 ]
 # (title, what counts it): one of the site's lists (LISTS) or the id of an area page (AREAS, or one of the pages
 # areas() makes). How far each is, is never written by hand.
@@ -511,7 +511,7 @@ IN_PROGRESS = [
     ("Blocks", "blocks"), ("Items", "items"), ("Commands", "commands"), ("Block entities", "blockentities"),
     ("Enchantments", "enchantments"), ("Projectiles", "projectiles"), ("Weather", "weather"), ("Mobs", "mobs"),
 ]
-NEXT = ["Nether", "The End", "Vehicles", "Fishing"]
+NEXT = ["The End", "Vehicles", "Fishing"]
 LATER = [
     "Villagers & trading", "Item frames, paintings & armor stands", "Advancements & statistics",
     "Scoreboards, teams & boss bars", "World border", "Movement checks", "Whitelist & bans", "RCON", "Proxy support",
@@ -519,11 +519,15 @@ LATER = [
 ]
 # What a name of NEXT or LATER does not say by itself: shown under it on the site.
 ROADMAP_NOTES = {
+    "The End": "Its islands, cities and ships are made; the dragon and its fight are what is left.",
     "500 players in online mode": "Encryption moves off the tick thread.",
 }
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-20", "Nether", "The nether and the end are generated from the world's seed as vanilla makes them: the "
+     "nether's five biomes with fortresses, bastion remnants, fossils and ruined portals, the end's islands with their "
+     "obsidian spikes, chorus plants and end cities - ships and elytra included.", ""),
     ("2026-12-20", "Projectiles", "An ender pearl brings its thrower to where it lands from any dimension, spectators "
      "follow what they look through into the nether and the end, and a map shows its picture wherever it is "
      "carried.", "area.html?a=projectiles"),

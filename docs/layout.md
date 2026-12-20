@@ -83,6 +83,9 @@ src/worldgen/ random.* (the random sources a world is drawn from: Xoroshiro128++
               features that are a template), template_pieces.cpp (the structures whose pieces are templates: igloo, shipwrecks,
               ocean ruins, ruined portals, the woodland mansion's pieces), mansion.cpp (the mansion's plan: its grid of rooms and the
               templates a placer names for it), stronghold.cpp (strongholds: pieces drawn by weight from every door),
+              fortress.cpp (nether fortresses: a bridge's and a castle's pieces drawn by weight from every end), end_city.cpp (the
+              end city's plan: houses, towers, bridges and the ship, as a list of templates),
+              nether_feature.cpp and end_feature.cpp (the feature types only the nether's and the end's biomes place),
               monument.cpp (the ocean monument: its one piece, and the rooms kept behind it), jigsaw.cpp (jigsaw structures: JigsawPlacement - a start
               assembled of the elements of template pools - a piece's element placed, and what the terrain gives way to),
               generator.* (the world::ChunkGenerator of it: a worker's whole chunk),
