@@ -1,9 +1,10 @@
-# Dimensions (designed 2026-12-20; steps 1-6 of 9 built)
+# Dimensions (designed 2026-12-20; steps 1-7 of 9 built)
 
 The server has three dimensions - the overworld, the nether, the end: three games, each on a thread of its own,
 beside the hub. **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
 to a place that is in another dimension - **and so does an entity, and both by a portal** (step 6: the nether's,
-the end's, an end gateway). A command's reach is still `/teleport`'s alone. A
+the end's, an end gateway). **A command reaches into every dimension** (step 7): whom it names may be anywhere,
+and `execute in` makes any of the three its level. A
 player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
 have no terrain of their own - they are what an import brought, over nothing. This file is what the three are built to. Build it in the order of "The order to build it in", and
 keep the file true as the work changes it - the names of things that do not exist yet (a `Traveller` that is an
@@ -567,34 +568,54 @@ A command runs in the game of its source: a player's dimension, a command block'
 console (the hub reads the console and hands the line on). `cmd::Source` has the dimension (built:
 `Source::dimension`, `CommandSourceStack.getLevel` - the game it is read in, until an `execute in` says another).
 
-- `execute in <dimension> run ...` is the line and its source mailed to that game and run there; what it answers
-  is mailed back to whoever typed it. (Step 7. **Built with step 5**: the two parts of `/execute` there are -
-  `run`, which goes on at the root, and `in <dimension>`, which goes on at `execute` - as nodes that redirect
-  (`cmd::Registry::redirect`, `cmd::Chain`; a client is sent them as vanilla's), and `Game::run_command` does to
-  the source what each says before the command behind them runs: `CommandSourceStack.withLevel` - another
-  dimension, and where "~" is moved by what a block of the one is across in the other
-  (`dimension_type::Type::coordinate_scale`). The line is not mailed: it runs where it is typed, and of the
-  commands one acts on a source whose dimension is another - `/teleport` (`Game::reaches_across`), whose player
-  targets leave for it with an *exact* arrival (`Game::teleport_across`: `TeleportCommand.getRelatives` of
-  another dimension, the angles and the speed worked out where the player still is). Refused in words of our own,
-  before anything moves: every other command there, a selector that looks
-  around a place in the other dimension (who is there is not this game's to say), a dimension that does not
-  tick - and the parts of `/execute` that are not here (`as`, `at`, `if`, `store`...), which to a client's eye are
-  no command at all.)
+**Built** (step 7: `server/errand.hpp` says what an errand is, `server/errands.cpp` is the game's side). A line is
+run by one game, and vanilla runs it for the whole server; no game reads another's entities, so the line travels -
+as itself: every game has the same commands, reads the same line and comes to the same handler.
+
+- **The level of a command** is its source's (`cmd::Source::dimension`), which `execute in <dimension>` makes
+  another (`CommandSourceStack.withLevel`; `Game::read_line` does to the source what each part of `/execute` in
+  front of the command says, in every game alike). A line whose level is another game's is that game's to run
+  (`Errand::kRun`), which is its *coordinator* from there on - as the game a line is typed in is of every other
+  line. `/teleport` alone is run where it is typed whatever its level: it sends its targets there itself
+  (`teleport_across`, step 5).
 - **A selector reaches every dimension unless it is world-limited** (`EntitySelector.findEntities`: every level;
-  `Selector::world_limited`, which a position, a distance or a volume sets) - and so does a name, and a UUID.
-  `Game::select` finds who is here. A command whose targets may be elsewhere is held a loop: the selector is
-  asked of the other games (a limit and a sort are applied over all the answers, as `sortAndLimit` is), then each
-  game that has targets runs the same handler on its own - silently - and the game it was typed in says what
-  vanilla says of the whole: the counts added, the one name if it is one. A handler acts on targets that are here
-  and reports through `Invocation` only; it must not look a target up in the entity table to say something about
-  it.
-- Until that is built (step 7) a selector sees its own dimension, and a line that names a player who is in
-  another - by name or by UUID - is refused in words of our own (built: `Game::elsewhere`, `Commands::not_found`:
-  "That player is in another dimension, where commands do not reach yet"; `commands.md`: never half done) - this
-  file's list of differences says so. What needs no reach is whole already: `/list`, `/op` and `/deop` of one who
-  is elsewhere (the roster has the profile; the permission is a setting), `/time` of any clock, `/weather`,
-  `/setworldspawn` wherever it is typed (the world's spawn is a place in one dimension, any).
+  `Selector::world_limited`, which a position, a distance or a volume sets - then it is the source's level alone).
+  `Game::asks` says which games could have somebody a selector names: the one the roster has a named player in;
+  those with players, for `@a`; those that hold anything at all, for `@e` (every game says once a loop how many
+  entities it has - `Mail::Box::holds`, a number the others may read); the source's own game, for `@s`. None:
+  the line is this game's alone and runs in the tick it is typed, as ever - which is every line of a server
+  whose players are in one dimension and whose other dimensions hold nothing.
+- **Else the line is held** (`Game::Held`) and those games are asked whom its selectors name there (`kFind`,
+  `kFound`: `cmd::Named` - who, where, how it is turned, what it is called). The lists of all are made one in the
+  order vanilla walks them (the levels, the overworld first; players that are looked for anywhere in the order of
+  the list of who is online), then sorted and cut as one (`Game::choose`: `sortAndLimit`).
+- **The handler is run where those it is about are**: here, if they all are; else by every game that has some of
+  them (`kAct`), each on its own - `Commands::entities`, `players`, `entity` hand it the slots of those that are
+  here. Whom a command is *about* and whom it only *reads* - a teleport's destination, what somebody is turned to
+  face, who dealt a `/damage`, the names in a message - is its argument's name (`Game::selectors_of`); what is
+  read comes with the errand (`Commands::entity_read`), so a destination in a third dimension is a place like
+  any. A command that is about its own source (`execute in the_nether run kill`) and finds it elsewhere says
+  nothing and is run there (`Invocation::away`).
+- **One game says what was done** - the *voice*: the coordinator if it has targets, else the first that has.
+  `Commands::feedback` is the one way a handler says "did it to N": of one by its name, of more by their number.
+  The other games tell the voice their counts (`kActed`), and the sentence is made when all are in
+  (`Game::put_off`, `say_report`; the count is a hole in the text until then, `text::Text::kHole`). What a
+  handler says of each target by itself (`/gamemode`, `/msg`) each game says for its own.
+- **What a command answers goes to the game its source is of** (`cmd::Source::home`; `Game::relay`, `kSay`):
+  `CommandSourceStack.sendSuccess`, `sendFailure` and `sendSystemMessage` are that game's to carry out - its player
+  is told, its operators read it, the console logs it, its command block keeps it.
+- A handler acts on targets that are here and reports through `Invocation` only; it must not look a target up in
+  the entity table to say something about it, and what it writes of the command's level it reads from the source
+  (`in.source.dimension`), never from the game it happens to run in (`/spawnpoint`).
+- **Later than vanilla** (difference 5): a line that is held or sent on is answered a loop or two after it was
+  typed - and `run_command` has returned by then: a command block counts no success for it, and a chain's
+  conditional block behind it sees none.
+- What needs no reach was whole before: `/list`, `/op` and `/deop` of one who is elsewhere (the roster has the
+  profile; the permission is a setting), `/time` of any clock, `/weather`, `/setworldspawn` wherever it is typed
+  (the world's spawn is a place in one dimension, any).
+- Of `/execute` there are `in` and `run` (`cmd::Registry::redirect`, `cmd::Chain`; a client is sent them as
+  vanilla's); the parts that are not here (`as`, `at`, `if`, `store`...) are refused in words of our own, which to
+  a client's eye are no command at all.
 
 ## Plugins
 
@@ -672,8 +693,6 @@ The whole list. Each is the decision's price, not a gap to be closed later.
 6. Two containers of one loot table opened in two dimensions in the same tick draw in either order; so do two
    maps made in the same tick take their numbers.
 7. `/tick query` speaks of one dimension; a frozen server's freeze reaches the other dimensions a loop later.
-8. Until step 7: selectors do not reach other dimensions, and of the commands only `/teleport` is run for another
-   one (`execute in`): the others say that they do not reach there yet.
 
 What does not differ: everything inside one dimension, tick for tick; the packets a travelling client is sent and
 their order; every id a client is told.
@@ -786,7 +805,7 @@ ticks it, and a thread that ran several games would have to give each its own).
 
 ## The order to build it in
 
-Each step leaves the server whole and the gate green. Steps 1 to 6 are built (2026-12-20); the rest is not.
+Each step leaves the server whole and the gate green. Steps 1 to 7 are built (2026-12-20); the rest is not.
 
 1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
    before and after. Nothing else changes.
@@ -821,7 +840,8 @@ Each step leaves the server whole and the gate green. Steps 1 to 6 are built (20
    `dimension` - a new portal on ground nobody is near, back by the one that is there, a golem that has no room
    in the middle of a portal, the end's platform, the credits and back - and the blocks by `block_probe -k
    portal`. With what step 8 replaces: a pearl thrown through a gateway.)
-7. **Commands reach across**: find, act, report.
+7. **Commands reach across**: find, act, report. (Built: "Commands". `a_command_reaches_into_another_dimension`,
+   and the probe's steps.)
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn.
 9. Measure, and write the numbers here.
 

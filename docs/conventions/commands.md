@@ -5,11 +5,19 @@ vanilla's class in `net.minecraft.server.commands` (the client reads the tree to
 static function of `Game::Commands` (`server/commands.cpp`) and answers only through `Invocation::success`
 / `fail` with `Text::translatable(<vanilla's key>)`. An argument type vanilla has and this server lacks is
 a parser in `command_args.cpp` written from its class, error keys and cursors included. What a command
-cannot do yet is refused in words of our own, never half done. **A command runs in one dimension's game** and
-finds who and what is there: a player it names who is online in another dimension is refused so (`Commands::not_found`,
-which every way of naming targets ends in when it found nobody - `dimensions.md`, "Commands", until step 7), and a
-handler never looks a player up by walking `players_` to speak of the server: who is online is `players_` and
-`others_` (`/list`, `/op`). Where the order of the players shows - `/list`, a selector that is not bound to one
+cannot do yet is refused in words of our own, never half done. **A handler is run by one dimension's game on
+what is there - and a line may be run by several** (`dimensions.md`, "Commands"; `server/errands.cpp`): whom a
+selector names may be in any dimension, so a handler takes its targets only from `Commands::entities`, `players`,
+`entity`, `one_player` (those of them that are here, as slots) and `self`; reads somebody it is not about - a
+destination, what somebody is turned to face - with `Commands::entity_read` (a `cmd::Named`: where it stands, how it
+is turned, what it is called, wherever it is), and an argument that is only read is entered by its name in
+`Game::selectors_of`; says "did it to N" through `Commands::feedback(in, count, single, multiple(n), failed)` and in
+no other way (one sentence for all the games that ran the line: a sentence built by hand counts one dimension);
+asks the size of a selector's whole list, not of its own slots, where that decides what is said; and reads the
+command's level from `in.source.dimension`, never from the game it happens to run in. Its source may be of another
+game (`Game::remote`): it is answered through `Invocation` / `command_success` alone, and named by
+`Source::shown`. A handler never looks a player up by walking `players_` to speak of the server: who is online is
+`players_` and `others_` (`/list`, `/op`). Where the order of the players shows - `/list`, a selector that is not bound to one
 level (`@a`: `Game::select`) - it is `PlayerList.players`': the order they joined in, who came back from death
 last (`Player::listed_ns`, never the rows' order, which a player that leaves changes). Extend
 `tools/vanilla/command_probe.py`
@@ -18,11 +26,11 @@ with the new command's cases and compare with the vanilla server before it is ca
 **A node that goes on elsewhere** (Brigadier's `redirect`) is `Registry::alias` for another word of a command
 (`tp`) and `Registry::redirect` for a line that continues at another node: `execute run` at the root, `execute in
 <dimension>` at `execute` (`cmd::Chain` says which). What such a node does to the source is done in
-`Game::run_command`, before the command behind it runs and in the order of the line - a handler is given the nodes
-behind the last of them, and a `cmd::Source` whose `dimension` may be another than its game's. A handler that does
-nothing of its own with that is never run for it: `Game::reaches_across` lists the ones that do (`/teleport`:
-`dimensions.md`, "Commands"), and every other is refused in words of our own. The rest of `/execute` is entered
-the same way when it is built; until then `run_command` says of each part that it is not here.
+`Game::read_line`, before the command behind it runs and in the order of the line - a handler is given the nodes
+behind the last of them, and a `cmd::Source` whose `dimension` may be another than its game's: then the line is
+sent to that dimension's game and run there (`Errand::kRun`) - but for the handlers `Game::reaches_across` lists,
+which do something of their own with a level that is not theirs (`/teleport` sends its targets there). The rest of
+`/execute` is entered the same way when it is built; until then `read_line` says of each part that it is not here.
 
 The website lists which of vanilla's commands exist (`site/commands.html`, from `site/data.js`): after adding one, run
 `python3 tools/mcgen/roadmap.py`, which reads the first word of every `r.add(...)` and `r.alias(...)` in
@@ -35,5 +43,6 @@ Who runs a line is a `cmd::Source`; what it is told is `Game::command_success` /
 (`/version`). A source that is a command block (`Source::block` and where it stands)
 has what it is told written into the block's `LastOutput` (server/command_blocks.cpp); a `silent` source is told
 nothing (`CommandSource.NULL`). `Game::run_command` returns whether the line succeeded: a handler that called
-`Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that. A game rule that is a field
+`Invocation::fail` did not (vanilla's CommandSyntaxException) - a command block counts that; a line that was held
+or sent on for another dimension has not succeeded yet when it returns, and is counted as none. A game rule that is a field
 and nothing more is a row of `kBoolRules` / `kIntRules` (one handler each); a rule that does more has its own.
