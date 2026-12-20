@@ -148,7 +148,7 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
             z = std::clamp(v[2], -3.0000512E7, 3.0000512E7);
         }
     }
-    if (ents_.size() >= entity::kMaxEntities) return Used::kPass;
+    if (ents_.full()) return Used::kPass;
     std::string why;
     const u32 made = summon(type, x, y, z, tag, why, yaw);
     if (made == kNone) {

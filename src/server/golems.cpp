@@ -108,7 +108,7 @@ void Game::try_spawn_golem(BlockPos pos) {
     const auto make = [&](const Pattern& p, u32 type, i32 right, i32 down) {
         Match m;
         if (!find(p, pos, state_at, m)) return false;
-        if (ents_.size() >= entity::kMaxEntities) return true;  // (no room for one more: the blocks stay)
+        if (ents_.full()) return true;  // (no room for one more: the blocks stay)
         // spawnGolemInWorld: the blocks go, each seen to break (clearPatternBlocks); the golem stands in the
         // middle of the cell named, a twentieth of a block up; then what was around the blocks is told.
         for (i32 x = 0; x < p.width; ++x)
@@ -143,7 +143,7 @@ void Game::try_spawn_wither(BlockPos pos) {
     if (pos.y < world_.min_y() || difficulty_ == Difficulty::kPeaceful) return;
     Match m;
     if (!find(kWither, pos, [&](BlockPos p) { return state_for_client(p); }, m)) return;
-    if (ents_.size() >= entity::kMaxEntities) return;
+    if (ents_.full()) return;
     for (i32 x = 0; x < kWither.width; ++x)
         for (i32 y = 0; y < kWither.height; ++y) {
             const BlockPos at = cell(m, x, y);

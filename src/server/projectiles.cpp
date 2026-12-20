@@ -685,7 +685,7 @@ void Game::pearl_hit(u32 slot) {
         // "endermite.snapTo(owner.getX(), owner.getY(), owner.getZ(), owner.getYRot(), owner.getXRot())"
         const double x = ents_.x[owner], y = ents_.y[owner], z = ents_.z[owner];
         const float yaw = ents_.yaw[owner], pitch = ents_.pitch[owner];
-        if (ents_.size() < entity::kMaxEntities) {
+        if (!ents_.full()) {
             const u32 mite = ents_.by_slot(summon(entity_type::kEndermite, x, y, z, yaw));
             ents_.pitch[mite] = pitch;
         }

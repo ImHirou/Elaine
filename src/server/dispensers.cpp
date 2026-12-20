@@ -134,7 +134,7 @@ void Game::dispense_from(BlockState state, const BlockInfo& info, BlockPos pos) 
         // snowball, an egg; nobody's - made seven tenths of a block from the middle along the face and a tenth up
         // (DispenseConfig.DEFAULT's positionFunction), and shot that way (Projectile.spawnProjectileUsingShoot).
         // Heard as a launch (playSound: level event 1002).
-        if (ents_.size() >= entity::kMaxEntities) return level_event(kEventFail, pos, 0);
+        if (ents_.full()) return level_event(kEventFail, pos, 0);
         const double at[3] = {(pos.x + 0.5) + (0.7 * world::kStepX[facing] + 0.0),
                               (pos.y + 0.5) + (0.7 * world::kStepY[facing] + 0.1),
                               (pos.z + 0.5) + (0.7 * world::kStepZ[facing] + 0.0)};

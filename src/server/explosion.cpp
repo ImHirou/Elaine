@@ -65,7 +65,7 @@ Aabb tnt_box(const entity::Store& e, u32 row) {
 // TntBlock.prime / wasExploded: the block becomes an entity, hopping up in a random direction.
 // (The caller takes the block away.)
 void Game::prime_tnt(BlockPos pos, i32 fuse, bool sound) {
-    if (ents_.size() >= entity::kMaxEntities) return;
+    if (ents_.full()) return;
     const double x = pos.x + 0.5, y = pos.y, z = pos.z + 0.5;
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const double rot = random_double() * kTwoPi;

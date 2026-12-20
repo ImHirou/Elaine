@@ -194,7 +194,7 @@ bool Game::fudge_position(double pos[3], float old_width, float old_height, floa
 // (fudgePositionAfterSizeChange from no size at all). False: it does not, and none was made.
 bool Game::hatch_chick(double x, double y, double z, float yaw, const ItemStack& egg) {
     double pos[3] = {x, y, z};
-    if (ents_.size() >= entity::kMaxEntities) return true;  // (EntityType.create gave none: the next is tried)
+    if (ents_.full()) return true;  // (EntityType.create gave none: the next is tried)
     if (!fudge_position(pos, 0.0f, 0.0f, kChickWidth, kChickHeight)) return false;
     const u32 slot = summon(entity_type::kChicken, pos[0], pos[1], pos[2], yaw);
     const u32 row = ents_.by_slot(slot);

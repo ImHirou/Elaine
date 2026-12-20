@@ -109,7 +109,7 @@ void item_benchmarks() {
         const std::string name =
             std::string("pickup scan, 500 players ") + (crowd ? "in a crowd" : "spread out") + " + 2000 items";
         if (!selected(name.c_str())) continue;
-        entity::Store store;
+        entity::Store store{500};
         entity::Store::Moves mv;
         entity::BasicGrid<1> two;
         entity::BasicGrid<2> four;
@@ -124,7 +124,7 @@ void item_benchmarks() {
             eight.add(eight.cell_of(x), eight.cell_of(z), store.slot[e]);
             coarse.add(coarse.cell_of(x), coarse.cell_of(z), store.slot[e]);
         }
-        for (u32 i = 0; i < 500; ++i) store.create(et::kPlayer, true, Uuid{2, i}, uniform(span), 64, uniform(span), 0, 0, mv);
+        for (u32 i = 0; i < 500; ++i) store.create(et::kPlayer, true, Uuid{2, i}, uniform(span), 64, uniform(span), 0, 0, mv, i);
         bench((name + ", 2-block cells").c_str(), 1e3, "K ticks/s", [&] { g_sink = pickup_scan(store, two); });
         bench((name + ", 4-block cells").c_str(), 1e3, "K ticks/s", [&] { g_sink = pickup_scan(store, four); });
         bench((name + ", 8-block cells").c_str(), 1e3, "K ticks/s", [&] { g_sink = pickup_scan(store, eight); });

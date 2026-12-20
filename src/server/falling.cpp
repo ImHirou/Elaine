@@ -69,14 +69,14 @@ u32 Game::add_falling(Uuid uuid, BlockState state, double x, double y, double z,
 // FallingBlockEntity.fall: the block at `pos` becomes an entity in its place.
 u32 Game::fall(BlockPos pos, BlockState state) {
     // The entity table is full (vanilla's has no end): the block stays one, until it is asked again.
-    if (ents_.size() >= entity::kMaxEntities) return kNone;
+    if (ents_.full()) return kNone;
     // A block that holds water falls dry and leaves its water ("state.setValue(WATERLOGGED, false)").
     const world::BlockInfo& info = world::block_info_of(state);
     const BlockState dry = info.wet_stride && world::fluid_of(state) ? static_cast<BlockState>(state + info.wet_stride) : state;
     // Level.setBlockAndUpdate with what the block leaves, then addFreshEntity: what the block's
     // going sets off has happened by the time the entity is anybody's to see.
     set_block(pos, static_cast<BlockState>(st::fluid_legacy_of(state)));
-    if (UNLIKELY(ents_.size() >= entity::kMaxEntities)) {  // ...and what its going dropped took the last rows
+    if (UNLIKELY(ents_.full())) {  // ...and what its going dropped took the last rows
         set_block(pos, state);
         return kNone;
     }

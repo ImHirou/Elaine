@@ -7,7 +7,8 @@ Plugins will run on **LuaJIT**, on the tick thread only. Constraints this puts o
   (`entity::Columns` is that view of the entity table).
 - Entities, players and connections are referred to by generation-checked integer handles, never
   pointers that could dangle inside a script (`entity::Handle`: slot + generation in 53 bits, so it
-  survives being a Lua number).
+  survives being a Lua number; two bits of the generation name the handle's dimension,
+  `entity::handle_dimension`).
 - Hooks must cost nothing when unused: one bit test per event type before any dispatch.
 - Never call into Lua from a reactor or worker thread, and never let a Lua error unwind through C++
   frames (we compile without exceptions): every entry goes through `lua_pcall`.

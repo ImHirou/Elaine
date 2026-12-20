@@ -957,6 +957,55 @@ def server_full(srv: Server):
     b.expect_closed()
 
 
+@test(max_players=3)
+def a_player_s_id_is_its_seat(srv: Server):
+    """With three seats the players are told ids 1, 2 and 3 and a pig is 4; the second leaves, and
+    a pig summoned then is 5 - no player's id is anything else's - while the next to join is told 2
+    again and is shown to the others as 2."""
+    def settle_all(*clients: Client, ticks: int = 4) -> None:
+        """settle(), passing over the tab list that comings and goings bring."""
+        for i in range(ticks):
+            for cl in clients:
+                cl.send("ping_request", struct.pack(">q", 0x5EA700 + i))
+            for cl in clients:
+                while True:
+                    name, r = cl.recv()
+                    if name == "pong_response":
+                        assert r.i64() == 0x5EA700 + i
+                        break
+                    assert name in ("player_info_update", "player_info_remove", "system_chat"), name
+
+    a, b, c = srv.client(), srv.client(), srv.client()
+    ids = [join(cl, name)["login"]["entity_id"] for cl, name in ((a, "Alice"), (b, "Bob"), (c, "Carol"))]
+    assert ids == [1, 2, 3], ids
+    srv.console("summon pig 10.5 -60 8.5 {NoAI:1b}")
+    srv.wait_log("Summoned new Pig")
+    settle_all(a, b, c)
+    assert list(of_type(a, "kPig")) == [4], of_type(a, "kPig")
+    assert sorted(a.entities) == [2, 3, 4] and sorted(c.entities) == [1, 2, 4], (sorted(a.entities), sorted(c.entities))
+
+    b.close()
+    for _ in range(100):
+        settle_all(a, c, ticks=1)
+        if 2 not in a.entities and 2 not in c.entities:
+            break
+    else:
+        raise AssertionError("Bob never left the others' sight")
+    mark = len(srv.read_log())
+    srv.console("summon pig 6.5 -60 8.5 {NoAI:1b}")
+    srv.wait_log("Summoned new Pig", since=mark)
+    settle_all(a, c)
+    assert sorted(of_type(a, "kPig")) == [4, 5], of_type(a, "kPig")
+
+    d = srv.client()
+    assert join(d, "Dave")["login"]["entity_id"] == 2
+    settle_all(a, c, d)
+    for cl in (a, c):
+        dave = cl.entities.get(2)
+        assert dave and dave.type == mc.ENTITY_TYPE["kPlayer"] and dave.uuid == mc.offline_uuid("Dave"), dave
+    assert sorted(d.entities) == [1, 3, 4, 5], sorted(d.entities)
+
+
 @test()
 def rejects_wrong_version_and_bad_input(srv: Server):
     c = srv.client()

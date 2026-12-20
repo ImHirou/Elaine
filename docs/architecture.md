@@ -144,7 +144,10 @@ A dense index is only valid until the next create/destroy. Everything that outli
 into 53 bits (it survives being a Lua number); the **network entity id is slot + 1**, so ids stay
 one or two VarInt bytes for the whole uptime - they are in every movement packet - and "which
 entity is id N" is an array lookup. Reuse is safe because a despawn tells its viewers at once, in
-order, before the slot can be handed out again.
+order, before the slot can be handed out again. The slots below max-players are seats: a player's
+slot is the seat it was given (`entity::Seats`, the lowest free), what is not a player takes a slot
+above them, and two bits of a handle's generation name the store's dimension
+(`docs/conventions/dimensions.md`, "Ids and handles").
 
 Columns are 64-byte aligned, their capacity a multiple of 64 rows with zeros past the end, so SIMD
 loops read whole blocks. `entity::Columns` is the same data as a plain C struct: the view the

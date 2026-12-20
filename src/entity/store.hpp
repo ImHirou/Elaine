@@ -22,6 +22,12 @@
 // The network entity id is slot + 1: ids stay small (one or two VarInt bytes in every movement
 // packet, for the whole uptime) and "which entity is id N" is an array lookup.
 //
+// The slots [0, seats()) are players' SEATS (docs/conventions/dimensions.md, "Ids and handles"):
+// a player is created in the seat it was given (entity::Seats), which is its own while it is
+// online, so its id is the same in every dimension's store and no other entity a client is shown
+// has it. Everything else takes a slot from seats() up. The cost: the 127 one-byte ids are
+// players' alone, so with max-players above 127 (500 by default) no other entity has one.
+//
 // Tick thread only.
 #pragma once
 
@@ -43,10 +49,45 @@ namespace entity {
 inline constexpr u32 kNone = ~0u;
 
 // (slot, generation) in one integer that survives a trip through a Lua number (53 bits):
-// slot in the low 24 bits, generation in the 29 above. 0 is never a live handle.
+// slot in the low 24 bits, generation in the 29 above. Of those 29 the top two are the index of
+// the store's dimension and the low 27 the generation proper, which is never 0: a handle of one
+// dimension's store resolves to nothing in another's (never to whatever has that slot there),
+// and 0 is never a live handle, whatever the dimension.
 using Handle = u64;
 inline constexpr u32 kSlotBits = 24;
-inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;
+inline constexpr u32 kGenBits = 27;
+inline constexpr u32 kDimensionBits = 2;
+inline constexpr u32 kDimensions = 3;                       // what the two bits name; the fourth value is unused
+inline constexpr u32 kMaxEntities = (1u << kSlotBits) - 1;  // also the mask of a handle's slot
+inline constexpr u32 kGenMask = (1u << kGenBits) - 1;
+static_assert(kSlotBits + kGenBits + kDimensionBits <= 53 && kDimensions <= 1u << kDimensionBits);
+
+// The dimension a handle names (its store's dimension()).
+inline constexpr u32 handle_dimension(Handle h) {
+    return static_cast<u32>(h >> (kSlotBits + kGenBits)) & ((1u << kDimensionBits) - 1);
+}
+// What a slot's generation becomes when its entity goes: the next within its 27 bits, wrapping
+// past 0 to 1, the dimension's bits above kept.
+inline constexpr u32 next_generation(u32 g) {
+    const u32 low = (g + 1) & kGenMask;
+    return (g & ~kGenMask) | (low ? low : 1);
+}
+
+// Who hands out seats: a player's slot in every Store is its seat, a number below max-players
+// that is its own while it is online (see the top). The lowest free one, so that ids stay small -
+// the first 127 players have one-byte ids. The game holds it today; from step 3 of
+// docs/conventions/dimensions.md it is the hub's. A join and a leave: a cold path.
+class Seats {
+  public:
+    explicit Seats(u32 count);
+    u32 count() const { return count_; }
+    u32 take();           // the lowest free seat, kNone if every one is taken
+    void give(u32 seat);  // a seat that was taken is free again
+
+  private:
+    std::vector<u64> free_;  // bit set: the seat is free
+    u32 count_;
+};
 
 namespace flag {                                     // Store::flags
 inline constexpr u16 kOnGround = 1 << 0;             // Entity.onGround
@@ -94,7 +135,7 @@ struct Columns {
     const float *yaw, *pitch, *head_yaw;
     const u16* flags;
     const u16* type;
-    const u32* slot;
+    const u32* slot;  // a player's is its seat
 };
 
 // What a tag can say of an entity, and few entities are told (Entity.load and the classes below
@@ -160,7 +201,9 @@ class Store {
         u32 n = 0;
     };
 
-    Store();
+    // `seats`: max-players - the slots [0, seats) are players' (see the top). `dimension`: the
+    // index every handle of this store names, below kDimensions.
+    explicit Store(u32 seats = 0, u32 dimension = 0);
     ~Store();
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
@@ -168,10 +211,20 @@ class Store {
     u32 size() const { return n_; }
     u32 players() const { return players_; }
     u32 capacity() const { return cap_; }  // a multiple of 64; rows past size() are zeroed
+    u32 seats() const { return seats_; }
+    u32 dimension() const { return gen_base_ >> kGenBits; }
+    // How many more entities that are not players can be made: their slots are those from
+    // seats() up to kMaxEntities, one each. Whatever is not a player asks this before it is made
+    // (the game's "create gave none"), not size(), which counts the players - they have their seats.
+    u32 room() const { return kMaxEntities - seats_ - (n_ - players_); }
+    bool full() const { return room() == 0; }
 
     // Adds a row and returns its index: players() - 1 for a player (the row that was there, if
-    // any, moves to the end and is reported), size() - 1 for anything else.
-    u32 create(u32 type, bool player, Uuid id, double px, double py, double pz, float yaw_deg, float pitch_deg, Moves& moved);
+    // any, moves to the end and is reported), size() - 1 for anything else. A player is given its
+    // seat - below seats(), not in use - and is made in that slot; anything else is given none
+    // and must have room().
+    u32 create(u32 type, bool player, Uuid id, double px, double py, double pz, float yaw_deg, float pitch_deg, Moves& moved,
+               u32 seat = kNone);
     void destroy(u32 ei, Moves& moved);
 
     // ---- identity
@@ -199,7 +252,8 @@ class Store {
     u32 by_net_id(i32 id) const { return by_slot(static_cast<u32>(id) - 1); }
     // The row of the entity in slot `s`, kNone if the slot is free. For side tables keyed by slot.
     u32 by_slot(u32 s) const { return s < slot_dense_.size() ? slot_dense_[s] : kNone; }
-    u32 slot_count() const { return static_cast<u32>(slot_dense_.size()); }  // slots ever handed out
+    // Slots ever handed out, the seats among them: seats() at the least.
+    u32 slot_count() const { return static_cast<u32>(slot_dense_.size()); }
 
     // ---- synchronized data (SynchedEntityData): a write that changes the value marks it dirty,
     // and the tracker sends dirty values to everyone who sees the entity.
@@ -441,9 +495,11 @@ class Store {
     void clear_row(u32 i);
 
     u32 n_ = 0, players_ = 0, cap_ = 0;
+    u32 seats_;
+    u32 gen_base_;                 // the dimension's bits of every generation, and its first
     std::vector<u32> slot_dense_;  // slot -> dense index, kNone while free
-    std::vector<u32> slot_gen_;    // slot -> generation, bumped when the slot is freed
-    std::vector<u32> free_slots_;
+    std::vector<u32> slot_gen_;    // slot -> generation with the dimension's bits, bumped when the slot is freed
+    std::vector<u32> free_slots_;  // freed slots from seats_ up: a seat is never on it
     std::vector<Cold> cold_;
     std::vector<u32> cold_of_slot_, cold_free_;  // slot -> index into cold_ + 1, 0 for none
 };

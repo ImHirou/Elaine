@@ -35,9 +35,12 @@ constexpr unsigned char kSums[] = {
 u64 bits(double v) { return std::bit_cast<u64>(v); }
 
 struct World {
-    Store s;
+    Store s{4};
     Store::Moves mv;
-    u32 make(u32 type, bool player = false, Uuid id = {7, 9}) { return s.slot[s.create(type, player, id, 0, 0, 0, 0, 0, mv)]; }
+    u32 seated = 0;  // a player of a test here never leaves: each takes the next seat
+    u32 make(u32 type, bool player = false, Uuid id = {7, 9}) {
+        return s.slot[s.create(type, player, id, 0, 0, 0, 0, 0, mv, player ? seated++ : entity::kNone)];
+    }
 };
 
 // Object2ObjectOpenHashMap as its bytecode reads, with arrays as it has them: what entity::OpMap

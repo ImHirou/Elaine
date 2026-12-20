@@ -279,7 +279,7 @@ u32 Game::spawn_offspring(u32 type, double x, double y, double z, Offspring youn
 // five minutes, their love is over, hearts, and between one and seven points of experience.
 void Game::breed(MobTick& t, u32 partner) {
     const mobs::Mob& mob = t.type;
-    if (mob.offspring == mobs::kNoOffspring || ents_.size() + 2 > entity::kMaxEntities) return;  // "offspring == null"
+    if (mob.offspring == mobs::kNoOffspring || ents_.room() < 2) return;  // "offspring == null"
     const u32 partner_slot = ents_.slot[partner];
     const double x = t.self.x, y = t.self.y, z = t.self.z;
     const Offspring young = offspring_of(t.row, partner);
@@ -467,7 +467,7 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
 u32 Game::convert_mob(u32 row, u32 type, bool keep) {
     namespace cold = entity::cold;
-    if (ents_.size() >= entity::kMaxEntities) return kNone;
+    if (ents_.full()) return kNone;
     const u32 old_slot = ents_.slot[row];
     const double fall = old_slot < movers_.size() ? movers_[old_slot].body.fall_distance : 0.0;
     const bool on_ground = (ents_.flags[row] & entity::flag::kOnGround) != 0;

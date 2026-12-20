@@ -441,8 +441,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         // EntityType.loadEntityRecursive: what cannot be made of the tag is no entity - and it waits again
         EntityTag read;
         std::string why;
-        if (!parsed || !world::summonable(type) || !read_entity_tag(type, doc.root(), read, why) ||
-            ents_.size() >= entity::kMaxEntities) {
+        if (!parsed || !world::summonable(type) || !read_entity_tag(type, doc.root(), read, why) || ents_.full()) {
             LOG_DEBUG("a spawner at %d %d %d makes what this server cannot: %s", pos.x, pos.y, pos.z, why.c_str());
             spawner_delay(s, pos);
             return;

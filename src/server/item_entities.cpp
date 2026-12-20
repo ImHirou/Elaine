@@ -65,7 +65,7 @@ void Game::spawn_item(ItemStack stack, double x, double y, double z, u64 pickup_
 // (createItemStackToDrop), 10 for what a block drops (setDefaultPickUpDelay), none for what
 // falls out of a chest.
 void Game::spawn_item(ItemStack stack, double x, double y, double z, double vx, double vy, double vz, u64 pickup_delay, u64 age) {
-    if (stack.empty() || ents_.size() >= entity::kMaxEntities) return;
+    if (stack.empty() || ents_.full()) return;
     // Mth.createInsecureUUID, and the yaw the ItemEntity constructor draws: random.nextFloat() * 360.
     const Uuid uuid{(random() & ~0xF000ull) | 0x4000ull, (random() & 0x3FFFFFFFFFFFFFFFull) | 0x8000000000000000ull};
     const float yaw = static_cast<float>(random() >> 40) / static_cast<float>(1 << 24) * 360.0f;

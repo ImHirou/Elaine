@@ -35,7 +35,7 @@ namespace flag = entity::flag;
 namespace et = proto::gen::entity_type;
 
 struct Sim {
-    Store store;
+    Store store{500};  // as the default max-players: what is not a player has a two-byte id, as in the game
     Tracker tracker{store, 256};
     std::vector<std::unique_ptr<base::ByteBuf>> bufs;
     std::vector<base::ByteBuf*> outs;
@@ -47,7 +47,9 @@ struct Sim {
 
     u32 add(u32 type, bool player, double x, double z, u32 view = 10) {
         Store::Moves mv;
-        const u32 e = tracker.spawn(type, player, Uuid{1, store.size() + 1ull}, x, 64, z, 0, 0, mv);
+        // (No player leaves a Sim: the next seat is the number seated.)
+        const u32 e = tracker.spawn(type, player, Uuid{1, store.size() + 1ull}, x, 64, z, 0, 0, mv,
+                                    player ? store.players() : entity::kNone);
         if (mv.n) {  // a mob gave its row to this player
             cx.push_back(cx[mv.m[0].from]);
             cz.push_back(cz[mv.m[0].from]);
@@ -147,13 +149,14 @@ void scenario(const char* name, Sim& sim, u32 mob_every) {
 void attribute_benchmarks() {
     namespace attr = entity::attr;
     if (!selected("attributes")) return;
-    Store store;
+    Store store{64};
     Tracker tracker(store, 256);
     Store::Moves mv;
     constexpr u32 kEntities = 4096;
     std::vector<u32> slots;
     for (u32 i = 0; i < kEntities; ++i)
-        slots.push_back(store.slot[tracker.spawn(i < 64 ? et::kPlayer : et::kPig, i < 64, Uuid{7, i}, i, 64, 0, 0, 0, mv)]);
+        slots.push_back(store.slot[tracker.spawn(i < 64 ? et::kPlayer : et::kPig, i < 64, Uuid{7, i}, i, 64, 0, 0, 0, mv,
+                                                 i < 64 ? i : entity::kNone)]);
     entity::Attributes& at = store.attrs;
     u32 i = 0;
     double sum = 0;

@@ -2598,6 +2598,9 @@ class Game {
     // Every entity of the world; rows [0, players_.size()) are the players, in our order.
     entity::Store ents_;
     entity::Tracker tracker_;
+    // Which seats are taken: a player's seat is its slot in ents_, taken where its row is made
+    // (finish_join) and given back where it goes (remove_player).
+    entity::Seats seats_;
 
     // hot (SoA), index = player index = entity index
     std::vector<i32> pcx_, pcz_, pview_;  // chunk the client's view is centred on, and its radius

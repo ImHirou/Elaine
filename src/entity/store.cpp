@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "entity/store.hpp"
 
+#include <bit>
 #include <cstdlib>
 #include <cstring>
 
@@ -9,8 +10,6 @@
 namespace entity {
 
 namespace {
-constexpr u32 kGenMask = (1u << 29) - 1;
-
 template <class T>
 void regrow(T*& p, u32 used, u32 cap) {
     // 64-byte alignment and a capacity that is a multiple of 64 rows: the tracker's SIMD scans
@@ -27,7 +26,35 @@ void regrow(T*& p, u32 used, u32 cap) {
 }
 }  // namespace
 
-Store::Store() { grow(1024); }
+Seats::Seats(u32 count) : free_((count + 63) / 64, ~0ull), count_(count) {
+    if (count % 64) free_.back() = (1ull << (count % 64)) - 1;
+}
+
+u32 Seats::take() {
+    for (usize w = 0; w < free_.size(); ++w) {
+        if (!free_[w]) continue;
+        const u32 bit = static_cast<u32>(std::countr_zero(free_[w]));
+        free_[w] &= free_[w] - 1;
+        return static_cast<u32>(w) * 64 + bit;
+    }
+    return kNone;
+}
+
+void Seats::give(u32 seat) {
+    DCHECK(seat < count_ && !(free_[seat / 64] >> (seat % 64) & 1));
+    free_[seat / 64] |= 1ull << (seat % 64);
+}
+
+// The seats are slots from the start, free, and never on the free list: nothing but a player is
+// made in one.
+Store::Store(u32 seats, u32 dimension)
+    : seats_(seats),
+      gen_base_(dimension << kGenBits | 1),  // a generation is never 0: a zero handle is nobody
+      slot_dense_(seats, kNone),
+      slot_gen_(seats, gen_base_) {
+    DCHECK(seats < kMaxEntities && dimension < kDimensions);
+    grow(1024);
+}
 
 Store::~Store() {
     for (u32 i = 0; i < n_; ++i) item[i] = {};  // the one column whose values own something (a patch reference)
@@ -51,27 +78,25 @@ void Store::move_row(u32 from, u32 to, Moves& moved) {
 }
 
 u32 Store::create(u32 type_id, bool player, Uuid id, double px, double py, double pz, float yaw_deg, float pitch_deg,
-                  Moves& moved) {
-    DCHECK(type_id < proto::gen::entity_type::kCount && n_ < kMaxEntities);
+                  Moves& moved, u32 seat) {
+    DCHECK(type_id < proto::gen::entity_type::kCount);
+    DCHECK(player ? seat < seats_ && slot_dense_[seat] == kNone : seat == kNone && room() > 0);
     moved.n = 0;
     if (UNLIKELY(n_ == cap_)) grow(cap_ * 2);
-    u32 ei = n_;
+    u32 ei = n_, s = seat;
     if (player) {
         ei = players_++;
         if (ei != n_) move_row(ei, n_, moved);  // the first non-player gives up its row
-    }
-    ++n_;
-    clear_row(ei);
-
-    u32 s;
-    if (!free_slots_.empty()) {
+    } else if (!free_slots_.empty()) {
         s = free_slots_.back();
         free_slots_.pop_back();
     } else {
         s = static_cast<u32>(slot_dense_.size());
         slot_dense_.push_back(kNone);
-        slot_gen_.push_back(1);  // never 0: a zero handle is nobody
+        slot_gen_.push_back(gen_base_);
     }
+    ++n_;
+    clear_row(ei);
     slot_dense_[s] = ei;
     attrs.create(s, type_id);
 
@@ -102,9 +127,8 @@ void Store::destroy(u32 ei, Moves& moved) {
     }
     attrs.destroy(s);
     effects.destroy(s);
-    slot_gen_[s] = (slot_gen_[s] + 1) & kGenMask;
-    if (slot_gen_[s] == 0) slot_gen_[s] = 1;
-    free_slots_.push_back(s);
+    slot_gen_[s] = next_generation(slot_gen_[s]);
+    if (s >= seats_) free_slots_.push_back(s);  // a seat is the next player's to be given
 
     u32 hole = ei;
     if (ei < players_) {  // keep the player prefix dense: the last player fills the hole first

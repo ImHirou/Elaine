@@ -94,7 +94,7 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     if (!egg.ok || egg.type != ents_.type[row]) return Used::kPass;  // spawnsEntity(stack, type)
     const u8 mi = mobs::kMobOf[ents_.type[row]];
     if (mi == mobs::kNoMob || mobs::kMobs[mi].offspring == mobs::kNoOffspring) return Used::kPass;
-    if (ents_.size() >= entity::kMaxEntities) return Used::kPass;
+    if (ents_.full()) return Used::kPass;
     const Offspring young = offspring_of(row, row);
     const u32 slot = spawn_offspring(mobs::kMobs[mi].offspring, ents_.x[row], ents_.y[row], ents_.z[row], young);
     // applyComponentsFromItemStack: the stack's name. (Its custom data and a variant it names: not read here.)

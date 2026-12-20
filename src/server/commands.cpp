@@ -1430,7 +1430,7 @@ struct Game::Commands {
             nbt_value && doc.parse(nbt_value->tag, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone)
             tag = doc.root();
         if (tag) {  // SummonCommand.createEntity: the entity the tag describes, here
-            if (g.ents_.size() >= entity::kMaxEntities) return in.fail(tr("commands.summon.failed"));
+            if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
             std::string why;
             const u32 slot = g.summon(type, at[0], at[1], at[2], tag, why);
             if (slot == kNone) return in.fail(Text::literal(why + " are not supported by this server yet"));
@@ -1446,7 +1446,7 @@ struct Game::Commands {
                            .arg(tr(air).hover_entity(what.text, uuid, tr(air)).insertion(text::uuid_string(uuid))));
             return 1;
         }
-        if (g.ents_.size() >= entity::kMaxEntities) return in.fail(tr("commands.summon.failed"));
+        if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
         const u32 slot = g.summon(type, at[0], at[1], at[2]);
         g.finalize_spawn(slot);  // SummonCommand.createEntity: Mob.finalizeSpawn, for one that no tag describes
         in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));

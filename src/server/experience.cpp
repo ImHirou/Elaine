@@ -167,7 +167,7 @@ bool Game::merge_into_orb(double x, double y, double z, i32 value) {
 // drawn, with a hop of up to two fifths of a block a tick upwards and half that sideways - and
 // moved out of a block it would begin in, if there is room within a quarter of a block.
 void Game::spawn_orb(double x, double y, double z, i32 value) {
-    if (ents_.size() >= entity::kMaxEntities) return;
+    if (ents_.full()) return;
     const u64 hi = random(), lo = random();
     const float yaw = random_float() * 360.0f;
     const double vx = (random_double() * 0.2 - 0.1) * 2.0;

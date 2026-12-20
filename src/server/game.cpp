@@ -122,7 +122,9 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
                                : empty_generator_),
       world_(reg::dimension_type::kOverworld, std::string(kOverworld), generator_, s.compression_threshold, &workers,
              world.chunk_dir, s.sync_chunk_writes),
+      ents_(s.max_players, 0),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
+      seats_(s.max_players),
       files_(workers, s.sync_chunk_writes),
       rng_(base::now_ns() | 1),
       console_(console) {
@@ -522,6 +524,14 @@ void Game::admit_joining() {
 
 // `saved`: what is kept of this player from its last visit, null for a first one.
 void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, JoinInfo& j, PlayerData* saved) {
+    // A seat is free: on_join refused whoever would have made the players and those whose files are
+    // read more than max-players, and a seat is held exactly as long as a row in players_. Should
+    // that ever be untrue, it is a full server, not a crash.
+    const u32 seat = seats_.take();
+    if (UNLIKELY(seat == kNone)) {
+        refuse(ri, h, t, "The server is full!");
+        return;
+    }
     const u32 pi = static_cast<u32>(players_.size());
     players_.emplace_back();
     Player& p = players_[pi];
@@ -560,8 +570,8 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
     // in front). Whoever is near is shown it by the tracker at the end of this tick, after the
     // tab-list entry below - a client drops an add_entity for a player it has no entry for.
     entity::Store::Moves moved;
-    const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved);
-    DCHECK(ei == pi);
+    const u32 ei = tracker_.spawn(entity_type::kPlayer, true, p.uuid, x, y, z, yaw, pitch, moved, seat);
+    DCHECK(ei == pi && ents_.slot[pi] == seat);
     (void)ei;
     if (const u32 slot = ents_.slot[pi]; slot < movers_.size()) movers_[slot] = {};  // (whose slot it was is gone)
     enter_push_grid(ents_.slot[pi], x, z, entity_type::kInfo[entity_type::kPlayer].width);
@@ -644,7 +654,7 @@ void Game::finish_join(u32 ri, const InHeader& h, const net::JoinTransport& t, J
         for (PlayerData::Pearl& pearl : saved->pearls) {
             const bool there = std::any_of(shot_slots_.begin(), shot_slots_.end(),
                                            [&](u32 slot) { return ents_.uuid[ents_.by_slot(slot)] == pearl.uuid; });
-            if (there || ents_.size() >= entity::kMaxEntities) continue;
+            if (there || ents_.full()) continue;
             const u32 slot = add_shot(entity_type::kEnderPearl, pearl.uuid, pearl.pos[0], pearl.pos[1], pearl.pos[2],
                                       pearl.velocity, pearl.yaw, pearl.pitch, std::move(pearl.item), pi);
             shots_[slot].left_owner = (pearl.flags & record::kPearlLeftOwner) != 0;
@@ -922,6 +932,7 @@ void Game::remove_player(u32 pi) {
     // tab-list entry. The store fills the row with its last player, as we do with ours below.
     const u32 last = static_cast<u32>(players_.size()) - 1;
     leave_push_grid(ents_.slot[pi]);
+    seats_.give(ents_.slot[pi]);
     entity::Store::Moves moved;
     tracker_.despawn(pi, out_.data(), moved);
     DCHECK(pi == last ? (moved.n == 0 || moved.m[0].from > last) : (moved.m[0].from == last && moved.m[0].to == pi));

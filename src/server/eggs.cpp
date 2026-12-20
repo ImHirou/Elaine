@@ -98,7 +98,7 @@ void Game::tick_egg(BlockState state, const BlockInfo& info, BlockPos pos) {
         }
         play_sound(gen::sound::kBlockSnifferEggHatch, cb::Sound::kSourceBlocks, cx, cy, cz, 0.7f, pitch);
         break_block(pos, false);
-        if (ents_.size() >= entity::kMaxEntities) return;  // (EntityType.create gave none)
+        if (ents_.full()) return;  // (EntityType.create gave none)
         // "Mth.wrapDegrees(level.getRandom().nextFloat() * 360.0f)"
         float yaw = random_float() * 360.0f;
         if (yaw >= 180.0f) yaw = yaw - 360.0f;
@@ -112,7 +112,7 @@ void Game::tick_egg(BlockState state, const BlockInfo& info, BlockPos pos) {
     // spawnTadpoles: "random.nextInt(2, 6)" of them, each somewhere over the block (getRandomTadpolePositionOffset),
     // half a block down, turned any way - and never to be taken away for being far from everybody.
     const u32 count = 2 + random_int(4);
-    for (u32 i = 0; i < count && ents_.size() < entity::kMaxEntities; ++i) {
+    for (u32 i = 0; i < count && !ents_.full(); ++i) {
         const double x = pos.x + std::clamp(random_double(), 0.20000000298023224, 0.7999999970197678);
         const double z = pos.z + std::clamp(random_double(), 0.20000000298023224, 0.7999999970197678);
         const float yaw = static_cast<float>(1 + random_int(360));
@@ -140,7 +140,7 @@ void Game::tick_turtle_egg(BlockState state, BlockPos pos) {
     remove_block(pos);
     for (u32 i = 0; i < eggs_of(state, info); ++i) {
         level_event(kLevelEventDestroyBlock, pos, state);
-        if (ents_.size() >= entity::kMaxEntities) continue;
+        if (ents_.full()) continue;
         const u32 slot = summon(entity_type::kTurtle, pos.x + 0.3 + static_cast<double>(i) * 0.2, pos.y, pos.z + 0.3, 0.0f);
         set_age(ents_.by_slot(slot), kTurtleBabyAge);
     }

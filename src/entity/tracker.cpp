@@ -149,9 +149,10 @@ void Tracker::apply(const Store::Moves& moved, u32 players_before) {
     }
 }
 
-u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double z, float yaw, float pitch, Store::Moves& moved) {
+u32 Tracker::spawn(u32 type, bool player, Uuid uuid, double x, double y, double z, float yaw, float pitch, Store::Moves& moved,
+                   u32 seat) {
     const u32 players_before = s_.players();
-    const u32 e = s_.create(type, player, uuid, x, y, z, yaw, pitch, moved);
+    const u32 e = s_.create(type, player, uuid, x, y, z, yaw, pitch, moved, seat);
     u32 player_cap = player_cap_;
     while (s_.players() > player_cap) player_cap *= 2;
     reserve(s_.capacity(), player_cap);

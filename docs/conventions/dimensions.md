@@ -1,4 +1,4 @@
-# Dimensions (designed 2026-12-20, not built)
+# Dimensions (designed 2026-12-20; steps 1-2 of 9 built)
 
 Until this is built the server has one dimension, the overworld, and one tick thread, and AGENTS.md's rules are
 written for that. This file is what the three are built to. Build it in the order of "The order to build it in",
@@ -246,14 +246,16 @@ is put.
 ## Ids and handles
 
 - **A player's network id is the server's, not a dimension's.** A client is told its own id once, in `login`,
-  and keeps it through every `respawn`. The hub gives each player a **seat** - a number below `max-players`, its
-  own while it is online - and in every game's `entity::Store` the player's slot is its seat: slots below
-  `max-players` are players' in every store, and other entities take slots from there up. So the id is the same
+  and keeps it through every `respawn`. The hub gives each player a **seat** (`entity::Seats`, the lowest that is
+  free; the game holds it until step 3) - a number below `max-players`, its own while it is online - and in every
+  game's `entity::Store` the player's slot is its seat: slots below `max-players` are players' in every store, and
+  other entities take slots from there up (`Store::room()` is how many are left of those). So the id is the same
   in whichever dimension, and no other entity a client is shown can have it. (Other ids are a dimension's own: a
   client forgets every entity at `respawn`.) The cost on the wire: the 127 ids of one byte are players' alone, so
   with `max-players` above 127 (it is 500 by default) nothing that is not a player has one - where today the first
   127 slots are whoever came first. Two bytes reach to 16383, as before.
-- **A handle names its dimension**: two bits of its generation are the dimension's index. A handle that strays into
+- **A handle names its dimension**: two bits of its generation are the dimension's index (`Store::dimension()`,
+  `entity::handle_dimension`). A handle that strays into
   another game - in a `Player` that was moved, in a plugin's message - resolves to nothing there, never to
   whatever has that slot. What must outlive a crossing refers by UUID, as what is saved does; a UUID that is not
   in this dimension has no entity here (a player's name is the roster's to give).
@@ -421,9 +423,38 @@ their order; every id a client is told.
 - The gate gains a build with ThreadSanitizer for the scenarios that cross: ASan does not see a game reading
   another's memory, and that is the mistake this design makes possible.
 
+## How many dimensions
+
+Three today, and nothing but one table says so. **The dimensions are rows of one table** (`server::kDimensions`, made
+with step 4: name, dimension type, index, thread name, generator, clock) and everything that is "one for each
+dimension" is made by walking it - the games and their threads, the reactors' and the workers' ports, the mail's
+rings, the directories on disk, what `login` names. No code names the overworld, the nether or the end where it
+means "each of them"; where it means that one (the overworld ticks the game time, the end's platform), it names it
+through the table's index. A fourth dimension is then a row, its generator and whatever is its own - not a search
+through the code.
+
+What the count is bound by:
+
+- **Two bits of a handle** (`entity::handle_dimension`): four dimensions. A fifth takes a bit from the generation,
+  which is a change of one constant and of nothing that is kept on disk (a handle is never saved).
+- **The mail's rings** are one each way between any two: 12 with three games, 20 with four, 30 with five. Each
+  game reads one for every other thread in every loop, which is nothing at this size.
+- **Seats**: slots below `max-players` are players' in every store, so each dimension holds that many slots of
+  columns whether anyone is there.
+- **A thread each**: more games than cores gain nothing.
+
+So this is a design for a handful of dimensions, each with a core of its own. **Tens of worlds** (an arena for
+each match) are another shape, and it is not built here: a pool of tick threads that each run several games in
+turn, mail between games carried by the hub and not by a ring for each pair, more bits of a handle for the world,
+seats handed out per world. What stays as it is: the hub and what it owns, a connection's owner and `Route`, the
+traveller, arriving. What must not be done until then, so that the road stays open: nothing outside
+`server::Mail` knows that a ring joins two games directly (a sender names the game, never a ring), and nothing
+outside the thread's entry knows that a `Game` has a thread to itself (what is `thread_local` is so because of who
+ticks it, and a thread that ran several games would have to give each its own).
+
 ## The order to build it in
 
-Each step leaves the server whole and the gate green.
+Each step leaves the server whole and the gate green. Steps 1 and 2 are built (2026-12-20); the rest is not.
 
 1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
    before and after. Nothing else changes.
@@ -431,7 +462,8 @@ Each step leaves the server whole and the gate green.
 3. **The hub, with one game**: the reactor's ports and `Route` (a join is the first handover), the roster, the
    players' files and `world.json`, settings and the tick rate through mail, the console, conducting. Every
    scenario and every probe passes unchanged - that is the proof that the split cannot be seen.
-4. **Three games**: three threads, the workers' ports, `server::Shared`; `login` names three dimensions; the nether
+4. **Three games**: the table of dimensions ("How many dimensions") and everything made by walking it - three
+   threads, the workers' ports, `server::Shared`; `login` names three dimensions; the nether
    and the end are what an import brought, over nothing (`EmptyGenerator`), until their terrain is ported
    (`world-generation.md`). What everyone hears crosses. Nobody can cross yet.
 5. **A player crosses**: travellers, arriving - by `execute in` and `run` of `/execute` (the rest of it refused in

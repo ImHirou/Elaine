@@ -739,7 +739,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         }
         const std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
         const std::span<const u8> attributes = version >= 4 && record == kOther ? r.bytes(r.varint()) : std::span<const u8>{};
-        if (!r.ok || type >= entity_type::kCount || ents_.size() >= entity::kMaxEntities) break;
+        if (!r.ok || type >= entity_type::kCount || ents_.full()) break;
         // Numbers that are none put an entity nowhere: such a record is passed over (Entity.load
         // refuses a position that is not finite).
         if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(vx) && std::isfinite(vy) &&

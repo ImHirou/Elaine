@@ -449,9 +449,9 @@ TEST(PlayerData, AnOlderFileHasNoHealth) {
 // The attributes of a file are an entity's when they are put on one: the instances that existed,
 // the base and the modifier that were its own.
 TEST(PlayerData, ItsAttributesAreAnEntitys) {
-    entity::Store store;
+    entity::Store store{1};
     entity::Store::Moves moved;
-    const u32 slot = store.slot[store.create(proto::gen::entity_type::kPlayer, true, Uuid{1, 2}, 0, 0, 0, 0, 0, moved)];
+    const u32 slot = store.slot[store.create(proto::gen::entity_type::kPlayer, true, Uuid{1, 2}, 0, 0, 0, 0, 0, moved, 0)];
     proto::Reader r(kAttributes.data(), kAttributes.size());
     ASSERT_TRUE(store.attrs.load(slot, r));
     EXPECT_TRUE(r.done());

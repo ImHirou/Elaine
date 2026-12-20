@@ -73,8 +73,9 @@ class Tracker {
 
     // ---- lifecycle. These wrap Store::create / destroy and keep the tracker's rows in step;
     // `moved` reports the row moves for the caller's own arrays. outs[p] is the output buffer of
-    // player row p, for every p < players(), here and in tick().
-    u32 spawn(u32 type, bool player, Uuid uuid, double x, double y, double z, float yaw, float pitch, Store::Moves& moved);
+    // player row p, for every p < players(), here and in tick(). `seat`: a player's (Store::create).
+    u32 spawn(u32 type, bool player, Uuid uuid, double x, double y, double z, float yaw, float pitch, Store::Moves& moved,
+              u32 seat = kNone);
     // Tells everyone who sees the entity that it is gone (ChunkMap.removeEntity), then frees it.
     void despawn(u32 ei, base::ByteBuf* const* outs, Store::Moves& moved);
     // A player leaves the level and stays a player (it died: Entity.remove(KILLED), until

@@ -310,7 +310,7 @@ void Game::spawn_category_at(u32 category, world::Chunk& chunk, BlockPos start) 
             const float yaw = random_float() * 360.0f;
             if (nearest > far * far && !mobs::kMobs[mobs::kMobOf[type]].stays) continue;  // removeWhenFarAway
             if (!mob_may_spawn(type, SpawnReason::kNatural, xx, yy, zz)) continue;
-            if (ents_.size() >= entity::kMaxEntities) return;
+            if (ents_.full()) return;
             const u32 slot = summon(type, xx, yy, zz, yaw);
             finalize_spawn(slot, &data, SpawnReason::kNatural);
             ++cluster;
@@ -385,7 +385,7 @@ void Game::spawn_generation_mobs(world::Chunk& c) {
                     if (!check_spawn_rules(type, SpawnReason::kChunkGeneration, {floor_i(fx), pos.y, floor_i(fz)})) continue;
                     const float yaw = random.next_float() * 360.0f;
                     if (mob_may_spawn(type, SpawnReason::kChunkGeneration, fx, fy, fz)) {
-                        if (natural(type) && ents_.size() < entity::kMaxEntities)
+                        if (natural(type) && !ents_.full())
                             finalize_spawn(summon(type, fx, fy, fz, yaw), &data, SpawnReason::kChunkGeneration);
                         made = true;
                     }

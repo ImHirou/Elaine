@@ -270,8 +270,12 @@ struct Client {
 // The part of server::Game that owns players: one output buffer and one client per player row,
 // kept in step with the store's row moves.
 struct World {
-    Store store;
+    // Seats for the most players a test here has (151), as the game's max-players: what is not a
+    // player has an id above them.
+    static constexpr u32 kSeats = 160;
+    Store store{kSeats};
     Tracker tracker;
+    entity::Seats seats{kSeats};
     std::vector<std::unique_ptr<base::ByteBuf>> bufs;
     std::vector<base::ByteBuf*> outs;
     std::vector<std::unique_ptr<Client>> clients;
@@ -285,7 +289,9 @@ struct World {
 
     u32 add_player(double x, double y, double z, u32 view_chunks) {
         Store::Moves mv;
-        const u32 p = tracker.spawn(et::kPlayer, true, Uuid{7, next_uuid++}, x, y, z, 0, 0, mv);
+        const u32 seat = seats.take();
+        EXPECT_NE(seat, entity::kNone);
+        const u32 p = tracker.spawn(et::kPlayer, true, Uuid{7, next_uuid++}, x, y, z, 0, 0, mv, seat);
         EXPECT_EQ(p, bufs.size());
         bufs.push_back(std::make_unique<base::ByteBuf>(1024));
         outs.push_back(bufs.back().get());
@@ -302,6 +308,7 @@ struct World {
     }
     void remove(u32 e) {
         const u32 players = store.players();
+        if (e < players) seats.give(store.slot[e]);  // as Game::remove_player
         Store::Moves mv;
         tracker.despawn(e, outs.data(), mv);
         if (e < players) {  // as Game::remove_player: the last player takes the row
@@ -361,7 +368,7 @@ constexpr u32 kHealth = ed::living_entity::kHealth, kFlags = ed::entity::kShared
 // ---------------------------------------------------------------------------- store
 
 TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
-    Store s;
+    Store s{4};  // seats 0..3: what is not a player has a slot from 4 up
     Store::Moves mv;
     const u32 m0 = s.create(et::kPig, false, Uuid{0, 1}, 1, 0, 0, 0, 0, mv);
     const u32 m1 = s.create(et::kCow, false, Uuid{0, 2}, 2, 0, 0, 0, 0, mv);
@@ -371,7 +378,7 @@ TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
     const entity::Handle pig = s.handle(m0), cow = s.handle(m1);
 
     // A player takes row 0; the pig that was there goes to the end.
-    const u32 p0 = s.create(et::kPlayer, true, Uuid{0, 3}, 3, 0, 0, 0, 0, mv);
+    const u32 p0 = s.create(et::kPlayer, true, Uuid{0, 3}, 3, 0, 0, 0, 0, mv, 2);
     EXPECT_EQ(p0, 0u);
     ASSERT_EQ(mv.n, 1u);
     EXPECT_EQ(mv.m[0].from, 0u);
@@ -382,17 +389,21 @@ TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
     EXPECT_EQ(s.resolve(cow), 1u);
     EXPECT_EQ(s.x[s.resolve(pig)], 1.0);
     EXPECT_EQ(s.type[s.resolve(cow)], et::kCow);
-    const u32 p1 = s.create(et::kPlayer, true, Uuid{0, 4}, 4, 0, 0, 0, 0, mv);
+    const u32 p1 = s.create(et::kPlayer, true, Uuid{0, 4}, 4, 0, 0, 0, 0, mv, 3);
     EXPECT_EQ(p1, 1u);
     EXPECT_EQ(s.resolve(cow), 3u);
     const entity::Handle h0 = s.handle(p0), h1 = s.handle(p1);
 
-    // Network ids are slot + 1, in creation order here, and find their rows wherever those went.
-    EXPECT_EQ(s.net_id(s.resolve(pig)), 1);
+    // Network ids are slot + 1 - a player's its seat's, the others' from the seats up in creation
+    // order - and find their rows wherever those went.
+    EXPECT_EQ(s.net_id(s.resolve(pig)), 5);
+    EXPECT_EQ(s.net_id(s.resolve(cow)), 6);
     EXPECT_EQ(s.net_id(p0), 3);
-    EXPECT_EQ(s.by_net_id(1), s.resolve(pig));
+    EXPECT_EQ(s.net_id(p1), 4);
+    EXPECT_EQ(s.by_net_id(5), s.resolve(pig));
     EXPECT_EQ(s.by_net_id(4), p1);
-    EXPECT_EQ(s.by_net_id(5), entity::kNone);
+    EXPECT_EQ(s.by_net_id(1), entity::kNone);  // a seat nobody sits in
+    EXPECT_EQ(s.by_net_id(7), entity::kNone);
     EXPECT_EQ(s.by_net_id(0), entity::kNone);
 
     // Removing the first player: the last player fills its row, the last entity fills that one.
@@ -411,30 +422,147 @@ TEST(EntityStore, PlayersStayInFrontAndMovesAreReported) {
     EXPECT_EQ(s.resolve(pig), 2u);
     EXPECT_EQ(s.by_net_id(3), entity::kNone);
 
-    // The freed slot is reused, under a new generation: the old handle stays dead.
+    // The freed seat is no slot for anything else: a zombie gets the next slot above the seats...
     const u32 m2 = s.create(et::kZombie, false, Uuid{0, 5}, 5, 0, 0, 0, 0, mv);
-    EXPECT_EQ(s.net_id(m2), 3);
-    EXPECT_NE(s.handle(m2), h0);
+    EXPECT_EQ(s.net_id(m2), 7);
+    EXPECT_EQ(s.by_net_id(3), entity::kNone);
+    // ...and the next player seated there has the id again, under a new generation: the old handle stays dead.
+    const u32 p2 = s.create(et::kPlayer, true, Uuid{0, 6}, 6, 0, 0, 0, 0, mv, 2);
+    EXPECT_EQ(s.net_id(p2), 3);
+    EXPECT_NE(s.handle(p2), h0);
     EXPECT_EQ(s.resolve(h0), entity::kNone);
+    EXPECT_EQ(s.resolve(s.handle(p2)), p2);
     EXPECT_EQ(s.resolve(s.handle(m2)), m2);
     EXPECT_EQ(s.resolve(0), entity::kNone);
     EXPECT_LT(s.handle(m2), 1ull << 53) << "a handle must survive being a Lua number";
 
+    // A non-player's freed slot is the next non-player's, as ever.
+    const entity::Handle zombie = s.handle(m2);
+    s.destroy(m2, mv);
+    const u32 m3 = s.create(et::kSheep, false, Uuid{0, 7}, 7, 0, 0, 0, 0, mv);
+    EXPECT_EQ(s.net_id(m3), 7);
+    EXPECT_NE(s.handle(m3), zombie);
+    EXPECT_EQ(s.resolve(zombie), entity::kNone);
+
     // Type facts land in the flags.
-    EXPECT_TRUE(s.flags[m2] & flag::kLiving);
-    EXPECT_TRUE(s.flags[m2] & flag::kTrackDeltas);
+    EXPECT_TRUE(s.flags[m3] & flag::kLiving);
+    EXPECT_TRUE(s.flags[m3] & flag::kTrackDeltas);
     EXPECT_FALSE(s.flags[0] & flag::kTrackDeltas);  // the player
     const u32 item = s.create(et::kItem, false, Uuid{0, 6}, 0, 0, 0, 0, 0, mv);
     EXPECT_FALSE(s.flags[item] & flag::kLiving);
 }
 
+TEST(EntityStore, TheSlotsBelowTheSeatsArePlayers) {
+    Store s{3};
+    Store::Moves mv;
+    EXPECT_EQ(s.seats(), 3u);
+    EXPECT_EQ(s.slot_count(), 3u);  // the seats are slots from the start, free
+    for (u32 seat = 0; seat < 3; ++seat) EXPECT_EQ(s.by_slot(seat), entity::kNone);
+    const u32 pig = s.create(et::kPig, false, Uuid{1, 1}, 0, 0, 0, 0, 0, mv);
+    EXPECT_EQ(s.slot[pig], 3u);
+    EXPECT_EQ(s.net_id(pig), 4);
+    // A player is made in the seat it is given, whichever that is and in whatever order.
+    const u32 a = s.create(et::kPlayer, true, Uuid{1, 2}, 0, 0, 0, 0, 0, mv, 1);
+    EXPECT_EQ(s.slot[a], 1u);
+    EXPECT_EQ(s.net_id(a), 2);
+    const u32 b = s.create(et::kPlayer, true, Uuid{1, 3}, 0, 0, 0, 0, 0, mv, 0);
+    EXPECT_EQ(s.slot[b], 0u);
+    EXPECT_EQ(s.net_id(b), 1);
+    EXPECT_EQ(s.by_net_id(1), b);
+    EXPECT_EQ(s.slot_count(), 4u);
+}
+
+TEST(EntityStore, SeatsGiveTheLowestFree) {
+    entity::Seats seats{130};  // three words, the last with two seats
+    EXPECT_EQ(seats.count(), 130u);
+    for (u32 i = 0; i < 130; ++i) ASSERT_EQ(seats.take(), i);
+    EXPECT_EQ(seats.take(), entity::kNone);  // full: the bits past the last seat are no seats
+    seats.give(70);
+    seats.give(3);
+    seats.give(129);
+    EXPECT_EQ(seats.take(), 3u);
+    EXPECT_EQ(seats.take(), 70u);
+    EXPECT_EQ(seats.take(), 129u);
+    EXPECT_EQ(seats.take(), entity::kNone);
+    entity::Seats none{0};
+    EXPECT_EQ(none.take(), entity::kNone);
+    entity::Seats word{64};
+    for (u32 i = 0; i < 64; ++i) ASSERT_EQ(word.take(), i);
+    EXPECT_EQ(word.take(), entity::kNone);
+}
+
+TEST(EntityStore, RoomIsWhatIsLeftAboveTheSeats) {
+    // (Not tried at the edge itself: that is sixteen million rows. What is counted is.)
+    Store s{500};
+    Store::Moves mv;
+    EXPECT_EQ(s.room(), entity::kMaxEntities - 500);
+    EXPECT_FALSE(s.full());
+    const entity::Handle pig = s.handle(s.create(et::kPig, false, Uuid{2, 1}, 0, 0, 0, 0, 0, mv));
+    EXPECT_EQ(s.room(), entity::kMaxEntities - 501);
+    // A player takes no room: its seat is its own.
+    const u32 player = s.create(et::kPlayer, true, Uuid{2, 2}, 0, 0, 0, 0, 0, mv, 0);
+    EXPECT_EQ(s.room(), entity::kMaxEntities - 501);
+    s.destroy(s.resolve(pig), mv);
+    EXPECT_EQ(s.room(), entity::kMaxEntities - 500);
+    s.destroy(player, mv);
+    EXPECT_EQ(s.room(), entity::kMaxEntities - 500);
+    Store seatless;
+    EXPECT_EQ(seatless.room(), entity::kMaxEntities);
+}
+
+TEST(EntityStore, AHandleNamesItsDimension) {
+    Store overworld{2, 0}, nether{2, 1}, end{2, 2};
+    Store::Moves mv;
+    EXPECT_EQ(nether.dimension(), 1u);
+    const entity::Handle pig0 = overworld.handle(overworld.create(et::kPig, false, Uuid{3, 1}, 0, 0, 0, 0, 0, mv));
+    const entity::Handle pig1 = nether.handle(nether.create(et::kPig, false, Uuid{3, 2}, 0, 0, 0, 0, 0, mv));
+    const entity::Handle player2 = end.handle(end.create(et::kPlayer, true, Uuid{3, 3}, 0, 0, 0, 0, 0, mv, 1));
+    const entity::Handle player0 = overworld.handle(overworld.create(et::kPlayer, true, Uuid{3, 4}, 0, 0, 0, 0, 0, mv, 1));
+    // The same slot at the same generation in each: only the dimension tells the handles apart.
+    constexpr u64 kBelowDimension = (1ull << (entity::kSlotBits + entity::kGenBits)) - 1;
+    ASSERT_EQ(pig0 & kBelowDimension, pig1 & kBelowDimension);
+    ASSERT_EQ(player2 & kBelowDimension, player0 & kBelowDimension);
+    EXPECT_NE(pig0, pig1);
+    EXPECT_EQ(overworld.resolve(pig1), entity::kNone);
+    EXPECT_EQ(nether.resolve(pig0), entity::kNone);
+    EXPECT_EQ(overworld.resolve(player2), entity::kNone);
+    EXPECT_EQ(end.resolve(player0), entity::kNone);
+    EXPECT_NE(nether.resolve(pig1), entity::kNone);
+    EXPECT_NE(overworld.resolve(pig0), entity::kNone);
+    EXPECT_EQ(entity::handle_dimension(pig0), 0u);
+    EXPECT_EQ(entity::handle_dimension(pig1), 1u);
+    EXPECT_EQ(entity::handle_dimension(player2), 2u);
+    EXPECT_LT(player2, 1ull << 53) << "a handle must survive being a Lua number";
+    // ...and the dimension stays through the generations.
+    end.destroy(end.resolve(player2), mv);
+    const entity::Handle again = end.handle(end.create(et::kPlayer, true, Uuid{3, 5}, 0, 0, 0, 0, 0, mv, 1));
+    EXPECT_NE(again, player2);
+    EXPECT_EQ(entity::handle_dimension(again), 2u);
+    EXPECT_EQ(end.resolve(player2), entity::kNone);
+}
+
+TEST(EntityStore, AGenerationWrapsWithinItsBits) {
+    // The bump destroy() makes (2^27 creations of one slot would be too slow to try).
+    using entity::kGenMask;
+    using entity::next_generation;
+    const u32 dim2 = 2u << entity::kGenBits;
+    EXPECT_EQ(next_generation(1), 2u);
+    EXPECT_EQ(next_generation(dim2 | 1), dim2 | 2);
+    EXPECT_EQ(next_generation(kGenMask), 1u);                // past the last, never 0
+    EXPECT_EQ(next_generation(dim2 | kGenMask), dim2 | 1u);  // and the dimension's bits untouched
+    EXPECT_EQ(next_generation((1u << entity::kGenBits) | kGenMask), (1u << entity::kGenBits) | 1u);
+}
+
 TEST(EntityStore, GrowsAndKeepsEverything) {
-    Store s;
+    constexpr u32 kSeats = 5000 / 7 + 1;
+    Store s{kSeats};
+    entity::Seats seats{kSeats};
     Store::Moves mv;
     std::vector<entity::Handle> handles;
     for (u32 i = 0; i < 5000; ++i) {
         const bool player = i % 7 == 0;
-        const u32 e = s.create(player ? et::kPlayer : et::kPig, player, Uuid{1, i}, i, -static_cast<double>(i), 0.5, 0, 0, mv);
+        const u32 e = s.create(player ? et::kPlayer : et::kPig, player, Uuid{1, i}, i, -static_cast<double>(i), 0.5, 0, 0, mv,
+                               player ? seats.take() : entity::kNone);
         handles.push_back(s.handle(e));
     }
     EXPECT_EQ(s.capacity() % 64, 0u);
@@ -450,6 +578,7 @@ TEST(EntityStore, GrowsAndKeepsEverything) {
     while (s.size() > 100) {
         const u32 e = rng() % s.size();
         const entity::Handle h = s.handle(e);
+        if (e < s.players()) seats.give(s.slot[e]);
         s.destroy(e, mv);
         EXPECT_EQ(s.resolve(h), entity::kNone);
     }

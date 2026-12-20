@@ -76,7 +76,7 @@ Game::Used Game::use_statue(u32 pi, BlockPos pos, BlockState state, const ItemSt
         // CopperGolemStatueBlockEntity.removeStatue: a golem named as the statue was, in the middle of the block, turned
         // as the statue stood (Direction.toYRot) - and heard (CopperGolem.playSpawnSound). EntityType.create may give none.
         u32 golem = kNone;
-        if (ents_.size() < entity::kMaxEntities) {
+        if (!ents_.full()) {
             static constexpr float kYaw[4] = {180.0f, 0.0f, 90.0f, 270.0f};  // north, south, west, east
             const float yaw = kYaw[statue_facing(state, info) - world::kNorth];
             const double x = pos.x + 0.5, y = pos.y, z = pos.z + 0.5;
@@ -171,7 +171,7 @@ void Game::tick_dried_ghast(BlockState state, BlockPos pos) {
         return;
     }
     remove_block(pos);
-    if (ents_.size() >= entity::kMaxEntities) return;                // (EntityType.create gave none)
+    if (ents_.full()) return;                                        // (EntityType.create gave none)
     static constexpr float kYaw[4] = {180.0f, 0.0f, 90.0f, -90.0f};  // Direction.getYRot: north, south, west, east
     const u32 slot =
         summon(entity_type::kHappyGhast, pos.x + 0.5, pos.y, pos.z + 0.5, kYaw[ghast_facing(state, info) - world::kNorth]);
