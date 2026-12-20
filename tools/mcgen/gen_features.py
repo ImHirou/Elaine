@@ -52,12 +52,14 @@ PORTED_FEATURES = {
     "speleothem": "kSpeleothem", "speleothem_cluster": "kSpeleothemCluster", "large_dripstone": "kLargeDripstone", "geode": "kGeode",
     "multiface_growth": "kMultifaceGrowth", "sculk_patch": "kSculkPatch", "monster_room": "kMonsterRoom",
     "template": "kTemplate", "fossil": "kFossil", "block_pile": "kBlockPile", "huge_fungus": "kHugeFungus",
+    # The nether's.
+    "delta_feature": "kDelta", "netherrack_replace_blobs": "kReplaceBlobs", "scattered_ore": "kScatteredOre",
+    "random_neighbor_spread": "kNeighborSpread", "single_block_pillar": "kPillar", "projected_random_patchy_square": "kPatchySquare",
+    "stepped_column_cluster": "kColumnCluster",
 }
 # ...and the types that wait for theirs: none of the overworld's now; the nether's, then the end's. A type
 # in neither list stops the run.
 UNPORTED_FEATURES: set[str] = {
-    "delta_feature", "netherrack_replace_blobs", "projected_random_patchy_square", "random_neighbor_spread", "scattered_ore",
-    "single_block_pillar", "stepped_column_cluster",
     "chorus_plant", "end_gateway", "end_island", "end_platform", "end_spike",
 }
 # BlockStateProvider types that wait for theirs: none of the overworld's now.
@@ -228,6 +230,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         self.predicates, self.predicate_lists = Pool(), Pool()
         self.doubles = Pool()
         self.fixed_positions = Pool()
+        self.deltas, self.spreads, self.pillars, self.patchy_squares, self.column_clusters = Pool(), Pool(), Pool(), Pool(), Pool()
         self.modifiers = Pool()
         self.features, self.chances, self.placed_lists, self.weighted = Pool(), Pool(), Pool(), Pool()
         self.rules, self.rule_lists = Pool(), Pool()
@@ -248,6 +251,9 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         self.fungi: list = []
         import gamedata
         self.classes = {b["name"]: b["class"] for b in gamedata.load(version, "blocks")["blocks"]}   # a block's class and what it extends
+        self.fire_odds = next(b for b in gamedata.load(version, "blocks")["blocks"] if b["name"] == "minecraft:fire")["fields"]["igniteOdds"]
+        if not self.fire_odds or any(v <= 0 for v in self.fire_odds.values()):
+            die("gen_features: FireBlock.igniteOdds is not a map of blocks that burn")
         self.by_state = {}                          # state id -> (block name, properties)
         for name, block in blocks.blocks.items():
             for state in block["states"]:
@@ -350,7 +356,7 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
     def anchor(self, value) -> tuple[str, int]:
         """A VerticalAnchor: (how, by how much) - a height only in a world (VerticalAnchor.resolveY), and a
         feature is not one world's: the nether's lava springs are the overworld's."""
-        hows = {"absolute": "kAbsolute", "above_bottom": "kAboveBottom", "below_top": "kBelowTop"}
+        hows = {"absolute": "kAbsolute", "above_bottom": "kAboveBottom", "below_top": "kBelowTop", "relative_to_sea_level": "kSeaLevel"}
         if isinstance(value, dict) and len(value) == 1:
             (how, n), = value.items()
             if how in hows and isinstance(n, int):
@@ -432,6 +438,12 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
             self.need(kind, value, {"min", "max", "match"})
             inner = self._predicate(value["match"])
             return ("row", ("kVolume", self.offset({"offset": value["min"]}), self._row(inner), 0, self.offset({"offset": value["max"]})), self._ported(inner))
+        if kind == "height_range":
+            # HeightRangePredicate: the block's own height, between two anchors of the world it is asked in.
+            self.need(kind, value, {"min_inclusive", "max_inclusive"})
+            (min_how, low), (max_how, high) = self.anchor(value["min_inclusive"]), self.anchor(value["max_inclusive"])
+            hows = ["kAbsolute", "kAboveBottom", "kBelowTop", "kSeaLevel"]
+            return ("row", ("kHeightRange", (0, 0, 0), low & 0xFFFFFFFF, high & 0xFFFFFFFF, (hows.index(min_how), hows.index(max_how), 0)), True)
         if kind == "would_survive":
             self.need(kind, value, {"state"}, {"offset"})
             rule, ported = self.survive_rule(self.blocks.state(value["state"]))
@@ -502,6 +514,15 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
         if cls == "MushroomBlock":
             return ("kMushroom", named(sets.block_tag("minecraft:overrides_mushroom_light_requirement"), "a mushroom needs no dark on"),
                     named(sets.facts["solid_render"], "of whole blocks that let no light through"), 0), True
+        if cls == "FireBlock":
+            # FireBlock.canSurvive: on a face that holds it, or beside what burns (canBurn: a block of igniteOdds,
+            # in a state that is not waterlogged).
+            burns = 0
+            for block in self.fire_odds:
+                for s in self.blocks.blocks[block]["states"]:
+                    if s.get("properties", {}).get("waterlogged") != "true":
+                        burns |= 1 << s["id"]
+            return ("kFire", sets.keep(sets.facts["sturdy_up"], "kSetSturdy up"), named(burns, "a fire takes to"), 0), True
         return ("kUnported", 0, 0, 0), False
 
     def double_plant(self, state: int) -> tuple[int, int, int, int]:
@@ -977,6 +998,57 @@ class FeatureTables(TreeTables, CaveTables, TemplateTables):
                     self.predicate(value["can_replace_with_air_or_fluid"]), self.predicate(value["can_replace_with_barrier"])]
             parts = parts and all(has for _, has in made)
             row = ("kLake", self.lakes.run([tuple(at for at, _ in made)]), 0, 0)
+        elif kind == "delta_feature":
+            self.need(kind, value, {"contents", "rim", "size", "rim_size"})
+            row = ("kDelta", self.deltas.run([(self.blocks.state(value["contents"]), self.blocks.state(value["rim"]),
+                                               self.int_provider(value["size"]), self.int_provider(value["rim_size"]))]), 0, 0)
+        elif kind == "netherrack_replace_blobs":
+            self.need(kind, value, {"target", "state", "radius"})
+            row = ("kReplaceBlobs", self.blocks.state(value["target"]), self.blocks.state(value["state"]), self.int_provider(value["radius"]))
+        elif kind == "scattered_ore":
+            self.need(kind, value, {"targets", "size", "discard_chance_on_air_exposure"})
+            targets = []
+            for target in value["targets"]:
+                if set(target) != {"target", "state"}:
+                    die(f"gen_features: one of an ore's targets written as {canon(target)[:200]}")
+                targets.append((self.rule(target["target"]), self.blocks.state(target["state"])))
+            row = ("kScatteredOre", self.ores.run([(value["size"], float(value["discard_chance_on_air_exposure"]), self.ore_targets.run(targets), len(targets))]), 0, 0)
+        elif kind == "random_neighbor_spread":
+            self.need(kind, value, {"block", "accepted_neighbors", "can_replace", "attempts", "xz_offset", "y_offset"})
+            provider, has = self.provider(value["block"])
+            replace, has_replace = self.predicate(value["can_replace"])
+            parts = parts and has and has_replace
+            neighbors = self.sets.keep(self.sets.blocks_in(value["accepted_neighbors"]), {"type": "minecraft:matching_blocks", "blocks": value["accepted_neighbors"]})
+            row = ("kNeighborSpread", self.spreads.run([(provider, neighbors, replace, self.int_provider(value["attempts"]),
+                                                         self.int_provider(value["xz_offset"]), self.int_provider(value["y_offset"]))]), 0, 0)
+        elif kind == "single_block_pillar":
+            self.need(kind, value, {"block", "direction"}, {"can_replace", "chance_to_continue", "cap_feature"})
+            provider, has = self.provider(value["block"])
+            replace, has_replace = self.predicate(value.get("can_replace", {"type": "minecraft:true"}))
+            parts = parts and has and has_replace
+            if value["direction"] not in ("up", "down"):
+                die(f"gen_features: a pillar to the {value['direction']}")
+            cap = 0   # (one more than the row of the placed feature that caps it)
+            if "cap_feature" in value:
+                cap = self.placed_ref(value["cap_feature"]) + 1
+                uses = [cap - 1]
+            row = ("kPillar", self.pillars.run([(provider, replace, int(value["direction"] == "up"), cfloat32(value.get("chance_to_continue", 1.0)), cap)]), 0, 0)
+        elif kind == "projected_random_patchy_square":
+            self.need(kind, value, {"block", "project_through", "size", "max_projection_height"})
+            provider, has = self.provider(value["block"])
+            through, has_through = self.predicate(value["project_through"])
+            parts = parts and has and has_through
+            row = ("kPatchySquare", self.patchy_squares.run([(provider, through, self.int_provider(value["size"]), value["max_projection_height"])]), 0, 0)
+        elif kind == "stepped_column_cluster":
+            self.need(kind, value, {"block", "continue_through", "can_replace", "cannot_place_on", "cluster_reach", "column_count", "column_reach", "height"})
+            provider, has = self.provider(value["block"])
+            through, has_through = self.predicate(value["continue_through"])
+            replace, has_replace = self.predicate(value["can_replace"])
+            parts = parts and has and has_through and has_replace
+            on = self.sets.keep(self.sets.blocks_in(value["cannot_place_on"]), {"type": "minecraft:matching_blocks", "blocks": value["cannot_place_on"]})
+            row = ("kColumnCluster", self.column_clusters.run([(provider, through, replace, on, self.int_provider(value["cluster_reach"]),
+                                                                self.int_provider(value["column_count"]), self.int_provider(value["column_reach"]),
+                                                                self.int_provider(value["height"]))]), 0, 0)
         elif kind in ("blue_ice", "freeze_top_layer"):
             self.need(kind, value, set())
             row = (PORTED_FEATURES[kind], 0, 0, 0)
@@ -1230,6 +1302,53 @@ def meal_features(t, version: str, vanilla) -> dict:
     return {"blocks": sorted(of_block), "flat": flat, "biomes": biomes, "grass": grass, "nylium": nylium}
 
 
+def cfloat32(x: float) -> str:
+    """A float as C++ reads it back to the bit."""
+    return struct.unpack("<f", struct.pack("<f", x))[0].hex() + "f"
+
+
+def emit_nether(t) -> str:
+    """The features only the nether has (src/worldgen/nether_feature.cpp): their rows."""
+    table = lambda kind, name, rows: (f"inline constexpr {kind} {name}[{max(1, len(rows))}] = {{"
+                                      + ", ".join("{" + ", ".join(map(str, row)) + "}" for row in rows) + "};\n")
+    return """
+// DeltaFeature: a pool of `contents` with a rim around it, each as wide as its numbers (kInts) say.
+struct Delta {
+    u16 contents, rim;
+    u16 size, rim_size;
+};
+// RandomNeighborSpreadFeature: a block of what the provider says, and so many attempts around it at a
+// place the predicate lets go that has exactly one neighbour of the set.
+struct NeighborSpread {
+    u16 provider, accepted_neighbors, can_replace;  // kProviders, a state set, kPredicates
+    u16 attempts, xz_offset, y_offset;              // kInts
+};
+// SingleBlockPillarFeature: blocks of the provider's up or down while the predicate lets go and a
+// draw is under the chance; then the placed feature `cap` - 1 where it ended, if any.
+struct Pillar {
+    u16 provider, can_replace;
+    bool up;
+    float chance_to_continue;
+    u16 cap;
+};
+// ProjectedRandomPatchySquare: a square of so many blocks each way, thinner towards its corners, each
+// block let down through what the predicate holds for by at most so many.
+struct PatchySquare {
+    u16 provider, project_through;
+    u16 size;  // kInts
+    i32 max_projection_height;
+};
+// SteppedColumnClusterFeature: columns around a place, lower the farther from it.
+struct ColumnCluster {
+    u16 provider, continue_through, can_replace;  // kProviders, kPredicates, kPredicates
+    u16 cannot_place_on;                          // a state set
+    u16 cluster_reach, column_count, column_reach, height;  // kInts
+};
+""" + table("Delta", "kDeltas", t.deltas.rows) + table("NeighborSpread", "kNeighborSpreads", t.spreads.rows) \
+        + table("Pillar", "kPillars", [(a, b, "true" if up else "false", chance, cap) for a, b, up, chance, cap in t.pillars.rows]) \
+        + table("PatchySquare", "kPatchySquares", t.patchy_squares.rows) + table("ColumnCluster", "kColumnClusters", t.column_clusters.rows)
+
+
 def emit(hdr: str, version: str, vanilla, blocks, presets: list, pieces: dict) -> dict:
     """`pieces`: what the structures that are made by code need of these tables (gen_structures.needs) - the
     templates they place, by name, and the processors their classes build, each list under a name."""
@@ -1287,7 +1406,7 @@ struct Entry {  // of a weighted list: a row of the table it is a list of
 // bottom of the world's noise, or below its top (WorldGenerationContext: getMinGenY, getGenDepth),
 // which is another height in the nether than in the overworld.
 enum class HeightOp : u8 { kConstant, kUniform, kTrapezoid, kBiasedToBottom, kVeryBiasedToBottom, kWeightedList };
-enum class Anchor : u8 { kAbsolute, kAboveBottom, kBelowTop };
+enum class Anchor : u8 { kAbsolute, kAboveBottom, kBelowTop, kSeaLevel };  // (kSeaLevel: so far above the generator's sea)
 struct Height {
     HeightOp op;
     i32 min, max, inner;
@@ -1298,7 +1417,8 @@ struct Height {
 // kAllOf, kAnyOf: kPredicateLists[a .. a + b), asked in that order. kInsideWorld: the offset is
 // within the world's height. kVolume: kPredicates[a] of every block from the offset to `to`.
 // kWouldSurvive: a block state could stand at the offset - by kSurvive[a], its own canSurvive.
-enum class PredicateOp : u8 { kStateIn, kNot, kAllOf, kAnyOf, kInsideWorld, kVolume, kWouldSurvive };
+// kHeightRange: the block's y is between the anchors a and b (ints), of the kinds to[0] and to[1] (Anchor).
+enum class PredicateOp : u8 { kStateIn, kNot, kAllOf, kAnyOf, kInsideWorld, kVolume, kWouldSurvive, kHeightRange };
 struct Predicate {
     PredicateOp op;
     i8 dx, dy, dz;
@@ -1353,6 +1473,7 @@ enum class FeatureType : u8 {
     kBlockColumn, kBamboo, kVines, kCoralTree, kCoralClaw, kHugeBrownMushroom, kHugeRedMushroom, kTree, kFallenTree,
     kVegetationPatch, kRootSystem, kSpeleothem, kSpeleothemCluster, kLargeDripstone, kGeode, kMultifaceGrowth, kSculkPatch,
     kMonsterRoom, kTemplate, kFossil, kBlockPile, kHugeFungus,
+    kDelta, kReplaceBlobs, kScatteredOre, kNeighborSpread, kPillar, kPatchySquare, kColumnCluster,  // the nether's: nether_feature.cpp
 };
 struct Feature {
     FeatureType type;
@@ -1438,8 +1559,9 @@ struct NoiseProvider {
 // its set. kSugarCane: the block below is of set a, or of set b with a block of set c on one of its
 // four sides. kSmallDripleaf: the block below is of set a, or the place holds a block of set b and
 // the block below is of set c. kMushroom: the block below is of set a, or it is dark enough and
-// that block is of set b. kUnported: a class that waits for its code.
-enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kCrop, kUnported };
+// that block is of set b. kFire: the block below is of set a, or one of the six beside it is of set b.
+// kUnported: a class that waits for its code.
+enum class SurviveOp : u8 { kAlways, kNever, kAll, kSugarCane, kSmallDripleaf, kMushroom, kCrop, kFire, kUnported };
 struct Survive {
     SurviveOp op;
     u32 a, b, c;
@@ -1620,6 +1742,7 @@ struct Placed {
                + ", ".join(f"{{{a}, {b}, {'true' if c else 'false'}, {d}, {e}, {f}}}" for a, b, c, d, e, f in t.springs.rows) + "};\n")
     out.append(f"inline constexpr Lake kLakes[{max(1, len(t.lakes.rows))}] = {{"
                + ", ".join("{" + ", ".join(map(str, row)) + "}" for row in t.lakes.rows) + "};\n")
+    out.append(emit_nether(t))
     emit_trees(t, out)
     emit_caves(t, out)
     emit_templates(t, out)

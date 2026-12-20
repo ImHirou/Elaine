@@ -62,6 +62,12 @@ bool survives(Level& level, const proto::gen::worldgen::feature::Survive& rule, 
         case ft::SurviveOp::kCrop:
             // CropBlock: in the light, on farmland.
             return level.raw_brightness(x, y, z) >= 8 && state_in(rule.a, level.block(x, y - 1, z));
+        case ft::SurviveOp::kFire:
+            // FireBlock: on a face that holds it up, or beside something that burns (isValidFireLocation).
+            return state_in(rule.a, level.block(x, y - 1, z)) || state_in(rule.b, level.block(x, y - 1, z)) ||
+                   state_in(rule.b, level.block(x, y + 1, z)) || state_in(rule.b, level.block(x, y, z - 1)) ||
+                   state_in(rule.b, level.block(x, y, z + 1)) || state_in(rule.b, level.block(x - 1, y, z)) ||
+                   state_in(rule.b, level.block(x + 1, y, z));
         case ft::SurviveOp::kUnported: break;
     }
     DCHECK(false);  // (what asks a rule that is not ported is not placed)

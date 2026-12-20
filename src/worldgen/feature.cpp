@@ -88,6 +88,7 @@ i32 resolve(ft::Anchor anchor, i32 by, const settings::Preset& preset) {
         case ft::Anchor::kAbsolute: return by;
         case ft::Anchor::kAboveBottom: return preset.min_y + by;
         case ft::Anchor::kBelowTop: return preset.height - 1 + preset.min_y - by;
+        case ft::Anchor::kSeaLevel: return preset.sea_level + by;
     }
     return by;
 }
@@ -148,6 +149,12 @@ bool test(Region& region, const ft::Predicate& p, Pos at) {
             return true;
         }
         case ft::PredicateOp::kWouldSurvive: return survives(region, ft::kSurvive[p.a], at.x + p.dx, at.y + p.dy, at.z + p.dz);
+        case ft::PredicateOp::kHeightRange: {
+            // HeightRangePredicate: its anchors in the world it is asked in (WorldGenerationContext.of).
+            const settings::Preset& preset = region.world().preset();
+            return at.y >= resolve(static_cast<ft::Anchor>(p.to[0]), static_cast<i32>(p.a), preset) &&
+                   at.y <= resolve(static_cast<ft::Anchor>(p.to[1]), static_cast<i32>(p.b), preset);
+        }
     }
     return false;
 }
@@ -417,6 +424,14 @@ bool Decorator::place_feature(u32 feature, FeatureRandom& random, Pos at) {
         case ft::FeatureType::kMonsterRoom: return place_monster_room(random, at);
         case ft::FeatureType::kTemplate: return place_template(ft::kTemplateFeatures[f.a], random, at);
         case ft::FeatureType::kFossil: return place_fossil(ft::kFossils[f.a], random, at);
+        case ft::FeatureType::kDelta: return place_delta(ft::kDeltas[f.a], random, at);
+        case ft::FeatureType::kReplaceBlobs:
+            return place_replace_blobs(static_cast<u16>(f.a), static_cast<u16>(f.b), ft::kInts[f.c], random, at);
+        case ft::FeatureType::kScatteredOre: return place_scattered_ore(ft::kOres[f.a], random, at);
+        case ft::FeatureType::kNeighborSpread: return place_neighbor_spread(ft::kNeighborSpreads[f.a], random, at);
+        case ft::FeatureType::kPillar: return place_pillar(ft::kPillars[f.a], random, at);
+        case ft::FeatureType::kPatchySquare: return place_patchy_square(ft::kPatchySquares[f.a], random, at);
+        case ft::FeatureType::kColumnCluster: return place_column_cluster(ft::kColumnClusters[f.a], random, at);
     }
     return false;
 }
@@ -974,7 +989,8 @@ bool Decorator::place_huge_fungus(const ft::Fungus& fungus, FeatureRandom& rando
     if (world::block_of(region.block(origin.x, origin.y - 1, origin.z)) != world::block_of(fungus.base)) return false;
     i32 total = 4 + random.next_int(10);  // Mth.nextInt(random, 4, 13)
     if (random.next_int(12) == 0) total *= 2;
-    if (!fungus.planted && origin.y + total + 1 >= region.world().height()) return false;  // chunkGenerator.getGenDepth(): the noise's
+    if (!fungus.planted && origin.y + total + 1 >= region.world().height())
+        return false;  // chunkGenerator.getGenDepth(): the noise's
     bool huge = false;
     if (!fungus.planted) huge = random.next_float() < 0.06f;
     region.set_block(origin.x, origin.y, origin.z, world::kAir, 260);

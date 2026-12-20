@@ -1293,7 +1293,7 @@ final class WorldgenFeatures {
                     }
             // (What a tree's trunk and roots grow through, and where its roots are muddy: sets of states the same way.)
             for (String blocks : new String[] {"can_grow_through", "muddy_roots_in", "replaceable", "root_replaceable", "replaceable_blocks", "cannot_replace",
-                                               "invalid_blocks", "can_be_placed_on"})
+                                               "invalid_blocks", "can_be_placed_on", "accepted_neighbors", "cannot_place_on"})
                 if (e.getAsJsonObject().has(blocks)) {
                     JsonObject same = new JsonObject();
                     same.addProperty("type", "minecraft:matching_blocks");
@@ -1381,6 +1381,15 @@ final class WorldgenFeatures {
             || state.is(net.minecraft.tags.BlockTags.SUPPORTS_SUGAR_CANE_ADJACENTLY));
         facts.put("kSet a mushroom needs no dark on", state -> state.is(net.minecraft.tags.BlockTags.OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT));
         facts.put("kSet of whole blocks that let no light through", BlockState::isSolidRender);
+        java.lang.reflect.Method canBurn = net.minecraft.world.level.block.FireBlock.class.getDeclaredMethod("canBurn", BlockState.class);
+        canBurn.setAccessible(true);
+        facts.put("kSet a fire takes to", state -> {
+            try {
+                return (Boolean) canBurn.invoke(net.minecraft.world.level.block.Blocks.FIRE, state);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        });
         // Trees, and the block updates at their edges.
         facts.put("kSet a tree grows through", state -> state.isAir() || state.is(net.minecraft.tags.BlockTags.REPLACEABLE_BY_TREES));
         facts.put("kSet of logs", state -> state.is(net.minecraft.tags.BlockTags.LOGS));
@@ -1799,7 +1808,16 @@ final class WorldgenFeatures {
     };
 
     /** The same of the nether's biomes, and of the end's: a kind is entered when its feature is ported. */
-    static final String[][] NETHER_KINDS_TO_ATTEMPT = {};
+    static final String[][] NETHER_KINDS_TO_ATTEMPT = {
+        {"delta_feature", "DeltaFeature", "3000", "minecraft:basalt_deltas"},
+        {"netherrack_replace_blobs", "ReplaceBlobsFeature", "3000", "minecraft:basalt_deltas"},
+        {"stepped_column_cluster", "=minecraft:small_basalt_columns,minecraft:large_basalt_columns", "3000", "minecraft:basalt_deltas"},
+        {"basalt_pillar", "=minecraft:basalt_pillar", "3000", "minecraft:soul_sand_valley"},
+        {"random_neighbor_spread", "=minecraft:glowstone,minecraft:glowstone_extra,minecraft:weeping_vines", "3000", "minecraft:nether_wastes",
+            "minecraft:crimson_forest"},
+        {"scattered_ore", "ScatteredOreFeature", "3000", "minecraft:nether_wastes", "minecraft:basalt_deltas"},
+        {"fire", "=minecraft:patch_fire,minecraft:patch_soul_fire", "3000", "minecraft:nether_wastes", "minecraft:soul_sand_valley"},
+    };
     static final String[][] END_KINDS_TO_ATTEMPT = {};
 
     /**

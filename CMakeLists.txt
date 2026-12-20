@@ -329,6 +329,7 @@ add_library(core STATIC
   src/worldgen/jmath.cpp
   src/worldgen/region.cpp
   src/worldgen/feature.cpp
+  src/worldgen/nether_feature.cpp
   src/worldgen/tree.cpp
   src/worldgen/cave.cpp
   src/worldgen/template.cpp

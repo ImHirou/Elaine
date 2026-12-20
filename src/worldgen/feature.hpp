@@ -193,6 +193,14 @@ class Decorator {
     bool place_monster_room(FeatureRandom& random, Pos origin);
     bool place_template(const ft::TemplateFeature& feature, FeatureRandom& random, Pos origin);
     bool place_fossil(const ft::Fossil& fossil, FeatureRandom& random, Pos origin);
+    // The nether's (nether_feature.cpp).
+    bool place_delta(const ft::Delta& delta, FeatureRandom& random, Pos origin);
+    bool place_replace_blobs(u16 target, u16 replace, const ft::Int& radius, FeatureRandom& random, Pos origin);
+    bool place_scattered_ore(const ft::Ore& ore, FeatureRandom& random, Pos origin);
+    bool place_neighbor_spread(const ft::NeighborSpread& spread, FeatureRandom& random, Pos origin);
+    bool place_pillar(const ft::Pillar& pillar, FeatureRandom& random, Pos origin);
+    bool place_patchy_square(const ft::PatchySquare& square, FeatureRandom& random, Pos origin);
+    bool place_column_cluster(const ft::ColumnCluster& cluster, FeatureRandom& random, Pos origin);
     friend struct TreeBuilder;  // (tree.cpp)
     u16 noise_state(const ft::NoiseProvider& provider, FeatureRandom& random, Pos at);
     i32 optional_state(const ft::Provider& provider, FeatureRandom& random, Pos at);
