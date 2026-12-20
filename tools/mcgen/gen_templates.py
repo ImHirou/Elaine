@@ -277,7 +277,7 @@ class TemplateTables:
         from gen_features import Pool
         self.blob = TemplateBlob(self.version)
         self.template_states: set[int] = set()    # every state a processor can put down
-        self.processors, self.processor_rules = Pool(), Pool()
+        self.processors, self.processor_rules, self.position_tests = Pool(), Pool(), Pool()
         self.processor_lists: dict[str, tuple[int, int]] = {}
         self.loot_tables: list[str] = [""]
         self.template_entries, self.template_features, self.fossils, self.fossil_templates = Pool(), Pool(), Pool(), Pool()
@@ -343,8 +343,18 @@ class TemplateTables:
                 for rule in p["rules"]:
                     if not set(rule) <= {"input_predicate", "location_predicate", "output_state", "block_entity_modifier", "position_predicate"}:
                         die(f"gen_features: a processor's rule written as {rule!r}")
-                    if rule.get("position_predicate", {"predicate_type": "minecraft:always_true"}).get("predicate_type") != "minecraft:always_true":
-                        die("gen_features: a processor's rule asks where in the template a block is: src/worldgen/template.cpp has no such test")
+                    # PosRuleTest: always true, or AxisAlignedLinearPosTest - likelier the farther along an axis the
+                    # block is from the place its structure started at.
+                    position = 0
+                    where = rule.get("position_predicate", {"predicate_type": "minecraft:always_true"})
+                    kind = where.get("predicate_type", "").removeprefix("minecraft:")
+                    if kind == "axis_aligned_linear_pos":
+                        if not set(where) <= {"predicate_type", "min_chance", "max_chance", "min_dist", "max_dist", "axis"} or where.get("axis", "y") not in "xyz":
+                            die(f"gen_features: a position test written as {where!r}")
+                        position = 1 + self.position_tests.add((cfloat(float(where.get("min_chance", 0.0))), cfloat(float(where.get("max_chance", 0.0))),
+                                                                 where.get("min_dist", 0), where.get("max_dist", 0), "xyz".index(where.get("axis", "y"))))
+                    elif kind != "always_true":
+                        die(f"gen_features: a processor's rule asks where a block is by {kind}: src/worldgen/template.cpp has no such test")
                     loot = 0
                     modifier = rule.get("block_entity_modifier", {"type": "minecraft:passthrough"})
                     if modifier["type"] == "minecraft:append_loot":
@@ -353,7 +363,7 @@ class TemplateTables:
                         die(f"gen_features: a processor's rule changes a block entity by {modifier['type']}")
                     output = self.blocks.state(rule["output_state"])
                     self.template_states.add(output)
-                    rules.append((self.rule(rule["input_predicate"], drawn=True), self.rule(rule["location_predicate"], drawn=True), output, loot))
+                    rules.append((self.rule(rule["input_predicate"], drawn=True), self.rule(rule["location_predicate"], drawn=True), output, loot, position))
                 rows.append(("kRule", 0.0, 0, self.processor_rules.run(rules), len(rules)))
             else:
                 die(f"gen_features: a structure processor of the type {kind}: src/worldgen/template.cpp has none")
@@ -427,7 +437,7 @@ def check_block_entities(t) -> None:
     game = {b["name"]: b for b in gamedata.load(t.version, "blocks")["blocks"]}
     name_of = {s["id"]: name for name, block in t.blocks.blocks.items() for s in block["states"]}
     entity = lambda state: game[name_of[state]].get("block_entity_type")
-    for _, _, output, loot in t.processor_rules.rows:
+    for _, _, output, loot, _ in t.processor_rules.rows:
         if loot and entity(output) != "minecraft:brushable_block":
             die(f"gen_features: a processor's rule makes {name_of[output]}, with a block entity src/worldgen/template.cpp cannot write")
 
@@ -533,6 +543,14 @@ struct ProcessorRule {
     u16 input, location;  // kRules: of the block that would be placed, of the block that is there
     u16 output_state;
     u16 loot_table;  // kLootTables: what AppendLoot gives the block entity (0: nothing)
+    u16 position;    // 0: anywhere; or one more than a row of kPositionTests
+};
+// AxisAlignedLinearPosTest: a draw against a chance that goes from min_chance to max_chance as the block is
+// from min_dist to max_dist blocks along the axis (0 x, 1 y, 2 z) from the place its structure refers to.
+struct PositionTest {
+    float min_chance, max_chance;
+    i32 min_dist, max_dist;
+    u8 axis;
 };
 // A list of processors: kProcessors[first .. first + count).
 struct ProcessorList {
@@ -563,6 +581,8 @@ struct Fossil {
                f"inline constexpr u32 kBlackstoneCount = {len(t.blackstone_states)};\n"
                f"inline constexpr Replaced kBlackstone[{max(1, len(t.blackstone_states))}] = {{"
                + ", ".join(f"{{{a}, {b}}}" for a, b in t.blackstone_states) + "};\n")
+    out.append(f"inline constexpr PositionTest kPositionTests[{max(1, len(t.position_tests.rows))}] = {{"
+               + ", ".join("{" + ", ".join(map(str, r)) + "}" for r in t.position_tests.rows) + "};\n")
     out.append(f"inline constexpr ProcessorRule kProcessorRules[{max(1, len(t.processor_rules.rows))}] = {{"
                + ", ".join("{" + ", ".join(map(str, r)) + "}" for r in t.processor_rules.rows) + "};\n")
     out.append(f"inline constexpr std::string_view kLootTables[{len(t.loot_tables)}] = {{" + ", ".join(f'"{name}"' for name in t.loot_tables) + "};\n")

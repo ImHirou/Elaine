@@ -350,6 +350,7 @@ void write_mineshaft(nbt::Writer& w, const Start& start, const Piece& piece, con
 // findGenerationPoint of the structures that are made of templates, and the start each comes to.
 bool start_igloo(StartContext& ctx, u32 structure, StartRandom& random);
 bool start_shipwreck(StartContext& ctx, u32 structure, StartRandom& random);
+bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random);
 bool start_ocean_ruin(StartContext& ctx, u32 structure, StartRandom& random);
 bool start_ruined_portal(StartContext& ctx, u32 structure, StartRandom& random);
 // postProcess of a piece that is a template - the `index`th of its start.

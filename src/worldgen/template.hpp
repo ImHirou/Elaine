@@ -35,6 +35,9 @@ struct TemplateSettings {
     // setRandom: the source a palette and a processor draw from. None: one made of the place asked
     // about - the template's for its palette, a block's for what becomes of it.
     FeatureRandom* random = nullptr;
+    // The place the template's structure refers to (StructureStart.placeInChunk: the middle of its first
+    // piece, at that piece's foot) - what a rule that goes by a block's distance measures from.
+    Pos reference{0, 0, 0};
     ft::Processor processors[8];
     u32 processor_count = 0;
 

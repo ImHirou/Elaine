@@ -130,12 +130,28 @@ struct Placer {
 
     // RuleProcessor.processBlock: the first rule that holds - for the block as it is, and for what is
     // in the world there - says what the block becomes. Its source is one made of the block's place.
-    bool apply_rules(FeatureWork::TemplateBlock& b, const ft::Processor& p) {
+    bool apply_rules(FeatureWork::TemplateBlock& b, const ft::Processor& p, Pos reference) {
         LegacyRandom own(position_seed(b.pos.x, b.pos.y, b.pos.z));
         for (u32 r = p.rules; r < p.rules + u32{p.rule_count}; ++r) {
             const ft::ProcessorRule& rule = ft::kProcessorRules[r];
             if (!rule_holds(ft::kRules[rule.input], b.state, b.pos.y, own)) continue;
             if (!rule_holds(ft::kRules[rule.location], region.block(b.pos.x, b.pos.y, b.pos.z), b.pos.y, own)) continue;
+            if (rule.position != 0) {
+                // AxisAlignedLinearPosTest: its draw whatever the distance, against a chance that grows with it
+                // (Mth.inverseLerp, Mth.clampedLerp: in floats).
+                const ft::PositionTest& test = ft::kPositionTests[rule.position - 1];
+                const i32 along = test.axis == 0   ? b.pos.x - reference.x
+                                  : test.axis == 1 ? b.pos.y - reference.y
+                                                   : b.pos.z - reference.z;
+                const float distance = static_cast<float>(std::abs(along));
+                const float drawn = own.next_float();
+                const float factor = (distance - static_cast<float>(test.min_dist)) /
+                                     (static_cast<float>(test.max_dist) - static_cast<float>(test.min_dist));
+                const float chance = factor < 0.0f   ? test.min_chance
+                                     : factor > 1.0f ? test.max_chance
+                                                     : test.min_chance + factor * (test.max_chance - test.min_chance);
+                if (drawn > chance) continue;
+            }
             b.state = rule.output_state;
             if (rule.loot_table != 0) {  // AppendLoot: a table, and a seed off the same source
                 b.loot = rule.loot_table;
@@ -169,7 +185,7 @@ struct Placer {
                 case ft::ProcessorOp::kProtectedBlocks:
                     if (in_state_set(p.set, region.block(b.pos.x, b.pos.y, b.pos.z))) return false;
                     break;
-                case ft::ProcessorOp::kRule: apply_rules(b, p); break;
+                case ft::ProcessorOp::kRule: apply_rules(b, p, s.reference); break;
                 case ft::ProcessorOp::kBlockAge:
                     drawn([&](auto& random) {
                         age(b, p.value, random);
@@ -213,7 +229,7 @@ struct Placer {
 
     // CappedProcessor.finalizeProcessing: its rules, block after block in an order drawn from the
     // world's seed and the template's place, until so many blocks were changed.
-    void cap(const ft::Processor& p, Pos position) {
+    void cap(const ft::Processor& p, Pos position, Pos reference) {
         std::vector<FeatureWork::TemplateBlock>& blocks = work.template_blocks;
         if (p.set == 0 || blocks.empty()) return;
         LegacyRandom random = LegacyRandom(region.world().seed()).fork_positional().at(position.x, position.y, position.z);
@@ -226,7 +242,7 @@ struct Placer {
             std::swap(order[static_cast<usize>(i - 1)], order[static_cast<usize>(random.next_int(i))]);  // Util.toShuffledList
         i32 replaced = 0;
         for (i32 i = 0; i < count && replaced < most; ++i)
-            replaced += apply_rules(blocks[static_cast<usize>(order[static_cast<usize>(i)])], p);
+            replaced += apply_rules(blocks[static_cast<usize>(order[static_cast<usize>(i)])], p, reference);
     }
 
     // SimpleWaterloggedBlock.placeLiquid: water handed to a block that can hold it.
@@ -441,7 +457,7 @@ struct Placer {
             blocks.push_back(b);
         }
         for (u32 i = 0; i < s.processor_count; ++i)
-            if (s.processors[i].op == ft::ProcessorOp::kCapped) cap(s.processors[i], position);
+            if (s.processors[i].op == ft::ProcessorOp::kCapped) cap(s.processors[i], position, s.reference);
 
         std::vector<Pos>& placed = work.template_placed;
         std::vector<Pos>& to_fill = work.template_fill;

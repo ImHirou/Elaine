@@ -492,7 +492,77 @@ void place_portal(Placing& p, const Piece& piece) {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------- the nether's fossils
+
+// NetherFossilPiece.makeSettings
+TemplateSettings fossil_settings(u32 rotation) {
+    TemplateSettings s;
+    s.rotation = rotation;
+    s.add(piece::kIgnoreStructureAndAir);
+    return s;
+}
+
+// NetherFossilPiece.postProcess: the whole fossil, from every chunk it lies in; and beside half of
+// them a dried ghast, at a place drawn from the fossil's own (placeDriedGhast).
+void place_nether_fossil(Placing& p, const Piece& piece) {
+    Region& region = p.region;
+    const u32 tmpl = static_cast<u32>(piece.own[kTemplate]);
+    TemplateSettings s = fossil_settings(static_cast<u32>(piece.own[kRotation]));
+    const Pos at = at_of(piece);
+    const Box fossil = template_box(tmpl, at, s.rotation, s.pivot, s.mirror);
+    p.chunk.take_in(fossil);
+    place_template(p, tmpl, at, s, [](Pos, std::string_view) {});
+    const i32 span_x = fossil.x1 - fossil.x0 + 1, span_y = fossil.y1 - fossil.y0 + 1, span_z = fossil.z1 - fossil.z0 + 1;
+    // (RandomSource.createThreadLocalInstance(seed).forkPositional().at(the box's middle))
+    LegacyRandom random = LegacyRandom(region.world().seed())
+                              .fork_positional()
+                              .at(fossil.x0 + span_x / 2, fossil.y0 + span_y / 2, fossil.z0 + span_z / 2);
+    if (!(random.next_float() < 0.5f)) return;
+    const i32 x = fossil.x0 + random.next_int(span_x);
+    const i32 y = fossil.y0;
+    const i32 z = fossil.z0 + random.next_int(span_z);
+    if (!world::is_air(region.block(x, y, z)) || !p.chunk.contains(x, y, z)) return;
+    const u32 turn = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
+    region.set_block(x, y, z, turned_state(ps::kDriedGhast, 0, turn), 2);
+}
+
 // ---------------------------------------------------------------------------- how they start
+
+// NetherFossilStructure.findGenerationPoint and NetherFossilPieces.addPieces: from a height drawn
+// in the chunk's column down to the first air over something to lie on - above the sea of lava,
+// or there is none - one of the fossils, turned one of four ways.
+bool start_nether_fossil(StartContext& ctx, u32 structure, StartRandom& random) {
+    const st::FossilHeight& height = st::kFossilHeights[st::kStructures[structure].param];
+    const settings::Preset& preset = ctx.world.preset();
+    const i32 x = ctx.cx * 16 + random.next_int(16);
+    const i32 z = ctx.cz * 16 + random.next_int(16);
+    const i32 sea = ctx.world.sea_level();
+    // UniformHeight.sample (Mth.randomBetweenInclusive; an empty range gives its lower end).
+    const i32 low = resolve(static_cast<ft::Anchor>(height.min_anchor), height.min, preset);
+    const i32 high = resolve(static_cast<ft::Anchor>(height.max_anchor), height.max, preset);
+    i32 y = low <= high ? low + random.next_int(high - low + 1) : low;
+    u16 column[Terrain::kMaxSections * 16];
+    base_column(ctx.world, ctx.column, x, z, column);
+    // NoiseColumn.getBlock: air outside of it.
+    const auto at = [&](i32 block_y) -> u16 {
+        const i32 i = block_y - ctx.world.min_y();
+        return i >= 0 && i < ctx.world.height() ? column[i] : ps::kAir;
+    };
+    while (y > sea) {
+        const u16 current = at(y);
+        --y;
+        const u16 below = at(y);
+        if (world::is_air(current) && (is_block(below, ps::kSoulSand) || in_state_set(ft::kSetSturdy[kUp], below))) break;
+    }
+    if (y <= sea) return false;
+    if (!valid_biome(ctx, ctx.placements.biomes(structure), x, y, z)) return false;
+    const u32 rotation = static_cast<u32>(random.next_int(4));  // Rotation.getRandom
+    const u32 tmpl = tp::kNetherFossils[random.next_int(static_cast<i32>(std::size(tp::kNetherFossils)))];
+    PieceList list;
+    list.pieces.push_back(template_piece(PieceType::kNetherFossil, tmpl, {x, y, z}, fossil_settings(rotation)));
+    add_start(ctx, structure, list);
+    return true;
+}
 
 // IglooStructure.findGenerationPoint and IglooPieces.addPieces: the igloo at the chunk's corner, and
 // under half of them a ladder of so many pieces down to a laboratory.
@@ -781,6 +851,7 @@ void place_template_piece(Placing& p, const Piece& piece, const References::Of& 
         case PieceType::kShipwreckPiece: place_shipwreck(p, piece, structure.param != 0, note_key(*of.start, index)); break;
         case PieceType::kOceanRuin: place_ocean_ruin(p, piece, st::kOceanRuins[structure.param].cold); break;
         case PieceType::kWoodlandMansionPiece: place_mansion(p, piece); break;
+        case PieceType::kNetherFossil: place_nether_fossil(p, piece); break;
         default: place_portal(p, piece); break;
     }
 }
@@ -801,7 +872,8 @@ void write_template_piece(nbt::Writer& w, const Start& start, const Piece& piece
     w.put_string("Template", name);
     const std::string_view rotation = kRotations[piece.own[kRotation]];
     switch (static_cast<PieceType>(piece.type)) {
-        case PieceType::kIgloo: w.put_string("Rot", rotation); break;
+        case PieceType::kIgloo:
+        case PieceType::kNetherFossil: w.put_string("Rot", rotation); break;
         case PieceType::kShipwreckPiece:
             w.put_byte("isBeached", structure.param != 0 ? 1 : 0);
             w.put_string("Rot", rotation);

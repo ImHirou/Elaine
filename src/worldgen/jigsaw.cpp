@@ -426,7 +426,7 @@ bool start_jigsaw(StartContext& ctx, u32 structure, StartRandom& random) {
 namespace {
 
 // StructurePoolElement.place. False: nothing of it was placed (which ends a list of elements).
-bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog) {
+bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog, Pos reference) {
     const jg::Element& e = jg::kElements[element];
     switch (e.type) {
         case ElementType::kEmpty: return true;
@@ -437,7 +437,7 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog)
         }
         case ElementType::kList:
             for (u32 i = e.a; i < u32{e.a} + e.children; ++i)
-                if (!place_element(p, jg::kChildren[i], at, rotation, waterlog)) return false;
+                if (!place_element(p, jg::kChildren[i], at, rotation, waterlog, reference)) return false;
             return true;
         default: break;
     }
@@ -450,6 +450,7 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog)
     s.box = p.chunk;
     s.known_shape = true;
     s.finalize_entities = true;
+    s.reference = reference;
     s.waterlog = e.liquid == 0 ? waterlog : e.liquid == 1;
     const bool legacy = e.type == ElementType::kLegacySingle;
     if (!legacy) s.add(ft::piece::kIgnoreStructureBlock);
@@ -466,8 +467,11 @@ bool place_element(Placing& p, u32 element, Pos at, u32 rotation, bool waterlog)
 
 void place_jigsaw(Placing& p, const Piece& piece, const References::Of& of) {
     const jg::Structure& j = jg::kStructures[st::kStructures[of.start->structure].param];
+    // StructureStart.placeInChunk: the place the pieces are told of - the middle of the first piece, at its foot.
+    const Box& first = pieces_of(*of.start, of.base)[0].box;
+    const Pos reference{first.x0 + (first.x1 - first.x0 + 1) / 2, first.y0, first.z0 + (first.z1 - first.z0 + 1) / 2};
     place_element(p, static_cast<u32>(piece.own[kElement]), {piece.own[kPosX], piece.own[kPosY], piece.own[kPosZ]},
-                  static_cast<u32>(piece.own[kTurned]), j.waterlog);
+                  static_cast<u32>(piece.own[kTurned]), j.waterlog, reference);
 }
 
 void write_jigsaw(nbt::Writer& w, const Start& start, const Piece& piece, const u8* base) {

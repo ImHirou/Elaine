@@ -487,7 +487,8 @@ final class WorldgenStructures {
         for (Class<?> k : new Class<?>[] {net.minecraft.world.level.levelgen.structure.structures.IglooPieces.class,
                                           net.minecraft.world.level.levelgen.structure.structures.ShipwreckPieces.class,
                                           net.minecraft.world.level.levelgen.structure.structures.OceanRuinPieces.class,
-                                          net.minecraft.world.level.levelgen.structure.structures.RuinedPortalStructure.class})
+                                          net.minecraft.world.level.levelgen.structure.structures.RuinedPortalStructure.class,
+                                          net.minecraft.world.level.levelgen.structure.structures.NetherFossilPieces.class})
             held.add(k.getSimpleName(), statics(k));
         root.add("pieces", held);
         root.addProperty("templates", templates(registries));

@@ -44,7 +44,7 @@ SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid", "mineshaft", "mineshaft_mesa",
                                "igloo", "shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm",
                                "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
-                               "ruined_portal_ocean", "ruined_portal_nether",
+                               "ruined_portal_ocean", "ruined_portal_nether", "nether_fossil",
                                "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
                                "village_plains", "village_desert", "village_savanna", "village_snowy", "village_taiga", "stronghold", "monument", "mansion",
                                *(f"abandoned_camp_{biome}" for biome in (
@@ -77,6 +77,7 @@ PIECE_TEMPLATES = {
     "kBigWarmRuins": ("OceanRuinPieces", "BIG_WARM_RUINS"),
     "kPortals": ("RuinedPortalStructure", "STRUCTURE_LOCATION_PORTALS"),
     "kGiantPortals": ("RuinedPortalStructure", "STRUCTURE_LOCATION_GIANT_PORTALS"),
+    "kNetherFossils": ("NetherFossilPieces", "FOSSILS"),
 }
 
 
@@ -132,6 +133,8 @@ def needs(version: str) -> dict:
 # its default's (BlockState.setValue). src/worldgen/pieces.cpp names no state any other way.
 PIECE_STATES = {
     "kAir": "air",
+    "kSoulSand": "soul_sand",
+    "kDriedGhast": "dried_ghast",
     "kSand": "sand",
     "kWater": "water",
     "kLava": "lava",
@@ -322,6 +325,7 @@ class StructureTables:
         self.possible = self.biomes(possible, "the overworld")
         self.structures = []   # (name, type, step, index in step, adaptation, ported, biome bits, param)
         self.ocean_ruins, self.portal_setups, self.portals = [], [], []
+        self.fossil_heights = []
         self.index = {}
         in_step: dict[int, int] = {}
         for i, s in enumerate(self.made["structures"]):
@@ -401,6 +405,20 @@ class StructureTables:
                                            float(setup["weight"])))
             self.portals.append((first, len(own["setups"])))
             return len(self.portals) - 1
+        if kind == "nether_fossil":
+            # NetherFossilStructure.height: a HeightProvider, of which the game's one fossil has the plain kind.
+            fields("height")
+            height = own["height"]
+            anchors = ["absolute", "above_bottom", "below_top"]   # (ft::Anchor's order)
+            if strip(height.get("type", "")) != "uniform" or set(height) != {"type", "min_inclusive", "max_inclusive"} or any(
+                    len(height[k]) != 1 or next(iter(height[k])) not in anchors for k in ("min_inclusive", "max_inclusive")):
+                die(f"gen_structures: {name} is as high as {height}: src/worldgen reads a uniform height between two anchors")
+            (min_how, low), = height["min_inclusive"].items()
+            (max_how, high), = height["max_inclusive"].items()
+            self.fossil_heights.append((anchors.index(min_how), low, anchors.index(max_how), high))
+            return len(self.fossil_heights) - 1
+        if kind == "fortress":
+            fields()
         return 0
 
     def biome_tag(self, tag: str) -> int:
@@ -824,6 +842,15 @@ struct OceanRuin {{
     float large_probability, cluster_probability;
 }};
 inline constexpr OceanRuin kOceanRuins[{max(1, len(t.ocean_ruins))}] = {{{", ".join(f"{{{str(cold).lower()}, {cfloat(large)}, {cfloat(cluster)}}}" for cold, large, cluster in t.ocean_ruins)}}};
+// NetherFossilStructure, by Structure::param: the height it looks down from - uniform between two anchors
+// (their kinds as ft::Anchor has them).
+struct FossilHeight {{
+    u8 min_anchor;
+    i32 min;
+    u8 max_anchor;
+    i32 max;
+}};
+inline constexpr FossilHeight kFossilHeights[{max(1, len(t.fossil_heights))}] = {{{", ".join("{" + ", ".join(map(str, row)) + "}" for row in t.fossil_heights)}}};
 // RuinedPortalStructure, by Structure::param: its setups, kPortalSetups[first .. first + count), of
 // which one is drawn by weight.
 enum class PortalPlacement : u8 {{ kOnLandSurface, kPartlyBuried, kOnOceanFloor, kInMountain, kUnderground, kInNether }};  // RuinedPortalPiece.VerticalPlacement

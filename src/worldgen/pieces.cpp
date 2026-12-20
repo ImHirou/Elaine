@@ -52,6 +52,7 @@ bool make_start(StartContext& ctx, u32 structure) {
         case st::Type::kShipwreck: return start_shipwreck(ctx, structure, random);
         case st::Type::kOceanRuin: return start_ocean_ruin(ctx, structure, random);
         case st::Type::kRuinedPortal: return start_ruined_portal(ctx, structure, random);
+        case st::Type::kNetherFossil: return start_nether_fossil(ctx, structure, random);
         case st::Type::kBuriedTreasure: {
             // BuriedTreasureStructure: on the sea's floor at the middle of the chunk (onTopOfChunkCenter).
             if (!could_exist_on_chunk_centre(ctx, biomes)) return false;
@@ -786,6 +787,7 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
             case PieceType::kShipwreckPiece:
             case PieceType::kOceanRuin:
             case PieceType::kRuinedPortal:
+            case PieceType::kNetherFossil:
             case PieceType::kWoodlandMansionPiece: place_template_piece(p, piece, of, i); break;
             case PieceType::kOceanMonumentBuilding: place_monument(p, piece, of); break;
             case PieceType::kJigsaw: place_jigsaw(p, piece, of); break;
@@ -878,6 +880,7 @@ void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
             case PieceType::kShipwreckPiece:
             case PieceType::kOceanRuin:
             case PieceType::kRuinedPortal:
+            case PieceType::kNetherFossil:
             case PieceType::kWoodlandMansionPiece: write_template_piece(w, start, p); break;
             case PieceType::kJigsaw: write_jigsaw(w, start, p, base); break;
             case PieceType::kStrongholdChestCorridor:
