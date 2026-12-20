@@ -104,5 +104,6 @@ int main(int argc, char** argv) {
     }
     for (auto& r : reactors) r->stop();
     for (auto& t : threads) t.join();
+    prelogin.stop();  // (before the reactors go: a profile that is still being checked answers to one)
     return 0;
 }

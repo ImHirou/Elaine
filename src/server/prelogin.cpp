@@ -75,6 +75,8 @@ Prelogin::Prelogin(const Settings& s, const std::atomic<u32>& online)
 
 Prelogin::~Prelogin() = default;
 
+void Prelogin::stop() { auth_.reset(); }
+
 void Prelogin::on_open(Reactor&, Conn& c) { c.pre = new Pre(); }
 
 void Prelogin::on_close(Reactor&, Conn& c) {

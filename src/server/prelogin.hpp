@@ -35,6 +35,10 @@ class Prelogin final : public net::PreSink {
   public:
     Prelogin(const Settings& s, const std::atomic<u32>& online);
     ~Prelogin();
+    // The server stops, and its reactors have: nobody asks for a profile to be checked any more.
+    // Whoever checks one still is waited for here - its answer goes to a reactor
+    // (Reactor::run_on_loop), which must outlive it.
+    void stop();
 
     void on_open(net::Reactor& r, net::Conn& c) override;
     void on_frame(net::Reactor& r, net::Conn& c, std::span<const u8> body) override;
