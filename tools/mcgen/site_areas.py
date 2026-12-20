@@ -524,6 +524,9 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-20", "Projectiles", "An ender pearl brings its thrower to where it lands from any dimension, spectators "
+     "follow what they look through into the nether and the end, and a map shows its picture wherever it is "
+     "carried.", "area.html?a=projectiles"),
     ("2026-12-20", "Commands", "Commands reach into every dimension: /give, /effect, /kill, /msg and the rest find "
      "players and entities in the nether and the end from anywhere, and /execute in <dimension> run works for every "
      "command.", "commands.html"),

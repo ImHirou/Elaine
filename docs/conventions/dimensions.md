@@ -1,4 +1,4 @@
-# Dimensions (designed 2026-12-20; steps 1-7 of 9 built)
+# Dimensions (designed 2026-12-20; steps 1-8 of 9 built)
 
 The server has three dimensions - the overworld, the nether, the end: three games, each on a thread of its own,
 beside the hub. **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
@@ -75,7 +75,7 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | A world clock | the game of the first dimension whose default it is (built: `clock_owner` in `dimensions.hpp` - the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the clock is changed (`Setting::kClock`) and every twentieth tick (`MailKind::kClockSync`: "What everyone hears") |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (built: `can_have_weather`, `Game::has_weather_` - `Level.canHaveWeather`) | have none, tick none, and pass on what vanilla tells every player (it began, it stopped, and the two levels as they were then: `ServerLevel.advanceWeatherCycle`'s `broadcastAll` without a dimension) |
 | The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared` (built: `shared.hpp`), behind the one mutex there is ("At once, and one for the server"); the hub copies them out when it writes `world.json` | - |
-| A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, asked for when somebody there holds it (step 8; until then a map is blank where it is not drawn) |
+| A map's picture | the game of the dimension it shows (built: a map's file names its dimension, and a game reads only its own) | a copy, kept up to date by the map's own game for as long as somebody there carries it (built, step 8: "A map held where it is not drawn") |
 | The command tree | each game has the same one, made the same way | - |
 | Generated tables, item defaults, the seed, the directories | nobody's: made before the threads start, never changed | read |
 
@@ -255,7 +255,7 @@ view, the chat count and visibility, the chunk sender's pace, the count of its o
 flags, pose, skin parts and main hand, which of its entity data and attributes its client has not been told yet
 (so that nothing is told that vanilla would not tell: a level that changes dirties nothing), its `Vitals`, the
 modifiers on its attributes that no file keeps, its age, and the three counts. `Game::rebase` moves the counts
-of ticks. Its pearls stay in the world they fly in (step 8: where one lands for an owner who is elsewhere).
+of ticks. Its pearls stay in the world they fly in, and one that lands brings it back there (built, step 8: `Pull`).
 
 What a traveller may not carry, and what is done about each in `pack_traveller`:
 
@@ -332,9 +332,23 @@ is put.
 - **What is done to it once it stands** travels with it as bits and numbers (`After`): the portal's sound, the
   portal ticket, a pearl's five points of damage and the fall that is forgotten, a spectator's camera on a UUID.
   Never a function.
-- **`Pull`**: a game may ask another for one of its entities or players by UUID ("send me this one, to arrive
-  so") - a pearl that lands where its owner is not, a `/tp` of somebody who is elsewhere. The game that has it
-  marks it to leave, or - if it has gone on - passes the request on.
+- **`Pull`** (built, step 8: `Note::kPull`, `server/note.hpp`): a game may ask for a player who is in another,
+  by UUID ("send me this one, to arrive so") - a pearl that lands where its owner is not
+  (`ThrownEnderpearl.onHit`: an owner in another level comes if it lives, `Game::pull_owner`). The hub hands the
+  note to the game the roster names; that game marks the player to leave (`Game::on_pull`: a `kExact` arrival
+  with what the pearl does to it once it stands - no fall behind it, five points, the sound, and the endermite
+  where it stood, which was drawn where the pearl landed), or - if it has gone on - hands the note back to the
+  hub, which knows where to. (A `/tp` of somebody who is elsewhere is no pull: the line is run where its target
+  is - "Commands".) A player's death is told the other games (`Note::kOwnerDied`): its pearls there are gone
+  (the game rule `ender_pearls_vanish_on_death`, which is as it is made).
+- **Who looks through what leaves goes with it** (built, step 8: `Game::take_spectators`, at the one place a
+  player is marked to leave and the one an entity is - `Entity.teleportSpectators`, which both
+  `ServerPlayer.teleport` and `Entity.teleportCrossDimension` end with): the same arrival, so a place the game
+  it comes to has to find is found for each from the same numbers, and its own eyes again when it stands
+  (`Arrival::own_eyes`: "setCamera(null)" is said behind the teleport). `/spectate` of what is in another
+  dimension sends the spectator there (`ServerPlayer.setCamera`: `Arrival::camera`, a UUID looked for when it
+  stands), and so does a spectator's `teleport_to_entity` for a UUID that is not here ("for (ServerLevel level :
+  server.getAllLevels())": `/teleport <uuid>` run for it, with nobody told).
 - A game does not send a traveller to a game that stands: every game counts its loops in a number the others may
   read, and a portal into a dimension that has not looped for five seconds does nothing, as one whose destination
   is null does nothing in vanilla. (Built: `Game::watch_games`, `game_stands`; a command says so, one that died
@@ -617,6 +631,31 @@ as itself: every game has the same commands, reads the same line and comes to th
   vanilla's); the parts that are not here (`as`, `at`, `if`, `store`...) are refused in words of our own, which to
   a client's eye are no command at all.
 
+## A map held where it is not drawn (built, step 8: `server/maps.cpp`)
+
+Vanilla has one `MapItemSavedData` a map for the whole server: whoever carries the stack is told what is on it,
+in any level (`MapItem.inventoryTick`: `tickCarriedBy` always), and it is drawn only by who holds it in the map's
+own (`update`: "level.dimension() == data.dimension"). Here a map is the game's whose dimension it shows, and:
+
+- The game a holder is in keeps a **copy** (`MapData::foreign`; `Game::carry_copy`), which is no file of its own
+  and which nobody draws on. It tells the other games who of its players carries the map
+  (`Note::kMapWatch`: their names; none - nobody any more). A game looks at what its players carry for maps of
+  other dimensions only once it knows that there are any (`maps_elsewhere_`: a file it passed over at start, a
+  word of another game).
+- The game that owns the map has that game as a **holder** from then on (`MapData::Holder::game`): the same
+  marks of what changed as a player's, and what they say is mailed with the loop's end (`Note::kMapPart`,
+  `Game::tend_watched`: the rectangle of colours, the marks) - at once all of it, then what changes. The copy is
+  that (`Game::map_part`), and its holders are told as any holder is (`send_map`: every tick the colours, every
+  fifth the marks).
+- **A holder's mark stays where it was when it left the map's dimension** - `tickCarriedBy` adds a mark only for
+  who is in the map's own level and takes it off only when the map is carried no more: the owning game keeps the
+  mark of a name another game vouches for (`MapData::vouched`, `Holder::away`), and of who left carrying it for
+  five seconds until that word has come (`Game::leave_maps(pi, true)`, `map_gone_`).
+- Who carries a map no more is no holder, wherever it is: vanilla finds that when anybody ticks the map, so each
+  game looks at its own holders in every tick in which another game has some, or the map is a copy
+  (`Game::drop_stale_holders`).
+- Later than vanilla (difference 5): what is drawn in the map's dimension is on a copy a loop or two later.
+
 ## Plugins
 
 `docs/plugins.md` says "on the tick thread only". With this it reads: **one LuaJIT state for each game, on that
@@ -805,7 +844,7 @@ ticks it, and a thread that ran several games would have to give each its own).
 
 ## The order to build it in
 
-Each step leaves the server whole and the gate green. Steps 1 to 7 are built (2026-12-20); the rest is not.
+Each step leaves the server whole and the gate green. Steps 1 to 8 are built (2026-12-20); the rest is not.
 
 1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
    before and after. Nothing else changes.
@@ -829,7 +868,7 @@ Each step leaves the server whole and the gate green. Steps 1 to 7 are built (20
    overworld from the first day one can be there); the probe's section. (Built with what later steps replace:
    a target of `execute in ... run tp` that is no player is refused, step 6; every other command under `execute
    in` another dimension is, step 7; a pearl in the air stays where it flies and does nothing for an owner who
-   has gone, and who watches a player through its eyes is not taken along, step 8. Who is dying - its twenty
+   has gone, and who watches a player through its eyes is not taken along, step 8 - all three built since. Who is dying - its twenty
    ticks of falling over not through - is sent by a command as anybody is, since `ServerPlayer.teleport` asks only
    "isRemoved()": `teleport_across` refuses one whose death is over, `take_out` takes the dying out as the
    living, and a death whose last tick falls in the loop of leaving ends where the player arrives - `end_death`,
@@ -839,10 +878,17 @@ Each step leaves the server whole and the gate green. Steps 1 to 7 are built (20
    `what_is_no_player_crosses`. Compared with a vanilla server by the portal steps of `command_probe`'s section
    `dimension` - a new portal on ground nobody is near, back by the one that is there, a golem that has no room
    in the middle of a portal, the end's platform, the credits and back - and the blocks by `block_probe -k
-   portal`. With what step 8 replaces: a pearl thrown through a gateway.)
+   portal`.)
 7. **Commands reach across**: find, act, report. (Built: "Commands". `a_command_reaches_into_another_dimension`,
    and the probe's steps.)
-8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn.
+8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn. (Built: `server/note.hpp`,
+   and where each is described. `a_pearl_brings_its_owner_from_another_dimension`,
+   `a_spectator_follows_into_another_dimension`, `a_map_is_shown_in_another_dimension`; compared with a vanilla
+   server: the pearl's and the spectator's steps of `command_probe -k dimension`, 0 differ - the map is read from
+   the jar and not compared. Left out: a pearl keeps no chunk in the world (`registerAndUpdateEnderPearlTicket`:
+   not in one dimension either), and the pearls of one who leaves the server from another dimension are not put
+   into its file - they fly on, and land for nobody if it is not back; a cartography table makes nothing of a map
+   of another dimension; a stack's own marks (`MAP_DECORATIONS`) are put on a map where it is the dimension's own.)
 9. Measure, and write the numbers here.
 
 ## How AGENTS.md's rules read then
