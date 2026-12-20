@@ -30,6 +30,7 @@
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <type_traits>
 
 #include <yyjson.h>
 
@@ -99,7 +100,9 @@ bool spawnable(double x, double y, double z) {
 void cmd::Invocation::success(const text::Text& message, bool broadcast) { game.command_success(source, message, broadcast); }
 i32 cmd::Invocation::fail(const text::Text& message) {
     failed = true;
-    game.command_failure(source, message);
+    // (One of several games that run the line, and not the one that speaks: what is wrong with the line the
+    // voice says, once.)
+    if (share != kQuiet) game.command_failure(source, message);
     return 0;
 }
 
@@ -129,7 +132,7 @@ cmd::Source Game::console_source() const {
 
 // The player a source is, by its handle: a command may have removed players since it began.
 u32 Game::player_of(const cmd::Source& source) const {
-    if (source.player == cmd::kNone) return kNone;
+    if (source.player == cmd::kNone || remote(source)) return kNone;  // (a handle is its own game's)
     const u32 row = ents_.resolve(source.entity);
     return row < players_.size() ? row : kNone;
 }
@@ -158,6 +161,7 @@ void Game::system_message(u32 pi, const Text& message, bool overlay) {
 // 1, 2, 3]", grey, italic). A command block informs them only while command_block_output holds (shouldInformAdmins).
 void Game::command_success(const cmd::Source& source, const Text& message, bool broadcast) {
     if (source.silent) return;
+    if (remote(source)) return relay(source, Errand::kSuccess, message, broadcast);
     const bool block = source.block != cmd::kNone;
     const u32 pi = player_of(source);
     if (block) {
@@ -196,6 +200,7 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
 // CommandSourceStack.sendFailure: the message in red - to a command block too (acceptsFailure), whatever the rules.
 void Game::command_failure(const cmd::Source& source, const Text& message) {
     if (source.silent) return;
+    if (remote(source)) return relay(source, Errand::kFailure, message, false);
     if (source.block != cmd::kNone) {
         command_block_said(source, Text().append(message).color(Color::kRed));
     } else if (source.player == cmd::kNone) {
@@ -209,6 +214,7 @@ void Game::command_failure(const cmd::Source& source, const Text& message) {
 // message, the console in its log, a command block in its LastOutput (while it keeps one).
 void Game::command_message(const cmd::Source& source, const Text& message) {
     if (source.silent) return;
+    if (remote(source)) return relay(source, Errand::kMessage, message, false);
     if (source.block != cmd::kNone) {
         command_block_said(source, message);
     } else if (source.player == cmd::kNone) {
@@ -317,12 +323,17 @@ void Game::kick(u32 pi, const Text& reason) {
 // ---------------------------------------------------------------------------- running a line
 
 // Commands.performCommand: read the line as this source may, then run it - or say what is
-// wrong with it, and where. True: it ran, and did not end in a failure (what its callback is told: a command block's
-// success).
-bool Game::run_command(const cmd::Source& source, std::string_view line) {
-    cmd::Parsed parsed;
+// wrong with it, and where. True: it ran here, and did not end in a failure (what its callback is told: a command
+// block's success). A line that reaches into another dimension is run_line's (server/errands.cpp).
+bool Game::run_command(const cmd::Source& source, std::string_view line) { return run_line(source, line, nullptr); }
+
+// The line read, and its source as the parts of /execute in front of the command leave it (`now`); `first`: the
+// first node of that command. False: it is no command - said to the source, `say`, as vanilla says it.
+bool Game::read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
+                     bool say) {
     commands_.parse(line, source.level, parsed);
     if (!parsed.run) {
+        if (!say) return false;
         // Of /execute this server has `in` and `run`. A line that wants another part of it is told so in
         // words of our own: to a client's eye it is no command at all (the tree it was sent has no such node).
         if (parsed.any && parsed.error.cursor >= 0 &&
@@ -344,9 +355,8 @@ bool Game::run_command(const cmd::Source& source, std::string_view line) {
     }
     // What stands before the command that runs: the redirects of /execute and what each does to the source
     // (a ContextChain's modifiers, in their order). The command is given the nodes behind the last of them.
-    cmd::Source changed;
-    const cmd::Source* now = &source;
-    usize first = 0;
+    now = source;
+    first = 0;
     for (usize i = 0; i < parsed.steps.size(); ++i) {
         const cmd::Chain chain = commands_.chain(parsed.steps[i].node);
         if (chain == cmd::kChainNone) continue;
@@ -356,36 +366,18 @@ bool Game::run_command(const cmd::Source& source, std::string_view line) {
         const std::string& name = parsed.steps[i].value.text;
         const u32 to = dimension_named(name);
         if (to == kDimensionCount) {
-            command_failure(source, tr("argument.dimension.invalid").arg(name));
+            if (say) command_failure(source, tr("argument.dimension.invalid").arg(name));
             return false;
-        }
-        if (now == &source) {
-            changed = source;
-            now = &changed;
         }
         // CommandSourceStack.withLevel: the same level is no change; another moves where "~" is by what a
         // block of the one is across in the other (DimensionType.getTeleportationScale), and not its height.
-        if (to == changed.dimension) continue;
-        const double scale = type_of(kDimensions[changed.dimension]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
-        changed.x *= scale;
-        changed.z *= scale;
-        changed.dimension = static_cast<u8>(to);
+        if (to == now.dimension) continue;
+        const double scale = type_of(kDimensions[now.dimension]).coordinate_scale / type_of(kDimensions[to]).coordinate_scale;
+        now.x *= scale;
+        now.z *= scale;
+        now.dimension = static_cast<u8>(to);
     }
-    // A command runs in the game it is read in, and "in another dimension" is what few of them can do from
-    // here yet (docs/conventions/dimensions.md, step 7: commands reach across): the others are refused,
-    // in words of our own - never half done.
-    if (now->dimension != dimension_ && !reaches_across(parsed.run)) {
-        command_failure(source, Text::literal("Only /teleport reaches into another dimension yet"));
-        return false;
-    }
-    Invocation in{*this, *now, parsed.user, line, {}};
-    in.steps.reserve(parsed.steps.size() - first);
-    for (usize i = first; i < parsed.steps.size(); ++i) {
-        const cmd::Parsed::Step& s = parsed.steps[i];
-        in.steps.push_back({std::string(commands_.node_name(s.node)), s.has_value ? &s.value : nullptr});
-    }
-    parsed.run(in);
-    return !in.failed;
+    return true;
 }
 
 // handleChatCommand / handleSignedChatCommand -> tryHandleChat, performUnsignedChatCommand /
@@ -501,19 +493,10 @@ void Game::apply_op(Uuid uuid, std::string_view name, const OpValue& value) {
 
 // ---------------------------------------------------------------------------- who a selector names
 
-// The selector names - by its name or its UUID - a player that is online and in another dimension:
-// nobody select() finds, and somebody vanilla's would (EntitySelector.findEntities looks in every
-// level). Until commands reach across (step 7 of docs/conventions/dimensions.md) a command says so.
-bool Game::elsewhere(const cmd::Selector& sel) const {
-    if (!sel.by_name && !sel.by_uuid) return false;
-    bool found = false;
-    others_.each([&](const Roster::Row& row) { found |= sel.by_name ? same_name(row.name, sel.name) : row.uuid == sel.uuid; });
-    return found;
-}
-
 // EntitySelector.findEntities / findPlayers: the entities, as slots, that `sel` names for this
 // source at this moment.
-void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots) {
+void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
+                  bool unsorted) {
     slots.clear();
     const u32 np = static_cast<u32>(players_.size());
     const bool players = players_only || !sel.includes_entities;
@@ -625,12 +608,13 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
     }
     // "if (isWorldLimited()) addEntities(result, sender.getLevel(), ...)": a selector that looks around a place
     // looks in the source's level - which `execute in` may have made another dimension's, where nobody of this
-    // game is. (Commands::not_found says that it cannot look there, not that nobody is.)
+    // game is (that game is asked: Game::asks).
     if (sel.world_limited && source.dimension != dimension_) return;
     std::vector<u32>& rows = select_scratch_;
     rows.clear();
     // getResultLimit: an unordered search stops when it has enough.
     const u32 limit = sel.order == cmd::Selector::kArbitrary ? static_cast<u32>(sel.max_results) : ~0u;
+    // (`unsorted`: everybody it names, for a list that is shuffled as one with the other dimensions' - Game::choose.)
     if (players && !sel.world_limited && np > 1) {
         // "for (ServerPlayer player : sender.getServer().getPlayerList().getPlayers())": players that are looked for
         // anywhere are found in the order of that list - who joined first, who came back from death as if it had
@@ -650,6 +634,10 @@ void Game::select(const cmd::Selector& sel, const cmd::Source& source, bool play
             if (matches(row)) rows.push_back(row);
     }
     // sortAndLimit
+    if (unsorted) {
+        for (const u32 row : rows) slots.push_back(ents_.slot[row]);
+        return;
+    }
     if (rows.size() > 1 && sel.order != cmd::Selector::kArbitrary) {
         if (sel.order == cmd::Selector::kRandom) {  // Collections.shuffle
             for (usize i = rows.size(); i > 1; --i) std::swap(rows[i - 1], rows[random_int(static_cast<u32>(i))]);
@@ -964,41 +952,85 @@ struct Game::Commands {
     // ---- what an argument stands for, now (the getters of vanilla's argument types). Each
     // answers false after telling the source why.
 
-    // Nobody was found. One that is named and is in another dimension is not "not found": a
-    // command does not reach there yet, which is said in words of our own (never half done).
-    static bool not_found(Invocation& in, std::string_view name, const char* key) {
-        const cmd::Selector& sel = in.value(name)->selector;
-        if (in.game.elsewhere(sel))
-            return in.fail(Text::literal("That player is in another dimension, where commands do not reach yet"));
-        // ...and so is one that looks around a place in another dimension (`execute in`): who is there is
-        // not this game's to say.
-        if (sel.world_limited && !sel.current_entity && !sel.by_name && !sel.by_uuid && in.source.dimension != in.game.dimension_)
-            return in.fail(Text::literal("A selector that looks around a place does not reach into another dimension yet"));
-        return in.fail(tr(key));
+    // Whom a selector names. A line that is run for more than this game brings the answer with it
+    // (Invocation::lists: every game's, sorted and cut as one - Game::choose), and the command is run on those
+    // of them that are here; else this game is asked, and nobody else has any.
+    //
+    // Those of a list that are here, as slots (one that has gone since it was found is passed over).
+    static void here(Invocation& in, const cmd::NamedList& list, std::vector<u32>& slots) {
+        Game& g = in.game;
+        slots.clear();
+        for (const cmd::Named& n : list.all) {
+            if (n.game != g.dimension_) continue;
+            const u32 row = g.ents_.by_slot(n.slot);
+            if (row != kNone && g.ents_.uuid[row] == n.uuid) slots.push_back(n.slot);
+        }
     }
-
     // EntitySelector.checkPermissions happens at parse time here (Registry::parse_argument).
     static bool entities(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getEntities
-        in.game.select(in.value(name)->selector, in.source, false, slots);
-        if (slots.empty()) not_found(in, name, "argument.entity.notfound.entity");
+        const cmd::Selector& sel = in.value(name)->selector;
+        if (const cmd::NamedList* list = in.named_for(sel))
+            here(in, *list, slots);
+        else
+            in.game.select(sel, in.source, false, slots);
+        if (slots.empty()) in.fail(tr("argument.entity.notfound.entity"));
         return !slots.empty();
     }
     static bool players(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getPlayers
-        in.game.select(in.value(name)->selector, in.source, true, slots);
-        if (slots.empty()) not_found(in, name, "argument.entity.notfound.player");
+        const cmd::Selector& sel = in.value(name)->selector;
+        if (const cmd::NamedList* list = in.named_for(sel))
+            here(in, *list, slots);
+        else
+            in.game.select(sel, in.source, true, slots);
+        if (slots.empty()) in.fail(tr("argument.entity.notfound.player"));
         return !slots.empty();
     }
     static bool entity(Invocation& in, std::string_view name, u32& slot) {  // EntitySelector.findSingleEntity
+        const cmd::Selector& sel = in.value(name)->selector;
         std::vector<u32> slots;
-        in.game.select(in.value(name)->selector, in.source, false, slots);
-        if (slots.empty()) return not_found(in, name, "argument.entity.notfound.entity");
+        if (const cmd::NamedList* list = in.named_for(sel)) {
+            if (list->all.size() > 1) return in.fail(tr("argument.entity.toomany"));
+            here(in, *list, slots);
+        } else {
+            in.game.select(sel, in.source, false, slots);
+        }
+        if (slots.empty()) return in.fail(tr("argument.entity.notfound.entity"));
         if (slots.size() > 1) return in.fail(tr("argument.entity.toomany"));
         slot = slots[0];
         return true;
     }
-    // CommandSourceStack.getEntityOrException / getPlayerOrException: the source itself.
+    // ...one whom the command is not about: it reads where it stands, how it is turned, what it is called - and
+    // that one may be in another dimension (a teleport's destination, what somebody is turned to face).
+    static bool entity_read(Invocation& in, std::string_view name, cmd::Named& out) {
+        const cmd::Selector& sel = in.value(name)->selector;
+        if (const cmd::NamedList* list = in.named_for(sel)) {
+            if (list->all.empty()) return in.fail(tr("argument.entity.notfound.entity"));
+            if (list->all.size() > 1) return in.fail(tr("argument.entity.toomany"));
+            out = list->all[0];
+            return true;
+        }
+        std::vector<u32> slots;
+        in.game.select(sel, in.source, false, slots);
+        if (slots.empty()) return in.fail(tr("argument.entity.notfound.entity"));
+        if (slots.size() > 1) return in.fail(tr("argument.entity.toomany"));
+        out = in.game.named(in.game.ents_.by_slot(slots[0]));
+        return true;
+    }
+    // Its slot, if it is here still; kNone: it is in another dimension, or gone.
+    static u32 slot_here(const Invocation& in, const cmd::Named& n) {
+        const Game& g = in.game;
+        if (n.game != g.dimension_) return kNone;
+        const u32 row = g.ents_.by_slot(n.slot);
+        return row != kNone && g.ents_.uuid[row] == n.uuid ? n.slot : kNone;
+    }
+    // CommandSourceStack.getEntityOrException / getPlayerOrException: the source itself. A source of another
+    // game (`execute in the_nether run kill`): nothing is said - the line is run where it is (Invocation::away).
     static bool self(Invocation& in, u32& slot, bool must_be_player = false) {
         const u32 pi = in.game.player_of(in.source);
+        if (pi == kNone && in.source.player != cmd::kNone && in.game.remote(in.source)) {
+            in.away = true;
+            return false;
+        }
         if (pi == kNone) return in.fail(tr(must_be_player ? "permissions.requires.player" : "permissions.requires.entity"));
         slot = in.game.ents_.slot[pi];
         return true;
@@ -1094,16 +1126,52 @@ struct Game::Commands {
     }
     // CommandResponseTracker.sendFeedback for the usual pair of messages: one about the single
     // element, one about how many there were.
-    static i32 feedback(Invocation& in, u32 count, Text single, Text multiple) {
-        in.success(count == 1 ? single : multiple);
+    // One sentence of all that was done: of one by its name, of more by their number - `multiple(n)` makes that
+    // one. Where the line is run by several games, what is said waits for every game's count (Game::put_off):
+    // a handler says what it counted through here and in no other way. `failed`: what is said when nobody was
+    // counted, where that is the command's failure. `amount`: a number summed beside the count (the tracker's
+    // totalValue where it is not the count: the items /clear took) - `multiple(n, sum)` is handed it.
+    template <class F>
+    static Text plural(F& multiple, u32 n, i32 sum) {
+        if constexpr (std::is_invocable_v<F&, u32, i32>)
+            return multiple(n, sum);
+        else
+            return multiple(n);
+    }
+    template <class F>
+    static i32 feedback(Invocation& in, u32 count, Text single, F&& multiple, const Text* failed = nullptr, i32 amount = 0) {
+        if (in.share != Invocation::kWhole) {
+            in.game.put_off(in, count, std::move(single), plural(multiple, static_cast<u32>(Text::kHole), Text::kSumHole), failed,
+                            amount);
+            return static_cast<i32>(count);
+        }
+        if (count == 0 && failed) return in.fail(*failed);
+        in.success(count == 1 ? single : plural(multiple, count, amount));
         return static_cast<i32>(count);
+    }
+    // How many a command was given - what it says when it did nothing to any of them - and the first of them by
+    // name: of all of them, in every dimension, where the line was run by more than this game (a name from the
+    // game that has it: Named::shown); else of `slots`, which are here.
+    static u32 given(const Invocation& in, std::string_view name, const std::vector<u32>& slots, Text* first) {
+        const cmd::Value* v = in.has(name) ? in.value(name) : nullptr;
+        if (const cmd::NamedList* list = v ? in.named_for(v->selector) : nullptr) {
+            if (first && !list->all.empty()) *first = Text::encoded(list->all[0].shown);
+            return static_cast<u32>(list->all.size());
+        }
+        if (first && !slots.empty()) *first = in.game.display_name(in.game.ents_.by_slot(slots[0]));
+        return static_cast<u32>(slots.size());
     }
 
     // EntitySelector.findSinglePlayer: one player, or none found.
     static bool one_player(Invocation& in, std::string_view name, u32& slot) {
+        const cmd::Selector& sel = in.value(name)->selector;
         std::vector<u32> slots;
-        in.game.select(in.value(name)->selector, in.source, true, slots);
-        if (slots.size() != 1) return not_found(in, name, "argument.entity.notfound.player");
+        if (const cmd::NamedList* list = in.named_for(sel)) {
+            if (list->all.size() == 1) here(in, *list, slots);
+        } else {
+            in.game.select(sel, in.source, true, slots);
+        }
+        if (slots.size() != 1) return in.fail(tr("argument.entity.notfound.player"));
         slot = slots[0];
         return true;
     }
@@ -1156,9 +1224,10 @@ struct Game::Commands {
             g.swing(row, hand, how, true);
             if (count++ == 0) first = g.display_name(row);
         }
-        if (count == 0) return in.fail(tr("commands.swing.failed.notliving"));
-        return feedback(in, count, tr("commands.swing.success.single").arg(std::move(first)),
-                        tr("commands.swing.success.multiple").arg(count));
+        const Text failed = tr("commands.swing.failed.notliving");
+        return feedback(
+            in, count, tr("commands.swing.success.single").arg(std::move(first)),
+            [](u32 all) { return tr("commands.swing.success.multiple").arg(all); }, &failed);
     }
 
     // ---- /rotate <target> (<rotation> | facing entity <facingEntity> [<facingAnchor>] | facing <facingLocation>)
@@ -1178,11 +1247,11 @@ struct Game::Commands {
             g.force_set_rotation(row, y.relative ? yaw - g.ents_.yaw[row] : yaw, y.relative,
                                  x.relative ? pitch - g.ents_.pitch[row] : pitch, x.relative);
         } else {
-            u32 facing = kNone;
-            if (in.has("facingEntity") && !entity(in, "facingEntity", facing)) return 0;
-            double look[3] = {};
-            if (const cmd::Value* location = in.value("facingLocation")) position(in, location->coords, look);
             const cmd::Value* anchor = in.value("facingAnchor");
+            u32 facing = kNone;
+            double look[3] = {};
+            if (in.has("facingEntity") && !facing_of(in, anchor && anchor->flag, facing, look)) return 0;
+            if (const cmd::Value* location = in.value("facingLocation")) position(in, location->coords, look);
             g.look_at(g.ents_.by_slot(slot), look[0], look[1], look[2], facing, anchor && anchor->flag);
         }
         in.success(tr("commands.rotate.success").arg(g.display_name(g.ents_.by_slot(slot))));
@@ -1197,11 +1266,18 @@ struct Game::Commands {
     static i32 spectate(Invocation& in) {
         Game& g = in.game;
         u32 target = kNone, player = kNone;
-        if (in.has("target") && !entity(in, "target", target)) return 0;
+        // (The target is read: the line is run where the spectator is, and the target may be elsewhere.)
+        cmd::Named watched;
+        if (in.has("target")) {
+            if (!entity_read(in, "target", watched)) return 0;
+            target = slot_here(in, watched);
+        }
         if (in.has("player") ? !one_player(in, "player", player) : !self(in, player, true)) return 0;
         const u32 pi = g.ents_.by_slot(player);
-        if (target == player) return in.fail(tr("commands.spectate.self"));
+        if (target == player && target != kNone) return in.fail(tr("commands.spectate.self"));
         if (!g.players_[pi].spectator()) return in.fail(tr("commands.spectate.not_spectator").arg(g.display_name(pi)));
+        if (in.has("target") && target == kNone)
+            return in.fail(Text::literal("That entity is in another dimension: a spectator does not follow it there yet"));
         const u32 row = target == kNone ? pi : g.ents_.by_slot(target);
         if (target != kNone && entity_type::kInfo[g.ents_.type[row]].tracking_range == 0)
             return in.fail(tr("commands.spectate.cannot_spectate").arg(g.display_name(row)));
@@ -1249,7 +1325,7 @@ struct Game::Commands {
         }
         const u32 n = static_cast<u32>(slots.size());
         return feedback(in, n, tr("commands.transfer.success.single").arg(std::move(first)).arg(host).arg(port),
-                        tr("commands.transfer.success.multiple").arg(n).arg(host).arg(port));
+                        [&](u32 all) { return tr("commands.transfer.success.multiple").arg(all).arg(host).arg(port); });
     }
 
     // ---- /stop
@@ -1330,6 +1406,18 @@ struct Game::Commands {
     }
 
     // ---- /teleport ... (and /tp)
+    // LookAt.LookAtEntity: the entity a teleport or a rotation turns its targets to - `facing`, its slot, where it
+    // is here (Game::look_at reads where it stands when it turns them); else it is in another dimension, and
+    // `look` is where it stood when it was found - its feet, or its eyes (EntityAnchorArgument.Anchor.apply).
+    // (Vanilla's client is sent that entity's id, and finds no such entity in its level: it turns to the place
+    // the packet carries. It is sent the place alone - an id of another dimension is another entity here.)
+    static bool facing_of(Invocation& in, bool eyes, u32& facing, double look[3]) {
+        cmd::Named at;
+        if (!entity_read(in, "facingEntity", at)) return false;
+        facing = slot_here(in, at);
+        look[0] = at.x, look[1] = eyes ? at.y + static_cast<double>(at.eyes) : at.y, look[2] = at.z;
+        return true;
+    }
     static i32 teleport_to_pos(Invocation& in, const std::vector<u32>& slots) {
         Game& g = in.game;
         const cmd::Coordinates& location = in.value("location")->coords;
@@ -1338,10 +1426,10 @@ struct Game::Commands {
         // eyes are asked for) or a place. Found before anything moves, as vanilla's lambda reads
         // its arguments.
         const bool facing_entity = in.has("facingEntity"), facing_location = in.has("facingLocation");
-        u32 facing = kNone;
-        if (facing_entity && !entity(in, "facingEntity", facing)) return 0;
         const cmd::Value* anchor = in.value("facingAnchor");
+        u32 facing = kNone;
         double look[3] = {};
+        if (facing_entity && !facing_of(in, anchor && anchor->flag, facing, look)) return 0;
         if (facing_location) position(in, in.value("facingLocation")->coords, look);
         double at[3];
         position(in, location, at);
@@ -1397,23 +1485,32 @@ struct Game::Commands {
                           z = text::java_format_double(at[2]);
         const u32 n = static_cast<u32>(slots.size());
         return feedback(in, n, tr("commands.teleport.success.location.single").arg(std::move(first)).arg(x).arg(y).arg(z),
-                        tr("commands.teleport.success.location.multiple").arg(n).arg(x).arg(y).arg(z));
+                        [&](u32 all) { return tr("commands.teleport.success.location.multiple").arg(all).arg(x).arg(y).arg(z); });
     }
+    // "teleportToEntity": to where the destination stands, turned as it is - in the level it is in
+    // ("performTeleport(source, target, (ServerLevel)destination.level(), ...)"), which may be another dimension.
     static i32 teleport_to_entity(Invocation& in, const std::vector<u32>& slots) {
         Game& g = in.game;
-        u32 destination;
-        if (!entity(in, "destination", destination)) return 0;
+        cmd::Named to;
+        if (!entity_read(in, "destination", to)) return 0;
+        const bool across = to.game != g.dimension_;
+        if (across && g.game_stands(to.game)) return in.fail(Text::literal("That dimension does not tick: nobody is sent there"));
         Text first;
         for (const u32 slot : slots) {
-            const u32 to = g.ents_.by_slot(destination), row = g.ents_.by_slot(slot);
-            if (!g.teleport(row, g.ents_.x[to], g.ents_.y[to], g.ents_.z[to], 0, g.ents_.yaw[to], g.ents_.pitch[to]))
-                return in.fail(tr("commands.teleport.invalidPosition"));
+            const u32 row = g.ents_.by_slot(slot);
             if (slot == slots[0]) first = g.display_name(row);
+            if (across && row >= g.players_.size()) {
+                g.teleport_entity_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
+            } else if (across) {
+                g.teleport_across(row, to.game, to.x, to.y, to.z, 0, to.yaw, to.pitch);
+            } else if (!g.teleport(row, to.x, to.y, to.z, 0, to.yaw, to.pitch)) {
+                return in.fail(tr("commands.teleport.invalidPosition"));
+            }
         }
-        const Text where = g.display_name(g.ents_.by_slot(destination));
+        const Text where = Text::encoded(to.shown);
         const u32 n = static_cast<u32>(slots.size());
         return feedback(in, n, tr("commands.teleport.success.entity.single").arg(std::move(first)).arg(where),
-                        tr("commands.teleport.success.entity.multiple").arg(n).arg(where));
+                        [&](u32 all) { return tr("commands.teleport.success.entity.multiple").arg(all).arg(where); });
     }
     static i32 teleport_cmd(Invocation& in) {
         std::vector<u32> slots;
@@ -1477,9 +1574,9 @@ struct Game::Commands {
             if (slot == slots[0]) first = g.display_name(pi);
         }
         const u32 n = static_cast<u32>(slots.size());
-        return feedback(in, n,
-                        tr("commands.give.success.single").arg(count).arg(item_display_name(prototype)).arg(std::move(first)),
-                        tr("commands.give.success.multiple").arg(count).arg(item_display_name(prototype)).arg(n));
+        return feedback(
+            in, n, tr("commands.give.success.single").arg(count).arg(item_display_name(prototype)).arg(std::move(first)),
+            [&](u32 all) { return tr("commands.give.success.multiple").arg(count).arg(item_display_name(prototype)).arg(all); });
     }
 
     // ---- /clear [<targets> [<item> [<maxCount>]]]
@@ -1519,18 +1616,19 @@ struct Game::Commands {
             total += n;
             if (n != 0 && ++found == 1) only = g.display_name(pi);
         }
-        if (total == 0)
-            return slots.size() == 1 ? in.fail(tr("clear.failed.single").arg(g.display_name(g.ents_.by_slot(slots[0]))))
-                                     : in.fail(tr("clear.failed.multiple").arg(static_cast<u32>(slots.size())));
-        Text message = tr(counting ? (found == 1 ? "commands.clear.test.single" : "commands.clear.test.multiple")
-                                   : (found == 1 ? "commands.clear.success.single" : "commands.clear.success.multiple"));
-        message.arg(total);
-        if (found == 1)
-            message.arg(std::move(only));
-        else
-            message.arg(found);
-        in.success(message);
-        return total;
+        // (ERROR_DISPATCH of ANY: of every target the command was given, wherever it is.)
+        Text one;
+        const u32 targets = given(in, "targets", slots, &one);
+        const Text failed =
+            targets == 1 ? tr("clear.failed.single").arg(std::move(one)) : tr("clear.failed.multiple").arg(targets);
+        feedback(
+            in, found,
+            tr(counting ? "commands.clear.test.single" : "commands.clear.success.single").arg(total).arg(std::move(only)),
+            [&](u32 all, i32 sum) {
+                return tr(counting ? "commands.clear.test.multiple" : "commands.clear.success.multiple").arg(sum).arg(all);
+            },
+            &failed, total);
+        return in.failed ? 0 : total;
     }
 
     // ---- /playsound <sound> [<source> [<targets> [<pos> [<volume> [<pitch> [<minVolume>]]]]]]
@@ -1541,8 +1639,11 @@ struct Game::Commands {
         std::vector<u32> slots;
         if (in.has("targets")) {
             if (!players(in, "targets", slots)) return 0;
-        } else if (const u32 pi = g.player_of(in.source); pi != kNone) {
+        } else if (const u32 pi = g.player_of(in.source); pi != kNone) {  // getCallingPlayerAsCollection(getPlayer())
             slots.push_back(g.ents_.slot[pi]);
+        } else if (in.source.player != cmd::kNone && g.remote(in.source)) {
+            in.away = true;  // (its player is in another dimension: the line is run there - Commands::self)
+            return 0;
         }
         double at[3] = {in.source.x, in.source.y, in.source.z};
         if (const cmd::Value* pos = in.value("pos")) position(in, pos->coords, at);
@@ -1572,9 +1673,10 @@ struct Game::Commands {
             g.send(pi, cb::SoundByName{sound, static_cast<u32>(source), where[0], where[1], where[2], local_volume, pitch, seed});
             if (heard++ == 0) first = g.display_name(pi);
         }
-        if (heard == 0) return in.fail(tr("commands.playsound.failed"));
-        return feedback(in, heard, tr("commands.playsound.success.single").arg(sound).arg(std::move(first)),
-                        tr("commands.playsound.success.multiple").arg(sound).arg(heard));
+        const Text failed = tr("commands.playsound.failed");
+        return feedback(
+            in, heard, tr("commands.playsound.success.single").arg(sound).arg(std::move(first)),
+            [&](u32 all) { return tr("commands.playsound.success.multiple").arg(sound).arg(all); }, &failed);
     }
 
     // ---- /stopsound <targets> [<source>|* [<sound>]]
@@ -1653,7 +1755,7 @@ struct Game::Commands {
         for (const u32 slot : slots)
             if (const u32 row = g.ents_.by_slot(slot); row != kNone) g.kill(row);
         return feedback(in, static_cast<u32>(slots.size()), tr("commands.kill.success.single").arg(first),
-                        tr("commands.kill.success.multiple").arg(static_cast<u32>(slots.size())));
+                        [](u32 all) { return tr("commands.kill.success.multiple").arg(all); });
     }
 
     // ---- /effect clear [<targets> [<effect>]]
@@ -1670,17 +1772,17 @@ struct Game::Commands {
         if (++t.changed == 1) t.only = g.display_name(row);
     }
     static i32 effect_feedback(Invocation& in, const Tracked& t, std::string_view key, const Text* effect, const i32* seconds) {
-        std::string k(key);
-        if (t.changed == 0) return in.fail(tr(k + ".failed"));
-        Text message = tr(k + (t.changed == 1 ? ".success.single" : ".success.multiple"));
-        if (effect) message.arg(*effect);
-        if (t.changed == 1)
-            message.arg(t.only);
-        else
-            message.arg(t.changed);
-        if (seconds) message.arg(*seconds);
-        in.success(message);
-        return static_cast<i32>(t.changed);
+        const std::string k(key);
+        const auto told = [&](const char* which, auto&& whom) {
+            Text message = tr(k + which);
+            if (effect) message.arg(*effect);
+            message.arg(whom);
+            if (seconds) message.arg(*seconds);
+            return message;
+        };
+        const Text failed = tr(k + ".failed");
+        return feedback(
+            in, t.changed, told(".success.single", t.only), [&](u32 all) { return told(".success.multiple", all); }, &failed);
     }
     static i32 effect_clear(Invocation& in) {
         Game& g = in.game;
@@ -1756,9 +1858,15 @@ struct Game::Commands {
             source.has_position = true;
             position(in, in.value("location")->coords, source.pos);
         } else if (in.has("entity")) {
-            if (!entity(in, "entity", source.direct)) return 0;
-            source.cause = source.direct;
-            if (in.has("cause") && !entity(in, "cause", source.cause)) return 0;
+            // (What hits and who is to blame are read: the line is run where the target is, and either may be in
+            // another dimension. A hit by one there is refused, before anything is hurt - never half done.)
+            cmd::Named direct, cause;
+            if (!entity_read(in, "entity", direct)) return 0;
+            if (in.has("cause") && !entity_read(in, "cause", cause)) return 0;
+            source.direct = slot_here(in, direct);
+            source.cause = in.has("cause") ? slot_here(in, cause) : source.direct;
+            if (source.direct == kNone || source.cause == kNone)
+                return in.fail(Text::literal("The entity that deals the damage is in another dimension"));
         }
         const u32 row = g.ents_.by_slot(target);
         const Text name = g.display_name(row);
@@ -1844,13 +1952,30 @@ struct Game::Commands {
         u32 read_to = v.parts[0].start;
         std::vector<u32> slots;
         for (const cmd::MessagePart& part : v.parts) {
-            g.select(part.selector, in.source, false, slots);  // Part.toComponent: EntitySelector.joinNames(findEntities)
             if (read_to < part.start) out.append(text.substr(read_to, part.start - read_to));
-            out.append(g.join_names(slots));
+            // Part.toComponent: EntitySelector.joinNames(findEntities) - of every dimension, where the line was
+            // run by more than this game (each name as the game that has it wrote it).
+            if (const cmd::NamedList* list = in.named_for(part.selector)) {
+                out.append(join_names(*list));
+            } else {
+                g.select(part.selector, in.source, false, slots);
+                out.append(g.join_names(slots));
+            }
             read_to = part.end;
         }
         if (read_to < text.size()) out.append(text.substr(read_to));
         return out;
+    }
+    // Game::join_names (ComponentUtils.formatList) of names that may be of another dimension: the one name, or all
+    // of them with grey commas between.
+    static Text join_names(const cmd::NamedList& list) {
+        if (list.all.size() == 1) return Text::encoded(list.all[0].shown);
+        Text names;
+        for (usize i = 0; i < list.all.size(); ++i) {
+            if (i) names.append(Text::literal(", ").color(Color::kGray));
+            names.append(Text::encoded(list.all[i].shown));
+        }
+        return names;
     }
     // MessageArgument.resolveChatMessage: the player's own words where its client vouched for
     // them (a signed command line), somebody's otherwise - the console's, or a line that came
@@ -1859,8 +1984,12 @@ struct Game::Commands {
         Game& g = in.game;
         const cmd::Value& v = *in.value(name);
         ChatMessage m;
+        // (A player of another dimension: who it is travelled with the line - cmd::Source::uuid.)
         const u32 pi = g.player_of(in.source);
-        if (in.source.signs && pi != kNone) m.sender = g.players_[pi].uuid;
+        if (in.source.signs && pi != kNone)
+            m.sender = g.players_[pi].uuid;
+        else if (in.source.signs && in.source.player != cmd::kNone && g.remote(in.source))
+            m.sender = in.source.uuid;
         m.content = v.text;
         // withUnsignedContent: only what differs from the text as it was typed.
         m.decorated = !v.parts.empty();
@@ -1870,7 +1999,9 @@ struct Game::Commands {
     // CommandSourceStack.getDisplayName
     static Text source_name(const Invocation& in) {
         const u32 pi = in.game.player_of(in.source);
-        return pi != kNone ? in.game.display_name(pi) : Text::literal(in.source.name);
+        if (pi != kNone) return in.game.display_name(pi);
+        if (in.game.remote(in.source) && !in.source.shown.empty()) return Text::encoded(in.source.shown);  // (its own game's)
+        return Text::literal(in.source.name);
     }
     static i32 say(Invocation& in) {
         in.game.broadcast_chat(chat_message(in, "message"), reg::chat_type::kSayCommand, source_name(in));
@@ -1886,17 +2017,20 @@ struct Game::Commands {
         if (!players(in, "targets", slots)) return 0;
         const ChatMessage m = chat_message(in, "message");
         const Text name = source_name(in);
-        const entity::Handle from = in.source.entity;
         for (const u32 slot : slots) {
             const u32 to = g.ents_.by_slot(slot);
             const Text target = g.display_name(to);
-            // CommandSourceStack.sendChatMessage: a player is sent its own words back as
-            // "You whisper to ...", the console is told them.
-            if (const u32 pi = in.source.player != cmd::kNone ? g.ents_.resolve(from) : kNone; pi < g.players_.size())
+            // CommandSourceStack.sendChatMessage: a player is sent its own words back as "You whisper to ...", in
+            // the dimension it is in; the console (a command block) is told them as a system message.
+            if (in.source.silent) {
+                // (CommandSource.NULL is told nothing)
+            } else if (const u32 pi = g.player_of(in.source); pi != kNone) {
                 g.send_chat(pi, m, reg::chat_type::kMsgCommandOutgoing, name, &target);
-            else if (in.source.player == cmd::kNone)
-                LOG_INFO("%s",
-                         decorate_chat(reg::chat_type::kMsgCommandOutgoing, name, &target, chat_content(m)).plain().c_str());
+            } else if (in.source.player != cmd::kNone && g.remote(in.source)) {
+                g.relay_chat(in.source, m, reg::chat_type::kMsgCommandOutgoing, name, &target);
+            } else if (in.source.player == cmd::kNone) {
+                g.command_message(in.source, decorate_chat(reg::chat_type::kMsgCommandOutgoing, name, &target, chat_content(m)));
+            }
             g.send_chat(to, m, reg::chat_type::kMsgCommandIncoming, name, nullptr);
         }
         return static_cast<i32>(slots.size());
@@ -2386,15 +2520,19 @@ struct Game::Commands {
                 g.give_experience_points(pi, amount);
             track(g, t, pi, true);
         }
-        Text message = tr(std::string("commands.experience.add.") + (levels ? "levels" : "points") +
-                          (t.changed == 1 ? ".success.single" : ".success.multiple"));
-        message.arg(amount);
-        if (t.changed == 1)
-            message.arg(t.only);
-        else
-            message.arg(t.changed);
-        in.success(message);
-        return static_cast<i32>(t.changed);
+        return experience_feedback(in, t, "add", levels, amount, nullptr);
+    }
+    static i32 experience_feedback(Invocation& in, const Tracked& t, const char* how, bool levels, i32 amount,
+                                   const Text* failed) {
+        const std::string k = std::string("commands.experience.") + how + (levels ? ".levels" : ".points");
+        const auto told = [&](const char* which, auto&& whom) {
+            Text message = tr(k + which);
+            message.arg(amount);
+            message.arg(whom);
+            return message;
+        };
+        return feedback(
+            in, t.changed, told(".success.single", t.only), [&](u32 all) { return told(".success.multiple", all); }, failed);
     }
     static i32 experience_set(Invocation& in) {
         Game& g = in.game;
@@ -2413,22 +2551,15 @@ struct Game::Commands {
                 g.set_experience_points(pi, amount);
             track(g, t, pi, true);
         }
-        if (t.changed == 0) return in.fail(tr("commands.experience.set.points.invalid"));
-        Text message = tr(std::string("commands.experience.set.") + (levels ? "levels" : "points") +
-                          (t.changed == 1 ? ".success.single" : ".success.multiple"));
-        message.arg(amount);
-        if (t.changed == 1)
-            message.arg(t.only);
-        else
-            message.arg(t.changed);
-        in.success(message);
-        return static_cast<i32>(t.changed);
+        const Text failed = tr("commands.experience.set.points.invalid");
+        return experience_feedback(in, t, "set", levels, amount, &failed);
     }
     static i32 experience_query(Invocation& in) {
         Game& g = in.game;
         std::vector<u32> slots;
-        g.select(in.value("target")->selector, in.source, true, slots);  // EntityArgument.getPlayer
-        if (slots.empty()) return not_found(in, "target", "argument.entity.notfound.player");
+        u32 one;
+        if (!one_player(in, "target", one)) return 0;  // EntityArgument.getPlayer
+        slots.push_back(one);
         const u32 pi = g.ents_.by_slot(slots[0]);
         const bool levels = in.has("levels");
         const i32 result = levels ? g.players_[pi].xp.level : xp_points(g.players_[pi].xp);
@@ -2617,18 +2748,24 @@ struct Game::Commands {
         float yaw, pitch;
         spawn_rotation(in, "rotation", yaw, pitch);
         const Text first = g.display_name(g.ents_.by_slot(slots[0]));
+        // "new RespawnConfig(RespawnData.of(source.getLevel().dimension(), ...))": the source's level, which is
+        // not this game's when the line is run here for one of its players alone.
+        const u32 dimension = in.source.dimension;
         for (const u32 slot : slots)
             if (const u32 row = g.ents_.by_slot(slot); row != kNone && row < g.players_.size())
-                g.set_respawn_position(row, pos, yaw, pitch, true, false);
+                g.set_respawn_position(row, pos, yaw, pitch, true, false, dimension);
         const auto told = [&](const char* key) {
             Text t = tr(key);
-            t.arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg(g.dim_.name);
+            t.arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg(kDimensions[dimension].name);
             return t;
         };
-        Text single = told("commands.spawnpoint.success.single"), multiple = told("commands.spawnpoint.success.multiple");
+        Text single = told("commands.spawnpoint.success.single");
         single.arg(first);
-        multiple.arg(static_cast<u32>(slots.size()));
-        return feedback(in, static_cast<u32>(slots.size()), std::move(single), std::move(multiple));
+        return feedback(in, static_cast<u32>(slots.size()), std::move(single), [&](u32 all) {
+            Text t = told("commands.spawnpoint.success.multiple");
+            t.arg(all);
+            return t;
+        });
     }
 
     // ---- /setworldspawn [<pos> [<rotation>]]

@@ -12,6 +12,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt_bytes.hpp"
 #include "text/component.hpp"
+#include "text/text.hpp"
 
 namespace {
 
@@ -46,6 +47,28 @@ Bytes f(std::string_view name, float v) { return entry(5, name, be32(std::bit_ca
 Bytes d(std::string_view name, double v) { return entry(6, name, be64(std::bit_cast<u64>(v))); }
 // A string as an element of a list of compounds: {"": s}.
 Bytes wrapped(std::string_view v) { return compound({s("", v)}); }
+
+// Component.getString of a text that came as bytes (what another dimension's game said, for the console's log):
+// a translation is said with its arguments - TranslatableContents.decompose - strings, numbers and components.
+TEST(TextComponent, ATranslationThatCameAsBytesIsSaidWithItsArguments) {
+    // {translate: "commands.experience.query.points", with: [{text: "Alice"}, 5]} - a list of compounds, the
+    // number wrapped as a list of mixed elements is written ({"": 5}).
+    const Bytes tag = root(10, compound({s("translate", "commands.experience.query.points"),
+                                         l("with", 10, {compound({s("text", "Alice")}), compound({i("", 5)})})}));
+    EXPECT_EQ(text::Text::encoded(tag).plain(), "Alice has 5 experience points");
+    // Arguments in an order of their own ("%2$s"), and a format that is no translation is said as it stands.
+    const Bytes swapped = root(10, compound({s("translate", "%2$s then %1$s"), l("with", 8, {str("a"), str("b")})}));
+    EXPECT_EQ(text::Text::encoded(swapped).plain(), "b then a");
+    const Bytes short_of = root(10, compound({s("translate", "%s and %s"), l("with", 8, {str("a")})}));
+    EXPECT_EQ(text::Text::encoded(short_of).plain(), "%s and %s");
+}
+
+// A count that is not known when the sentence is made (server/errands.cpp: other dimensions add to it).
+TEST(TextComponent, ACountIsFilledInLater) {
+    text::Text t = text::Text::translatable("commands.clear.success.multiple").arg(text::Text::kSumHole).arg(text::Text::kHole);
+    t.fill(2, 6);
+    EXPECT_EQ(t.plain(), "Removed 6 item(s) from 2 players");
+}
 
 }  // namespace
 

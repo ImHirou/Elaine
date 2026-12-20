@@ -250,6 +250,33 @@ struct Source {
     // what it is told goes into its LastOutput (CloseableCommandBlockSource). kNone: no command block.
     u32 block = kNone;
     i32 block_x = 0, block_y = 0, block_z = 0;
+    // The game its player, its block, the console is of - the one that carries out what it is answered
+    // (Game::command_success): the dimension's index, kHere for the game that has it at hand. A source that
+    // travels with its line (server/errand.hpp) names it, and then says who it is without being looked up:
+    // its player's UUID and its name as it is shown (CommandSourceStack.getDisplayName).
+    static constexpr u8 kHere = 0xFF;
+    u8 home = kHere;
+    Uuid uuid{};
+    std::vector<u8> shown;
+};
+
+// One entity a selector named, as the game it is in knows it at that moment (server/errand.hpp). What a
+// command needs of somebody it is not about - where a teleport's destination stands, whom a message names - is
+// here; what it is about is acted on where it is, found again by its slot.
+struct Named {
+    Uuid uuid{};
+    u8 game = 0;  // the dimension it is in
+    bool player = false;
+    u32 slot = 0;   // its slot in that game's entity table
+    u64 order = 0;  // a player: when it was put on the list of who is online (Player::listed_ns)
+    double x = 0, y = 0, z = 0;
+    float yaw = 0, pitch = 0;
+    float eyes = 0;         // Entity.getEyeHeight
+    std::vector<u8> shown;  // Entity.getDisplayName, as it is sent
+};
+// Whom one selector of a line names.
+struct NamedList {
+    std::vector<Named> all;
 };
 
 struct Invocation;
@@ -305,6 +332,26 @@ struct Invocation {
     // A command ends in a failure (vanilla's CommandSyntaxException) where it said one: what a command block counts
     // as no success.
     bool failed = false;
+
+    // ---- a line that is run for more than this game (server/errand.hpp). `lists`: whom each of its selectors
+    // names, everywhere - set, a selector is not asked of this game's entities again. kWhole: this run says what
+    // it did. kVoice: it says it when `counts` other games have told how many they did it to. kQuiet: another game
+    // says it, and is told this one's count.
+    enum Share : u8 { kWhole, kVoice, kQuiet };
+    std::vector<std::pair<const Selector*, const NamedList*>> lists;
+    const NamedList* named_for(const Selector& sel) const {
+        for (const auto& [which, list] : lists)
+            if (which == &sel) return list;
+        return nullptr;
+    }
+    u8 share = kWhole;
+    u8 voice = 0, counts = 0;  // (the dimension of the voice)
+    u8 errand_from = 0;
+    u32 errand_id = 0;
+    bool reported = false;  // what was counted has been said, or is kept until it can be
+    // The entity the command is about is its source's, which is in another dimension: nothing was done here,
+    // and the line goes there (Game::run_line).
+    bool away = false;
 
   private:
     const Step* find(std::string_view name) const {

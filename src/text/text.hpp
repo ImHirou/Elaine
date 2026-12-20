@@ -93,6 +93,20 @@ class Text {
         arg_long(n);
         return std::move(*this);
     }
+    // A count among the arguments that is not known when the text is made - other dimensions add to it
+    // (server/errands.cpp): written as kHole, and filled in when it is. kSumHole: a second number that is the sum
+    // of what each dimension counted, beside how many there were (ClearInventoryCommands: the items, and the players
+    // they were found on).
+    static constexpr i32 kHole = -2147483641;
+    static constexpr i32 kSumHole = -2147483640;
+    Text& fill(i32 n, i32 sum = 0) & {
+        for (Arg& a : args_)
+            if (a.kind == Arg::kInt && a.n == kHole)
+                a.n = n;
+            else if (a.kind == Arg::kInt && a.n == kSumHole)
+                a.n = sum;
+        return *this;
+    }
 
     // MutableComponent.append
     Text& append(Text child) & {

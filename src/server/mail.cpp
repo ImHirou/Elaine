@@ -4,7 +4,12 @@
 namespace server {
 
 Mail::Mail(u32 owners, u32 ring_bytes)
-    : owners_(owners), bells_(new base::Bell[owners]), begun_(new Count[owners]), looped_(new Count[owners]), boxes_(owners) {
+    : owners_(owners),
+      bells_(new base::Bell[owners]),
+      begun_(new Count[owners]),
+      looped_(new Count[owners]),
+      held_(new Count[owners]),
+      boxes_(owners) {
     DCHECK(ring_bytes >= 4 * kMaxBytes);  // (a record is at most half a ring: base::SpscBytes::alloc)
     rings_.resize(static_cast<usize>(owners) * owners);
     for (u32 from = 0; from < owners; ++from)

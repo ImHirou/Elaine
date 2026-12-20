@@ -14960,6 +14960,198 @@ CROSSING = ["respawn", "change_difficulty", "entity_event", "commands", "player_
             "container_set_content", "set_held_slot", "system_chat"]
 
 
+def reaches(c: Client, line: str, others: tuple = (), answers: int = 1) -> list:
+    """A command whose answer may come some loops later - it reached into another dimension (server/errands.cpp):
+    what `c` is told of it, when `answers` system messages have come. Everybody's packets are taken meanwhile."""
+    return reaching(c, line, others, answers)[0]
+
+
+def reaching(c: Client, line: str, others: tuple = (), answers: int = 1) -> tuple:
+    """reaches(), and what came meanwhile that the clients' models do not take (pass_ticks: (client, name, reader))."""
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str(line))
+    got = pass_ticks((c,) + tuple(others), lambda got: len(c.said(mark)) >= answers)
+    return c.said(mark), got
+
+
+@test()
+def a_command_reaches_into_another_dimension(srv: Server):
+    """EntitySelector.findEntities looks in every level, and `execute in` makes another level the command's: a
+    line is run where those it is about are and where its level is, by mail (server/errand.hpp), and whoever
+    typed it is told what vanilla tells - of one by its name, of several, wherever they are, by their number."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    alice, bob = player_name("Alice"), player_name("Bob")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+
+    # ---- by name: the command is run where Bob is, and Alice is told.
+    diamond = {"translate": "item.minecraft.diamond"}
+    got = reaches(a, "give Bob diamond 3", (b,))
+    assert len(got) == 1 and got[0]["translate"] == "commands.give.success.single" and got[0]["with"][0] == 3 and \
+        got[0]["with"][2] == bob, got
+    assert b.slots[36] == plain("kDiamond", 3), b.slots[36]
+    # ---- everybody: each game gives to its own, and one sentence is said of both.
+    got = reaches(a, "give @a stone 2", (b,))
+    assert len(got) == 1 and got[0]["translate"] == "commands.give.success.multiple" and got[0]["with"][0] == 2 and \
+        got[0]["with"][2] == 2, got
+    assert a.slots[36] == plain("kStone", 2) and b.slots[37] == plain("kStone", 2), (a.slots[36], b.slots[37])
+    # ...of whom there is nobody: said at once, as ever.
+    assert run_command(a, "give Carol stone")["said"] == [failure(tr("argument.entity.notfound.player"))]
+    # ---- the level of a command: a block is set in the nether from the overworld, and who is there sees it.
+    got = reaches(a, "execute in minecraft:the_nether run setblock 8 69 10 minecraft:stone", (b,))
+    assert got == [tr("commands.setblock.success", 8, 69, 10)], got
+    seen = pass_ticks((b,), lambda got: True)
+    # ...and its own entity is the command's still: `@s` and no target at all are Alice, in the overworld.
+    got = reaches(a, "execute in minecraft:the_nether run give @s diamond 1", (b,))
+    assert len(got) == 1 and got[0]["translate"] == "commands.give.success.single" and got[0]["with"][2] == alice, got
+    assert a.slots[37] == plain("kDiamond", 1), a.slots[37]
+    # ---- to an entity that is elsewhere: into its dimension, to where it stands.
+    a.order = []
+    a.send("chat_command", mc.mc_str("tp Bob"))
+    went = crossed(a)
+    assert went["respawn"]["dimension"] == "minecraft:the_nether" and went["teleport"]["pos"] == (8.5, 70.0, 8.5), went
+    assert went["said"] == [tr("commands.teleport.success.entity.single", alice, bob)], went["said"]
+
+
+@test()
+def a_command_answers_once_for_two_dimensions(srv: Server):
+    """A command whose targets are in two dimensions is run in each, and whoever typed it is told one sentence: the
+    counts of both added (/clear adds the items too), or one target by its name - written by the game that has it -
+    or the failure where neither did anything. /clear, /effect, /experience, /kill; what is said of a target that
+    is elsewhere (/gamemode, /msg's whisper and its echo, the names /say puts in place of a selector); one that is
+    only read where it is elsewhere (`facing entity` of /tp and /rotate; /damage `by` and /spectate are refused in
+    words of our own); and `execute in` of /spawnpoint, whose place is in that level."""
+    a, b = srv.client(), srv.client()
+    join(a, "Alice"), join(b, "Bob")
+    a.expect("player_info_update")
+    for cl in (a, b):
+        cl.send("player_loaded")
+    settle(a, b)
+    make_op(srv, a, "Alice")
+    alice, bob = player_name("Alice"), player_name("Bob")
+    b.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 8.5 70 8.5"))
+    crossed(b, said=False)
+    b.send("player_loaded")
+    mark = len(a.chat)
+    pass_ticks((a, b), lambda got: len(a.said(mark)) >= 1)
+
+    def only(line: str, said: list) -> None:
+        """`line` is answered with `said`, and with nothing more for a while."""
+        mark = len(a.chat)
+        got = reaches(a, line, (b,), len(said))
+        settle(a, b)
+        assert got == said and a.said(mark) == said, (line, a.said(mark))
+
+    # ---- /clear: items and players are both added up - counted, then taken.
+    reaches(a, "give @a stone 3", (b,))
+    pass_ticks((a, b), lambda _: a.slots[36] == plain("kStone", 3) and b.slots[36] == plain("kStone", 3))
+    only("clear @a stone 0", [tr("commands.clear.test.multiple", 6, 2)])
+    assert a.slots[36] == plain("kStone", 3) and b.slots[36] == plain("kStone", 3)
+    only("clear @a stone", [tr("commands.clear.success.multiple", 6, 2)])
+    pass_ticks((a, b), lambda _: a.slots[36] is None and b.slots[36] is None)
+    # ...none on either: of how many players it was given (ERROR_DISPATCH of ANY).
+    only("clear @a stone", [failure(tr("clear.failed.multiple", 2))])
+    # ...found on one, who is elsewhere: by its name, as the nether wrote it.
+    reaches(a, "give Bob diamond 2", (b,))
+    pass_ticks((b,), lambda _: b.slots[36] == plain("kDiamond", 2))
+    only("clear @a diamond", [tr("commands.clear.success.single", 2, bob)])
+    pass_ticks((b,), lambda _: b.slots[36] is None)
+
+    # ---- /effect
+    speed = tr("effect.minecraft.speed")
+    only("effect give @a speed", [tr("commands.effect.give.success.multiple", speed, 2, 30)])
+    pass_ticks((a, b), lambda _: mc.EFFECT["kSpeed"] in a.effects.get(a.entity_id, {}) and
+               mc.EFFECT["kSpeed"] in b.effects.get(b.entity_id, {}))
+    only("effect clear @a speed", [tr("commands.effect.clear.specific.success.multiple", speed, 2)])
+    pass_ticks((a, b), lambda _: not a.effects.get(a.entity_id) and not b.effects.get(b.entity_id))
+    only("effect clear @a", [failure(tr("commands.effect.clear.everything.failed"))])
+    only("effect give Bob glowing", [tr("commands.effect.give.success.single", tr("effect.minecraft.glowing"), bob, 30)])
+    pass_ticks((b,), lambda _: mc.EFFECT["kGlowing"] in b.effects.get(b.entity_id, {}))
+
+    # ---- /experience
+    only("experience add @a 3 levels", [tr("commands.experience.add.levels.success.multiple", 3, 2)])
+    pass_ticks((a, b), lambda _: a.xp is not None and a.xp[2] == 3 and b.xp is not None and b.xp[2] == 3)
+    # (Level 3 holds 13 points: neither is set, and that is said once.)
+    only("experience set @a 100 points", [failure(tr("commands.experience.set.points.invalid"))])
+    only("experience set @a 5 points", [tr("commands.experience.set.points.success.multiple", 5, 2)])
+    pass_ticks((a, b), lambda _: abs(a.xp[0] - 5 / 13) < 1e-5 and abs(b.xp[0] - 5 / 13) < 1e-5)  # (of the 13 level 3 holds)
+
+    # ---- /kill of what is in both
+    reaches(a, "summon armor_stand ~ ~ ~1 {NoGravity:1b}", (b,))
+    reaches(a, "execute in minecraft:the_nether run summon armor_stand 8.5 70 9.5 {NoGravity:1b}", (b,))
+    pass_ticks((a, b), lambda _: of_type(a, "kArmorStand") and of_type(b, "kArmorStand"))
+    only("kill @e[type=armor_stand]", [tr("commands.kill.success.multiple", 2)])
+    pass_ticks((a, b), lambda _: not of_type(a, "kArmorStand") and not of_type(b, "kArmorStand"))
+
+    # ---- /gamemode of one elsewhere: it is told, and so is who typed it.
+    mark_b = len(b.chat)
+    said, got = reaching(a, "gamemode adventure Bob", (b,))
+    assert said == [tr("commands.gamemode.success.other", bob, tr("gameMode.adventure"))], said
+    events = [(r.u8(), r.f32()) for c, name, r in got if c is b and name == "game_event"]
+    assert (3, 2.0) in events, events
+    pass_ticks((b,), lambda _: tr("gameMode.changed", tr("gameMode.adventure")) in b.said(mark_b))
+
+    # ---- /msg to one elsewhere: it reads the whisper, and the echo comes back to who wrote it.
+    def whispered(line: str, signed: bool) -> tuple:
+        marks = len(a.chat), len(b.chat)
+        a.send("chat_command_signed", signed_command(line)) if signed else a.send("chat_command", mc.mc_str(line))
+        pass_ticks((a, b), lambda _: spoken(a, marks[0]) and spoken(b, marks[1]))
+        settle(a, b)
+        return spoken(a, marks[0]), spoken(b, marks[1])
+
+    assert whispered("msg Bob psst", False) == ([disguised(alice, "psst", "msg_command_outgoing", target=bob)],
+                                                [disguised(alice, "psst", "msg_command_incoming")])
+    assert whispered("w Bob psst", True) == ([by_player("Alice", "psst", "msg_command_outgoing", target=bob)],
+                                             [by_player("Alice", "psst", "msg_command_incoming")])
+    # ---- a selector in a message: the names of both dimensions, joined as one list.
+    everyone = {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, bob]}
+    shown = disguised(alice, {"text": "hi ", "extra": [everyone]}, "say_command")
+    assert whispered("say hi @a", False) == ([shown], [shown])
+
+    # ---- turned to one elsewhere: to where it stands, its eyes if asked - the place alone is sent.
+    said, got = reaching(a, "tp Alice ~ ~ ~ facing entity Bob", (b,))
+    assert len(said) == 1 and said[0]["translate"] == "commands.teleport.success.location.single", said
+    looks = []
+    for c, name, r in got:
+        if c is a and name == "player_position":
+            tp = {"id": r.varint(), "pos": (r.f64(), r.f64(), r.f64()), "delta": (r.f64(), r.f64(), r.f64()),
+                  "rot": (r.f32(), r.f32()), "relative": r.i32()}
+            accept_teleport(a, tp)
+        elif c is a and name == "player_look_at":
+            looks.append((r.varint(), (r.f64(), r.f64(), r.f64()), r.bool()))
+    assert looks == [(0, (8.5, 70.0, 8.5), False)], looks
+    said, got = reaching(a, "rotate Alice facing entity Bob eyes", (b,))
+    assert said == [tr("commands.rotate.success", alice)], said
+    looks = [(r.varint(), (r.f64(), r.f64(), r.f64()), r.bool()) for c, name, r in got if c is a and name == "player_look_at"]
+    assert len(looks) == 1 and looks[0][1][0] == 8.5 and abs(looks[0][1][1] - 71.62) < 1e-4 and not looks[0][2], looks
+
+    # ---- what cannot be done across yet, refused before anything is done.
+    for line in ("damage Alice 1 generic by Bob", "damage Bob 1 generic by Alice"):
+        only(line, [failure("The entity that deals the damage is in another dimension")])
+    only("spectate Bob", [failure(tr("commands.spectate.not_spectator", alice))])
+    reaches(a, "gamemode spectator", (b,))
+    only("spectate Bob", [failure("That entity is in another dimension: a spectator does not follow it there yet")])
+    reaches(a, "gamemode creative", (b,))
+
+    # ---- `execute in` of /spawnpoint, typed in the overworld: Alice's place to come back to is in the nether.
+    said = reaches(a, "execute in minecraft:the_nether run spawnpoint @s 10 70 10", (b,))
+    assert len(said) == 1 and said[0]["translate"] == "commands.spawnpoint.success.single" and \
+        said[0]["with"][:3] == [10, 70, 10] and said[0]["with"][5] == "minecraft:the_nether" and said[0]["with"][6] == alice, said
+    said = reaches(a, "data get entity Alice respawn.dimension", (b,))
+    assert len(said) == 1 and "minecraft:the_nether" in str(said[0]), said
+
+
 @test()
 def a_player_crosses(srv: Server):
     """`execute in <dimension> run tp`: a player goes from one dimension to another - out of the one
@@ -14991,12 +15183,13 @@ def a_player_crosses(srv: Server):
     # ---- what is not here, and what cannot be: said, and nobody moves.
     for line, said in (
             ("execute as @a run say hi", failure("/execute as is not here yet: of /execute this server has 'in' and 'run'")),
-            ("execute in minecraft:the_nether run give @s stone", failure("Only /teleport reaches into another dimension yet")),
             ("execute in minecraft:nowhere run tp @s 0 80 0", failure(tr("argument.dimension.invalid", "minecraft:nowhere"))),
-            ("execute in minecraft:the_nether run tp @a[distance=..5] 0 80 0",
-             failure("A selector that looks around a place does not reach into another dimension yet")),
             ("execute in minecraft:the_nether run tp @s 0 30000000 0", failure(tr("commands.teleport.invalidPosition")))):
         assert run_command(a, line)["said"] == [said], line
+    # (A selector that looks around a place looks in the command's level: nobody is in the nether - which that
+    # game says, a loop or two later.)
+    assert reaches(a, "execute in minecraft:the_nether run tp @a[distance=..5] 0 80 0", (b,)) == \
+        [failure(tr("argument.entity.notfound.entity"))]
     # `run` alone is the command behind it; the dimension one is in is no other one.
     assert run_command(a, "execute run seed")["said"][0]["translate"] == "commands.seed.success"
     got = run_command(a, "execute in minecraft:overworld run tp @s 9.5 -60 8.5")
@@ -15025,9 +15218,10 @@ def a_player_crosses(srv: Server):
     assert b.chat[mark_b:] == [], b.chat[mark_b:]
     both = tr("commands.list.players", 2, 500, {"text": "", "extra": [alice, {"text": ", ", "color": "gray"}, player_name("Bob")]})
     assert run_command(a, "list")["said"] == [both]
-    # A command in the overworld does not reach it; in the nether it is a player as any.
-    srv.console("clear Alice")
-    srv.wait_log("That player is in another dimension, where commands do not reach yet")
+    # A command in the overworld reaches it (a_command_reaches_into_another_dimension); in the nether it is a
+    # player as any.
+    srv.console("experience query Alice points")
+    srv.wait_log("Alice has 0 experience points")
     got = run_command(a, "tp @s ~ ~1 ~")
     assert got["said"] == [tr("commands.teleport.success.location.single", alice, "100.500000", "81.000000", "-20.500000")], got
     assert not a.respawns[1:], "a teleport within a dimension is none into one"
@@ -15697,10 +15891,12 @@ def what_is_no_player_crosses():
         (sid,), (iid,) = of_type(a, "kArmorStand"), of_type(a, "kItem")
         h = a.entities[sid].uuid
         stand = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
-        said = run_command(a, "execute in minecraft:the_nether run tp @e[type=!player] 40.5 90 42.5 90 0")["said"]
+        # (A selector that looks in no place looks in every dimension: the nether is asked whom it names there -
+        # nobody - before anything moves, and the answer is a loop or two later.)
+        said = reaches(a, "execute in minecraft:the_nether run tp @e[type=!player] 40.5 90 42.5 90 0", (b,))
         assert said == [tr("commands.teleport.success.location.multiple", 2, "40.500000", "90.000000", "42.500000")], said
-        # Gone here, at once: whoever saw them is told so (removeAfterChangingDimensions).
-        settle(a, ticks=2)
+        # Gone here: whoever saw them is told so (removeAfterChangingDimensions).
+        pass_ticks((a, b), lambda _: not of_type(a, "kArmorStand") and not of_type(a, "kItem"))
         assert not of_type(a, "kArmorStand") and not of_type(a, "kItem"), a.entities
         # ...and there a loop or two later, as they were: new entities of the old ones' tags.
         pass_ticks((a, b), lambda _: of_type(b, "kArmorStand") and of_type(b, "kItem"))
@@ -16205,13 +16401,17 @@ def three_dimensions():
         srv.console("op Alice")
         srv.wait_log("Made Alice a server operator")
         pass_ticks((a, b), lambda got: a.permission_level == 4)
-        elsewhere = failure("That player is in another dimension, where commands do not reach yet")
-        for line in ("tp Bob", "clear Bob", "damage Bob 1", "gamemode survival Bob", "experience query Bob points", "msg Bob psst",
-                     "tp " + mc.offline_uuid("Bob")[:8] + "-" + "-".join(player_file("Bob")[9:-4].split("-"))):
-            assert run_command(a, line)["said"] == [elsewhere], line
+        # A command that names one who is elsewhere is run where that one is, and answered from there - by its
+        # name, by its UUID, by a selector that looks in no place (EntitySelector.findEntities: every level).
+        bob = player_name("Bob")
+        for line in ("experience query Bob points", "experience query @a[name=Bob,limit=1] points"):
+            got = reaches(a, line, (b,))
+            assert got == [tr("commands.experience.query.points", bob, 0)], (line, got)
+        got = reaches(a, "data get entity " + mc.offline_uuid("Bob")[:8] + "-" + "-".join(player_file("Bob")[9:-4].split("-")) +
+                      " foodLevel", (b,))
+        assert len(got) == 1 and got[0]["translate"] == "commands.data.entity.query" and got[0]["with"][0] == bob, got
+        assert reaches(a, "clear Bob", (b,)) == [failure(tr("clear.failed.single", bob))]
         assert run_command(a, "clear Carol")["said"] == [failure(tr("argument.entity.notfound.player"))], "nobody of that name"
-        # (A selector is of the world its command runs in, as vanilla's is: it finds nobody there.)
-        assert run_command(a, "clear @a[name=Bob]")["said"] == [failure(tr("argument.entity.notfound.player"))]
 
         # ---- who may do what is the server's: the console, in the overworld, makes an operator of one in the nether.
         srv.console("op Bob")

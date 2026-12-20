@@ -243,6 +243,7 @@ void Game::run() {
     u64 busy_ns = 0, worst_ns = 0, track_ns = 0, move_ns = 0, flush_ns = 0, block_ns = 0, sent_bytes = 0;
     while (!stop_requested_) {
         box_.looped();  // (a count anybody may read: a game that stands does not count on)
+        box_.holds(ents_.size());
         // MinecraftServer.runServer: a tick of a sprint is not waited for - and the first loop
         // after the last of them is where the sprint ends, before anything of that tick.
         const bool sprinting = rate_.sprinting() && check_should_sprint_this_tick();
@@ -350,6 +351,7 @@ void Game::run() {
         // DedicatedServer.tickConnection: the console's lines after the connections' tick - so
         // what a line changes is shown by the next tick, and a `/tick` typed there is that tick's.
         run_console();
+        run_errands();  // (the lines other dimensions sent, and their answers to this one's: server/errands.cpp)
         autosave_players();
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
         // Not t0: a player who joined during drain() has keepalive_sent_ns > t0, and the unsigned
@@ -473,6 +475,9 @@ void Game::read_mail() {
                           break;
                       case MailKind::kCrossed:
                           if (parcel) take_crossers(std::unique_ptr<Crossers>(static_cast<Crossers*>(parcel.release())));
+                          break;
+                      case MailKind::kErrand:
+                          if (parcel) errands_in_.emplace_back(static_cast<Errand*>(parcel.release()));
                           break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
                       case MailKind::kConsole:

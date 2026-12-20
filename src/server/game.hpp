@@ -33,6 +33,7 @@
 #include "proto/packets.hpp"
 #include "server/command.hpp"
 #include "server/console.hpp"
+#include "server/errand.hpp"
 #include "server/everyone.hpp"
 #include "server/experience.hpp"
 #include "server/files.hpp"
@@ -1489,6 +1490,71 @@ class Game {
     void on_chat_command(u32 pi, const proto::sb::ChatCommand& c);
     bool run_command(const cmd::Source& source, std::string_view line);
     void run_console();
+
+    // ---- a line that reaches into another dimension (server/errands.cpp; server/errand.hpp says how)
+    // One selector of a line, as its place in the line has it.
+    struct LineSelector {
+        const cmd::Selector* sel = nullptr;
+        bool players_only = false;  // EntityArgument.getPlayer, getPlayers
+        bool single = false;        // ...getEntity, getPlayer: more than one is an error
+        // The command is about whom it names: it is run where they are. Else it reads them - where a destination
+        // stands, the names in a message - and whoever runs it is handed that (cmd::Named).
+        bool about = false;
+    };
+    // How a line is run that is not this game's alone: whom its selectors name, and who says what was done.
+    struct Share {
+        const std::vector<cmd::NamedList>* named = nullptr;
+        u8 share = cmd::Invocation::kWhole;
+        u8 voice = 0, counts = 0;
+        u8 from = 0;
+        u32 id = 0;
+    };
+    // A line whose selectors are asked of other games, until every one has answered (kFound).
+    struct Held {
+        u32 id = 0;
+        cmd::Source source;
+        std::string line;
+        u32 waits = 0;  // a bit for each dimension that has not answered
+        u64 since_ms = 0;
+        std::vector<cmd::NamedList> found[kDimensionCount];
+    };
+    // What the voice's handler counted, until the other games' counts are in (kActed).
+    struct Report {
+        u8 from = 0;
+        u32 id = 0;
+        cmd::Source source;
+        u32 count = 0, own = 0, waits = 0;  // of all so far; of this game; the games that have not said
+        u32 amount = 0;                     // what is summed beside the count, of all so far (text::Text::kSumHole)
+        u64 since_ms = 0;
+        text::Text single, multiple;  // (multiple: with text::Text::kHole where the count goes)
+        std::vector<u8> one;          // what another game would say of the one it counted
+        bool has_failed = false;
+        text::Text failed;  // what is said when nobody was counted, if that is a failure
+    };
+    bool remote(const cmd::Source& source) const { return source.home != cmd::Source::kHere && source.home != dimension_; }
+    bool read_line(const cmd::Source& source, std::string_view line, cmd::Parsed& parsed, cmd::Source& now, usize& first,
+                   bool say);
+    void selectors_of(cmd::Parsed& parsed, usize first, std::vector<LineSelector>& out) const;
+    bool run_line(const cmd::Source& source, std::string_view line, const Share* share);
+    bool run_parsed(const cmd::Source& source, const cmd::Source& now, std::string_view line, cmd::Parsed& parsed, usize first,
+                    const std::vector<LineSelector>& selectors, const Share* share);
+    u32 asks(const cmd::Selector& sel, const cmd::Source& now, bool players_only);
+    cmd::Named named(u32 row) const;
+    void name_here(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& out);
+    void choose(const cmd::Selector& sel, const cmd::Source& now, bool players_only, cmd::NamedList& list);
+    void send_errand(std::unique_ptr<Errand> e, const cmd::Source& source);
+    void run_errands();
+    void on_errand(Errand& e);
+    void run_found(Held& held);
+    void relay(const cmd::Source& source, u8 how, const text::Text& message, bool broadcast);
+    void put_off(cmd::Invocation& in, u32 count, text::Text single, text::Text multiple, const text::Text* failed, i32 amount);
+    void relay_chat(const cmd::Source& source, const ChatMessage& m, u32 chat_type, const text::Text& name,
+                    const text::Text* target);
+    void say_report(Report& report);
+    std::vector<std::unique_ptr<Errand>> errands_in_;  // this loop's mail, until the console's lines are run
+    std::vector<Held> held_;
+    std::vector<Report> reports_;
+    u32 errand_ids_ = 0;
     cmd::Source source_of(u32 pi) const;
     cmd::Source console_source() const;
     u32 player_of(const cmd::Source& source) const;
@@ -1516,8 +1582,8 @@ class Game {
     LocatingList locating_;
     text::Text display_name(u32 row) const;
     static text::Text item_display_name(const ItemStack& stack);
-    void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
-    bool elsewhere(const cmd::Selector& sel) const;
+    void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots,
+                bool unsorted = false);
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true,
                   const double* moves = nullptr);
     bool teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
@@ -2560,7 +2626,8 @@ class Game {
     void resend_position(u32 pi);
     bool find_stand_up_position(proto::BlockPos head, u32 forward, float yaw, double out[3]) const;
     bool safe_dismount_location(proto::BlockPos at, bool check_dangerous, double out[3]) const;
-    void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message);
+    void set_respawn_position(u32 pi, proto::BlockPos pos, float yaw, float pitch, bool forced, bool show_message,
+                              u32 dimension = kNone);
     bool respawn_chunks_ready(proto::BlockPos pos);
     bool find_respawn_place(const Player::Respawn& r, double out[3], float& yaw, float& pitch) const;
     void update_sleeping_player_list();

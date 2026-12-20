@@ -2478,6 +2478,54 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     cross("execute in minecraft:the_end run tp @s 100.5 49 0.5")
     through("tp @s 100.5 49 2.5", "into the end's portal home, having seen the credits")
     run(f"tp @s {home_a(8)}")
+
+    # ---- commands that reach into another dimension (server/errands.cpp): whom a selector names may be anywhere
+    # (EntitySelector.findEntities), and `execute in` makes another level the command's. A is in the nether, B at
+    # home in the overworld; a line of A's is answered when the other game has said its part - within the step.
+    def reach(line: str, ticks: int = 10) -> None:
+        step(f"/{line}{REACHES}", lambda: a.say(line), ticks=ticks)
+    run("gamemode creative")                                  # (a bot does not fall: one that may not fly is kicked)
+    # (Far from the portal and the golem beside it: what A is shown as it arrives is no part of this.)
+    cross(f"execute in minecraft:the_nether run tp @s {there(-304)}")
+    reach(f"give {name_b} minecraft:diamond 2")
+    reach("give @a minecraft:stone 1")
+    reach(f"experience add {name_b} 5 points")
+    reach("experience add @a 3 levels")
+    reach(f"experience query {name_b} points")
+    reach(f"experience set {name_b} 1 levels")
+    reach(f"effect give {name_b} minecraft:speed 30 1")
+    reach("effect give @a minecraft:haste 20")
+    reach(f"effect clear {name_b} minecraft:speed")
+    reach("effect clear @a")
+    reach("effect clear @a")                                  # nothing to take, of anybody
+    reach(f"clear {name_b} minecraft:diamond 1")
+    reach("clear @a minecraft:stone")
+    reach("clear @a minecraft:stone")                         # nothing found on either
+    reach(f"msg {name_b} over there")
+    reach(f"gamemode adventure {name_b}")
+    reach("gamemode creative @a")                             # B's; A's is that already
+    reach(f"spawnpoint {name_b}")                             # B's place to come back to is in the nether now
+    reach(f"spawnpoint {name_b} {ox} {oy} {oz}")              # ...as the source's level says, whatever the place
+    reach("say hello @a")
+    reach(f"kill {name_b} extra")                             # (no such line)
+    # The level of a command: a block of the overworld, set and asked from the nether.
+    reach(f"execute in minecraft:overworld run setblock {ox + 3} {oy} {oz + 3} minecraft:stone")
+    reach(f"execute in minecraft:overworld run setblock {ox + 3} {oy} {oz + 3} minecraft:air")
+    reach("execute in minecraft:overworld run experience query @s levels")     # its own entity is A, in the nether
+    reach("execute in minecraft:overworld run seed")
+    # To an entity that is elsewhere: into its level, to where it stands.
+    step(f"/tp {name_b} @s (B is taken to A, into the nether)", lambda: burst(f"tp {name_b} @s", b), ticks=10,
+         until=loaded(b) if wanted() else None)
+    step(f"B is sent home", lambda: burst(f"execute in minecraft:overworld run tp {name_b} {home[b]}", b), ticks=10,
+         until=loaded(b) if wanted() else None)
+    cross(f"tp {name_b}")                                     # A to B: out of the nether
+    run("effect clear @a")
+    run(f"experience set @a 0 levels")
+    run(f"experience set @a 0 points")
+    run(f"clear {name_b} minecraft:diamond")
+    run(f"spawnpoint {name_b} {ox + 2} {oy} {oz}")
+    run(f"tp @s {home_a(9)}")
+    run("gamemode survival")
     if wanted():
         type_on_console("gamerule minecraft:respawn_radius 10")
         type_on_console("difficulty peaceful")
@@ -3375,6 +3423,9 @@ def _normalise(rec: dict, who: str, commands: set | None) -> tuple[dict[str, lis
     return out, tree
 
 
+REACHES = " (A in the nether)"    # how the steps of commands that reach into another dimension end
+
+
 def diff(path_ref: str, path_ours: str) -> int:
     ref, ours = json.load(open(path_ref)), json.load(open(path_ours))
     different = 0
@@ -3392,6 +3443,12 @@ def diff(path_ref: str, path_ours: str) -> int:
             notes = [r[1] for r in x + y if r[0] == "  (not compared)"]
             x = [r for r in x if r[0] != "  (not compared)"]
             y = [r for r in y if r[0] != "  (not compared)"]
+            # A command that reaches into another dimension is answered when that dimension's game has said its
+            # part - a loop or two behind what the source's own game did in the tick it was typed
+            # (docs/conventions/dimensions.md, "Where this differs from vanilla": 5). The rows are the same ones.
+            if x != y and step.endswith(REACHES) and sorted(x) == sorted(y):
+                print(f"== {step}: same rows, the answer a loop later ({len(x)} / {len(y)} rows)")
+                continue
             print(f"== {step}: {'same' if x == y else 'DIFFERENT'} ({len(x)} / {len(y)} rows)")
             different += x != y
             for i in range(max(len(x), len(y)) if x != y else 0):

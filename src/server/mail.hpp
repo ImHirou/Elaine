@@ -85,6 +85,9 @@ enum class MailKind : u16 {
     // was between two games, and heard in neither - the game that has it says it to it alone. From a game, the
     // same record back, as a kick comes back: its player is not here.
     kFor,
+    // An Errand (server/errand.hpp): a command line on its way between two games, or what one of them answers. A
+    // game to the hub, and the hub to the game the errand names.
+    kErrand,
     kStop,  // the server stops: every game leaves its loop, and says when it has (kQuiet)
     kLast,  // ...and when all have, and whoever they had sent on is handed over: the hub mails nothing more
 };
@@ -178,6 +181,10 @@ class Mail {
         // stands does not count on (docs/conventions/dimensions.md, "Stopping, and a game that stands").
         void looped() { mail_->looped_[owner_].value.fetch_add(1, std::memory_order_relaxed); }
         u32 loops_of(u32 owner) const { return mail_->looped_[owner].value.load(std::memory_order_relaxed); }
+        // ...and how many entities it has, its players among them, said once a loop: a command whose selector
+        // could name something of another game asks that game only if it has anything (server/errands.cpp).
+        void holds(u32 entities) { mail_->held_[owner_].value.store(entities, std::memory_order_relaxed); }
+        u32 held_by(u32 owner) const { return mail_->held_[owner].value.load(std::memory_order_relaxed); }
 
       private:
         friend class Mail;
@@ -217,6 +224,7 @@ class Mail {
     std::unique_ptr<base::Bell[]> bells_;
     std::unique_ptr<Count[]> begun_;
     std::unique_ptr<Count[]> looped_;
+    std::unique_ptr<Count[]> held_;
     std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none from an owner to itself
     std::vector<Box> boxes_;
 };

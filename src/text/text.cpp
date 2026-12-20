@@ -141,8 +141,8 @@ void Text::encode(base::ByteBuf& out) const {
 // anything else makes the whole format its own text.
 namespace {
 
-// Component.getString of a component that is a tag: the text, a translation's English (its
-// arguments left where they stand), and the children.
+// Component.getString of a component that is a tag: the text, a translation's English with its
+// arguments, and the children.
 void plain_of(nbt::Tag t, std::string& out) {
     if (t.type == nbt::kString) {
         out += t.str();
@@ -150,7 +150,56 @@ void plain_of(nbt::Tag t, std::string& out) {
     }
     if (t.type != nbt::kCompound) return;
     if (const nbt::Tag text = t.get("text"); text.type == nbt::kString) out += text.str();
-    if (const nbt::Tag key = t.get("translate"); key.type == nbt::kString) out += lang(key.str());
+    if (const nbt::Tag key = t.get("translate"); key.type == nbt::kString) {
+        // TranslatableContents.decompose: "%s" and "%n$s" are the arguments, "%%" a percent sign; a format that is
+        // anything else is said as it stands.
+        const std::string_view fmt = lang(key.str());
+        std::vector<nbt::Tag> args;
+        if (const nbt::Tag with = t.get("with"); with.collection())
+            for (const nbt::Tag arg : with.elements()) args.push_back(arg);
+        std::string made;
+        bool ok = true;
+        u32 next = 0;
+        for (usize i = 0; i < fmt.size() && ok;) {
+            if (fmt[i] != '%') {
+                made += fmt[i++];
+                continue;
+            }
+            usize j = i + 1;
+            u32 index = 0;
+            bool explicit_index = false;
+            while (j < fmt.size() && fmt[j] >= '0' && fmt[j] <= '9') index = index * 10 + static_cast<u32>(fmt[j++] - '0');
+            if (j > i + 1 && j < fmt.size() && fmt[j] == '$') {
+                explicit_index = true;
+                ++j;
+            } else {
+                j = i + 1;
+            }
+            const char kind = j < fmt.size() ? fmt[j] : '\0';
+            if (kind == '%' && !explicit_index) {
+                made += '%';
+            } else if (kind == 's') {
+                const u32 at = explicit_index ? index - 1 : next++;
+                if (at >= args.size()) {
+                    ok = false;
+                    break;
+                }
+                const nbt::Tag arg = args[at];
+                if (arg.type == nbt::kFloat)
+                    made += java_float(static_cast<float>(arg.as_double()));
+                else if (arg.type == nbt::kDouble)
+                    made += java_double(arg.as_double());
+                else if (arg.numeric())
+                    made += std::to_string(arg.as_long());
+                else
+                    plain_of(arg, made);
+            } else {
+                ok = false;
+            }
+            i = j + 1;
+        }
+        out += ok ? std::string_view(made) : fmt;
+    }
     if (const nbt::Tag extra = t.get("extra"); extra.type == nbt::kList)
         for (const nbt::Tag child : extra.elements()) plain_of(child, out);
 }
