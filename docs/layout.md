@@ -8,7 +8,8 @@ src/base/     types.hpp (u8..u64, LIKELY, DCHECK), buf.hpp (ByteBuf, BufPool), s
               stop - with platform_linux.cpp and platform_win.cpp; windows.rc / .manifest: UTF-8 paths), aligned.hpp,
               java_number.* (a float as Java prints it),
               workers.* (worker threads: a task out through one SPSC ring, its result back through another; the owner may
-              sleep until one is done)
+              sleep until one is done), bell.hpp (what a thread sleeps on when more than one thing may be there for it:
+              its workers, its mail)
 src/proto/    varint.hpp, wire.hpp (put_* writers, Reader), frame.* (framing + compression),
               packets.hpp (ALL packet layouts), entity_codec.hpp (packed angles, position deltas, LpVec3),
               identifier.hpp ("namespace:path"), static_data.* (pre-baked config packets)
@@ -155,6 +156,13 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               (what a chunk keeps of the game's: block entities and entities as bytes), player_data.* (what is kept
               of a player, as bytes), files.* (small files through the workers: a player's), world_info.hpp / world_setup.cpp
               (the world's directory, its lock, world.json), import.* (a vanilla world's chunks into ours),
+              hub.* (the hub: what a server has one of, on the main thread - who is online and each one's seat, a join
+              and the files of who joins, world.json, ops.json, what the server is set to, the console, when a game that
+              stands begins a loop, stopping), mail.* (how the hub and the games talk: a ring each way, records stamped
+              with the loop they were sent in, parcels), travel.hpp (what crosses with a connection from one owner to
+              the next: a Traveller, the Strays it sent on the way, what the new owner keeps until the player is here),
+              setting.hpp (the settings a command can change, as the hub passes them on; which of the hub's words a
+              game applies; an entry of ops.json),
               chat.cpp (what is said: chat packets in and out, who is shown what), clock.* (world clocks, time
               markers, how dark the sky is: pure functions), time.cpp (the game's clocks: who is told, what is kept;
               the suggestions a client asks for), weather.* (weather.hpp: what is kept of the weather and a tick of its
@@ -165,7 +173,7 @@ src/server/   prelogin.* (handshake/status/login/config), session_auth.* (Mojang
               (coordinates, selectors, block states, items, tags and NBT paths), commands.cpp (who may run what,
               what a selector names, the commands themselves), saved_tags.cpp (a block entity and an entity as
               the tag vanilla saves: what `/data get` shows; a block entity out of one), entity_tags.cpp (an entity out
-              of a tag), console.* (stdin), viewers.hpp, settings.*
+              of a tag), console.* (stdin: lines for the hub), viewers.hpp, settings.*
 src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light.* (light engine),
               dimension.* (chunks + light + frame cache + where block entities are; the life of a chunk; which
               sections have random ticks to run), ticks.* (scheduled ticks: LevelTicks, of blocks and of fluids), fluid.* (what a
@@ -182,7 +190,8 @@ src/world/    section.* (palette container), chunk*, chunk_codec.* (wire), light
               stood on, line of sight; a look - BlockGetter.clip, with outlines and fluids; an explosion's rays),
               shapes.hpp (the shape rules of stairs and fences as functions of block states: the game's and world generation's),
               pool.hpp, bits.hpp
-tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
+tests/unit/   GoogleTest (thread_patches.cpp: the tests' thread's patch store; hub_test.cpp: a reactor and the hub on
+              threads, with a socket and a game that are the test's own);  tests/integration/  independent Python client (mcproto.py) + scenarios (run.py)
 bench/        micro-benchmarks;  tools/mcgen/  protocol data pipeline (gen.py: wire and state tables; gen_game.py: recipes,
               fuel, the ported block classes; gen_mobs.py and gen_brains.py: a mob's goals and its Brain as rows held to the bytecode; gen_spawning.py: what natural spawning reads - the categories, who spawns on a block state, an entity type's rule and what its classes say, a biome's lists - with the digests of what was ported; gen_food.py: what is eaten - the items' consumable and food components as rows; gen_mining.py: destroy times, the tools of items, the loot tables of blocks, of entities and of containers as rows, what choosing an enchantment asks of each, the enchantments' effects on wear and on attributes; gen_physics.py: collision shapes as grids, what a block does to an entity, how each entity type moves; gen_effects.py: the mob effects - what each is, who is immune to which, what a potion holds; gen_experience.py: what a mob that dies leaves of experience and what a block that breaks gives; gen_mobs.py: what a mob's pathfinder reads - path types and a block state's, how high a state's collision shape reaches, what a path type costs each entity type - the mob types that think with their goals as rows (PORTED_MOBS, GOALS: each held to its class's bytecode), and the digests of the classes src/ai is a port of; gen_damage.py: damage types with their tags, what an entity type says of being hurt - its sounds, its air, what it is immune to; gen_combat.py: what a hit reads of an item - its attribute modifiers, its weapon, spear and shield components - and the enchantments' effects on a hit as rows; gen_attributes.py: the
               attribute registry, every entity type's supplier, the modifiers the game's code adds;

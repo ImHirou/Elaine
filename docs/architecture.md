@@ -13,19 +13,30 @@ short form, `docs/blocks-roadmap.md` the blocks that are still to come.
 ```
                  ┌──────────────────────── reactor thread "net-N" (one io_uring) ─────────────────────┐
   TCP ──recv──▶  │ decrypt ─▶ split frames ─▶ inflate ─┬─▶ pre-play: Prelogin (handshake…config)      │
-                 │                                     └─▶ play: copy into SpscBytes `inbound` ───────┼──┐
-  TCP ◀─send───  │ send queue per connection ◀── outbox (SpscRing<OutMsg>) ◀──────────────────────────┼─┐│
-                 │ sent tick-owned buffers ──▶ recycled (SpscRing<ByteBuf*>) ─────────────────────────┼┐││
-                 └────────────────────────────────────────────────────────────────────────────────────┘│││
-                 ┌──────────────────────── tick thread "tick" (20 Hz) ────────────────────────────────┐│││
-                 │ 1. drain every reactor: recycled buffers → pool; Join / Leave / Packet records ◀───┼┘│◀┘
+                 │                                     └─▶ play: copy into its owner's `inbound` ─────┼──┐
+  TCP ◀─send───  │ send queue per connection ◀── its owner's outbox (SpscRing<OutMsg>) ◀──────────────┼─┐│
+                 │ sent buffers ──▶ their owner's `recycled` (SpscRing<ByteBuf*>) ────────────────────┼┐││
+                 └──────────── a port for each owner: the hub's, the game's ──────────────────────────┘│││
+                 ┌──────────────────────── tick thread "tick-overworld" (20 Hz) ──────────────────────┐│││
+                 │ 1. mail; drain every reactor: recycled buffers → pool; Routed / Leave / Packet ◀───┼┘│◀┘
                  │ 2. game logic writes packets into one ByteBuf per player                           │ │
                  │ 3. flush: encrypt all dirty streams in one batch, post Send per player, wake ──────┼─┘
-                 └────────────────────────────────────────────────────────────────────────────────────┘
+                 └──────────────────────────────────────────────────────────▲─────────────────────────┘
+                                                              mail (a ring each way)
+                 ┌──────────────────────── hub "hub" (the main thread; no tick) ────────────────────────┐
+                 │ sleeps on its bell: a Join from a reactor, a game's mail, the console, a signal      │
+                 │ who is online and each one's seat; players' files, world.json, ops.json (its worker) │
+                 │ what the server is set to; when a game that stands begins a loop; stopping           │
+                 └──────────────────────────────────────────────────────────────────────────────────────┘
                    auth workers (2 threads, libcurl): session-server HTTPS, result → Reactor::run_on_loop
                    workers "work-N": files, deflate, the generator - a task out, its result back,
                    each through an SPSC ring of that worker's (see "The world's life cycle")
 ```
+
+The tick thread is one **game**: a dimension and everything in it. There is one today, the overworld's;
+the nether and the end will be games of their own, each on its thread, and that is what the **hub** is
+for - what a server has one of belongs to no dimension. `docs/conventions/dimensions.md` is the design,
+and says how far it is built. Where this document says "the tick thread", it is the thread of the game.
 
 There is no shared mutable state on any hot path. Each arrow between threads is a single-producer /
 single-consumer ring with cached indices (`base/spsc.hpp`), so an uncontended push or pop touches no
@@ -74,15 +85,21 @@ slot:   allocated on accept ─────────────────�
 ```
 
 Before `promote_to_play`, `Prelogin` (reactor thread) owns the protocol and writes to `Conn::out`. The
-promotion emits a Join record `[InHeader][JoinTransport{cipher, threshold}][profile blob]`; from then on
-the reactor only forwards. A connection closed while in play becomes a *zombie* slot until the tick
-thread acknowledges with `Release`, so a `(slot, gen)` the tick thread still holds can never point at a
-new connection.
+promotion emits a Join record `[InHeader][JoinTransport{cipher, threshold}][profile blob]` into the hub's
+port; from then on the reactor only forwards, to the port of whoever owns the connection. A connection
+closed while in play becomes a *zombie* slot until its owner acknowledges with `Release`, so a
+`(slot, gen)` an owner still holds can never point at a new connection.
 
-The tick thread does not make a player of a Join record at once: it asks a worker for what is kept
-of that player and holds the connection (`Game::joining_`) until the file is back, a tick later as a
-rule ("Players" under "The world's life cycle"). A connection that closes meanwhile never was a
-player; its slot is released like any other.
+A connection in play has one owner at a time: the hub first, then the game it is handed to. The hub does
+not hand a Join on at once: it sees that the profile is in the world once (whoever is here under it is put
+out by its game, and the newcomer waits for that), asks its worker for what is kept of the player, gives
+it a seat - and then gives the connection away (`OutKind::Route`): the reactor tells both the old owner
+and the new (`InKind::Routed`), in the order of everything else it writes, and the hub mails the game the
+player (`server::Traveller`: the seat, the cipher, what the login said, the file's bytes, and whatever
+the connection sent meanwhile). The game makes it a player behind the loop's packets, a tick later as a
+rule ("Players" under "The world's life cycle"). A connection that closes meanwhile never was a player;
+its slot is released by whoever owns it then. `server/travel.hpp` has the order of a handover, and it is
+the one a player will cross from one dimension to the next by.
 
 ### Tick thread (src/server/game.*)
 
@@ -3299,21 +3316,28 @@ a cursor or in a crafting grid is not in the file: `Player.remove` takes the men
 the save, from a player that has disconnected, so those stacks are dropped where it stood
 (`Menu::leave`, `AbstractContainerMenu.dropOrPlaceInInventory`) and are the world's from then on.
 
-**Read** before the player is one. `Game::on_join` refuses or makes way as before, then asks for
-the file and keeps the connection in `joining_`; a worker reads it, and at the next tick's
-`admit_joining` - a fixed place, after the packets - `finish_join` makes the player: at the
-world's spawn with empty hands, or where and as the file says. The join is a tick later than it
-was, and no file is ever read on the tick thread. A file that cannot be read (another version,
-a place no player can be, bytes that are no stack) is not half taken: the log says so, the
-player starts anew, and the file is replaced by its next save.
+**Read** before the player is one, by the hub, which owns the files (`Hub::on_join` refuses or has
+whoever is here make way, then asks for the file and keeps the connection in `joining_`); its
+worker reads it, and the bytes travel to the game with the player. At the game's `admit_arrivals` -
+a fixed place, after the packets - `finish_join` makes the player: at the world's spawn with empty
+hands, or where and as the file says. The join is a tick later than a join without a file would
+be, and no file is ever read on the tick thread. A file that cannot be read (another version, a
+place no player can be, bytes that are no stack) is not half taken: the log says so, the player
+starts anew, and the file is replaced by its next save.
 
-`server::Files` is the tick thread's side of such files: a read and a write are tasks for the
-workers, a write goes beside its file and is moved into place (whole or not there), one write
-of a file is out at a time and only the latest of what came meanwhile follows it. Until its
-last write has come back a file is answered from memory - a player who leaves and joins in the
-same tick, or who logs in from a second place and so puts its first self out, is given what
-that self had, not what the disk still says. At shutdown everyone is put out, which saves them,
-and `save_world` waits for the files before the chunks.
+**Written** by the hub too: the game encodes what is kept of a player (`Game::save_player`) and
+hands the bytes over - with the word that the player left (`MailKind::kLeft`), or by themselves
+every autosave-seconds (`kSave`) - unless they are the bytes it handed over the last time.
+
+`server::Files` is an owner's side of such files (the hub's, for players and `world.json`; the
+game's, for its maps): a read and a write are tasks for the workers, a write goes beside its
+file and is moved into place (whole or not there), one write of a file is out at a time and only
+the latest of what came meanwhile follows it. Until its last write has come back a file is
+answered from memory - a player who leaves and joins at once, or who logs in from a second
+place and so puts its first self out, is given what that self had, not what the disk still
+says: the hub reads the file for the newcomer only when the game has said that the first has
+left. At shutdown everyone is put out, which saves them, and the hub waits for its files before
+the reactors stop.
 
 ### Light, across leaving and coming back
 
@@ -4622,9 +4646,12 @@ are `ops.json` in vanilla's format, read at start and written by `/op` and `/deo
 gets `op-permission-level`. A client is told its level by entity event 24 + level, then sent
 its tree - at join, and whenever the level changes.
 
-The console is the other source: a thread blocks on stdin and hands lines to the tick thread
-through an SPSC ring (`Console`), where they run after the players' packets, as in vanilla,
-with level 4, from the world's spawn. It is how the first operator is made.
+The console is the other source: a thread blocks on stdin and hands lines to the hub through an
+SPSC ring (`Console`), which mails them to the overworld's game - the lines of one read
+together, so that one loop runs them all. There they run after the players' packets, as in
+vanilla, with level 4, from the world's spawn. It is how the first operator is made. The
+operators are the hub's to keep: a game that runs `/op` changes its own list and tells the hub,
+which writes `ops.json` (and will tell the other games).
 
 `CommandSourceStack.sendSuccess` is `Game::command_success`: the source reads the message; if
 the command says so, every other operator reads `[Steve: message]` in grey italics and the log

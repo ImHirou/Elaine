@@ -1,9 +1,10 @@
-# Dimensions (designed 2026-12-20; steps 1-2 of 9 built)
+# Dimensions (designed 2026-12-20; steps 1-3 of 9 built)
 
-Until this is built the server has one dimension, the overworld, and one tick thread, and AGENTS.md's rules are
-written for that. This file is what the three are built to. Build it in the order of "The order to build it in",
-and keep the file true as the work changes it - the names of things that do not exist yet (`Hub`, `Mail`,
-`Traveller`, `Reactor::Port`...) are proposals, the rules are not.
+The server has one dimension so far, the overworld: one game on a thread of its own, beside the hub. This file is
+what the three are built to. Build it in the order of "The order to build it in", and keep the file true as the
+work changes it - the names of things that do not exist yet (`Workers::Port`, `server::Shared`, a `Traveller` that
+is an entity...) are proposals, the rules are not. What is built is marked **(built)** where it is described, with
+the file it is in; what was built otherwise than first written here says so, and why.
 
 ## What was decided
 
@@ -64,11 +65,11 @@ One writer for everything; the others have a copy that mail keeps up, or nothing
 | The roster - who is online, each one's seat, name, profile, game mode, latency, permission level, dimension | the hub | a copy each |
 | Players' files, `world.json`, `ops.json` | the hub (`server::Files` is its) | hand it bytes |
 | Game rules, difficulty, the default game mode, the idle timeout, the world's spawn (a dimension and a place: `RespawnData`) | the hub | a copy each - the plain fields a game reads today |
-| The tick rate, frozen, stepping, sprinting (`TickRate`) | the hub | a copy of the rate; told when to loop while conducted |
+| The tick rate, frozen, stepping, sprinting (`TickRate`) | the hub's word is what holds (`Setting::kTickRate`, `kPace`) | a copy each, whole: a game counts its own steps - and its sprint, if it is the one that was asked - and is told when to loop while conducted |
 | The game time (`time_`), the count of loops (`tick_`), the passes over the entities | each game its own | - |
 | A world clock | the game of the first dimension whose default it is (`kDefaultClock` of the generated timelines: the overworld's clock the overworld's game, the end's the end's; the nether has none) | a copy that runs by itself, as a client's does, and is set right when the owner's is changed and every twentieth tick |
 | The weather (`Weather`, the two levels) | the overworld's game: no other level can have any (`Level.canHaveWeather`) | are told what vanilla tells every player (it began, it stopped) |
-| The random sequences, the number of the last map, where maps have led (`WorldInfo::sequences`, `last_map`, `map_starts`) | `server::Shared`, behind the one mutex there is ("At once, and one for the server") | - |
+| The random sequences, the number of the last map, where maps have led (`WorldKept::sequences`, `last_map`, `map_starts`) | `server::Shared`, behind the one mutex there is ("At once, and one for the server") - from step 4; until then the one game's, which hands them to the hub with what `world.json` keeps | - |
 | A map's picture | the game of the dimension it shows | a copy, asked for when somebody there holds it (step 8; until then a map is blank where it is not drawn) |
 | The command tree | each game has the same one, made the same way | - |
 | Generated tables, item defaults, the seed, the directories | nobody's: made before the threads start, never changed | read |
@@ -81,27 +82,35 @@ answers only: mail to the hub, or - when the game needs the answer in the tick i
 Every pair of threads that talks has a ring each way (`base/spsc.hpp`), as now. What is new is that a tick thread is
 no longer one.
 
-**A reactor has a port for each owner** (`Reactor::Port`: `inbound`, `outbox`, `recycled` - the three rings it has
-today, once for the hub and once for each game). A connection has an owner (`Conn::owner`), and that is whose
-`inbound` its records go to. `ByteBuf::tag` names the owner whose pool a sent buffer goes back to, so `recycled` is
-the same road it was. A full `inbound` still drops the connection that filled it; the loop still never waits.
+**A reactor has a port for each owner** (built: `Reactor::Port` - `inbound`, `outbox`, `recycled`, the three rings
+it had, once for the hub and once for each game). A connection has an owner (`Conn::owner`), and that is whose
+`inbound` its records go to. `ByteBuf::tag` names the owner whose pool a sent buffer goes back to
+(`net::buf_tag`), so `recycled` is the same road it was. A full `inbound` still drops the connection that filled
+it; the loop still never waits - a record that is not a packet (`Leave`, `Routed`) waits on a list of the port's
+instead, and nothing is written past what waits there, so a port's order is the order things happened in.
 
-**Mail** (`server::Mail`): an `SpscBytes` each way between any two of the hub and the games - twelve rings. A record
-is a header (kind, the loop it was sent in) and bytes, or a header and one pointer to a thing on the heap that
-nobody else holds (a `Traveller`). What may be mailed is a whole thing, as a worker is handed one: bytes, or an
-object whose owner changes with the push. Never a pointer into a world, a buffer of a pool (pools are a thread's),
-an `ItemStack` (below), or anything the sender goes on using.
+**Mail** (built: `server/mail.hpp`): an `SpscBytes` each way between any two of the hub and the games - twelve
+rings. An owner has a `Mail::Box`, which is what it sends and reads with. A record is a header (kind, the loop it
+was sent in) and bytes, or those and one pointer to a thing on the heap that nobody else holds (a `Parcel`: a
+`Traveller`, a file's `Bytes`, a `WorldState`). What may be mailed is a whole thing, as a worker is handed one:
+bytes, or an object whose owner changes with the push. Never a pointer into a world, a buffer of a pool (pools are
+a thread's), an `ItemStack` (below), or anything the sender goes on using. Nothing is seen before the sender's
+`flush()`: what one loop mails becomes visible together, as what it sends its players does.
 
 - A game reads its mail once a loop, first thing after the chunks the workers finished: the hub's, then the games'
   in the order of dimensions. Nothing in a game waits for mail but a conducted game for its next loop.
 - **A sender never waits for a reader.** A ring that is full keeps the record on a list of the sender's (cold) and
-  the next loop tries again. Of what backs up there for a game that has stopped reading, what was addressed to
-  everyone may be dropped past a bound; a traveller never is.
-- Every owner has a bell (a futex word and "I sleep", as `Workers::Owner` has): whoever fills one of its rings
-  rings it if it sleeps. The hub always sleeps on its bell; a game sleeps on its own between loops, which is
-  the wait for the workers it has today.
+  the next flush tries again, in its place: the order of one owner's records to another never changes. Of what
+  backs up there for a game that has stopped reading, what was addressed to everyone may be dropped past a bound
+  (not built: nothing is dropped yet); a traveller never is.
+- Every owner has a bell (built: `base::Bell` - a count to sleep on and "I sleep"): whoever fills one of its rings
+  rings it if it sleeps. The hub always sleeps on its bell - rung by a reactor that has a join for it, a game's
+  mail, the console, a signal, its worker. A game sleeps on its own while it waits for its workers
+  (`Workers` rings the bell it is given) and while it waits to be led; a reactor does not ring a game, which
+  reads its ports at the top of every loop.
 
-**The workers are one pool with a port for each owner** (`Workers::Port`: a task ring and an answer ring to every
+**The workers are one pool with a port for each owner** (step 4; until then the pool is the one game's, and the
+hub has one worker of its own - `hub-io` - for the files it writes) (`Workers::Port`: a task ring and an answer ring to every
 worker, and the owner's bell). A worker goes round the ports, so no owner's tasks stand behind all of another's.
 An owner picks the worker by its own outstanding weight plus what the worker says it has in hand - a count any
 thread may read, as `Reactor::sockets()` is read. `Workers(0)` stays what tests use. One pool, not one a game: the
@@ -156,6 +165,17 @@ leave, the rest           read the reactors on - into the carry - until each Rou
   the records of a connection it was routed and does not hold yet are kept (bounded: one that fills its bound is
   closed, as a ring that is full closes one). Records of a slot it was never routed are dropped, as today.
 - The hub is an owner like the others: a join is a handover from the hub.
+
+**Built** (step 3: the hub to the one game; `server/travel.hpp` says the order, `server/hub.cpp` and
+`Game::admit` are the two ends): the hub reads the Join, turns away whom it must (a full server; of two that wait
+for one profile, the earlier), has whoever is online under the profile put out by its game and waits for that
+game's word (`MailKind::kLeft`, with the bytes of its file), reads the file, gives the player its seat and a row
+of the roster, posts `Route`, and mails the `Traveller` when it has read its own `Routed` - with the strays it
+read on the way (`Strays`, 256 KiB at most). The game keeps what its port brings of a connection whose player is
+not here yet (`server::Routed`), makes the player where `admit_joining()` was - behind the loop's packets - and
+runs the strays, then what it kept, through `on_packet`. A connection that closed on the way was never a player:
+whoever owns it last gives the slot back. The parts of the loop above that begin with "leave" are step 5's: no
+game gives a player away yet.
 
 ## What crosses: a traveller
 
@@ -287,17 +307,28 @@ milliseconds a tick is behind by itself, and its game time, its scheduled ticks,
 one) are slow together, which is what a slow vanilla server is. All three begin at the world's saved game time;
 `world.json` keeps each.
 
-**A game that is frozen, stepping or sprinting is conducted.** The hub starts every loop of all three together,
-and the next begins when all three have said that theirs ended (frozen and stepping: at the tick rate; a sprint:
-at once). Every record of mail is stamped with the conducted loop it was sent in - a count of the hub's that is
-never reset - and **a conducted game reads only what is older than its loop**. So what one loop sends, the next
-reads, on every run: a frozen server is one sequence of loops again, and that is the state every probe records in
+**A game that is frozen, stepping or sprinting is conducted** (built: `Hub::conduct`, `Game::await_begin`). The hub
+starts every loop of all three together, and the next begins when all three have said that theirs ended
+(`MailKind::kLoopEnded`, with when the game's own next loop would be due: at its rate for one that stands or
+steps, at once after a tick of a sprint) and the latest of them is due. To begin a loop is a count the hub writes
+for each game and rings it for (`Mail::Box::begin` / `begun`), not a record: a game that waits looks at one number.
+Every record of mail is stamped with the conducted loop it was sent in - a count of the hub's that is never
+reset - and **a conducted game reads only what is older than its loop**. So what one loop sends, the next reads,
+on every run: a frozen server is one sequence of loops again, and that is the state every probe records in
 (`tools/vanilla/pace.py`: marks, steps and sprints count loops). What the hub passes on carries the loop it was
 told it in.
 
-- `/tick step` and `/tick sprint` are the hub's: a game asks, and the following loops are told to run the game's
-  elements. A sprint's report ("...ticks per second") is the hub's measure, sent to the game of whoever asked.
-- `/tick freeze` holds the game that typed it from its next loop and the others from theirs - a loop later;
+- **Every game has the whole `TickRate`, and a `/tick` command acts where it is typed, in that loop** - not as
+  first written here, where a step and a sprint were the hub's to hand out. A command that froze the game a loop
+  late, or stepped it one, would have moved every recording there is (the proof of step 3 is that none moves), and
+  nothing is gained by the round trip: the game that is asked writes its copy, tells the hub (`Setting::kPace`:
+  the state whole, and what its players were told), and the others take it over a loop later and tell their own
+  players the same. Each counts its own steps down. A sprint is counted by the game that was asked for it
+  (`TickRate::sprint_by`): it says how fast it was - its own measure, to its own operators - and that the sprint
+  is over; the others sprint until they hear so.
+- The hub leads while its last word of the pace says that the game stands or sprints. A game that waits while
+  the hub leads nobody - it has not read yet that the game runs again - is begun by itself, when it is due.
+- `/tick freeze` holds the game that typed it from that loop and the others from theirs - a loop later;
   conducted from there on. `/tick query` answers for the dimension it is typed in: there is no tick of the server.
 - A conducted game is no faster than its slowest dimension, by design: it is the state for looking, not for
   playing.
@@ -320,15 +351,20 @@ back in the next; here it is always the next.
   latency); the hub writes and tells the others. A UUID is in the world once: a join for one that is still in
   the roster has the old one kicked and waits for its `Left`, whose bytes are what the newcomer is given
   (`Files` answers from memory, as now).
-- **A setting** (a game rule, the difficulty, the world's spawn, ops) is changed by asking the hub. The game that
-  asks sets its own copy at once - the command answers as vanilla does, and what it runs next reads what it wrote -
-  and the hub's word, which reaches every game in one order, is what holds. The copies are the plain fields of
-  today: nothing on a hot path asks anybody.
+- **A setting** (a game rule, the difficulty, the world's spawn, ops) is changed by asking the hub (built:
+  `server/setting.hpp`, `Game::tell_hub` / `hear_setting`, `Hub::on_set`). The game that asks sets its own copy at
+  once - the command answers as vanilla does, and what it runs next reads what it wrote - and the hub's word,
+  which reaches every game in one order (the one that asked too: that is how it knows the hub has heard), is what
+  holds. A game applies a word unless a change of its own to the same setting is still on its way to the hub or
+  back (`server::Unheard`): what it has then is newer than the word, or will be overwritten by its own coming
+  back - so two games that change one setting in one loop end with what the hub heard last, and a game with
+  nobody to contradict it never sees its setting flicker. The copies are the plain fields of today: nothing on a
+  hot path asks anybody. A setting a command can write is entered in `Setting`, and written through `tell_hub`.
 - **What is one game's and is asked for from another** - `/weather` in the nether, `/time set` of a clock the
   dimension does not own - is asked of its owner through the hub, and the owner's `set_weather` / `clock_changed`
   stay the one way each is written (`time.md`). What follows for every client (it began to rain; the clock's new
   state) is told to everyone by the road above.
-- **At once, and one for the server** - `server::Shared`: a loot table that names no seed draws from the world's
+- **At once, and one for the server** - `server::Shared` (step 4): a loot table that names no seed draws from the world's
   sequence in the tick its container is opened, a map takes the next number when it is made. Neither can wait for
   mail and both are cold, so they are behind a mutex, the one rule 1 allows ("mutexes exist only on cold paths").
   Nothing is added there that a tick could want twice.
@@ -366,12 +402,19 @@ is a game's, and a command a plugin adds is added in each.
 - A player's file gains its dimension (a new version byte; the older ones are read as the overworld), and so do
   its respawn place and where it last died. The hub writes every player's file: one owner of a file, so a leave
   and a join that pass each other cannot read what is not written yet.
-- `world.json` is the hub's: each game hands it what it keeps there (its game time; the clocks it owns; the
-  overworld the weather) with its autosave, and the hub writes the latest of each.
+- `world.json` is the hub's (built: `MailKind::kWorld`, a `WorldState`): each game hands it what it keeps there
+  (its game time; the clocks it owns; the overworld the weather) with its autosave, and the hub writes the latest
+  of each - with the spawn, which is its own.
 - An import reads the nether's and the end's regions too (`server/import.cpp` warns today that it does not).
 
 ## Stopping, and a game that stands
 
+- **Built, for the hub and one game**: a signal rings the hub; `/stop` ends the loop of the game it is run in,
+  which tells the hub (`kStopAsked`). The hub lets nobody in any more, turns away who was joining, hands over
+  whoever was on its way to a game already, and then tells every game (`kStop`, its last word to them). A game
+  turns away who arrives, puts its players out - each `kLeft` with what is kept of it - saves its world, hands
+  over what `world.json` keeps and says `kStopped`; the hub has written everything when its `run` returns, and
+  only then do the reactors stop.
 - Stop (a signal, `/stop`) is the hub's: every game is told. A game ends its loop, tells the others it will mail
   nothing more, reads its mail until all have said the same, places the arrivals that are still waiting (their
   chunks loaded on its own thread, as start-up loads), puts its players out - which saves them through the hub -
@@ -412,16 +455,31 @@ their order; every id a client is told.
   the inventory benchmarks before and after the patch store is a thread's (they must not move). One thing is
   expected and to be shown: in online mode each game encrypts its own players' output, so the AES of a flush is
   spread over the three.
-- The handover is tested without threads: a unit test holds a reactor's ports and two games' ends by hand
-  (`Workers(0)`) and plays the steps in every order the threads could take them - `Routed` before the mail and
-  after, a `Leave` at each point, a second route before the first is through.
+- **A conducted loop costs a round trip to the hub** - the game ends its loop, mails, and sleeps on its bell; the
+  hub wakes and begins it. Measured with one game: `tick sprint 20000` in an empty world takes 9-13 us a tick on
+  the clock beside the ticks' own time, 15 us from a frozen game; 4-6 and 8-9 before there was a hub (release, a
+  laptop, three runs each). A tick that does anything is hundreds of those, and a game that is neither frozen nor
+  sprinting asks nobody: nothing is spun for it.
+- The handover is tested in its parts (built: `tests/unit/mail_test.cpp`, `hub_test.cpp`). Without threads: mail
+  and its stamps, and a new owner's bookkeeping (`server::Routed`) in every order the threads could take the
+  steps - `Routed` before the mail and after, a `Leave` and too many packets on the way. With them: a reactor on
+  its thread and a socket of the test's own (a port's records follow the owner; a connection that closed is routed
+  all the same), and the hub on its thread with the test as its game (the seat, the strays, a second login that
+  waits for the first to leave, a full server, a server that stops). The hub's conducting and its settings are
+  played with two games by hand (`Hub::pass`). What is still to come with step 5: a second route before the first
+  is through.
 - A scenario for each road across (`tests/integration/run.py`; `mcproto.py` learns `respawn` into another
   dimension), counting ticks and waiting for the arrival, never for time.
 - Compared with vanilla by `tools/vanilla/command_probe.py`, section `dimension`: bots in two dimensions, the game
   frozen, `execute in ... run tp` there and back. A step across is one loop late on our side by this file; the
   probe says which steps those are, and nothing else may differ.
 - The gate gains a build with ThreadSanitizer for the scenarios that cross: ASan does not see a game reading
-  another's memory, and that is the mistake this design makes possible.
+  another's memory, and that is the mistake this design makes possible. Until it has one, the build is made by
+  hand, in a tree of its own (`cmake -S . -B build/tsan -G Ninja -DCMAKE_BUILD_TYPE=Debug -DMC_SANITIZE=thread
+  -DMC_BENCH=OFF`, then `server_exe` and `unit_tests`), and run over what a step touched: for the hub, the
+  scenarios that go through it (`run.py build/tsan/<exe> -k join -k duplicate_login -k server_full -k tick_command
+  -k kick_stop -k setworldspawn -k is_kept -j 2`) and the suites with threads of `mail_test.cpp` and `hub_test.cpp`.
+  A report makes the server leave with 66, which a scenario takes for a failure.
 
 ## How many dimensions
 
@@ -454,14 +512,17 @@ ticks it, and a thread that ran several games would have to give each its own).
 
 ## The order to build it in
 
-Each step leaves the server whole and the gate green. Steps 1 and 2 are built (2026-12-20); the rest is not.
+Each step leaves the server whole and the gate green. Steps 1 to 3 are built (2026-12-20); the rest is not.
 
 1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
    before and after. Nothing else changes.
 2. **Seats, and the dimension in a handle** (`entity::Store`), still with one game.
 3. **The hub, with one game**: the reactor's ports and `Route` (a join is the first handover), the roster, the
    players' files and `world.json`, settings and the tick rate through mail, the console, conducting. Every
-   scenario and every probe passes unchanged - that is the proof that the split cannot be seen.
+   scenario and every probe passes unchanged - that is the proof that the split cannot be seen. (Built with what
+   step 4 replaces: the hub's own worker for its files where the workers will have ports, and the one game's own
+   count of the random sequences and the maps where `server::Shared` will be. What a game does with another
+   game's word of a setting or of the pace is written and has nobody to say it yet.)
 4. **Three games**: the table of dimensions ("How many dimensions") and everything made by walking it - three
    threads, the workers' ports, `server::Shared`; `login` names three dimensions; the nether
    and the end are what an import brought, over nothing (`EmptyGenerator`), until their terrain is ported
@@ -476,10 +537,10 @@ Each step leaves the server whole and the gate green. Steps 1 and 2 are built (2
 
 ## How AGENTS.md's rules read then
 
-Changed with step 3 and step 4, not before: until then they describe the code.
+Changed with step 3 (the threads, rules 2, 3 and 6: done) and step 4 (the rest), not before.
 
 - "The **tick thread** owns all game state" - a **game's thread** owns its dimension's; the **hub** owns what the
-  server has one of. Rule 1 stands as it is, and names its third cold mutex (`server::Shared`).
+  server has one of. Rule 1 stands as it is, and names its third cold mutex (`server::Shared`) with step 4.
 - Rule 2: after `promote_to_play` only the connection's owner writes its stream, and the owner changes only by
   `Route`. Rule 3: into the ring of its owner. Rule 6: a slot is reused only after its owner sends `Release`.
 - Rules 8 to 12 are a game's, word for word.

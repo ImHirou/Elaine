@@ -71,17 +71,22 @@ Read the matching `SKILL.md` before starting that kind of task (agents without n
 
 ## Architecture rules (details and reasons: docs/architecture.md)
 
-Threads: **reactor threads** (`net-N`, one io_uring each) own sockets; the **tick thread** owns all game
-state; **workers** (`work-N`, `base::Workers`) do what would block or hold up a tick - reading and writing
-region files, inflating, deflating, generating. They share nothing mutable.
+Threads: **reactor threads** (`net-N`, one io_uring each) own sockets; the **tick thread** (`tick-overworld`: a
+game - one dimension; there is one so far) owns all game state; the **hub** (`hub`, the main thread: it has no
+tick, and sleeps until it is rung) owns what a server has one of - who is online and each one's seat, joins, the
+players' files, `world.json`, `ops.json`, the console, stopping; **workers** (`work-N`, `base::Workers`) do what
+would block or hold up a tick - reading and writing region files, inflating, deflating, generating. They share
+nothing mutable. What is whose, and what the nether and the end will add: `docs/conventions/dimensions.md`.
 
-1. **Threads exchange data only through SPSC rings** (`base/spsc.hpp`). No mutex, no atomics-as-locks,
-   no shared containers on any per-packet or per-tick path. Mutexes exist only on cold paths
-   (`Reactor::run_on_loop`, the auth worker queue).
+1. **Threads exchange data only through SPSC rings** (`base/spsc.hpp`; the hub and a game: `server::Mail`, whole
+   things only, as a worker is handed one). No mutex, no atomics-as-locks, no shared containers on any per-packet
+   or per-tick path. Mutexes exist only on cold paths (`Reactor::run_on_loop`, the auth worker queue).
 2. **One writer per outbound stream.** Before `promote_to_play` the reactor thread writes a connection's
-   output; after it only the tick thread does (the cipher state travels in the Join record).
+   output; after it only the connection's owner does - the hub, then the game the hub hands it to. The owner
+   changes in one way, `OutKind::Route`, and the cipher state travels with the player (`server/travel.hpp`).
 3. **Inbound play packets** are decrypted, split and inflated on the reactor thread, then copied once into
-   the reactor's `SpscBytes` ring; the tick thread drains every ring at the start of each tick.
+   the ring of the connection's owner (`Reactor::Port`); the tick thread drains every ring at the start of each
+   tick.
 4. **Outbound**: packets are appended to one `ByteBuf` per player per tick; `Game::flush` encrypts all of
    them in one batch (8 streams interleaved) and hands each buffer to the reactor — one send per player
    per tick.
@@ -89,7 +94,7 @@ region files, inflating, deflating, generating. They share nothing mutable.
    `memcpy`'d (see `Game::broadcast`, `Dimension::frame`, the config burst in `static_data`, and the
    entity tracker, where one entity's update is one byte range that every viewer copies).
 6. **Connection slots are `(slot, generation)` handles**, never pointers across threads. A slot is reused
-   only after the tick thread sends `Release`.
+   only after its owner sends `Release`.
 7. **Vanilla on the wire.** The server must be indistinguishable from vanilla to an unmodified client.
    Behaviour that the client can observe is copied from the vanilla jar, not invented.
 8. **Every block change goes through `Game::set_block`** (never `world_.set_block` from game code): it is
@@ -249,4 +254,4 @@ changing that area:
 | `menus.md`, `item-stacks.md`, `nbt.md` | `server::Menu`, stacks and components, tags and SNBT |
 | `what-is-kept-on-disk.md` | chunk and player files, versions, readers that refuse |
 | `platforms.md` | Linux and Windows: the seam (`base/platform.hpp`, the reactor's backends), what Windows lacks, the cross build, the tools' Windows ways |
-| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**designed; steps 1-2 of 9 built**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
+| `dimensions.md` | the nether and the end beside the overworld, each ticked by a thread of its own (**designed; steps 1-3 of 9 built**): who owns what, the hub, mail, how a player or an entity crosses, a frozen game ticking together, the one list of what differs from vanilla, the order to build it in |
