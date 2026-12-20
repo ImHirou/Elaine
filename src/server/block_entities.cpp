@@ -264,15 +264,19 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
     static const ItemStack kNoTool;
     // The source: of the seed, or the world's sequence of the table - as far as it has come, and (but
     // for a dry run) further from now on.
-    WorldInfo::Sequence* kept_sequence = nullptr;
+    // The world's sequences are the server's (server/shared.hpp): held from here until the table has
+    // run - and the maps it makes on the way have their numbers.
+    std::optional<Shared::Held> held;
+    RandomSequence* kept_sequence = nullptr;
     worldgen::Seed128 begun{0, 0};
-    if (seed == 0 && !dry) {
-        kept_sequence = &random_sequence(name);
-        begun = {kept_sequence->lo, kept_sequence->hi};
-    } else if (seed == 0) {
-        begun = worldgen::sequence_seed(info_.seed, name);
-        for (const RandomSequence& s : kept_.sequences)
-            if (s.name == name) begun = {s.lo, s.hi};
+    if (seed == 0) {
+        held.emplace(shared_);
+        if (!dry) {
+            kept_sequence = &held->sequence(name);
+            begun = {kept_sequence->lo, kept_sequence->hi};
+        } else {
+            begun = held->peek_sequence(name);
+        }
     }
     struct Run {
         worldgen::LegacyRandom legacy;
@@ -325,15 +329,6 @@ void Game::fill_loot(std::string_view name, i64 seed, proto::BlockPos pos, ItemS
         loot::fill(ctx, static_cast<u32>(table), slots, size);
     }
     if (kept_sequence) kept_sequence->lo = run.sequence.lo, kept_sequence->hi = run.sequence.hi;
-}
-
-// MinecraftServer.getRandomSequence: the world's sequence of that name, begun from the world's
-// seed and the name where nobody drew from it before (RandomSequences.get). Kept with the world.
-RandomSequence& Game::random_sequence(std::string_view name) {
-    for (RandomSequence& s : kept_.sequences)
-        if (s.name == name) return s;
-    const worldgen::Seed128 seed = worldgen::sequence_seed(info_.seed, name);
-    return kept_.sequences.emplace_back(RandomSequence{std::string(name), seed.lo, seed.hi});
 }
 
 // LevelReader.getBiome(pos): BiomeManager.getBiome - the cell the block is nearest to, by the

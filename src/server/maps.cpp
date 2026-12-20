@@ -275,8 +275,11 @@ void map_draw(MapData& map, MapData::Holder& holder, const world::Dimension& wor
 
 namespace {
 
-constexpr u8 kMapFileVersion = 1;
-constexpr usize kMapFileSize = 1 + 4 + 4 + 1 + 1 + MapData::kSide * MapData::kSide;
+// A map's file: its version; where its middle is (i32 x 2); its scale; its flags; the dimension it
+// shows, by its index (not in version 1: the overworld); its colours.
+constexpr u8 kMapFileVersion = 2;
+constexpr usize kMapFileSize = 1 + 4 + 4 + 1 + 1 + 1 + MapData::kSide * MapData::kSide;
+constexpr usize kMapFileSizeV1 = kMapFileSize - 1;
 constexpr u8 kMapTracks = 1, kMapUnlimited = 2, kMapLocked = 4;
 
 }  // namespace
@@ -295,7 +298,7 @@ i32 Game::map_id_of(const ItemStack& stack) const {
 // MapItem.applyNewSavedData: a map of the square of the world that holds (x, z) at that scale -
 // MapItemSavedData.createFresh - under the next number (MapIndex.getNextMapId: from 0).
 u32 Game::new_map(i32 x, i32 z, u32 scale) {
-    const u32 id = static_cast<u32>(++kept_.last_map);
+    const u32 id = Shared::Held(shared_).next_map();  // (the server's count: no two dimensions make one number)
     if (maps_.size() <= id) maps_.resize(id + 1);
     maps_[id] = std::make_unique<MapData>();
     MapData& map = *maps_[id];
@@ -395,9 +398,12 @@ bool Game::menu_map_facts(void* game, const ItemStack& map, u8& scale, bool& loc
 void Game::menu_crafted(void* game, ItemStack& stack) { static_cast<Game*>(game)->map_crafted(stack); }
 
 // What the world's directory has of maps (<dir>/maps/<id>.bin: a version, where the map lies and
-// what it is, its colours). Read when the server starts; a file that is not a map's is passed over.
+// what it is, the dimension it shows, its colours). Read when the server starts; a file that is not
+// a map's is passed over, and so is a map of another dimension: a map is the game's whose world it
+// shows (docs/conventions/dimensions.md, "Who owns what").
 void Game::load_maps() {
     if (info_.dir.empty()) return;
+    const i32 last_map = Shared::Held(shared_).last_map();
     std::error_code ec;
     const std::filesystem::path dir = std::filesystem::path(info_.dir) / "maps";
     std::filesystem::create_directories(dir, ec);
@@ -410,16 +416,20 @@ void Game::load_maps() {
             digits &= name[i] >= '0' && name[i] <= '9';
             id = id * 10 + static_cast<u32>(name[i] - '0');
         }
-        if (!digits || static_cast<i64>(id) > kept_.last_map) continue;  // (a number the world has not given out)
+        if (!digits || static_cast<i64>(id) > last_map) continue;  // (a number the world has not given out)
         std::FILE* f = std::fopen(entry.path().string().c_str(), "rb");
         if (!f) continue;
         std::vector<u8> bytes(kMapFileSize + 1);
         const usize n = std::fread(bytes.data(), 1, bytes.size(), f);
         std::fclose(f);
-        if (n != kMapFileSize || bytes[0] != kMapFileVersion || bytes[9] > 4) {
-            LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
+        const bool first = n == kMapFileSizeV1 && bytes[0] == 1;
+        if (!(first || (n == kMapFileSize && bytes[0] == kMapFileVersion && bytes[11] < kDimensionCount)) || bytes[9] > 4) {
+            // (Three games read the directory: the overworld's says so, once.)
+            if (dimension_ == kOverworldDimension)
+                LOG_WARN("%s is not a map this server wrote: it is left alone", entry.path().string().c_str());
             continue;
         }
+        if ((first ? kOverworldDimension : bytes[11]) != dimension_) continue;
         if (maps_.size() <= id) maps_.resize(id + 1);
         maps_[id] = std::make_unique<MapData>();
         MapData& map = *maps_[id];
@@ -427,7 +437,7 @@ void Game::load_maps() {
         map.center_z = static_cast<i32>(load_be32(&bytes[5]));
         map.scale = bytes[9];
         map.tracking = bytes[10] & kMapTracks, map.unlimited = bytes[10] & kMapUnlimited, map.locked = bytes[10] & kMapLocked;
-        std::copy_n(&bytes[11], sizeof map.colors, map.colors);
+        std::copy_n(&bytes[first ? 11 : 12], sizeof map.colors, map.colors);
         map.unsaved = false;
     }
 }
@@ -445,7 +455,8 @@ void Game::save_maps() {
         bytes[9] = map->scale;
         bytes[10] = static_cast<u8>((map->tracking ? kMapTracks : 0) | (map->unlimited ? kMapUnlimited : 0) |
                                     (map->locked ? kMapLocked : 0));
-        std::copy_n(map->colors, sizeof map->colors, &bytes[11]);
+        bytes[11] = static_cast<u8>(dimension_);
+        std::copy_n(map->colors, sizeof map->colors, &bytes[12]);
         files_.write(info_.dir + "/maps/" + std::to_string(id) + ".bin", bytes);
         map->unsaved = false;
     }
@@ -628,7 +639,7 @@ void Game::locate_for_map(MapWork& work) {
     search.zoom = map.zoom;
     search.skip_known = map.skip;
     if (map.skip)
-        for (const MapStart& s : kept_.map_starts)
+        for (const MapStart& s : Shared::Held(shared_).map_starts())
             if (const u32 structure = worldgen::find_structure(s.structure); structure != ~0u)
                 search.known.push_back({static_cast<u16>(structure), s.cx, s.cz});
     queue_map_search(work, std::move(search));
@@ -643,9 +654,10 @@ void Game::map_located(MapWork& work, worldgen::Search& search) {
     }
     const auto claim = [&](const worldgen::Search::Claim& c) {
         const std::string name(worldgen::structure_name(c.structure));
-        for (const MapStart& s : kept_.map_starts)
+        Shared::Held held(shared_);
+        for (const MapStart& s : held.map_starts())
             if (s.structure == name && s.cx == c.cx && s.cz == c.cz) return;
-        kept_.map_starts.push_back({name, c.cx, c.cz});
+        held.map_starts().push_back({name, c.cx, c.cz});
     };
     if (search.skip_known) {
         if (search.inside) claim(search.here);

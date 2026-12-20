@@ -30,11 +30,8 @@ using text::Text;
 namespace {
 constexpr u64 kKeepAliveEveryNs = 15 * base::kNsPerSec;
 constexpr u64 kKeepAliveTimeoutNs = 30 * base::kNsPerSec;
-constexpr std::string_view kOverworld = "minecraft:overworld";
 // ServerGamePacketListenerImpl: a client that never sends player_loaded counts as loaded after 60 ticks.
 constexpr u64 kClientLoadTimeoutTicks = 60;
-
-constexpr proto::gen::dimension::Type kOverworldType = proto::gen::dimension::kTypes[reg::dimension_type::kOverworld];
 }  // namespace
 
 // MinecraftServer.setInitialSpawn, for a world whose generator says where it begins (a world of
@@ -67,6 +64,7 @@ void Game::find_spawn() {
         dz += step_z;
     }
     world_spawn_.has = true;
+    world_spawn_.dimension = static_cast<u8>(dimension_);
     LOG_INFO("the world begins at %d, %d, %d", world_spawn_.pos[0], world_spawn_.pos[1], world_spawn_.pos[2]);
     // The spawn is the world's from now on: the hub is told, and world.json has it at once.
     tell_hub(Setting::kWorldSpawn, {reinterpret_cast<const u8*>(&world_spawn_), sizeof world_spawn_});
@@ -79,6 +77,14 @@ void Game::find_spawn() {
 // nothing stands there.
 void Game::place_spawn() {
     const i32 sx = world_spawn_.has ? world_spawn_.pos[0] : 8, sz = world_spawn_.has ? world_spawn_.pos[2] : 8;
+    // The world's spawn is a place in one dimension. A game of another has no use for it but one
+    // that ends with step 5 of docs/conventions/dimensions.md - who dies here comes back here, for
+    // nobody crosses yet - and reads no chunk for that: the same column, at the spawn's own height.
+    if (world_spawn_.dimension != dimension_) {
+        spawn_[0] = sx + 0.5, spawn_[1] = world_spawn_.has ? world_spawn_.pos[1] : generator_.spawn_height(),
+        spawn_[2] = sz + 0.5;
+        return;
+    }
     const world::Chunk& at_spawn = world_.load(sx >> 4, sz >> 4);
     const u32 top = at_spawn.motion_blocking.get(static_cast<u32>(sx & 15) + static_cast<u32>(sz & 15) * 16);
     spawn_[0] = sx + 0.5;
@@ -92,10 +98,11 @@ void Game::place_spawn() {
 // is told: the spawn is the server's, and world.json has it with the next save, as level.dat does.
 void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
     const cb::SetDefaultSpawnPosition was = spawn_position();
-    if (was.x == pos.x && was.y == pos.y && was.z == pos.z && std::bit_cast<u32>(was.yaw) == std::bit_cast<u32>(yaw) &&
-        std::bit_cast<u32>(was.pitch) == std::bit_cast<u32>(pitch))
+    if (world_spawn_.dimension == dimension_ && was.x == pos.x && was.y == pos.y && was.z == pos.z &&
+        std::bit_cast<u32>(was.yaw) == std::bit_cast<u32>(yaw) && std::bit_cast<u32>(was.pitch) == std::bit_cast<u32>(pitch))
         return;
     world_spawn_.has = true;
+    world_spawn_.dimension = static_cast<u8>(dimension_);  // (RespawnData.of(level.dimension(), ...): where it was typed)
     world_spawn_.pos[0] = pos.x, world_spawn_.pos[1] = pos.y, world_spawn_.pos[2] = pos.z;
     world_spawn_.yaw = yaw, world_spawn_.pitch = pitch;
     broadcast(spawn_position());  // PlayerList.broadcastAll
@@ -107,34 +114,44 @@ void Game::set_world_spawn(BlockPos pos, float yaw, float pitch) {
 // for a world that has none, where players appear.
 cb::SetDefaultSpawnPosition Game::spawn_position() const {
     const WorldSpawn& at = world_spawn_;
-    if (at.has) return {kOverworld, at.pos[0], at.pos[1], at.pos[2], at.yaw, at.pitch};
-    return {kOverworld, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0.0f, 0.0f};
+    const std::string_view in = kDimensions[at.dimension].name;
+    if (at.has) return {in, at.pos[0], at.pos[1], at.pos[2], at.yaw, at.pitch};
+    return {in, floor_int(spawn_[0]), static_cast<i32>(spawn_[1]), floor_int(spawn_[2]), 0.0f, 0.0f};
 }
 
-Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 owner, const WorldInfo& world,
-           base::Workers& workers, std::vector<Op> ops)
+Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
+           const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops)
     : s_(s),
       reactors_(reactors),
       workers_(workers),
       info_(world),
-      box_(mail.box(owner)),
-      owner_(owner),
+      shared_(shared),
+      dim_(kDimensions[dimension]),
+      dimension_(dimension),
+      has_weather_(can_have_weather(dimension)),
+      box_(mail.box(owner_of(dimension))),
+      owner_(owner_of(dimension)),
+      others_(s.max_players),
       world_spawn_(world.spawn),
-      kept_(world.kept),
-      flat_generator_(kOverworldType.min_y, static_cast<u32>(kOverworldType.height) / 16, world.layers, world.biome),
-      empty_generator_(world.sea_level, world.biome),
-      noise_generator_(world.noise ? std::make_unique<worldgen::OverworldGenerator>(world.seed, world.structures) : nullptr),
-      generator_(world.flat    ? static_cast<world::ChunkGenerator&>(flat_generator_)
-                 : world.noise ? static_cast<world::ChunkGenerator&>(*noise_generator_)
-                               : empty_generator_),
-      world_(reg::dimension_type::kOverworld, std::string(kOverworld), generator_, s.compression_threshold, &workers,
-             world.chunk_dir, s.sync_chunk_writes),
-      ents_(s.max_players, 0),
+      // What makes this dimension's chunks: the world's own generator - flat layers, the overworld's
+      // terrain, or nothing - or, of a dimension whose terrain is not made here, nothing: what an
+      // import brought lies over the void.
+      made_by_world_(dim_.generator == DimensionRow::kWorld),
+      flat_generator_(type_of(dim_).min_y, static_cast<u32>(type_of(dim_).height) / 16, world.layers, world.biome),
+      empty_generator_(made_by_world_ ? world.sea_level : dim_.sea_level, made_by_world_ ? world.biome : dim_.biome),
+      noise_generator_(
+          made_by_world_ && world.noise ? std::make_unique<worldgen::OverworldGenerator>(world.seed, world.structures) : nullptr),
+      generator_(made_by_world_ && world.flat    ? static_cast<world::ChunkGenerator&>(flat_generator_)
+                 : made_by_world_ && world.noise ? static_cast<world::ChunkGenerator&>(*noise_generator_)
+                                                 : empty_generator_),
+      world_(dim_.type, std::string(dim_.name), generator_, s.compression_threshold, &workers, world.chunk_dir(dimension),
+             s.sync_chunk_writes),
+      ents_(s.max_players, dimension),
       tracker_(ents_, s.compression_threshold, s.entity_broadcast_range),
       files_(workers, s.sync_chunk_writes),
       rng_(base::now_ns() | 1) {
-    DCHECK(owner != kHub && owner < mail.owners());
-    DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner < r->owners(); }));
+    DCHECK(owner_ < mail.owners());
+    DCHECK(std::all_of(reactors_.begin(), reactors_.end(), [&](const auto& r) { return owner_ < r->owners(); }));
     ops_ = std::move(ops);
     rate_.set_rate(s.tick_rate);
     world_.set_moving_shapes(&Game::moving_shape_of, this);  // (what a piston is moving, a shulker box's lid)
@@ -152,11 +169,14 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
     }
     random_value_ = static_cast<u32>(random());  // Level.randValue: RandomSource.create().nextInt()
-    time_ = static_cast<u64>(world.kept.time.game_time);
+    // Each game counts its own ticks; all begin where the world was saved (a dimension that has
+    // none of its own yet: at the overworld's).
+    time_ = static_cast<u64>(world.kept.game_time(dimension));
     for (u32 i = 0; i < kClocks; ++i) clocks_[i] = world.kept.time.clocks[i];
-    // ServerLevel.prepareWeather: a world that was left in the rain begins in all of it.
+    // ServerLevel.prepareWeather: a world that was left in the rain begins in all of it - where
+    // there is weather.
     weather_ = world.kept.time.weather;
-    if (weather_.raining) {
+    if (has_weather_ && weather_.raining) {
         rain_level_ = 1.0f;
         if (weather_.thundering) thunder_level_ = 1.0f;
     }
@@ -164,7 +184,8 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     world_.set_time(time_);
     world_.keep_adopted(true);
     load_maps();
-    if (!world_spawn_.has) find_spawn();
+    // (setInitialSpawn is of the overworld: a world begins there.)
+    if (!world_spawn_.has && dimension == kOverworldDimension) find_spawn();
     place_spawn();
     pump_chunks(0);  // (what the spawn chunk holds of the game's)
     pcx_.reserve(s.max_players);
@@ -186,7 +207,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     init_commands();
     // DedicatedServer.enforceSecureProfile is true only for a server that can check the keys
     // players sign their chat with. This one cannot yet, and says so rather than pretend.
-    if (s.online_mode && s.enforce_secure_profile)
+    if (s.online_mode && s.enforce_secure_profile && dimension == kOverworldDimension)
         LOG_INFO("enforce-secure-profile is set, but chat is not signed here yet: clients are told that it is not enforced");
 }
 
@@ -212,9 +233,13 @@ void Game::post(u32 ri, const OutMsg& m) {
 
 void Game::run() {
     constexpr u64 kStatsEvery = 100;  // ticks: 5 s
+    // The world is open. Every game begins its first loop when all of them have come this far: the
+    // games count their ticks - and run every clock - from the same moment.
+    await_start();
     u64 next = base::now_ns();
     u64 busy_ns = 0, worst_ns = 0, track_ns = 0, move_ns = 0, flush_ns = 0, block_ns = 0, sent_bytes = 0;
     while (!stop_requested_) {
+        box_.looped();  // (a count anybody may read: a game that stands does not count on)
         // MinecraftServer.runServer: a tick of a sprint is not waited for - and the first loop
         // after the last of them is where the sprint ends, before anything of that tick.
         const bool sprinting = rate_.sprinting() && check_should_sprint_this_tick();
@@ -349,11 +374,11 @@ void Game::run() {
         worst_ns = std::max(worst_ns, took);
         if (tick_ % kStatsEvery == 0) {
             LOG_DEBUG(
-                "tick: %.3f ms avg, %.3f ms worst, %.3f ms of it the entity tracker, %.3f ms the entities' own ticks, %.3f ms "
+                "%s: %.3f ms avg, %.3f ms worst, %.3f ms of it the entity tracker, %.3f ms the entities' own ticks, %.3f ms "
                 "flush, %.3f ms block ticks; "
                 "%.1f KiB/tick sent; %zu players, %u entities (%u at rest), %zu chunks (%zu on their way, %zu to be written, "
                 "%zu with random ticks to run), %llu scheduled ticks, %.1f MiB of world, %.1f MiB of chunks half made",
-                static_cast<double>(busy_ns) / kStatsEvery / 1e6, static_cast<double>(worst_ns) / 1e6,
+                dim_.thread, static_cast<double>(busy_ns) / kStatsEvery / 1e6, static_cast<double>(worst_ns) / 1e6,
                 static_cast<double>(track_ns) / kStatsEvery / 1e6, static_cast<double>(move_ns) / kStatsEvery / 1e6,
                 static_cast<double>(flush_ns) / kStatsEvery / 1e6, static_cast<double>(block_ns) / kStatsEvery / 1e6,
                 static_cast<double>(sent_bytes) / kStatsEvery / 1024.0, players_.size(), ents_.size(), asleep_,
@@ -429,10 +454,28 @@ void Game::read_mail() {
                           break;
                       }
                       case MailKind::kSet: hear_setting(bytes); break;
+                      case MailKind::kTell: hear_tell(bytes); break;
+                      case MailKind::kChat: hear_chat(bytes); break;
+                      case MailKind::kRoster: hear_roster(bytes); break;
+                      case MailKind::kClockSync: hear_clocks(bytes); break;
                       case MailKind::kStop: hub_stop_ = true; break;
                       default: break;
                   }
               });
+}
+
+// This game is ready to tick: the hub is told, and begins every game's first loop together.
+void Game::await_start() {
+    box_.send(kHub, MailKind::kReady);
+    box_.flush();
+    base::Bell& bell = box_.bell();
+    for (;;) {
+        const u32 seen = bell.seen();  // (the count first, then the look: base/bell.hpp)
+        if (box_.begun() != begun_) break;
+        bell.sleep(seen, 250 * base::kNsPerMs);
+    }
+    begun_ = box_.begun();
+    box_.set_loop(begun_);
 }
 
 // This loop is over, and the next begins when the hub says so. What the workers finish before
@@ -698,11 +741,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     }
     if (saved) {  // Player.readAdditionalSaveData: SleepTimer; ServerPlayer's: respawn
         p.sleep_counter = saved->sleep_counter;
-        p.respawn = {saved->respawn_set,
-                     saved->respawn_forced,
-                     {saved->respawn_pos[0], saved->respawn_pos[1], saved->respawn_pos[2]},
-                     saved->respawn_yaw,
-                     saved->respawn_pitch};
+        p.respawn = {
+            saved->respawn_set, saved->respawn_forced, {saved->respawn_pos[0], saved->respawn_pos[1], saved->respawn_pos[2]},
+            saved->respawn_yaw, saved->respawn_pitch,  saved->respawn_dimension};
     }
     // ...the hits it had in store, and its effects - put back with no hook (their modifiers are
     // among its attributes); its client hears of them below.
@@ -741,7 +782,9 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     LOG_INFO("%s (%s) joined [%zu online]", p.name.c_str(), j.remote.c_str(), players_.size());
 
     // Same order as vanilla's PlayerList.placeNewPlayer, minus what we do not simulate yet.
-    const std::string_view dims[] = {kOverworld};
+    // (MinecraftServer.levelKeys: every level there is, in the order they were made.)
+    std::string_view dims[kDimensionCount];
+    for (u32 d = 0; d < kDimensionCount; ++d) dims[d] = kDimensions[d].name;
     cb::Login login{};
     login.entity_id = ents_.net_id(pi);
     login.dimensions = dims;
@@ -749,12 +792,12 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
     login.view_distance = s_.view_distance;
     login.simulation_distance = s_.simulation_distance;
     login.show_death_screen = true;
-    login.dimension_type = reg::dimension_type::kOverworld;
-    login.dimension = kOverworld;
+    login.dimension_type = dim_.type;
+    login.dimension = dim_.name;
     login.game_mode = static_cast<u8>(p.mode);
     login.previous_game_mode = p.prev_mode;
     login.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));  // BiomeManager.obfuscateSeed
-    login.is_flat = generator_.is_flat();
+    login.is_flat = info_.flat;  // (ServerLevel.isFlat: "server.getWorldData().isFlatWorld()" - of the world, in every level)
     login.sea_level = static_cast<u32>(generator_.sea_level());  // a VarInt; -63 for the flat generator
     login.online_mode = s_.online_mode;
     login.enforces_secure_chat = false;
@@ -779,15 +822,20 @@ void Game::finish_join(const Traveller& t, JoinInfo& j, PlayerData* saved) {
 
     // Tab list, as vanilla does it: one packet with everyone already here for the newcomer, then
     // the newcomer to everyone (itself included). Entries reuse each player's pre-encoded profile.
-    if (pi > 0) {
+    // "Everyone" is the server's players (PlayerList.players): this game's, and the roster's rows
+    // of those in the other dimensions - who are told of the newcomer by their own games, when
+    // the hub has passed the row on.
+    if (pi > 0 || others_.count() > 0) {
         std::vector<cb::PlayerInfoEntry> others;
-        others.reserve(pi);
+        others.reserve(pi + others_.count());
         for (u32 i = 0; i < pi; ++i)
             others.push_back({players_[i].profile_wire, static_cast<u8>(players_[i].mode), true, players_[i].latency_ms});
+        others_.each([&](const Roster::Row& row) { others.push_back({row.profile, row.mode, true, row.latency_ms}); });
         send(pi, cb::PlayerInfoAdd{others});
     }
     const cb::PlayerInfoEntry self{p.profile_wire, static_cast<u8>(p.mode), true, 0};
     broadcast(cb::PlayerInfoAdd{{&self, 1}});
+    report_roster(pi, RosterWord::kArrived);
 
     send_clocks(pi);  // PlayerList.sendLevelInfo: every clock, then the spawn, then the rain if there is any
     send(pi, spawn_position());
@@ -822,7 +870,9 @@ void Game::respawn(u32 pi) {
     double place[3] = {spawn_[0], spawn_[1], spawn_[2]};
     float place_yaw = world_spawn_.yaw, place_pitch = world_spawn_.pitch;
     bool missing_respawn_block = false;
-    if (players_[pi].respawn.set) {
+    // A place in another dimension is not come back to yet (step 5 of docs/conventions/dimensions.md:
+    // nobody crosses): it is kept, and the player comes back where a newcomer of this dimension would.
+    if (players_[pi].respawn.set && players_[pi].respawn.dimension == dimension_) {
         if (!respawn_chunks_ready(players_[pi].respawn.pos)) {
             players_[pi].respawn_waiting = true;
             return;
@@ -907,14 +957,14 @@ void Game::respawn(u32 pi) {
     // "Your home bed was missing or obstructed", which its client says of this event.
     if (missing_respawn_block) send(pi, cb::GameEvent{cb::GameEvent::kNoRespawnBlockAvailable, 0});
     cb::Respawn packet{};
-    packet.dimension_type = reg::dimension_type::kOverworld;
-    packet.dimension = kOverworld;
+    packet.dimension_type = dim_.type;
+    packet.dimension = dim_.name;
     packet.hashed_seed = static_cast<u64>(worldgen::obfuscate_seed(info_.seed));
     packet.game_mode = static_cast<u8>(p.mode);
     packet.previous_game_mode = p.prev_mode;
-    packet.is_flat = generator_.is_flat();
+    packet.is_flat = info_.flat;
     packet.has_death = p.has_death_pos;
-    packet.death_dimension = kOverworld;
+    packet.death_dimension = kDimensions[p.death_dimension].name;
     packet.death_pos = p.death_pos;
     packet.sea_level = static_cast<u32>(generator_.sea_level());
     packet.data_to_keep = 0;
@@ -1035,8 +1085,8 @@ void Game::remove_player(u32 pi) {
     dirty_.pop_back();
     out_.pop_back();
     if (had_view) forget_view(view_x, view_z, view);
-    broadcast(cb::PlayerInfoRemove{uuid});
-    update_sleeping_player_list();  // ServerLevel.EntityCallbacks.onTrackingEnd
+    broadcast(cb::PlayerInfoRemove{uuid});  // (the other games' players: by the hub's word that it is gone - hear_roster)
+    update_sleeping_player_list();          // ServerLevel.EntityCallbacks.onTrackingEnd
 }
 
 // What is kept of a player, as its file holds it (write_player) - or nothing, where the file holds
@@ -1046,6 +1096,7 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
     Player& p = players_[pi];
     p.saved_tick = tick_;
     PlayerData d;
+    d.dimension = static_cast<u8>(dimension_);
     d.x = ents_.x[pi];
     d.y = ents_.y[pi];
     d.z = ents_.z[pi];
@@ -1070,6 +1121,7 @@ std::unique_ptr<Bytes> Game::save_player(u32 pi) {
     d.respawn_set = p.respawn.set, d.respawn_forced = p.respawn.forced;
     d.respawn_pos[0] = p.respawn.pos.x, d.respawn_pos[1] = p.respawn.pos.y, d.respawn_pos[2] = p.respawn.pos.z;
     d.respawn_yaw = p.respawn.yaw, d.respawn_pitch = p.respawn.pitch;
+    d.respawn_dimension = p.respawn.dimension;
     {
         const std::span<const entity::Active> effects = ents_.effects.list(ents_.slot[pi]);
         d.effects.assign(effects.begin(), effects.end());
@@ -1119,6 +1171,80 @@ void Game::autosave_players() {
         box_.send_as(kHub, MailKind::kSave, Save{uuid.hi, uuid.lo}, {}, std::move(bytes));
 }
 
+// ---------------------------------------------------------------------------- what everyone hears
+
+// The packet that was just framed into scratch_ and given to this game's players is for the players
+// of the other games too: the hub passes the same bytes on (server/everyone.hpp).
+void Game::tell_everyone(Tell::Audience audience) {
+    if (UNLIKELY(sizeof(Tell) + scratch_.len > Mail::kMaxBytes)) {
+        LOG_WARN("a packet of %u bytes for everyone is not passed on to the other dimensions: more than a record holds",
+                 scratch_.len);
+        return;
+    }
+    box_.send_as(kHub, MailKind::kTell, Tell{audience}, {scratch_.data, scratch_.len});
+}
+
+// What another game told its players and everyone else is to be told: the same bytes, to whoever
+// of this game's players it is for.
+void Game::hear_tell(std::span<const u8> record) {
+    Tell tell;
+    if (record.size() <= sizeof tell) return;
+    std::memcpy(&tell, record.data(), sizeof tell);
+    const std::span<const u8> frame = record.subspan(sizeof tell);
+    constexpr u8 kFull = sb::ClientInformation::kChatFull, kHidden = sb::ClientInformation::kChatHidden;
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        const u8 chat = chat_visibility_[pi];
+        if (tell.audience == Tell::kChatShown && chat == kHidden) continue;
+        if (tell.audience == Tell::kChatFull && chat != kFull) continue;
+        if (tell.audience == Tell::kOperators && (chat == kHidden || find_op(players_[pi].uuid) == kNone)) continue;
+        out(pi).append(frame.data(), frame.size());
+    }
+}
+
+// A chat message of a player of another game: everything of player_chat behind the count the
+// server keeps for each recipient, which this game keeps for its own (deliver_chat).
+void Game::hear_chat(std::span<const u8> tail) {
+    for (u32 pi = 0; pi < players_.size(); ++pi) {
+        if (chat_visibility_[pi] != sb::ClientInformation::kChatFull) continue;
+        frame_stored(out(pi), s_.compression_threshold, cb::PlayerChatTail::kId, chat_index_[pi]++, tail);
+    }
+}
+
+// This game says of a player of its what the roster keeps: it is one now, its mode changed, its
+// latency was measured. The hub writes the roster and tells the other games.
+void Game::report_roster(u32 pi, RosterWord::What what) {
+    const Player& p = players_[pi];
+    RosterWord w{};
+    w.what = what;
+    w.mode = static_cast<u8>(p.mode);
+    w.seat = ents_.slot[pi];
+    w.latency_ms = p.latency_ms;
+    w.uuid_hi = p.uuid.hi, w.uuid_lo = p.uuid.lo;
+    if (what != RosterWord::kArrived) return box_.send_as(kHub, MailKind::kRoster, w);
+    w.name_len = static_cast<u32>(p.name.size());
+    box_.send(kHub, MailKind::kRoster, word_with(w, {reinterpret_cast<const u8*>(p.name.data()), p.name.size()}, p.profile_wire));
+}
+
+// The hub's word of a player that is in another game: this game's copy of its row is brought up to
+// date, and this game's players are told what that game's were (the tab list is the server's).
+void Game::hear_roster(std::span<const u8> record) {
+    RosterWord w;
+    if (record.size() < sizeof w) return;
+    std::memcpy(&w, record.data(), sizeof w);
+    const Roster::Row* row = others_.hear(w, record.subspan(sizeof w));
+    if (!row) return;
+    switch (w.what) {
+        case RosterWord::kArrived: {
+            const cb::PlayerInfoEntry entry{row->profile, row->mode, true, row->latency_ms};
+            broadcast(cb::PlayerInfoAdd{{&entry, 1}});
+            break;
+        }
+        case RosterWord::kGone: broadcast(cb::PlayerInfoRemove{row->uuid}); break;
+        case RosterWord::kMode: broadcast(cb::PlayerInfoGameMode{row->uuid, row->mode}); break;
+        default: break;  // (a latency: what the next newcomer is told)
+    }
+}
+
 // ---------------------------------------------------------------------------- what the server is set to
 
 // This game has changed its copy of a setting: the hub is told, and tells every game (server/setting.hpp).
@@ -1139,9 +1265,30 @@ void Game::hear_setting(std::span<const u8> record) {
     SetHeader h;
     if (record.size() < sizeof h) return;
     std::memcpy(&h, record.data(), sizeof h);
+    // (Every change of a clock is counted, this game's own too: what its owner says of it later is
+    // weighed by how many it had heard - ClockSync.)
+    if (h.setting == Setting::kClock && h.key_lo < kClocks) ++clock_changes_[h.key_lo];
     if (!unheard_.heard(h.setting, h.key_hi, h.key_lo, h.from == owner_)) return;
     const std::span<const u8> value = record.subspan(sizeof h);
     switch (h.setting) {
+        case Setting::kClock: {  // ServerClockManager.modifyClock, in another game: everyone is told of the clock
+            ClockWord word;
+            if (value.size() != sizeof word || h.key_lo >= kClocks) break;
+            std::memcpy(&word, value.data(), sizeof word);
+            const u32 clock = static_cast<u32>(h.key_lo);
+            clocks_[clock] = {word.total_ticks, word.partial_tick, word.rate, word.paused != 0};
+            const cb::SetTime::Clock one = clock_state(clock);
+            broadcast(cb::SetTime{static_cast<i64>(time_), {&one, 1}});
+            update_sky_brightness();
+            break;
+        }
+        case Setting::kWeather: {  // MinecraftServer.setWeatherParameters, typed where there is no weather
+            WeatherWord word;
+            if (value.size() != sizeof word || !has_weather_) break;
+            std::memcpy(&word, value.data(), sizeof word);
+            weather_ = {word.clear_time, word.rain_time, word.thunder_time, word.raining != 0, word.thundering != 0};
+            break;
+        }
         case Setting::kWorldSpawn:
             if (value.size() != sizeof world_spawn_) break;
             std::memcpy(&world_spawn_, value.data(), sizeof world_spawn_);
@@ -1247,7 +1394,9 @@ HOT void Game::on_packet(u32 pi, const u8* body, u32 n) {
         case sbid::kKeepAlive:
             if (rd.be64() == p.keepalive_id && p.keepalive_pending) {
                 p.keepalive_pending = false;
+                const u32 was = p.latency_ms;
                 p.latency_ms = static_cast<u32>((base::now_ns() - p.keepalive_sent_ns) / base::kNsPerMs);
+                if (p.latency_ms != was) report_roster(pi, RosterWord::kLatency);  // (what a newcomer elsewhere is told of it)
             }
             break;
         case sbid::kAcceptTeleportation: {

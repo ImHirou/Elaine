@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <set>
 #include <thread>
+#include <tuple>
 
 #include "base/clock.hpp"
 #include "base/log.hpp"
@@ -594,9 +595,9 @@ struct RegionJob {
     std::string err;
     bool ok = false;
     // the owner's
-    struct Shared* shared;
+    struct Progress* progress;
 };
-struct Shared {
+struct Progress {
     ImportStats stats;
     std::string err;
     u32 done = 0;
@@ -608,9 +609,9 @@ void region_work(base::Task& t) {
 }
 void region_done(base::Task& t) {
     auto* job = static_cast<RegionJob*>(t.data);
-    job->shared->stats.add(job->stats);
-    ++job->shared->done;
-    if (!job->ok && job->shared->err.empty()) job->shared->err = job->err;
+    job->progress->stats.add(job->stats);
+    ++job->progress->done;
+    if (!job->ok && job->progress->err.empty()) job->progress->err = job->err;
     delete job;
 }
 
@@ -641,10 +642,13 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
     if (const nbt::Tag spawn = data.get("spawn"); spawn.type == nbt::kCompound) {
         const nbt::Tag pos = spawn.get("pos");
         const std::string_view dimension = text(spawn.get("dimension"));
-        if (pos.type == nbt::kIntArray && pos.size() == 3 && (dimension.empty() || dimension == "minecraft:overworld")) {
+        // (A dimension this server has none of - a data pack's - leaves the world to find its spawn anew.)
+        const u32 in = dimension.empty() ? kOverworldDimension : dimension_named(dimension);
+        if (pos.type == nbt::kIntArray && pos.size() == 3 && in < kDimensionCount) {
             u32 i = 0;
             for (const nbt::Tag v : pos.elements()) info.spawn.pos[i++] = v.as_int();
             info.spawn.has = true;
+            info.spawn.dimension = static_cast<u8>(in);
             // ...and how one faces there (Codec.floatRange(-180, 180) and (-90, 90): what is outside is no angle).
             const nbt::Tag yaw = spawn.get("yaw"), pitch = spawn.get("pitch");
             if (yaw.numeric() && pitch.numeric()) {
@@ -709,16 +713,24 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         }
     }
 
-    // The regions: every r.X.Z.mca of the overworld's blocks or of its entities.
-    const std::string overworld = dir + "/dimensions/minecraft/overworld";
-    std::set<std::pair<i32, i32>> regions;
+    // The regions: every r.X.Z.mca of a dimension's blocks or of its entities, of every dimension
+    // there is (server/dimensions.hpp) - each into that dimension's own directory, in its own layout.
+    struct Region {
+        u32 dimension;
+        i32 rx, rz;
+        bool operator<(const Region& o) const { return std::tie(dimension, rx, rz) < std::tie(o.dimension, o.rx, o.rz); }
+    };
+    std::set<Region> regions;
     std::error_code ec;
-    for (const char* sub : {"/region", "/entities"}) {
-        for (std::filesystem::directory_iterator it(overworld + sub, ec), end; !ec && it != end; it.increment(ec)) {
-            const std::string name = it->path().filename().string();
-            int rx = 0, rz = 0, used = 0;
-            if (std::sscanf(name.c_str(), "r.%d.%d.mca%n", &rx, &rz, &used) == 2 && static_cast<usize>(used) == name.size())
-                regions.insert({rx, rz});
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        const std::string from = dir + "/dimensions/minecraft/" + std::string(kDimensions[d].path);
+        for (const char* sub : {"/region", "/entities"}) {
+            for (std::filesystem::directory_iterator it(from + sub, ec), end; !ec && it != end; it.increment(ec)) {
+                const std::string name = it->path().filename().string();
+                int rx = 0, rz = 0, used = 0;
+                if (std::sscanf(name.c_str(), "r.%d.%d.mca%n", &rx, &rz, &used) == 2 && static_cast<usize>(used) == name.size())
+                    regions.insert({d, rx, rz});
+            }
         }
     }
     if (regions.empty() && std::filesystem::exists(dir + "/region", ec)) {
@@ -726,18 +738,21 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
               std::string(proto::gen::kVersionName) + " first";
         return false;
     }
-    std::filesystem::create_directories(info.chunk_dir, ec);
-    const proto::gen::dimension::Type& type = proto::gen::dimension::kTypes[proto::reg::dimension_type::kOverworld];
-    const world::Layout layout{type.min_y, type.min_y >> 4, static_cast<u32>(type.height) / 16, type.has_skylight};
     LOG_INFO("importing the vanilla world in %s: %zu region(s)", dir.c_str(), regions.size());
-    Shared shared;
-    for (const auto& [rx, rz] : regions) {
-        const std::string name = "/r." + std::to_string(rx) + "." + std::to_string(rz);
-        auto* job = new RegionJob{overworld + "/region" + name + ".mca",
-                                  overworld + "/entities" + name + ".mca",
-                                  info.chunk_dir + name + ".rgn",
-                                  rx,
-                                  rz,
+    Progress shared;
+    for (const Region& region : regions) {
+        const DimensionRow& dimension = kDimensions[region.dimension];
+        const proto::gen::dimension::Type& type = type_of(dimension);
+        const world::Layout layout{type.min_y, type.min_y >> 4, static_cast<u32>(type.height) / 16, type.has_skylight};
+        const std::string from = dir + "/dimensions/minecraft/" + std::string(dimension.path);
+        const std::string to = info.chunk_dir(region.dimension);
+        std::filesystem::create_directories(to, ec);
+        const std::string name = "/r." + std::to_string(region.rx) + "." + std::to_string(region.rz);
+        auto* job = new RegionJob{from + "/region" + name + ".mca",
+                                  from + "/entities" + name + ".mca",
+                                  to + name + ".rgn",
+                                  region.rx,
+                                  region.rz,
                                   layout,
                                   {},
                                   {},
@@ -766,10 +781,6 @@ bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& inf
         static_cast<unsigned long long>(st.chunks), static_cast<double>(base::now_ns() - t0) / 1e9,
         static_cast<unsigned long long>(st.unfinished), static_cast<unsigned long long>(st.block_entities),
         static_cast<unsigned long long>(st.kept_block_entities), static_cast<unsigned long long>(st.entities));
-    for (const char* other : {"/dimensions/minecraft/the_nether/region", "/dimensions/minecraft/the_end/region"}) {
-        if (std::filesystem::exists(dir + other, ec) && !std::filesystem::is_empty(dir + other, ec))
-            LOG_WARN("%s%s is not imported: this server has one dimension, the overworld", dir.c_str(), other);
-    }
     info.imported = true;
     return true;
 }

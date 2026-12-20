@@ -44,6 +44,14 @@ enum class Setting : u8 {
     kWorldSpawn,  // SetHeader, then a WorldSpawn (server/world_info.hpp): `/setworldspawn`, a new world's first
     kOperator,    // SetHeader with the profile's UUID as its key, then an OpValue and the name: `/op`, `/deop`
     kPace,        // SetHeader, then a Pace: `/tick freeze | unfreeze | step | sprint` and their `stop`s
+    // A world clock, with its index as the key: SetHeader, then a ClockWord - `/time`, a night that
+    // was slept through (ServerClockManager.modifyClock). Every game has every clock and runs it by
+    // itself; the game that owns it (clock_owner) is whose world.json keeps, and says how it stands
+    // every twentieth tick (MailKind::kClockSync), for a game that fell behind.
+    kClock,
+    // The weather: SetHeader, then a WeatherWord - `/weather` (MinecraftServer.setWeatherParameters).
+    // The game that has weather (can_have_weather) takes it; the others have none to set.
+    kWeather,
     kCount,
 };
 
@@ -78,6 +86,31 @@ struct Pace {
     u8 previous_frozen;
     u8 sprint_by;  // the owner whose game was asked to sprint: who says how fast it was
     u8 told;
+};
+
+// Setting::kClock: the clock as the game that changed it has it after the change.
+struct ClockWord {
+    i64 total_ticks;
+    float partial_tick;
+    float rate;
+    u8 paused;
+    u8 pad[7] = {};
+};
+// MailKind::kClockSync: a clock as its owner has it, with how many changes of it (Setting::kClock, as
+// the hub passed them on) the owner had heard when it said so. A game takes it only where its own
+// copy has heard as many - what is older than a change must not undo the change - has none of its
+// own on the way, and is more than a second away: a copy that keeps the pace is never touched, so a
+// game that is conducted counts on by itself, the same on every run.
+struct ClockSync {
+    u32 clock;
+    u32 changes;
+    ClockWord state;
+};
+// Setting::kWeather: WeatherData, whole.
+struct WeatherWord {
+    i32 clear_time, rain_time, thunder_time;
+    u8 raining, thundering;
+    u8 pad[2] = {};
 };
 
 // An entry of ops.json (ServerOpListEntry).
@@ -118,6 +151,12 @@ class Unheard {
         return !own;
     }
     bool settled() const { return pending_.empty(); }
+    // A change of this game's to that setting is still on its way to the hub or back.
+    bool on_the_way(Setting setting, u64 key_hi = 0, u64 key_lo = 0) const {
+        for (const Pending& p : pending_)
+            if (p.setting == setting && p.key_hi == key_hi && p.key_lo == key_lo) return true;
+        return false;
+    }
 
   private:
     struct Pending {

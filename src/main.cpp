@@ -15,11 +15,13 @@
 #include "net/reactor.hpp"
 #include "proto/gen/current.hpp"
 #include "server/console.hpp"
+#include "server/dimensions.hpp"
 #include "server/game.hpp"
 #include "server/hub.hpp"
 #include "server/mail.hpp"
 #include "server/prelogin.hpp"
 #include "server/settings.hpp"
+#include "server/shared.hpp"
 #include "server/world_info.hpp"
 
 namespace {
@@ -36,8 +38,9 @@ int main(int argc, char** argv) {
     if (s.debug) base::set_log_level(base::LogLevel::Debug);
 
     // Who owns what of the server (docs/conventions/dimensions.md): the hub - this thread - and a
-    // game for each dimension, on a thread of its own. Today there is one: the overworld's.
-    constexpr u32 kOverworld = server::kHub + 1, kOwners = kOverworld + 1;
+    // game for each dimension, on a thread of its own. Everything there is one of for each owner is
+    // made by walking the table of dimensions (server/dimensions.hpp).
+    using server::kOwners;
     server::Mail mail(kOwners);
     // Whoever asks the server to stop wakes the hub, which does the stopping.
     base::on_stop_request(g_stop, [](void* bell) { static_cast<base::Bell*>(bell)->ring(); }, &mail.bell(server::kHub));
@@ -49,16 +52,21 @@ int main(int argc, char** argv) {
     item::load_defaults();
 
     // The world before the sockets: opening it may mean importing it, and nobody should be
-    // waiting in a login for that. Workers by the machine: half its threads less the tick
-    // thread's, four at most - they are idle but for bursts, and must not crowd the tick. What
-    // they finish rings the bell of the game, which sleeps on it for its mail too.
+    // waiting in a login for that. Workers by the machine: half its threads less a tick thread's,
+    // four at most - they are idle but for bursts, and must not crowd a tick. One pool for every
+    // owner, each with a port of its own: what the workers finish for an owner rings its bell,
+    // which it sleeps on for its mail too.
     const u32 hw = std::thread::hardware_concurrency();
-    base::Workers workers(s.worker_threads ? s.worker_threads : std::clamp<u32>(hw / 2, 2, 5) - 1, &mail.bell(kOverworld));
+    base::WorkerPool pool(s.worker_threads ? s.worker_threads : std::clamp<u32>(hw / 2, 2, 5) - 1, kOwners);
+    std::vector<std::unique_ptr<base::Workers>> workers;  // by owner
+    for (u32 owner = 0; owner < kOwners; ++owner)
+        workers.push_back(std::make_unique<base::Workers>(pool, owner, &mail.bell(owner)));
     server::WorldInfo world;
-    if (!server::open_world(s, workers, world, err)) {
+    if (!server::open_world(s, *workers[server::kHub], world, err)) {
         LOG_ERROR("%s", err.c_str());
         return 1;
     }
+    server::Shared shared(world.seed, world.kept);
     std::vector<server::Op> ops;
     server::load_ops(s.ops_file, ops);
 
@@ -103,17 +111,22 @@ int main(int argc, char** argv) {
     {
         server::Console console;
         console.start(&mail.bell(server::kHub));
-        server::Hub hub(s, reactors, mail, online, &console, world, ops);
-        std::thread overworld([&] {
-            base::set_thread_name("tick-overworld");
-            // The store of this thread's stacks, as above: before the game, and let go after it.
-            item::Patches game_stacks;
-            item::ThreadPatches game_threads(game_stacks);
-            server::Game game(s, reactors, mail, kOverworld, world, workers, ops);
-            game.run();
-        });
+        server::Hub hub(s, reactors, mail, online, &console, world, *workers[server::kHub], shared, ops);
+        // A game is made on its own thread - its pools, the first touch of its pages - and never
+        // touched by this one.
+        std::vector<std::thread> games;
+        for (u32 dimension = 0; dimension < server::kDimensionCount; ++dimension) {
+            games.emplace_back([&, dimension] {
+                base::set_thread_name(server::kDimensions[dimension].thread);
+                // The store of this thread's stacks, as above: before the game, and let go after it.
+                item::Patches game_stacks;
+                item::ThreadPatches game_threads(game_stacks);
+                server::Game game(s, reactors, mail, dimension, world, *workers[server::owner_of(dimension)], shared, ops);
+                game.run();
+            });
+        }
         hub.run(g_stop);  // until every game has stopped, and what they handed over is written
-        overworld.join();
+        for (std::thread& game : games) game.join();
     }
     LOG_INFO("stopping");
     // Let "Server closed" reach the clients: a connection is closed once that has been sent and

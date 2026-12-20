@@ -111,6 +111,11 @@ Bytes head11(u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw
     out[0] = 11;
     return out;
 }
+// Version 12: the dimension it is in stands behind the version - and the one its place to come back
+// to is in, before that place.
+Bytes head12(u8 dimension, u8 flags, u8 mode, u8 prev, double x, double y, double z, float yaw, float pitch, u8 selected) {
+    return Bytes{12, dimension, flags, mode, prev} + f64(x) + f64(y) + f64(z) + f32(yaw) + f32(pitch) + Bytes{selected};
+}
 Bytes be16(u16 v) { return {static_cast<u8>(v >> 8), static_cast<u8>(v)}; }
 // health, air, fire, how far it has fallen, how frozen it is
 Bytes vitals(float health, i16 air, i16 fire, double fallen, i32 frozen) {
@@ -204,6 +209,8 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     d.respawn_set = d.respawn_forced = true;
     d.respawn_pos[0] = -7, d.respawn_pos[1] = 64, d.respawn_pos[2] = 300;
     d.respawn_yaw = -90.5f, d.respawn_pitch = 12.25f;
+    // It is in the nether, and comes back to a place in the end.
+    d.dimension = 1, d.respawn_dimension = 2;
     // Level 12 and a quarter, 200 points in all - and a score of 260: what it was ever given.
     d.xp_level = 12, d.xp_progress = 0.25f, d.xp_total = 200, d.score = 260;
     // A pearl of its in the air: clear of it, ticked, falling; shown as the pearl it is.
@@ -224,14 +231,14 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     const Bytes pearls = Bytes{1} + be64(0x0102030405060708ull) + be64(0x090A0B0C0D0E0F10ull) + f64(4.5) + f64(80.25) +
                          f64(-9.75) + f64(0.5) + f64(-1.25) + f64(0.0) + f32(90.0f) + f32(-45.5f) + Bytes{3} +
                          plain(it::kEnderPearl, 1);
-    const Bytes rest = Bytes{40, 3} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
+    const Bytes rest = Bytes{40, 3, 2} + be32(0xFFFFFFF9u) + be32(64) + be32(300) + f32(-90.5f) + f32(12.25f) + be32(12) +
                        f32(0.25f) + be32(200) + be32(260) + pearls + ender + be32(static_cast<u32>(-123456789));
 
     const Bytes effects = f32(3.5f) + Bytes{2} + Bytes{static_cast<u8>(fx::kStrength), 1, 6} + be32(1200) + Bytes{2} +
                           Bytes{0, 6} + be32(9600) + Bytes{0, 4} + be32(0xFFFFFFFFu) +
                           Bytes{static_cast<u8>(fx::kPoison), 255, 1} + be32(90) + Bytes{0};
     const Bytes expected =
-        head11(1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
+        head12(1, 1, 3, 1, -12.5, 70.0625, 300.25, -135.5f, 33.25f, 3) +
         stacks(inv::kSize, {{0, plain(it::kDirt, 64)}, {inv::kHead, kUsedSpear}, {inv::kOffhand, plain(it::kStone, 2)}}) +
         vi(static_cast<u32>(kAttributes.size())) + kAttributes + vitals(7.5f, 120, -20, 3.25, 40) + hunger(17, 2.5f, 3.75f, 42) +
         effects + rest;
@@ -273,6 +280,9 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     EXPECT_EQ(back.respawn_pos[2], 300);
     EXPECT_EQ(back.respawn_yaw, -90.5f);
     EXPECT_EQ(back.respawn_pitch, 12.25f);
+    EXPECT_EQ(back.dimension, 1);
+    EXPECT_EQ(back.respawn_dimension, 2);
+    EXPECT_EQ(player_dimension(expected), 1u);
     EXPECT_EQ(back.xp_level, 12);
     EXPECT_EQ(back.xp_progress, 0.25f);
     EXPECT_EQ(back.xp_total, 200);
@@ -287,6 +297,39 @@ TEST(PlayerData, IsWrittenAsTheLayoutSays) {
     for (u32 i = 0; i < 27; ++i) EXPECT_TRUE(item::matches(back.ender[i], d.ender[i])) << "ender slot " << i;
     EXPECT_EQ(back.enchant_seed, -123456789);
     EXPECT_EQ(written(back), expected);
+}
+
+// A file of before there was more than one dimension says nothing of one: the player is in the
+// overworld, and so is its place to come back to. A dimension there is none of is no file - and to
+// the hub, which reads that one byte and hands the rest on, the overworld (its game finds out).
+TEST(PlayerData, AnOlderFileIsOfTheOverworld) {
+    const Bytes body = stacks(1, {}) + vi(0) + vitals(12.0f, 300, -20, 0.0, 0) + hunger(20, 5.0f, 0.0f, 0) + f32(0.0f) + Bytes{0};
+    const Bytes place = be32(1) + be32(64) + be32(2) + f32(0.0f) + f32(0.0f);
+    const Bytes after = be32(0) + f32(0.0f) + be32(0) + be32(0) + Bytes{0};
+    Bytes chest;
+    for (u32 i = 0; i < 27; ++i) chest = chest + kEmpty;
+    PlayerData d;
+    d.dimension = 2, d.respawn_dimension = 2;  // must not survive the read
+    const Bytes old = head11(0, 0, 0, 0, 64, 0, 0, 0, 0) + body + Bytes{0, 1} + place + after + chest + be32(0);
+    ASSERT_TRUE(read_player(old, d));
+    EXPECT_EQ(d.dimension, 0);
+    EXPECT_TRUE(d.respawn_set);
+    EXPECT_EQ(d.respawn_dimension, 0);
+    EXPECT_EQ(player_dimension(old), 0u);
+    const auto now = [&](u8 dimension, u8 respawn_dimension) {
+        return head12(dimension, 0, 0, 0, 0, 64, 0, 0, 0, 0) + body + Bytes{0, 1, respawn_dimension} + place + after + chest +
+               be32(0);
+    };
+    ASSERT_TRUE(read_player(now(2, 1), d));
+    EXPECT_EQ(d.dimension, 2);
+    EXPECT_EQ(d.respawn_dimension, 1);
+    EXPECT_EQ(player_dimension(now(2, 1)), 2u);
+    EXPECT_FALSE(read_player(now(3, 0), d)) << "a dimension there is none of";
+    EXPECT_FALSE(read_player(now(0, 3), d)) << "a place in a dimension there is none of";
+    EXPECT_EQ(player_dimension(now(3, 0)), 0u);
+    EXPECT_EQ(player_dimension(Bytes{12}), 0u);
+    EXPECT_EQ(player_dimension(Bytes{13, 1}), 0u) << "a version this server does not read";
+    EXPECT_EQ(player_dimension({}), 0u);
 }
 
 // A file of before the ender chest says nothing of one: it is empty. And what is no stack is no file.

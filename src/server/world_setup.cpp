@@ -129,12 +129,25 @@ bool read_meta(const std::string& path, WorldInfo& out, bool& seeded, std::strin
                 out.spawn.yaw = static_cast<float>(yaw);
                 out.spawn.pitch = static_cast<float>(pitch);
             }
+            // The dimension it is in: absent in a world from before there was more than one.
+            if (yyjson_val* in = yyjson_obj_get(root, "spawn_dimension"); yyjson_is_str(in)) {
+                const u32 d = dimension_named({yyjson_get_str(in), yyjson_get_len(in)});
+                if (d < kDimensionCount) out.spawn.dimension = static_cast<u8>(d);
+            }
         }
         out.imported = yyjson_get_bool(yyjson_obj_get(root, "imported"));
         // The time: absent in a world saved before there was any, which then begins at 0. A
         // clock is taken whole or left as new (ClockState.CODEC: a rate is positive).
         yyjson_val* time = yyjson_obj_get(root, "time");
         out.kept.time.game_time = std::max<i64>(0, yyjson_get_sint(yyjson_obj_get(time, "game")));
+        // ...and of the other dimensions' games, each its own count: absent - in a world from
+        // before they ticked by themselves - one begins at the overworld's.
+        yyjson_val* games = yyjson_obj_get(time, "games");
+        for (u32 d = 0; d < kDimensionCount; ++d) {
+            if (d == kOverworldDimension) continue;
+            yyjson_val* t = yyjson_obj_getn(games, kDimensions[d].name.data(), kDimensions[d].name.size());
+            if (yyjson_is_int(t)) out.kept.other_time[d] = std::max<i64>(0, yyjson_get_sint(t));
+        }
         yyjson_val* clocks = yyjson_obj_get(time, "clocks");
         for (u32 i = 0; i < kClocks; ++i) {
             yyjson_val* c = yyjson_obj_getn(clocks, clock_name(i).data(), clock_name(i).size());
@@ -237,10 +250,18 @@ std::string world_json(const WorldInfo& info, const WorldSpawn& at, const WorldK
         yyjson_mut_val* angle = yyjson_mut_obj_add_arr(doc, root, "spawn_angle");
         yyjson_mut_arr_add_real(doc, angle, static_cast<double>(at.yaw));
         yyjson_mut_arr_add_real(doc, angle, static_cast<double>(at.pitch));
+        const std::string_view in = kDimensions[at.dimension].name;
+        yyjson_mut_obj_add_strncpy(doc, root, "spawn_dimension", in.data(), in.size());
     }
     yyjson_mut_obj_add_bool(doc, root, "imported", info.imported);
     yyjson_mut_val* time = yyjson_mut_obj_add_obj(doc, root, "time");
     yyjson_mut_obj_add_sint(doc, time, "game", now.game_time);
+    yyjson_mut_val* games = yyjson_mut_obj_add_obj(doc, time, "games");
+    for (u32 d = 0; d < kDimensionCount; ++d) {
+        if (d == kOverworldDimension) continue;
+        const std::string_view name = kDimensions[d].name;
+        yyjson_mut_obj_add(games, yyjson_mut_strncpy(doc, name.data(), name.size()), yyjson_mut_sint(doc, kept.game_time(d)));
+    }
     yyjson_mut_val* clocks = yyjson_mut_obj_add_obj(doc, time, "clocks");
     for (u32 i = 0; i < kClocks; ++i) {
         const Clock& c = now.clocks[i];
@@ -296,7 +317,6 @@ bool open_world(const Settings& s, base::Workers& workers, WorldInfo& out, std::
         return true;
     }
     out.dir = s.level_name;
-    out.chunk_dir = out.dir + "/chunks/minecraft/overworld";
     std::error_code ec;
     std::filesystem::create_directories(out.dir, ec);
     if (ec) {

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What everyone hears - docs/conventions/dimensions.md, "What everyone hears, and what the server is
+// set to". Whatever vanilla addresses to the whole server (PlayerList.broadcastAll,
+// broadcastSystemMessage, broadcastChatMessage, the tab list) is told by the game where it happens
+// to its own players, as ever, and handed to the hub - which passes it on to every other game in
+// the order it heard it: one road, so one order for all who were not there. They hear it a loop
+// later, which is the price of the decision.
+//
+//   MailKind::kTell    a packet, framed: the same bytes for every player of the server (serialize
+//                      once: every connection has one compression threshold), with who of them is
+//                      to have it;
+//   MailKind::kChat    a player's chat message: player_chat begins with a count the server keeps
+//                      for each recipient, so what crosses is everything behind that count
+//                      (proto::cb::PlayerChatTail), and each game counts for its own players;
+//   MailKind::kRoster  the roster: who is online, in which dimension, what the tab list says of it.
+//                      The hub writes it (server/hub.hpp); a game reports what it knows of its own
+//                      players - one arrived, its mode, its latency - and has a copy of everyone
+//                      else's row (Roster), which is what somebody who joins it is told of them.
+#pragma once
+
+#include <cstring>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "base/types.hpp"
+
+namespace server {
+
+// MailKind::kTell begins with this; the framed packet follows.
+struct Tell {
+    enum Audience : u8 {
+        kEveryone,   // PlayerList.broadcastAll
+        kChatShown,  // ...who has not hidden the chat: a system message (ServerPlayer.sendSystemMessage)
+        kChatFull,   // ...who shows the chat in full: a chat message that is nobody's (sendChatMessage)
+        kOperators,  // ...the operators among those who have not hidden it (CommandSourceStack.broadcastToAdmins)
+    };
+    u8 audience;
+};
+
+// MailKind::kRoster begins with this.
+struct RosterWord {
+    enum What : u8 {
+        kArrived,  // a game: this player of mine is one now; the hub, to the others: the row whole
+        kGone,     // the hub to the others: it left the server
+        kMode,     // its game mode changed (ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE)
+        kLatency,  // its latency was measured anew (told to nobody: it is what a newcomer's tab list begins with)
+    };
+    u8 what;
+    u8 mode = 0;       // GameType's id
+    u8 dimension = 0;  // which game has it: written by the hub as it passes the word on
+    u8 pad = 0;
+    u32 seat = 0;
+    u32 latency_ms = 0;
+    // kArrived: the name's length - the name follows, and behind it the profile as a tab-list entry
+    // has it (proto::put_profile_wire's bytes).
+    u32 name_len = 0;
+    u64 uuid_hi = 0, uuid_lo = 0;
+};
+
+// A game's copy of the roster's rows of the players that are in other games: by seat.
+class Roster {
+  public:
+    struct Row {
+        bool here = false;
+        u8 dimension = 0;
+        u8 mode = 0;
+        u32 latency_ms = 0;
+        Uuid uuid{};
+        std::string name;
+        std::vector<u8> profile;  // put_profile_wire's bytes
+    };
+
+    explicit Roster(u32 seats) : rows_(seats) {}
+
+    // The hub's word. The row it is about, as it is now - for kGone as it was - or null: a word
+    // that is about nobody (a seat there is none of, a player this copy never had).
+    const Row* hear(const RosterWord& w, std::span<const u8> tail) {
+        if (w.seat >= rows_.size()) return nullptr;
+        Row& row = rows_[w.seat];
+        switch (w.what) {
+            case RosterWord::kArrived:
+                if (w.name_len > tail.size()) return nullptr;
+                count_ += !row.here;
+                row.here = true;
+                row.dimension = w.dimension;
+                row.mode = w.mode;
+                row.latency_ms = w.latency_ms;
+                row.uuid = {w.uuid_hi, w.uuid_lo};
+                row.name.assign(reinterpret_cast<const char*>(tail.data()), w.name_len);
+                row.profile.assign(tail.begin() + w.name_len, tail.end());
+                return &row;
+            case RosterWord::kGone:
+                if (!row.here || !same(row, w)) return nullptr;
+                gone_ = std::move(row);
+                row = {};
+                --count_;
+                return &gone_;
+            case RosterWord::kMode:
+                if (!row.here || !same(row, w)) return nullptr;
+                row.mode = w.mode;
+                return &row;
+            case RosterWord::kLatency:
+                if (!row.here || !same(row, w)) return nullptr;
+                row.latency_ms = w.latency_ms;
+                return &row;
+            default: return nullptr;
+        }
+    }
+
+    u32 count() const { return count_; }  // how many players are in other games
+    // fn(const Row&), of everyone who is elsewhere, by seat.
+    template <class F>
+    void each(F&& fn) const {
+        if (count_ == 0) return;
+        for (const Row& row : rows_)
+            if (row.here) fn(row);
+    }
+
+  private:
+    static bool same(const Row& row, const RosterWord& w) { return row.uuid == Uuid{w.uuid_hi, w.uuid_lo}; }
+
+    std::vector<Row> rows_;
+    Row gone_;  // the row hear() last took out
+    u32 count_ = 0;
+};
+
+// A record that is one plain struct and bytes behind it, of any length a record may have.
+template <class T>
+std::vector<u8> word_with(const T& head, std::span<const u8> a, std::span<const u8> b = {}) {
+    std::vector<u8> out(sizeof head + a.size() + b.size());
+    std::memcpy(out.data(), &head, sizeof head);
+    if (!a.empty()) std::memcpy(out.data() + sizeof head, a.data(), a.size());
+    if (!b.empty()) std::memcpy(out.data() + sizeof head + a.size(), b.data(), b.size());
+    return out;
+}
+
+}  // namespace server

@@ -1133,6 +1133,7 @@ void Game::player_dies(u32 pi, const DamageSource&) {
     ents_.set_shared_flag(pi, entity::shared_flag::kOnFire, false);
     recheck_combat(pi);
     p.has_death_pos = true;
+    p.death_dimension = static_cast<u8>(dimension_);
     p.death_pos = {floor_int(ents_.x[pi]), floor_int(ents_.y[pi]), floor_int(ents_.z[pi])};
     p.dead = true;  // markClientUnloadedAfterDeath
 }

@@ -263,7 +263,10 @@ void Game::roll_table(std::string_view name, bool sequence, BlockPos pos, std::v
     const i32 table = loot::chest_table(name);
     if (table < 0) return;
     static const ItemStack kNoTool;
-    WorldInfo::Sequence* kept = sequence ? &random_sequence(name) : nullptr;
+    // (MinecraftServer.getRandomSequence: the server's - server/shared.hpp - held until the table has run.)
+    std::optional<Shared::Held> held;
+    if (sequence) held.emplace(shared_);
+    RandomSequence* kept = sequence ? &held->sequence(name) : nullptr;
     struct Run {
         Game* game;
         worldgen::XoroshiroRandom sequence;

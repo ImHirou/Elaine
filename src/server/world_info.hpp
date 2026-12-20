@@ -8,12 +8,13 @@
 //                                      version it was saved by, its seed, its generator, its spawn -
 //                                      and what time it is and how far its random sequences have
 //                                      been drawn: written again with every autosave
-//     chunks/minecraft/overworld/      region files of this server's own format (world/region.hpp)
+//     chunks/minecraft/<dimension>/    region files of this server's own format (world/region.hpp):
+//                                      overworld, the_nether, the_end (server/dimensions.hpp)
 //     playerstate/<uuid>.bin           what is kept of a player (server/player_data.hpp)
 //
 // A directory that holds a vanilla world (level.dat) and no world.json is imported: every chunk of
-// its region files is written into ours, once, before the server starts to listen
-// (server/import.cpp). The vanilla files are not changed and not read again.
+// its region files - the overworld's, the nether's, the end's - is written into ours, once, before
+// the server starts to listen (server/import.cpp). The vanilla files are not changed and not read again.
 //
 // An empty level-name is a world that is not kept: nothing is written, and no chunk ever leaves
 // memory.
@@ -25,6 +26,7 @@
 #include "base/platform.hpp"
 #include "base/workers.hpp"
 #include "server/clock.hpp"
+#include "server/dimensions.hpp"
 #include "server/mail.hpp"
 #include "server/settings.hpp"
 #include "world/generator.hpp"
@@ -34,9 +36,12 @@ namespace server {
 // Where players appear: a block position, and the middle of that block is where they stand.
 // Without one it is (8, top of the generator's ground, 8). The way a newcomer faces there
 // (LevelData.RespawnData: yaw within [-180, 180), pitch within [-90, 90]) - /setworldspawn's.
-// The hub's; each game has a copy (docs/conventions/dimensions.md, "Who owns what").
+// It is a place in one dimension (RespawnData.globalPos): where a world begins, the overworld - or
+// wherever /setworldspawn was typed. The hub's; each game has a copy (docs/conventions/dimensions.md,
+// "Who owns what").
 struct WorldSpawn {
     bool has = false;
+    u8 dimension = kOverworldDimension;
     i32 pos[3] = {0, 0, 0};
     float yaw = 0.0f, pitch = 0.0f;
 };
@@ -55,26 +60,38 @@ struct MapStart {
     i32 cx = 0, cz = 0;
 };
 
-// What a game keeps in world.json: what time it is - its count of ticks, the clocks, the weather -
-// and, until they are the server's own (server::Shared, step 4 of dimensions.md), how far the random
-// sequences have been drawn, the number of the map that was made last (MapIndex.lastMapId; -1 before
-// there was one) and where maps have led.
+// What world.json keeps of a world that runs: what time it is - each game's count of ticks, the
+// clocks, the weather - how far the random sequences have been drawn, the number of the map that
+// was made last (MapIndex.lastMapId; -1 before there was one) and where maps have led.
 struct WorldKept {
-    WorldTime time;
+    WorldTime time;  // (its game_time is the overworld's)
+    // ...and the game time of every other dimension's game, which counts for itself
+    // (docs/conventions/dimensions.md, "Time"); below 0: the file says none, and it begins at the overworld's.
+    i64 other_time[kDimensionCount] = {-1, -1, -1};
     std::vector<RandomSequence> sequences;
     i32 last_map = -1;
     std::vector<MapStart> map_starts;
+
+    i64 game_time(u32 dimension) const {
+        return dimension == kOverworldDimension || other_time[dimension] < 0 ? time.game_time : other_time[dimension];
+    }
+    void set_game_time(u32 dimension, i64 t) { (dimension == kOverworldDimension ? time.game_time : other_time[dimension]) = t; }
 };
-// ...as a game hands it to the hub, which writes the file (MailKind::kWorld).
+static_assert(kDimensionCount == 3, "WorldKept::other_time's initializer");
+// What one game keeps there, as it hands it to the hub, which writes the file (MailKind::kWorld):
+// its count of ticks, the clocks as it has them - the hub keeps those it owns (clock_owner) - and,
+// of the game that has any, the weather.
 struct WorldState final : Parcel {
-    WorldKept kept;
+    u32 dimension = 0;
+    i64 game_time = 0;
+    Clock clocks[kClocks];
+    Weather weather;
 };
 
 // What the server was started with. Nothing here changes once the threads run: what does change of a
 // world - its spawn, what it keeps - is copied out of it by whoever owns that.
 struct WorldInfo {
     std::string dir;         // empty: nothing is kept
-    std::string chunk_dir;   // the overworld's regions; empty with `dir`
     std::string player_dir;  // where players' files are; empty: nothing of a player is kept
     // The generator. Flat: `layers` from the bottom of the world up, in `biome`. Noise: the
     // overworld's terrain, from the seed (worldgen::OverworldGenerator). Neither: nothing
@@ -99,6 +116,11 @@ struct WorldInfo {
     using Sequence = RandomSequence;
     using MapStart = server::MapStart;
     base::File lock_fd = base::kNoFile;
+
+    // A dimension's regions; empty with `dir`.
+    std::string chunk_dir(u32 dimension) const {
+        return dir.empty() ? std::string() : dir + "/chunks/minecraft/" + std::string(kDimensions[dimension].path);
+    }
 
     WorldInfo() = default;
     WorldInfo(const WorldInfo&) = delete;

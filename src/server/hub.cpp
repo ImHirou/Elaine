@@ -10,6 +10,7 @@
 #include "base/clock.hpp"
 #include "base/log.hpp"
 #include "proto/packets.hpp"
+#include "server/player_data.hpp"
 #include "text/text.hpp"
 
 namespace server {
@@ -72,20 +73,22 @@ void save_ops(const std::string& path, const std::vector<Op>& ops) {
 // ---------------------------------------------------------------------------- the hub
 
 Hub::Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, std::atomic<u32>& online,
-         Console* console, const WorldInfo& world, std::vector<Op> ops)
+         Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops)
     : s_(s),
       reactors_(reactors),
       box_(mail.box(kHub)),
       online_(online),
       console_(console),
       info_(world),
-      io_(1, &mail.bell(kHub), "hub-io"),
+      io_(io),
+      shared_(shared),
       files_(io_, s.sync_chunk_writes),
       touched_(reactors.size(), 0),
       roster_(s.max_players),
       seats_(s.max_players),
       spawn_(world.spawn),
       ops_(std::move(ops)),
+      kept_(world.kept),
       loops_(mail.owners()) {
     DCHECK(mail.owners() >= 2);
 }
@@ -142,6 +145,8 @@ void Hub::pass(u64 now) {
         stop_sent_ = true;
     }
     if (!stop_sent_) read_console();
+    if (UNLIKELY(!started_)) start_games();
+    watch_loops(now);
     conduct(now);
     box_.flush();
     io_.kick();
@@ -189,6 +194,7 @@ void Hub::drain(u32 ri) {
 void Hub::read_mail(u32 game) {
     box_.read(game, Mail::kEverything, [&](MailKind kind, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel) {
         switch (kind) {
+            case MailKind::kReady: loops_[game].ready = true; break;
             case MailKind::kLoopEnded: {
                 LoopEnded ended;
                 if (bytes.size() != sizeof ended) break;
@@ -213,10 +219,13 @@ void Hub::read_mail(u32 game) {
                 break;
             }
             case MailKind::kWorld:
-                if (!parcel) break;
-                kept_.reset(static_cast<WorldState*>(parcel.release()));
-                write_world();
+                if (parcel) on_world(static_cast<const WorldState&>(*parcel));
                 break;
+            // What a game tells the whole server: to every other game, in the order it came here.
+            case MailKind::kTell:
+            case MailKind::kChat:
+            case MailKind::kClockSync: pass_on(game, kind, bytes); break;
+            case MailKind::kRoster: on_roster(game, bytes); break;
             case MailKind::kStopAsked: begin_stop(); break;
             case MailKind::kStopped: loops_[game].stopped = true; break;
             default: break;
@@ -346,11 +355,20 @@ bool Hub::route(Joining& j) {
         refuse(j.conn, j.t, "The server is full!");
         return false;
     }
-    roster_[j.seat] = {true, j.uuid, j.name, j.conn, kOverworldGame};
+    const u32 game = game_of(j);
+    roster_[j.seat] = {true, j.uuid, j.name, j.conn, game};
     online_.store(++online_count_, std::memory_order_relaxed);
     j.state = Joining::kRouting;
-    post(j.conn.reactor, {j.conn.slot, j.conn.gen, OutKind::Route, kOverworldGame, nullptr});
+    post(j.conn.reactor, {j.conn.slot, j.conn.gen, OutKind::Route, game, nullptr});
     return true;
+}
+
+// Whose player it is: the game of the dimension its file says it is in (the file's first field
+// behind its version - the rest is handed on unread), and of a newcomer the one the world's spawn
+// is in (PlayerList.placeNewPlayer: "the saved dimension, or the respawn data's").
+u32 Hub::game_of(const Joining& j) const {
+    const u32 game = owner_of(j.has_file ? player_dimension(j.file) : spawn_.dimension);
+    return game <= games() ? game : kOverworldGame;
 }
 
 void Hub::on_routed(ConnId conn) {
@@ -398,11 +416,59 @@ void Hub::on_left(const Left& left, std::unique_ptr<Parcel>& bytes) {
     Online& o = roster_[left.seat];
     const Uuid uuid = o.uuid;
     if (bytes && keeps_players()) files_.write(player_path(uuid), static_cast<Bytes&>(*bytes).data);
+    if (o.arrived) {  // the other games have its row: it is gone from the tab list of their players too
+        RosterWord gone{};
+        gone.what = RosterWord::kGone;
+        gone.seat = left.seat;
+        gone.dimension = static_cast<u8>(dimension_of(o.game));
+        gone.uuid_hi = uuid.hi, gone.uuid_lo = uuid.lo;
+        pass_on(o.game, MailKind::kRoster, {reinterpret_cast<const u8*>(&gone), sizeof gone});
+    }
     o = {};
     seats_.give(left.seat);
     online_.store(--online_count_, std::memory_order_relaxed);
     for (Joining& j : joining_)
         if (j.state == Joining::kWaits && j.uuid == uuid) begin_read(j);
+}
+
+// ---------------------------------------------------------------------------- what everyone hears
+
+// What one game told the whole server, to every other game. A game that has stopped reads nothing
+// more; one that stands is not kept a backlog of what was said meanwhile - its players' clients
+// time out - but of what it must know when it ticks again: the roster.
+void Hub::pass_on(u32 from, MailKind kind, std::span<const u8> bytes) {
+    for (u32 game = 1; game <= games(); ++game) {
+        const Loop& l = loops_[game];
+        if (game == from || l.stopped || (l.stands && kind != MailKind::kRoster)) continue;
+        box_.send(game, kind, bytes);
+    }
+}
+
+// A game reports of a player of its (PlayerList.placeNewPlayer's tab-list entry, a changed game
+// mode, a latency): the roster is brought up to date, and the other games are told the row.
+void Hub::on_roster(u32 from, std::span<const u8> record) {
+    RosterWord w;
+    if (record.size() < sizeof w) return;
+    std::memcpy(&w, record.data(), sizeof w);
+    if (w.seat >= roster_.size()) return;
+    Online& o = roster_[w.seat];
+    // (Of one that is gone, or whose seat is another's by now: nothing.)
+    if (!o.here || o.game != from || !(o.uuid == Uuid{w.uuid_hi, w.uuid_lo})) return;
+    switch (w.what) {
+        case RosterWord::kArrived:
+            o.arrived = true;
+            o.mode = w.mode;
+            o.latency_ms = w.latency_ms;
+            break;
+        case RosterWord::kMode: o.mode = w.mode; break;
+        case RosterWord::kLatency: o.latency_ms = w.latency_ms; break;
+        default: return;  // (that one is gone is the hub's to say: on_left)
+    }
+    if (!o.arrived) return;
+    w.dimension = static_cast<u8>(dimension_of(from));
+    std::vector<u8> word(record.begin(), record.end());
+    std::memcpy(word.data(), &w, sizeof w);
+    pass_on(from, MailKind::kRoster, word);
 }
 
 // ---------------------------------------------------------------------------- settings, world.json
@@ -447,11 +513,23 @@ void Hub::on_set(u32 from, std::span<const u8> record) {
     for (u32 game = 1; game <= games(); ++game) box_.send(game, MailKind::kSet, word);
 }
 
-// world.json: what the world was opened with, the spawn it has now, and what the game last handed
-// over - through the worker, as every file.
+// A game hands over what world.json keeps of it: its count of ticks, the clocks it owns, and - of
+// the one that has any - the weather.
+void Hub::on_world(const WorldState& state) {
+    if (state.dimension >= kDimensionCount) return;
+    kept_.set_game_time(state.dimension, state.game_time);
+    for (u32 clock = 0; clock < kClocks; ++clock)
+        if (clock_owner(clock) == state.dimension) kept_.time.clocks[clock] = state.clocks[clock];
+    if (can_have_weather(state.dimension)) kept_.time.weather = state.weather;
+    write_world();
+}
+
+// world.json: what the world was opened with, the spawn it has now, what each game last handed
+// over, and what is the server's own (server/shared.hpp) as it is now - through a worker, as every file.
 void Hub::write_world() {
     if (info_.dir.empty()) return;
-    const std::string json = world_json(info_, spawn_, kept_ ? kept_->kept : info_.kept);
+    shared_.copy_to(kept_);
+    const std::string json = world_json(info_, spawn_, kept_);
     files_.write(info_.dir + "/world.json", {reinterpret_cast<const u8*>(json.data()), json.size()});
 }
 
@@ -511,6 +589,43 @@ void Hub::read_console() {
     while (console_->next(line)) {
         if (line.size() > Mail::kMaxBytes) continue;
         box_.send(kOverworldGame, MailKind::kConsole, {reinterpret_cast<const u8*>(line.data()), line.size()});
+    }
+}
+
+// Every game begins its first loop when all have opened their worlds: they count their ticks, and
+// run every clock, from the same moment. (A server that is to stop before that begins them all the
+// same: each reads that it stops.)
+void Hub::start_games() {
+    if (!stop_sent_)
+        for (u32 game = 1; game <= games(); ++game)
+            if (!loops_[game].ready) return;
+    started_ = true;
+    ++loop_;
+    for (u32 game = 1; game <= games(); ++game) box_.begin(game, loop_);
+    box_.set_loop(loop_);
+}
+
+// A game that has not looped for ten seconds stands: the log says so, once - and again when it
+// ticks on. (Its players' clients time out; nobody else is held up: docs/conventions/dimensions.md,
+// "Stopping, and a game that stands".)
+void Hub::watch_loops(u64 now) {
+    if (stop_sent_) return;  // (a game that saves its world has left its loop)
+    for (u32 game = 1; game <= games(); ++game) {
+        Loop& l = loops_[game];
+        const u32 loops = box_.loops_of(game);
+        if (l.stopped || loops == 0) continue;  // (it has not begun: it opens its world)
+        const u32 d = dimension_of(game);
+        const std::string_view name = d < kDimensionCount ? kDimensions[d].name : std::string_view("a game");
+        if (loops != l.loops || l.moved_ns == 0) {
+            if (l.stands) LOG_INFO("%.*s ticks again", static_cast<int>(name.size()), name.data());
+            l.loops = loops;
+            l.moved_ns = now;
+            l.stands = false;
+        } else if (!l.stands && now - l.moved_ns > kStandsNs) {
+            l.stands = true;
+            LOG_WARN("%.*s has not ticked for %llu seconds: its players are held up, the other dimensions go on",
+                     static_cast<int>(name.size()), name.data(), static_cast<unsigned long long>(kStandsNs / 1'000'000'000ull));
+        }
     }
 }
 

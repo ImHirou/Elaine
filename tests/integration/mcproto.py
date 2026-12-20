@@ -842,6 +842,31 @@ class Client:
             self.send("ping_request", struct.pack(">q", 0x7E570000 + i))
             assert self.expect("pong_response").i64() == 0x7E570000 + i
 
+    def answer(self, seconds: float = 0.0) -> None:
+        """Read what is here already or arrives within `seconds`, as recv() does - the model takes
+        what is its own - and keep the rest for recv(), in order; a keep-alive is answered. For a
+        scenario that waits for something that is not a packet (a line of the server's log, at the
+        end of a long sprint): a client that reads nothing for thirty seconds is timed out."""
+        import time
+        seen = []
+        end = time.time() + seconds
+        old = self.sock.gettimeout()
+        backlog, self._backlog = self._backlog, []
+        try:
+            while True:
+                self.sock.settimeout(max(end - time.time(), 0.0005))
+                try:
+                    name, r = self.recv()
+                except (socket.timeout, BlockingIOError):
+                    return
+                if name == "keep_alive":
+                    self.send("keep_alive", r.take(8))
+                else:
+                    seen.append((name, r))
+        finally:
+            self.sock.settimeout(old)
+            self._backlog = backlog + seen
+
     def pump(self, seconds: float = 0.0) -> int:
         """Apply every entity packet that is already here or arrives within `seconds`; answer
         keep-alives; drop the rest. For clients that only watch. Returns the packets read."""

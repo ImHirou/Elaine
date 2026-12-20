@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Shared: what the server has one of, a game writes, and the game needs the answer to in the tick
+// it asks - docs/conventions/dimensions.md, "At once, and one for the server".
+//
+//   * the random sequences (RandomSequences, MinecraftServer.getRandomSequence): a loot table that
+//     names no seed draws from the world's sequence of its name, in the tick its container is opened;
+//   * the number of the map that was made last (MapIndex.lastMapId): a map takes the next when it
+//     is made;
+//   * where maps have led (StructureStart.references): the next map of a kind leads elsewhere.
+//
+// None of them can wait for mail, and all are cold - a container that is opened for the first
+// time, a map that is made - so they are behind a mutex: the third of the mutexes rule 1 of
+// AGENTS.md allows, with Reactor::run_on_loop's and the auth workers' queue. Nothing is added here
+// that a tick could want twice.
+//
+// Whoever wants any of it holds it (Held) for as long as it reads and writes - a whole fill of a
+// container, which may make maps on its way - so that two games that open containers of one table
+// in the same tick draw one after the other, in either order, never from the same numbers. The
+// mutex is one a thread may take again: what holds it calls what holds it.
+#pragma once
+
+#include <mutex>
+#include <optional>
+#include <string_view>
+#include <vector>
+
+#include "base/types.hpp"
+#include "server/world_info.hpp"
+#include "worldgen/random.hpp"
+
+namespace server {
+
+class Shared {
+  public:
+    // `seed`: the world's, which a sequence nobody drew from yet begins from. `kept`: what
+    // world.json had of all this when the world was opened.
+    Shared(i64 seed, const WorldKept& kept)
+        : seed_(seed), sequences_(kept.sequences), last_map_(kept.last_map), map_starts_(kept.map_starts) {}
+    Shared(const Shared&) = delete;
+    Shared& operator=(const Shared&) = delete;
+
+    class Held {
+      public:
+        explicit Held(Shared& shared) : s_(shared), lock_(shared.mutex_) {}
+
+        // RandomSequences.get: the sequence of that name, begun from the world's seed and the name
+        // where nobody drew from it before. The reference holds while this is held.
+        RandomSequence& sequence(std::string_view name) {
+            for (RandomSequence& s : s_.sequences_)
+                if (s.name == name) return s;
+            const worldgen::Seed128 begun = worldgen::sequence_seed(s_.seed_, name);
+            return s_.sequences_.emplace_back(RandomSequence{std::string(name), begun.lo, begun.hi});
+        }
+        // ...where it stands, of one that is only looked at: nothing is begun, nothing kept.
+        worldgen::Seed128 peek_sequence(std::string_view name) const {
+            for (const RandomSequence& s : s_.sequences_)
+                if (s.name == name) return {s.lo, s.hi};
+            return worldgen::sequence_seed(s_.seed_, name);
+        }
+        // MapIndex.getNextMapId: from 0.
+        u32 next_map() { return static_cast<u32>(++s_.last_map_); }
+        i32 last_map() const { return s_.last_map_; }
+        std::vector<MapStart>& map_starts() { return s_.map_starts_; }
+
+      private:
+        Shared& s_;
+        std::lock_guard<std::recursive_mutex> lock_;
+    };
+
+    // What world.json keeps of it, as it is now: for the hub, which writes the file.
+    void copy_to(WorldKept& out) {
+        std::lock_guard<std::recursive_mutex> lock(mutex_);
+        out.sequences = sequences_;
+        out.last_map = last_map_;
+        out.map_starts = map_starts_;
+    }
+
+  private:
+    std::recursive_mutex mutex_;
+    i64 seed_;
+    std::vector<RandomSequence> sequences_;
+    i32 last_map_;
+    std::vector<MapStart> map_starts_;
+};
+
+}  // namespace server

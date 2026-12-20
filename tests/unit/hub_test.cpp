@@ -14,10 +14,12 @@
 
 #include "base/clock.hpp"
 #include "net/reactor.hpp"
+#include "server/everyone.hpp"
 #include "server/hub.hpp"
 #include "server/mail.hpp"
 #include "server/prelogin.hpp"
 #include "server/setting.hpp"
+#include "server/shared.hpp"
 #include "server/travel.hpp"
 #include "server/world_info.hpp"
 #include "temp_dir.hpp"
@@ -100,6 +102,8 @@ struct Rig {
     std::vector<std::unique_ptr<net::Reactor>> reactors;  // none
     Mail mail{3};
     std::atomic<u32> online{0};
+    base::Workers io{1, &mail.bell(kHub), "hub-io"};  // the hub's port of the workers: here a pool of its own
+    Shared shared{0, info.kept};
     std::unique_ptr<Hub> hub;
     Mail::Box& one = mail.box(1);
     Mail::Box& two = mail.box(2);
@@ -107,7 +111,7 @@ struct Rig {
     explicit Rig(bool kept = false) {
         s.ops_file = tmp.path + "/ops.json";
         if (kept) info.dir = tmp.path;
-        hub = std::make_unique<Hub>(s, reactors, mail, online, nullptr, info, std::vector<Op>{});
+        hub = std::make_unique<Hub>(s, reactors, mail, online, nullptr, info, io, shared, std::vector<Op>{});
     }
     void pass(u64 now = 1) {
         one.flush();
@@ -181,10 +185,22 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     spawn.has = true;
     spawn.pos[0] = 1, spawn.pos[1] = 2, spawn.pos[2] = 3;
     rig.one.send(kHub, MailKind::kSet, setting(Setting::kWorldSpawn, 1, spawn));
+    // Each game hands over what it keeps there: its own count of ticks, the clocks it owns, and -
+    // the overworld's - the weather. What is the server's own (the maps' count) is read where it is.
     auto state = std::make_unique<WorldState>();
-    state->kept.time.game_time = 4321;
-    state->kept.last_map = 6;
+    state->dimension = 0;
+    state->game_time = 4321;
+    state->clocks[0].total_ticks = 111;  // (the overworld's clock is the overworld's game's; the end's is not)
+    state->clocks[1].total_ticks = 222;
+    state->weather.raining = true;
     rig.one.send(kHub, MailKind::kWorld, {}, std::move(state));
+    state = std::make_unique<WorldState>();
+    state->dimension = 1;
+    state->game_time = 1234;
+    state->clocks[0].total_ticks = 333;
+    state->weather.thundering = true;  // (the nether has no weather: nothing of this is kept)
+    rig.two.send(kHub, MailKind::kWorld, {}, std::move(state));
+    for (u32 i = 0; i < 7; ++i) Shared::Held(rig.shared).next_map();
     rig.one.send(kHub, MailKind::kStopped);
     rig.two.send(kHub, MailKind::kStopped);
     rig.one.flush();
@@ -194,8 +210,116 @@ TEST(Hub, WorldJsonIsTheHubsToWrite) {
     std::string json = slurp(rig.tmp.path + "/world.json");
     std::erase_if(json, [](char c) { return c == ' ' || c == '\n'; });
     EXPECT_NE(json.find("\"spawn\":[1,2,3]"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"spawn_dimension\":\"minecraft:overworld\""), std::string::npos) << json;
     EXPECT_NE(json.find("\"game\":4321"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_nether\":1234"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_end\":4321"), std::string::npos) << json;  // (it has none of its own yet)
+    EXPECT_NE(json.find("\"minecraft:overworld\":{\"total_ticks\":111"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"minecraft:the_end\":{\"total_ticks\":0"), std::string::npos) << json;
+    EXPECT_NE(json.find("\"raining\":true,\"thundering\":false"), std::string::npos) << json;
     EXPECT_NE(json.find("\"last_map\":6"), std::string::npos) << json;
+}
+
+// ---------------------------------------------------------------------------- what everyone hears
+
+// What a game tells the whole server goes to every other game - not back to the one that said it -
+// in the order the hub heard it.
+TEST(Hub, WhatAGameTellsEveryoneGoesToTheOthers) {
+    Rig rig;
+    const std::string_view frame = "a framed packet", tail = "what a player said";
+    rig.one.send_as(kHub, MailKind::kTell, Tell{Tell::kChatShown}, {reinterpret_cast<const u8*>(frame.data()), frame.size()});
+    rig.one.send(kHub, MailKind::kChat, {reinterpret_cast<const u8*>(tail.data()), tail.size()});
+    rig.pass();
+    EXPECT_TRUE(read_mail(rig.one).empty());
+    const std::vector<Got> got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 2u);
+    EXPECT_EQ(got[0].kind, MailKind::kTell);
+    ASSERT_EQ(got[0].bytes.size(), sizeof(Tell) + frame.size());
+    EXPECT_EQ(got[0].bytes[0], Tell::kChatShown);
+    EXPECT_EQ(std::string(got[0].bytes.begin() + sizeof(Tell), got[0].bytes.end()), frame);
+    EXPECT_EQ(got[1].kind, MailKind::kChat);
+    EXPECT_EQ(std::string(got[1].bytes.begin(), got[1].bytes.end()), tail);
+}
+
+// A game that has stopped is told nothing more.
+TEST(Hub, AGameThatHasStoppedHearsNothingMore) {
+    Rig rig;
+    rig.two.send(kHub, MailKind::kStopped);
+    rig.pass();
+    rig.one.send_as(kHub, MailKind::kTell, Tell{Tell::kEveryone}, {reinterpret_cast<const u8*>("x"), 1});
+    rig.pass();
+    EXPECT_TRUE(read_mail(rig.two).empty());
+}
+
+// A game that has not looped for ten seconds stands. What the others say meanwhile is not kept for
+// it - nobody reads it there - but who is here is: it is what the game knows the server by when it
+// ticks again. And a setting is never dropped.
+TEST(Hub, AGameThatStandsIsNotKeptABacklog) {
+    Rig rig;
+    const u64 second = 1'000'000'000ull;
+    const auto tell = [&] {
+        rig.one.send_as(kHub, MailKind::kTell, Tell{Tell::kEveryone}, {reinterpret_cast<const u8*>("x"), 1});
+    };
+    rig.one.looped(), rig.two.looped();
+    rig.pass(1 * second);
+    rig.one.looped();
+    tell();
+    rig.pass(9 * second);
+    EXPECT_EQ(read_mail(rig.two).size(), 1u);  // (nine seconds are a long tick, not a game that stands)
+    rig.one.looped();
+    rig.pass(12 * second);  // game 2 has not looped since the first second
+    tell();
+    RosterWord w{};
+    w.what = RosterWord::kLatency;
+    rig.one.send_as(kHub, MailKind::kRoster, w);  // (of nobody: not passed on to anyone)
+    rig.one.send(kHub, MailKind::kSet, setting(Setting::kDifficulty, 1, i64{2}));
+    rig.pass(13 * second);
+    std::vector<Got> got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].kind, MailKind::kSet);
+    // It ticks again: it is told as the others are.
+    rig.two.looped();
+    rig.pass(14 * second);
+    tell();
+    rig.pass(15 * second);
+    got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].kind, MailKind::kTell);
+    // (A game that has not begun its first loop opens its world, however long that takes.)
+    Rig other;
+    other.one.looped();
+    other.pass(1 * second);
+    other.one.send_as(kHub, MailKind::kTell, Tell{Tell::kEveryone}, {reinterpret_cast<const u8*>("x"), 1});
+    other.pass(60 * second);
+    EXPECT_EQ(read_mail(other.two).size(), 1u);
+}
+
+// ---------------------------------------------------------------------------- the first loop
+
+// Every game begins its first loop when all have opened their worlds: none before the last is ready.
+TEST(Hub, EveryGameBeginsItsFirstLoopTogether) {
+    Rig rig;
+    rig.one.send(kHub, MailKind::kReady);
+    rig.pass();
+    EXPECT_EQ(rig.one.begun(), 0u);
+    EXPECT_EQ(rig.two.begun(), 0u);
+    rig.two.send(kHub, MailKind::kReady);
+    rig.pass();
+    EXPECT_EQ(rig.one.begun(), 1u);
+    EXPECT_EQ(rig.two.begun(), 1u);
+}
+
+// ...but a server that is to stop: each is begun, to read that it stops.
+TEST(Hub, AServerThatStopsBeforeItBeganBeginsEveryGame) {
+    Rig rig;
+    rig.one.send(kHub, MailKind::kReady);
+    rig.one.send(kHub, MailKind::kStopAsked);
+    rig.pass();
+    EXPECT_EQ(rig.one.begun(), 1u);
+    EXPECT_EQ(rig.two.begun(), 1u);
+    const std::vector<Got> got = read_mail(rig.two);
+    ASSERT_EQ(got.size(), 1u);
+    EXPECT_EQ(got[0].kind, MailKind::kStop);
 }
 
 // ---------------------------------------------------------------------------- conducting
@@ -599,21 +723,25 @@ struct Server {
     TempDir tmp;
     Settings s;
     WorldInfo info;
-    Mail mail{2};
+    u32 games;
+    Mail mail;
     std::atomic<u32> online{0};
     std::atomic<bool> stop{false};
-    Net net{2, &mail.bell(kHub)};
+    Net net;
+    base::Workers io{1, &mail.bell(kHub), "hub-io"};
+    Shared shared{0, info.kept};
     std::unique_ptr<Hub> hub;
     std::thread thread;
     Mail::Box& game = mail.box(kGame);
 
-    explicit Server(u32 max_players = 4) {
+    // `games`: how many there are - the test plays each. (The second is the nether's.)
+    explicit Server(u32 max_players = 4, u32 games_ = 1) : games(games_), mail(games_ + 1), net(games_ + 1, &mail.bell(kHub)) {
         s.max_players = max_players;
         s.ops_file = tmp.path + "/ops.json";
         info.dir = tmp.path;
         info.player_dir = tmp.path + "/playerstate";
         std::filesystem::create_directories(info.player_dir);
-        hub = std::make_unique<Hub>(s, net.reactors, mail, online, nullptr, info, std::vector<Op>{});
+        hub = std::make_unique<Hub>(s, net.reactors, mail, online, nullptr, info, io, shared, std::vector<Op>{});
         thread = std::thread([this] { hub->run(stop); });
     }
     ~Server() {
@@ -625,29 +753,33 @@ struct Server {
         mail.bell(kHub).ring();
         Got got;
         while (next(got) && got.kind != MailKind::kStop) {}
-        game.send(kHub, MailKind::kStopped);
-        game.flush();
+        for (u32 owner = 1; owner <= games; ++owner) {
+            mail.box(owner).send(kHub, MailKind::kStopped);
+            mail.box(owner).flush();
+        }
         thread.join();
     }
-    // The game's next mail, waited for (five seconds at most).
-    bool next(Got& out) {
+    // A game's next mail, waited for (five seconds at most): the first game's, or `owner`'s.
+    bool next(Got& out, u32 owner = kGame) {
+        Mail::Box& box = mail.box(owner);
+        std::vector<Got>& waiting = owner == kGame ? pending : pending_other;
         const u64 until = base::now_ns() + 5 * base::kNsPerSec;
         for (;;) {
-            if (!pending.empty()) {
-                out = std::move(pending.front());
-                pending.erase(pending.begin());
+            if (!waiting.empty()) {
+                out = std::move(waiting.front());
+                waiting.erase(waiting.begin());
                 return true;
             }
-            const u32 seen = game.bell().seen();
-            pending = read_mail(game);
-            if (!pending.empty()) continue;
+            const u32 seen = box.bell().seen();
+            waiting = read_mail(box);
+            if (!waiting.empty()) continue;
             if (base::now_ns() > until) return false;
-            game.bell().sleep(seen, 20 * base::kNsPerMs);
+            box.bell().sleep(seen, 20 * base::kNsPerMs);
         }
     }
-    std::unique_ptr<Traveller> arrival() {
+    std::unique_ptr<Traveller> arrival(u32 owner = kGame) {
         Got got;
-        if (!next(got) || got.kind != MailKind::kArrival || !got.parcel) return nullptr;
+        if (!next(got, owner) || got.kind != MailKind::kArrival || !got.parcel) return nullptr;
         return std::unique_ptr<Traveller>(static_cast<Traveller*>(got.parcel.release()));
     }
     bool wait_online(u32 count) {
@@ -657,7 +789,7 @@ struct Server {
         }
         return false;
     }
-    std::vector<Got> pending;
+    std::vector<Got> pending, pending_other;
 };
 
 std::vector<u8> login(Uuid uuid, std::string_view name) {
@@ -823,6 +955,100 @@ TEST(HubJoins, AServerThatStopsTurnsEveryoneAway) {
     server.game.flush();
     server.thread.join();
     EXPECT_EQ(server.online.load(), 0u);
+}
+
+// ---------------------------------------------------------------------------- whose player it is
+
+// A player is handed to the game of the dimension its file says it is in - the file's first field
+// behind its version: the hub reads no more of it.
+TEST(HubJoins, APlayerIsHandedToTheGameOfItsDimension) {
+    Server server(4, 2);
+    {
+        std::ofstream file(server.info.player_dir + "/00000000-0000-0001-0000-000000000001.bin", std::ios::binary);
+        const char bytes[] = {12, 1, 'r', 'e', 's', 't'};  // version 12, the nether, and what the hub does not read
+        file.write(bytes, sizeof bytes);
+    }
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    const std::unique_ptr<Traveller> t = server.arrival(2);
+    ASSERT_TRUE(t);
+    EXPECT_TRUE(t->has_file);
+    EXPECT_EQ(t->file.size(), 6u);
+    // The connection is that game's: the reactor says so on its port, and on no other game's.
+    Record rec;
+    ASSERT_TRUE(server.net.next(2, rec));
+    EXPECT_EQ(rec.h.kind, net::InKind::Routed);
+    EXPECT_TRUE(server.net.nothing(kGame));
+    // A newcomer - no file - is the game's whose dimension the world's spawn is in: the overworld's.
+    Client other(server.net.r().port());
+    other.send(login(kBob, "bob"));
+    const std::unique_ptr<Traveller> b = server.arrival(kGame);
+    ASSERT_TRUE(b);
+    EXPECT_FALSE(b->has_file);
+}
+
+// The roster is the hub's: what a game reports of a player of its is told to the other games - the
+// row when it arrived, its mode when that changes, that it is gone when it left - and to nobody
+// before the game has said that it is a player there.
+TEST(HubJoins, TheRosterIsToldToTheOtherGames) {
+    Server server(4, 2);
+    Client client(server.net.r().port());
+    client.send(login(kAlice, "alice"));
+    const std::unique_ptr<Traveller> t = server.arrival();
+    ASSERT_TRUE(t);
+    const auto report = [&](RosterWord::What what, u8 mode, Uuid uuid, std::string_view name = {},
+                            std::string_view profile = {}) {
+        RosterWord w{};
+        w.what = what, w.mode = mode, w.seat = t->seat;
+        w.dimension = 9;  // (the hub says whose it is, whatever the game wrote)
+        w.name_len = static_cast<u32>(name.size());
+        w.uuid_hi = uuid.hi, w.uuid_lo = uuid.lo;
+        const std::string tail = std::string(name) + std::string(profile);
+        server.game.send_as(kHub, MailKind::kRoster, w, {reinterpret_cast<const u8*>(tail.data()), tail.size()});
+        server.game.flush();
+    };
+    // A word of one that has not arrived is nobody's; so is one under another's profile.
+    report(RosterWord::kMode, 3, kAlice);
+    report(RosterWord::kArrived, 1, kBob, "bob", "profile");
+    report(RosterWord::kArrived, 1, kAlice, "alice", "the profile");
+    Got got;
+    ASSERT_TRUE(server.next(got, 2));
+    ASSERT_EQ(got.kind, MailKind::kRoster);
+    RosterWord w;
+    ASSERT_EQ(got.bytes.size(), sizeof w + 5 + 11);
+    std::memcpy(&w, got.bytes.data(), sizeof w);
+    EXPECT_EQ(w.what, RosterWord::kArrived);
+    EXPECT_EQ(w.seat, t->seat);
+    EXPECT_EQ(w.mode, 1);
+    EXPECT_EQ(w.dimension, 0);
+    EXPECT_EQ(std::string(got.bytes.begin() + sizeof w, got.bytes.end()), "alicethe profile");
+    // The other game's copy of the row, as its players are told of it.
+    Roster roster(4);
+    const Roster::Row* row = roster.hear(w, std::span<const u8>(got.bytes).subspan(sizeof w));
+    ASSERT_TRUE(row);
+    EXPECT_EQ(row->name, "alice");
+    EXPECT_EQ(std::string(row->profile.begin(), row->profile.end()), "the profile");
+    EXPECT_EQ(roster.count(), 1u);
+    report(RosterWord::kMode, 3, kAlice);
+    ASSERT_TRUE(server.next(got, 2));
+    std::memcpy(&w, got.bytes.data(), sizeof w);
+    EXPECT_EQ(w.what, RosterWord::kMode);
+    ASSERT_TRUE(roster.hear(w, {}));
+    EXPECT_EQ(roster.hear(w, {})->mode, 3);
+    // It leaves: the others are told that it is gone.
+    server.game.send_as(kHub, MailKind::kLeft, Left{t->seat, t->conn});
+    server.game.flush();
+    ASSERT_TRUE(server.next(got, 2));
+    ASSERT_EQ(got.kind, MailKind::kRoster);
+    std::memcpy(&w, got.bytes.data(), sizeof w);
+    EXPECT_EQ(w.what, RosterWord::kGone);
+    EXPECT_EQ(w.seat, t->seat);
+    const Roster::Row* gone = roster.hear(w, {});
+    ASSERT_TRUE(gone);
+    EXPECT_EQ(gone->uuid, kAlice);
+    EXPECT_EQ(roster.count(), 0u);
+    EXPECT_FALSE(roster.hear(w, {}));     // (nobody: told once)
+    EXPECT_TRUE(server.pending.empty());  // the game that reported hears none of it back
 }
 
 #endif  // !_WIN32

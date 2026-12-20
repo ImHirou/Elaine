@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Workers: threads for what must not run on the tick thread - reading and writing files,
+// Workers: threads for what must not run on a tick thread - reading and writing files,
 // inflating and deflating, generating a chunk.
 //
-// One owner (the thread that calls submit and poll - the tick thread) and N workers. Like every
-// other pair of threads here they share nothing mutable: each worker has an SPSC ring of tasks
-// coming in and one going back (base/spsc.hpp). A task is a small record with two functions:
-// `work` runs on a worker, `done` runs back on the owner's thread from poll(), with whatever
-// `work` left in the record. What a task points at belongs to the task while it is out: the owner
-// does not touch it between submit() and done().
+// A WorkerPool is the threads. A Workers is one owner's way to them - its port: the thread that
+// calls submit and poll (a game's tick thread, the hub) and no other. Like every other pair of
+// threads here they share nothing mutable: between an owner and each worker there is an SPSC ring
+// of tasks going in and one coming back (base/spsc.hpp). A task is a small record with two
+// functions: `work` runs on a worker, `done` runs back on the owner's thread from poll(), with
+// whatever `work` left in the record. What a task points at belongs to the task while it is out:
+// the owner does not touch it between submit() and done().
 //
-// A task goes to the worker with the least outstanding work, by the weights the owner gives - one
-// queue per worker means a short task can stand behind a long one, and this keeps that rare.
+// One pool for every owner (docs/conventions/dimensions.md, "Rings"): the number of threads that
+// can crowd a tick is the machine's, however many dimensions generate at once. A worker goes round
+// its owners' rings, a task from each in turn, so that no owner's tasks stand behind all of
+// another's.
+//
+// A task goes to the worker with the least outstanding work, by the weights the owners give - one
+// queue per worker means a short task can stand behind a long one, and this keeps that rare. What
+// an owner has out with a worker is a count of its own that the other owners may read, as
+// Reactor::sockets() is read by whoever asks.
 //
 // Workers(0) has no threads: submit() runs the work at once, poll() the `done`s. Tests use it, and
 // so does anything that wants the pipeline without the timing.
 //
-// A worker that finishes rings the owner's bell (base/bell.hpp): the pool's own, or the one the
-// owner sleeps on for everything else it waits for - its mail, the loop it is told to begin.
+// A worker that finishes rings its task's owner's bell (base/bell.hpp): the port's own, or the one
+// the owner sleeps on for everything else it waits for - its mail, the loop it is told to begin.
 #pragma once
 
 #include <pthread.h>
@@ -41,16 +49,56 @@ struct Task {
     u32 worker = 0;
 };
 
+class Workers;
+
+class WorkerPool {
+  public:
+    // `owners`: how many ports it has - who may hand it tasks. The threads are "<name>-<n>".
+    explicit WorkerPool(u32 threads, u32 owners = 1, const char* name = "work");
+    ~WorkerPool();  // runs what is queued, then joins; `done` of what never came back is not called
+    WorkerPool(const WorkerPool&) = delete;
+    WorkerPool& operator=(const WorkerPool&) = delete;
+
+    u32 threads() const { return static_cast<u32>(workers_.size()); }
+    u32 owners() const { return owners_; }
+
+  private:
+    friend class Workers;
+    // One owner's way to one worker.
+    struct Lane {
+        explicit Lane(u32 ring) : in(ring), out(ring) {}
+        SpscRing<Task> in, out;
+        Bell* bell = nullptr;  // the owner's: rung for every task of its that is finished
+        // The weight this owner has out with this worker: written by the owner, read by the others
+        // when they pick a worker.
+        CACHE_ALIGNED std::atomic<u32> load{0};
+    };
+    struct Worker {
+        std::vector<std::unique_ptr<Lane>> lanes;  // by owner
+        const char* name = "";
+        CACHE_ALIGNED std::atomic<u32> signal{0};
+        std::atomic<bool> stop{false};
+        pthread_t thread{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
+        u32 index = 0;
+    };
+    static void run(Worker& w);
+
+    u32 owners_;
+    std::vector<std::unique_ptr<Worker>> workers_;
+};
+
 class Workers {
   public:
-    // `bell`: what a worker rings when it has finished a task - the owner's, where it sleeps on one
-    // for more than its workers; null: the pool's own. `name`: the threads are "<name>-<n>".
+    // A pool of its own, and its one owner. `bell`: what a worker rings when it has finished a task
+    // - the owner's, where it sleeps on one for more than its workers; null: this port's own.
     explicit Workers(u32 threads, Bell* bell = nullptr, const char* name = "work");
-    ~Workers();  // runs what is queued, then joins; `done` of what never came back is not called
+    // The port of `owner` in a pool that several share. The pool outlives it.
+    Workers(WorkerPool& pool, u32 owner, Bell* bell = nullptr);
+    ~Workers();
     Workers(const Workers&) = delete;
     Workers& operator=(const Workers&) = delete;
 
-    u32 threads() const { return static_cast<u32>(workers_.size()); }
+    u32 threads() const { return pool_ ? pool_->threads() : 0; }
     // Hand a task to a worker. `weight`: how long it will take, in units of the caller's choosing.
     void submit(Task t, u32 weight = 1);
     // Wake the workers that were given tasks since the last call (one futex wake each).
@@ -69,24 +117,17 @@ class Workers {
     void drain();
 
   private:
-    struct Worker {
-        explicit Worker(u32 ring) : in(ring), out(ring) {}
-        SpscRing<Task> in, out;
-        Bell* bell = nullptr;  // the owner's: rung for every task that is finished
-        const char* name = "";
-        CACHE_ALIGNED std::atomic<u32> signal{0};
-        std::atomic<bool> stop{false};
-        pthread_t thread{};  // (not a std::thread: <thread> is 0.9 s of every file that includes this one)
-        u32 index = 0;
-        u32 load = 0;  // weight out with this worker (owner's count)
-        bool touched = false;
-    };
-    static void run(Worker& w);
+    using Lane = WorkerPool::Lane;
+    Lane& lane(u32 worker) { return *pool_->workers_[worker]->lanes[owner_]; }
 
+    std::unique_ptr<WorkerPool> own_pool_;  // of a port that is nobody else's
+    WorkerPool* pool_ = nullptr;            // null: no threads
+    u32 owner_ = 0;
     Bell own_bell_;
     Bell* bell_;
-    std::vector<std::unique_ptr<Worker>> workers_;
-    std::vector<Task> inline_done_;  // Workers(0): finished, `done` not yet run
+    std::vector<u32> load_;          // by worker: the weight out with it (what Lane::load says to the others)
+    std::vector<u8> touched_;        // by worker: given a task since the last kick()
+    std::vector<Task> inline_done_;  // no threads: finished, `done` not yet run
     std::vector<Task> held_;         // finished, taken out of a full ring by submit(), `done` not yet run
     usize held_at_ = 0;
     u32 in_flight_ = 0;

@@ -168,10 +168,12 @@ void Game::command_success(const cmd::Source& source, const Text& message, bool 
     admin.encode(text_scratch_);
     scratch_.clear();
     write_packet(scratch_, s_.compression_threshold, cb::SystemChatComponent{{text_scratch_.data, text_scratch_.len}});
-    if (send_command_feedback_)
+    if (send_command_feedback_) {
         for (u32 i = 0; i < players_.size(); ++i)
             if (i != pi && chat_visibility_[i] != sb::ClientInformation::kChatHidden && find_op(players_[i].uuid) != kNone)
                 out(i).append(scratch_.data, scratch_.len);
+        tell_everyone(Tell::kOperators);  // (broadcastToAdmins: the operators of every level)
+    }
     if ((source.player != cmd::kNone || block) && log_admin_commands_) LOG_INFO("%s", admin.plain().c_str());
 }
 
@@ -429,6 +431,16 @@ void Game::apply_op(Uuid uuid, std::string_view name, const OpValue& value) {
 }
 
 // ---------------------------------------------------------------------------- who a selector names
+
+// The selector names - by its name or its UUID - a player that is online and in another dimension:
+// nobody select() finds, and somebody vanilla's would (EntitySelector.findEntities looks in every
+// level). Until commands reach across (step 7 of docs/conventions/dimensions.md) a command says so.
+bool Game::elsewhere(const cmd::Selector& sel) const {
+    if (!sel.by_name && !sel.by_uuid) return false;
+    bool found = false;
+    others_.each([&](const Roster::Row& row) { found |= sel.by_name ? same_name(row.name, sel.name) : row.uuid == sel.uuid; });
+    return found;
+}
 
 // EntitySelector.findEntities / findPlayers: the entities, as slots, that `sel` names for this
 // source at this moment.
@@ -804,21 +816,28 @@ struct Game::Commands {
     // ---- what an argument stands for, now (the getters of vanilla's argument types). Each
     // answers false after telling the source why.
 
+    // Nobody was found. One that is named and is in another dimension is not "not found": a
+    // command does not reach there yet, which is said in words of our own (never half done).
+    static bool not_found(Invocation& in, std::string_view name, const char* key) {
+        if (in.game.elsewhere(in.value(name)->selector))
+            return in.fail(Text::literal("That player is in another dimension, where commands do not reach yet"));
+        return in.fail(tr(key));
+    }
     // EntitySelector.checkPermissions happens at parse time here (Registry::parse_argument).
     static bool entities(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getEntities
         in.game.select(in.value(name)->selector, in.source, false, slots);
-        if (slots.empty()) in.fail(tr("argument.entity.notfound.entity"));
+        if (slots.empty()) not_found(in, name, "argument.entity.notfound.entity");
         return !slots.empty();
     }
     static bool players(Invocation& in, std::string_view name, std::vector<u32>& slots) {  // EntityArgument.getPlayers
         in.game.select(in.value(name)->selector, in.source, true, slots);
-        if (slots.empty()) in.fail(tr("argument.entity.notfound.player"));
+        if (slots.empty()) not_found(in, name, "argument.entity.notfound.player");
         return !slots.empty();
     }
     static bool entity(Invocation& in, std::string_view name, u32& slot) {  // EntitySelector.findSingleEntity
         std::vector<u32> slots;
         in.game.select(in.value(name)->selector, in.source, false, slots);
-        if (slots.empty()) return in.fail(tr("argument.entity.notfound.entity"));
+        if (slots.empty()) return not_found(in, name, "argument.entity.notfound.entity");
         if (slots.size() > 1) return in.fail(tr("argument.entity.toomany"));
         slot = slots[0];
         return true;
@@ -930,7 +949,7 @@ struct Game::Commands {
     static bool one_player(Invocation& in, std::string_view name, u32& slot) {
         std::vector<u32> slots;
         in.game.select(in.value(name)->selector, in.source, true, slots);
-        if (slots.size() != 1) return in.fail(tr("argument.entity.notfound.player"));
+        if (slots.size() != 1) return not_found(in, name, "argument.entity.notfound.player");
         slot = slots[0];
         return true;
     }
@@ -1601,18 +1620,23 @@ struct Game::Commands {
     static i32 list(Invocation& in) {
         Game& g = in.game;
         const bool uuids = in.has("uuids");
-        const u32 n = static_cast<u32>(g.players_.size());
-        const auto shown = [&](u32 pi) {
-            return uuids ? tr("commands.list.nameAndId")
-                               .arg(Text::literal(g.players_[pi].name))
-                               .arg(text::uuid_string(g.players_[pi].uuid))
-                         : g.display_name(pi);
+        // PlayerList.getPlayers: of every level - this game's, then the roster's rows of the others'.
+        std::vector<Text> each;
+        const auto shown = [&](const std::string& name, Uuid uuid) {
+            if (uuids) return tr("commands.list.nameAndId").arg(Text::literal(name)).arg(text::uuid_string(uuid));
+            return Text::literal(name)  // (Player.getDisplayName, as display_name makes it of one that is here)
+                .suggest_command("/tell " + name + " ")
+                .hover_entity("minecraft:player", uuid, Text::literal(name))
+                .insertion(name);
         };
+        for (const Player& p : g.players_) each.push_back(shown(p.name, p.uuid));
+        g.others_.each([&](const Roster::Row& row) { each.push_back(shown(row.name, row.uuid)); });
+        const u32 n = static_cast<u32>(each.size());
         Text names;  // ComponentUtils.formatList: the one name, or all of them with grey commas between
-        if (n == 1) names = shown(0);
-        for (u32 pi = 0; pi < n && n > 1; ++pi) {
-            if (pi) names.append(Text::literal(", ").color(Color::kGray));
-            names.append(shown(pi));
+        if (n == 1) names = std::move(each[0]);
+        for (u32 i = 0; i < n && n > 1; ++i) {
+            if (i) names.append(Text::literal(", ").color(Color::kGray));
+            names.append(std::move(each[i]));
         }
         in.success(tr("commands.list.players").arg(n).arg(g.s_.max_players).arg(std::move(names)), false);
         return static_cast<i32>(n);
@@ -1701,9 +1725,9 @@ struct Game::Commands {
             clock = static_cast<u32>(named->integer);
             return true;
         }
-        clock = default_clock(reg::dimension_type::kOverworld);  // getDefaultClock: of the source's level - the one there is
+        clock = default_clock(in.game.dim_.type);  // getDefaultClock: of the source's level - this game's
         if (clock != ~0u) return true;
-        in.fail(tr("commands.time.no_default_clock").arg("minecraft:overworld"));
+        in.fail(tr("commands.time.no_default_clock").arg(in.game.dim_.name));
         return false;
     }
     static i32 wrap_time(i64 ticks) { return static_cast<i32>(ticks % 2147483647ll); }
@@ -2214,7 +2238,7 @@ struct Game::Commands {
         Game& g = in.game;
         std::vector<u32> slots;
         g.select(in.value("target")->selector, in.source, true, slots);  // EntityArgument.getPlayer
-        if (slots.empty()) return in.fail(tr("argument.entity.notfound.player"));
+        if (slots.empty()) return not_found(in, "target", "argument.entity.notfound.player");
         const u32 pi = g.ents_.by_slot(slots[0]);
         const bool levels = in.has("levels");
         const i32 result = levels ? g.players_[pi].xp.level : xp_points(g.players_[pi].xp);
@@ -2408,7 +2432,7 @@ struct Game::Commands {
                 g.set_respawn_position(row, pos, yaw, pitch, true, false);
         const auto told = [&](const char* key) {
             Text t = tr(key);
-            t.arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg("minecraft:overworld");
+            t.arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg(g.dim_.name);
             return t;
         };
         Text single = told("commands.spawnpoint.success.single"), multiple = told("commands.spawnpoint.success.multiple");
@@ -2428,8 +2452,7 @@ struct Game::Commands {
         float yaw, pitch;
         spawn_rotation(in, "rotation", yaw, pitch);
         g.set_world_spawn(pos, yaw, pitch);
-        in.success(
-            tr("commands.setworldspawn.success").arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg("minecraft:overworld"));
+        in.success(tr("commands.setworldspawn.success").arg(pos.x).arg(pos.y).arg(pos.z).arg(yaw).arg(pitch).arg(g.dim_.name));
         return 1;
     }
 
@@ -2512,6 +2535,13 @@ struct Game::Commands {
             out.push_back({p.uuid, p.name});
             return true;
         }
+        bool elsewhere = false;  // (online, in another dimension: the roster has its profile)
+        g.others_.each([&](const Roster::Row& row) {
+            if (elsewhere || !same_name(row.name, sel.name)) return;
+            out.push_back({row.uuid, row.name});
+            elsewhere = true;
+        });
+        if (elsewhere) return true;
         for (const Op& op : g.ops_) {
             if (!same_name(op.name, sel.name)) continue;
             out.push_back({op.uuid, op.name});

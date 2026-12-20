@@ -1633,10 +1633,10 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
         // ServerPlayer.storeGameTypes
         w.put_int("playerGameType", static_cast<i32>(p.mode));
         if (p.prev_mode >= 0) w.put_int("previousPlayerGameType", p.prev_mode);
-        w.put_string("Dimension", "minecraft:overworld");
+        w.put_string("Dimension", dim_.name);
         if (p.respawn.set) {  // ServerPlayer.RespawnConfig.CODEC: LevelData.RespawnData's entries, and `forced` when it is
             w.begin_compound("respawn");
-            w.put_string("dimension", "minecraft:overworld");
+            w.put_string("dimension", kDimensions[p.respawn.dimension].name);
             const i32 pos[3] = {p.respawn.pos.x, p.respawn.pos.y, p.respawn.pos.z};
             w.put_int_array("pos", pos);
             w.put_float("yaw", p.respawn.yaw);

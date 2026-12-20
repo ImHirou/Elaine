@@ -39,7 +39,41 @@ cb::SetTime::Clock Game::clock_state(u32 clock) const {
 void Game::tick_clocks(bool runs) {
     if (runs && s_.advance_time)
         for (Clock& c : clocks_) c.tick();
-    if ((tick_ + 1) % kSyncEvery == 0 && !players_.empty()) broadcast(cb::SetTime{static_cast<i64>(time_), {}});
+    if ((tick_ + 1) % kSyncEvery != 0) return;
+    if (!players_.empty()) broadcast(cb::SetTime{static_cast<i64>(time_), {}});
+    sync_clocks();
+}
+
+// Every game has every clock and runs it by itself, as a client does; the game that owns one
+// (clock_owner: the first dimension whose default it is) says how it stands, for a game that fell
+// behind - or ran ahead - to set its copy right by (docs/conventions/dimensions.md, "Who owns what").
+void Game::sync_clocks() {
+    for (u32 clock = 0; clock < kClocks; ++clock) {
+        if (clock_owner(clock) != dimension_) continue;
+        const Clock& c = clocks_[clock];
+        box_.send_as(kHub, MailKind::kClockSync,
+                     ClockSync{clock, clock_changes_[clock], {c.total_ticks, c.partial_tick, c.rate, c.paused, {}}});
+    }
+}
+
+// A clock as its owner has it. Taken only where it is no older than the changes this game has heard
+// of that clock, no change of this game's own is on its way - and this game's copy is more than a
+// second away: a copy that keeps the pace is left alone, so that games that tick together count the
+// same on every run. Nobody is told: a client runs a clock by its own dimension's game time, and
+// the clock a dimension shows is one its game owns.
+void Game::hear_clocks(std::span<const u8> record) {
+    ClockSync sync;
+    if (record.size() != sizeof sync) return;
+    std::memcpy(&sync, record.data(), sizeof sync);
+    if (sync.clock >= kClocks || sync.changes != clock_changes_[sync.clock]) return;
+    if (unheard_.on_the_way(Setting::kClock, 0, sync.clock)) return;
+    Clock& mine = clocks_[sync.clock];
+    const i64 apart = sync.state.total_ticks - mine.total_ticks;
+    if (apart >= -static_cast<i64>(kSyncEvery) && apart <= static_cast<i64>(kSyncEvery) && sync.state.rate == mine.rate &&
+        (sync.state.paused != 0) == mine.paused)
+        return;
+    mine = {sync.state.total_ticks, sync.state.partial_tick, sync.state.rate, sync.state.paused != 0};
+    update_sky_brightness();
 }
 
 void Game::update_sky_brightness() {
@@ -54,23 +88,28 @@ void Game::send_clocks(u32 pi) {
 }
 
 // modifyClock: everyone is told of the clock that was changed, at once; what is computed from
-// it is computed again (invalidateTickCache).
+// it is computed again (invalidateTickCache). The clocks are the server's: the hub is told, and
+// every other game has the clock as this one has it a loop later - and tells its own players
+// (hear_setting).
 void Game::clock_changed(u32 clock) {
     const cb::SetTime::Clock one = clock_state(clock);
     broadcast(cb::SetTime{static_cast<i64>(time_), {&one, 1}});
     update_sky_brightness();
+    const Clock& c = clocks_[clock];
+    const ClockWord word{c.total_ticks, c.partial_tick, c.rate, c.paused, {}};
+    tell_hub(Setting::kClock, {reinterpret_cast<const u8*>(&word), sizeof word}, Uuid{0, clock});
 }
 
-// What time it is, and what weather, and what else of this game's world.json keeps: handed to the
-// hub, which writes the file (server/hub.cpp) - with the maps' own files, which are this game's.
+// What time it is here, and what weather: what world.json keeps of this game, handed to the hub,
+// which writes the file (server/hub.cpp) with what the other games keep there and what is the
+// server's own (server/shared.hpp) - and the maps' own files, which are this game's.
 void Game::save_time() {
     if (info_.dir.empty()) return;
     auto state = std::make_unique<WorldState>();
-    state->kept = kept_;
-    WorldTime& now = state->kept.time;
-    now.game_time = static_cast<i64>(time_);
-    for (u32 i = 0; i < kClocks; ++i) now.clocks[i] = clocks_[i];
-    now.weather = weather_;
+    state->dimension = dimension_;
+    state->game_time = static_cast<i64>(time_);
+    for (u32 i = 0; i < kClocks; ++i) state->clocks[i] = clocks_[i];
+    state->weather = weather_;
     box_.send(kHub, MailKind::kWorld, {}, std::move(state));
     save_maps();  // (with what the world knows of them: their count, where they led)
 }
@@ -268,7 +307,8 @@ void Game::ask_server(void* ctx, const cmd::Registry::Asked& asked, std::vector<
         });
         return;
     }
-    u32 clock = default_clock(reg::dimension_type::kOverworld);  // TimeCommand.getDefaultClock: the source's dimension's
+    // TimeCommand.getDefaultClock: the source's dimension's - this game's.
+    u32 clock = default_clock(static_cast<const AskContext*>(ctx)->game->dim_.type);
     for (const cmd::Parsed::Step& s : asked.steps)
         if (s.has_value && s.value.type == cmd::Type::kClock) clock = static_cast<u32>(s.value.integer);
     if (clock == ~0u) return;

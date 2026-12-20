@@ -78,6 +78,7 @@ bool Game::set_game_mode(u32 pi, GameType mode) {
     if (p.flying && mode != GameType::kSpectator && in_range_of_ground(pi)) p.flying = false;
     send_abilities(pi);
     broadcast(cb::PlayerInfoGameMode{p.uuid, static_cast<u8>(mode)});
+    report_roster(pi, RosterWord::kMode);  // (the tab list is the server's: the other games' players are told too)
     send(pi, cb::GameEvent{cb::GameEvent::kChangeGameMode, static_cast<float>(static_cast<u8>(mode))});
     if (mode != GameType::kSpectator)
         set_camera(pi, pi);

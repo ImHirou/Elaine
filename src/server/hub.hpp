@@ -3,21 +3,25 @@
 // (docs/conventions/dimensions.md, "The shape").
 //
 //   * who is online and where (the roster), and the seat of each - its slot in every entity table,
-//     the id its client is told;
-//   * a join: every connection that reaches play is the hub's first, and is handed to its game with
-//     what is kept of the player (the first handover: server/travel.hpp);
+//     the id its client is told; every game has a copy of the rows of the players it does not hold;
+//   * a join: every connection that reaches play is the hub's first, and is handed to the game of
+//     the dimension its file says - a newcomer: of the world's spawn - with what is kept of the
+//     player (the first handover: server/travel.hpp);
+//   * what everyone hears (server/everyone.hpp): what a game tells the whole server is passed on to
+//     every other game, in the order the hub heard it;
 //   * the players' files, world.json and ops.json - one owner of a file, so that a leave and a join
 //     that pass each other cannot read what is not written yet;
 //   * what the server is set to (server/setting.hpp): it passes every change on to every game, in
 //     one order;
 //   * the console, whose lines it hands to the overworld's game;
+//   * world.json, of what each game hands it and what is the server's own (server/shared.hpp);
 //   * a game that is frozen or sprinting, which it conducts: every loop of every game begins when all
 //     have ended the one before and the slowest of them is due;
 //   * stopping.
 //
 // It does nothing per entity, per block or per tick: it has no tick. It sleeps on its bell until
-// somebody rings - a reactor with a join, a game with mail, the console, its own worker - and
-// answers at once, so that what goes through it is held up by no dimension.
+// somebody rings - a reactor with a join, a game with mail, the console, a worker that has read or
+// written a file for it - and answers at once, so that what goes through it is held up by no dimension.
 #pragma once
 
 #include <atomic>
@@ -30,11 +34,13 @@
 #include "entity/store.hpp"
 #include "net/reactor.hpp"
 #include "server/console.hpp"
+#include "server/everyone.hpp"
 #include "server/files.hpp"
 #include "server/mail.hpp"
 #include "server/prelogin.hpp"
 #include "server/setting.hpp"
 #include "server/settings.hpp"
+#include "server/shared.hpp"
 #include "server/travel.hpp"
 #include "server/world_info.hpp"
 
@@ -43,10 +49,12 @@ namespace server {
 class Hub {
   public:
     // `online`: how many players there are, for whoever asks the server's status. `console`: where
-    // the server's own command lines come from, null for none. `ops`: the operators as ops.json has
-    // them - what every game was given too.
+    // the server's own command lines come from, null for none. `io`: the hub's port of the workers,
+    // which read and write its files and ring its bell. `shared`: what world.json keeps and no game
+    // hands over (server/shared.hpp). `ops`: the operators as ops.json has them - what every game
+    // was given too.
     Hub(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, std::atomic<u32>& online,
-        Console* console, const WorldInfo& world, std::vector<Op> ops);
+        Console* console, const WorldInfo& world, base::Workers& io, Shared& shared, std::vector<Op> ops);
     ~Hub();
     Hub(const Hub&) = delete;
     Hub& operator=(const Hub&) = delete;
@@ -62,9 +70,10 @@ class Hub {
 
   private:
     static constexpr u32 kNone = ~0u;
-    // The game a player that joins is handed to, and the one the console's lines run in: the
-    // overworld's. (Every other game comes with step 4.)
-    static constexpr u32 kOverworldGame = 1;
+    // The game the console's lines run in, and the one that is there whatever a file or a spawn names.
+    static constexpr u32 kOverworldGame = owner_of(kOverworldDimension);
+    // A game that has not looped for this long stands: the log says so, once.
+    static constexpr u64 kStandsNs = 10 * 1'000'000'000ull;
 
     // Somebody whose connection is the hub's: from its Join until a game has it.
     struct Joining {
@@ -95,12 +104,22 @@ class Hub {
         std::string name;
         ConnId conn{};
         u32 game = 0;  // the owner that holds it
+        // What its game has reported of it (RosterWord): it is a player there (`arrived` - from
+        // then on the other games know its row), and what the tab list says of it.
+        bool arrived = false;
+        u8 mode = 0;
+        u32 latency_ms = 0;
     };
     // What the hub knows of a game's loop.
     struct Loop {
         bool waiting = false;  // it has ended a loop and waits to be told to begin the next
         u64 due_ns = 0;        // ...which is due then by its own pace (0: at once)
         bool stopped = false;  // it mails nothing more
+        bool ready = false;    // it has opened its world and waits to begin its first loop
+        // Mail::Box::loops_of as it was last seen to move, and when: a game that stands.
+        u32 loops = 0;
+        u64 moved_ns = 0;
+        bool stands = false;
     };
 
     u32 games() const { return box_.owners() - 1; }
@@ -122,15 +141,23 @@ class Hub {
     std::string player_path(Uuid uuid) const;
     bool keeps_players() const { return !info_.player_dir.empty(); }
     void on_left(const Left& left, std::unique_ptr<Parcel>& bytes);
+    u32 game_of(const Joining& j) const;
+
+    // ---- what everyone hears
+    void pass_on(u32 from, MailKind kind, std::span<const u8> bytes);
+    void on_roster(u32 from, std::span<const u8> record);
 
     // ---- what the server is set to, and what is kept of the world
     void on_set(u32 from, std::span<const u8> record);
+    void on_world(const WorldState& state);
     void write_world();
 
     // ---- conducting, the console, stopping
     void conduct(u64 now);
     void read_console();
     void begin_stop();
+    void watch_loops(u64 now);
+    void start_games();
 
     const Settings& s_;
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
@@ -139,9 +166,8 @@ class Hub {
     Console* console_;
     const WorldInfo& info_;
 
-    // The files are written and read by a worker of the hub's own until the workers have a port for
-    // each owner (step 4 of dimensions.md): it sleeps but for a join, a leave and an autosave.
-    base::Workers io_;
+    base::Workers& io_;  // the hub's port of the workers: a join, a leave and an autosave are what it asks of them
+    Shared& shared_;
     Files files_;  // (after everything its answers touch)
 
     base::BufPool pool_;       // what it tells a connection it turns away
@@ -155,7 +181,7 @@ class Hub {
 
     WorldSpawn spawn_;
     std::vector<Op> ops_;
-    std::unique_ptr<WorldState> kept_;  // what the game last handed over of world.json
+    WorldKept kept_;  // what world.json keeps: as the world was opened with it, then as each game last handed it over
     // The game is frozen or sprinting, by the last word of it (Setting::kPace - the game that
     // sprints says when its sprint is over too): every game's loops begin together.
     bool conducting_ = false;
@@ -163,6 +189,7 @@ class Hub {
     u32 loop_ = 0;             // the loops it has begun: what its mail is stamped with
     u64 next_begin_ = 0;       // when the next loop is due that it could not begin yet; 0: none
 
+    bool started_ = false;    // every game has been told to begin its first loop
     bool stopping_ = false;   // the server stops: nobody joins any more
     bool stop_sent_ = false;  // ...and every game has been told
 };

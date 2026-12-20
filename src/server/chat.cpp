@@ -187,6 +187,12 @@ void Game::broadcast_chat(const ChatMessage& m, u32 chat_type, const Text& name)
     const bool system = m.system();
     const u32 n = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < n; ++pi) deliver_chat(pi, system);
+    // ...and to the players of the other dimensions, through the hub: a message that is nobody's
+    // as the packet it is, a player's as what lies behind the count each game keeps for its own.
+    if (system)
+        tell_everyone(Tell::kChatFull);
+    else if (chat_tail_.len <= Mail::kMaxBytes)
+        box_.send(kHub, MailKind::kChat, {chat_tail_.data, chat_tail_.len});
 }
 
 // To one player (a whisper, and its echo to who whispered).
@@ -206,6 +212,7 @@ void Game::broadcast_system(const Text& message, u32 except) {
     const u32 n = static_cast<u32>(players_.size());
     for (u32 pi = 0; pi < n; ++pi)
         if (pi != except && chat_visibility_[pi] != kHidden) out(pi).append(scratch_.data, scratch_.len);
+    tell_everyone(Tell::kChatShown);  // (the players of the other dimensions: a loop later, by the hub)
 }
 
 }  // namespace server

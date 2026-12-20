@@ -4,7 +4,8 @@
 // One file a player, `<level-name>/playerstate/<uuid>.bin` (vanilla keeps its own under
 // `players/`, which an imported world brings along and this server leaves alone):
 //
-//     u8      version (11)
+//     u8      version (12)
+//     u8      the dimension it is in, by its index (server/dimensions.hpp)   - not before version 12: the overworld
 //     u8      flags: 1 on the ground, 2 flying
 //     u8      the game mode (GameType's id)                              - not in version 1
 //     u8      the game mode before it, + 1; 0: there was none            - not in version 1
@@ -31,6 +32,7 @@
 //     u8      Player.sleepCounter (SleepTimer), at most 110                          - this and what follows
 //     u8      where it comes back to (ServerPlayer.respawnConfig): 0 nowhere of its     not before version 7
 //             own, 1 a place, 3 a place a command forced; and of a place
+//               u8 the dimension it is in (not before version 12: the overworld),
 //               i32 x3 the block, f32 x2 the yaw and pitch it had there
 //     i32     its level (Player.experienceLevel)                                    - this and what follows
 //     f32     ...how far into it (experienceProgress), 0 to 1                         not before version 8
@@ -59,6 +61,9 @@
 namespace server {
 
 struct PlayerData {
+    // Which dimension it is in: the first thing after the version, so that the hub - which hands a
+    // file on unread - can say whose player it is (player_dimension).
+    u8 dimension = 0;
     double x = 0, y = 0, z = 0;
     float yaw = 0, pitch = 0;
     bool on_ground = false;
@@ -81,6 +86,7 @@ struct PlayerData {
     // Sleep, and where it comes back to: as a new player's where the file says nothing (of a version before 7).
     u8 sleep_counter = 0;
     bool respawn_set = false, respawn_forced = false;
+    u8 respawn_dimension = 0;
     i32 respawn_pos[3] = {0, 0, 0};
     float respawn_yaw = 0, respawn_pitch = 0;
     // Its experience and its score: none where the file says nothing of them (of a version before 8).
@@ -103,7 +109,7 @@ struct PlayerData {
 };
 
 namespace record {
-inline constexpr u8 kPlayerVersion = 11;
+inline constexpr u8 kPlayerVersion = 12;
 inline constexpr u32 kPlayerPearls = 32;  // the most pearls a file holds: what more there were are not kept
 inline constexpr u8 kPearlLeftOwner = 1, kPearlHasBeenShot = 2, kPearlNoGravity = 4;
 inline constexpr u8 kPlayerRespawnSet = 1, kPlayerRespawnForced = 2;
@@ -117,5 +123,9 @@ void write_player(base::ByteBuf& out, const PlayerData& d);
 // be, bytes that are not a stack. `out` is then not to be used: a player is whole or new. A stack
 // with a component this server has no reader for (any more) leaves its slot empty.
 bool read_player(std::span<const u8> bytes, PlayerData& out);
+// The dimension a player's file says it is in, without reading the rest: for the hub, which gives
+// the player to that dimension's game. The overworld, of a file that says none or cannot be read
+// (its game then finds that out, and the player begins anew).
+u32 player_dimension(std::span<const u8> bytes);
 
 }  // namespace server

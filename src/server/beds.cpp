@@ -337,9 +337,10 @@ bool Game::safe_dismount_location(BlockPos at, bool check_dangerous, double out[
 // in the chat, where it is another place than it was.
 void Game::set_respawn_position(u32 pi, BlockPos pos, float yaw, float pitch, bool forced, bool show_message) {
     Player::Respawn& r = players_[pi].respawn;
-    if (show_message && !(r.set && r.pos.x == pos.x && r.pos.y == pos.y && r.pos.z == pos.z))
+    // (RespawnConfig.isSamePosition: the same block of the same dimension.)
+    if (show_message && !(r.set && r.dimension == dimension_ && r.pos.x == pos.x && r.pos.y == pos.y && r.pos.z == pos.z))
         system_message(pi, text::Text::translatable("block.minecraft.set_spawn"));
-    r = {true, forced, pos, wrap_degrees(yaw), std::clamp(pitch, -90.0f, 90.0f)};
+    r = {true, forced, pos, wrap_degrees(yaw), std::clamp(pitch, -90.0f, 90.0f), static_cast<u8>(dimension_)};
 }
 
 // The blocks a place to come back to is asked about lie within three blocks of it: are their

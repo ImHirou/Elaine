@@ -49,19 +49,23 @@ bool Game::raining_at(BlockPos pos) const {
 // levels a step on, and whoever is here told of what moved - then, when "it rains" changed, of
 // that and of both levels once more.
 void Game::tick_weather() {
+    if (!has_weather_) return;  // ("if (!this.canHaveWeather())": the levels stay at none, and nobody is told anything)
     const bool was_raining = raining();
     if (advance_weather_) advance_weather(weather_, [this](WeatherSpan span) { return draw_weather(span); });
     const float rain_before = rain_level_, thunder_before = thunder_level_;
     thunder_level_ = weather_level(thunder_level_, weather_.thundering);
     rain_level_ = weather_level(rain_level_, weather_.raining);
     if (LIKELY(rain_before == rain_level_ && thunder_before == thunder_level_)) return;
-    if (players_.empty()) return;
-    if (rain_before != rain_level_) broadcast(cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
-    if (thunder_before != thunder_level_) broadcast(cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_});
+    // A level that moved: to the players of this dimension (broadcastAll(packet, dimension())).
+    if (!players_.empty()) {
+        if (rain_before != rain_level_) broadcast(cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
+        if (thunder_before != thunder_level_) broadcast(cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_});
+    }
     if (was_raining == raining()) return;
-    broadcast(cb::GameEvent{was_raining ? cb::GameEvent::kStopRaining : cb::GameEvent::kStartRaining, 0});
-    broadcast(cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
-    broadcast(cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_});
+    // "It rains" began or ended: to every player of the server (broadcastAll(packet)) - in the nether too.
+    broadcast_all(cb::GameEvent{was_raining ? cb::GameEvent::kStopRaining : cb::GameEvent::kStartRaining, 0});
+    broadcast_all(cb::GameEvent{cb::GameEvent::kRainLevelChange, rain_level_});
+    broadcast_all(cb::GameEvent{cb::GameEvent::kThunderLevelChange, thunder_level_});
 }
 
 // PlayerList.sendLevelInfo, of the weather: someone who comes into the rain is told so and how
@@ -75,8 +79,12 @@ void Game::send_weather(u32 pi) {
 }
 
 // MinecraftServer.setWeatherParameters (/weather): the thunder's timer is the rain's.
+// The weather is the server's, and one game has it (Level.canHaveWeather: the overworld's): the hub is
+// told, and that game takes it a loop later where the command was typed elsewhere.
 void Game::set_weather(i32 clear_time, i32 rain_time, bool raining, bool thundering) {
     weather_ = {clear_time, rain_time, rain_time, raining, thundering};
+    const WeatherWord word{clear_time, rain_time, rain_time, raining, thundering, {}};
+    tell_hub(Setting::kWeather, {reinterpret_cast<const u8*>(&word), sizeof word});
 }
 
 // ServerLevel.resetWeatherCycle: off, and both timers drawn anew by the next tick.

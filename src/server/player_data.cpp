@@ -5,6 +5,7 @@
 
 #include "entity/attributes.hpp"
 #include "proto/wire.hpp"
+#include "server/dimensions.hpp"
 
 namespace server {
 
@@ -13,8 +14,9 @@ constexpr double kMaxHorizontal = 3.0E7, kMaxVertical = 2.0E7;  // where handleM
 }
 
 void write_player(base::ByteBuf& out, const PlayerData& d) {
-    u8* p = out.reserve(4 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
+    u8* p = out.reserve(5 + 24 + 8 + 1 + proto::kVarIntMaxBytes);
     p = proto::put_u8(p, record::kPlayerVersion);
+    p = proto::put_u8(p, d.dimension);
     p = proto::put_u8(p, static_cast<u8>((d.on_ground ? record::kPlayerOnGround : 0) | (d.flying ? record::kPlayerFlying : 0)));
     p = proto::put_u8(p, static_cast<u8>(d.mode < 0 ? 0 : d.mode));
     p = proto::put_u8(p, static_cast<u8>(d.prev_mode + 1));
@@ -50,12 +52,13 @@ void write_player(base::ByteBuf& out, const PlayerData& d) {
                                 static_cast<u32>(a.hidden[i].duration));
         out.commit(p);
     }
-    p = out.reserve(2 + 12 + 8 + 16);
+    p = out.reserve(3 + 12 + 8 + 16);
     p = proto::put_u8(p, d.sleep_counter);
     p = proto::put_u8(
         p,
         static_cast<u8>(!d.respawn_set ? 0 : record::kPlayerRespawnSet | (d.respawn_forced ? record::kPlayerRespawnForced : 0)));
     if (d.respawn_set) {
+        p = proto::put_u8(p, d.respawn_dimension);
         for (const i32 v : d.respawn_pos) p = proto::put_be32(p, static_cast<u32>(v));
         p = proto::put_f32(proto::put_f32(p, d.respawn_yaw), d.respawn_pitch);
     }
@@ -83,6 +86,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     proto::Reader r(bytes);
     const u8 version = r.u8v();
     if (version < 1 || version > record::kPlayerVersion) return false;
+    out.dimension = version >= 12 ? r.u8v() : 0;  // (before there was more than one: the overworld)
+    if (out.dimension >= kDimensionCount) return false;
     const u8 flags = r.u8v();
     if (flags & ~(record::kPlayerOnGround | record::kPlayerFlying)) return false;
     out.on_ground = flags & record::kPlayerOnGround;
@@ -183,6 +188,8 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
         if (respawn) {
             out.respawn_set = true;
             out.respawn_forced = respawn & record::kPlayerRespawnForced;
+            out.respawn_dimension = version >= 12 ? r.u8v() : 0;
+            if (out.respawn_dimension >= kDimensionCount) return false;
             for (i32& v : out.respawn_pos) v = static_cast<i32>(r.be32());
             out.respawn_yaw = r.f32();
             out.respawn_pitch = r.f32();
@@ -237,6 +244,12 @@ bool read_player(std::span<const u8> bytes, PlayerData& out) {
     }
     out.enchant_seed = version >= 11 ? static_cast<i32>(r.be32()) : 0;
     return r.done();
+}
+
+u32 player_dimension(std::span<const u8> bytes) {
+    if (bytes.size() < 2 || bytes[0] < 12 || bytes[0] > record::kPlayerVersion || bytes[1] >= kDimensionCount)
+        return kOverworldDimension;
+    return bytes[1];
 }
 
 }  // namespace server

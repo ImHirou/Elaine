@@ -52,6 +52,7 @@ struct Bytes final : Parcel {
 
 enum class MailKind : u16 {
     // ---- a game to the hub
+    kReady,      // this game has opened its world and waits to be told to begin its first loop, with the others
     kLoopEnded,  // LoopEnded: a conducted game has ended a loop and waits to be told to begin the next
     kSet,        // SetHeader + the value: a setting was changed here; from the hub: its word, to every game
     kLeft,       // Left (+ Bytes): a player is gone; what is kept of it, where that is not what its file holds
@@ -59,6 +60,12 @@ enum class MailKind : u16 {
     kWorld,      // a WorldState (server/world_info.hpp): what this game keeps in world.json, as it is now
     kStopAsked,  // `/stop` was typed here: this game has left its loop, the server is to stop
     kStopped,    // this game has put its players out and saved its world: it mails nothing more
+    // ---- a game to the hub, and the hub to every other game in the order it heard them: what
+    // everyone hears (server/everyone.hpp)
+    kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
+    kChat,       // a player_chat without its first field (PlayerChatTail): each game counts for its own players
+    kRoster,     // RosterWord (+ a name and a profile): a game's report of a player of its; the hub's word of a row
+    kClockSync,  // ClockSync (server/setting.hpp): a clock as the game that owns it has it
     // ---- the hub to a game
     kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on
     kConsole,  // a line typed on the server's console
@@ -89,17 +96,17 @@ class Mail {
         base::Bell& bell() { return mail_->bell(owner_); }
 
         // Never waits: see the top.
-        void send(u32 to, MailKind kind, std::span<const u8> bytes = {}, std::unique_ptr<Parcel> parcel = nullptr);
-        // ...a record that is one plain struct, and some bytes behind it (few: a name, a reason).
+        void send(u32 to, MailKind kind, std::span<const u8> bytes = {}, std::unique_ptr<Parcel> parcel = nullptr) {
+            send(to, kind, bytes, {}, std::move(parcel));
+        }
+        // ...a record whose bytes are two runs, one behind the other (a head and what it is about).
+        void send(u32 to, MailKind kind, std::span<const u8> bytes, std::span<const u8> more, std::unique_ptr<Parcel> parcel);
+        // ...a record that is one plain struct, and some bytes behind it (a name, a reason, a framed packet).
         template <class T>
         void send_as(u32 to, MailKind kind, const T& value, std::span<const u8> tail = {},
                      std::unique_ptr<Parcel> parcel = nullptr) {
             static_assert(std::is_trivially_copyable_v<T>);
-            u8 buf[sizeof(T) + 256];
-            DCHECK(tail.size() <= 256);
-            std::memcpy(buf, &value, sizeof value);
-            if (!tail.empty()) std::memcpy(buf + sizeof value, tail.data(), tail.size());
-            send(to, kind, std::span<const u8>(buf, sizeof value + tail.size()), std::move(parcel));
+            send(to, kind, std::span<const u8>(reinterpret_cast<const u8*>(&value), sizeof value), tail, std::move(parcel));
         }
         // What was sent becomes visible, and who was sent something is rung.
         void flush();
@@ -151,6 +158,11 @@ class Mail {
         // A game: the last loop it was told to begin.
         u32 begun() const { return mail_->begun_[owner_].value.load(std::memory_order_acquire); }
 
+        // ---- a count for each owner of the loops it has made, which anybody may read: a game that
+        // stands does not count on (docs/conventions/dimensions.md, "Stopping, and a game that stands").
+        void looped() { mail_->looped_[owner_].value.fetch_add(1, std::memory_order_relaxed); }
+        u32 loops_of(u32 owner) const { return mail_->looped_[owner].value.load(std::memory_order_relaxed); }
+
       private:
         friend class Mail;
         struct Kept {  // a record that waits for room in its ring
@@ -164,7 +176,8 @@ class Mail {
             usize kept_at = 0;    // how many of them have gone out
             bool unseen = false;  // committed to the ring since the last publish
         };
-        bool push(u32 to, MailKind kind, u32 loop, std::span<const u8> bytes, std::unique_ptr<Parcel>& parcel);
+        bool push(u32 to, MailKind kind, u32 loop, std::span<const u8> bytes, std::span<const u8> more,
+                  std::unique_ptr<Parcel>& parcel);
 
         Mail* mail_ = nullptr;
         u32 owner_ = 0;
@@ -187,6 +200,7 @@ class Mail {
     u32 owners_;
     std::unique_ptr<base::Bell[]> bells_;
     std::unique_ptr<Count[]> begun_;
+    std::unique_ptr<Count[]> looped_;
     std::vector<std::unique_ptr<base::SpscBytes>> rings_;  // [from * owners + to]; none from an owner to itself
     std::vector<Box> boxes_;
 };

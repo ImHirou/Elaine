@@ -32,6 +32,7 @@
 #include "proto/packets.hpp"
 #include "server/command.hpp"
 #include "server/console.hpp"
+#include "server/everyone.hpp"
 #include "server/experience.hpp"
 #include "server/files.hpp"
 #include "server/food.hpp"
@@ -42,6 +43,7 @@
 #include "server/prelogin.hpp"
 #include "server/setting.hpp"
 #include "server/settings.hpp"
+#include "server/shared.hpp"
 #include "server/sleep.hpp"
 #include "server/spawning.hpp"
 #include "server/tick_rate.hpp"
@@ -127,14 +129,16 @@ struct RailState;
 
 class Game {
   public:
-    // `mail`, `owner`: which of the server's owners this game is, and how it talks to the hub
-    // (server/hub.hpp) - which has what a server has one of: a player comes from it, what is kept
-    // of one goes to it, and so do the console's lines and the word to stop. `world`: where the
-    // world is kept and what makes its chunks (server/world_info.hpp); `workers`: the threads that
-    // read, write and generate them - which ring this game's bell (Mail::bell). `ops`: the operators,
-    // as ops.json has them.
-    Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 owner, const WorldInfo& world,
-         base::Workers& workers, std::vector<Op> ops);
+    // `dimension`: which of the server's dimensions this game is (server/dimensions.hpp) - and so
+    // which of its owners (owner_of). `mail`: how it talks to the hub (server/hub.hpp) - which has
+    // what a server has one of: a player comes from it, what is kept of one goes to it, and so do
+    // the console's lines, what the other games say and the word to stop. `world`: where the
+    // world is kept and what makes its chunks (server/world_info.hpp); `workers`: this game's port
+    // of the threads that read, write and generate them - which ring this game's bell (Mail::bell).
+    // `shared`: what the server has one of and a game needs at once (server/shared.hpp). `ops`: the
+    // operators, as ops.json has them.
+    Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reactors, Mail& mail, u32 dimension,
+         const WorldInfo& world, base::Workers& workers, Shared& shared, std::vector<Op> ops);
     ~Game();
 
     // Blocks, on this game's thread: until the hub says the server stops, or `/stop` is run here -
@@ -356,11 +360,13 @@ class Game {
             bool set = false, forced = false;
             proto::BlockPos pos{};
             float yaw = 0, pitch = 0;
+            u8 dimension = 0;  // which the place is in (RespawnData.dimension), by its index
         } respawn;
         bool respawn_waiting = false;  // it asked to come back, and the chunks of that place are on their way
         // ServerPlayer.lastDeathLocation: where it died last, for its client's recovery compass.
         bool has_death_pos = false;
         proto::BlockPos death_pos{};
+        u8 death_dimension = 0;
     };
     // PlayerChatMessage, of a sender without a chat session (there are no others here): whose it
     // is, what was typed, and - where a command made something else of it (the selectors in a
@@ -1377,6 +1383,7 @@ class Game {
     text::Text display_name(u32 row) const;
     static text::Text item_display_name(const ItemStack& stack);
     void select(const cmd::Selector& sel, const cmd::Source& source, bool players_only, std::vector<u32>& slots);
+    bool elsewhere(const cmd::Selector& sel) const;
     bool teleport(u32 row, double x, double y, double z, u32 relatives, float yaw, float pitch, bool reset_camera = true);
     void look_at(u32 row, double x, double y, double z, u32 at_slot = kNone, bool at_eyes = false);
     void force_set_rotation(u32 row, float yaw, bool relative_yaw, float pitch, bool relative_pitch);
@@ -2430,7 +2437,6 @@ class Game {
     // `slots`: how many of its stacks the container has (Game::container_size) - 0: as the block that stands there says.
     bool unpack_loot(u32 chest, bool spilling = false, u32 slots = 0);
     Used cannot_watch(u32 pi);
-    RandomSequence& random_sequence(std::string_view name);
     u16 biome_at(i32 x, i32 y, i32 z) const;  // LevelReader.getBiome, as worldgen/biome's id
     u16 noise_biome_at(i32 x, i32 y, i32 z) const;
     u16 biome_of_cell(worldgen::QuartCell cell, i32 x, i32 z) const;
@@ -2560,7 +2566,8 @@ class Game {
     void send(u32 pi, const P& pkt) {
         proto::write_packet(out(pi), players_[pi].threshold, pkt);
     }
-    // Serialize once, memcpy to every player (all connections share one compression threshold).
+    // Serialize once, memcpy to every player of this game (all connections share one compression
+    // threshold): PlayerList.broadcastAll(packet, dimension), and what every game says to its own.
     template <class P>
     void broadcast(const P& pkt, u32 except = kNone) {
         scratch_.clear();
@@ -2568,6 +2575,22 @@ class Game {
         for (u32 i = 0; i < players_.size(); ++i)
             if (i != except) out(i).append(scratch_.data, scratch_.len);
     }
+    // PlayerList.broadcastAll(packet): to every player of the server - this game's now, the other
+    // games' when the hub has passed the same bytes on (server/everyone.hpp).
+    template <class P>
+    void broadcast_all(const P& pkt) {
+        broadcast(pkt);
+        tell_everyone(Tell::kEveryone);
+    }
+    // ---- what everyone hears (server/everyone.hpp)
+    void tell_everyone(Tell::Audience audience);  // the framed packet in scratch_, to the other games' players
+    void hear_tell(std::span<const u8> record);
+    void hear_chat(std::span<const u8> tail);
+    void hear_roster(std::span<const u8> record);
+    void report_roster(u32 pi, RosterWord::What what);
+    void hear_clocks(std::span<const u8> record);
+    void sync_clocks();
+    void await_start();
 
     const Settings& s_;
     GameType default_mode_ = GameType::kCreative;  // MinecraftServer.getDefaultGameType: `gamemode`, /defaultgamemode
@@ -2596,6 +2619,13 @@ class Game {
     std::vector<std::unique_ptr<net::Reactor>>& reactors_;
     base::Workers& workers_;
     const WorldInfo& info_;  // what the server was started with: nothing of it changes
+    // What the server has one of and this game writes in the tick it needs it: the random sequences,
+    // the maps' numbers and where they led (server/shared.hpp: held while it is read or written).
+    Shared& shared_;
+    // Which dimension this game is: its row of the table, and its index there.
+    const DimensionRow& dim_;
+    u32 dimension_;
+    bool has_weather_;  // Level.canHaveWeather: of the server's dimensions, the overworld
     // ---- this game among the server's owners (docs/conventions/dimensions.md)
     Mail::Box& box_;
     u32 owner_;              // which it is: its dimension's index + 1 (its port of every reactor, its buffers' tag)
@@ -2607,10 +2637,10 @@ class Game {
     std::vector<HubKick> hub_kicks_;
     std::vector<std::string> console_lines_;  // the console's lines of this loop's mail, until they are run
     Unheard unheard_;                         // the settings this game changed and the hub has not passed back yet
+    Roster others_;                           // the roster's rows of the players that are in other games
+    u32 clock_changes_[kClocks] = {};         // how many changes of each clock the hub has passed on (ClockSync)
     WorldSpawn world_spawn_;                  // the world's spawn: the hub's, and this is this game's copy
-    // What world.json keeps and this game counts: the random sequences, the maps' numbers and where
-    // they led (until they are the server's own: step 4 of dimensions.md). Its time is filled in when it is handed over.
-    WorldKept kept_;
+    bool made_by_world_;                      // its chunks are made by the world's own generator (DimensionRow::kWorld)
     world::FlatGenerator flat_generator_;
     world::EmptyGenerator empty_generator_;
     std::unique_ptr<worldgen::OverworldGenerator> noise_generator_;  // the overworld's terrain, of a world that has it

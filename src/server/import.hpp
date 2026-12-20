@@ -76,8 +76,8 @@ bool import_chunk(nbt::Doc& terrain_doc, nbt::Doc& entities_doc, i32 cx, i32 cz,
 bool import_region(const std::string& mca, const std::string& entities_mca, i32 rx, i32 rz, const std::string& out,
                    const world::Layout& layout, ImportStats& stats, std::string& err);
 
-// The vanilla world in `dir` (which has a level.dat): its overworld's chunks into
-// `info.chunk_dir`, its generator and spawn into `info`.
+// The vanilla world in `dir` (which has a level.dat): the chunks of each of its dimensions into
+// `info.chunk_dir(dimension)`, its generator and spawn into `info`.
 bool import_world(const std::string& dir, base::Workers& workers, WorldInfo& info, std::string& err);
 
 }  // namespace server

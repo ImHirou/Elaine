@@ -434,7 +434,10 @@ void Game::save_world() {
     for (world::Chunk* c : saving_) save_chunk(*c, false);
     const u64 queued = world_.store().chunks_written() + world_.store().waiting() - before;
     world_.store().finish();
-    LOG_INFO("world saved: %zu chunk(s) loaded, %llu written now, %.0f ms", saving_.size(),
+    // (A dimension nobody has been in has nothing to say.)
+    if (dimension_ != kOverworldDimension && saving_.empty() && queued == 0) return;
+    LOG_INFO("%s saved: %zu chunk(s) loaded, %llu written now, %.0f ms",
+             dimension_ == kOverworldDimension ? "world" : dim_.path.data(), saving_.size(),
              static_cast<unsigned long long>(queued), static_cast<double>(base::now_ns() - t0) / 1e6);
 }
 

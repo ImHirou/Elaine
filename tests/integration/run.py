@@ -153,16 +153,23 @@ class Server:
         self.proc.stdin.write(line.encode() + b"\n")
         self.proc.stdin.flush()
 
-    def wait_log(self, text: str, timeout: float = 30.0, since: int = 0) -> str:
+    def wait_log(self, text: str, timeout: float = 30.0, since: int = 0, clients: tuple = ()) -> str:
         """The server's log once `text` is in it - after its first `since` characters, for a line
-        that may be there already."""
+        that may be there already. `clients`: who is online meanwhile, when the wait may be a long
+        one (a sprint of thousands of ticks, on a build with sanitizers, beside thirty other
+        servers): they go on reading, as a client does - one that answers no keep-alive for thirty
+        seconds is put out. What they are sent is kept for them, in order."""
         deadline = time.time() + timeout
         while True:
             log = self.read_log()
             if text in log[since:]:
                 return log
             assert time.time() < deadline, f"{text!r} never came up in the log:\n" + "\n".join(log.splitlines()[-15:])
-            time.sleep(0.02)
+            if clients:
+                for c in clients:
+                    c.answer(0.02 / len(clients))
+            else:
+                time.sleep(0.02)
 
     def stop(self) -> int:
         if self.proc.poll() is None:
@@ -328,7 +335,9 @@ def check_join(j: dict, name: str, view: int = 2, online: bool = False) -> None:
     for key in ("minecraft:block", "minecraft:item", "minecraft:worldgen/biome"):
         assert cfg["tags"].get(key), f"no tags for {key}"
 
-    assert login["dimensions"] == ["minecraft:overworld"] and login["dimension"] == "minecraft:overworld"
+    # (MinecraftServer.levelKeys: every level, in the order they were made.)
+    assert login["dimensions"] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"]
+    assert login["dimension"] == "minecraft:overworld"
     assert dims[login["dimension_type"]] == "minecraft:overworld"
     assert login["game_mode"] == 1 and login["previous_game_mode"] == -1
     assert login["online_mode"] == online and login["secure_chat"] is False
@@ -2286,7 +2295,7 @@ def dropped_items_expire(srv: Server):
     assert len(lying) == 1
     mark = len(srv.read_log())
     srv.console("tick sprint 5900")
-    srv.wait_log("Sprint completed", timeout=60, since=mark)
+    srv.wait_log("Sprint completed", timeout=60, since=mark, clients=(c,))
     c.mark_chat_read()      # (an operator is told of the sprint)
     settle(c)
     c.mark_chat_read()
@@ -8184,7 +8193,7 @@ def command_teleport_give_summon(srv: Server):
 def tick_stats(srv: Server) -> list:
     """The server's own account of its ticks (--debug, one line every 100 ticks): per line
     (ms avg, ms worst, ms entity tracker, ms entities' ticks, ms flush, KiB/tick, players, entities, at rest)."""
-    return re.findall(r"tick: ([\d.]+) ms avg, ([\d.]+) ms worst, ([\d.]+) ms of it the entity tracker, ([\d.]+) ms the entities' own "
+    return re.findall(r"tick-overworld: ([\d.]+) ms avg, ([\d.]+) ms worst, ([\d.]+) ms of it the entity tracker, ([\d.]+) ms the entities' own "
                       r"ticks, ([\d.]+) ms flush, [\d.]+ ms block ticks; ([\d.]+) KiB/tick sent; (\d+) players, (\d+) entities "
                       r"\((\d+) at rest\)", srv.read_log())
 
@@ -14500,10 +14509,11 @@ def anvil_container(palette: list, indices: list, least_bits: int) -> dict:
 
 def anvil_chunk(cx: int, cz: int, blocks: dict | None = None, block_entities: list | None = None, biomes=None,
                 status: str = "minecraft:full", ground: str = "minecraft:sandstone", light: dict | None = None,
-                fluid_ticks: list | None = None) -> dict:
+                fluid_ticks: list | None = None, bottom: int = -4, count: int = 24) -> dict:
     """A chunk of flat ground (bedrock, three of `ground`) with `blocks` {(x, y, z): state} in its
     lowest section - coordinates in the chunk, y from the bottom of the world; a state is a block's
-    name, or {id, properties}. `light`: {"sky"/"block": {section Y: bytes}} makes it a lit chunk."""
+    name, or {id, properties}. `light`: {"sky"/"block": {section Y: bytes}} makes it a lit chunk.
+    `bottom`, `count`: its sections, as its dimension has them (the overworld's: 24 from -4)."""
     palette = ["minecraft:bedrock", ground, "minecraft:air"]
     indices = [0 if i < 256 else 1 if i < 1024 else 2 for i in range(4096)]
     for (x, y, z), state in (blocks or {}).items():
@@ -14511,14 +14521,14 @@ def anvil_chunk(cx: int, cz: int, blocks: dict | None = None, block_entities: li
             palette.append(state)
         indices[y << 8 | z << 4 | x] = palette.index(state)
     sections = []
-    for y in range(-4, 20):
-        section = {"Y": mc.Byte(y), "block_states": anvil_container(palette, indices, 4) if y == -4 else {"palette": ["minecraft:air"]},
+    for y in range(bottom, bottom + count):
+        section = {"Y": mc.Byte(y), "block_states": anvil_container(palette, indices, 4) if y == bottom else {"palette": ["minecraft:air"]},
                    "biomes": (biomes or {}).get(y) or {"palette": ["minecraft:desert"]}}
         for kind, name in (("sky", "SkyLight"), ("block", "BlockLight")):
             if light and y in light.get(kind, {}):
                 section[name] = mc.ByteArray(light[kind][y])
         sections.append(section)
-    chunk = {"DataVersion": mc.META["world_version"], "xPos": cx, "yPos": -4, "zPos": cz, "Status": status,
+    chunk = {"DataVersion": mc.META["world_version"], "xPos": cx, "yPos": bottom, "zPos": cz, "Status": status,
              "LastUpdate": mc.Long(1234), "InhabitedTime": mc.Long(77), "sections": sections,
              "block_entities": block_entities or [], "structures": {"References": {}, "starts": {}}, "Heightmaps": {}}
     if light:
@@ -14545,18 +14555,20 @@ def anvil_region(path: str, chunks: dict) -> None:
         f.write(header + body)
 
 
-def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None = None, facing: tuple = (0.0, 0.0)) -> dict:
+def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None = None, facing: tuple = (0.0, 0.0),
+                spawn: tuple = ("minecraft:overworld", (4, -60, 4))) -> dict:
     """The world: nine chunks of a flat desert around the origin's north-east, with things in the
     first (and `extra`: more of them, {(x, y, z): state}; `fluid_ticks`: the ticks of its fluids
     that were scheduled when it was saved); one chunk in the region across the origin; one that
-    vanilla had not finished. Its spawn is (4, -60, 4), `facing` the yaw and pitch one faces there."""
+    vanilla had not finished. Its spawn is (4, -60, 4) in the overworld unless `spawn` says another,
+    `facing` the yaw and pitch one faces there."""
     import gzip
     version = mc.META["world_version"]
     os.makedirs(os.path.join(path, "data", "minecraft"))
     with open(os.path.join(path, "level.dat"), "wb") as f:
         f.write(gzip.compress(anvil_named({"Data": {
             "DataVersion": version, "LevelName": "by hand", "version": 19133, "Time": mc.Long(123456),
-            "spawn": {"dimension": "minecraft:overworld", "pos": mc.IntArray([4, -60, 4]), "yaw": mc.Float(facing[0]),
+            "spawn": {"dimension": spawn[0], "pos": mc.IntArray(list(spawn[1])), "yaw": mc.Float(facing[0]),
                       "pitch": mc.Float(facing[1])}}})))
     # ServerClockManager's saved data: a ClockState by clock; what a state leaves out is its default.
     with open(os.path.join(path, "data", "minecraft", "world_clocks.dat"), "wb") as f:
@@ -14612,6 +14624,68 @@ def anvil_world(path: str, extra: dict | None = None, fluid_ticks: list | None =
         "DataVersion": version, "Position": mc.IntArray([0, 0]),
         "Entities": [{"id": "minecraft:pig", "Pos": [mc.Double(8.5), mc.Double(-60.0), mc.Double(8.5)]}]}})
     return {"lit_furnace": mc.BLOCK["kFurnace"] - 1}   # facing north, lit: the state before the default (props::furnace)
+
+
+@test()
+def the_nether_and_the_end_of_a_vanilla_world_are_imported():
+    """A vanilla world's nether and its end come with it, each into the dimension's own directory and
+    in the dimension's own height - and its spawn is where it was, in whichever dimension that is."""
+    world = tempfile.mkdtemp(prefix="world-anvil3-")
+    srv = None
+    try:
+        anvil_world(world, spawn=("minecraft:the_nether", (4, 4, 4)))
+        root = os.path.join(world, "dimensions", "minecraft")
+        # The nether: 16 sections from 0. The end: 16 from 0 as well - and a sky's light, which the nether has not.
+        anvil_region(os.path.join(root, "the_nether", "region", "r.0.0.mca"), {(0, 0): anvil_chunk(
+            0, 0, {(8, 4, 8): "minecraft:glowstone"}, ground="minecraft:netherrack", bottom=0, count=16)})
+        anvil_region(os.path.join(root, "the_end", "region", "r.-1.0.mca"), {(31, 0): anvil_chunk(
+            -1, 0, {(15, 4, 0): "minecraft:obsidian"}, ground="minecraft:end_stone", bottom=0, count=16)})
+        srv = Server(EXE, world=world, start_timeout=30)
+        log = srv.read_log()
+        assert "imported 12 chunks" in log and "is not imported" not in log, log
+        files = {d: sorted(os.listdir(os.path.join(world, "chunks", "minecraft", d))) for d in ("overworld", "the_nether", "the_end")}
+        assert files == {"overworld": ["r.-1.-1.rgn", "r.0.0.rgn"], "the_nether": ["r.0.0.rgn"], "the_end": ["r.-1.0.rgn"]}, files
+        # A newcomer appears at the world's spawn: in the nether, on what stands there.
+        a = srv.client()
+        ja = join(a, "Alice")
+        assert ja["login"]["dimension"] == "minecraft:the_nether" and ja["spawn"] == ("minecraft:the_nether", (4, 4, 4), 0.0, 0.0)
+        assert ja["teleport"]["pos"] == (4.5, 4.0, 4.5), ja["teleport"]
+        rack = mc.BLOCK["kNetherrack"]
+        here = mc.parse_chunk(mc.Reader(a.chunks.raw((0, 0))), sections=16)
+        assert [mc.chunk_block(here, 8, y, 8, min_y=0) for y in range(6)] == [mc.BLOCK["kBedrock"], rack, rack, rack,
+                                                                              mc.BLOCK["kGlowstone"], 0]
+        # (Lit here, as every imported chunk that was not: the glowstone shines - and no sky does.)
+        assert mc.light_get(here["light"]["block"][1], 9, 4, 8) == 14 and not here["light"]["sky"], here["light"]["sky"].keys()
+        beyond = mc.parse_chunk(mc.Reader(a.chunks.raw((1, 1))), sections=16)    # never in the vanilla world: nothing, for now
+        assert all(s["non_air"] == 0 for s in beyond["sections"])
+        a.close()
+        srv.wait_log("Alice left the game")
+        assert srv.stop() == 0, srv.read_log()
+        # ...and the end: Alice is put there by her file (nobody crosses yet).
+        path = os.path.join(world, "playerstate", player_file("Alice"))
+        with open(path, "rb") as f:
+            kept = bytearray(f.read())
+        assert kept[:2] == bytes([12, 1]), kept[:2]
+        kept[1] = 2
+        with open(path, "wb") as f:
+            f.write(kept)
+        srv = Server(EXE, world=world)
+        assert "importing" not in srv.read_log(), "a world is imported once"
+        a = srv.client()
+        ja = join(a, "Alice")
+        assert ja["login"]["dimension"] == "minecraft:the_end", ja["login"]
+        there = mc.parse_chunk(mc.Reader(a.chunks.raw((-1, 0))), sections=16)
+        stone = mc.BLOCK["kEndStone"]
+        assert [mc.chunk_block(there, 15, y, 0, min_y=0) for y in range(6)] == [mc.BLOCK["kBedrock"], stone, stone, stone,
+                                                                                mc.BLOCK["kObsidian"], 0]
+        assert there["light"]["sky"], "the end has a sky's light"
+        a.close()
+        assert srv.stop() == 0, srv.read_log()
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()
@@ -14741,6 +14815,198 @@ def a_vanilla_world_is_imported():
         assert collect(c)[(1, -60, 3)] == mc.BLOCK["kBarrel"]
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+# ----------------------------------------------------------------------------- three dimensions
+
+def pass_ticks(clients: tuple, done, ticks: int = 400) -> list:
+    """Let server ticks pass for all of these until done(got) says so. What one game says reaches
+    the players of another through the hub - a loop or two later, not in the tick that said it - so
+    what crosses is waited for, never counted. `got`, which is returned: what came that the client's
+    model does not take - (client, name, reader)."""
+    got = []
+    for i in range(ticks):
+        for c in clients:
+            c.send("ping_request", struct.pack(">q", 0xD1A0 + i))
+        for c in clients:
+            while True:
+                name, r = c.recv()
+                if name == "pong_response":
+                    assert r.i64() == 0xD1A0 + i
+                    break
+                got.append((c, name, r))
+        if done(got):
+            return got
+    raise AssertionError(f"never happened; meanwhile: {[(clients.index(c), name) for c, name, _ in got]}")
+
+
+@test()
+def three_dimensions():
+    """The nether and the end are games of their own, on threads of their own: a player is in the
+    one its file says, the login names all three, and what everyone hears - who is here, what is
+    said, the time, the weather, who may do what - is heard in every one of them. Nobody crosses
+    yet, and a command does not reach a player of another dimension: it says so."""
+    world = tempfile.mkdtemp(prefix="world-three-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        b = srv.client()
+        jb = join(b, "Bob")
+        assert jb["login"]["dimension"] == "minecraft:overworld"
+        where = jb["teleport"]["pos"]
+        b.close()
+        srv.wait_log("Bob left the game")
+        assert srv.stop() == 0, srv.read_log()
+        # Nobody crosses yet (step 5): Bob is put into the nether by his file - its version, then the dimension.
+        path = os.path.join(world, "playerstate", player_file("Bob"))
+        with open(path, "rb") as f:
+            kept = bytearray(f.read())
+        assert kept[0] == 12 and kept[1] == 0, kept[:2]
+        kept[1] = 1
+        with open(path, "wb") as f:
+            f.write(kept)
+
+        srv = Server(EXE, world=world)
+        a, b = srv.client(), srv.client()
+        ja = join(a, "Alice")
+        jb = join(b, "Bob")
+        # ---- the login: every level there is, and the one this player is in (CommonPlayerSpawnInfo).
+        types = jb["config"]["registries"]["minecraft:dimension_type"]
+        for j in (ja, jb):
+            assert j["login"]["dimensions"] == ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"], j["login"]
+        assert ja["login"]["dimension"] == "minecraft:overworld" and types[ja["login"]["dimension_type"]] == "minecraft:overworld"
+        assert jb["login"]["dimension"] == "minecraft:the_nether" and types[jb["login"]["dimension_type"]] == "minecraft:the_nether"
+        # (The world is flat - WorldData.isFlatWorld, which is the world's, not a level's - and the nether's sea is its own.)
+        assert jb["login"]["is_flat"] is True and jb["login"]["sea_level"] == 32, jb["login"]
+        assert jb["teleport"]["pos"] == where, "it stands where its file says, in the dimension its file says"
+        # No clock is the nether's (DimensionType.defaultClock): it is told the time of none at its join - but
+        # the game time, which is the overworld's for everyone (MinecraftServer.forceGameTimeSynchronization).
+        assert jb["game_event"] == ja["game_event"]
+        # ---- who is here: the tab list is the server's. Bob's has Alice; Alice is told of Bob, and that he joined.
+        assert [(t["name"], t["game_mode"]) for t in jb["tab"]] == [("Alice", 1), ("Bob", 1)], jb["tab"]
+        got = pass_ticks((a, b), lambda got: announced("joined", "Bob") in a.chat)
+        tabs = [(name, r) for c, name, r in got if c is a]
+        assert [name for name, _ in tabs] == ["player_info_update"], tabs
+        r = tabs[0][1]
+        assert (r.u8(), r.varint(), r.uuid(), r.str()) == (0b00011101, 1, mc.offline_uuid("Bob"), "Bob")
+        assert not [x for c, x, _ in got if c is b], "Bob is told of nobody anew"
+        assert b.chat == [], "nor that he has come himself"
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        assert not of_type(a, "kPlayer") and not of_type(b, "kPlayer"), "neither sees the other: they are in two worlds"
+
+        # ---- what is said: by a player, by the console, to everyone.
+        b.send("chat", chat_body("is anybody out there?"))
+        pass_ticks((a, b), lambda got: bool(spoken(a)))
+        asked = by_player("Bob", "is anybody out there?")
+        assert spoken(a) == [asked] and spoken(b) == [asked], (spoken(a), spoken(b))
+        a.send("chat", chat_body("over here"))
+        pass_ticks((a, b), lambda got: len(spoken(b)) == 2)
+        assert spoken(b)[1] == by_player("Alice", "over here") and spoken(a)[1] == by_player("Alice", "over here")
+        srv.console("say all of you")
+        pass_ticks((a, b), lambda got: len(spoken(b)) == 3)
+        assert spoken(b)[2] == spoken(a)[2] == disguised("Server", "all of you", "say_command")
+
+        # ---- /list is of the server; a command that names one who is elsewhere says that it does not reach.
+        both = [tr("commands.list.players", 2, 500, {"text": "", "extra": [
+            player_name("Alice"), {"text": ", ", "color": "gray"}, player_name("Bob")]})]
+        assert run_command(a, "list")["said"] == both
+        # (Each game lists its own first, then the others' by seat: not PlayerList's order, which is the order of
+        # joining - one game alone did not keep that either, once somebody had left.)
+        assert run_command(b, "list")["said"] == [tr("commands.list.players", 2, 500, {"text": "", "extra": [
+            player_name("Bob"), {"text": ", ", "color": "gray"}, player_name("Alice")]})]
+        srv.console("op Alice")
+        srv.wait_log("Made Alice a server operator")
+        pass_ticks((a, b), lambda got: a.permission_level == 4)
+        elsewhere = failure("That player is in another dimension, where commands do not reach yet")
+        for line in ("tp Bob", "clear Bob", "damage Bob 1", "gamemode survival Bob", "experience query Bob points", "msg Bob psst",
+                     "tp " + mc.offline_uuid("Bob")[:8] + "-" + "-".join(player_file("Bob")[9:-4].split("-"))):
+            assert run_command(a, line)["said"] == [elsewhere], line
+        assert run_command(a, "clear Carol")["said"] == [failure(tr("argument.entity.notfound.player"))], "nobody of that name"
+        # (A selector is of the world its command runs in, as vanilla's is: it finds nobody there.)
+        assert run_command(a, "clear @a[name=Bob]")["said"] == [failure(tr("argument.entity.notfound.player"))]
+
+        # ---- who may do what is the server's: the console, in the overworld, makes an operator of one in the nether.
+        srv.console("op Bob")
+        srv.wait_log("Made Bob a server operator")
+        mark = len(b.chat)
+        pass_ticks((a, b), lambda got: b.permission_level == 4)
+        assert "time" in b.commands["children"]
+        # ...and the operators, wherever they are, read what another did.
+        pass_ticks((a, b), lambda got: admin("Server", tr("commands.op.success", "Bob")) in b.said(mark))
+
+        # ---- a game mode is seen in the tab list by everyone.
+        b.send("chat_command", mc.mc_str("gamemode spectator"))
+        got = pass_ticks((a, b), lambda got: any(c is a and name == "player_info_update" for c, name, _ in got))
+        r = next(r for c, name, r in got if c is a)
+        assert (r.u8(), r.varint(), r.uuid(), r.varint()) == (0b100, 1, mc.offline_uuid("Bob"), 3)
+        assert [name for c, name, _ in got if c is b] == ["player_abilities", "player_info_update", "game_event", "player_abilities"]
+
+        # ---- the time: the overworld's clock is the overworld's game's, whoever sets it and wherever.
+        ow = "minecraft:overworld"
+        assert run_command(b, "time set 1000")["said"] == [failure(tr("commands.time.no_default_clock", "minecraft:the_nether"))]
+        mark = len(a.time_log)
+        assert run_command(b, "time of minecraft:overworld set 1000")["said"] == [tr("commands.time.set.absolute", ow, 1000)]
+        pass_ticks((a, b), lambda got: any(named.get(OVERWORLD, (None,))[0] == 1000 for _, named in a.time_log[mark:]))
+        assert any(named.get(OVERWORLD, (None,))[0] == 1000 for _, named in b.time_log), "who set it is told too"
+        # ...and it goes on from there in both: each game counts the clock for its own players, and
+        # the one that owns it says now and then where it is.
+        for cl in (a, b):
+            said = run_command(cl, "time of minecraft:overworld query time")["said"]
+            assert len(said) == 1 and said[0]["translate"] == "commands.time.query.absolute" and said[0]["with"][0] == ow, said
+            assert 1000 <= said[0]["with"][1] < 1400, said
+
+        # ---- the weather: only the overworld has any, and that it has begun is said to everyone (broadcastAll).
+        assert b.weather_log == [], b.weather_log
+        assert run_command(b, "weather rain")["said"] == [tr("commands.weather.set.rain")]
+        pass_ticks((a, b), lambda got: (mc.START_RAINING, 0.0) in a.weather_log and (mc.START_RAINING, 0.0) in b.weather_log)
+        pass_ticks((a, b), lambda got: a.rain_level == 1.0)
+
+        # ---- the world's spawn is a place in one dimension - any: set in the nether, it is where a newcomer appears,
+        # in the nether's game, and everyone is told of it (LevelData.RespawnData).
+        got = run_command(b, "setworldspawn 5 70 5")
+        there = ("minecraft:the_nether", (5, 70, 5), 0.0, 0.0)
+        assert got["said"] == [tr("commands.setworldspawn.success", 5, 70, 5, mc.Float(0.0), mc.Float(0.0), there[0])], got["said"]
+        assert got["spawns"] == [there], got["spawns"]
+        got = pass_ticks((a, b), lambda got: any(c is a and name == "set_default_spawn_position" for c, name, _ in got))
+        assert [spawn_told(r) for c, name, r in got if c is a and name == "set_default_spawn_position"] == [there]
+        c = srv.client()
+        jc = join(c, "Carol")
+        assert jc["login"]["dimension"] == "minecraft:the_nether" and jc["spawn"] == there, (jc["login"], jc["spawn"])
+        assert jc["teleport"]["pos"] == (5.5, 70.0, 5.5), jc["teleport"]      # (nothing stands there: where the spawn says)
+        assert [t["name"] for t in jc["tab"]] == ["Bob", "Alice", "Carol"], jc["tab"]
+        c.close()
+        pass_ticks((a, b), lambda got: announced("left", "Carol") in a.chat and announced("left", "Carol") in b.chat)
+
+        # ---- Bob leaves: Alice is told, and her tab list has him no more.
+        mark = len(a.chat)
+        b.close()
+        got = pass_ticks((a,), lambda got: announced("left", "Bob") in a.chat[mark:])
+        gone = [(name, r) for _, name, r in got if name == "player_info_remove"]
+        assert len(gone) == 1 and (gone[0][1].varint(), gone[0][1].uuid()) == (1, mc.offline_uuid("Bob"))
+        assert run_command(a, "list")["said"] == [tr("commands.list.players", 1, 500, player_name("Alice"))]
+        a.close()
+        assert srv.stop() == 0, srv.read_log()
+        log = srv.read_log()
+        assert "Bob joined the game" in log and "Bob left the game" in log, log[-800:]
+        srv = None
+
+        # ---- what is kept: Bob is of the nether still; each dimension's count of ticks; the clock as it was set.
+        with open(path, "rb") as f:
+            assert f.read(2) == bytes([12, 1])
+        with open(os.path.join(world, "world.json")) as f:
+            kept = json.load(f)
+        # ("game" is the overworld's, as it was when there was one game; "games" the others'. They began together.)
+        assert sorted(kept["time"]["games"]) == ["minecraft:the_end", "minecraft:the_nether"], kept["time"]
+        assert kept["time"]["game"] > 0 and all(abs(v - kept["time"]["game"]) <= 2 for v in kept["time"]["games"].values()), kept["time"]
+        assert kept["time"]["clocks"][ow]["total_ticks"] >= 1000, kept["time"]
+        assert kept["spawn"] == [5, 70, 5] and kept["spawn_dimension"] == "minecraft:the_nether", kept
+        assert kept["weather"]["raining"] is True, kept["weather"]
     finally:
         if srv:
             srv.stop()
@@ -16218,7 +16484,7 @@ def a_sniffer_egg_and_frogspawn(srv: Server):
     a.ignore |= {"sound"}
     mark = len(srv.read_log())
     srv.console("tick sprint 13000")
-    srv.wait_log("Sprint completed", timeout=120, since=mark)
+    srv.wait_log("Sprint completed", timeout=120, since=mark, clients=(a,))
     a.mark_chat_read()
     changes = collect(a, ticks=4)
     a.mark_chat_read()
@@ -17517,7 +17783,7 @@ def a_dried_ghast_soaks(srv: Server):
     a.sounds.clear()
     mark = len(srv.read_log())
     srv.console("tick sprint 21000")
-    srv.wait_log("Sprint completed", timeout=120, since=mark)
+    srv.wait_log("Sprint completed", timeout=120, since=mark, clients=(a,))
     a.mark_chat_read()
     changes = collect(a, ticks=4)
     a.mark_chat_read()

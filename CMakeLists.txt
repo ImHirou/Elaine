@@ -452,8 +452,10 @@ if(MC_TESTS)
       tests/unit/frame_test.cpp
       tests/unit/crypto_test.cpp
       tests/unit/spsc_test.cpp
+      tests/unit/workers_test.cpp
       tests/unit/mail_test.cpp
       tests/unit/hub_test.cpp
+      tests/unit/dimensions_test.cpp
       tests/unit/world_test.cpp
       tests/unit/store_test.cpp
       tests/unit/player_data_test.cpp
