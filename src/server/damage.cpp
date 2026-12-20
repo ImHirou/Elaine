@@ -670,6 +670,29 @@ void Game::die(u32 row, const DamageSource& source) {
     ents_.set_pose(row, pose::kDying);
 }
 
+// LivingEntity.tickDeath, its twentieth tick: a puff, and "remove(RemovalReason.KILLED)". False: the entity
+// is gone (a player's row stays: it is out of the level, not out of the game - Game::player_gone). `row` is
+// where it is afterwards: what its effects made are entities.
+bool Game::end_death(u32& row) {
+    entity_event(row, cb::EntityEvent::kPoof);
+    // Its effects hear of the removal first (triggerOnDeathMobEffects) - and what they do may make entities.
+    const entity::Handle self = ents_.handle(row);
+    effects_of_the_dead(row, true);
+    if ((row = ents_.resolve(self)) == kNone) return false;
+    if (row >= players_.size()) {
+        remove_entity(ents_.slot[row]);
+        return false;
+    }
+    player_gone(row);
+    return true;
+}
+
+// Whether a player's death has run its twenty ticks.
+bool Game::death_over(u32 pi) const {
+    const u32 slot = ents_.slot[pi];
+    return players_[pi].dead && slot < movers_.size() && movers_[slot].vitals.death_time >= entity::kDeathDuration;
+}
+
 // LivingEntity.baseTick, the end of it: the flinch and the cooldown run down, what is dead dies
 // on (tickDeath: twenty ticks, a puff, gone), a player's hit is forgotten. False: the entity is
 // gone. (A player's cooldown is ServerPlayer.tick's; and one that is dead is taken out of the
@@ -680,17 +703,10 @@ bool Game::tick_vitals(u32 row) {
     if (v.hurt_time > 0) --v.hurt_time;
     if (v.cooldown > 0 && !player) --v.cooldown;
     if (dead_or_dying(row) && v.death_time < entity::kDeathDuration && ++v.death_time == entity::kDeathDuration) {
-        entity_event(row, cb::EntityEvent::kPoof);
-        // "remove(RemovalReason.KILLED)": its effects hear of it first (triggerOnDeathMobEffects) -
-        // and what they do may make entities.
-        const entity::Handle self = ents_.handle(row);
-        effects_of_the_dead(row, true);
-        if ((row = ents_.resolve(self)) == kNone) return false;
-        if (!player) {
-            remove_entity(ents_.slot[row]);
-            return false;
-        }
-        player_gone(row);
+        // A player that a command sent to another dimension in this loop is there already, to vanilla: its
+        // death ends where it arrives (Game::arrive), or here if it does not go after all (leave_marked).
+        const bool on_its_way = player && (dirty_[row] & kLeaving);
+        if (!on_its_way && !end_death(row)) return false;
     }
     entity::Vitals& now = vitals_of(row);  // (what it dropped made entities: the Movers may have moved)
     if (now.by_player_time > 0)

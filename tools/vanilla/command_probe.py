@@ -2424,6 +2424,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run(f"setblock {nx} {ny + 9} {nz} stone")
     cross(f"execute in minecraft:overworld run tp @s {home_a(6)}")
     dies_away("in the overworld, its place in the nether filled")
+    # Who is dying is sent as anybody is: ServerPlayer.teleport asks "if (isRemoved()) return null" and no more.
+    # A is killed and, its twenty ticks of dying not through, sent into the nether by B (an operator for it); its
+    # death ends there, and it comes back to the world's spawn.
+    if wanted():
+        type_on_console(f"op {name_b}")
+    step("/kill @s (to be sent on while it dies)", lambda: a.say("kill @s"), ticks=2)
+    # (Not cross(): that waits for the chunks of A's view, and one whose death ends has none - ChunkMap.removeEntity.
+    # And one step to the end of its death: a player dies by the server's loops, which a frozen game does not count.)
+    sends = f"execute in minecraft:the_nether run tp {name_a} {there(14)}"
+    step("B: /" + sends, lambda: burst(sends, a, by=b), ticks=25)
+    step("A presses respawn (having died on in the nether)", respawns, until=loaded(a) if wanted() else None)
+    if wanted():
+        type_on_console(f"deop {name_b}")
     run(f"tp @s {home[a]}")
     if wanted():
         type_on_console("gamerule minecraft:respawn_radius 10")

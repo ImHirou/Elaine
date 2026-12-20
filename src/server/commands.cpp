@@ -819,11 +819,12 @@ bool Game::teleport(u32 row, double x, double y, double z, u32 relatives, float 
 // of ServerPlayer.teleport is the side of the level it leaves. The player is marked, and goes when this loop
 // ends (server/travel.cpp); where it will be, how it will be turned and how it will move there is worked out
 // here, where its angles and its speed are (PositionMoveRotation.calculateAbsolute) - `relatives` holds no
-// part of the place (TeleportCommand.getRelatives: of another dimension, none). False: it does not go - it
-// has died (who is out of the level is no entity of it: "if (isRemoved()) return null"; who is dying goes
-// with vanilla and stays here), or is on its way already.
+// part of the place (TeleportCommand.getRelatives: of another dimension, none). False: it does not go - its
+// death is over (who is out of the level is no entity of it: ServerPlayer.teleport, "if (isRemoved()) return
+// null"), or it is on its way already. Who is dying still - its twenty ticks are not over - goes as anybody
+// does, and dies on where it arrives (LivingEntity.tickDeath is the entity's, whatever level it is in).
 bool Game::teleport_across(u32 pi, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch) {
-    if (players_[pi].dead || (ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving)) return false;
+    if ((ents_.flags[pi] & entity::flag::kGone) || (dirty_[pi] & kLeaving)) return false;
     Arrival a;
     a.kind = Arrival::kExact;
     a.x = x, a.y = y, a.z = z;

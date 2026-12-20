@@ -15669,6 +15669,73 @@ def who_dies_comes_back_in_another_dimension(srv: Server):
 
 
 @test()
+def who_is_dying_is_sent_across(srv: Server):
+    """ServerPlayer.teleport asks one thing of who it moves: "if (isRemoved()) return null". A player
+    that is dying - killed, its twenty ticks of falling over not through - is sent into another
+    dimension as anybody is; it is seen to arrive there and its death ends there. One whose death is
+    over is no entity of any level: a command moves it nowhere. It comes back where its place is."""
+    a, b, c = srv.client(), srv.client(), srv.client()
+    join(a, "Alice")
+    jb = join(b, "Bob")
+    a.expect("player_info_update")
+    join(c, "Carol")
+    a.expect("player_info_update")
+    b.expect("player_info_update")
+    for cl in (a, b, c):
+        cl.send("player_loaded")
+    settle(a, b, c)
+    make_op(srv, a, "Alice")
+    srv.console("op Carol")
+    srv.wait_log("Made Carol a server operator")
+    pass_ticks((a, b, c), lambda got: c.permission_level == 4)
+    settle(a, b, c)
+    for cl in (a, b, c):
+        cl.mark_chat_read()
+    idb = jb["login"]["entity_id"]
+    # Carol waits in the nether, where Bob will be sent.
+    c.order = []
+    a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Carol 40.5 90 40.5"))
+    crossed(c, said=False)
+    settle(a, b, c)
+    assert idb in a.entities and idb not in c.entities
+
+    # Killed and sent in one loop: he dies in the overworld (what he had would lie there) and goes on dying in
+    # the nether.
+    seen = b.order = []
+    a.send_together(("chat_command", mc.mc_str("kill Bob")),
+                    ("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 41.5 90 40.5")))
+    got = crossed(b, said=False)
+    assert "player_combat_kill" in seen[:seen.index("respawn")], "he was told that he died, before he went"
+    assert got["respawn"]["dimension"] == "minecraft:the_nether" and got["respawn"]["kept"] == 3, got["respawn"]
+    assert got["respawn"]["died_at"][0] == "minecraft:overworld", got["respawn"]
+    assert got["teleport"]["pos"] == (41.5, 90.0, 40.5), got["teleport"]
+    assert b.health == 0.0, "its next tick says its health again: none"
+    mark = len(c.entity_log)
+    pass_ticks((a, b, c), lambda _: idb in c.entities or ("entity_event", idb, 60) in [e[:3] for e in c.entity_log[mark:]])
+    assert idb not in a.entities, "Alice saw him go"
+    # ...where his twenty ticks end: a puff, and he is out of that level.
+    pass_ticks((a, b, c), lambda _: idb not in c.entities, ticks=60)
+    assert ("entity_event", idb, 60) in [e[:3] for e in c.entity_log[mark:]], "EntityEvent.POOF, where the death ended"
+    assert len(b.respawns) == 1
+
+    # His death is over: no command moves him ("isRemoved"), and the command says what it says of anybody.
+    mark = len(c.chat)
+    c.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp Bob 8.5 80 8.5"))
+    pass_ticks((a, b, c), lambda _: len(c.said(mark)) == 1)
+    assert c.said(mark)[0]["translate"] == "commands.teleport.success.location.single", c.said(mark)
+    settle(a, b, c, ticks=6)
+    assert len(b.respawns) == 1, "who is out of the level goes nowhere"
+    # He asks to come back - from the nether, where he is - and does, at the world's spawn.
+    back = come_back(b)
+    info = b.respawns[-1]
+    assert (info["dimension"], info["kept"]) == ("minecraft:overworld", 0), info
+    assert back["teleport"]["pos"] == SPAWN, back["teleport"]
+    b.send("player_loaded")
+    pass_ticks((a, b, c), lambda _: idb in a.entities)
+    assert b.health == 20.0
+
+
+@test()
 def three_dimensions():
     """The nether and the end are games of their own, on threads of their own: a player is in the
     one its file says, the login names all three, and what everyone hears - who is here, what is

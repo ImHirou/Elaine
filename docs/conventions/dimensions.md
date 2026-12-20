@@ -759,9 +759,11 @@ Each step leaves the server whole and the gate green. Steps 1 to 5 are built (20
    overworld from the first day one can be there); the probe's section. (Built with what later steps replace:
    a target of `execute in ... run tp` that is no player is refused, step 6; every other command under `execute
    in` another dimension is, step 7; a pearl in the air stays where it flies and does nothing for an owner who
-   has gone, and who watches a player through its eyes is not taken along, step 8. And one thing is left open,
-   to be asked: who has died within the last second - its body still falls over - is not sent across by a
-   command, where vanilla moves the dying entity.)
+   has gone, and who watches a player through its eyes is not taken along, step 8. Who is dying - its twenty
+   ticks of falling over not through - is sent by a command as anybody is, since `ServerPlayer.teleport` asks only
+   "isRemoved()": `teleport_across` refuses one whose death is over, `take_out` takes the dying out as the
+   living, and a death whose last tick falls in the loop of leaving ends where the player arrives - `end_death`,
+   from `arrive`. `who_is_dying_is_sent_across`, and the probe's step "to be sent on while it dies".)
 6. **Entities cross**: the portal blocks (`docs/blocks-roadmap.md`, section 12), the portal index, bounce.
 7. **Commands reach across**: find, act, report.
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn.

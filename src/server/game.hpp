@@ -1282,6 +1282,8 @@ class Game {
     void drop_death_loot(u32 row, const DamageSource& source);
     void player_dies(u32 pi, const DamageSource& source);
     void player_gone(u32 pi);
+    bool end_death(u32& row);
+    bool death_over(u32 pi) const;
     bool tick_vitals(u32 row);
     void tick_untickable_vitals();
     bool tick_health(u32 row, phys::Body& body, Burnt burnt, double eye_y, bool carefully);

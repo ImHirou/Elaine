@@ -81,9 +81,10 @@ bool Game::mark_leaving(u32 pi, u32 dimension, const Arrival& arrival) {
 
 // ServerPlayer.teleport: "oldLevel.removePlayerImmediately(this, CHANGED_DIMENSION)", and stopUsingItem - of one
 // that has died, PlayerList.respawn's removePlayerImmediately(DISCARDED), whose menus fell with it. Out of this
-// level, at once: a player with no body (flag::kGone), as one that died and waits to come back.
+// level, at once: a player with no body (flag::kGone), as one that died and waits to come back. (One that is
+// dying and is sent by a command leaves as the living do: removePlayerImmediately does not ask.)
 void Game::take_out(u32 pi, Departure& d) {
-    if (players_[pi].dead) {
+    if (d.arrival.kind != Arrival::kExact) {
         if (!(ents_.flags[pi] & entity::flag::kGone)) player_gone(pi);
         return;
     }
@@ -152,13 +153,17 @@ void Game::leave_marked() {
         Player& p = players_[pi];
         // One that died and asked to come back is dead, or it is no more what was sent; and a game that stood
         // when the player was marked stands now (both are looked at once a loop: this does not happen). It stays:
-        // told what leaving told it and what the command that sent it said, and in the level again.
+        // told what leaving told it and what the command that sent it said, and in the level again - but for one
+        // whose death ended while it was marked (tick_vitals left that to where it would arrive): it ends here.
         const bool comes_back = d.arrival.kind != Arrival::kExact;
-        if (p.dead != comes_back || game_stands(dimension_of(d.to))) {
+        if ((comes_back && !p.dead) || game_stands(dimension_of(d.to))) {
             if (d.before.len) out(pi).append(d.before.data, d.before.len);
             if (d.after.len) out(pi).append(d.after.data, d.after.len);
             if (comes_back && p.dead) wait_to_respawn(pi);  // (asked again with the next loop)
-            if (!comes_back && !p.dead) {
+            if (!comes_back && death_over(pi)) {
+                u32 row = pi;
+                end_death(row);
+            } else if (!comes_back) {
                 ents_.flags[pi] = static_cast<u16>((ents_.flags[pi] & ~entity::flag::kGone) | entity::flag::kMoved);
                 enter_push_grid(ents_.slot[pi], ents_.x[pi], ents_.z[pi], entity_type::kInfo[entity_type::kPlayer].width);
             }
@@ -542,6 +547,12 @@ void Game::arrive(Traveller& t) {
         p.sent_xp = Player::kXpUnsent;
         p.sent_health = -1.0f;
         p.sent_food = -1;
+        // One that was dying when it was sent, and whose twentieth tick came in the loop it left in: in vanilla
+        // it was here in that tick, and its death ended here (tick_vitals left it to this place).
+        if (UNLIKELY(death_over(pi))) {
+            u32 row = pi;
+            end_death(row);
+        }
     } else {
         // It died and comes back where its place is - here: a player with no body, as it was where it died
         // (flag::kGone). It asks (Game::respawn) behind this loop's arrivals, as one whose chunks were on their
