@@ -589,8 +589,14 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
                                         [](const EntityAt& e, u64 key) { return e.chunk < key; });
     if (first == entities_at_.end() || first->chunk != chunk) return;
     out.commit(put_u8(out.reserve(1), kEntitiesVersion));
-    for (auto it = first; it != entities_at_.end() && it->chunk == chunk; ++it) {
-        const u32 slot = it->slot, row = ents_.by_slot(slot);
+    for (auto it = first; it != entities_at_.end() && it->chunk == chunk; ++it) write_entity(it->slot, out);
+}
+
+// One entity's record, as the top of this file lays it out (of the version kEntitiesVersion). What a chunk keeps
+// of an entity, and what crosses to another dimension of it (server/portals.cpp): the same bytes.
+void Game::write_entity(u32 slot, base::ByteBuf& out) {
+    {
+        const u32 row = ents_.by_slot(slot);
         const u32 type = ents_.type[row];
         const bool is_item = slot < item_of_slot_.size() && item_of_slot_[slot] != kNone;
         const bool is_falling = slot < falling_.size() && falling_[slot].alive;
@@ -672,7 +678,7 @@ void Game::write_entities(u64 chunk, base::ByteBuf& out) {
         put_counted(out, {told.data, told.len});
         // Its attributes, of a record that can be of something alive: VarInt n + n bytes, n = 0
         // for what has none or was never asked for one.
-        if (is_item || is_falling || is_orb || shot || type == entity_type::kTnt) continue;
+        if (is_item || is_falling || is_orb || shot || type == entity_type::kTnt) return;
         told.clear();
         if (living && (ents_.attrs.touched(slot) || ents_.attrs.implicit_bonus(slot))) ents_.attrs.save(slot, told);
         put_counted(out, {told.data, told.len});
@@ -688,13 +694,29 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         LOG_ERROR("chunk %d, %d: its entities are of a version this server does not read", c.x, c.z);
         return;
     }
-    while (r.ok && r.remaining()) {
+    u32 slot;
+    while (r.ok && r.remaining() && read_entity(r, version, nullptr, slot)) {}
+    if (!r.ok) LOG_ERROR("chunk %d, %d: its entities end too early; the rest is lost", c.x, c.z);
+}
+
+// One record of the version `version`, made an entity of this world: `slot` is its slot, or kNone for a record
+// that is passed over. False: nothing more can be read (the bytes end, or the world is full). `at`: it stands
+// and moves as that says and not as its record does - an entity that comes from another dimension, whose record
+// is of where it left (Entity.teleportCrossDimension: "newEntity.restoreFrom(this)", then teleportSetPosition).
+bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
+    slot = kNone;
+    {
         const u8 record = r.u8v();
         const u32 type = r.varint();
         const Uuid uuid = r.uuid();
-        const double x = r.f64(), y = r.f64(), z = r.f64(), vx = r.f64(), vy = r.f64(), vz = r.f64();
-        const float yaw = r.f32(), pitch = r.f32(), head = r.f32();
-        const u8 flags = r.u8v();
+        double x = r.f64(), y = r.f64(), z = r.f64(), vx = r.f64(), vy = r.f64(), vz = r.f64();
+        float yaw = r.f32(), pitch = r.f32(), head = r.f32();
+        u8 flags = r.u8v();
+        if (at) {
+            x = at->x, y = at->y, z = at->z, vx = at->vx, vy = at->vy, vz = at->vz;
+            yaw = head = at->yaw, pitch = at->pitch;  // (teleportSetPosition: "setYHeadRot(yRot)")
+            if (!at->keep_ground) flags = static_cast<u8>((flags & ~kOnGround) | (at->on_ground ? kOnGround : 0));
+        }
         const double fall = r.f64();
         ItemStack stack;
         u16 age = 0, delay = 0, fuse = 0;
@@ -739,21 +761,20 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
         }
         const std::span<const u8> told = version >= 3 ? r.bytes(r.varint()) : std::span<const u8>{};
         const std::span<const u8> attributes = version >= 4 && record == kOther ? r.bytes(r.varint()) : std::span<const u8>{};
-        if (!r.ok || type >= entity_type::kCount || ents_.full()) break;
+        if (!r.ok || type >= entity_type::kCount || ents_.full()) return false;
         // Numbers that are none put an entity nowhere: such a record is passed over (Entity.load
         // refuses a position that is not finite).
         if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(vx) && std::isfinite(vy) &&
               std::isfinite(vz)))
-            continue;
-        u32 slot = kNone;
+            return true;
         if (record == kItem) {
-            if (type != entity_type::kItem || stack.empty()) continue;
+            if (type != entity_type::kItem || stack.empty()) return true;
             slot =
                 add_item(uuid, yaw, std::move(stack), x, y, z, vx, vy, vz, delay == kNeverPickUp ? kNever : delay, age, health);
         } else if (record == kFalling) {
             // A state that is none falls as nothing, and is gone with its first tick (BlockState.CODEC's default
             // would be sand: here a file is not trusted that far).
-            if (type != entity_type::kFallingBlock || falling_state >= world::state::kCount) continue;
+            if (type != entity_type::kFallingBlock || falling_state >= world::state::kCount) return true;
             slot = add_falling(uuid, static_cast<world::BlockState>(falling_state), x, y, z, falling_time, false);
             const u32 row = ents_.by_slot(slot);
             ents_.vx[row] = vx, ents_.vy[row] = vy, ents_.vz[row] = vz;
@@ -764,14 +785,14 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             // (A count that is none is one, as ExperienceOrb reads it; an age past its end ends it with its first
             // tick. One that was kept before orbs were anything here - a record of the kind "other" - is worth
             // nothing, as a tag without its numbers makes it.)
-            if (type != entity_type::kExperienceOrb) continue;
+            if (type != entity_type::kExperienceOrb) return true;
             slot = add_orb(uuid, yaw, x, y, z, vx, vy, vz, orb_value, orb_count > 0 ? orb_count : 1, std::max(orb_age, 0),
                            orb_health);
         } else if (record == kShot || shot_kind(type) != kNoShot) {
             // (Of a type that flies here no more: passed over. What its numbers say is held to what they can
             // be. One that was kept before anything flew here - a record of the kind "other", which hung where
             // a command had put it - is what a tag without its entries makes it, and flies from now on.)
-            if (shot_kind(type) == kNoShot || shot_state >= world::state::kCount) continue;
+            if (shot_kind(type) == kNoShot || shot_state >= world::state::kCount) return true;
             if (stack.empty()) stack = default_shot_item(shot_kind(type));
             const double velocity[3] = {vx, vy, vz};
             slot = add_shot(type, uuid, x, y, z, velocity, yaw, pitch, std::move(stack), kNone);
@@ -815,13 +836,12 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
                 enter_still_grid(slot, x, z, entity_type::kInfo[type].width);  // (what nothing moves: Game::summon)
             }
         }
-        if (slot == kNone) continue;
+        if (slot == kNone) return true;
         // Its attributes, before what a tag said of it: its health is held to what they allow.
         // (AttributeMap.apply: all of them are dirty - whoever sees it is told again.)
         if (!attributes.empty()) {
             Reader kept(attributes);
-            if (!ents_.attrs.load(slot, kept) || !kept.done())
-                LOG_ERROR("chunk %d, %d: an entity's attributes are not ones this server reads", c.x, c.z);
+            if (!ents_.attrs.load(slot, kept) || !kept.done()) LOG_ERROR("an entity's attributes are not ones this server reads");
             attributes_loaded(ents_.by_slot(slot));
         }
         // What nothing here moves has the flag (Game::summon); what moves has it from a tag, and
@@ -848,7 +868,7 @@ void Game::read_entities(world::Chunk& c, std::span<const u8> bytes) {
             movers_[slot].body.on_ground = (flags & kOnGround) != 0;
         }
     }
-    if (!r.ok) LOG_ERROR("chunk %d, %d: its entities end too early; the rest is lost", c.x, c.z);
+    return true;
 }
 
 // The entities of the chunks the upkeep pass picked (Chunk::unloading) - or, with `all`, of every

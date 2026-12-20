@@ -65,6 +65,9 @@ enum class MailKind : u16 {
     // Travel + a Traveller (server/travel.hpp): a player of this game is on its way to another - its connection
     // is that game's already (OutKind::Route), and the hub, which writes the roster, hands the rest on
     kTravel,
+    // Crossers (server/travel.hpp): entities of this game that go to another. The hub hands them on (kCrossed):
+    // nothing is between two games that the hub does not know of when the server stops.
+    kCross,
     // ---- a game to the hub, and the hub to every other game in the order it heard them: what
     // everyone hears (server/everyone.hpp)
     kTell,       // Tell, then a framed packet: what this game told its players, for everyone else's
@@ -73,6 +76,7 @@ enum class MailKind : u16 {
     kClockSync,  // ClockSync (server/setting.hpp): a clock as the game that owns it has it
     // ---- the hub to a game
     kArrival,  // a Traveller (server/travel.hpp): somebody who is this game's from here on
+    kCrossed,  // Crossers: entities that are this game's from here on
     kConsole,  // a line typed on the server's console
     // Kick + the reason: this connection's player is to go. From a game, the same record back: its player is not
     // here - it was sent on - and the hub says it again to the game that has it (the roster's).

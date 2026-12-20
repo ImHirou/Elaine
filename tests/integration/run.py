@@ -14997,11 +14997,6 @@ def a_player_crosses(srv: Server):
              failure("A selector that looks around a place does not reach into another dimension yet")),
             ("execute in minecraft:the_nether run tp @s 0 30000000 0", failure(tr("commands.teleport.invalidPosition")))):
         assert run_command(a, line)["said"] == [said], line
-    srv.console("summon pig 8.5 -60 12.5")
-    settle(a, b, ticks=4)
-    assert run_command(a, "execute in minecraft:the_nether run tp @e[type=pig] 0 80 0")["said"] == [
-        failure("Only players can be sent to another dimension yet")]
-    assert len(of_type(a, "kPig")) == 1 and not a.respawns
     # `run` alone is the command behind it; the dimension one is in is no other one.
     assert run_command(a, "execute run seed")["said"][0]["translate"] == "commands.seed.success"
     got = run_command(a, "execute in minecraft:overworld run tp @s 9.5 -60 8.5")
@@ -15666,6 +15661,88 @@ def who_dies_comes_back_in_another_dimension(srv: Server):
     dies(b)
     back = come_back(b)
     assert back["order"] == ["player_abilities", "player_position"] + CAME_BACK, back["order"]
+
+
+@test()
+def what_is_no_player_crosses():
+    """Entity.teleportCrossDimension: what is no player goes into another dimension as what a chunk
+    keeps of it - a new entity there, made of the old one's saved tag: its UUID, what an item is of,
+    what a tag had said of it - and is gone where it was. `execute in ... run tp` sends it; who saw
+    it is told that it is gone, who is there sees it appear, a loop or two later. And one that is
+    sent where nobody is waits for its chunk, is that chunk's, and is kept with it."""
+    world = tempfile.mkdtemp(prefix="world-cross-")
+    srv = None
+    try:
+        srv = Server(EXE, world=world)
+        a, b = srv.client(), srv.client()
+        join(a, "Alice")
+        join(b, "Bob")
+        a.expect("player_info_update")
+        for cl in (a, b):
+            cl.send("player_loaded")
+        settle(a, b)
+        make_op(srv, a, "Alice")
+        srv.console("op Bob")
+        srv.wait_log("Made Bob a server operator")
+        pass_ticks((a, b), lambda got: b.permission_level == 4)
+        b.order = []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_nether run tp Bob 40.5 90 40.5"))
+        crossed(b, said=False)
+        run_command(b, "fill 36 89 36 44 89 44 minecraft:stone")       # (the nether has no terrain: something to stand on)
+        settle(a, b)
+
+        run_command(a, 'summon armor_stand 8.5 -60 12.5 {CustomName:"Stan",Invulnerable:1b}')
+        run_command(a, 'summon item 9.5 -60 12.5 {Item:{id:"minecraft:diamond",count:3},PickupDelay:32767}')
+        settle(a, b, ticks=4)
+        (sid,), (iid,) = of_type(a, "kArmorStand"), of_type(a, "kItem")
+        h = a.entities[sid].uuid
+        stand = f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+        said = run_command(a, "execute in minecraft:the_nether run tp @e[type=!player] 40.5 90 42.5 90 0")["said"]
+        assert said == [tr("commands.teleport.success.location.multiple", 2, "40.500000", "90.000000", "42.500000")], said
+        # Gone here, at once: whoever saw them is told so (removeAfterChangingDimensions).
+        settle(a, ticks=2)
+        assert not of_type(a, "kArmorStand") and not of_type(a, "kItem"), a.entities
+        # ...and there a loop or two later, as they were: new entities of the old ones' tags.
+        pass_ticks((a, b), lambda _: of_type(b, "kArmorStand") and of_type(b, "kItem"))
+        (sid,), (iid,) = of_type(b, "kArmorStand"), of_type(b, "kItem")
+        e = b.entities[sid]
+        assert e.uuid == h and e.spawned[0] == (40.5, 90.0, 42.5) and e.yaw == 90.0, (e.uuid, e.spawned, e.yaw)
+        settle(a, b, ticks=3)
+        assert b.entities[iid].data[D_ITEM][1][:2] == (mc.ITEM["kDiamond"], 3), b.entities[iid].data
+        got = run_command(b, f"data get entity {stand} CustomName")["said"]
+        assert got and "Stan" in json.dumps(got), got
+        # Back again, by one who is there: a place of its own each, relative angles kept.
+        run_command(b, f"execute in minecraft:overworld run tp {stand} 8.5 -60 12.5")
+        pass_ticks((a, b), lambda _: of_type(a, "kArmorStand"))
+        (sid,) = of_type(a, "kArmorStand")
+        e = a.entities[sid]
+        assert e.uuid == h and e.spawned[0] == (8.5, -60.0, 12.5) and e.yaw == 90.0, (e.spawned, e.yaw)
+        assert not of_type(b, "kArmorStand") and len(of_type(b, "kItem")) == 1
+
+        # Sent where nobody is, into a chunk that is not in the world: it waits for the chunk, and is kept with it.
+        run_command(a, f"execute in minecraft:the_end run tp {stand} 1000.5 70 1000.5")
+        settle(a, b, ticks=6)
+        assert not of_type(a, "kArmorStand")
+        for cl in (a, b):
+            cl.close()
+        srv.wait_log("Bob left the game")
+        assert srv.stop() == 0, srv.read_log()
+        srv = Server(EXE, world=world)
+        a = srv.client()
+        join(a, "Alice")
+        a.send("player_loaded")
+        settle(a)
+        make_op(srv, a, "Alice")
+        a.order = []
+        a.send("chat_command", mc.mc_str("execute in minecraft:the_end run tp @s 1000.5 72 1001.5"))
+        crossed(a)
+        pass_ticks((a,), lambda _: of_type(a, "kArmorStand"))
+        (sid,) = of_type(a, "kArmorStand")
+        assert a.entities[sid].uuid == h and a.entities[sid].spawned[0] == (1000.5, 70.0, 1000.5), a.entities[sid].spawned
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
 
 
 @test()

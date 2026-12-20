@@ -245,6 +245,18 @@ void Hub::read_mail(u32 game) {
                 on_travel(game, travel, parcel);
                 break;
             }
+            // Entities on their way to another game: handed on as they came. The hub reads none of it - it is
+            // in the way so that a server that stops knows of everything that is between two games.
+            case MailKind::kCross: {
+                if (!parcel) break;
+                const u32 to = static_cast<const Crossers&>(*parcel).to;
+                if (to == kHub || to > games() || to == game) {
+                    LOG_ERROR("entities from %u for %u, which is no game of theirs: dropped", game, to);
+                    break;
+                }
+                box_.send(to, MailKind::kCrossed, {}, std::move(parcel));
+                break;
+            }
             case MailKind::kKick: on_kick_returned(game, bytes); break;
             case MailKind::kFor: on_for_returned(game, bytes); break;
             case MailKind::kStopAsked: begin_stop(); break;

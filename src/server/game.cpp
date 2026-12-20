@@ -266,6 +266,7 @@ void Game::run() {
         // Who the hub handed over become players where those whose files had come did: behind this
         // loop's packets. Then whoever the hub wants out goes (a second login of one that is here).
         if (UNLIKELY(!arrivals_.empty())) admit_arrivals();
+        if (UNLIKELY(!came_across_.empty())) place_crossers(false);  // ...and what is no player an entity of this world
         if (UNLIKELY(!for_one_.empty())) run_hub_words();
         if (UNLIKELY(!hub_kicks_.empty())) run_hub_kicks();
         // Who asked to come back and could not yet asks again where its client_command was read - among the
@@ -356,7 +357,8 @@ void Game::run() {
         // Who was marked to go to another dimension goes, as it is now: taken out of this world, the bytes of
         // this loop its last from here, and behind them the connection is the other game's (server/travel.cpp).
         if (UNLIKELY(!departures_.empty())) leave_marked();
-        send_chunks();  // MinecraftServer.tickChildren ends with "send chunks"
+        mail_crossers();  // (and what is no player and left in this loop: the hub's to hand on)
+        send_chunks();    // MinecraftServer.tickChildren ends with "send chunks"
         workers_.kick();
         const u64 t2 = base::now_ns();
         sent_bytes += flush();
@@ -464,6 +466,9 @@ void Game::read_mail() {
                           arrivals_.emplace_back(static_cast<Traveller*>(parcel.release()));
                           arrivals_.back()->owed_from = static_cast<u32>(owed_.size());
                           break;
+                      case MailKind::kCrossed:
+                          if (parcel) take_crossers(std::unique_ptr<Crossers>(static_cast<Crossers*>(parcel.release())));
+                          break;
                       case MailKind::kFor: for_one_.push_back({kind, {bytes.begin(), bytes.end()}}); break;
                       case MailKind::kConsole:
                           console_lines_.emplace_back(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -548,6 +553,7 @@ void Game::stop_with_the_hub() {
         finish_departures();
         if (!departed_.empty()) std::this_thread::yield();
     }
+    mail_crossers();  // (what left in a loop that did not end)
     if (!hub_stop_) box_.send(kHub, MailKind::kStopAsked);
     box_.send(kHub, MailKind::kQuiet);
     box_.flush();
@@ -561,6 +567,9 @@ void Game::stop_with_the_hub() {
     }
     for (const auto& t : arrivals_) turn_away(*t, "Server closed");
     arrivals_.clear();
+    // What is no player and came from another dimension is this world's to keep: placed now, its chunks read
+    // here (it has left the other world, and nobody writes it but this one).
+    if (!came_across_.empty()) place_crossers(true);
 }
 
 void Game::drain(u32 ri) {

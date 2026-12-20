@@ -634,6 +634,8 @@ class Game {
     // ---- what a chunk holds of the game's, as bytes (server/persist.cpp)
     void write_block_entities(const world::Chunk& c, base::ByteBuf& out) const;
     void write_entities(u64 chunk_key, base::ByteBuf& out);
+    void write_entity(u32 slot, base::ByteBuf& out);
+    bool read_entity(proto::Reader& r, u8 version, const Placed* at, u32& slot);
     void read_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_made_block_entities(world::Chunk& c, std::span<const u8> bytes);
     void read_entities(world::Chunk& c, std::span<const u8> bytes);
@@ -1901,6 +1903,23 @@ class Game {
     // (PortalProcessor.isSamePortal: the Block itself).
     enum class PortalKind : u8 { kNether, kEnd, kGateway };
     void set_inside_portal(u32 row, PortalKind kind, proto::BlockPos pos);
+    // ---- what is no player crosses to another dimension (server/portals.cpp)
+    bool cross_entity(u32 row, u32 dimension, const Arrival& arrival);
+    bool teleport_entity_across(u32 row, u32 dimension, double x, double y, double z, u32 relatives, float yaw, float pitch);
+    void mail_crossers();
+    void take_crossers(std::unique_ptr<Crossers> came);
+    void place_crossers(bool at_once);
+    enum class Found : u8 { kPlaced, kWaits, kBounces };
+    struct Coming {  // what arrives, as far as finding its place asks: its kind's size, and how it stood and moved
+        u32 type = 0;
+        bool player = false;
+        float width = 0, height = 0;
+        double x = 0, y = 0, z = 0, vx = 0, vy = 0, vz = 0;
+        float yaw = 0, pitch = 0;
+    };
+    Found find_place(const Arrival& a, const Coming& who, bool at_once, Placed& out);
+    static bool peek_entity(std::span<const u8> record, Coming& out);
+    bool chunks_here(i32 x0, i32 z0, i32 x1, i32 z1, bool at_once);
     u32 plate_signal_strength(proto::BlockPos pos, const world::BlockInfo& info);
     void plate_check_pressed(proto::BlockPos pos, world::BlockState state, const world::BlockInfo& info, u32 old_signal);
     static world::Aabb tripwire_box(world::BlockState state, proto::BlockPos pos);
@@ -2775,6 +2794,15 @@ class Game {
     std::vector<HubWord> said_log_;
     std::vector<HubWord> for_one_;       // MailKind::kFor, of this loop's mail: said when those who arrived are players
     std::vector<HubWord> owed_;          // ...and what everyone hears, read behind an arrival of this loop's mail
+    // Entities that left for another dimension in this loop, by the owner they go to (mail_crossers), and
+    // those that came and whose place is not known yet (place_crossers).
+    std::unique_ptr<Crossers> crossing_[kOwners];
+    struct CameAcross {
+        Crossers::One one;
+        u8 version = 0;
+    };
+    std::vector<CameAcross> came_across_;
+    base::ByteBuf cross_scratch_;
     std::vector<Departure> departures_;  // who is marked to leave when this loop ends
     std::vector<Departed> departed_;     // who left, until the reactor has said that its connection is the other game's
     // Per reactor: the records that were read at a loop's end, on the way to a Routed, and are other

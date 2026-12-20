@@ -1355,14 +1355,11 @@ struct Game::Commands {
         Text first;
         // "teleportToPos(source, targets, source.getLevel(), ...)": the level is the source's - which under
         // `execute in` is another dimension. The targets are there a loop later
-        // (docs/conventions/dimensions.md); only players cross so far (step 6: entities), and nobody is sent
-        // into a dimension that does not tick - both said in words of our own, before anybody moves.
+        // (docs/conventions/dimensions.md), and nobody is sent into a dimension that does not tick - said in
+        // words of our own, before anybody moves.
         const u32 to = in.source.dimension;
         const bool across = to != g.dimension_;
         if (across) {
-            for (const u32 slot : slots)
-                if (g.ents_.by_slot(slot) >= g.players_.size())
-                    return in.fail(Text::literal("Only players can be sent to another dimension yet"));
             if (g.game_stands(to)) return in.fail(Text::literal("That dimension does not tick: nobody is sent there"));
             if (!spawnable(at[0], at[1], at[2])) return in.fail(tr("commands.teleport.invalidPosition"));
             // TeleportCommand.getRelatives(destination, rotation, sameDimension = false): no part of the place is
@@ -1372,6 +1369,13 @@ struct Game::Commands {
         for (const u32 slot : slots) {
             const u32 row = g.ents_.by_slot(slot);
             if (slot == slots[0]) first = g.display_name(row);
+            if (across && row >= g.players_.size()) {
+                // (What is no player is another entity where it arrives, and the one that was here is gone:
+                // nothing more is done to it - Game::teleport_entity_across.)
+                g.teleport_entity_across(row, to, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
+                                         rotation ? pitch : g.ents_.pitch[row]);
+                continue;
+            }
             if (across) {
                 g.teleport_across(row, to, at[0], at[1], at[2], relatives, rotation ? yaw : g.ents_.yaw[row],
                                   rotation ? pitch : g.ents_.pitch[row]);
