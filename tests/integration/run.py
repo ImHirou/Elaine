@@ -3954,8 +3954,10 @@ def golems_are_built(srv: Server):
     assert all(changes.get((8, y, 6)) == AIR for y in (-60, -59, -58)), changes
     broke = sorted(e[1] for e in a.level_events[events:] if e[0] == 2001)
     assert broke == [(8, -60, 6), (8, -59, 6), (8, -58, 6)], a.level_events[events:]
+    # (Where each is made - `spawned`, as add_entity said - not where it is by now: it falls from there,
+    # and how many ticks of that a client has read when it looks is no business of this scenario's.)
     (golem,) = golems("kSnowGolem")
-    assert golem.pos == (8.5, -59.95, 6.5), golem.pos
+    assert golem.spawned[0] == (8.5, -59.95, 6.5), golem.spawned
     # A pumpkin alone, and one on a single block of snow: nothing.
     put((12, -60, 6), "snow_block")
     assert put((12, -59, 6), "carved_pumpkin").get((12, -60, 6)) is None
@@ -3970,13 +3972,13 @@ def golems_are_built(srv: Server):
     changes = put((8, -58, 10), "jack_o_lantern")
     assert all(changes.get(p) == AIR for p in ((8, -60, 10), (7, -59, 10), (8, -59, 10), (9, -59, 10), (8, -58, 10))), changes
     (golem,) = golems("kIronGolem")
-    assert golem.pos == (8.5, -59.95, 10.5), golem.pos
+    assert golem.spawned[0] == (8.5, -59.95, 10.5), golem.spawned
     # Copper, of any age and waxed or not: a copper golem, where the pumpkin was.
     put((12, -60, 10), "waxed_weathered_copper")
     changes = put((12, -59, 10), "carved_pumpkin")
     assert changes.get((12, -60, 10)) == AIR and changes.get((12, -59, 10)) == AIR, changes
     (golem,) = golems("kCopperGolem")
-    assert golem.pos == (12.5, -58.95, 10.5), golem.pos
+    assert golem.spawned[0] == (12.5, -58.95, 10.5), golem.spawned
     # Lying down: the pattern may be turned any way.
     put((4, -60, 12), "snow_block")
     put((5, -60, 12), "snow_block")
@@ -6982,7 +6984,7 @@ def a_spawner_spawns(srv: Server):
     zombies = of_type(a, "kZombie")
     assert len(zombies) == 1, zombies
     (z,) = zombies.values()
-    assert tuple(z.pos) == (7.5, -60.0, 15.5), z.pos
+    assert tuple(z.spawned[0]) == (7.5, -60.0, 15.5), z.spawned  # (where it was made: it has a mind, and may have gone)
     assert 390 <= int(block_data(srv, (10, -61, 15), "Delay")[:-1]) <= 400  # (waiting: it counts down from 400)
     # One that may see one zombie near makes none: it waits.
     put((10, -61, 17), tag(zombie, "MaxNearbyEntities:1s,"))
@@ -6995,7 +6997,7 @@ def a_spawner_spawns(srv: Server):
     put((12, -61, 9), tag('{id:"minecraft:pig",Pos:[13.5d,-60.0d,9.5d]}'))
     collect(a, ticks=5)
     pigs = of_type(a, "kPig")
-    assert [tuple(p.pos) for p in pigs.values()] == [(13.5, -60.0, 12.5)], pigs
+    assert [tuple(p.spawned[0]) for p in pigs.values()] == [(13.5, -60.0, 12.5)], [p.spawned for p in pigs.values()]
     # An egg on a spawner: its mob is the egg's.
     put((9, -61, 12), "spawner{RequiredPlayerRange:1s}")
     run_command(a, "gamerule minecraft:spawner_blocks_work false")
