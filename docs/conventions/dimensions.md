@@ -1,8 +1,9 @@
-# Dimensions (designed 2026-12-20; steps 1-5 of 9 built)
+# Dimensions (designed 2026-12-20; steps 1-6 of 9 built)
 
 The server has three dimensions - the overworld, the nether, the end: three games, each on a thread of its own,
 beside the hub. **A player crosses** (step 5) - sent by `execute in <dimension> run tp`, or coming back from death
-to a place that is in another dimension - and nothing else does yet: no portal, no entity, no command's reach. A
+to a place that is in another dimension - **and so does an entity, and both by a portal** (step 6: the nether's,
+the end's, an end gateway). A command's reach is still `/teleport`'s alone. A
 player is in the dimension its file says, a newcomer in the one the world's spawn is in, and the nether and the end
 have no terrain of their own - they are what an import brought, over nothing. This file is what the three are built to. Build it in the order of "The order to build it in", and
 keep the file true as the work changes it - the names of things that do not exist yet (a `Traveller` that is an
@@ -287,6 +288,9 @@ is put.
 | nether portal | where it stood, scaled; the entry block's axis; where in the frame it was (`getRelativePortalPosition`) | finds the nearest portal or builds one (`PortalForcer`), then `createDimensionTransition` |
 | end portal | nothing (into the end; out of it a player goes as *respawn* and anything else as *spawn*, to the dimension either names: `EndPortalBlock.getPortalDestination`) | builds the platform under `END_SPAWN_POINT` and puts it there |
 | bounce | where it left | puts it back there |
+| home, home missing | nothing (a player out of the end: its respawn place, in the dimension that names) | `find_respawn_place`; none: on to the game of the world's spawn, as *home missing* |
+| world spawn | nothing (anything else out of the end) | the top of the spawn's column (`adjustSpawnLocation`) |
+| gateway | the gateway's exit | `findExitPosition` about it, in this game's chunks |
 
 - **An arrival that cannot be placed goes back the way it came** (*bounce*): no portal can be built there
   (vanilla: "Unable to create a portal", and the entity never left). An arrival may be sent on (*respawn*).
@@ -334,8 +338,51 @@ is put.
   read, and a portal into a dimension that has not looped for five seconds does nothing, as one whose destination
   is null does nothing in vanilla. (Built: `Game::watch_games`, `game_stands`; a command says so, one that died
   waits and asks again.)
-- Built of the table so far: *saved* (a join), *exact*, *respawn*, *spawn*. `After` is not: what a command says
-  behind an arrival travels as the packets themselves.
+- Built of the table: all of it. `After` is two bits of `Placed` (the portal's sound, the portal's ticket); what
+  a command says behind an arrival travels as the packets themselves.
+
+### By a portal (built, step 6: `server/portals.cpp`; the blocks: `server/portal_blocks.cpp`)
+
+- **`Entity.setAsInsidePortal` and `handlePortal` are `Game::set_inside_portal` and `handle_portals`.** A portal's
+  block tells whoever is in it (`portal_entity_inside`); the process - which portal, where, for how long - is a row
+  of `in_portal_`, and the cooldown the entity's own (`portal_cooldown`: in its saved bytes, in a player's file,
+  in `login` and `respawn`). Players are run before `tick_players` in every loop - a frozen game too, as a
+  player's tick is its connection's - and everything else before `tick_entities`. The three game rules a portal
+  asks are constants (a survival player waits 80 ticks in the nether's, a creative one none, everything may
+  enter), and so is the border (29999984).
+- **Which way, and how it comes, is `go_through_portal`**; the entity leaves marked as any traveller, with an
+  `Arrival` of the portal's kind. An entity goes through the hub as a player does (`MailKind::kCross`,
+  `kCrossed`: `Crossers`, each the bytes a chunk keeps of it and its `Arrival`).
+- **The game it arrives in finds the place** (`Game::find_place`: placed, waits, bounces, goes on). What the
+  place needs of the world is asked for, and the traveller waits *whole* - neither a player nor an entity yet: a
+  player's stays in `arrivals_` (what everyone hears meanwhile is owed to it, a kick or a word of the hub for its
+  connection is held in the `Traveller`), an entity's in `came_across_`. A place that needs blocks *changed* - a new
+  portal, the end's platform - waits until its chunks tick (`chunks_here(..., open)`).
+- **The portal index** is each game's own: `portal_blocks_`, the nether portal blocks of every chunk, kept in
+  `portals.bin` beside the dimension's chunks. `Game::set_block` is its one writer (`portal_block_changed`); a
+  chunk that enters the world is walked once and corrects it (`index_portals`: a server that fell between two
+  writes), and an entry is looked at before it is believed (`find_portal`). It is vanilla's points of interest of
+  one kind, so the search (`PortalForcer.findClosestPortalPosition`) reads no chunk but the one it finds. Of two
+  portal blocks as near and as low, vanilla takes the one its hash sets come to first, this the one of the lower
+  chunk and the older entry.
+- **A new portal** is `PortalForcer.createPortal` read for read (`create_portal`), down to what a vanilla server
+  does not know: a column's height is asked before a block of it is read, and a chunk nothing holds has none
+  (`Level.getHeight`), so the first column of every such chunk is passed by - `Arrival::had` is which of the
+  sixteen chunks were held (`chunk_held`: a player within the view distance, or a portal's ticket) when the
+  traveller came, before any was asked for. `PortalShape.findCollisionFreePosition` is `collision_free_position`.
+- **A portal's ticket** (`PLACE_PORTAL_TICKET`: 300 ticks, three chunks about) is a row of `tickets_`, which
+  `tend_chunks` asks as it asks the players' views.
+- **Out of the end** a player goes as *home*: for the first time by way of the credits (`show_end_credits`:
+  taken out of the level, game event 4, `seen_credits` in its file; its client's `client_command` then is
+  `PlayerList.respawn(player, true, ...)` - `Player::respawn_whole`: everything kept, `respawn` with data kept 1).
+- **A gateway** takes what is in it to its exit, in its own dimension or - never in a vanilla world - another
+  (`go_through_gateway`, `arrive_here` for the same game: `locals_`, placed by the loop as arrivals are).
+- `ServerLevel.globalLevelEvent` (the end portal that opens) is told to the other games' players where each
+  stands: `Tell::kLevelEvent`.
+- **Left out**: a gateway that has no exit yet and stands in the end (it makes one of the end's terrain, which
+  is not generated here); the world border as anything but its default; an import's portals, which the index
+  learns as their chunks are first read (`index_portals`) - until then a portal that leads there builds a new
+  one.
 - **The list of who is online has one order for every game** (built: `Player::listed_ns`, `RosterWord::listed_ns`
   and `kListed`). `PlayerList.players` is in the order they joined; who dies and comes back is taken out and put
   at its end; a change of dimension does not touch it. `/list` and a selector that is not bound to one level
@@ -530,7 +577,7 @@ console (the hub reads the console and hands the line on). `cmd::Source` has the
   commands one acts on a source whose dimension is another - `/teleport` (`Game::reaches_across`), whose player
   targets leave for it with an *exact* arrival (`Game::teleport_across`: `TeleportCommand.getRelatives` of
   another dimension, the angles and the speed worked out where the player still is). Refused in words of our own,
-  before anything moves: every other command there, a target that is no player (step 6), a selector that looks
+  before anything moves: every other command there, a selector that looks
   around a place in the other dimension (who is there is not this game's to say), a dimension that does not
   tick - and the parts of `/execute` that are not here (`as`, `at`, `if`, `store`...), which to a client's eye are
   no command at all.)
@@ -577,6 +624,10 @@ is a game's, and a command a plugin adds is added in each.
 - A map's file names its dimension (built: version 2 of `maps/map_<id>.bin`; a file of before is the overworld's).
   The numbers are the server's (`Shared`), the files each game's own: a game reads the maps of its dimension and
   passes over the others.
+- `portals.bin`, beside each dimension's chunks: where its nether portal blocks are ("By a portal"; version 1,
+  written with the autosave when it changed, read at start; a file that cannot be read is an empty index, and
+  the chunks correct it as they come).
+- A player's file keeps whether it has seen the credits and its portal cooldown (version 13).
 - An import reads the nether's and the end's regions too (built: `import_world` walks the table - each
   dimension's `region/` and `entities/` into its own directory, in its own height; the spawn's dimension from
   `level.dat`. `the_nether_and_the_end_of_a_vanilla_world_are_imported`).
@@ -735,7 +786,7 @@ ticks it, and a thread that ran several games would have to give each its own).
 
 ## The order to build it in
 
-Each step leaves the server whole and the gate green. Steps 1 to 5 are built (2026-12-20); the rest is not.
+Each step leaves the server whole and the gate green. Steps 1 to 6 are built (2026-12-20); the rest is not.
 
 1. **One for each thread**: the patch store and the scratch (`thread_local`), with the inventory benchmarks
    before and after. Nothing else changes.
@@ -765,6 +816,11 @@ Each step leaves the server whole and the gate green. Steps 1 to 5 are built (20
    living, and a death whose last tick falls in the loop of leaving ends where the player arrives - `end_death`,
    from `arrive`. `who_is_dying_is_sent_across`, and the probe's step "to be sent on while it dies".)
 6. **Entities cross**: the portal blocks (`docs/blocks-roadmap.md`, section 12), the portal index, bounce.
+   (Built: "By a portal". A target of `execute in ... run tp` that is no player crosses too -
+   `what_is_no_player_crosses`. Compared with a vanilla server by the portal steps of `command_probe`'s section
+   `dimension` - a new portal on ground nobody is near, back by the one that is there, a golem that has no room
+   in the middle of a portal, the end's platform, the credits and back - and the blocks by `block_probe -k
+   portal`. With what step 8 replaces: a pearl thrown through a gateway.)
 7. **Commands reach across**: find, act, report.
 8. Pearls and `Pull`, a spectator that follows, a map held where it is not drawn.
 9. Measure, and write the numbers here.

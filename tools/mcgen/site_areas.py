@@ -524,6 +524,9 @@ ROADMAP_NOTES = {
 # What was done lately, the newest first: (date, the area of the roadmap it is in, what, the page that tells of it -
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
+    ("2026-12-20", "Blocks", "Portals work: light a frame of obsidian and walk through to the nether - a portal is found or "
+     "built on the other side - fill an end portal's frame with eyes to reach the end and come home by the credits, and "
+     "end gateways send what enters them to their exit. Mobs and items go through too.", "blocks.html"),
     ("2026-12-20", "Commands", "/execute in <dimension> run tp: players can be sent to the nether and the end and back - "
      "each dimension ticks on a thread of its own - and who dies there comes back in the overworld.", "commands.html"),
     ("2026-12-19", "Mobs", "The first mobs that think with a Brain: armadillos roll up when scared, follow spider eyes and "
