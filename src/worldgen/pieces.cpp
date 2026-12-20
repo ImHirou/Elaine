@@ -46,6 +46,7 @@ bool make_start(StartContext& ctx, u32 structure) {
         case st::Type::kJigsaw: return start_jigsaw(ctx, structure, random);
         case st::Type::kMineshaft: return start_mineshaft(ctx, structure, random);
         case st::Type::kStronghold: return start_stronghold(ctx, structure, random);
+        case st::Type::kFortress: return start_fortress(ctx, structure, random);
         case st::Type::kOceanMonument: return start_monument(ctx, structure, random);
         case st::Type::kWoodlandMansion: return start_mansion(ctx, structure, random);
         case st::Type::kIgloo: return start_igloo(ctx, structure, random);
@@ -804,6 +805,21 @@ void place_start(Region& region, FeatureWork& work, FeatureRandom& random, const
             case PieceType::kStrongholdStart:
             case PieceType::kStrongholdStraight:
             case PieceType::kStrongholdStraightStairsDown: place_stronghold(p, piece); break;
+            case PieceType::kNetherFortressBridgeCrossing:
+            case PieceType::kNetherFortressBridgeEndFiller:
+            case PieceType::kNetherFortressBridgeStraight:
+            case PieceType::kNetherFortressCastleCorridorStairs:
+            case PieceType::kNetherFortressCastleCorridorTBalcony:
+            case PieceType::kNetherFortressCastleEntrance:
+            case PieceType::kNetherFortressCastleSmallCorridorCrossing:
+            case PieceType::kNetherFortressCastleSmallCorridorLeftTurn:
+            case PieceType::kNetherFortressCastleSmallCorridor:
+            case PieceType::kNetherFortressCastleSmallCorridorRightTurn:
+            case PieceType::kNetherFortressCastleStalkRoom:
+            case PieceType::kNetherFortressMonsterThrone:
+            case PieceType::kNetherFortressRoomCrossing:
+            case PieceType::kNetherFortressStairsRoom:
+            case PieceType::kNetherFortressStart: place_fortress(p, piece); break;
             default: DCHECK(false); break;
         }
     }
@@ -896,6 +912,21 @@ void write_start_tag(nbt::Writer& w, const Start& start, const u8* base) {
             case PieceType::kStrongholdStart:
             case PieceType::kStrongholdStraight:
             case PieceType::kStrongholdStraightStairsDown: write_stronghold(w, p); break;
+            case PieceType::kNetherFortressBridgeCrossing:
+            case PieceType::kNetherFortressBridgeEndFiller:
+            case PieceType::kNetherFortressBridgeStraight:
+            case PieceType::kNetherFortressCastleCorridorStairs:
+            case PieceType::kNetherFortressCastleCorridorTBalcony:
+            case PieceType::kNetherFortressCastleEntrance:
+            case PieceType::kNetherFortressCastleSmallCorridorCrossing:
+            case PieceType::kNetherFortressCastleSmallCorridorLeftTurn:
+            case PieceType::kNetherFortressCastleSmallCorridor:
+            case PieceType::kNetherFortressCastleSmallCorridorRightTurn:
+            case PieceType::kNetherFortressCastleStalkRoom:
+            case PieceType::kNetherFortressMonsterThrone:
+            case PieceType::kNetherFortressRoomCrossing:
+            case PieceType::kNetherFortressStairsRoom:
+            case PieceType::kNetherFortressStart: write_fortress(w, p); break;
             default: break;
         }
         w.end_compound();

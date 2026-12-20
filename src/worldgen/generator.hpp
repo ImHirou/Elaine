@@ -61,15 +61,15 @@ bool spawn_in_chunk(i32 chunk_x, i32 chunk_z, i32 min_y, i32 height, BlockAt&& b
     for (i32 x = 0; x < 16; ++x) {
         for (i32 z = 0; z < 16; ++z) {
             // ChunkAccess.getHeight of three heightmaps: the highest block that counts for each.
-            const auto height = [&](u8 bit) {
+            const auto highest = [&](u8 bit) {
                 i32 y = top_of_world;
                 while (y >= min_y && !(wg::kHeightmaps[block(x, y, z)] & bit)) --y;
                 return y;
             };
-            const i32 top = height(wg::kMotionBlocking);
+            const i32 top = highest(wg::kMotionBlocking);
             if (top < min_y) continue;
-            const i32 surface = height(wg::kWorldSurface);
-            if (surface <= top && surface > height(wg::kOceanFloor)) continue;
+            const i32 surface = highest(wg::kWorldSurface);
+            if (surface <= top && surface > highest(wg::kOceanFloor)) continue;
             for (i32 y = top + 1; y >= min_y; --y) {
                 const u16 state = y > top_of_world ? world::kAir : block(x, y, z);
                 if (world::flags_of(state) & world::state::kHasFluid) break;

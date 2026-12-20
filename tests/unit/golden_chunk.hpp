@@ -30,11 +30,12 @@ void expect_chunk(In& in, const world::GenChunk& c, const std::string& name,
         return h;
     };
     // WORLDGEN_BLOCKS=<chunk x>:<chunk z>:<file>: the chunk's blocks, as WorldgenFeatures.chunkState writes them
-    // with the same word - to be compared line by line.
+    // with the same word - to be compared line by line. (Here "*:<file>" is every chunk: what a golden covers.)
     if (const char* dump = std::getenv("WORLDGEN_BLOCKS")) {
         const std::string at = std::to_string(c.x) + ":" + std::to_string(c.z) + ":";
-        if (std::string_view(dump).starts_with(at)) {
-            if (std::FILE* file = std::fopen(dump + at.size(), "a")) {
+        const bool all = std::string_view(dump).starts_with("*:");
+        if (all || std::string_view(dump).starts_with(at)) {
+            if (std::FILE* file = std::fopen(dump + (all ? 2 : at.size()), "a")) {
                 std::fputs("chunk\n", file);
                 for (u32 si = 0; si < c.sections_count; ++si)
                     for (u32 b = 0; b < 4096; ++b)

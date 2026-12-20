@@ -338,6 +338,16 @@ final class WorldgenFeatures {
         int entities;
         Stand stand;
 
+        /**
+         * Which level this is: a piglin brute's home is a place in it (PiglinBruteAi.initMemories), saved with the
+         * brute. (The overworld's stand answers as it always has - with nothing: nothing there asks, and its
+         * goldens were written so.)
+         */
+        @Override
+        public net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimension() {
+            return stand == null || stand.dimension() == net.minecraft.world.level.Level.OVERWORLD ? super.dimension() : stand.dimension();
+        }
+
         // What a structure's mobs ask of the level they are made in (Entity.<init>, Mob.finalizeSpawn): answered as
         // a world that has just been made would, and where the answer is a place's, by the region that is decorated.
 

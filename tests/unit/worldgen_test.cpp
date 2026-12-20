@@ -882,12 +882,12 @@ TEST(Worldgen, ChunkOfTerrainHasTheHeightmapsItKeeps) {
     out.chunk.keep = {sizeof imported, imported};
     world::finish_chunk(made, out);
     {
-        const world::KeptData kept = out.chunk.keep;
-        ASSERT_EQ(kept.len, sizeof imported + made.entities.size());
-        EXPECT_EQ(std::memcmp(kept.bytes, imported, 8), 0);  // the version, and the other entries as they were
-        EXPECT_EQ(load_le<u32>(kept.bytes + 8), 3u);         // three entities now
-        EXPECT_EQ(std::memcmp(kept.bytes + 12, imported + 12, 6), 0);
-        EXPECT_EQ(std::memcmp(kept.bytes + 18, made.entities.data(), made.entities.size()), 0);
+        const world::KeptData held = out.chunk.keep;
+        ASSERT_EQ(held.len, sizeof imported + made.entities.size());
+        EXPECT_EQ(std::memcmp(held.bytes, imported, 8), 0);  // the version, and the other entries as they were
+        EXPECT_EQ(load_le<u32>(held.bytes + 8), 3u);         // three entities now
+        EXPECT_EQ(std::memcmp(held.bytes + 12, imported + 12, 6), 0);
+        EXPECT_EQ(std::memcmp(held.bytes + 18, made.entities.data(), made.entities.size()), 0);
         out.chunk.keep = {};  // (the test's own bytes, not the arena's)
     }
     const std::span<const u8> handed_on = out.parts.made_block_entities;

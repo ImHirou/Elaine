@@ -363,6 +363,23 @@ struct Placer {
             }
             return;
         }
+        if (id == "minecraft:piglin") {
+            // Piglin.finalizeSpawn of one that a structure makes - grown, with a weapon in its hand and no
+            // armour, as every piglin of a template is saved (gen_templates.py looks): how long until it
+            // hunts (PiglinAi.initMemories: thirty seconds to two minutes), a piece of golden armour one
+            // time in ten for each of the four, the chance that what it holds and what it then wears is
+            // enchanted - none, in a world that is young - and the mob's own.
+            source.next_int(1801);
+            i32 worn = 0;
+            for (int i = 0; i < 4; ++i) worn += source.next_float() < 0.1f;
+            for (i32 i = 0; i < 1 + worn; ++i) source.next_float();
+            return mob();
+        }
+        if (id == "minecraft:piglin_brute") return mob();  // (its axe and its home are not drawn)
+        if (id == "minecraft:hoglin") {
+            source.next_float();  // Hoglin.finalizeSpawn: a young one, one time in five
+            return mob();
+        }
         trace_unported("finalizeSpawn of the entity (a word of the template tables)", word);
         region.note_unported_shapes(1);
     }

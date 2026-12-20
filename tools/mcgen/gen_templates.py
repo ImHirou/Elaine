@@ -15,6 +15,57 @@ from mcgen import die, vdir
 TAG_KINDS = ["kBlockEntity", "kMarker", "kJigsaw", "kNothing"]
 
 
+def nbt_entries(data: bytes) -> dict:
+    """The entries of a compound as the extractor writes an entity's (binary NBT), for what the generator looks at in
+    one: compounds as dicts, lists as lists, numbers and strings as they are."""
+    at = 0
+
+    def take(fmt: str):
+        nonlocal at
+        value, = struct.unpack_from(">" + fmt, data, at)
+        at += struct.calcsize(">" + fmt)
+        return value
+
+    def text() -> str:
+        nonlocal at
+        n = take("H")
+        at += n
+        return data[at - n:at].decode()
+
+    def value(kind: int):
+        nonlocal at
+        if 1 <= kind <= 6:
+            return take("bhiqfd"[kind - 1])
+        if kind == 7:
+            n = take("i")
+            at += n
+            return list(data[at - n:at])
+        if kind == 8:
+            return text()
+        if kind == 9:
+            of, n = take("b"), take("i")
+            return [value(of) for _ in range(n)]
+        if kind == 10:
+            return compound(False)
+        if kind in (11, 12):
+            return [take("iq"[kind - 11]) for _ in range(take("i"))]
+        die(f"gen_templates: an entity's tag has an entry of kind {kind}")
+
+    def compound(top: bool) -> dict:
+        out = {}
+        while at < len(data):
+            kind = take("b")
+            if kind == 0:
+                return out
+            name = text()
+            out[name] = value(kind)
+        if not top:
+            die("gen_templates: an entity's tag ends in the middle of a compound")
+        return out
+
+    return compound(True)
+
+
 class TemplateBlob:
     """Every structure template of the game as `mcgen.py worldgen` wrote it down (templates.bin: the layout is in
     WorldgenStructures.templates), and of those the ones src/worldgen is given - in the order they are asked for."""
@@ -136,6 +187,12 @@ class TemplateBlob:
                     blocks += struct.pack("<3BxHH", x, y, z, state, tag)
             first_entity = len(entities)
             for e in made["entities"]:
+                if e["id"] == "minecraft:piglin":
+                    # (src/worldgen/template.cpp, finalize: what a piglin draws as it spawns goes by what it holds and wears)
+                    saved = nbt_entries(e["bytes"])
+                    if set(saved.get("equipment", {})) != {"mainhand"} or saved.get("IsBaby"):
+                        die(f"gen_templates: {name} has a piglin that is young, or holds no weapon, or wears something: "
+                            "src/worldgen/template.cpp draws for one that is grown, armed and bare")
                 entities.append((*e["pos"], *e["block"], e["yaw"], e["pitch"], e["block_pos"], e["bonus"], word(e["id"]), len(held), len(e["bytes"])))
                 held += e["bytes"]
             rows.append((name, *made["size"], len(made["palettes"]), first_palette, first_entity, len(made["entities"]), first_tag))

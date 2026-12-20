@@ -361,9 +361,9 @@ void expect_decorations(In& in, NoiseGenerator& generator, std::vector<u32>* wro
                     ASSERT_EQ(t.next, next) << placed << " in chunk " << cx << ", " << cz << ": its source afterwards";
                     if (wrote && t.writes != kFnv) {
                         const ft::Placed& row = ft::kPlaced[ft::kStepPlaced[first[step] + index]];
-                        const auto type = static_cast<usize>(ft::kFeatures[row.feature].type);
-                        if (wrote->size() <= type) wrote->resize(type + 1);
-                        ++(*wrote)[type];
+                        const auto placed_type = static_cast<usize>(ft::kFeatures[row.feature].type);
+                        if (wrote->size() <= placed_type) wrote->resize(placed_type + 1);
+                        ++(*wrote)[placed_type];
                     }
                 }
                 EXPECT_TRUE(sixteen[(cx - x0) + (cz - z0) * 4]->decorated);

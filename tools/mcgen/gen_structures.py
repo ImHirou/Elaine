@@ -44,7 +44,7 @@ SPREADS = {"linear": "kLinear", "triangular": "kTriangular"}
 PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid", "desert_pyramid", "mineshaft", "mineshaft_mesa",
                                "igloo", "shipwreck", "shipwreck_beached", "ocean_ruin_cold", "ocean_ruin_warm",
                                "ruined_portal", "ruined_portal_desert", "ruined_portal_jungle", "ruined_portal_swamp", "ruined_portal_mountain",
-                               "ruined_portal_ocean", "ruined_portal_nether", "nether_fossil",
+                               "ruined_portal_ocean", "ruined_portal_nether", "nether_fossil", "fortress", "bastion_remnant",
                                "trail_ruins", "ancient_city", "trial_chambers", "pillager_outpost",
                                "village_plains", "village_desert", "village_savanna", "village_snowy", "village_taiga", "stronghold", "monument", "mansion",
                                *(f"abandoned_camp_{biome}" for biome in (
@@ -55,7 +55,7 @@ PORTED_STRUCTURES: set[str] = {"buried_treasure", "swamp_hut", "jungle_pyramid",
 # The loot tables the pieces name, by the constant BuiltInLootTables has for each.
 PIECE_LOOT = ["BURIED_TREASURE", "JUNGLE_TEMPLE", "JUNGLE_TEMPLE_DISPENSER", "DESERT_PYRAMID", "DESERT_PYRAMID_ARCHAEOLOGY", "ABANDONED_MINESHAFT",
               "IGLOO_CHEST", "UNDERWATER_RUIN_BIG", "UNDERWATER_RUIN_SMALL", "STRONGHOLD_CORRIDOR", "STRONGHOLD_LIBRARY", "STRONGHOLD_CROSSING",
-              "WOODLAND_MANSION"]
+              "WOODLAND_MANSION", "NETHER_BRIDGE"]
 
 PORTAL_PLACEMENTS = ["on_land_surface", "partly_buried", "on_ocean_floor", "in_mountain", "underground", "in_nether"]   # RuinedPortalPiece.VerticalPlacement
 
@@ -195,6 +195,24 @@ PIECE_STATES = {
     "kCobblestoneStairsFacingWest": "cobblestone_stairs[facing=west]",
     "kSandstoneStairsFacingWest": "sandstone_stairs[facing=west]",
     "kTripwireHookFacingWestAttachedTrue": "tripwire_hook[facing=west,attached=true]",
+    # Nether fortresses: a fence that joins to the sides named - north, south, west, east.
+    "kNetherBricks": "nether_bricks",
+    "kNetherBrickFence": "nether_brick_fence",
+    "kNetherBrickFenceNs": "nether_brick_fence[north=true,south=true]",
+    "kNetherBrickFenceWe": "nether_brick_fence[west=true,east=true]",
+    "kNetherBrickFenceNse": "nether_brick_fence[north=true,south=true,east=true]",
+    "kNetherBrickFenceNsw": "nether_brick_fence[north=true,south=true,west=true]",
+    "kNetherBrickFenceW": "nether_brick_fence[west=true]",
+    "kNetherBrickFenceE": "nether_brick_fence[east=true]",
+    "kNetherBrickFenceNe": "nether_brick_fence[north=true,east=true]",
+    "kNetherBrickFenceNw": "nether_brick_fence[north=true,west=true]",
+    "kNetherBrickFenceSe": "nether_brick_fence[south=true,east=true]",
+    "kNetherBrickFenceSw": "nether_brick_fence[south=true,west=true]",
+    "kNetherBrickStairsNorth": "nether_brick_stairs[facing=north]",
+    "kNetherBrickStairsSouth": "nether_brick_stairs[facing=south]",
+    "kNetherBrickStairsEast": "nether_brick_stairs[facing=east]",
+    "kNetherBrickStairsWest": "nether_brick_stairs[facing=west]",
+    "kNetherWart": "nether_wart",
     # Mineshafts (MineshaftStructure.Type: the wood of a kind).
     "kCaveAir": "cave_air",
     "kCobweb": "cobweb",

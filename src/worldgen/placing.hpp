@@ -312,6 +312,14 @@ bool start_stronghold(StartContext& ctx, u32 structure, StartRandom& random);
 void place_stronghold(Placing& p, const Piece& piece);
 void write_stronghold(nbt::Writer& w, const Piece& piece);
 
+// ---------------------------------------------------------------------------- fortress.cpp
+
+// NetherFortressStructure.findGenerationPoint, and the start it comes to.
+bool start_fortress(StartContext& ctx, u32 structure, StartRandom& random);
+// postProcess of a fortress's piece, and its addAdditionalSaveData.
+void place_fortress(Placing& p, const Piece& piece);
+void write_fortress(nbt::Writer& w, const Piece& piece);
+
 // ---------------------------------------------------------------------------- monument.cpp
 
 // OceanMonumentStructure.findGenerationPoint, and the start it comes to.
