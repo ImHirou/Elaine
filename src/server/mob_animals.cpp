@@ -738,6 +738,7 @@ bool Game::has_own_tag(u32 row) const {
         const NeutralOwn& n = own<EndermanOwn>(*m, mobs::kClassEnderman).anger;
         return n.anger_end != -1 || n.has_angry_at;
     }
+    if (m && is_a(*m, mobs::kClassEndermite) && own<EndermiteOwn>(*m, mobs::kClassEndermite).life != 0) return true;  // Lifetime
     // (A husk's tracker - InWaterTime, DrownedConversionTime - and a skeleton's are always written: write_monster_tag.)
     // (...and an armadillo's scute_time; and what a brain keeps of its memories.)
     return m && ((m->bits & ai::kInLove) ||

@@ -1180,9 +1180,13 @@ class Game {
         i32 anger_time = 0;
         Uuid angry_at{};
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
+        i32 lifetime = 0;  // Endermite's `Lifetime`
     };
     void monster_loaded(u32 row, const MonsterTag& tag);
     void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
+    // ---- an endermite (server/mob_mites.cpp)
+    void mite_tick(u32 row, ai::Mind& mind);
+    void endermite_ages(u32 slot, u32 row, ai::Mind& mind);
     void set_mob_item(u32 row, u32 slot, ItemStack stack);
     phys::Kind kind_of(u32 slot, u32 row) const;
     // How many there are of each entity type in the two grids the living are found in: whom nobody is after is
@@ -1655,6 +1659,7 @@ class Game {
         i32 anger_time = 0;
         Uuid angry_at{};
         bool has_anger_end = false, has_anger_time = false, has_angry_at = false;
+        i32 lifetime = 0;  // Endermite's `Lifetime` (readAdditionalSaveData: "getIntOr("Lifetime", 0)")
         bool has_love_cause = false, has_egg_time = false;
         Uuid love_cause{};
         std::vector<TagAttribute> attributes;  // `attributes`

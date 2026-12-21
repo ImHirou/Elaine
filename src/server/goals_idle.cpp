@@ -6,6 +6,7 @@
 //   WaterAvoidingRandomStrollGoal     now and then it walks somewhere (RandomStrollGoal), on land
 //   LookAtPlayerGoal                  now and then it looks at a player who is near
 //   RandomLookAroundGoal              ...or just about
+//   ClimbOnTopOfPowderSnowGoal        what walks on powder snow and is in it jumps until it is on top
 // and the table of every kind (kGoalOps). docs/conventions/mob-ai.md has the rules: a draw is made in the
 // form vanilla makes it and as often, and where in a function it is made is vanilla's place.
 #include <cmath>
@@ -311,6 +312,24 @@ void Goals::look_around_tick(T& t, const Row&, void* state) {
     ai::set_look_at(t.mind, t.self, t.self.x + s.rel_x, t.self.eye_y(), t.self.z + s.rel_z);
 }
 
+// ---------------------------------------------------------------------------- ClimbOnTopOfPowderSnowGoal
+
+// "(mob.wasInPowderSnow || mob.isInPowderSnow) && mob.is(EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS)", and above it
+// "aboveBlockState.is(Blocks.POWDER_SNOW) || aboveBlockState.getCollisionShape(level, above) == Shapes.empty()" (the
+// bytecode's "!= Shapes.empty()" goes to the `false`): it is in it, and over its head is more of it or nothing it
+// would knock it against - it jumps on until it is out of it.
+bool Goals::climb_snow_can_use(T& t, const Row&, void*) {
+    const phys::Body& body = t.g.movers_[t.slot].body;
+    if (!(body.was_in_powder_snow || body.in_powder_snow) || !phys::living_kind(t.mind.type).snow_walker) return false;
+    const i32 x = floor_i(t.self.x), y = floor_i(t.self.y) + 1, z = floor_i(t.self.z);  // "blockPosition().above()"
+    const world::BlockState above = t.g.world_.block(x, y, z);
+    if (world::block_of(above) == world::block_of(gen::block::kPowderSnow)) return true;
+    double top;
+    return !ai::collision_top(t.g.world_, x, y, z, above, top);
+}
+
+void Goals::climb_snow_tick(T& t, const Row&, void*) { ai::jump(t.mind); }  // "mob.getJumpControl().jump()"
+
 // ---------------------------------------------------------------------------- every kind
 
 const GoalOps kGoalOps[mobs::kGoalKinds] = {
@@ -391,6 +410,8 @@ const GoalOps kGoalOps[mobs::kGoalKinds] = {
     /* kGoalSpearUse */ {},
     /* kGoalMoveThroughVillage */ {},
     /* kGoalZombieAttackTurtleEgg */ {},
+    // (an endermite's and a silverfish's)
+    /* kGoalClimbOnTopOfPowderSnow */ {Goals::climb_snow_can_use, nullptr, nullptr, nullptr, Goals::climb_snow_tick, 0, nullptr},
 };
 static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt == 2 &&
               mobs::kGoalWaterAvoidingRandomStroll == 3 && mobs::kGoalLookAtPlayer == 4 && mobs::kGoalRandomLookAround == 5 &&
@@ -402,6 +423,7 @@ static_assert(mobs::kGoalFloat == 0 && mobs::kGoalPanic == 1 && mobs::kGoalTempt
               mobs::kGoalFleeSun == 21 && mobs::kGoalEndermanFreezeWhenLookedAt == 22 && mobs::kGoalEndermanLeaveBlock == 23 &&
               mobs::kGoalEndermanTakeBlock == 24 && mobs::kGoalEndermanLookForPlayer == 25 &&
               mobs::kGoalResetUniversalAngerTarget == 26 && mobs::kGoalSpearUse == 27 && mobs::kGoalMoveThroughVillage == 28 &&
-              mobs::kGoalZombieAttackTurtleEgg == 29 && mobs::kGoalKinds == 30);
+              mobs::kGoalZombieAttackTurtleEgg == 29);
+static_assert(mobs::kGoalClimbOnTopOfPowderSnow == 30 && mobs::kGoalKinds == 31);
 
 }  // namespace server

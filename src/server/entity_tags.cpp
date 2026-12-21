@@ -256,7 +256,7 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         out.has_brain = read_brain_tag(tag, out.memories);
     // A monster's class (server/mob_monsters.cpp): Zombie's "IsBaby" and "CanBreakDoors" - and of a husk its
     // drowningTracker's "InWaterTime" and "DrownedConversionTime" -; Skeleton's tracker; Bogged's "sheared"; Creeper's
-    // "powered", "ignited", "Fuse" and "ExplosionRadius".
+    // "powered", "ignited", "Fuse" and "ExplosionRadius"; Endermite's "Lifetime".
     if (const u8 mob = mobs::kMobOf[type]; mob != mobs::kNoMob && (mobs::kMobs[mob].classes & mobs::kClassMonster)) {
         const u32 classes = mobs::kMobs[mob].classes;
         if (classes & mobs::kClassZombie) {
@@ -288,6 +288,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
             if (flag(tag, "ignited")) c.monster |= cold::kIgnited;
             out.creeper_fuse = static_cast<i16>(number(tag, "Fuse", 30));
             out.creeper_radius = static_cast<u8>(number(tag, "ExplosionRadius", 3));
+        } else if (classes & mobs::kClassEndermite) {  // Endermite.readAdditionalSaveData: "getIntOr("Lifetime", 0)"
+            out.lifetime = number(tag, "Lifetime", 0);
         }
     }
     // ---- the kinds that are something of their own
@@ -456,7 +458,7 @@ void Game::apply_entity_tag(u32 slot, EntityTag&& t) {
                 }
     }
     const MonsterTag monster{t.cold.monster, t.creeper_fuse, t.creeper_radius, t.affliction_time, t.conversion_time, t.anger_end,
-                             t.anger_time,   t.angry_at,     t.has_anger_end,  t.has_anger_time,  t.has_angry_at};
+                             t.anger_time,   t.angry_at,     t.has_anger_end,  t.has_anger_time,  t.has_angry_at,    t.lifetime};
     // What a monster's class reads of its tag (Zombie, Creeper, AbstractSkeleton.readAdditionalSaveData), once the
     // entity is what the tag says.
     const auto of_its_class = [&] {

@@ -191,6 +191,9 @@ GOALS = {
     "SpearUseGoal": {"left_out": "no mob uses a spear yet"},
     "MoveThroughVillageGoal": {"left_out": "villages: there are no points of interest yet"},
     "Zombie$ZombieAttackTurtleEggGoal": {"left_out": "no turtle egg is trampled yet (RemoveBlockGoal)"},
+    # ---- what an endermite and a silverfish do beside the others' (goals_idle.cpp; server/mob_mites.cpp)
+    "ClimbOnTopOfPowderSnowGoal": {"flags": "JUMP", "every_tick": True, "declares": {"canUse", "requiresUpdateEveryTick", "tick"},
+                                   "digest": {"ClimbOnTopOfPowderSnowGoal": "aa28882b876a"}},
 }
 # (A kind that is a row and never runs - an operator is still told of it, goal_selectors - is entered with
 # `left_out` and why in the place of its digest.)
@@ -685,6 +688,30 @@ PORTED_MOBS = {
             "mobInteract": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "left out: footsteps", "getArrow": "ported", "getHardAttackInterval": "ported",
             "getAttackInterval": "ported", "shear": "ported", "spawnShearedMushrooms": "ported", "readyForShearing": "ported",
+        },
+    },
+    # What an ender pearl leaves behind (server/mob_mites.cpp): it lives two minutes unless something keeps it, and its
+    # body is turned the way it is. Its steps are never heard (getMovementEmission: EVENTS) - as no mob's are here.
+    "Endermite": {
+        "class": ENTITY + "monster.Endermite",
+        "ambient": "entity.endermite.ambient",
+        "goals": [
+            ("goal", 1, "FloatGoal", "", {}),
+            ("goal", 1, "ClimbOnTopOfPowderSnowGoal", "this.level()", {}),
+            ("goal", 2, "MeleeAttackGoal", "1, 0", {"speed": 1.0, "follow_unseen": False}),
+            ("goal", 3, "WaterAvoidingRandomStrollGoal", "1", {"speed": 1.0}),
+            ("goal", 7, "LookAtPlayerGoal", "Player.class, 8.0f", {"distance": 8.0}),
+            ("goal", 8, "RandomLookAroundGoal", "", {}),
+            ("target", 1, "HurtByTargetGoal", "new Class[0] .setAlertOthers()", {"alert": True}),
+            ("target", 2, "NearestAttackableTargetGoal", "Player.class, 1", {"target": "Player", "must_see": True}),
+        ],
+        "declares": {
+            "registerGoals": "ported", "createAttributes": "engine", "getMovementEmission": "engine",
+            "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
+            "playStepSound": "engine",      # (never called: what it emits of its steps is no sound)
+            "readAdditionalSaveData": "ported", "addAdditionalSaveData": "ported", "tick": "ported",
+            "setYBodyRot": "ported",        # (nobody that sets an endermite's body calls it: Entity.load, of its own yaw)
+            "aiStep": "ported", "checkEndermiteSpawnRules": "elsewhere",
         },
     },
     # ---- the mobs that have a Brain (gen_brains.BRAINS has it: sensors, activities, behaviours)

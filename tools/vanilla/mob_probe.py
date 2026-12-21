@@ -1662,6 +1662,71 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a parched", {"goals": goals(eid)}))
         # ---- it shoots more slowly, and what it shoots weakens
         out.append(("a parched with a bow that was hurt", shooting("parched")))
+
+        # ================================================================ an endermite
+        begin("creative")
+        eid, tag = summon_even("endermite", sx + 0.5, float(sy), sz + 0.5)
+        lock.run(4)
+        a.absorb()
+        out.append(("an endermite", {"goals": goals(eid), "lifetime": of_tag(tag, "Lifetime")}))
+        # ---- one that B hurt comes and hits
+        begin("survival")
+        eid, tag = summon_even("endermite", sx + 0.5, float(sy), sz + 0.5, HURT)
+        facts = walked(tag, 100, to_the_hit=True)
+        a.absorb()
+        facts["running"] = running(eid)
+        out.append(("an endermite that was hurt", facts))
+        # ---- one that is hit calls the others of its kind
+        begin("survival", at=(4, 0, 4))
+        lock.console(f"fill {at((6, 0, -1))} {at((6, 3, SIZE))} minecraft:stone")
+        (x1, y1, z1), (x2, _, z2) = w((4, 0, 6)), w((9, 0, 6))
+        near, _ = summon_even("endermite", x1 + 0.5, float(y1), z1 + 0.5, STILL)
+        far, _ = summon_even("endermite", x2 + 0.5, float(y1), z2 + 0.5, STILL)
+        lock.run(2)
+        b.c.send("attack", mc.varint(near))
+        b.c.send("punch", b"")
+        lock.sync()
+        lock.run(30)
+        a.absorb()
+        out.append(("an endermite is hit, and another hears of it", {"the one hit": running(near), "the other": running(far)}))
+        # ---- two minutes, and it is gone - unless something keeps it; and one older than that goes in its first tick
+        begin("creative")
+        tag = "mite_lives"
+        lock.console(f'summon minecraft:endermite {sx + 0.5!r} {sy} {sz + 0.5!r} {{Tags:["mp","{tag}"],Lifetime:2390}}')
+        lock.sync()
+        kept, kept_tag = summon_even("endermite", sx + 0.5, float(sy), sz + 3.5, ",Lifetime:2390")
+        old, old_tag = summon_even("endermite", sx + 4.5, float(sy), sz + 0.5, ",Lifetime:2400")
+        ages, kept_ages, old_ages = [], [], []
+        for _ in range(12):
+            lock.run(1)
+            ages.append(of_tag(tag, "Lifetime"))
+            kept_ages.append(of_tag(kept_tag, "Lifetime"))
+            old_ages.append(of_tag(old_tag, "Lifetime"))
+        out.append(("an endermite near the end of its life", {"its age": ages, "one that is kept": kept_ages, "one older": old_ages}))
+        # ---- in powder snow it jumps until it is on top
+        begin("creative")
+        lock.console(f"fill {at((4, 0, 4))} {at((6, 1, 6))} minecraft:powder_snow")
+        px, py, pz = w((5, 0, 5))
+        eid, tag = summon_even("endermite", px + 0.5, float(py), pz + 0.5, STILL)
+        facts = {}
+        for tick in range(1, 31):
+            lock.run(1)
+            st = asked(tag)
+            a.absorb()
+            # (What else runs - a look about, at a player - is drawn.)
+            facts[f"tick {tick}"] = st and (tuple(st["pos"]), tuple(st["vel"]), st["ground"],
+                                            "ClimbOnTopOfPowderSnowGoal" in running(eid))
+        out.append(("an endermite in powder snow", facts))
+        # ---- ...and not with stone over its head
+        begin("creative")
+        lock.console(f"fill {at((4, 0, 4))} {at((6, 0, 6))} minecraft:powder_snow")
+        lock.console(f"fill {at((4, 1, 4))} {at((6, 1, 6))} minecraft:stone")
+        eid, tag = summon_even("endermite", px + 0.5, float(py), pz + 0.5, STILL)
+        lock.run(10)
+        st = asked(tag)
+        a.absorb()
+        out.append(("an endermite in powder snow under stone", {"climbs": started(eid, "ClimbOnTopOfPowderSnowGoal"),
+                                                                "at": st and tuple(st["pos"])}))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out

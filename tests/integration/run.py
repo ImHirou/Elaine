@@ -22055,10 +22055,80 @@ def wither_skeletons_and_the_parched(srv: Server):
 
 
 @test()
+def an_endermite_bites_and_calls_its_kind(srv: Server):
+    """An endermite is after who hurt it, and so is every endermite about that is after nobody yet - one behind a wall
+    too, which would not find her by itself (HurtByTargetGoal, setAlertOthers): it comes and bites, two points on
+    normal. An operator is told its goals as Endermite.registerGoals adds them."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    wall = math.floor(x) + 3
+    run_command(a, f"fill {wall} -60 {math.floor(z) - 4} {wall} -57 {math.floor(z) + 4} stone")
+    behind = _mob(a, "kEndermite", f"summon endermite {x + 6} {y} {z} {{{NO_SPEED}}}")
+    step_game(a, 3)
+    told = a.debug_values[(behind.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
+    assert [(priority, name) for priority, _, name in told] == [
+        (1, "FloatGoal"), (1, "ClimbOnTopOfPowderSnowGoal"), (2, "MeleeAttackGoal"), (3, "WaterAvoidingRandomStrollGoal"),
+        (7, "LookAtPlayerGoal"), (8, "RandomLookAroundGoal")], told
+    change_mode(a, "gamemode survival")
+    step_game(a, 40)
+    assert "MeleeAttackGoal" not in _running(a, behind), _running(a, behind)     # (it sees nobody)
+    _mob(a, "kEndermite", f"summon endermite {x - 5} {y} {z} {{{_hurt_by('Alice')}}}")
+    called = False
+    had = a.health
+    for _ in range(80):
+        step_game(a, 1)
+        called = called or "MeleeAttackGoal" in _running(a, behind)
+        if a.health < had:
+            break
+    assert called and a.health == had - 2.0, (called, a.health, had)
+
+
+@test()
+def an_endermite_lives_two_minutes(srv: Server):
+    """An endermite lives 2400 ticks of its own and is gone - not dead: nothing is heard of it (Endermite.aiStep,
+    `Lifetime`). One that something keeps (PersistenceRequired - a name tag) does not count, and one that a tag says
+    is as old as that goes in its first tick, kept or not."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    mite = _mob(a, "kEndermite", f'summon endermite {x + 4} {y} {z} {{{NO_SPEED},Lifetime:2390,Tags:["m"]}}')
+    kept = _mob(a, "kEndermite", f'summon endermite {x + 4} {y} {z + 3} {{{NO_SPEED},Lifetime:2390,PersistenceRequired:1b,Tags:["k"]}}')
+    old = _mob(a, "kEndermite", f"summon endermite {x + 4} {y} {z - 3} {{{NO_SPEED},Lifetime:2400,PersistenceRequired:1b}}")
+    a.sounds.clear()
+    step_game(a, 1)
+    assert old.id not in of_type(a, "kEndermite")
+    step_game(a, 8)
+    assert mite.id in of_type(a, "kEndermite") and _entity_tag(a, "@e[tag=m,limit=1]", "Lifetime") == "2399"
+    step_game(a, 1)
+    assert mite.id not in of_type(a, "kEndermite") and kept.id in of_type(a, "kEndermite")
+    assert _entity_tag(a, "@e[tag=k,limit=1]", "Lifetime") == "2390"
+    assert not [s for s in a.sounds if math.dist(s[2], mite.pos) < 2], a.sounds    # (no cry of one that dies)
+
+
+@test()
+def an_endermite_climbs_out_of_powder_snow(srv: Server):
+    """What walks on powder snow jumps in it until it is on top (ClimbOnTopOfPowderSnowGoal) - and not with a block
+    over its head that it would knock against."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    bx, bz = math.floor(x) + 4, math.floor(z)
+    run_command(a, f"fill {bx} -60 {bz} {bx} -59 {bz} powder_snow")
+    run_command(a, f"setblock {bx + 3} -60 {bz} powder_snow")
+    run_command(a, f"setblock {bx + 3} -59 {bz} stone")
+    up = _mob(a, "kEndermite", f'summon endermite {bx + 0.5} -60 {bz + 0.5} {{{NO_SPEED},PersistenceRequired:1b,Tags:["u"]}}')
+    under = _mob(a, "kEndermite", f'summon endermite {bx + 3.5} -60 {bz + 0.5} {{{NO_SPEED},PersistenceRequired:1b,Tags:["s"]}}')
+    climbed = set()
+    for _ in range(25):
+        step_game(a, 1)
+        climbed |= {e.id for e in (up, under) if "ClimbOnTopOfPowderSnowGoal" in _running(a, e)}
+    assert climbed == {up.id}, climbed
+    assert _entity_tag(a, "@e[tag=u,limit=1]", "Pos[1]") == "-58.0d" and _entity_tag(a, "@e[tag=s,limit=1]", "Pos[1]") == "-60.0d"
+
+
+@test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
     charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a
-    skeleton a stray, a bogged that was shorn."""
+    skeleton a stray, a bogged that was shorn, how long an endermite has lived."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -22086,6 +22156,8 @@ def monsters_are_kept():
         # after its first tick, here as in vanilla -; a bogged that was shorn.
         run_command(a, f'summon skeleton {hx + 5.5} -60 {hz + 1.5} {{NoAI:1b,PersistenceRequired:1b,StrayConversionTime:6000,Tags:["f"]}}')
         run_command(a, f'summon bogged {x - 3} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b,sheared:1b,Tags:["g"]}}')
+        # ...an endermite that has lived a while (and lives on: nothing keeps it).
+        run_command(a, f'summon endermite {x - 3} {y} {z - 3} {{{NO_SPEED},Lifetime:100,Tags:["m"]}}')
         step_game(a, 5)
         assert srv.stop() == 0, srv.read_log()
         os.unlink(srv.log.name)
@@ -22118,6 +22190,7 @@ def monsters_are_kept():
         (bogged,) = of_type(c, "kBogged").values()
         assert bogged.data[mc.BOGGED_DATA["kSheared"]] == (mc.SERIALIZER["kBoolean"], True), bogged.data
         assert _entity_tag(c, "@e[tag=g,limit=1]", "sheared") == "1b"
+        assert int(_entity_tag(c, "@e[tag=m,limit=1]", "Lifetime")) >= 105     # (and on: its chunk ticked before she froze it)
         step_game(c, 3)
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told

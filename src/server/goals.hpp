@@ -154,6 +154,9 @@ struct TargetState {
     i32 unseen_ticks;  // unseenTicks
     i32 timestamp;     // HurtByTargetGoal.timestamp: the hit it last answered
 };
+struct EndermiteOwn {  // Endermite
+    i32 life;          // life (`Lifetime`): the ticks it has lived while nothing kept it; at 2400 it is gone
+};
 struct OwnState {
     u32 cls;  // gen::mobs::kClass*
     u16 size;
@@ -163,7 +166,7 @@ inline constexpr OwnState kOwnStates[] = {
     {mobs::kClassChicken, sizeof(ChickenOwn)},     {mobs::kClassZombie, sizeof(ConversionOwn)},
     {mobs::kClassCreeper, sizeof(CreeperOwn)},     {mobs::kClassAbstractSkeleton, sizeof(SkeletonOwn)},
     {mobs::kClassSkeleton, sizeof(ConversionOwn)}, {mobs::kClassArmadillo, sizeof(ArmadilloOwn)},
-    {mobs::kClassEnderman, sizeof(EndermanOwn)}};
+    {mobs::kClassEnderman, sizeof(EndermanOwn)},   {mobs::kClassEndermite, sizeof(EndermiteOwn)}};
 // Where a class's state is behind a mind of a type of these classes; with no class: where its Brain is, if its
 // class makes one, and behind that the rows' states (Layout: server/mobs.cpp).
 constexpr u32 own_offset(u32 classes, u32 cls = 0) {
@@ -302,6 +305,9 @@ struct Goals {
     static bool reset_anger_can_use(T& t, const Row& row, void* state);
     static bool anger_inducing(const T& t, u32 pi);
     static const u16 kFreezeState, kLookForPlayerState;
+    // ---- goals_idle.cpp: what an endermite and a silverfish do beside the others
+    static bool climb_snow_can_use(T& t, const Row& row, void* state);
+    static void climb_snow_tick(T& t, const Row& row, void* state);
 };
 
 }  // namespace server
