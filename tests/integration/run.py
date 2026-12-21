@@ -21900,7 +21900,9 @@ def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
     - faster by 0.05, heard to be angry (two times as loud, higher by 1.8) - and so is one of its kind beside it, but
     not one twelve blocks above (HurtByTargetGoal.setAlertOthers: ten up and down). Nobody sleeps with one that is angry
     at her near; given everything, she is let be, and may. Anger from its tag runs out, and so does the speed. Made
-    with nothing said, it holds a golden weapon."""
+    with nothing said, it holds a golden weapon. One that comes when another is after her already is called by it
+    four to six seconds after that one had her for its target (maybeAlertOthers). (That she may sleep beside one that
+    is not angry is the refusal: it held before the piglin thought, too.)"""
     a = monster_start(srv)
     x, y, z = SPAWN
     fx, fy, fz = math.floor(x), math.floor(y), math.floor(z)
@@ -21964,8 +21966,10 @@ def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
     assert _entity_tag(a, "@e[tag=h,limit=1]", "anger_end_time") != "-1L"
     assert speed("h") == 0.05
     step_game(a, 24)    # (it is first heard to be angry within twenty ticks of having her for its target)
-    heard = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityZombifiedPiglinAngry"]]
-    assert heard and all(v == 2.0 and 1.43 < p < 2.17 for *_, v, p in heard), a.sounds[sounds:]
+    # playAngerSound: once for each that became angry, twice as loud and higher by 1.8. (Its ambient sound is the same
+    # event while it is angry, at its own volume and pitch - getAmbientSound -, heard when a draw says: let be.)
+    heard = [s for s in a.sounds[sounds:] if s[0] == mc.SOUND["kEntityZombifiedPiglinAngry"] and s[3] == 2.0]
+    assert len(heard) == 2 and all(1.43 < p < 2.17 for *_, p in heard), a.sounds[sounds:]
     assert angry_at("f") is None
     # With them about she may not sleep; given everything, she is let be by all of them, as fast as they were.
     mark = len(a.chat)
@@ -21997,6 +22001,25 @@ def a_zombified_piglin_is_angered_and_calls_its_kind(srv: Server):
     assert held in ('"minecraft:golden_sword"', '"minecraft:golden_spear"'), held
     base = run_command(a, "attribute @e[type=zombified_piglin,limit=1] minecraft:attack_damage base get")["said"][0]
     assert float(base["with"][-1]) == 5.0, base
+    # ...and with no tag it was loaded from one all the same (SummonCommand.createEntity): angry until -1, not 0.
+    assert _entity_tag(a, "@e[type=zombified_piglin,limit=1]", "anger_end_time") == "-1L"
+    run_command(a, "kill @e[type=zombified_piglin]")
+    step_game(a, 22)
+
+    # One that comes later: called by the one she hurt when that one's alert is due - eighty to a hundred and twenty
+    # ticks after it had her for its target -, waited for tick by tick.
+    change_mode(a, "gamemode survival")
+    _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 3} {y} {z} {{{NO_SPEED},{_hurt_by("Alice")},Tags:["h2"]}}')
+    step_game(a, 3)
+    assert angry_at("h2") == alice
+    _mob(a, "kZombifiedPiglin", f'summon zombified_piglin {x + 3} {y} {z + 2} {{{NO_SPEED},Tags:["l"]}}')
+    called = None
+    for tick in range(4, 130):
+        step_game(a, 1)
+        if angry_at("l") == alice:
+            called = tick
+            break
+    assert called is not None and 80 <= called <= 124, called
 
 
 @test()

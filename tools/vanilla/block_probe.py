@@ -3166,6 +3166,18 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
              action=lambda: setblock(at(5, 0, 2), spawner(zombie(7, 1, 2), rules=",custom_spawn_rules:{block_light_limit:[5,6]}")))
         step("a spawner that wants a player within one block: it does nothing", ticks=6, shown=True,
              action=lambda: setblock(at(1, 0, 1), spawner(zombie(7, 1, 5), "RequiredPlayerRange:1s,")))
+        # (A zombified piglin's rule - checkZombifiedPiglinSpawnRules: not in peace, nor on a nether wart block - in the
+        # dark of a box, for a monster is not made in the light. Its tag names its place, so finalizeSpawn is not run:
+        # it holds nothing that a draw gave it.)
+        piglin = lambda dx, dz: '{id:"minecraft:zombified_piglin",' + put(dx, 1, dz) + "}"  # noqa: E731
+        step("a closed box of stone, its floor a nether wart block", ticks=4,
+             action=lambda: (fill(at(-1, 0, 6), at(1, 3, 8), "minecraft:stone hollow"), lock.sync(),
+                             setblock(at(0, 0, 7), "minecraft:nether_wart_block")))
+        step("a spawner of zombified piglins that puts its piglin in the box: none, a try every tick", ticks=6, shown=True,
+             action=lambda: setblock(at(2, 0, 7), spawner(piglin(0, 7))))
+        step("...the floor stone again: one", ticks=6, shown=True, action=lambda: setblock(at(0, 0, 7), "minecraft:stone"))
+        step("a spawner of zombified piglins that puts its piglin in the light: none", ticks=6, shown=True,
+             action=lambda: setblock(at(3, 0, 8), spawner(piglin(5, 8))))
         step("spawner_blocks_work false: B's pig egg on it is refused", ticks=3, said=True,
              action=lambda: (console("gamerule minecraft:spawner_blocks_work false"), lock.sync(), b.select(0),
                              b.use(at(1, 0, 1), face=1)))
@@ -3176,7 +3188,8 @@ def record(port: int, out_path: str, name_a: str, name_b: str, random_ticks, con
                              b.use(at(2, 0, 1), face=1)))
         step("the console clears the place", ticks=6, loose=True,
              action=lambda: (fill(at(-1, 1, 0), at(7, 4, 8), "minecraft:air"), fill(at(-1, 0, 0), at(7, 0, 8), "minecraft:grass_block"),
-                             console("kill @e[type=minecraft:zombie]"), console("kill @e[type=minecraft:pig]")))
+                             console("kill @e[type=minecraft:zombie]"), console("kill @e[type=minecraft:pig]"),
+                             console("kill @e[type=minecraft:zombified_piglin]")))
         speed(rest_speed)
 
     # ---- the portals as blocks (server/blocks/portal_blocks.cpp): a fire in a frame of obsidian, the frame broken, a portal a

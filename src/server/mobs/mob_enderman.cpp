@@ -105,7 +105,8 @@ static_assert(offsetof(LookForPlayerState, base) == 0);
 
 // ---------------------------------------------------------------------------- NeutralMob
 
-// The two classes that implement it: an enderman, a zombified piglin (mob_zombified_piglin.cpp).
+// The classes that implement it, of those that think here: an enderman, a zombified piglin (mob_zombified_piglin.cpp).
+// (The jar's others - Bee, IronGolem, PolarBear, Wolf - are a line each here when they think.)
 NeutralOwn* Game::neutral_of(ai::Mind& m) {
     if (is_a(m, mobs::kClassEnderman)) return &own<EndermanOwn>(m, mobs::kClassEnderman).anger;
     if (is_a(m, mobs::kClassZombifiedPiglin)) return &own<ZombifiedPiglinOwn>(m, mobs::kClassZombifiedPiglin).anger;
@@ -119,10 +120,12 @@ const NeutralOwn* Game::neutral_of(const ai::Mind& m) const {
 // isAngryAtAllPlayers(level)) return true; return persistentAngerTarget != null && persistentAngerTarget.matches(entity)"
 // - isAngryAtAllPlayers asks the rule universal_anger, which is off. (Not whether it is angry still: whom it was
 // last angry at.)
+// (Whom it is angry at is asked first, can_attack after: the answer is the same, and the cheap test is the one that
+// fails for nearly everybody a target goal asks of.)
 bool Game::angry_at(u32 row, const ai::Mind& m, u32 target) const {
     const NeutralOwn* n = neutral_of(m);
-    if (!n || !can_attack(row, target)) return false;
-    return n->has_angry_at && ents_.uuid[target] == n->angry_at;
+    if (!n || !n->has_angry_at || ents_.uuid[target] != n->angry_at) return false;
+    return can_attack(row, target);
 }
 
 // NeutralMob.isAngry: "endTime > 0 && endTime - level().getGameTime() > 0" (an end from a tag is above nought before
@@ -659,6 +662,25 @@ void Game::anger_loaded(u32 row, ai::Mind& m, const MonsterTag& tag) {
             if (ents_.uuid[other] == tag.angry_at && other != row && living(other)) whom = other;
     if (whom != kNone) n.angry_row = ents_.handle(whom);
     set_target(row, m, whom);
+}
+
+// NeutralMob's persistentAngerEndTime is 0 where it starts (the field has no initializer): what a mob is that no tag
+// was loaded into - a natural spawn, a birth -, and what an egg's mob keeps (TypedEntityData.loadInto saves the fresh
+// entity, "anger_end_time" 0 with it, and loads that back: neutral_egg_tag). One that /summon makes with no tag was
+// loaded from one all the same (SummonCommand.createEntity: loadEntityRecursive of {id}), and a tag without the key
+// reads as -1 (readPersistentAngerSaveData): this. A type that is no neutral one is not changed.
+void Game::loaded_without_tag(u32 slot) {
+    const u32 row = ents_.by_slot(slot);
+    ai::Mind* m = mind_of(slot);
+    if (row == kNone || !m || !neutral_of(*m)) return;
+    anger_loaded(row, *m, MonsterTag{});
+}
+
+// Of an egg's tag, "what the new entity would save" that read_entity_tag would not take as said (spawn_eggs.cpp): a
+// neutral type's "anger_end_time" of 0 - read as -1 where it is not there.
+bool Game::neutral_type(u32 type) {
+    const u8 mob = mobs::kMobOf[type];
+    return mob != mobs::kNoMob && (mobs::kMobs[mob].classes & (mobs::kClassEnderman | mobs::kClassZombifiedPiglin)) != 0;
 }
 
 }  // namespace server

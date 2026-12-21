@@ -1770,7 +1770,8 @@ struct Game::Commands {
         }
         if (g.ents_.full()) return in.fail(tr("commands.summon.failed"));
         const u32 slot = g.summon(type, at[0], at[1], at[2]);
-        g.finalize_spawn(slot);  // SummonCommand.createEntity: Mob.finalizeSpawn, for one that no tag describes
+        g.loaded_without_tag(slot);  // (SummonCommand.createEntity loads {id} all the same)
+        g.finalize_spawn(slot);      // SummonCommand.createEntity: Mob.finalizeSpawn, for one that no tag describes
         in.success(tr("commands.summon.success").arg(g.display_name(g.ents_.by_slot(slot))));
         return 1;
     }

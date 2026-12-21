@@ -158,7 +158,8 @@ MOBS_PART = {
     "silverfish": "Bites and calls its kind; hurt, it wakes what is infested about it, and with nothing to do it goes into stone.",
     "shulker": "Sits on a block's face and never moves; opens to shoot bullets that home in and leave their target floating, hides in its shell, teleports when it is hurt or cannot stay, and becomes two when a bullet hits it open. Is not solid to the server yet, and defends no team.",
     "zombified_piglin": "Lets you be until you hit it - then it and its kind about it come for you, angry for twenty to "
-                        "forty seconds; carries a golden sword. Does not pick things up, use its spear or come out of a portal yet.",
+                        "forty seconds; carries a golden sword; spawners make it. Does not pick things up, use its spear, come out "
+                        "of a portal or spawn by itself in the nether yet.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
 }
 

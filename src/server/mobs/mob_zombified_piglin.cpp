@@ -13,7 +13,9 @@
 //   * what one made with a golden spear does with it (SpearUseGoal: a row that never runs);
 //   * the enchantment Mob.populateDefaultEquipmentEnchantments may put on what it is made holding: the draw that
 //     decides it is made, the enchantment is not;
-//   * Zombie's reinforcements (hurtServer: its chance is nought, and on hard a draw is made against it - not here);
+//   * Zombie's reinforcements (hurtServer, on hard: a draw against its chance - not here). Its base chance is nought
+//     (randomizeReinforcementsChance), but a leader's bonus (Zombie.handleAttributes: "nextFloat() < special * 0.05f",
+//     leader_zombie_bonus of 0.5 to 0.75) is put on it as on a zombie (zombie_attributes) - a chance nothing asks yet;
 //   * what it picks up (wantsToPickUp), a pig struck by lightning (no lightning), a portal that makes one
 //     (NetherPortalBlock.randomTick: portal_blocks.cpp);
 //   * the game rule universal_anger: as it is made, off (ResetUniversalAngerTargetGoal never runs).

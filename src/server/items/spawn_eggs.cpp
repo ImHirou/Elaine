@@ -117,6 +117,9 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         const item::Patches::Found custom = item::effective(held, item::component::kCustomData);
         if (custom.state == item::Patches::State::kSet && !custom.value.empty())
             w.put_raw("data", nbt::kCompound, custom.value.subspan(1));
+        // (NeutralMob.addPersistentAngerSaveData of a fresh one: 0, which read_entity_tag would read as -1 where it
+        // is not said - Game::loaded_without_tag.)
+        if (neutral_type(type)) w.put_long("anger_end_time", 0);
         w.end_compound();
     }
     nbt::Doc base_doc, egg_doc, merged_doc;

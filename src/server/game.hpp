@@ -1198,6 +1198,8 @@ class Game {
     void monster_loaded(u32 row, const MonsterTag& tag);
     void enderman_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
     void anger_loaded(u32 row, ai::Mind& mind, const MonsterTag& tag);
+    void loaded_without_tag(u32 slot);
+    static bool neutral_type(u32 type);
     // ---- a shulker, and what it shoots (server/mobs/mob_shulker.cpp)
     static world::Aabb shulker_progress_box(u32 dir, float from, float to, const double at[3]);
     world::Aabb shulker_box(u32 row) const;

@@ -1679,6 +1679,7 @@ inline constexpr unsigned char kOptFollowUnseen = 16; // MeleeAttackGoal.followi
 inline constexpr unsigned char kSelectBabyOnLand = 32; // Turtle.BABY_ON_LAND_SELECTOR: "e.isBaby() && !e.isInWater()"
 inline constexpr unsigned char kSelectNotScared = 64;  // Spider's of an armadillo: "!armadillo.isScared()"
 inline constexpr unsigned char kSelectAngryAt = 128;   // a neutral mob's "this::isAngryAt" (Game::angry_at)
+// (That is the last bit of the u8 opts: a ninth option or selector widens GoalRow::opts first.)
 // A goal of a mob type: GoalSelector.addGoal(priority, new <name>(mob, ...)), with what its constructor was given, by
 // kind. `speed`: the speed modifier - a double, as the classes have it (PanicGoal, TemptGoal,
 // WaterAvoidingRandomStrollGoal, BreedGoal, FollowParentGoal, MeleeAttackGoal, FleeSunGoal, RangedBowAttackGoal; of an

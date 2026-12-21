@@ -1153,8 +1153,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             eid, tag = summon_even("zombified_piglin", sx + 0.5, float(sy), sz + 0.5, STILL)
             lock.run(4)
             a.absorb()
-            out.append(("a zombified piglin", {"goals": goals(eid), "running": running(eid), "tag": kept(tag),
-                                               "holds": of_tag(tag, "equipment.mainhand.id")}))
+            # (Not which goals run, nor the id it holds: the look goals begin on a draw, and so does a spear.)
+            out.append(("a zombified piglin", {"goals": goals(eid), "attacks": "ZombieAttackGoal" in running(eid),
+                                               "tag": kept(tag),
+                                               "holds anything": of_tag(tag, "equipment.mainhand.id") is not None}))
             # ---- made with nothing said (finalizeSpawn): a golden sword - one time in twenty a golden spear -, a hit of
             # five, and no chance of reinforcements
             begin("creative")
@@ -1173,7 +1175,26 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                                                                               "minecraft:golden_spear"),
                 "its hit": answer(f"attribute {selector} minecraft:attack_damage base get", "commands.attribute.base_value.get.success"),
                 "reinforcements": answer(f"attribute {selector} minecraft:spawn_reinforcements base get",
-                                         "commands.attribute.base_value.get.success")}))
+                                         "commands.attribute.base_value.get.success"),
+                # (SummonCommand.createEntity loads a tag of its id alone: no "anger_end_time" in it reads as -1)
+                "angry until": query(selector, "anger_end_time")}))
+            lock.console("kill @e[type=zombified_piglin]")
+            # ---- ...and one of an egg (TypedEntityData.loadInto: what a fresh one saves, "anger_end_time" 0, loaded)
+            begin("creative")
+            lock.console("kill @e[type=zombified_piglin]")
+            lock.sync()
+            known = len(a.added)
+            b.give(36, "kZombifiedPiglinSpawnEgg")
+            b.select(0)
+            lock.sync()
+            b.c.send("use_item_on", mc.varint(0) + mc.pack_block_pos(*w((GOAL[0] + 1, -1, GOAL[2]))) + mc.varint(1) +
+                     struct.pack(">fff", 0.5, 1.0, 0.5) + b"\x00\x00" + mc.varint(1))
+            lock.sync()
+            b.give(36, None)
+            lock.run(2)
+            a.absorb()
+            out.append(("a zombified piglin of an egg", {"made": len(new_of("kZombifiedPiglin", known)),
+                                                         "angry until": query(selector, "anger_end_time")}))
             lock.console("kill @e[type=zombified_piglin]")
             # ---- a survivor it sees: it lets B be (its NearestAttackableTargetGoal is of whom it is angry at)
             begin("survival")
@@ -1246,6 +1267,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                     called = tick
                     break
             out.append(("a zombified piglin that comes later", {"the first": of_tag(first_tag, "angry_at") == uuid_b,
+                                                                "called at all": called is not None,
                                                                 "called after 79": called is not None and called >= 80,
                                                                 "called by 122": called is not None and called <= 122}))
             # ---- anger that runs out: forty ticks of it from its tag ("AngerTime"), at somebody who is not here - faster

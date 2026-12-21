@@ -361,7 +361,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `customServerAiStep` calls it, and with the `stayAngryIfTargetPresent` it passes), `angry` (is it, now),
   `angry_at`, `stop_being_angry`, `forgive_dead_player` (a player's death: `player_dies`). The game rules it asks -
   `universal_anger`, `forgive_dead_players` - are as they are made. Its tag is `anger_end_time` and `angry_at`:
-  `write_anger_tag` and `anger_loaded`, and `read_anger` in `save/entity_tags.cpp`. A target goal that is only after
+  `write_anger_tag` and `anger_loaded`, and `read_anger` in `save/entity_tags.cpp`. Where it begins is by how the
+  mob came: 0 (the field's own) where no tag was loaded, -1 where one without the key was - `/summon`, which loads
+  `{id}` with no tag given: `loaded_without_tag` -, and an egg's tag carries the 0 a fresh one saves (`neutral_type`). A target goal that is only after
   whom it is angry at (`this::isAngryAt`) is the selector `kSelectAngryAt` of its row.
 - **Calling the others of its kind** (`HurtByTargetGoal.alertOthers`, and a class's own walk of the same box:
   `ZombifiedPiglin.alertOthers`) is `Game::alert_others`: the types it calls, the follow range across and ten blocks
@@ -535,9 +537,9 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   where, with what -, a bogged shorn twice; a wither skeleton: its goals, what a command makes it with nothing said
   (its sword, its hit), its walk to the hit and the wither it gives, its burning arrows, a piglin it is after, the
   sun; a parched: its goals, its arrows; a zombified piglin - `-k fight -k piglin` alone -: its goals and tag, what a
-  command makes it with nothing said, a survivor in sight let be, its walk to who hurt it tick by tick with a golden
+  command makes it with nothing said and how angry, an egg's and how angry, a survivor in sight let be, its walk to who hurt it tick by tick with a golden
   sword, the target given everything, a baby's speed, one hit beside one of its kind and one twelve blocks above,
-  one that comes later called in the window of the alert, anger from the tag that runs out: 9 steps, 0 differ, noise
+  one that comes later called in the window of the alert, anger from the tag that runs out: 10 steps, 0 differ, noise
   0, 2026-12-21), `brain` (what `brains` tells of a mob with a Brain after each thing done
   to it - the activities, the behaviours that run, the memories a step names: an armadillo with nobody about, led by
   what it eats and the way it comes tick by tick, with something undead beside it - the tick it rolls up in to the
