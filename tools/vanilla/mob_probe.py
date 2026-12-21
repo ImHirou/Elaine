@@ -39,6 +39,11 @@ acts. The game stands still (pace.py) but for the ticks a step asks for.
             and a calf is there - the tick, the place to the bit, how old the three are, the orb; a parent fed
             again; a calf beside a cow (it follows); a calf led by wheat, tick by tick; a calf fed (a tenth of the
             way, forty ticks of sparkles); a golden dandelion; the egg of its kind on a cow.
+  eggs      a spawn egg used on a mob of its kind that is no AgeableMob (SpawnEggItem.spawnOffspringFromSpawnEgg:
+            EntityType.create, then setBaby): on a zombie, by a player in survival and in creative, with a name, on a
+            husk, on a zoglin - a young one where the mob stands, and what it is; on a creeper and a skeleton, whose
+            setBaby does nothing - nothing; another type's egg on a zombie - nothing, and nothing either of the
+            use_item a client sends behind it. What is left in the hand.
   farm      what the farm animals do of their own and to a hand: a sheep shorn and dyed, the lamb of a red and a
             yellow one, how often twelve lambs eat; a chicken's fall tick by tick, its egg in the tick it is due;
             a bucket on a cow, a bowl and shears on a mooshroom; what spawns in a plain; a name tag.
@@ -87,6 +92,7 @@ import math
 import re
 import struct
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,7 +140,7 @@ ASKERS = {
     "MoveTowardsTargetGoal": {"reach": 1, "target": True},      # moveTo(x, y, z, speed): createPath(x, y, z, 1)
 }
 START, GOAL = (2, 0, 8), (11, 0, 8)
-PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem"}
+PARTS = {"paths", "walk", "goals", "idle", "breed", "farm", "fight", "brain", "end", "golem", "eggs"}
 MOB_DATA, CREEPER_DATA, ZOMBIE_DATA, SPIDER_DATA = mc.MOB_DATA, mc.CREEPER_DATA, mc.ZOMBIE_DATA, mc.SPIDER_DATA
 ENDERMAN_DATA = mc.ENDERMAN_DATA
 # DebugEntityNameGenerator (read from the 26.3 jar): the name a debug screen shows of an entity that has none -
@@ -735,6 +741,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
     ITEM_NAME = {v: k for k, v in mc.ITEM.items()}
     TYPE = mc.ENTITY_TYPE
+    TYPE_NAME = {v: k for k, v in TYPE.items()}
 
     def away() -> None:
         """Everything that is no player, out of the world - what was bred and dropped has no tag to find it by."""
@@ -889,6 +896,80 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         calf = new_of("kCow", known)
         out.append(("its egg on a cow", {"calves": len(calf), "at": calf and tuple(a.mobs[calf[0]][1]),
                                          "age": query("@e[type=cow,tag=!mp,limit=1]", "Age")}))
+        away()
+        clear_plot()
+        return out
+
+    def eggs_part() -> list:
+        """A spawn egg on a mob of its kind that is no AgeableMob, step by step: (name, {fact: value})."""
+        out = []
+        x1, y1, z1 = w((4, 0, 8))
+        bx, by, bz = w((6, 0, 5))
+        STILL = ',attributes:[{id:"minecraft:movement_speed",base:0d}]'
+
+        def egg_on(mob: str, egg: str, mode: str, count: int = 1, components: dict | None = None,
+                   after_use: bool = False) -> dict:
+            """B, in `mode`, holds `count` of `egg` and uses it on a `mob` that stands still (and, `after_use`, sends
+            the use_item a client sends when the mob answered nothing: looking down at the grass). What is new where
+            it stands, and how many are left in B's hand."""
+            away()
+            clear_plot()
+            lock.console("time set 18000")
+            lock.console(f"gamemode creative {name_b}")
+            lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r} 0 0")
+            lock.sync()
+            grown, _ = summon_even(mob, x1 + 0.5, float(y1), z1 + 0.5, STILL)
+            b.give(36, egg, count, components)
+            b.select(0)
+            lock.sync()
+            lock.console(f"gamemode {mode} {name_b}")
+            lock.sync()
+            a.absorb()
+            known = len(a.added)
+            b.c.send("interact", mc.interact(grown))
+            b.c.send("punch", b"")      # (the swing a client sends with it)
+            if after_use:
+                b.c.send("use_item", mc.varint(0) + mc.varint(4000) + struct.pack(">ff", 0.0, 90.0))
+            lock.sync()
+            a.absorb()
+            b.absorb()
+            facts = {"left": query(name_b, "SelectedItem.count")}
+            new = sorted(eid for eid in set(a.added[known:]) if eid in a.mobs)
+            facts["new"] = sorted(TYPE_NAME.get(a.mobs[eid][0], a.mobs[eid][0]) for eid in new)
+            if len(new) == 1:
+                eid = new[0]
+                one = str(uuid.UUID(bytes=a.uuids[eid]))     # (what earlier steps made is still out of the world)
+                facts.update({"at": tuple(a.mobs[eid][1]), "IsBaby": query(one, "IsBaby"), "Rotation": query(one, "Rotation"),
+                              "CustomName": query(one, "CustomName"), "CanPickUpLoot": query(one, "CanPickUpLoot"),
+                              "PersistenceRequired": query(one, "PersistenceRequired")})
+                shown = a.data.get(eid, {})
+                if mob == "zoglin":
+                    facts["shown young"] = shown.get(mc.ZOGLIN_DATA["kBaby"])
+                    facts["damage"] = query(one, 'attributes[{id:"minecraft:attack_damage"}].base')
+                else:
+                    facts["shown young"] = shown.get(ZOMBIE_DATA["kBaby"])
+                    facts["speed"] = query(one, 'attributes[{id:"minecraft:movement_speed"}]')
+                    # (...where a transient modifier is not written: the value, as `/attribute` tells it.)
+                    mark = len(a.log)
+                    a.c.send("chat_command", mc.mc_str(f"attribute {one} minecraft:movement_speed get"))
+                    lock.sync()
+                    facts["speed told"] = [float(said["with"][-1]) for kind, data in a.log[mark:] if kind == "system_chat"
+                                           for said in [mc.Reader(bytes.fromhex(data)).nbt()]
+                                           if isinstance(said, dict) and said.get("translate") == "commands.attribute.value.get.success"]
+            lock.console(f"gamemode creative {name_b}")
+            b.give(36, None)
+            lock.sync()
+            return facts
+
+        out.append(("its egg on a zombie, in survival", egg_on("zombie", "kZombieSpawnEgg", "survival", 2)))
+        out.append(("its egg on a zombie, in creative", egg_on("zombie", "kZombieSpawnEgg", "creative", 2)))
+        out.append(("a named egg on a zombie", egg_on("zombie", "kZombieSpawnEgg", "survival", 1,
+                                                       {"kCustomName": mc.nbt("Junior")})))
+        out.append(("its egg on a husk", egg_on("husk", "kHuskSpawnEgg", "survival", 2)))
+        out.append(("its egg on a zoglin", egg_on("zoglin", "kZoglinSpawnEgg", "survival", 2)))
+        out.append(("its egg on a creeper", egg_on("creeper", "kCreeperSpawnEgg", "survival", 2)))
+        out.append(("its egg on a skeleton", egg_on("skeleton", "kSkeletonSpawnEgg", "survival", 2)))
+        out.append(("a creeper's egg on a zombie", egg_on("zombie", "kCreeperSpawnEgg", "survival", 2, after_use=True)))
         away()
         clear_plot()
         return out
@@ -3113,6 +3194,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         bred = breed_part()
         for name, facts in bred:
             print(f"{name}: {facts if len(str(facts)) < 600 else str(facts)[:600] + ' ...'}")
+    eggs = []
+    if not only & PARTS or "eggs" in only:
+        lock.console("difficulty easy")
+        eggs = eggs_part()
+        lock.console("difficulty peaceful")
+        for name, facts in eggs:
+            print(f"{name}: {facts}")
     if not only & PARTS or "farm" in only:
         lock.console("difficulty peaceful")
         farm = farm_part()
@@ -3178,7 +3266,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     lock.sync()
     lock.close()
     json.dump({"plot": [ox, oz], "scenarios": recorded, "walks": walked, "goals": told_goals, "idle": idle, "breed": bred, "farm": farm,
-               "fight": fought, "brain": thought, "end": ended, "golem": golems},
+               "fight": fought, "brain": thought, "end": ended, "golem": golems, "eggs": eggs},
               open(out_path, "w"))
     print(f"{len(recorded)} scenarios, {sum(1 for s in recorded if s.get('path'))} with a path, {len(walked)} walks -> {out_path}")
 
@@ -3206,7 +3294,7 @@ def _normalise(rec: dict) -> dict[str, list]:
     # What runs when: a fact a row. A place is the plot's own on either server (the bots stand on the same block).
     for name, facts in rec.get("goals", []):
         out["goals: " + name] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
-    for part in ("breed", "farm", "fight", "brain", "end", "golem"):
+    for part in ("breed", "farm", "fight", "brain", "end", "golem", "eggs"):
         for name, facts in rec.get(part, []):
             out[f"{part}: {name}"] = [(key, json.dumps(value)) for key, value in sorted(facts.items())]
     if rec.get("idle"):

@@ -21724,6 +21724,73 @@ def a_zombie_comes_and_hits(srv: Server):
 
 
 @test()
+def a_zombies_egg_on_a_zombie_makes_a_baby(srv: Server):
+    """The egg of its kind used on a mob that is no AgeableMob (SpawnEggItem.spawnOffspringFromSpawnEgg: a new one,
+    then setBaby): a baby zombie where the zombie stands, shown small, half as fast again, and one egg less of a
+    survivor's; a husk's egg on a husk in creative - a baby husk with the egg's name, and the egg kept; a baby zoglin.
+    Nothing of a creeper's egg on a zombie, nor of a creeper's on a creeper (its setBaby does nothing): no egg used;
+    and in peace no baby zombie."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    zombie = _mob(a, "kZombie", f"summon zombie {x + 3} {y} {z} {{{NO_SPEED}}}")
+    change_mode(a, "gamemode survival")
+    run_command(a, "give @s zombie_spawn_egg 2")
+    hold(a, 0)
+    before = set(of_type(a, "kZombie"))
+    a.send("interact", mc.interact(zombie.id))
+    settle(a)
+    (young,) = set(of_type(a, "kZombie")) - before
+    baby = a.entities[young]
+    assert baby.data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True), baby.data
+    assert math.dist(baby.spawned[0], zombie.pos) < 1e-9, (baby.spawned, zombie.pos)
+    assert server_menu(a)[36] == (I["kZombieSpawnEgg"], 1, {}), server_menu(a)[36]
+    tagged = f"@e[type=zombie,nbt={{IsBaby:1b}},limit=1]"
+    assert _entity_tag(a, tagged, "IsBaby") == "1b"
+    speed = said_one(a, f"attribute {tagged} minecraft:movement_speed get")
+    assert abs(float(speed["with"][-1]) - 0.23 * 1.5) < 1e-6, speed
+    # Another type's egg on it: nothing, and the egg is not used. A creeper's own on a creeper: nothing either.
+    run_command(a, "clear @s")
+    run_command(a, "give @s creeper_spawn_egg 2")
+    hold(a, 0)
+    a.send("interact", mc.interact(zombie.id))
+    creeper = _mob(a, "kCreeper", f"summon creeper {x - 3} {y} {z} {{{NO_SPEED}}}")
+    a.send("interact", mc.interact(creeper.id))
+    settle(a)
+    assert len(of_type(a, "kZombie")) == 2 and len(of_type(a, "kCreeper")) == 1
+    assert server_menu(a)[36] == (I["kCreeperSpawnEgg"], 2, {}), server_menu(a)[36]
+    # A husk's egg with a name, in creative: a baby husk of that name, and the egg is kept.
+    change_mode(a, "gamemode creative")
+    husk = _mob(a, "kHusk", f"summon husk {x} {y} {z + 3} {{{NO_SPEED}}}")
+    give_stack(a, 36, "kHuskSpawnEgg", {"kCustomName": mc.nbt("Junior")})
+    hold(a, 0)
+    before = set(of_type(a, "kHusk"))
+    a.send("interact", mc.interact(husk.id))
+    settle(a)
+    (young,) = set(of_type(a, "kHusk")) - before
+    assert a.entities[young].data[mc.ZOMBIE_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+    assert _entity_tag(a, "@e[type=husk,nbt={IsBaby:1b},limit=1]", "CustomName") == '"Junior"'
+    assert server_menu(a)[36][:2] == (I["kHuskSpawnEgg"], 1), server_menu(a)[36]
+    # A zoglin's: a baby zoglin.
+    zoglin = _mob(a, "kZoglin", f"summon zoglin {x} {y} {z - 3} {{{NO_SPEED}}}")
+    give(a, 36, I["kZoglinSpawnEgg"])
+    hold(a, 0)
+    before = set(of_type(a, "kZoglin"))
+    a.send("interact", mc.interact(zoglin.id))
+    settle(a)
+    (young,) = set(of_type(a, "kZoglin")) - before
+    assert a.entities[young].data[mc.ZOGLIN_DATA["kBaby"]] == (mc.SERIALIZER["kBoolean"], True)
+    # In peace no monster is made ("canSpawn(level)"; this server keeps the zombie there, which vanilla would not).
+    run_command(a, "difficulty peaceful")
+    give(a, 36, I["kZombieSpawnEgg"])
+    hold(a, 0)
+    before = set(of_type(a, "kZombie"))
+    assert zombie.id in before
+    a.send("interact", mc.interact(zombie.id))
+    settle(a)
+    assert set(of_type(a, "kZombie")) == before, set(of_type(a, "kZombie")) - before
+
+
+@test()
 def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in

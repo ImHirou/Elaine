@@ -7,9 +7,9 @@
 // What is NOT here:
 //   * Entity.interact: a leash put on, taken off or cut, what shears take of what a mob wears;
 //   * what is no mob - an armor stand's slots, a boat or a minecart to board, a frame's item, a villager's trades;
-//   * a spawn egg on a mob whose class is not ported (its young one is made by getBreedOffspring), or on one
-//     that is no AgeableMob but has young (a zombie: EntityType.create, then setBaby), and what else an item
-//     does to something that lives (a saddle, a lead);
+//   * a spawn egg on a mob whose class is not ported - an AgeableMob's young one is made by getBreedOffspring, a
+//     drowned's, a zombie villager's or a piglin's by EntityType.create and its class's setBaby -, and what else an
+//     item does to something that lives (a saddle, a lead);
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY), game events.
 #include "server/mobs/goals.hpp"
 
@@ -86,17 +86,38 @@ Game::Used Game::name_with_tag(u32 pi, u32 row, u32 hand) {
 }
 
 // SpawnEggItem.spawnOffspringFromSpawnEgg: the egg of a mob's own kind, used on it, makes a young one of it
-// where it stands - what its class makes of itself and itself (getBreedOffspring) - with the egg's name.
+// where it stands, looking nowhere ("snapTo(pos.x(), pos.y(), pos.z(), 0.0f, 0.0f)"), with the egg's name. Of an
+// AgeableMob, what its class makes of itself and itself (getBreedOffspring); of any other, a new one of its type
+// ("type.create(level, EntitySpawnReason.SPAWN_ITEM_USE)": no finalizeSpawn, so nothing of a zombie's is drawn) -
+// and then "offspring.setBaby(true); if (!offspring.isBaby()) return Optional.empty()": of the ported classes only
+// Zombie's (and so its subclasses') and Zoglin's setBaby make one young, Mob's own does nothing, and of a creeper,
+// a skeleton, a golem nothing is made. (Piglin's would too: not ported.) PASS where nothing was made, and the mob
+// is asked; SUCCESS_SERVER where something was.
 Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
     Player& p = players_[pi];
     const ItemStack held = hand == 0 ? p.menu.inv.selected_item() : p.menu.inv.items[inv::kOffhand];
     const EggType egg = egg_type(held);
-    if (!egg.ok || egg.type != ents_.type[row]) return Used::kPass;  // spawnsEntity(stack, type)
-    const u8 mi = mobs::kMobOf[ents_.type[row]];
-    if (mi == mobs::kNoMob || mobs::kMobs[mi].offspring == mobs::kNoOffspring) return Used::kPass;
-    if (ents_.full()) return Used::kPass;
-    const Offspring young = offspring_of(row, row);
-    const u32 slot = spawn_offspring(mobs::kMobs[mi].offspring, ents_.x[row], ents_.y[row], ents_.z[row], young);
+    const u32 type = ents_.type[row];
+    if (!egg.ok || egg.type != type) return Used::kPass;  // spawnsEntity(stack, type)
+    const u8 mi = mobs::kMobOf[type];
+    if (mi == mobs::kNoMob) return Used::kPass;
+    const mobs::Mob& mob = mobs::kMobs[mi];
+    const double x = ents_.x[row], y = ents_.y[row], z = ents_.z[row];
+    u32 slot;
+    if (mob.classes & mobs::kClassAgeableMob) {
+        if (mob.offspring == mobs::kNoOffspring || ents_.full()) return Used::kPass;
+        slot = spawn_offspring(mob.offspring, x, y, z, offspring_of(row, row));
+    } else {
+        if (!(mob.classes & (mobs::kClassZombie | mobs::kClassZoglin))) return Used::kPass;
+        // EntityType.create: "if (!request.ignoreChecks() && !canSpawn(level)) return null" - in peace, no monster.
+        if ((!mob.peaceful && difficulty_ == Difficulty::kPeaceful) || ents_.full()) return Used::kPass;
+        slot = summon(type, x, y, z, 0.0f);
+        const u32 baby = ents_.by_slot(slot);
+        if (mob.classes & mobs::kClassZombie)
+            set_baby_zombie(baby, true);
+        else
+            set_baby_zoglin(baby, true);
+    }
     // applyComponentsFromItemStack: the stack's name. (Its custom data and a variant it names: not read here.)
     const item::Patches::Found name = item::effective(held, item::component::kCustomName);
     if (name.state == item::Patches::State::kSet && !name.value.empty()) {
@@ -104,7 +125,17 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         ents_.make_cold(baby).name.assign(name.value.begin(), name.value.end());
         ents_.dirty[baby] |= 1u << ed::entity::kCustomName;
     }
-    consume(pi, hand);
+    consume(pi, hand);  // "spawnEggStack.consume(1, player)": a creative player keeps it
+    // Mob.checkAndHandleImportantInteractions: "offspring.ifPresent(o -> onOffspringSpawnedFromEgg(player, o))" - of a
+    // zombie (Zombie's: "offspring.setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)", the parent's
+    // draw, at the young one's block); Mob's does nothing. (The game event ENTITY_INTERACT: nothing listens.)
+    if (mob.classes & mobs::kClassZombie) {
+        const u32 baby = ents_.by_slot(slot);
+        const BlockPos at{floor_int(x), floor_int(y), floor_int(z)};
+        entity::Cold& c = ents_.make_cold(baby);
+        const bool loot = random_float() < 0.55f * special_multiplier(at);
+        c.bits = static_cast<u16>(loot ? c.bits | entity::cold::kPickUpLoot : c.bits & ~entity::cold::kPickUpLoot);
+    }
     return Used::kSuccessServer;
 }
 
