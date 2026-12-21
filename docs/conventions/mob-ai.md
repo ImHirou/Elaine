@@ -363,8 +363,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   vanilla.
 - **What is neutral** (`NeutralMob`: an interface, so no class of a chain) keeps a `NeutralOwn` - until when it is
   angry, at whom - **first in the own state of the class that implements it**, and `Game::neutral_of` says where:
-  a new neutral class is a line there (two: the enderman, the zombified piglin), and one in `forgive_dead_player`'s
-  list. Its anger is one function each: `update_persistent_anger` (where the class's `aiStep` or
+  a new neutral class is a line there (three: the enderman, the zombified piglin, the polar bear), and one in
+  `forgive_dead_player`'s list and `neutral_type`'s - and where its class is no monster, its tag's two keys in
+  `read_entity_tag`, `apply_entity_tag` and its own writer (a polar bear's: `write_polar_bear_tag`). Its anger is one function each: `update_persistent_anger` (where the class's `aiStep` or
   `customServerAiStep` calls it, and with the `stayAngryIfTargetPresent` it passes), `angry` (is it, now),
   `angry_at`, `stop_being_angry`, `forgive_dead_player` (a player's death: `player_dies`). The game rules it asks -
   `universal_anger`, `forgive_dead_players` - are as they are made. Its tag is `anger_end_time` and `angry_at`:
@@ -374,7 +375,12 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   whom it is angry at (`this::isAngryAt`) is the selector `kSelectAngryAt` of its row.
 - **Calling the others of its kind** (`HurtByTargetGoal.alertOthers`, and a class's own walk of the same box:
   `ZombifiedPiglin.alertOthers`) is `Game::alert_others`: the types it calls, the follow range across and ten blocks
-  up and down from its block, each one there with no target set on whom it is after.
+  up and down from its block, each one there with no target set on whom it is after - and `grown_only`, a polar
+  bear's `alertOther` (`!other.isBaby()`).
+- **A goal of a class's own that is a vanilla goal with a method or two changed** (a polar bear's three) is a kind
+  of its own in `GOALS` whose digest holds the inner class and the classes it extends, and in `kGoalOps` the shared
+  functions with the one that differs - or the shared one asking `row.kind` where the difference is a line in its
+  middle (`melee_tick`, `target_can_continue`, `nearest_target_can_use`).
 - **A class whose `setTarget` or `hurtServer` is its own** has its part behind the one way: `Game::set_target` calls
   it after `Mob`'s (an enderman's: by whether it was *given* a target, not by whether that became one), and
   `Game::hurt` hands the hit to the class, which calls `hurt_living` (`LivingEntity.hurtServer`) where it says
@@ -549,7 +555,13 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   command makes it with nothing said and how angry, an egg's and how angry, a survivor in sight let be, its walk to who hurt it tick by tick with a golden
   sword, the target given everything, a baby's speed, one hit beside one of its kind and one twelve blocks above,
   one that comes later called in the window of the alert, anger from the tag that runs out: 10 steps, 0 differ, noise
-  0, 2026-12-21), `brain` (what `brains` tells of a mob with a Brain after each thing done
+  0, 2026-12-21; a polar bear - `-k fight -k polar` alone -: its goals and tag, made by a command and by an egg, an egg
+  on one, a survivor let be by one alone, after her with a cub beside it - not fifteen blocks off, nor with the cub
+  ten blocks from it -, its walk to who hurt it tick by tick until it touches her, the ticks it stands and growls in,
+  the tick of its blow and its six, no swing, the target given everything, a grown one hit that does not run, a cub
+  hit that runs and calls the grown one beside it - not a cub, nor one twelve blocks up -, a fox, anger that runs out
+  in one that thinks and one that does not: 15 steps, 12 the same and the walk to the bit until it touches her, the
+  walk's cut there and the fox's two not run again, 2026-12-21), `brain` (what `brains` tells of a mob with a Brain after each thing done
   to it - the activities, the behaviours that run, the memories a step names: an armadillo with nobody about, led by
   what it eats and the way it comes tick by tick, with something undead beside it - the tick it rolls up in to the
   tick it is scared, a peek, the tick it unrolls in to the tick it is itself -, hit by a sword twice, in fire, two fed
@@ -707,7 +719,9 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    biomes; the game rule `mob_griefing` it asks is not there, as it is made, on). A goal that ends in
    `RangedAttackMob.performRangedAttack` (`RangedAttackGoal`, `RangedBowAttackGoal`) calls `Game::perform_ranged_attack`,
    which calls the class's own: a mob entered with one of them has a class in `gen_mobs.RANGED_ATTACKERS` that ported
-   it, or the generator stops (a witch, a wither). *To do*: the rest of the
+   it, or the generator stops (a witch, a wither); and the polar bear (an animal that is neutral and eats nothing - `food:
+   "nothing"` -, three goals of its class's own as kinds, a synchronized value of its own kept with a monster's bits,
+   a herd all cubs after the first). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a

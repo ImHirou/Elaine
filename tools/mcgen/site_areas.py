@@ -160,6 +160,8 @@ MOBS_PART = {
     "zombified_piglin": "Lets you be until you hit it - then it and its kind about it come for you, angry for twenty to "
                         "forty seconds; carries a golden sword; spawners make it. Does not pick things up, use its spear, come out "
                         "of a portal or spawn by itself in the nether yet.",
+    "polar_bear": "Leaves you alone unless you hit it or come near its cub - then it stands up, growls and swipes; "
+                  "a hurt cub runs and calls the grown ones; hunts foxes. Its footsteps are not heard yet.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
     "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. Cannot be leashed yet, and the game rule mob_griefing does not stop its snow.",
 }
@@ -539,6 +541,9 @@ RECENT = [
      "zoglin's on a zoglin. And what hatches from an egg is heard as it appears - and is what the egg says it is: "
      "a warm cow, a brown mooshroom, a red sheep or a lime shulker from an egg given so. In peaceful nothing comes "
      "out of infested stone.", "area.html?a=mobs"),
+    ("2026-12-21", "Mobs", "Polar bears: they leave you alone - unless you hit one or come near a cub, when it stands "
+     "up, growls and swipes for six. A cub you hit runs off and calls the grown ones; they hunt foxes, and spawn on "
+     "snow and ice with their cubs.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Zombified piglins: they leave you alone until you hit one - then it and every one of its "
      "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
      "are near.", "area.html?a=mobs"),

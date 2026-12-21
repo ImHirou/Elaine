@@ -152,6 +152,8 @@ src/server/   one namespace (`server`) in eight directories and what is left bes
               box, its teleports, its look, its three goals - and ShulkerBullet, what it shoots),
               mob_zombified_piglin.cpp (ZombifiedPiglin - its anger's speed and sound, the others it calls),
               mob_snow_golem.cpp (SnowGolem - its snowball, the snow it leaves, where it melts, its pumpkin and shears),
+              mob_polar_bear.cpp (PolarBear - standing up and growling before its blow, its three goals, its tick, its
+              anger in its tag),
               mob_animals.cpp (what an
               animal is beside its goals: love and breeding, what a hand does to one, what it is one of and sounds like,
               a sheep's wool, a chicken's eggs, milk, a mooshroom; one mob that becomes another), interact.cpp (the right
