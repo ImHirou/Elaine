@@ -1138,6 +1138,13 @@ class Game {
     bool mob_after(u32 slot, u32 row, ai::Mind& mind);
     void burn_undead(u32 row, ai::Mind& mind);
     void finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason);
+    // What a mob is made holding and wearing (server/mobs/equipment.cpp): Mob.populateDefaultEquipmentSlots and its
+    // classes', populateDefaultEquipmentEnchantments, the pumpkin of Halloween - by slot (an item that is set may
+    // have a skeleton reassess its weapon); false: the mob is gone.
+    bool populate_equipment(u32 slot, const ai::Mind& mind, float special);
+    bool enchant_spawn_equipment(u32 slot, const ai::Mind& mind, float special);
+    bool halloween_head(u32 slot);
+    void look_at_the_date();  // halloween_, from the clock
     void zombie_attributes(u32 row, float special, SpawnReason reason);
     bool conversion_tick(u32 slot, u32 row, ai::Mind& mind, const Conversion& how, bool afflicted);
     void write_conversion(u32 row, const ai::Mind& mind, const Conversion& how, bool afflicted, nbt::Writer& w) const;
@@ -3204,6 +3211,9 @@ class Game {
     std::vector<u32> opaque_free_;
     std::vector<u16> update_pos_, update_state_;
     u64 tick_ = 0;  // MinecraftServer.tickCount: every tick, also one of a game that stands still
+    // SpecialDates.isHalloween, as the clock said when the loop last looked (once a second): what a zombie or a
+    // skeleton is made with asks it, and is not to read the clock (server/mobs/equipment.cpp).
+    bool halloween_ = false;
     // The passes over the entities there have been - one in every tick of a game that runs
     // (TickRateManager.runsNormally), none while it is frozen: what an entity's age is counted in.
     // During a pass it is the passes before this one.

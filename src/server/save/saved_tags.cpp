@@ -25,6 +25,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "proto/identifier.hpp"
+#include "server/mobs/equipment.hpp"
 #include "server/mobs/goals.hpp"
 #include "server/save/persist.hpp"
 #include "server/save/tag_values.hpp"
@@ -1534,6 +1535,7 @@ Game::Saved Game::save_entity(u32 row, base::ByteBuf& out) {
     if (info.mob) {  // ---- Mob
         w.put_byte("CanPickUpLoot", (c.bits & cold::kPickUpLoot) != 0);
         w.put_byte("PersistenceRequired", (c.bits & cold::kPersistent) != 0);
+        equipment::write_drop_chances(c.drop_chance, w);  // (none where every slot's is DropChances.DEFAULT's)
         w.put_byte("LeftHanded", (c.bits & cold::kLeftHanded) != 0);
         if (c.bits & cold::kNoAi) w.put_byte("NoAI", 1);
     }

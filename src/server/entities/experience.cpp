@@ -476,7 +476,7 @@ i32 Game::experience_reward(u32 row) {
     switch (reward.kind) {
         case gx::kFixed: {
             // Mob's: one to three more for each thing it still wears or holds that it might have
-            // dropped ("dropChances.byEquipment(slot) <= 1": the chance of everything here) - not a saddle.
+            // dropped ("dropChances.byEquipment(slot) <= 1": not what is preserved) - not a saddle.
             i32 result = reward.amount;
             // Zombie.getBaseExperienceReward: "if (isBaby()) xpReward = (int) ((double) xpReward * 2.5)"
             // (Of a zombie's class: a zoglin that is a baby - the same bit - is worth what a grown one is.)
@@ -484,7 +484,8 @@ i32 Game::experience_reward(u32 row) {
                 result = static_cast<i32>(static_cast<double>(result) * 2.5);
             if (const entity::Cold* cold = ents_.cold(row))
                 for (u32 slot = 0; slot < item::equip::kCount; ++slot)  // EquipmentSlot.VALUES, in its order
-                    if (slot != item::equip::kSaddle && !cold->worn[slot].empty()) result += 1 + static_cast<i32>(random_int(3));
+                    if (slot != item::equip::kSaddle && !cold->worn[slot].empty() && !(cold->drop_chance[slot] > 1.0f))
+                        result += 1 + static_cast<i32>(random_int(3));
             return result;
         }
         case gx::kPlain: return reward.amount;

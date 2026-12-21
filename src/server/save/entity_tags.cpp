@@ -20,6 +20,7 @@
 #include "nbt/nbt.hpp"
 #include "nbt/ops.hpp"
 #include "server/game.hpp"
+#include "server/mobs/equipment.hpp"
 #include "server/save/tag_values.hpp"
 #include "text/component.hpp"
 
@@ -215,6 +216,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
         if (flag(tag, "PersistenceRequired")) c.bits |= cold::kPersistent;
         if (flag(tag, "LeftHanded")) c.bits |= cold::kLeftHanded;
         if (flag(tag, "CanPickUpLoot")) c.bits |= cold::kPickUpLoot;
+        // "dropChances = input.read("drop_chances", DropChances.CODEC).orElse(DropChances.DEFAULT)"
+        equipment::read_drop_chances(tag.get("drop_chances"), c.drop_chance);
     }
     if (info.ageable) {
         c.age = number(tag, "Age", 0);
@@ -428,7 +431,8 @@ bool Game::read_entity_tag(u32 type, nbt::Tag tag, EntityTag& out, std::string& 
     out.has_cold = !c.name.empty() || !c.data.empty() || !c.tags.empty() || c.age || c.forced_age || c.air != entity::kFullAir ||
                    c.portal_cooldown || c.ticks_frozen || c.disabled_slots || c.fire || c.bits || c.posed || c.variant ||
                    c.sound || c.wool || c.monster || c.state || c.attach || c.carried || c.absorption != 0.0f || c.power != 0.1 ||
-                   std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); });
+                   std::any_of(std::begin(c.worn), std::end(c.worn), [](const ItemStack& s) { return !s.empty(); }) ||
+                   !equipment::default_drop_chances(c.drop_chance);
     return true;
 }
 
@@ -660,6 +664,7 @@ void Game::write_cold_tag(u32 row, nbt::Writer& w) const {
     }
     if (c->bits & cold::kNoAi) w.put_byte("NoAI", 1);
     if (c->bits & cold::kPersistent) w.put_byte("PersistenceRequired", 1);
+    if (info.mob) equipment::write_drop_chances(c->drop_chance, w);
     if (c->bits & cold::kLeftHanded) w.put_byte("LeftHanded", 1);
     if (c->bits & cold::kPickUpLoot) w.put_byte("CanPickUpLoot", 1);
     if (c->age) w.put_int("Age", age_of(row));

@@ -112,7 +112,9 @@ LOGGED = {"add_entity", "remove_entities", "block_update", "section_blocks_updat
           # (...and of a monster: what its blow gives, what a level event says - a husk that became a zombie)
           "update_mob_effect", "level_event",
           # (...and where a shulker looks: its head is all of it that turns)
-          "rotate_head"}
+          "rotate_head",
+          # (...and what a mob is made holding and wearing)
+          "set_equipment"}
 PATHS, GOALS = mc.DEBUG_SUBSCRIPTION["kEntityPaths"], mc.DEBUG_SUBSCRIPTION["kGoalSelectors"]
 BRAINS = mc.DEBUG_SUBSCRIPTION["kBrains"]
 PATH_TYPE_NAME = {v: k[1:] for k, v in mc.PATH_TYPE.items() if k != "kTypeCount"}
@@ -204,6 +206,7 @@ class Watcher(Actor):
         self.ran: dict = {}         # entity id -> every line `brains` told of a behaviour that runs
         self.heads: dict = {}       # entity id -> where its head was last told to be turned: a byte, 256 to the circle
         self.swings: list = []      # (entity id, action): animate - 0 a swing of the main hand
+        self.worn: dict = {}        # entity id -> {EquipmentSlot ordinal: (item id, count, components)}: set_equipment
 
     def absorb(self) -> None:
         """What was read since the last call, into what this bot knows of the world."""
@@ -226,6 +229,7 @@ class Watcher(Actor):
                 self.added.append(eid)
                 self.kinds.append(self.mobs[eid][0])
                 self.data.pop(eid, None)
+                self.worn.pop(eid, None)
             elif name == "remove_entities":
                 for eid in [r.varint() for _ in range(r.varint())]:
                     self.mobs.pop(eid, None)
@@ -258,6 +262,18 @@ class Watcher(Actor):
             elif name == "level_event":         # int type, BlockPos, int data, boolean globalEvent
                 kind = r.i32()
                 self.level_events.append((kind, mc.unpack_block_pos(r.u64()), r.i32()))
+            elif name == "set_equipment":       # the entity, then (slot | 0x80 while more follow, stack)
+                eid = r.varint()
+                worn = self.worn.setdefault(eid, {})
+                while True:
+                    slot = r.u8()
+                    stack = mc.read_item(r)
+                    if stack:
+                        worn[slot & 0x7F] = stack
+                    else:
+                        worn.pop(slot & 0x7F, None)
+                    if not slot & 0x80:
+                        break
             elif name == "rotate_head":         # the entity, and its head's yaw as a byte
                 eid = r.varint()
                 self.heads[eid] = r.u8()
@@ -1799,6 +1815,173 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.run(40)
             out.append(("a polar bear that does not think, angry", {"angry until": of_tag(tag, "anger_end_time"),
                                                                      "at": of_tag(tag, "angry_at")}))
+        def worn() -> None:
+            """What a monster is made holding and wearing where nothing is said (finalizeSpawn: Mob's armour and its
+            enchantments, a zombie's weapon, a skeleton's bow, a wither skeleton's sword, a zombified piglin's gold), what
+            a tag gives and keeps of it, what armour takes off a blow and what is left of it when it dies. What is drawn
+            is asked over many made at once in a game that stands still, as "within" a bound of its chance (each step
+            says it): four standard deviations either side of the binomial's mean, at the least and the most the chance
+            can be. On hard at the time set here (1554000: the world sixty-four days old - the whole of the global part
+            of DifficultyInstance - and a full moon) the special multiplier is 0.875 on this server, and on a vanilla one
+            0.875 and more, up to 1, by how long its chunk has been inhabited, which this server does not count."""
+            HEAD, CHEST, LEGS, FEET = (mc.EQUIPMENT_SLOT[k] for k in ("kHead", "kChest", "kLegs", "kFeet"))
+            MAIN = mc.EQUIPMENT_SLOT["kMainhand"]
+            TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")
+            PIECE = {HEAD: "Helmet", CHEST: "Chestplate", LEGS: "Leggings", FEET: "Boots"}
+            ARMOUR = {mc.ITEM[f"k{t}{p}"]: (slot, tier) for tier, t in enumerate(TIERS) for slot, p in PIECE.items()}
+            ORDER = (HEAD, CHEST, LEGS, FEET)      # Mob.EQUIPMENT_POPULATION_ORDER
+            SPECIAL = (0.875, 1.0)
+            HALLOWEEN = {mc.ITEM["kCarvedPumpkin"], mc.ITEM["kJackOLantern"]}
+
+            def within(count: int, n: int, lo: float, hi: float) -> bool:
+                low = n * lo - 4 * math.sqrt(n * lo * (1 - lo))
+                high = n * hi + 4 * math.sqrt(n * hi * (1 - hi))
+                return low <= count <= high
+
+            def made(mob: str, n: int, difficulty: str) -> list:
+                """n of `mob` summoned with nothing said, at once: what each is shown holding and wearing."""
+                lock.console(f"difficulty {difficulty}")
+                begin("creative", time=1554000)
+                known = len(a.added)
+                for i in range(n):
+                    lock.console(f"summon minecraft:{mob} {sx + 0.5 + i % 6!r} {sy} {sz + 0.5 + i // 6 % 6!r}")
+                lock.sync()
+                lock.run(2)
+                a.absorb()
+                eids = new_of("k" + "".join(part.capitalize() for part in mob.split("_")), known)
+                got = [dict(a.worn.get(e, {})) for e in eids]
+                away()
+                return got
+
+            def armour(worn: dict) -> list:
+                return [(slot, ARMOUR[stack[0]][1]) for slot, stack in sorted(worn.items()) if stack[0] in ARMOUR]
+
+            def from_the_head(worn: dict) -> bool:
+                """Of one tier, in the slots it was put on in, from the head down with none skipped (each after the head
+                may stop the rest), and in no other slot - or none at all."""
+                pieces = armour(worn)
+                slots = {slot for slot, _ in pieces}
+                return (len({tier for _, tier in pieces}) <= 1 and all(ARMOUR[s[0]][0] == slot for slot, s in worn.items()
+                                                                       if s[0] in ARMOUR)
+                        and slots == set(ORDER[:len(slots)]))
+
+            def enchanted(stack) -> bool:
+                return bool(stack and (stack[2].get("kEnchantments") or {}))
+
+            def held(worn: list) -> list:
+                return sorted({ITEM_NAME.get(w[MAIN][0], w[MAIN][0]) for w in worn if MAIN in w}, key=str)
+
+            # ---- on easy the special multiplier is nought: nothing worn, nothing enchanted; a zombie's weapon is not of
+            # the multiplier - "random.nextFloat() < (hard ? 0.05f : 0.01f)": one in a hundred (of 200: 0 to 8)
+            zombies = made("zombie", 200, "easy")
+            out.append(("zombies made on easy", {
+                "made": len(zombies), "armour": sum(bool(armour(w)) for w in zombies),
+                "weapons within": within(sum(MAIN in w for w in zombies), len(zombies), 0.01, 0.01),
+                "weapons": [name for name in held(zombies) if name not in ("kIronSword", "kIronSpear", "kIronShovel")],
+                "enchanted": sum(enchanted(stack) for w in zombies for stack in w.values())}))
+            skeletons = made("skeleton", 50, "easy")
+            out.append(("skeletons made on easy", {
+                "made": len(skeletons), "a bow each": all(w.get(MAIN, (0,))[0] == mc.ITEM["kBow"] for w in skeletons),
+                "armour": sum(bool(armour(w)) for w in skeletons),
+                "enchanted": sum(enchanted(stack) for w in skeletons for stack in w.values())}))
+            # ---- on hard: armour by "random.nextFloat() < 0.15f * special" - 0.13125 to 0.15 (of 200: 8 to 50) -,
+            # each from the head down, of one tier, a full set where none of three "nextFloat() < 0.1f" stopped it
+            # (0.729 of those that wear any); a weapon one in twenty (of 200: 0 to 22, and one seen: none would be one
+            # run in thirty thousand); a piece enchanted by "nextFloat() < 0.5f * special" - none in so many, never;
+            # and a pumpkin only on the 31st of October.
+            zombies = made("zombie", 200, "hard")
+            dressed = [w for w in zombies if armour(w)]
+            out.append(("zombies made on hard", {
+                "made": len(zombies),
+                "wearing within": within(len(dressed), len(zombies), 0.15 * SPECIAL[0], 0.15 * SPECIAL[1]),
+                "from the head down, of one tier": all(from_the_head(w) for w in zombies),
+                "full sets within": within(sum(len(armour(w)) == 4 for w in dressed), len(dressed), 0.729, 0.729),
+                "weapons within": within(sum(MAIN in w for w in zombies), len(zombies), 0.05, 0.05),
+                "a weapon seen": any(MAIN in w for w in zombies),
+                "weapons": [name for name in held(zombies) if name not in ("kIronSword", "kIronSpear", "kIronShovel")],
+                "an enchanted piece seen": any(enchanted(w[s]) for w in dressed for s in ORDER if s in w),
+                "pumpkins": sum(w.get(HEAD, (0,))[0] in HALLOWEEN for w in zombies)}))
+            # ---- a skeleton: Mob's armour too (of 100: 0 to 29), and always a bow - enchanted by "nextFloat() < 0.25f *
+            # special" (0.21875 and more: none of 100 never)
+            skeletons = made("skeleton", 100, "hard")
+            out.append(("skeletons made on hard", {
+                "made": len(skeletons), "a bow each": all(w.get(MAIN, (0,))[0] == mc.ITEM["kBow"] for w in skeletons),
+                "wearing within": within(sum(bool(armour(w)) for w in skeletons), len(skeletons), 0.15 * SPECIAL[0],
+                                         0.15 * SPECIAL[1]),
+                "from the head down, of one tier": all(from_the_head(w) for w in skeletons),
+                "an enchanted bow seen": any(enchanted(w.get(MAIN)) for w in skeletons)}))
+            # ---- a wither skeleton: a stone sword and nothing of Mob's, and nothing enchanted (its
+            # populateDefaultEquipmentEnchantments is nothing)
+            withers = made("wither_skeleton", 20, "hard")
+            out.append(("wither skeletons made on hard", {
+                "made": len(withers), "held": held(withers), "worn": sum(len(w) - (MAIN in w) for w in withers),
+                "enchanted": sum(enchanted(stack) for w in withers for stack in w.values())}))
+            # ---- a zombified piglin: gold in its hand, none of Mob's armour, its weapon enchanted as a zombie's is
+            # ("nextFloat() < 0.25f * special": of 40, none would be one run in twenty thousand)
+            piglins = made("zombified_piglin", 40, "hard")
+            out.append(("zombified piglins made on hard", {
+                "made": len(piglins), "all hold one": all(MAIN in w for w in piglins),
+                "held": [name for name in held(piglins) if name not in ("kGoldenSword", "kGoldenSpear")],
+                "worn": sum(len(w) - (MAIN in w) for w in piglins),
+                "an enchanted one seen": any(enchanted(w.get(MAIN)) for w in piglins)}))
+            lock.console("difficulty normal")
+
+            # ---- what a tag says it wears is shown and kept as given, and its drop chances as their codec has them:
+            # a chance below nought is passed over, one of 0.085 is the default's and not written
+            begin("creative")
+            eid, tag = summon_even("zombie", sx + 0.5, float(sy), sz + 0.5, STILL + (
+                ',equipment:{head:{id:"minecraft:iron_helmet"},mainhand:{id:"minecraft:iron_sword"}},'
+                'drop_chances:{head:0.0f,mainhand:2.0f,feet:-1.0f,legs:0.085f,chest:0.5d}'))
+            lock.run(2)
+            a.absorb()
+            out.append(("a zombie of a tag", {
+                "shown": {slot: ITEM_NAME.get(stack[0]) for slot, stack in sorted(a.worn.get(eid, {}).items())},
+                "equipment": {key: of_tag(tag, f"equipment.{key}.id") for key in ("head", "mainhand", "feet")},
+                "drop_chances": {key: of_tag(tag, f"drop_chances.{key}") for key in ("head", "mainhand", "feet", "legs", "chest")}}))
+            # ---- a blow of ten of a kind that armour keeps off (mob_attack), on a zombie in diamond: its armour (two
+            # of its own and twenty) and toughness, its health after - no draw
+            begin("creative")
+            diamond = ",".join(f'{key}:{{id:"minecraft:diamond_{piece}"}}' for key, piece in
+                               (("head", "helmet"), ("chest", "chestplate"), ("legs", "leggings"), ("feet", "boots")))
+            eid, tag = summon_even("zombie", sx + 0.5, float(sy), sz + 0.5, STILL + ",equipment:{" + diamond + "}")
+            lock.run(2)
+            selector = f"@e[tag={tag},limit=1]"
+            facts = {"armor": answer(f"attribute {selector} minecraft:armor get", "commands.attribute.value.get.success"),
+                     "toughness": answer(f"attribute {selector} minecraft:armor_toughness get",
+                                         "commands.attribute.value.get.success")}
+            lock.console(f"damage {selector} 10 minecraft:mob_attack")
+            lock.run(1)
+            facts["health"] = of_tag(tag, "Health")
+            out.append(("a zombie in diamond hit for ten", facts))
+            # ---- what it leaves when it dies: killed by B, a chance of 1 drops - damaged, "maxDamage -
+            # nextInt(1 + nextInt(max(maxDamage - 3, 1)))": by 4 at the least - and a chance of 0 does not; killed by
+            # nobody, a chance of 1 drops nothing and one over 1 (preserved) drops whole
+            begin("survival")
+
+            def dies(more: str, by_b: bool) -> list:
+                eid, tag = summon_even("zombie", sx + 0.5, float(sy), sz + 0.5, STILL + more)
+                lock.run(1)
+                a.absorb()
+                known = len(a.added)
+                lock.console(f"damage @e[tag={tag},limit=1] 100 minecraft:player_attack by {name_b}" if by_b
+                             else f"kill @e[tag={tag},limit=1]")
+                lock.run(3)
+                a.absorb()
+                left = []
+                for e in new_of("kItem", known):
+                    stack = a.data.get(e, {}).get(mc.ITEM_DATA["kItem"])
+                    if stack and stack[0] in ARMOUR:
+                        damage = stack[2].get("kDamage")
+                        left.append((ITEM_NAME.get(stack[0]), "whole" if damage is None else
+                                     "worn by 4 or more" if damage >= 4 else damage))
+                lock.console("kill @e[type=item]")
+                return sorted(left)
+            pieces = ',equipment:{head:{id:"minecraft:diamond_helmet"},chest:{id:"minecraft:diamond_chestplate"}}'
+            out.append(("what a zombie leaves of what it wears", {
+                "killed by B, 1 and 0": dies(pieces + ",drop_chances:{head:1.0f,chest:0.0f}", True),
+                "killed by nobody, 1": dies(pieces + ",drop_chances:{head:1.0f,chest:0.0f}", False),
+                "killed by nobody, 2": dies(pieces + ",drop_chances:{head:2.0f,chest:0.0f}", False)}))
+            begin("creative")
 
         lock.console("difficulty normal")
         lock.console("weather clear")
@@ -1815,6 +1998,12 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 zombified_piglins()
             if "polar" in only:
                 polar_bears()
+            begin("creative", time=1000)
+            lock.console("difficulty peaceful")
+            return out
+        # (-k fight -k worn: what a monster is made holding and wearing, alone)
+        if {word for word in only if word not in PARTS} & {"worn"}:
+            worn()
             begin("creative", time=1000)
             lock.console("difficulty peaceful")
             return out
@@ -2566,6 +2755,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a blaze below B", facts))
         zombified_piglins()
         polar_bears()
+        worn()
 
         begin("creative", time=1000)
         lock.console("difficulty peaceful")

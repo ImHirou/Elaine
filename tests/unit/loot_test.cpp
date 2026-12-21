@@ -4,14 +4,21 @@
 // not asked of the code under test.
 #include <gtest/gtest.h>
 
+#include <bit>
+#include <ctime>
 #include <initializer_list>
+#include <limits>
 #include <string_view>
 #include <vector>
 
+#include "entity/store.hpp"
 #include "item/components.hpp"
 #include "item/stack.hpp"
+#include "nbt/nbt.hpp"
+#include "nbt_bytes.hpp"
 #include "proto/varint.hpp"
 #include "server/items/loot.hpp"
+#include "server/mobs/equipment.hpp"
 #include "states.hpp"
 #include "world/block.hpp"
 
@@ -444,4 +451,131 @@ TEST(Loot, WhoKilledItDecidesWhatAMobGives) {
     EXPECT_EQ(dies(et::kGuardian, drawn({0, 3, 60}, {0.01f}), by_player),
               (Drops{{it::kPrismarineCrystals, 1}, {it::kSalmon, 1}}));
     EXPECT_EQ(dies(et::kGuardian, drawn({0, 4, 60}, {0.01f}), burning), (Drops{{it::kCookedSalmon, 1}}));
+}
+
+// ---------------------------------------------------------------------------- what a mob is made with
+
+namespace {
+
+namespace eq = item::equip;
+namespace equipment = server::equipment;
+
+// The draws of Mob.populateDefaultEquipmentSlots and of a provider, as loot::Draws asks them.
+i32 draws_int(void* user, i32 bound) { return static_cast<i32>(next_int(user, static_cast<u32>(bound))); }
+server::loot::Draws draws_of(World& w) { return {&w, draws_int, next_float}; }
+
+std::vector<u32> armour(float special, bool hard, u32 worn, World w) {
+    u32 out[eq::kCount];
+    equipment::draw_armor(draws_of(w), special, hard, worn, out);
+    EXPECT_EQ(w.float_at, w.floats.size()) << "float draws that were not made";
+    EXPECT_EQ(w.int_at, w.ints.size()) << "int draws that were not made";
+    return {out[eq::kHead], out[eq::kChest], out[eq::kLegs], out[eq::kFeet]};
+}
+
+std::vector<float> chances_of(const nbt_bytes::Bytes& compound_payload) {
+    const nbt_bytes::Bytes bytes = nbt_bytes::root(10, compound_payload);
+    nbt::Doc doc;
+    EXPECT_EQ(doc.parse(bytes, nbt::Form::kNameless, nbt::kTrusted), nbt::Error::kNone);
+    float out[eq::kCount];
+    equipment::read_drop_chances(doc.root().get("drop_chances"), out);
+    return {out, out + eq::kCount};
+}
+
+}  // namespace
+
+// Mob.getEquipmentForSlot: six tiers of four pieces; nothing for a hand, nor past the sixth tier.
+TEST(MobEquipment, ATierIsAPieceForEachSlot) {
+    EXPECT_EQ(equipment::armor_for(eq::kHead, 0), it::kLeatherHelmet);
+    EXPECT_EQ(equipment::armor_for(eq::kChest, 1), it::kCopperChestplate);
+    EXPECT_EQ(equipment::armor_for(eq::kLegs, 2), it::kGoldenLeggings);
+    EXPECT_EQ(equipment::armor_for(eq::kFeet, 3), it::kChainmailBoots);
+    EXPECT_EQ(equipment::armor_for(eq::kHead, 4), it::kIronHelmet);
+    EXPECT_EQ(equipment::armor_for(eq::kFeet, 5), it::kDiamondBoots);
+    EXPECT_EQ(equipment::armor_for(eq::kFeet, 6), equipment::kNoItem);
+    EXPECT_EQ(equipment::armor_for(eq::kMainhand, 0), equipment::kNoItem);
+    EXPECT_EQ(equipment::armor_for(eq::kBody, 0), equipment::kNoItem);
+}
+
+// Mob.populateDefaultEquipmentSlots: one draw against 0.15 times the multiplier; a tier of nextInt(3) and three draws
+// that each make it one better; the head always, then each slot after a draw that may stop the rest.
+TEST(MobEquipment, ArmourIsDrawnHeadFirstAndStopsByChance) {
+    const u32 none = equipment::kNoItem;
+    // Nought times anything: one draw, nothing (0.0 < 0.0 is not).
+    EXPECT_EQ(armour(0.0f, true, 0, {.floats = {0.0f}}), (std::vector<u32>{none, none, none, none}));
+    EXPECT_EQ(armour(1.0f, true, 0, {.floats = {0.15f}}), (std::vector<u32>{none, none, none, none}));
+    // Gold (1 and one more), on hard: chest goes on (0.5 is not below 0.1), legs stop (0.05).
+    EXPECT_EQ(armour(1.0f, true, 0, {.floats = {0.149f, 0.5f, 0.1f, 0.5f, 0.5f, 0.05f}, .ints = {1}}),
+              (std::vector<u32>{it::kGoldenHelmet, it::kGoldenChestplate, none, none}));
+    // ...where it is not hard a draw of 0.2 stops it too; the head, the first, is given with no draw.
+    EXPECT_EQ(armour(1.0f, false, 0, {.floats = {0.1f, 0.5f, 0.5f, 0.5f, 0.2f}, .ints = {0}}),
+              (std::vector<u32>{it::kLeatherHelmet, none, none, none}));
+    // Diamond, all four: no draw stops it; a head that holds something keeps it, and is passed as the first.
+    EXPECT_EQ(armour(0.5f, true, 1u << eq::kHead, {.floats = {0.07f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f, 0.1f}, .ints = {2}}),
+              (std::vector<u32>{none, it::kDiamondChestplate, it::kDiamondLeggings, it::kDiamondBoots}));
+}
+
+// EnchantmentsByCostWithDifficulty.enchant of MOB_SPAWN_EQUIPMENT (min_cost 5, max_cost_span 17): the cost is drawn
+// between 5 and 5 + (int) (multiplier * 17) - one value where the multiplier is nought - then selectEnchantment.
+TEST(MobEquipment, WhatIsMadeIsEnchantedByCostAndDifficulty) {
+    namespace rows = proto::gen::loot;
+    EXPECT_EQ(rows::kMobSpawnMinCost, 5);
+    EXPECT_EQ(rows::kMobSpawnCostSpan, 17);
+    EXPECT_EQ(rows::kLists[rows::kMobSpawnEquipment].n, 36u);  // #on_mob_spawn_equipment: #non_treasure's 36
+    server::loot::Chosen got[server::loot::kMostChosen], want[server::loot::kMostChosen];
+    // What has no ENCHANTABLE: the cost, and no more.
+    World bare{.ints = {3}};
+    EXPECT_EQ(equipment::spawn_enchantments(draws_of(bare), it::kStick, 0, 1.0f, got), 0u);
+    EXPECT_EQ(bare.bounds, (std::vector<u32>{18}));
+    // An iron helmet (ENCHANTABLE 9) at a multiplier of a half: a cost of 5 + 3 of nextInt(9) - then the same draws as
+    // selectEnchantment's own at that cost.
+    const World scripted{.floats = {0.5f, 0.5f}, .ints = {3, 1, 0, 0, 49}};
+    World a = scripted, b = scripted;
+    const u32 n = equipment::spawn_enchantments(draws_of(a), it::kIronHelmet, 9, 0.5f, got);
+    EXPECT_EQ(a.bounds.front(), 9u);
+    b.int_at = 1;
+    const u32 m = server::loot::select_enchantments(draws_of(b), it::kIronHelmet, 9, 8, rows::kMobSpawnEquipment, want);
+    ASSERT_EQ(n, m);
+    ASSERT_GT(n, 0u);
+    for (u32 k = 0; k < n; ++k) {
+        EXPECT_EQ(got[k].enchantment, want[k].enchantment);
+        EXPECT_EQ(got[k].level, want[k].level);
+    }
+    EXPECT_EQ(a.int_at, b.int_at);
+}
+
+// SpecialDates.isHalloween: the 31st of October, and no other day.
+TEST(MobEquipment, HalloweenIsTheLastOfOctober) {
+    std::tm t{};
+    t.tm_mon = 9, t.tm_mday = 31;
+    EXPECT_TRUE(equipment::halloween(t));
+    t.tm_mday = 30;
+    EXPECT_FALSE(equipment::halloween(t));
+    t.tm_mon = 11, t.tm_mday = 31;
+    EXPECT_FALSE(equipment::halloween(t));
+    t.tm_mon = 10, t.tm_mday = 1;
+    EXPECT_FALSE(equipment::halloween(t));
+}
+
+// DropChances.CODEC: slots by name to a float of nought up to Float.MAX_VALUE; an entry that does not read is passed
+// over, and every slot it does not name is 0.085.
+TEST(MobEquipment, DropChancesAreReadAsTheirCodecReadsThem) {
+    using namespace nbt_bytes;
+    const float d = entity::kDefaultDropChance;
+    const auto f32 = [](std::string_view name, float v) { return entry(5, name, be32(std::bit_cast<u32>(v))); };
+    const auto f64 = [](std::string_view name, double v) { return entry(6, name, be64(std::bit_cast<u64>(v))); };
+    // (mainhand, offhand, feet, legs, chest, head, body, saddle)
+    EXPECT_EQ(chances_of(compound({})), (std::vector<float>(8, d)));
+    EXPECT_EQ(chances_of(compound({s("drop_chances", "head")})), (std::vector<float>(8, d)));
+    EXPECT_EQ(chances_of(compound({c("drop_chances", {f32("head", 0.0f), f32("mainhand", 2.0f), b("feet", 1)})})),
+              (std::vector<float>{2.0f, d, 1.0f, d, d, 0.0f, d, d}));
+    // Below nought, minus nought, a NaN, past the largest float (a double of 1e300 is infinity as a float), a word
+    // that is no number, a name that is no slot: passed over, and the rest read.
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    EXPECT_EQ(
+        chances_of(compound({c("drop_chances", {f32("head", -0.5f), f32("chest", -0.0f), f32("legs", nan), f64("feet", 1e300),
+                                                s("body", "1"), f32("hat", 1.0f), f32("saddle", 0.25f)})})),
+        (std::vector<float>{d, d, d, d, d, d, d, 0.25f}));
+    // A long, an int and a double as Number.floatValue hands them out.
+    EXPECT_EQ(chances_of(compound({c("drop_chances", {entry(4, "offhand", be64(3)), i("legs", 7), f64("chest", 0.1)})})),
+              (std::vector<float>{d, 3.0f, d, 7.0f, static_cast<float>(0.1), d, d, d}));
 }

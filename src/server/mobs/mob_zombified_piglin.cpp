@@ -5,14 +5,13 @@
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
 //   ZombifiedPiglin (setTarget, customServerAiStep, maybePlayFirstAngerSound, playAngerSound, maybeAlertOthers;
 //     alertOthers is HurtByTargetGoal's walk: Game::alert_others) - and elsewhere: getAmbientSound (Game::ambient_sound),
-//     isPreventingPlayerRest (beds.cpp), populateDefaultEquipmentSlots and randomizeReinforcementsChance
-//     (Game::finalize_monster, zombie_attributes), add / readAdditionalSaveData (write_monster_tag, monster_loaded);
+//     isPreventingPlayerRest (beds.cpp), populateDefaultEquipmentSlots (Game::populate_equipment) and
+//     randomizeReinforcementsChance (Game::finalize_monster, zombie_attributes), add / readAdditionalSaveData (write_monster_tag,
+//     monster_loaded);
 //   its anger is NeutralMob's (server/mobs/mob_enderman.cpp), as an enderman's is.
 //
 // What is NOT here:
 //   * what one made with a golden spear does with it (SpearUseGoal: a row that never runs);
-//   * the enchantment Mob.populateDefaultEquipmentEnchantments may put on what it is made holding: the draw that
-//     decides it is made, the enchantment is not;
 //   * Zombie's reinforcements (hurtServer, on hard: a draw against its chance - not here). Its base chance is nought
 //     (randomizeReinforcementsChance), but a leader's bonus (Zombie.handleAttributes: "nextFloat() < special * 0.05f",
 //     leader_zombie_bonus of 0.5 to 0.75) is put on it as on a zombie (zombie_attributes) - a chance nothing asks yet;

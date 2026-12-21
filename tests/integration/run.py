@@ -23410,12 +23410,127 @@ def a_small_fireball_sets_fire_to_what_it_hits(srv: Server):
     assert ground.id not in of_type(a, "kSmallFireball") and is_fire(changed.get((fx + 2, -60, fz + 4))), changed
 
 
+_ARMOUR_TIERS = ("Leather", "Copper", "Golden", "Chainmail", "Iron", "Diamond")
+_ARMOUR_PIECES = {5: "Helmet", 4: "Chestplate", 3: "Leggings", 2: "Boots"}       # EquipmentSlot: head, chest, legs, feet
+_ARMOUR = {I[f"k{t}{p}"]: (slot, tier) for tier, t in enumerate(_ARMOUR_TIERS) for slot, p in _ARMOUR_PIECES.items()}
+
+
+def _armour_of(e) -> list:
+    """(slot, tier) of each piece of armour a mob is shown wearing, by slot."""
+    return sorted((slot, _ARMOUR[stack[0]][1]) for slot, stack in e.equipment.items() if stack[0] in _ARMOUR)
+
+
+def _worn_from_the_head(e) -> bool:
+    """Mob.populateDefaultEquipmentSlots: one tier, each piece in its own slot, the head first and none skipped."""
+    pieces = _armour_of(e)
+    return (len({tier for _, tier in pieces}) <= 1 and all(_ARMOUR[stack[0]][0] == slot for slot, stack in e.equipment.items()
+                                                           if stack[0] in _ARMOUR)
+            and [slot for slot, _ in reversed(pieces)] == [5, 4, 3, 2][:len(pieces)])
+
+
+@test()
+def monsters_are_made_dressed(srv: Server):
+    """A zombie or a skeleton made with nothing said is dressed by Mob.populateDefaultEquipmentSlots: on hard, with the
+    world sixty-four days old by a full moon (a special multiplier of 0.875), one in 0.15 times that wears armour of one
+    tier from the head down - and a piece of it is enchanted by the provider mob_spawn_equipment one time in 0.5 times
+    that -; a zombie holds an iron sword, spear or shovel one time in twenty; a skeleton always a bow. On easy the
+    multiplier is nought: nothing is worn and nothing enchanted."""
+    a = monster_start(srv)
+    x, y, z = SPAWN
+    halloween = datetime.date.today().strftime("%m-%d") == "10-31"     # (SpecialDates.isHalloween: a pumpkin on the head)
+
+    def made(kind: str, n: int) -> list:
+        before = set(of_type(a, kind))
+        every = set(a.entities)
+        bad = []
+        for i in range(n):
+            # (...none where Alice stands: what she pushes in every loop of a game that stands still may be pushed off)
+            said = run_command(a, f"summon {kind[1:].lower()} {x + 3 + i % 16 + 0.5} {y} {z - 8 + i // 16 % 16 + 0.5}")["said"]
+            if said[0].get("translate") != "commands.summon.success":
+                bad.append(said)
+        step_game(a, 2)
+        got = [e for eid, e in of_type(a, kind).items() if eid not in before]
+        assert len(got) == n and not bad, (kind, len(got), bad)
+        return got
+
+    run_command(a, "difficulty hard")
+    run_command(a, "time set 1554000")
+    zombies = made("kZombie", 240)
+    dressed = [e for e in zombies if _armour_of(e)]
+    # (0.13125 of 240: 31.5, of which a standard deviation is 5.2 - from 8 to 60 is more than four of them either side.)
+    assert 8 <= len(dressed) <= 60, len(dressed)
+    assert all(_worn_from_the_head(e) for e in zombies), [e.equipment for e in zombies if not _worn_from_the_head(e)]
+    assert any(len(_armour_of(e)) == 4 for e in dressed) and any(len(_armour_of(e)) < 4 for e in dressed) or len(dressed) < 12
+    weapons = [e.equipment[0][0] for e in zombies if 0 in e.equipment]
+    assert weapons and len(weapons) <= 30 and set(weapons) <= {I["kIronSword"], I["kIronSpear"], I["kIronShovel"]}, weapons
+    assert any(stack[2].get("kEnchantments") for e in dressed for slot, stack in e.equipment.items() if slot != 0)
+    if not halloween:
+        assert all(e.equipment.get(5, (0,))[0] not in (I["kCarvedPumpkin"], I["kJackOLantern"]) for e in zombies)
+    skeletons = made("kSkeleton", 60)
+    assert all(e.equipment.get(0, (0,))[0] == I["kBow"] for e in skeletons), [e.equipment for e in skeletons]
+    assert any(e.equipment[0][2].get("kEnchantments") for e in skeletons)
+    assert all(_worn_from_the_head(e) for e in skeletons)
+    run_command(a, "kill @e[type=!player]")
+    step_game(a, 22)
+
+    run_command(a, "difficulty easy")
+    zombies = made("kZombie", 120)
+    assert not any(_armour_of(e) for e in zombies), [e.equipment for e in zombies if _armour_of(e)]
+    assert not any(stack[2].get("kEnchantments") for e in zombies for stack in e.equipment.values())
+    skeletons = made("kSkeleton", 30)
+    assert all(e.equipment.get(0, (0,))[0] == I["kBow"] and not e.equipment[0][2].get("kEnchantments") for e in skeletons)
+    assert not any(_armour_of(e) for e in skeletons)
+
+
+@test()
+def what_a_mob_wears_drops_by_its_chances(srv: Server):
+    """Mob.dropCustomDeathLoot: a slot drops what it holds one time in its drop chance (`drop_chances`, 0.085 where the
+    tag says none) - only to a kill of a player's, and worn by four at the least, unless the chance is over one: then it
+    drops whole whoever killed it, and gives no experience. A chance of nought never drops. The tag keeps the chances it
+    was given, but the default's, and passes over what is no chance."""
+    a = monster_start(srv)
+    change_mode(a, "gamemode survival")
+    run_command(a, "effect give @s resistance 1000 4 true")
+    x, y, z = SPAWN
+    gear = 'equipment:{head:{id:"minecraft:diamond_helmet"},chest:{id:"minecraft:diamond_chestplate"}}'
+
+    def dies(chances: str, by_alice: bool) -> list:
+        _mob(a, "kZombie", f'summon zombie {x + 3} {y} {z} {{{NO_SPEED},{gear},drop_chances:{{{chances}}},Tags:["d"]}}')
+        before = set(of_type(a, "kItem"))
+        run_command(a, "damage @e[tag=d,limit=1] 100 minecraft:player_attack by Alice" if by_alice else "kill @e[tag=d]")
+        step_game(a, 3)
+        left = []
+        for eid, e in of_type(a, "kItem").items():
+            stack = e.data.get(D_ITEM, (0, None))[1]
+            if eid not in before and stack and stack[0] in _ARMOUR:
+                left.append((stack[0], stack[2].get("kDamage", 0)))
+        run_command(a, "kill @e[type=item]")
+        run_command(a, "kill @e[type=experience_orb]")
+        step_game(a, 2)
+        return sorted(left)
+
+    (helmet, worn), = dies("head:1.0f,chest:0.0f", True)
+    assert helmet == I["kDiamondHelmet"] and 4 <= worn <= 363, worn
+    assert dies("head:1.0f,chest:0.0f", False) == []
+    assert dies("head:2.0f,chest:0.0f", False) == [(I["kDiamondHelmet"], 0)]
+    assert dies("head:2.0f,chest:2.0f", True) == [(I["kDiamondHelmet"], 0), (I["kDiamondChestplate"], 0)]
+
+    _mob(a, "kZombie", f'summon zombie {x + 3} {y} {z} {{{NO_SPEED},drop_chances:{{head:0.0f,mainhand:2.0f,feet:-1.0f,'
+                       f'legs:0.085f,chest:0.5d,hat:1.0f}},Tags:["k"]}}')
+    kept = {slot: _entity_tag(a, f"@e[tag=k,limit=1]", f"drop_chances.{slot}") for slot in ("mainhand", "chest", "head")}
+    assert kept == {"mainhand": "2.0f", "chest": "0.5f", "head": "0.0f"}, kept
+    for slot in ("feet", "legs", "hat"):
+        got = run_command(a, f"data get entity @e[tag=k,limit=1] drop_chances.{slot}")["said"]
+        assert got[0]["extra"][0].get("translate") == "arguments.nbtpath.nothing_found", (slot, got)
+    run_command(a, "kill @e[tag=k]")
+
+
 @test()
 def monsters_are_kept():
     """What a monster is beside its goals is there when the server starts again: a zombie that is a baby, a creeper's
-    charge and fuse, the bow a skeleton holds - and with it its bow goal -, a husk that is becoming a zombie and a
-    skeleton a stray, a bogged that was shorn, how long an endermite has lived, whom a zombified piglin - and a polar
-    bear - is angry at and until when - and a snow golem without its pumpkin."""
+    charge and fuse, the bow a skeleton holds - and with it its bow goal - and the chances it drops what it holds by, a
+    husk that is becoming a zombie and a skeleton a stray, a bogged that was shorn, how long an endermite has lived,
+    whom a zombified piglin - and a polar bear - is angry at and until when - and a snow golem without its pumpkin."""
     world = tempfile.mkdtemp(prefix="world-monsters-")
     srv = None
     try:
@@ -23431,7 +23546,7 @@ def monsters_are_kept():
         run_command(a, f'summon zombie {x} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,IsBaby:1b,CanBreakDoors:1b,Tags:["z"]}}')
         run_command(a, f'summon creeper {x} {y} {z + 3} {{{NO_SPEED},PersistenceRequired:1b,powered:1b,Fuse:20s,ExplosionRadius:5b,Tags:["c"]}}')
         run_command(a, f'summon skeleton {x + 3} {y} {z} {{{NO_SPEED},PersistenceRequired:1b,Tags:["s"],'
-                       'equipment:{mainhand:{id:"minecraft:bow"}}}')
+                       'equipment:{mainhand:{id:"minecraft:bow"}},drop_chances:{mainhand:2.0f,head:0.0f,feet:0.085f}}')
         # (...and a mob of which nothing is told but a fuse that is not thirty ticks: kept for that alone.)
         run_command(a, f'summon creeper {x + 3} {y} {z + 3} {{Fuse:44s}}')
         # A husk that is drowning, in the water it drowns in: it goes on where it was.
@@ -23498,6 +23613,9 @@ def monsters_are_kept():
         assert golem.data[mc.SNOW_GOLEM_DATA["kPumpkin"]] == (mc.SERIALIZER["kByte"], 0), golem.data
         assert _entity_tag(c, "@e[tag=w,limit=1]", "Pumpkin") == "0b"
         step_game(c, 3)
+        assert [_entity_tag(c, "@e[tag=s,limit=1]", f"drop_chances.{slot}") for slot in ("mainhand", "head")] == ["2.0f", "0.0f"]
+        none = run_command(c, "data get entity @e[tag=s,limit=1] drop_chances.feet")["said"]
+        assert none[0]["extra"][0].get("translate") == "arguments.nbtpath.nothing_found", none
         told = c.debug_values[(skeleton.id, mc.DEBUG_SUBSCRIPTION["kGoalSelectors"])]
         assert (4, "RangedBowAttackGoal") in [(priority, name) for priority, _, name in told], told
     finally:

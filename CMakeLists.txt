@@ -257,6 +257,7 @@ set(MC_GAME_SOURCES
   src/server/save/persist.cpp
   src/server/entities/physics.cpp
   src/server/mobs/mobs.cpp
+  src/server/mobs/equipment.cpp
   src/server/mobs/goals_idle.cpp
   src/server/mobs/goals_animals.cpp
   src/server/mobs/goals_attack.cpp

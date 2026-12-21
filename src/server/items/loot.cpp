@@ -834,7 +834,7 @@ void Game::name_after_block_entity(ItemStack& stack, BlockPos pos) {
 // The draws are the game's, not a sequence by the world's seed and the table's name
 // (RandomSequences): what drops is the table's, which of it this time is not vanilla's.
 // What nothing here keeps is as an entity is made: a slime is the smallest, a frog temperate;
-// nothing rides, nobody leads a raid; a chance to drop is the default's.
+// nothing rides, nobody leads a raid.
 void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 np = static_cast<u32>(players_.size());
     if (row < np) return;  // (a player's table is of nothing, and what it carried is Game::drop_all's)
@@ -846,7 +846,8 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
     const u32 killer = source.cause == entity::kNoEntity ? kNone : ents_.by_slot(source.cause);
     drop_from_loot_table(row, source, player_killed, kNone);
 
-    // ---- Mob.dropCustomDeathLoot: what it holds and wears, each by its chance - if a player did it.
+    // ---- Mob.dropCustomDeathLoot: what it holds and wears, each by its chance (Mob.dropChances) - if a player did it,
+    // or whoever did it of what is preserved (a chance over 1).
     if ((row = ents_.by_slot(self)) == kNone) return;
     // ...and, behind it, its class's: Enderman.dropCustomDeathLoot - the block it carried (server/mobs/mob_enderman.cpp).
     const auto of_its_class = [&] {
@@ -854,25 +855,32 @@ void Game::drop_death_loot(u32 row, const entity::DamageSource& source) {
             enderman_drops(at);
     };
     const entity::Cold* cold = ents_.cold(row);
-    // ("killedByPlayer || preserve": nothing here is preserved - nothing picks anything up)
-    if (!cold || !player_killed) return of_its_class();
-    float chance = 0.085f;                 // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE
-    if (killer != kNone && killer < np) {  // EnchantmentHelper.processEquipmentDropChance: looting, in a player's main hand
+    if (!cold) return of_its_class();
+    // EnchantmentHelper.processEquipmentDropChance, where "source.getEntity() instanceof LivingEntity": of the effects
+    // EQUIPMENT_DROPS, looting's alone - in a player's main hand ("requirements": the attacker is a player) - adds to a chance.
+    float looting = 0.0f;
+    if (killer != kNone && killer < np) {
         const ItemStack hand = players_[killer].menu.inv.selected_item();
         if (const u32 lv = hand.enchantment_level(rows::kDropsEnchantment); lv > 0)
-            chance = chance + (rows::kDropsBase + rows::kDropsPerLevel * static_cast<float>(lv - 1));
+            looting = rows::kDropsBase + rows::kDropsPerLevel * static_cast<float>(lv - 1);
     }
     ItemStack before[item::equip::kCount], now[item::equip::kCount];
+    float chances[item::equip::kCount];
     bool changed = false;
-    for (u32 slot = 0; slot < item::equip::kCount; ++slot) before[slot] = now[slot] = cold->worn[slot];
+    for (u32 slot = 0; slot < item::equip::kCount; ++slot)
+        before[slot] = now[slot] = cold->worn[slot], chances[slot] = cold->drop_chance[slot];
     for (u32 slot = 0; slot < item::equip::kCount; ++slot) {  // EquipmentSlot.VALUES, in its order
+        float chance = chances[slot];
+        if (chance == 0.0f) continue;         // "if (dropChance != 0.0f)"
+        const bool preserve = chance > 1.0f;  // DropChances.isPreserved
+        if (looting != 0.0f) chance = chance + looting;
         ItemStack stack = now[slot];
         if (stack.empty()) continue;
         bool stays = false;
         for (const u16 e : rows::kNeverDrops) stays |= stack.enchantment_level(e) > 0;
-        if (stays) continue;
+        if (stays || (!player_killed && !preserve)) continue;
         if (!(random_float() < chance)) continue;
-        if (stack.damageable()) {  // "maxDamage - random.nextInt(1 + random.nextInt(Math.max(maxDamage - 3, 1)))"
+        if (!preserve && stack.damageable()) {  // "maxDamage - random.nextInt(1 + random.nextInt(Math.max(maxDamage - 3, 1)))"
             const i32 most = item::max_damage(stack);
             const i32 inner = static_cast<i32>(random_int(static_cast<u32>(std::max(most - 3, 1))));
             const i32 damage = most - static_cast<i32>(random_int(static_cast<u32>(1 + inner)));

@@ -1258,6 +1258,20 @@ class LootCompiler:
         table = self.enchantment_list("#minecraft:in_enchanting_table")
         o.append(f"// EnchantmentTags.IN_ENCHANTING_TABLE in its order, as a row of kLists: what an enchanting table chooses from.\n"
                  f"inline constexpr unsigned short kInEnchantingTable = {table};\n")
+        # VanillaEnchantmentProviders.MOB_SPAWN_EQUIPMENT (Mob.enchantSpawnedEquipment): the provider is data -
+        # data/minecraft/enchantment_provider/mob_spawn_equipment.json -, and server/mobs/equipment.cpp evaluates one kind of it.
+        self.where = "the enchantment provider mob_spawn_equipment"
+        provider = self.read("enchantment_provider", "minecraft:mob_spawn_equipment")
+        if provider.get("type") != "minecraft:by_cost_with_difficulty" or set(provider) != {"type", "enchantments", "min_cost", "max_cost_span"}:
+            die(f"{self.where}: {provider} - read EnchantmentsByCostWithDifficulty, or the kind it is now, again")
+        lo, span = provider["min_cost"], provider["max_cost_span"]
+        if not 1 <= lo <= 10000 or not 0 <= span <= 10000:     # (its CODEC's ranges)
+            die(f"{self.where}: a cost of {lo} and a span of {span}")
+        spawn = self.enchantment_list(provider["enchantments"])
+        o.append(f"// VanillaEnchantmentProviders.MOB_SPAWN_EQUIPMENT, an EnchantmentsByCostWithDifficulty: its enchantments as a\n"
+                 f"// row of kLists, its min_cost and its max_cost_span (what a mob is made with is enchanted by: Mob.enchantSpawnedEquipment).\n"
+                 f"inline constexpr unsigned short kMobSpawnEquipment = {spawn};\n"
+                 f"inline constexpr int kMobSpawnMinCost = {lo}, kMobSpawnCostSpan = {span};\n")
         return "".join(o)
 
     def emit(self, hdr: str, tables: list[int], entity_tables: list[int], block_most: int, entity_most: int, cfloat32, interact: dict,

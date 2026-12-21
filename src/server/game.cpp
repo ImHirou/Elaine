@@ -169,6 +169,7 @@ Game::Game(const Settings& s, std::vector<std::unique_ptr<net::Reactor>>& reacto
     random_tick_speed_ = static_cast<i32>(s.random_tick_speed);
     advance_weather_ = s.advance_weather;
     spawn_mobs_ = s.spawn_mobs, spawn_monsters_ = s.spawn_monsters;
+    look_at_the_date();
     if (world::GenPipeline* generation = world_.store().generation()) {
         generation->set_budget(usize{s.generation_cache_mb} << 20);
         generation->set_keep(ticks_of(600));  // what nobody came near in ten minutes
@@ -364,7 +365,10 @@ void Game::run() {
         if (UNLIKELY((tick_ + 1) % ticks_of(s_.autosave_seconds) == 0)) save_time();  // (with the autosave: what time it is)
         // Not t0: a player who joined during drain() has keepalive_sent_ns > t0, and the unsigned
         // difference would wrap and send a keep-alive at once. Looked at once a second.
-        if (++tick_ % ticks_of(1) == 0) keepalives(base::now_ns());
+        if (++tick_ % ticks_of(1) == 0) {
+            keepalives(base::now_ns());
+            look_at_the_date();
+        }
         if (UNLIKELY(commands_.version() != commands_sent_)) {  // a command was added or removed: everyone's tree is stale
             for (u32 pi = 0; pi < players_.size(); ++pi) send_commands(pi);
             commands_sent_ = commands_.version();

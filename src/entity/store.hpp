@@ -170,7 +170,9 @@ inline constexpr u16 kAggressive = 1, kBabyZombie = 2, kBreaksDoors = 4, kPowere
 }  // namespace cold
 // Cold::air of an entity nothing has taken any breath of: all its kind holds (Entity.getMaxAirSupply).
 inline constexpr i32 kFullAir = INT32_MIN;
-inline constexpr u64 kNotGrowing = ~0ull;  // Cold::grows_at of what does not age
+inline constexpr u64 kNotGrowing = ~0ull;            // Cold::grows_at of what does not age
+inline constexpr float kDefaultDropChance = 0.085f;  // DropChances.DEFAULT_EQUIPMENT_DROP_CHANCE: Cold::drop_chance as it is made
+static_assert(item::equip::kCount == 8, "Cold::drop_chance is made with eight");
 struct Cold {
     std::vector<u8> name;                       // CustomName: a text component as a tag (type, payload); empty: none
     std::vector<u8> data;                       // `data`: a compound of anybody's (CustomData), type and payload; empty: none
@@ -179,6 +181,11 @@ struct Cold {
     float absorption = 0.0f;                    // LivingEntity.absorptionAmount (a player's: DATA_PLAYER_ABSORPTION_ID)
     i32 score = 0;                              // Player.DATA_SCORE_ID: the experience points it was ever given (a player's)
     item::ItemStack worn[item::equip::kCount];  // what a mob or an armor stand holds and wears, by EquipmentSlot
+    // Mob.dropChances (DropChances): the chance it leaves what it holds or wears in a slot when it dies, by EquipmentSlot -
+    // over 1, "preserved": left whoever kills it, and whole (Mob.dropCustomDeathLoot). Of a mob only; nought to
+    // Float.MAX_VALUE, as its codec has it (NON_NEGATIVE_FLOAT).
+    float drop_chance[item::equip::kCount] = {kDefaultDropChance, kDefaultDropChance, kDefaultDropChance, kDefaultDropChance,
+                                              kDefaultDropChance, kDefaultDropChance, kDefaultDropChance, kDefaultDropChance};
     float pose[6][3] = {};  // an armor stand's Rotations: head, body, left arm, right arm, left leg, right leg
     // AgeableMob: its age as a tag said it - of one that is growing up (grows_at is a tick) below nought, and how
     // far below is counted from that tick (Game::age_of).

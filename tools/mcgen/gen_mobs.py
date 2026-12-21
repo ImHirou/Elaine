@@ -320,7 +320,6 @@ DROWNS = ("left out: a zombie under water does not become a drowned yet - the dr
           "is ported for a husk, which becomes a zombie)")
 DOORS = "left out: doors are not broken (BreakDoorGoal)"
 PICKS = "left out: a mob picks nothing up"
-HELD = "left out: what a mob is made holding and wearing (Mob.populateDefaultEquipmentSlots)"
 # AbstractSkeleton.registerGoals - which a class below it that calls "super.registerGoals()" adds behind its own.
 SKELETON_GOALS = [
     ("goal", 2, "RestrictSunGoal", "", {}),
@@ -627,9 +626,9 @@ PORTED_MOBS = {
             "doHurtTarget": "ported", "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
             "getStepSound": "left out: footsteps", "getConversionSound": DROWNS, "convertsToWhenDrowning": DROWNS,
             "playStepSound": "left out: footsteps", "getType": "elsewhere", "canSpawnInLiquids": "elsewhere",
-            "populateDefaultEquipmentSlots": HELD, "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
+            "populateDefaultEquipmentSlots": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "killedEntity": "left out: villagers", "getDefaultDimensions": "engine", "canHoldItem": PICKS, "wantsToPickUp": PICKS,
-            "finalizeSpawn": "left out: a jockey, a pumpkin on its head; what it holds and wears, and that it breaks doors",
+            "finalizeSpawn": "left out: a jockey, and that it breaks doors",
             "onOffspringSpawnedFromEgg": PICKS, "setInWaterTime": "ported", "setConversionTime": "ported",
             "getSpawnAsBabyOdds": "ported", "handleAttributes": "ported", "randomizeReinforcementsChance": "ported",
         },
@@ -755,7 +754,7 @@ PORTED_MOBS = {
         "declares": {
             "registerGoals": "ported", "createAttributes": "engine", "playStepSound": "left out: footsteps",
             "getStepSound": "left out: footsteps", "rideTick": "left out: riding", "populateDefaultEquipmentSlots": "ported",
-            "finalizeSpawn": "left out: a pumpkin on its head, what its bow is enchanted with, what it wears",
+            "finalizeSpawn": "ported",
             "reassessWeaponGoal": "ported", "getHardAttackInterval": "ported", "getAttackInterval": "ported",
             "performRangedAttack": "ported", "getArrow": "ported", "canUseNonMeleeWeapon": PICKS, "getPreferredWeaponType": PICKS,
             "readAdditionalSaveData": "ported", "onEquipItem": "ported", "isShaking": "client", "wantsToPickUp": PICKS,

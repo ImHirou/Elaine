@@ -469,8 +469,8 @@ u32 Game::mob_loot(u32 row, u32 table, const ItemStack* tool, loot::Drop out[loo
 // Mob.convertTo(type, ConversionParams.single(this, keep, keep), ...): a new mob of `type` where this one is,
 // turned and moving as it does, with what ConversionType.SINGLE.convert and convertCommon carry over - how far it
 // fell, how it was last hurt, its absorption and its effects, how old it is (a zombie that is a baby is one still),
-// its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears (keepEquipment: its drop
-// chances are everybody's here) and whether it picks things up (preserveCanPickUpLoot) - and this one is gone.
+// its name, what its tag said of it, a zombie's doors; with `keep` what it holds and wears and the chance it drops each
+// (keepEquipment) and whether it picks things up (preserveCanPickUpLoot) - and this one is gone.
 // kNone: none could be made, and this one stays. (Not carried: the flag of a fire that is not its, which its first
 // tick puts out - setSharedFlagOnFire -, and Entity.invulnerableTime, which nothing that lives counts.)
 u32 Game::convert_mob(u32 row, u32 type, bool keep) {
@@ -497,13 +497,17 @@ u32 Game::convert_mob(u32 row, u32 type, bool keep) {
     if (on_ground) ents_.flags[made] |= entity::flag::kOnGround;
     if (no_gravity) ents_.set_no_gravity(made, true);
     if (ai::Mind* m = mind_of(slot)) m->body_yaw = body_yaw;
-    // keepEquipment: "to.setItemSlot(slot, itemStack.copyAndClear())" in EquipmentSlot's order - what it holds is a
-    // weapon for a skeleton to choose its goal by (onEquipItem).
+    // keepEquipment: "to.setItemSlot(slot, itemStack.copyAndClear()); to.setDropChance(slot,
+    // from.getDropChances().byEquipment(slot))" in EquipmentSlot's order, of a slot that holds something - what it
+    // holds is a weapon for a skeleton to choose its goal by (onEquipItem).
     if (keep && ents_.cold(row) != nullptr) {
         for (u32 s = 0; s < item::equip::kCount; ++s) {
-            const ItemStack held = ents_.cold(ents_.by_slot(old_slot))->worn[s];
+            const entity::Cold& from = *ents_.cold(ents_.by_slot(old_slot));
+            const ItemStack held = from.worn[s];
+            const float chance = from.drop_chance[s];
             if (held.empty()) continue;
             set_mob_item(ents_.by_slot(slot), s, held);
+            ents_.make_cold(ents_.by_slot(slot)).drop_chance[s] = chance;
         }
         row = ents_.by_slot(old_slot), made = ents_.by_slot(slot);
     }

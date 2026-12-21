@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // What a monster is beside its goals (docs/conventions/mob-ai.md, "A class's own code"): the light it stands
 // in and the sun over it, a zombie's young and what one is made with, a husk that drowns into a zombie, a
-// creeper's fuse, a spider's wall, a skeleton's bow - and what a stray's, a bogged's and a parched's arrows carry, a
+// creeper's fuse, a spider's wall, the goal of a skeleton's bow - and what a stray's, a bogged's and a parched's arrows carry, a
 // skeleton that freezes into a stray, a bogged's mushrooms, a wither skeleton's sword and burning arrows.
 //
 // The rules are vanilla's, read from the 26.3 jar; each function names the method it follows:
@@ -29,8 +29,7 @@
 //   * a zombie under water that becomes a drowned (the drowned does not think); a zombie's reinforcements, the
 //     doors it breaks, the villager it turns, its jockey - and a husk's, a camel husk with a parched on it (what
 //     decides it is drawn);
-//   * what a mob is made holding and wearing but a skeleton's bow and a zombified piglin's golden sword or spear
-//     (Mob.populateDefaultEquipmentSlots, the enchantments of it, a pumpkin on Halloween), and what it picks up;
+//   * what a mob picks up (what it is made holding and wearing is server/mobs/equipment.cpp);
 //   * lightning on a creeper, the head a charged one leaves of what it kills, the cloud of its effects - and
 //     the decay of what its blast breaks: it drops whole, as TNT's does (ExplosionInteraction.MOB with the rule
 //     mob_explosion_drop_decay lets one in `radius` of a block's drops be);
@@ -364,16 +363,13 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
             if (!(static_cast<double>(random_float()) < 0.05)) (void)random_float();  // (the jockey that is not made)
         }
         if (random_float() < special * 0.1f) ents_.make_cold(row).monster |= cold::kBreaksDoors;
-        // (Zombie's populateDefaultEquipmentSlots - and Mob's under it -, populateDefaultEquipmentEnchantments, a pumpkin
-        // on Halloween: not made.) ZombifiedPiglin.populateDefaultEquipmentSlots, which asks nothing of Mob's:
-        // "setItemSlot(MAINHAND, new ItemStack(random.nextInt(20) == 0 ? Items.GOLDEN_SPEAR : Items.GOLDEN_SWORD))" - and
-        // Mob.populateDefaultEquipmentEnchantments then asks of its hand ("enchantSpawnedEquipment": "random.nextFloat()
-        // < 0.25f * difficulty.getSpecialMultiplier()" - drawn; the enchantment is not made) and of nothing it wears.
-        if (is_a(*m, mobs::kClassZombifiedPiglin) && reason != SpawnReason::kConversion) {
-            set_mob_item(row, item::equip::kMainhand, ItemStack(random_int(20) == 0 ? it::kGoldenSpear : it::kGoldenSword, 1));
-            if ((row = ents_.by_slot(slot)) == kNone) return;
-            (void)random_float();
-        }
+        // "if (spawnReason != CONVERSION) { populateDefaultEquipmentSlots(random, difficulty);
+        // populateDefaultEquipmentEnchantments(level, random, difficulty); }" - the class's (a zombified piglin's is
+        // its golden weapon alone), then the pumpkin of Halloween, then handleAttributes (server/mobs/equipment.cpp).
+        if (reason != SpawnReason::kConversion &&
+            (!populate_equipment(slot, *m, special) || !enchant_spawn_equipment(slot, *m, special)))
+            return;
+        if (!halloween_head(slot) || (row = ents_.by_slot(slot)) == kNone) return;
         zombie_attributes(row, special, reason);
         if (is_a(*m, mobs::kClassHusk)) {
             // Husk.finalizeSpawn, behind Zombie's: "setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)"
@@ -389,15 +385,17 @@ void Game::finalize_monster(u32 row, SpawnGroup& group, SpawnReason reason) {
                 (void)random_float();
         }
     } else if (is_a(*m, mobs::kClassAbstractSkeleton)) {
-        // AbstractSkeleton.finalizeSpawn: populateDefaultEquipmentSlots - a bow, behind what Mob's would put on it
-        // (not made); a wither skeleton's own is "setItemSlot(MAINHAND, new ItemStack(Items.STONE_SWORD))" and nothing
-        // of Mob's, and its populateDefaultEquipmentEnchantments is nothing - then "reassessWeaponGoal()" and
-        // "setCanPickUpLoot(random.nextFloat() < 0.55f * ...)".
+        // AbstractSkeleton.finalizeSpawn: populateDefaultEquipmentSlots - Mob's armour and a bow; a wither skeleton's
+        // is a stone sword and nothing of Mob's - and populateDefaultEquipmentEnchantments (a wither skeleton's is
+        // nothing: server/mobs/equipment.cpp), then "reassessWeaponGoal()", "setCanPickUpLoot(random.nextFloat() <
+        // 0.55f * ...)" and the pumpkin of Halloween.
         const bool wither = is_a(*m, mobs::kClassWitherSkeleton);
-        set_mob_item(row, item::equip::kMainhand, ItemStack(wither ? it::kStoneSword : it::kBow, 1));
+        if (!populate_equipment(slot, *m, special) || !enchant_spawn_equipment(slot, *m, special)) return;
         if ((row = ents_.by_slot(slot)) == kNone) return;
         reassess_weapon(row);
+        if ((row = ents_.by_slot(slot)) == kNone) return;
         if (random_float() < 0.55f * special) ents_.make_cold(row).bits |= cold::kPickUpLoot;
+        if (!halloween_head(slot) || (row = ents_.by_slot(slot)) == kNone) return;
         // WitherSkeleton.finalizeSpawn, behind AbstractSkeleton's: "getAttribute(ATTACK_DAMAGE).setBaseValue(4.0);
         // reassessWeaponGoal()".
         if (wither) {
