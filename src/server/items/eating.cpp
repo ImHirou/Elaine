@@ -4,6 +4,7 @@
 // LivingEntity's "using item" - each function here named after the method it follows:
 //
 //   Item.use -> Consumable.startConsuming, canConsume, Player.canEat      ->  use_consumable()
+//     (of use_item; and of use_item_on, by BlockItem.useOn where no block is placed: Game::on_use_item_on)
 //   LivingEntity.startUsingItem, stopUsingItem, releaseUsingItem           ->  start_using(), stop_using()
 //   LivingEntity.updatingUsingItem, updateUsingItem, ItemStack.onUseTick,
 //   Consumable.shouldEmitParticlesAndSounds, emitParticlesAndSounds        ->  tick_use()
@@ -65,12 +66,13 @@ void Game::add_cooldown(u32 pi, u32 item, u32 ticks) {
 }
 
 // Consumable.startConsuming: who may eat it (Player.canEat: whom nothing hurts, what can always
-// be eaten, who is hungry) begins to.
-void Game::use_consumable(u32 pi, const ItemStack& held, u32 hand) {
+// be eaten, who is hungry) begins to - CONSUME, true; FAIL, false.
+bool Game::use_consumable(u32 pi, const ItemStack& held, u32 hand) {
     Player& p = players_[pi];
     const item::Edible e = item::edible_of(held);
-    if (e.food && !((p.abilities().flags & Abilities::kInvulnerable) || e.always || p.food.needs_food())) return;
+    if (e.food && !((p.abilities().flags & Abilities::kInvulnerable) || e.always || p.food.needs_food())) return false;
     start_using(pi, hand, e.ticks);
+    return true;
 }
 
 // LivingEntity.startUsingItem.

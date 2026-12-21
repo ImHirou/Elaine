@@ -1373,7 +1373,7 @@ class Game {
     void cause_exhaustion(u32 pi, float amount);
     bool on_cooldown(const Player& p, const ItemStack& stack) const;
     void add_cooldown(u32 pi, u32 item, u32 ticks);
-    void use_consumable(u32 pi, const ItemStack& held, u32 hand);
+    bool use_consumable(u32 pi, const ItemStack& held, u32 hand);
     void start_using(u32 pi, u32 hand, u32 ticks);
     void stop_using(u32 pi);
     void use_sound(u32 pi, const item::Edible& e);

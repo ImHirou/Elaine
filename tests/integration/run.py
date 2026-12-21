@@ -12867,6 +12867,86 @@ def a_player_eats(srv: Server):
 
 
 @test(gamemode="survival")
+def berries_are_eaten_where_no_bush_can_stand(srv: Server):
+    """Sweet berries are a block item that is food: a click on a block plants a bush where one can stand
+    (on grass), and where none can (on stone) begins to eat them - BlockItem.useOn: "super.use" of what has
+    a consumable component - which is all a client sends: it does not follow it with use_item. Eaten like
+    that by a hungry survivor who holds the sprint key, as by use_item; not begun by one who is full, and
+    not of bread, which is no block item (Item.useOn: PASS, and use_item would come after)."""
+    a, b, ida, idb = hurt_start(srv)
+    a.ignore = b.ignore = {"block_changed_ack", "block_update", "section_blocks_update", "light_update"}
+    bx, by, bz = math.floor(SPAWN[0] + 2), math.floor(SPAWN[1]), math.floor(SPAWN[2])   # the block Bob stands in
+    stone, grass = (bx + 1, by - 1, bz), (bx - 1, by - 1, bz)
+    D_USING = mc.DATA["kLivingEntityFlags"]
+    HOTBAR = 36
+    seq = [100]
+
+    def click_on(pos: tuple) -> None:
+        seq[0] += 1
+        click(b, pos, 1, seq[0])
+
+    def finished() -> int:
+        return sum(1 for e in b.entity_log if e == ("entity_event", idb, 9))
+
+    def until(what, ticks: int = 400) -> int:
+        for i in range(ticks):
+            if what():
+                return i
+            settle(a, b, ticks=1)
+        raise AssertionError(f"it never came: food {b.food}, saturation {b.saturation}")
+
+    def using():
+        return a.entities[idb].data.get(D_USING, (BYTE, 0))[1]
+
+    said_one(a, "setblock {} {} {} minecraft:stone".format(*stone))
+    for line in ("give Bob sweet_berries 8", "give Bob bread"):
+        said_one(a, line)
+    settle(a, b)
+    assert [b.slots[HOTBAR + i] for i in range(2)] == [plain("kSweetBerries", 8), plain("kBread")]
+    # ---- who is full eats none: Consumable.startConsuming is FAIL, and no bush grows on stone
+    click_on(stone)
+    settle(a, b, ticks=40)
+    assert finished() == 0 and using() == 0 and server_menu(b)[HOTBAR] == plain("kSweetBerries", 8)
+    # ---- on grass a bush is planted, not eaten
+    click_on(grass)
+    settle(a, b)
+    assert server_menu(b)[HOTBAR] == plain("kSweetBerries", 7) and finished() == 0 and using() == 0
+    assert said_one(a, "setblock {} {} {} minecraft:sweet_berry_bush".format(grass[0], grass[1] + 1, grass[2])) == \
+        failure(tr("commands.setblock.failed")), "the bush stands where it was planted"
+    # ---- hungry, and holding the sprint key as it runs (START_SPRINTING; player_input: forward and sprint)
+    said_one(a, "effect give Bob minecraft:hunger 10 255")
+    until(lambda: b.food is not None and b.food <= 15)
+    said_one(a, "effect clear Bob")
+    settle(a, b)
+    b.send("player_command", varint(idb) + varint(1) + varint(0))
+    b.send("player_input", bytes([0x01 | 0x40]))
+    settle(a, b)
+    food = b.food
+    # use_item, at nothing: eaten
+    seq[0] += 1
+    use(b, seq[0], 0.0, 0.0)
+    settle(a, b, ticks=3)
+    assert using() == 1
+    took = 3 + until(lambda: finished() == 1, ticks=60)
+    assert 30 <= took <= 36, took
+    settle(a, b)
+    assert b.food == food + 2 and server_menu(b)[HOTBAR] == plain("kSweetBerries", 6), (b.food, server_menu(b)[HOTBAR])
+    # use_item_on, at stone - and nothing after it: eaten the same
+    click_on(stone)
+    settle(a, b, ticks=3)
+    assert using() == 1, "LivingEntity's flags: using an item, with the main hand"
+    took = 3 + until(lambda: finished() == 2, ticks=60)
+    assert 30 <= took <= 36, took
+    settle(a, b)
+    assert b.food == food + 4 and server_menu(b)[HOTBAR] == plain("kSweetBerries", 5), (b.food, server_menu(b)[HOTBAR])
+    # ---- bread on stone is not begun by the click
+    b.send("set_carried_item", struct.pack(">h", 1))
+    click_on(stone)
+    settle(a, b, ticks=10)
+    assert using() == 0 and finished() == 2 and server_menu(b)[HOTBAR + 1] == plain("kBread")
+
+
+@test(gamemode="survival")
 def a_cake_is_eaten(srv: Server):
     """CakeBlock: stands on what is solid and goes with it; a click with the main hand is a slice
     for who may eat - not one who is full - which makes the cake a bite smaller, and the seventh

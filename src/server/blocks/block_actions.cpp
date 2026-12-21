@@ -232,8 +232,9 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
         // of a honeycomb its own - and of any other Item.useOn, which asks the stack's transformer.
         // ItemStack.useOn: not of who may not build - an adventurer, a spectator (no stack has a
         // can_place_on here). What was used is used up (ItemStack.consume, in each of them) and a
-        // tool wears (hurtAndBreak: the axe) - but for a creative player.
-        if (used == Used::kPass && !unknown && !held.empty() && p.may_build()) {
+        // tool wears (hurtAndBreak: the axe) - but for a creative player. Nothing of a stack on its
+        // cooldown: "if (itemStack.isEmpty() || player.getCooldowns().isOnCooldown(itemStack)) return PASS".
+        if (used == Used::kPass && !unknown && !held.empty() && !on_cooldown(p, held) && p.may_build()) {
             if (held.info().kind == gen::item_kind::kSpawnEgg) {
                 used = use_spawn_egg(pi, u, held);
                 if (used != Used::kPass) consume(pi, u.hand);
@@ -262,10 +263,25 @@ void Game::on_use_item_on(u32 pi, const sb::UseItemOn& u) {
             } else {
                 used = transform_block(pi, u, held);
             }
+            // BlockItem.useOn, where neither placed nor transformed anything: "if (!result.consumesAction() &&
+            // context.getItemInHand().has(DataComponents.CONSUMABLE)) return super.use(...)" - Item.use, which
+            // begins to eat what is consumed (sweet berries on stone). Its client began to eat as well, and sends
+            // no use_item after it. Then ItemStack.useOn: CONSUME was "an item interaction", and
+            // applyAfterUseComponentSideEffects puts the stack's use_cooldown on now, not only when it is
+            // eaten (its use_remainder asks for a stack that is smaller: nothing yet). (PlaceOnWaterBlockItem's
+            // useOn is PASS. Not done: SolidBucketItem, a BlockItem too, would empty the bucket of a consumable
+            // powder snow bucket that is begun on here.)
+            if (used == Used::kPass && held.info().block != gen::kNoBlock && held.info().kind != gen::item_kind::kPlaceOnWater &&
+                held.info().kind != gen::item_kind::kSolidBucket) {
+                if (const item::Edible e = item::edible_of(held); e.consumed()) {
+                    used = use_consumable(pi, held, u.hand) ? Used::kConsume : Used::kFail;
+                    if (used == Used::kConsume && e.cooldown) add_cooldown(pi, held.item(), e.cooldown);
+                }
+            }
         }
-        // (SUCCESS_SERVER: the client did not know it would - a sign whose editor opens - and is
-        // shown its own arm with everybody else.)
-        if (used != Used::kPass && used != Used::kConsume) swing(pi, u.hand, {}, used == Used::kSuccessServer);
+        // Only a Success swings - SUCCESS, or SUCCESS_SERVER: the client did not know it would (a sign
+        // whose editor opens) and is shown its own arm with everybody else. CONSUME does not.
+        if (used == Used::kSuccess || used == Used::kSuccessServer) swing(pi, u.hand, {}, used == Used::kSuccessServer);
     }
     // Whatever happened, the client predicted something: tell it what the two blocks it may have
     // touched really are.

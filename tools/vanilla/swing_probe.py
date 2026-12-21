@@ -13,8 +13,8 @@ placed, breaks the blocks again, drops items around a punch, punches and stabs w
 empties buckets of water and lava beside itself and fills them again - and, as a survivor, mines:
 holds the button down on a block until the server has counted so many ticks, lets go too early,
 changes its mind, with a tool, with the wrong one, with one that is nearly worn out - and eats
-(`--only=eat`): an apple, a stew, honey, milk, chorus fruit, a slice of cake, with either hand,
-and every way of stopping half way.
+(`--only=eat`): an apple, sweet berries on stone (the sprint key held), a stew, honey, milk, chorus
+fruit, a slice of cake, with either hand, and every way of stopping half way.
 Every packet either of them receives about B's arm, about a block or as a sound is logged per
 step with its bytes. `diff` lines two recordings up step by step.
 
@@ -773,6 +773,21 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                                      b.give(44, "kOminousBottle", 1, {"kOminousBottleAmplifier": varint(2)}),
                                      b.give(45, None), b.select(0)))
     step("a creative player eats an apple, and has as many", b.use, ticks=45)
+    # Sweet berries are a block item that is food: a click on stone - where no bush stands - begins to eat them
+    # (BlockItem.useOn: "super.use"), and no use_item follows it; on grass a bush is planted. B holds the sprint
+    # key as it does so, as one would to run.
+    stone, plot = ground(1, -2), ground(-1, 2)
+    step("the console lays a stone", lambda: lock.console("setblock {} {} {} minecraft:stone".format(*stone)))
+    step("B has sweet berries in its off hand", lambda: b.give(45, "kSweetBerries", 4))
+    step("B holds the sprint key", lambda: (b.c.send("player_command", varint(b.entity_id) + varint(START_SPRINTING) + varint(0)),
+                                            b.c.send("player_input", bytes([0x01 | 0x40]))))
+    step("sweet berries on stone are eaten", lambda: b.use_on(stone, hand=1), ticks=40)
+    step("...and on grass a bush is planted", lambda: b.use_on(plot, hand=1))
+    step("B lets go of the sprint key", lambda: (b.c.send("player_input", bytes([0])),
+                                                 b.c.send("player_command", varint(b.entity_id) + varint(STOP_SPRINTING) + varint(0))))
+    step("the console takes the bush away", lambda: lock.console("setblock {} {} {} minecraft:air".format(*above(plot))))
+    step("B has no berries again", lambda: b.give(45, None))
+    step("the console takes the stone away", lambda: lock.console("setblock {} {} {} minecraft:grass_block".format(*stone)))
     # What gives effects, while B may make it - whom nothing hurts is given effects like anybody. Every
     # effect is taken off again in the step that gave it: how long one lasts is counted in its holder's
     # ticks, which are loops of its server.
