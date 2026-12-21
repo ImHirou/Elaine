@@ -1746,6 +1746,8 @@ struct Game::Commands {
         double at[3] = {in.source.x, in.source.y, in.source.z};
         if (const cmd::Value* pos = in.value("pos")) position(in, pos->coords, at);
         if (!spawnable(at[0], at[1], at[2])) return in.fail(tr("commands.summon.invalidPosition"));
+        // "if (level.getDifficulty() == PEACEFUL && !type.isAllowedInPeaceful()) throw ERROR_FAILED_PEACEFUL"
+        if (!g.can_spawn(type)) return in.fail(tr("commands.summon.failed.peaceful"));
         nbt::Doc doc;
         nbt::Tag tag{};
         if (const cmd::Value* nbt_value = in.value("nbt");

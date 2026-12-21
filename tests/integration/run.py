@@ -21870,6 +21870,9 @@ def a_monsters_egg_makes_nothing_in_peace(srv: Server):
     assert server_menu(a)[36] == (I["kCreeperSpawnEgg"], 2, {}), server_menu(a)[36]
     assert used("cow_spawn_egg", "cow") == 1
     assert server_menu(a)[36] == (I["kCowSpawnEgg"], 1, {}), server_menu(a)[36]
+    # /summon has an answer of its own (SummonCommand.createEntity: ERROR_FAILED_PEACEFUL) - for a monster only.
+    assert run_command(a, f"summon creeper {x} {y} {z}")["said"] == [failure(tr("commands.summon.failed.peaceful"))]
+    assert said_one(a, f"summon cow {x} {y} {z}")["translate"] == "commands.summon.success"
     run_command(a, "difficulty easy")
     assert used("creeper_spawn_egg", "creeper") == 1
 

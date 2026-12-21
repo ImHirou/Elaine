@@ -593,6 +593,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
     run("summon player")
     run("summon nonsense")
     run("summon armor_stand 0 30000000 0")
+    run("summon creeper ~ ~ ~3")                       # (the game is peaceful: SummonCommand's ERROR_FAILED_PEACEFUL)
     # /rotate of a mob: what it is turned to, as its tag says it (an angle "~" is against A's own).
     run('summon pig ~ ~ ~3 {NoAI:1b,Tags:["probe"]}')
     run("rotate @e[tag=probe,limit=1] 30 -20")
