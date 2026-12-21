@@ -14,6 +14,10 @@
 
 #include "server/mobs/goals.hpp"
 
+namespace ai {
+class JumpCandidates;  // ai/long_jump.hpp
+}
+
 namespace server {
 
 struct BehaviorOps {
@@ -54,6 +58,14 @@ struct MakeLoveState {  // AnimalMakeLove
 struct BallUpState {         // ArmadilloAi.ArmadilloBallUp
     i32 next_peek;           // nextPeekTimer
     bool danger_was_around;  // dangerWasAround
+};
+struct LongJumpState {  // LongJumpToRandomPos (a class of it begins with these: LongJumpToPreferredBlock)
+    double from[3];     // initialPosition
+    double jump[3];     // chosenJump, if has_jump
+    i64 prepare_start;  // prepareJumpStart: the game time it chose in
+    i32 tries;          // findJumpTries
+    bool has_jump;
+    bool more;  // jumpCandidates has some left (they are looked through in the tick it starts in: behaviors_jump.hpp)
 };
 
 // The behaviours and the sensors, by family (a friend of the game: what they read is the game's).
@@ -135,6 +147,20 @@ struct Behaviors {
     static void ball_up_tick(T& t, const Row& row, void* state);
     static void ball_up_stop(T& t, const Row& row, void* state);
     static bool roll_out_trigger(T& t, const Row& row, void* state);
+    // ---- behaviors_jump.cpp: a jump of several blocks (and what a class of it shares: behaviors_jump.hpp)
+    static void set_pose(T& t, u8 pose);
+    static bool mid_jump_can_still_use(T& t, const Row& row, void* state);
+    static void mid_jump_start(T& t, const Row& row, void* state);
+    static void mid_jump_stop(T& t, const Row& row, void* state);
+    static bool long_jump_can_start(T& t, const Row& row, void* state);
+    static void long_jump_start(T& t, const Row& row, void* state);
+    static bool long_jump_can_still_use(T& t, const Row& row, void* state);
+    static void long_jump_tick(T& t, const Row& row, void* state);
+    static bool long_jump_take_off(T& t, LongJumpState& s);
+    static bool long_jump_lands(T& t, proto::BlockPos pos);
+    static bool long_jump_vector(T& t, const Row& row, proto::BlockPos pos, double out[3]);
+    template <class Next, class Lands>
+    static void long_jump_pick(T& t, const Row& row, LongJumpState& s, ai::JumpCandidates& left, Next&& next, Lands&& lands);
 };
 
 // NearestVisibleLivingEntities.findClosest(filter): the nearest of them the filter takes and that is seen. kNone: none.

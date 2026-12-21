@@ -257,7 +257,7 @@ ai::NavEnv Game::nav_env() {
 phys::Kind Game::kind_of(u32 slot, u32 row) const {
     phys::Kind kind =
         movers_[slot].own_physics ? phys::living_kind(ents_.type[row], physics_values(slot)) : phys::living_kind(ents_.type[row]);
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && own_size(row, *cold)) {
         const PoseSize size = size_of_ageable(row);
         kind.width = size.width, kind.height = size.height, kind.eye_height = size.eyes;
     }
@@ -376,7 +376,7 @@ bool Game::think_at_rest(u32 slot) {
     phys::Kind own;
     const phys::Kind* kind = &phys::living_kind(ents_.type[row]);
     if (UNLIKELY(mv.own_physics)) own = phys::living_kind(ents_.type[row], physics_values(slot)), kind = &own;
-    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && is_small(row, *cold)) {
+    if (const entity::Cold* cold = ents_.cold(row); UNLIKELY(cold != nullptr) && own_size(row, *cold)) {
         if (kind != &own) own = *kind, kind = &own;
         const PoseSize size = size_of_ageable(row);
         own.width = size.width, own.height = size.height, own.eye_height = size.eyes;

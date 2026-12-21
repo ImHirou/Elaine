@@ -95,7 +95,7 @@ void trim_path(Path& p, const world::Dimension& blocks) {
 }
 
 // PathNavigation.createPath(targets, radiusOffset, above, reachRange, maxPathLength), of one target.
-Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach) {
+Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, float max_length) {
     Nav& nav = m.nav;
     if (self.y < static_cast<double>(env.blocks.min_y())) return nullptr;
     if (!can_update_path(nav, self)) return nullptr;
@@ -108,7 +108,7 @@ Path* create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i
         who.sea_level = env.sea_level;
         nav.water_free = true;
     }
-    const PathAsk ask{max_path_length(nav, self), reach, nav.max_visited, nav.visited_multiplier};
+    const PathAsk ask{max_length, reach, nav.max_visited, nav.visited_multiplier};
     PathDebug* debug = env.capture ? new PathDebug : nullptr;
     if (debug) debug->id = env.pool.next_debug_id();
     Path* found = find_path(env.blocks, who, {&pos, 1}, ask, env.scratch, env.pool, debug);
@@ -245,10 +245,14 @@ Path* nav_create_path(Mind& m, const Self& self, NavEnv& env, proto::BlockPos po
     // WallClimberNavigation.createPath: "this.pathToPosition = pos", whatever becomes of the search.
     if (UNLIKELY(m.nav.kind == mobs::kNavWallClimber)) m.nav.path_to = pos, m.nav.has_path_to = true;
     // (PathNavigation.createPath, which AmphibiousPathNavigation has: no question about the chunk, no surface.)
-    if (UNLIKELY(amphibious(m.nav))) return create_path(m, self, env, pos, reach);
+    if (UNLIKELY(amphibious(m.nav))) return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
     if (!env.blocks.find(pos.x >> 4, pos.z >> 4)) return nullptr;  // getChunkNow
     if (!m.nav.below_surface) pos = surface_position(env.blocks, pos);
-    return create_path(m, self, env, pos, reach);
+    return create_path(m, self, env, pos, reach, max_path_length(m.nav, self));
+}
+
+Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length) {
+    return create_path(m, self, env, pos, reach, static_cast<float>(max_length));
 }
 
 bool nav_move_to(Mind& m, const Self& self, NavEnv& env, Path* path, double speed_modifier) {
@@ -366,10 +370,12 @@ void nav_tick(Mind& m, const Self& self, NavEnv& env) {
     set_wanted_position(m, at[0], ground, at[2], nav.speed_modifier);
 }
 
+bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos) {
+    return (proto::gen::state::kFaceFull[blocks.block(pos.x, pos.y - 1, pos.z)] & proto::gen::state::kSolidRender) != 0;
+}
 bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos) {
-    const world::BlockState below = blocks.block(pos.x, pos.y - 1, pos.z);
-    if (UNLIKELY(amphibious(nav))) return !world::is_air(below);
-    return (proto::gen::state::kFaceFull[below] & proto::gen::state::kSolidRender) != 0;
+    if (UNLIKELY(amphibious(nav))) return !world::is_air(blocks.block(pos.x, pos.y - 1, pos.z));
+    return nav_stable_destination(blocks, pos);
 }
 
 }  // namespace ai

@@ -97,6 +97,9 @@ MEMORIES = {
     "danger_detected_recently": "flag",
     "attack_target": "entity",
     "attack_cooling_down": "flag",
+    # (a long jump: behaviors_jump.cpp)
+    "long_jump_cooldown_ticks": "number",
+    "long_jump_mid_jump": "flag",
 }
 # What MemoryModuleType says a memory's value is, by kind: the type of its field, and - of one that is saved - its codec.
 FIELD_TYPES = {
@@ -189,6 +192,12 @@ BEHAVIORS = {
                                     "digest": {ENTITY + "animal.armadillo.ArmadilloAi$ArmadilloBallUp": "29b0b8528009"}},
     "ArmadilloAi.ARMADILLO_ROLLING_OUT": {"id": "ArmadilloRollOut", "shape": "oneshot", "requires": [("danger_detected_recently", A)],
                                           "digest": {ENTITY + "animal.armadillo.ArmadilloAi": "e17983340c1e"}},
+    # ---- a long jump (behaviors_jump.cpp)
+    "LongJumpMidJump": {"shape": "behavior", "requires": [("look_target", R), ("long_jump_mid_jump", P)], "duration": (100, 100),
+                        "digest": {"LongJumpMidJump": "e67b3b8d321e"}},
+    "LongJumpToRandomPos": {"shape": "behavior", "duration": (200, 200),
+                            "requires": [("look_target", R), ("long_jump_cooldown_ticks", A), ("long_jump_mid_jump", A)],
+                            "digest": {"LongJumpToRandomPos": "2cfcf3108aaf", "LongJumpUtil": "c3e3a2eedaf4"}},
 }
 
 # What BehaviorBuilder.triggerIf asks before a one-shot: a word of the port for the method it names.
@@ -620,10 +629,12 @@ inline constexpr unsigned char kPreNone = 0, kPreAdult = 1, kPreBaby = 2;
 //   f   Swim: the chance of a jump a tick. AnimalPanic, RandomStroll, SetWalkTargetFromLookTarget, BabyFollowAdult,
 //       AnimalMakeLove, SetWalkTargetFromAttackTargetIfTargetOutOfReach: the speed modifier. FollowTemptation: the speed
 //       modifier, and how near is near enough to a young one and to a grown one. SetEntityLookTargetSometimes: how far it
-//       looks. RandomLookAround: maxYaw, minPitch, maxPitch.
+//       looks. RandomLookAround: maxYaw, minPitch, maxPitch. LongJumpToRandomPos: maxJumpVelocityMultiplier,
+//       maxLongJumpHeight and maxLongJumpWidth (whole numbers).
 //   n   SetEntityLookTargetSometimes, RandomLookAround: the two bounds of its interval. BabyFollowAdult: the two
 //       bounds of the range it follows in. AnimalMakeLove, SetWalkTargetFromLookTarget: closeEnoughDistance.
-//       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*.
+//       MeleeAttack: the ticks between two blows. StartAttacking: kFinder*. LongJumpMidJump, LongJumpToRandomPos: the two
+//       bounds of timeBetweenLongJumps.
 //   type    SetEntityLookTargetSometimes: the entity type it looks at (kAnyType: anybody). AnimalMakeLove: the partner's.
 //   memory  CountDownCooldownTicks: which it counts down.
 // `conditions`: kConditions[conditions .. + condition_count), its entry condition. `children`: of a gate, the rows

@@ -76,8 +76,13 @@ bool nav_should_recompute(const Nav& nav, const Self& self, proto::BlockPos pos)
 // goes on for the place it was last asked a path to (WallClimberNavigation.tick), up whatever is in its way -
 // and that is all of its tick then.
 void nav_tick(Mind& m, const Self& self, NavEnv& env);
-// isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()" - of what walks and swims
-// "!level.getBlockState(pos.below()).isAir()".
+// isStableDestination(pos): "level.getBlockState(pos.below()).isSolidRender()".
+bool nav_stable_destination(const world::Dimension& blocks, proto::BlockPos pos);
+// ...of the navigation it has: of what walks and swims "!level.getBlockState(pos.below()).isAir()".
 bool nav_stable_destination(const Nav& nav, const world::Dimension& blocks, proto::BlockPos pos);
+// PathNavigation.createPath(pos, reachRange, maxPathLength): a path no longer than that - to the block itself:
+// GroundPathNavigation overrides only the one without a length, and looks for no ground under this one's. Whose the
+// path is, is as with nav_create_path's.
+Path* nav_create_path_within(Mind& m, const Self& self, NavEnv& env, proto::BlockPos pos, i32 reach, i32 max_length);
 
 }  // namespace ai
