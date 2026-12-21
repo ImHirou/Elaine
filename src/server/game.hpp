@@ -1996,6 +1996,15 @@ class Game {
         entity::Handle but = 0;  // the player that is not told: its client made the sound itself
     };
     std::vector<EntitySound> entity_sounds_;
+    // An entity event of what was made in this tick (Mob.spawnAnim right behind addFreshEntity): as its sounds, sent
+    // once the tracker has shown the entity - a vanilla server shows it where it is made (ChunkMap.addEntity).
+    struct NewEntityEvent {
+        entity::Handle who;
+        u8 event;
+    };
+    std::vector<NewEntityEvent> new_entity_events_;
+    void entity_event_of_new(u32 row, u8 event) { new_entity_events_.push_back({ents_.handle(row), event}); }
+    void send_new_entity_events();
     void entity_sound(u32 slot, u32 sound, u32 source, float volume, float pitch, u32 but = kNone);
     void entity_sound_now(u32 row, u32 sound, u32 source, float volume, float pitch);
     void send_entity_sounds();

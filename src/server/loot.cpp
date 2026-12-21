@@ -960,10 +960,11 @@ void Game::spawn_after_break(BlockState state, BlockPos pos, const ItemStack& to
         return;
     }
     if (hook != item::mining_hook::kInfested) return;
-    // InfestedBlock: a silverfish comes out, unless the tool keeps it in. (Mob.spawnAnim, the puff
-    // of smoke it comes in, is an entity event of an entity nobody was shown yet: not sent.)
+    // InfestedBlock.spawnInfestation: a silverfish comes out, unless the tool keeps it in - in a puff of smoke
+    // ("level.addFreshEntity(silverfish); silverfish.spawnAnim()": said of it once it is shown).
     if (item::prevents_infested_spawns(tool) || ents_.full()) return;
-    summon(gen::entity_type::kSilverfish, pos.x + 0.5, pos.y, pos.z + 0.5);
+    if (const u32 slot = summon(gen::entity_type::kSilverfish, pos.x + 0.5, pos.y, pos.z + 0.5); slot != kNone)
+        entity_event_of_new(ents_.by_slot(slot), 20);  // EntityEvent.POOF
 }
 
 }  // namespace server

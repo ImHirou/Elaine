@@ -463,7 +463,7 @@ void Game::spawner_tick(SpawnerState& s, BlockPos pos) {
         }
         if (mob && bare) finalize_spawn(slot, nullptr, SpawnReason::kSpawner);
         level_event(kSpawnerSpawns, pos, 0);
-        if (mob) entity_event(ents_.by_slot(slot), kPoof);
+        if (mob) entity_event_of_new(ents_.by_slot(slot), kPoof);  // "mob.spawnAnim()": of one nobody is shown yet
         made = true;
     }
     if (made) spawner_delay(s, pos);

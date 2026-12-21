@@ -103,6 +103,13 @@ void Game::entity_event(u32 row, u8 event) {
     if (row < players_.size()) out(row).append(scratch_.data, scratch_.len);
 }
 
+// What was said of entities in the tick they were made in (entity_event_of_new), now that they are shown.
+void Game::send_new_entity_events() {
+    for (const NewEntityEvent& e : new_entity_events_)
+        if (const u32 row = ents_.resolve(e.who); row != kNone) entity_event(row, e.event);
+    new_entity_events_.clear();
+}
+
 // LivingEntity.getHurtSound(source) / getDeathSound(), of the entity as it is: a player's pain
 // sounds like what hurt it (DamageEffects.sound), a few sound another way in water.
 u32 Game::hurt_sound(u32 row, const DamageSource& source, bool death) const {

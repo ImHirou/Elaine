@@ -7111,6 +7111,7 @@ def a_spawner_spawns(srv: Server):
     assert len(zombies) == 1, zombies
     (z,) = zombies.values()
     assert tuple(z.spawned[0]) == (7.5, -60.0, 15.5), z.spawned  # (where it was made: it has a mind, and may have gone)
+    assert ("entity_event", z.id, 20) in [e[:3] for e in a.entity_log], "Mob.spawnAnim: it comes in a puff of smoke"
     assert 390 <= int(block_data(srv, (10, -61, 15), "Delay")[:-1]) <= 400  # (waiting: it counts down from 400)
     # One that may see one zombie near makes none: it waits.
     put((10, -61, 17), tag(zombie, "MaxNearbyEntities:1s,"))
@@ -22298,6 +22299,9 @@ def a_hurt_silverfish_wakes_what_is_infested_about_it(srv: Server):
     assert len(out) == len(broke), (out, broke)
     came = [tuple(pos) for name, eid, pos in a.entity_log if name == "add_entity" and eid in out]    # (and walks off)
     assert (first[0] + 0.5, float(first[1]), first[2] + 0.5) in came, came
+    # ...each in a puff of smoke (Mob.spawnAnim: said of it once it is shown).
+    step_game(a, 1)
+    assert sorted(eid for name, eid, what in a.entity_log if name == "entity_event" and what == 20) == sorted(out), a.entity_log[-8:]
 
 
 @test()

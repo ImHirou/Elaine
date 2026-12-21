@@ -369,6 +369,9 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   - of one at rest too - by `Game::water_hurts`: in water, or in the rain at its feet or its head.
 - **What keeps a mob beside its tag** (`requiresCustomPersistence`: an enderman that carries a block) is
   `Game::persistent(row)`: who is taken for being far away, and who counts for a category's cap, ask that.
+- **What is said of a mob in the tick it is made** (`Mob.spawnAnim` right behind `addFreshEntity`: a spawner's mob,
+  a silverfish out of its block) is `Game::entity_event_of_new`, not `entity_event`: a vanilla server shows a new
+  entity there and then, this one with the tracker's next pass, and an event before that reaches nobody.
 - **A goal that removes its own mob** does it behind the tick, not in the goal: the selector goes on with the mob's
   other rows, as vanilla's does with one that is discarded (`SilverfishOwn::merged`, taken in `mob_after`).
 - **A mob that never moves** (a shulker: its `getDeltaMovement` is nought, its `setDeltaMovement`, `push` and `move`

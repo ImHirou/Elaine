@@ -1748,8 +1748,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a silverfish that was hurt", facts))
         # ---- one that B hits wakes what is infested about it: twenty ticks on, the first it finds breaks and lets one
         # out - one a block west of it, which is looked at before one two blocks east and one up; that one breaks with
-        # it or never (one time in two the looking is over: a draw). (Not the puff it comes out in: this server shows
-        # a new entity with the tracker's next pass, and an event for it before then reaches nobody.)
+        # it or never (one time in two the looking is over: a draw).
         begin("survival", at=(6, 0, 6))
         first, other = (5, 0, 8), (8, 1, 8)
         lock.console(f"setblock {at(first)} minecraft:infested_stone")
@@ -1758,7 +1757,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         eid, tag = summon_even("silverfish", fx + 0.5, float(fy), fz + 0.5, STILL)
         lock.run(2)
         a.absorb()
-        known, heard = len(a.added), len(a.level_events)
+        known, heard, events = len(a.added), len(a.level_events), len(a.events)
         b.c.send("attack", mc.varint(eid))
         b.c.send("punch", b"")
         lock.sync()
@@ -1776,6 +1775,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                  "as many come out as broke": len(out_of_it) == len(gone),
                  "where the first was": [tuple(a.mobs[e][1]) for e in out_of_it if tuple(a.mobs[e][1]) == (first_at[0] + 0.5, float(first_at[1]), first_at[2] + 0.5)],
                  "seen to break": [(kind, pos, data) for kind, pos, data in a.level_events[heard:] if pos == first_at],
+                 "each in a puff": all((e, 20) in a.events[events:] for e in out_of_it),
                  "running": running(eid)}
         out.append(("a silverfish is hit, and what is infested about it wakes", facts))
         # ---- with nothing to do it goes into a stone beside it, which is infested then: one in a cell of stone. (When,
@@ -1795,18 +1795,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a silverfish in a cell of stone", {"gone": eid not in a.mobs, "in a puff": (eid, 20) in a.events[events:],
                                                          "infested": around.count(mc.BLOCK["kInfestedStone"]),
                                                          "stone": around.count(mc.BLOCK["kStone"])}))
-        # ---- what is infested and is broken lets one out, where it was (and its puff: see above)
+        # ---- what is infested and is broken lets one out, where it was, in a puff
         begin("creative")
         lock.console(f"setblock {at((8, 0, 8))} minecraft:infested_stone_bricks")
         lock.run(1)
         a.absorb()
-        known = len(a.added)
+        known, events = len(a.added), len(a.events)
         lock.console(f"setblock {at((8, 0, 8))} minecraft:air destroy")
         lock.sync()
-        lock.run(1)
+        lock.run(2)
         a.absorb()
         made = new_of("kSilverfish", known)
-        out.append(("an infested block is broken", {"out": len(made), "at": [tuple(a.mobs[e][1]) for e in made]}))
+        out.append(("an infested block is broken", {"out": len(made), "at": [tuple(a.mobs[e][1]) for e in made],
+                                                    "in a puff": [(e, 20) in a.events[events:] for e in made]}))
         begin("creative", time=1000)
         lock.console("difficulty peaceful")
         return out
