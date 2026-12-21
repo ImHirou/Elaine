@@ -202,8 +202,9 @@ QUIET_HOOKS = {"appendHoverText", "getBarColor", "getBarWidth", "getDefaultInsta
 # here for what its port leaves out. A class that overrides a hook not quiet, in neither table, stops the script.
 ITEM_CLASSES = {
     # useOn sets any Spawner, a trial spawner's too (here the tag it came with); spawnOffspringFromSpawnEgg makes the
-    # young of a mob whose class is not ported (a drowned's, a piglin's); EntityType.spawn: "mob.playAmbientSound()".
-    "SpawnEggItem": ("part", "Sets no trial spawner yet, makes no baby of a mob that does not think yet, and what hatches makes no sound."),
+    # young of a mob whose class is not ported (a drowned's, a piglin's); EntityType.spawn: "mob.playAmbientSound()",
+    # of a mob that has no mind (its sound is not known).
+    "SpawnEggItem": ("part", "Sets no trial spawner yet, makes no baby of a mob that does not think yet, and what hatches of one that does not think makes no sound."),
     "MapItem": ("part", "Marks no banner."),
     "EnderpearlItem": ("part", "A flying pearl keeps no chunk loaded."),
     "BoatItem": ("todo", "No vehicles yet."),
@@ -533,7 +534,7 @@ ROADMAP_NOTES = {
 # "" for an area that has none). The roadmap shows the first six.
 RECENT = [
     ("2026-12-21", "Mobs", "A zombie's spawn egg used on a zombie makes a baby zombie - so does a husk's on a husk and a "
-     "zoglin's on a zoglin.", "area.html?a=mobs"),
+     "zoglin's on a zoglin. And what hatches from an egg is heard as it appears.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Zombified piglins: they leave you alone until you hit one - then it and every one of its "
      "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
      "are near.", "area.html?a=mobs"),

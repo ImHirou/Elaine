@@ -301,21 +301,22 @@ Compared with a vanilla 26.3 server (`tools/vanilla/command_probe.py`, section e
 mob appears and how it looks, a name, the merge, `Pos`, another type, none, a monster's egg, the
 middle click - the same bytes. What differs, and why:
 
-- What an egg makes is what `/summon` makes: `Mob.finalizeSpawn` does not run - a sheep is white,
-  a skeleton holds no bow, a slime is the smallest, no mob is left-handed - and the components that
-  set a variant (`pig/variant`, `sheep/color`...) or the keys of a mob's own class in the tag are
-  not read. What vanilla draws there needs the variants, the equipment and the sizes of every
-  class first.
-- A mob makes no sound as it appears (`Mob.playAmbientSound`): which sound it is depends on the
-  class, its variant and chance, and mobs here make no sound at all.
+- What an egg makes is what `/summon` makes, then `Mob.finalizeSpawn` and its class's as far as they
+  are ported (`Game::finalize_spawn`; what is drawn there is vanilla's, so not compared here); the
+  components that set a variant (`pig/variant`, `sheep/color`...) are not read.
+- A mob says what it says now and then as it appears (`EntityType.spawn`: `Mob.playAmbientSound`,
+  `Game::play_ambient_sound`, the one the ambient sound of `Mob.baseTick` plays) - of a type that has
+  a mind; one that has none is silent, its class's sound being unknown here. Vanilla's sound comes
+  behind the add_entity, this one ahead of it: it is a sound at a place, which a client plays
+  whether it knows the mob or not. Compared in `tools/vanilla/mob_probe.py`, part `eggs` (this
+  section's mobs are compared without it).
 - There is no difficulty: a monster's egg makes the monster, as vanilla's does on any difficulty but
   peaceful.
 - An egg used on no block (`use_item` -> `SpawnEggItem.use`) looks as a bucket does
   (`Game::pov_hit`: `getPlayerPOVHitResult`, a source of fluid stopping the look) and makes its mob only
   where that meets a liquid's own block - not a block that holds water - in that block, at its
   bottom (`EntityType.create` without `tryMoveDown`).
-- Not there: an egg on a spawner (an imported world's is a kept tag: nothing happens);
-  an egg on a mob of its own kind (a baby: `interact` is not handled); the pick of what this server
+- Not there: an egg on a trial spawner (its block entity is a kept tag: nothing happens); the pick of what this server
   does not simulate (boats, minecarts, item frames, paintings, an end crystal, a leash knot) and,
   with ctrl, the profile of a player.
 
