@@ -161,6 +161,7 @@ MOBS_PART = {
                         "forty seconds; carries a golden sword; spawners make it. Does not pick things up, use its spear, come out "
                         "of a portal or spawn by itself in the nether yet.",
     "enderman": "Attacks who looks it in the eyes, freezes while stared at, teleports - from arrows, water and daylight too - and carries blocks about; forgives a player who dies. A splash of water does not hurt it yet.",
+    "snow_golem": "Throws snowballs at monsters, leaves snow where it walks, melts where it is too warm and in water; shears take its pumpkin. Cannot be leashed yet, and the game rule mob_griefing does not stop its snow.",
 }
 
 
@@ -534,6 +535,8 @@ RECENT = [
     ("2026-12-21", "Mobs", "Zombified piglins: they leave you alone until you hit one - then it and every one of its "
      "kind about it come for you with their golden swords, angry for half a minute, and you cannot sleep while they "
      "are near.", "area.html?a=mobs"),
+    ("2026-12-21", "Mobs", "Snow golems: they throw snowballs at monsters, leave a trail of snow, melt in deserts, "
+     "the nether and the rain, and shears take their pumpkin off.", "area.html?a=mobs"),
     ("2026-12-21", "Mobs", "Shulkers: they sit on a block's face, open to shoot bullets that home in and leave you "
      "floating, hide in their shell and teleport when hurt - and the ones in end cities do all of it. Silverfish wake "
      "their friends out of infested stone, and go back into it. Blazes burn, shoot volleys of three fireballs that "

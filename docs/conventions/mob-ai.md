@@ -557,7 +557,10 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   the six faces, one that is hurt shut - a blow, an arrow - and one that is hurt badly, a bullet after a player
   tick by tick, one that turns - down, then towards its target - tick by tick, one after nobody, one that is
   hit, a peaceful game, an arrow at one, an open shulker that a bullet hits - the other one, its colour: 13 steps, 0 differ,
-  2026-12-21. What
+  2026-12-21), `golem` (a snow golem: its goals; beside a cow - after none - and a zombie: the ticks of its snowballs
+  from the start of its `RangedAttackGoal` and how many are heard; the snow it leaves; shears - the drop, the pumpkin
+  shown and in its tag, a second time -; what a tag's `Pumpkin` says, byte by byte; its health in water tick by tick:
+  6 steps, 0 differ, and 0 with `--noise`, 2026-12-21. What
   a draw decides is counted or asked as "did it"; a step a stroll got into is played again). The other seven parts: 0 steps differ (2026-12-13) but for the paths of the
   mobs that do not think yet (a horse, an iron golem).
 - **...of a brain.** A dump names entities: a step puts the names it knows as who they are to it (`A`, `B`, `the
@@ -632,11 +635,15 @@ goal rows and a brain behind it. The armadillo and the zoglin were built first; 
   rises to whom it is after (`a_blaze_charges_and_shoots_three_fireballs`,
   `a_blaze_falls_slowly_and_rises_to_whom_it_is_after`); a shulker sits on a face, is elsewhere with nothing to sit on, opens
   and shoots what finds the player, has its shell when it is shut (`a_shulker_sits_and_shoots`), and is kept with
-  its bullet (`a_shulker_and_its_bullet_are_kept`); `--slow`: a herd
+  its bullet (`a_shulker_and_its_bullet_are_kept`); a snow golem throws at a zombie and not at a cow
+  (`a_snow_golem_throws_snowballs_at_what_is_an_enemy`), leaves snow, gives its pumpkin to shears, reads its tag's
+  `Pumpkin` byte by byte, and water hurts it (`a_snow_golem_leaves_snow_and_its_pumpkin_to_shears`), melts in a
+  desert (`a_snow_golem_melts_in_a_desert`: a world made again with the flat biome of its `world.json`), and one
+  without its pumpkin is kept (`monsters_are_kept`); `--slow`: a herd
   of a thousand with a player among them keeps the tick (1.0 ms a tick, all of the server's, a busy laptop).
   Unit: what a farm animal is shown as (`Tracker.AFarmAnimalIsShownAsWhatItIsOneOf`) and a monster
   (`Tracker.AMonsterIsShownAsWhatItsClassSays`, `Tracker.AnEndermanIsShownWithItsBlock`,
-  `Tracker.AShulkerIsShownWithItsFaceItsLidAndItsColour`), what shears and a hen give
+  `Tracker.AShulkerIsShownWithItsFaceItsLidAndItsColour`, `Tracker.ASnowGolemIsShownWithoutItsPumpkin`), what shears and a hen give
   (`Loot.WhatAMobGivesWhileItLives`), a place away from something, a wall climber's navigation, a path that
   ends where the sun begins and one that is lent (`Mind.*`), a spider's rise up a wall
   (`Physics.ASpiderGoesUpWhatItRanInto`).
@@ -681,8 +688,11 @@ Each step ends compared with vanilla and through `tools/check.py full`.
    set blocks, one that ends its own mob), and the blaze (a class step behind its navigation's, a fall cut at the
    head of its tick - `gen_physics.FALL_KEPT_FIRST` - and a projectile of a new kind; `MoveTowardsRestrictionGoal`
    is a row that never runs until a mob has a home), and the zombified piglin (the second that is neutral, the first
-   whose goals are `addBehaviourGoals` alone below `registerGoals`, and who calls its kind by a walk of its own). *To
-   do*: the rest of the
+   whose goals are `addBehaviourGoals` alone below `registerGoals`, and who calls its kind by a walk of its own),
+   and the snow golem (the first that is no monster and has an aiStep of its own behind Mob's - `mob_after` is run
+   of it too -, `RangedAttackGoal`, a target that is an `Enemy` - the types of a class that implement an interface,
+   from the jar: a row's `of` -, an environment attribute: `SNOW_GOLEM_MELTS` as a dimension's flag and a list of
+   biomes; the game rule `mob_griefing` it asks is not there, as it is made, on). *To do*: the rest of the
    goal mobs by family (the drowned, the stray and the other classes of these four first: each is a class entered,
    a row or two, and what its class overrides), each navigation kind with its first mob; and of these four what is
    left out - what a mob is made holding and wearing and what it picks up, a zombie's conversion into a drowned, a
