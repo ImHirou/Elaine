@@ -7617,6 +7617,64 @@ def falling_block_survives_a_restart():
 
 
 @test()
+def a_monster_kept_in_a_chunk_is_not_loaded_in_peace():
+    """EntityStorage.loadEntities -> EntityType.loadEntitiesRecursive(..., LOAD) -> create: in peace a zombie that
+    was kept (PersistenceRequired) in a chunk that loads is not made, and the chunk is written without it - gone
+    when the world is opened on easy again; a cow beside it stays. (A monster that was made would go in its first
+    tick here - Mob.checkDespawn, which this server asks of every entity it ticks - so the chunk is loaded while the
+    game is frozen: nothing ticks, and what is shown is what was made.)"""
+    world = tempfile.mkdtemp(prefix="world-peace-")
+    srv = None
+    try:
+        def opened(difficulty: str, view: int) -> tuple:
+            srv = Server(EXE, world=world, difficulty=difficulty)
+            c = srv.client()
+            join(c, "Carol", view=view)
+            c.send("player_loaded")
+            settle(c, ticks=6)
+            make_op(srv, c, "Carol")
+            return srv, c
+
+        srv, c = opened("easy", 2)
+        run_command(c, "tp @s 165.5 -60 8.5")
+        settle(c, ticks=10)
+        run_command(c, "summon zombie 168.5 -60 8.5 {NoAI:1b,PersistenceRequired:1b}")
+        run_command(c, "summon cow 170.5 -60 8.5 {NoAI:1b}")
+        settle(c, ticks=4)
+        assert len(of_type(c, "kZombie")) == 1 and len(of_type(c, "kCow")) == 1
+        run_command(c, "tp @s 8.5 -60 8.5")        # (where the next run's Carol joins)
+        settle(c, ticks=10)
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        # In peace, frozen, from far off: then to them, and their chunk loads.
+        srv, c = opened("peaceful", 2)
+        assert not of_type(c, "kCow")
+        assert run_command(c, "tick freeze")["said"] == [tr("commands.tick.status.frozen")]
+        run_command(c, "tp @s 165.5 -60 8.5")
+        for _ in range(40):
+            settle(c, ticks=2)
+            if of_type(c, "kCow"):
+                break
+        assert len(of_type(c, "kCow")) == 1 and not of_type(c, "kZombie"), [(e.type, e.pos) for e in c.entities.values()]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv, c = opened("easy", 2)
+        run_command(c, "tp @s 165.5 -60 8.5")
+        for _ in range(40):
+            settle(c, ticks=2)
+            if of_type(c, "kCow"):
+                break
+        assert len(of_type(c, "kCow")) == 1 and not of_type(c, "kZombie"), [(e.type, e.pos) for e in c.entities.values()]
+        assert srv.stop() == 0, srv.read_log()
+        os.unlink(srv.log.name)
+        srv = None
+    finally:
+        if srv:
+            srv.stop()
+        shutil.rmtree(world, ignore_errors=True)
+
+
+@test()
 def a_tick_waits_for_its_chunk():
     """Scheduled ticks run where blocks tick - within the simulation distance of a player and one
     chunk beyond - and wait elsewhere, a restart long if need be: sand set into the air four chunks

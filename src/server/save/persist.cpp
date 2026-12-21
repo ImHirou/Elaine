@@ -798,6 +798,13 @@ bool Game::read_entity(Reader& r, u8 version, const Placed* at, u32& slot) {
         if (!(std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(vx) && std::isfinite(vy) &&
               std::isfinite(vz)))
             return true;
+        // EntityStorage.loadEntities -> EntityType.loadEntitiesRecursive(..., LOAD) -> EntityType.create: in peace no
+        // monster ("Skipping Entity with id"). Gone for good: a chunk that had entities is written again when it is
+        // saved (save_chunk: saved_entities), without it.
+        if (UNLIKELY(!can_spawn(type))) {
+            LOG_DEBUG("an entity of type %u is not made in peace: passed over", type);
+            return true;
+        }
         if (record == kItem) {
             if (type != entity_type::kItem || stack.empty()) return true;
             slot =
