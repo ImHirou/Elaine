@@ -14,6 +14,10 @@
 // What is NOT here:
 //   * the bucket of a mob (MobBucketItem), of milk: other classes. (The one of powder snow is a
 //     block's item - SolidBucketItem: server/blocks/block_actions.cpp - and an empty bucket takes the snow up here.)
+//     For whoever ports the mob's: MobBucketItem.spawn makes it as an egg does (EntityType.create with
+//     createDefaultStackConfig: the stack's components, then its entity tag - take_stack_components), loads
+//     its BUCKET_ENTITY_DATA over that, adds it, and plays "mob.playAmbientSound()" itself - not through
+//     EntityType.spawn (play_ambient_sound).
 //   * a block of an imported world that holds water and is of a class that is not ported: it
 //     takes none and gives none (server/blocks/fluids.cpp), though a bucket emptied at it sounds;
 //   * particles: the smoke where water is poured out and cannot be (the nether has no water).

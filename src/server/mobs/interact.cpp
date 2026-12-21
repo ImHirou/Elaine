@@ -13,6 +13,7 @@
 //   * the advancement of whoever interacted (PLAYER_INTERACTED_WITH_ENTITY), game events.
 #include "server/mobs/goals.hpp"
 
+#include "entity/variants.hpp"
 #include "item/codec.hpp"
 
 #include PROTO_GEN_ITEMS_HPP
@@ -121,13 +122,19 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         else
             set_baby_zoglin(baby, true);
     }
-    // applyComponentsFromItemStack: the stack's name. (Its custom data and a variant it names: not read here.)
+    // applyComponentsFromItemStack: what its class takes of the stack (over what getBreedOffspring drew), then
+    // Entity's - the name and the custom data. No tag of the egg's is loaded here.
+    take_stack_components(ents_.by_slot(slot), held, {});
     const item::Patches::Found name = item::effective(held, item::component::kCustomName);
     if (name.state == item::Patches::State::kSet && !name.value.empty()) {
         const u32 baby = ents_.by_slot(slot);
         ents_.make_cold(baby).name.assign(name.value.begin(), name.value.end());
         ents_.dirty[baby] |= 1u << ed::entity::kCustomName;
     }
+    // "this.customData = value" (CustomData: a compound, kept as its type and payload; none where it is empty).
+    const item::Patches::Found data = item::effective(held, item::component::kCustomData);
+    if (data.state == item::Patches::State::kSet && data.value.size() > 2 && data.value[0] == nbt::kCompound)
+        ents_.make_cold(ents_.by_slot(slot)).data.assign(data.value.begin(), data.value.end());
     consume(pi, hand);  // "spawnEggStack.consume(1, player)": a creative player keeps it
     // Mob.checkAndHandleImportantInteractions: "offspring.ifPresent(o -> onOffspringSpawnedFromEgg(player, o))" - of a
     // zombie (Zombie's: "offspring.setCanPickUpLoot(random.nextFloat() < 0.55f * difficultyModifier)", the parent's
@@ -140,6 +147,62 @@ Game::Used Game::egg_on_mob(u32 pi, u32 row, u32 hand) {
         c.bits = static_cast<u16>(loot ? c.bits | entity::cold::kPickUpLoot : c.bits & ~entity::cold::kPickUpLoot);
     }
     return Used::kSuccessServer;
+}
+
+// <Class>.applyImplicitComponents, of the ported classes that have one (Entity's - the name, the custom data - is the
+// caller's): Cow, Pig and Chicken take "<kind>/variant" and "<kind>/sound_variant", MushroomCow
+// "mooshroom/variant", Sheep "sheep/color" ("setColor": its wool stays shorn or not), Shulker "shulker/color"
+// ("setVariant(Optional.of(color))"). `over`: the egg's own tag, which EntityType's stack config loads after the
+// components (updateCustomEntityTag behind appendComponentsConfig) - a key it has that was read is its, and the
+// component's is not put on. A sheep's colour is put on here either way: finalize_spawn, which vanilla runs before
+// both, comes after the tag here and draws over a white one (no colour reads as none set).
+void Game::take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over) {
+    namespace co = item::component;
+    const auto value = [&](u32 component, u32 bound) -> i32 {
+        const item::Patches::Found f = item::effective(stack, component);
+        if (f.state != item::Patches::State::kSet || f.value.empty()) return -1;
+        Reader r(f.value);
+        const u32 v = r.varint();  // (the id of a registry's entry, or of an enum's constant: held to `bound` when decoded)
+        return r.ok && v < bound ? static_cast<i32>(v) : -1;
+    };
+    const entity::Cold* c = ents_.cold(row);
+    u32 variant = co::kCount, sound = co::kCount, variants = 0, sounds = 0;
+    switch (ents_.type[row]) {
+        case entity_type::kCow:
+            variant = co::kCowVariant, sound = co::kCowSoundVariant;
+            variants = reg::cow_variant::kCount, sounds = reg::cow_sound_variant::kCount;
+            break;
+        case entity_type::kPig:
+            variant = co::kPigVariant, sound = co::kPigSoundVariant;
+            variants = reg::pig_variant::kCount, sounds = reg::pig_sound_variant::kCount;
+            break;
+        case entity_type::kChicken:
+            variant = co::kChickenVariant, sound = co::kChickenSoundVariant;
+            variants = reg::chicken_variant::kCount, sounds = reg::chicken_sound_variant::kCount;
+            break;
+        case entity_type::kMooshroom: variant = co::kMooshroomVariant, variants = std::size(entity::kMooshroomNames); break;
+        case entity_type::kSheep: {
+            i32 colour = value(co::kSheepColor, 16);
+            if (const nbt::Tag t = over.get("Color"); t.numeric()) colour = t.as_int() & 15;  // DyeColor.LEGACY_ID_CODEC
+            if (colour >= 0) set_wool(row, static_cast<u8>(((c ? c->wool : 0) & 16) | colour));
+            return;
+        }
+        case entity_type::kShulker: {
+            const i32 colour = value(co::kShulkerColor, 16);
+            if (colour < 0 || over.get("Color")) return;
+            ents_.make_cold(row).variant = static_cast<u8>(colour + 1);
+            ents_.dirty[row] |= 1u << ed::shulker::kColor;
+            return;
+        }
+        default: return;
+    }
+    const bool mooshroom = ents_.type[row] == entity_type::kMooshroom;
+    if (const i32 v = value(variant, variants); v >= 0 && !(over.get(mooshroom ? "Type" : "variant") && c && c->variant))
+        set_variant(row, static_cast<u32>(v));
+    c = ents_.cold(row);
+    if (sound != co::kCount)
+        if (const i32 v = value(sound, sounds); v >= 0 && !(over.get("sound_variant") && c && c->sound))
+            set_sound_variant(row, static_cast<u32>(v));
 }
 
 // DyeItem.interactLivingEntity: a sheep that has its wool takes the colour of the dye - one dye less - and it is

@@ -21878,6 +21878,49 @@ def a_monsters_egg_makes_nothing_in_peace(srv: Server):
 
 
 @test()
+def what_hatches_takes_the_eggs_components(srv: Server):
+    """Entity.applyComponentsFromItemStack: what an egg's components name its mob takes - on the grass, over what
+    finalizeSpawn drew (a cow's variant and sound, a sheep's colour, a mooshroom's, a shulker's) and under the egg's
+    own tag (a cold cow's egg whose entity_data says warm makes a warm one); used on a cow, over what the calf had of
+    its parent. And of Entity's own: the custom data."""
+    a = wet_start(srv)
+    x, y, z = SPAWN
+    ground = (math.floor(x) + 2, math.floor(y) - 1, math.floor(z))
+    seq = [8100]
+
+    def hatched(line: str, kind: str, *paths: str) -> tuple:
+        """What the paths of the one `kind` there is after Alice uses the egg `/give` makes of `line` on the grass."""
+        run_command(a, f"kill @e[type={kind}]")
+        run_command(a, "clear @s")
+        run_command(a, f"give @s {line}")
+        hold(a, 0)
+        seq[0] += 1
+        click(a, ground, 1, seq=seq[0])
+        collect(a)
+        return tuple(_entity_tag(a, f"@e[type={kind},limit=1]", path) for path in paths)
+
+    assert hatched('cow_spawn_egg[cow/variant="warm",cow/sound_variant="moody"]', "cow", "variant", "sound_variant") == (
+        '"minecraft:warm"', '"minecraft:moody"')
+    assert hatched('cow_spawn_egg[cow/variant="cold",entity_data={id:"minecraft:cow",variant:"minecraft:warm"}]', "cow",
+                   "variant") == ('"minecraft:warm"',)
+    assert hatched('pig_spawn_egg[pig/variant="cold"]', "pig", "variant") == ('"minecraft:cold"',)
+    assert hatched('chicken_spawn_egg[chicken/variant="warm"]', "chicken", "variant") == ('"minecraft:warm"',)
+    assert hatched('sheep_spawn_egg[sheep/color="red"]', "sheep", "Color") == ("14b",)
+    assert hatched('mooshroom_spawn_egg[mooshroom/variant="brown"]', "mooshroom", "Type") == ('"brown"',)
+    assert hatched('shulker_spawn_egg[shulker/color="lime"]', "shulker", "Color") == ("5b",)
+    assert hatched('zombie_spawn_egg[custom_data={a:1b}]', "zombie", "data") == ("{a: 1b}",)
+    # On a temperate cow: a warm calf.
+    run_command(a, "kill @e[type=cow]")
+    cow = _mob(a, "kCow", f"summon cow {x + 3} {y} {z} {{{NO_SPEED},variant:\"minecraft:temperate\"}}")
+    run_command(a, "clear @s")
+    run_command(a, 'give @s cow_spawn_egg[cow/variant="warm"]')
+    hold(a, 0)
+    a.send("interact", mc.interact(cow.id))
+    settle(a)
+    assert _entity_tag(a, "@e[type=cow,nbt={Age:-24000},limit=1]", "variant") == '"minecraft:warm"'
+
+
+@test()
 def the_sun_burns_what_is_undead(srv: Server):
     """By day, under the sky, a zombie is set alight (Mob.burnUndead: a draw a tick, in the light) - unless it wears
     something on its head, which wears for it; a skeleton burns too, a spider, a creeper and a husk (not in

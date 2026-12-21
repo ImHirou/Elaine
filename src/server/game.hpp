@@ -2830,6 +2830,7 @@ class Game {
     };
     static EggType egg_type(const ItemStack& held);
     bool can_spawn(u32 type) const;
+    void take_stack_components(u32 row, const ItemStack& stack, nbt::Tag over);
     Used hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, proto::BlockPos at, bool try_move_down, bool moved_up);
     Used use_egg_on_spawner(u32 pi, proto::BlockPos pos, const EggType& egg);  // server/blocks/spawners.cpp
     // ---- signs (server/blocks/signs.cpp)

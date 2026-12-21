@@ -109,8 +109,9 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
 
     // Its tag (updateCustomEntityTag -> TypedEntityData.loadInto): what the new entity would
     // save, the egg's tag merged over it, loaded. Of what a fresh one saves, all that is not
-    // what read_entity_tag assumes anyway is what the stack gave it
-    // (applyComponentsFromItemStack: CUSTOM_NAME, CUSTOM_DATA). The egg's own tag counts for
+    // what read_entity_tag assumes anyway is what the stack gave it (applyComponentsFromItemStack:
+    // Entity's CUSTOM_NAME, CUSTOM_DATA; what its class takes - a variant, a colour - is put on behind
+    // finalize_spawn, under the egg's tag: take_stack_components). The egg's own tag counts for
     // an operator only on the types vanilla keeps to them (EntityType.onlyOpCanSetNbt).
     base::ByteBuf given;
     {
@@ -129,7 +130,7 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     }
     nbt::Doc base_doc, egg_doc, merged_doc;
     if (base_doc.parse({given.data, given.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone) return Used::kPass;
-    nbt::Tag tag = base_doc.root();
+    nbt::Tag tag = base_doc.root(), egg_tag;
     base::ByteBuf merged;
     if (!rest.empty() && (!info.op_only_data || players_[pi].level > 0) &&
         egg_doc.parse(rest, nbt::Form::kNameless, nbt::kTrusted) == nbt::Error::kNone && egg_doc.root().type == nbt::kCompound &&
@@ -139,6 +140,7 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
         if (merged_doc.parse({merged.data, merged.len}, nbt::Form::kNameless, nbt::kTrusted) != nbt::Error::kNone)
             return Used::kPass;
         tag = merged_doc.root();
+        egg_tag = egg_doc.root();
         // Entity.load takes Pos from it too: the egg's tag may put what it makes elsewhere.
         // (One that names no place, or no finite one, vanilla answers with (0, 0, 0) or an
         // exception; nothing is made of it here.)
@@ -166,6 +168,8 @@ Game::Used Game::hatch_egg(u32 pi, const ItemStack& held, const EggType& egg, Bl
     // EntityType.create: Mob.finalizeSpawn and its class's (Game::finalize_spawn) - before the
     // stack's tag is put on it. (After, here: what the tag gave it stays.)
     finalize_spawn(made);
+    // ...and then what its class takes of the stack's components (appendComponentsConfig), under the egg's tag.
+    if (const u32 row = ents_.by_slot(made); row != kNone) take_stack_components(row, held, egg_tag);
     // EntityType.spawn: "level.addFreshEntityWithPassengers(entity); if (entity instanceof Mob mob)
     // mob.playAmbientSound()" - what its class says, of a type that thinks here (of one that does not,
     // nothing is known of its sound: it is silent). A sound at a place, which a client hears whether or

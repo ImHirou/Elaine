@@ -921,10 +921,10 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             return None
 
         def egg_on(mob: str, egg: str, mode: str, count: int = 1, components: dict | None = None,
-                   after_use: bool = False) -> dict:
-            """B, in `mode`, holds `count` of `egg` and uses it on a `mob` that stands still (and, `after_use`, sends
-            the use_item a client sends when the mob answered nothing: looking down at the grass). What is new where
-            it stands, and how many are left in B's hand."""
+                   after_use: bool = False, given: str | None = None, ask: tuple = ()) -> dict:
+            """B, in `mode`, holds `count` of `egg` (or what `/give` makes of `given`) and uses it on a `mob` that stands
+            still (and, `after_use`, sends the use_item a client sends when the mob answered nothing: looking down at
+            the grass). What is new where it stands - and of it the paths `ask` names -, how many are left in B's hand."""
             away()
             clear_plot()
             lock.console("time set 18000")
@@ -932,8 +932,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.console(f"tp {name_b} {bx + 0.5!r} {by} {bz + 0.5!r} 0 0")
             lock.sync()
             grown, _ = summon_even(mob, x1 + 0.5, float(y1), z1 + 0.5, STILL)
-            b.give(36, egg, count, components)
-            b.select(0)
+            hold(egg, count, components, given)
             lock.sync()
             lock.console(f"gamemode {mode} {name_b}")
             lock.sync()
@@ -964,10 +963,11 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
                 # and nought on easy, where this runs.)
                 facts["follow range"] = (told(f"attribute {one} minecraft:follow_range get"),
                                          told(f"attribute {one} minecraft:follow_range base get"))
+                facts.update({path: query(one, path) for path in ask})
                 if mob == "zoglin":
                     facts["shown young"] = shown.get(mc.ZOGLIN_DATA["kBaby"])
                     facts["damage"] = query(one, 'attributes[{id:"minecraft:attack_damage"}].base')
-                else:
+                elif mob in ("zombie", "husk"):
                     facts["shown young"] = shown.get(ZOMBIE_DATA["kBaby"])
                     facts["speed"] = query(one, 'attributes[{id:"minecraft:movement_speed"}]')
                     # (...where a transient modifier is not written: the value, as `/attribute` tells it.)
@@ -979,6 +979,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             lock.sync()
             return facts
 
+        def hold(egg: str, count: int, components: dict | None, given: str | None) -> None:
+            """B (in creative) holds `count` of `egg` with `components` - or, `given`, what `/give` makes of that line
+            (a component a command spells by name: a variant)."""
+            if given:
+                b.give(36, None)
+                lock.sync()
+                lock.console(f"clear {name_b}")
+                lock.console(f"give {name_b} {given} {count}")
+            else:
+                b.give(36, egg, count, components)
+            b.select(0)
+            lock.sync()
+
         def pitch_of(pitch: float) -> str:
             """LivingEntity.getVoicePitch: "(nextFloat() - nextFloat()) * 0.2f + (isBaby() ? 1.5f : 1.0f)" - a draw,
             compared as the range it is in."""
@@ -986,10 +999,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
 
         hatch_seq = [3000]
 
-        def hatched(egg: str, entity: dict | None = None, same_sound: bool = True) -> dict:
-            """B, in creative, uses `egg` (with an entity_data of `entity`: {"id": ..., ...}) on top of the grass: what
-            is new, and every sound B is told of then - which, at what place on the plot, how loud, how high.
-            `same_sound`: whether which sound it is is compared (a cow's sound variant is drawn)."""
+        def hatched(egg: str, entity: dict | None = None, same_sound: bool = True, given: str | None = None,
+                    ask: tuple = (), age_drawn: bool = False) -> dict:
+            """B, in creative, uses `egg` (with an entity_data of `entity`: {"id": ..., ...}; or what `/give` makes of
+            `given`) on top of the grass: what is new - and of it the paths `ask` names -, and every sound B is told of
+            then - which, at what place on the plot, how loud, how high. `same_sound`: whether which sound it is is
+            compared (a cow's sound variant is drawn); `age_drawn`: whether it is young is drawn (Zombie.finalizeSpawn:
+            one in twenty), and the sound's pitch is compared as fitting its age or not."""
             away()
             clear_plot()
             lock.console("time set 18000")
@@ -1000,9 +1016,7 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             if entity:
                 kind = TYPE["k" + "".join(p.capitalize() for p in entity["id"].split(":")[1].split("_"))]
                 comps = {"kEntityData": mc.varint(kind) + mc.nbt({k: v for k, v in entity.items() if k != "id"})}
-            b.give(36, egg, 1, comps)
-            b.select(0)
-            lock.sync()
+            hold(egg, 1, comps, given)
             a.absorb()
             b.absorb()
             known = len(a.added)
@@ -1026,6 +1040,13 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             b.absorb()
             new = sorted(eid for eid in set(a.added[known:]) if eid in a.mobs)
             facts = {"new": sorted(TYPE_NAME.get(a.mobs[eid][0], a.mobs[eid][0]) for eid in new), "heard": heard}
+            if len(new) == 1:
+                one = str(uuid.UUID(bytes=a.uuids[new[0]]))
+                facts.update({path: query(one, path) for path in ask})
+                if age_drawn:
+                    young = query(one, "IsBaby") == "1b"
+                    for h in heard:
+                        h["pitch"] = "fits its age" if h["pitch"] == ("1.5 +- 0.2" if young else "1 +- 0.2") else h["pitch"]
             b.give(36, None)
             lock.sync()
             return facts
@@ -1033,10 +1054,31 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         out.append(("a cow hatches", hatched("kCowSpawnEgg", same_sound=False)))
         out.append(("a cow of the classic sound hatches", hatched("kCowSpawnEgg", {"id": "minecraft:cow",
                                                                                   "sound_variant": "minecraft:classic"})))
-        out.append(("a zombie hatches", hatched("kZombieSpawnEgg")))
+        out.append(("a zombie hatches", hatched("kZombieSpawnEgg", age_drawn=True)))
         out.append(("a baby zombie hatches", hatched("kZombieSpawnEgg", {"id": "minecraft:zombie", "IsBaby": mc.Byte(1)})))
         out.append(("a silent zombie hatches", hatched("kZombieSpawnEgg", {"id": "minecraft:zombie", "Silent": mc.Byte(1)})))
         out.append(("a creeper hatches", hatched("kCreeperSpawnEgg")))
+        # What a mob takes of the components of the stack that made it (Entity.applyComponentsFromItemStack): on the
+        # grass, after finalizeSpawn and under the egg's own tag; on a mob of its kind, over what its parents gave.
+        out.append(("a warm cow of the moody sound hatches", hatched("", same_sound=False, ask=("variant", "sound_variant"),
+                    given='cow_spawn_egg[cow/variant="warm",cow/sound_variant="moody"]')))
+        out.append(("a cold cow's egg with a warm tag", hatched("", same_sound=False, ask=("variant",),
+                    given='cow_spawn_egg[cow/variant="cold",entity_data={id:"minecraft:cow",variant:"minecraft:warm"}]')))
+        out.append(("a cold pig hatches", hatched("", same_sound=False, ask=("variant",), given='pig_spawn_egg[pig/variant="cold"]')))
+        out.append(("a warm chicken hatches", hatched("", same_sound=False, ask=("variant",),
+                    given='chicken_spawn_egg[chicken/variant="warm"]')))
+        out.append(("a white sheep hatches", hatched("", ask=("Color",), given='sheep_spawn_egg[sheep/color="white"]')))
+        out.append(("a red sheep hatches", hatched("", ask=("Color",), given='sheep_spawn_egg[sheep/color="red"]')))
+        out.append(("a white sheep's tag", hatched("kSheepSpawnEgg", {"id": "minecraft:sheep", "Color": mc.Byte(0)}, ask=("Color",))))
+        out.append(("a brown mooshroom hatches", hatched("", ask=("Type",), given='mooshroom_spawn_egg[mooshroom/variant="brown"]')))
+        out.append(("a lime shulker hatches", hatched("", ask=("Color",), given='shulker_spawn_egg[shulker/color="lime"]')))
+        out.append(("a shulker's egg with no colour", hatched("kShulkerSpawnEgg", ask=("Color",))))
+        out.append(("a warm cow's egg on a cow", egg_on("cow", "", "creative", ask=("variant", "Age"),
+                    given='cow_spawn_egg[cow/variant="warm"]')))
+        out.append(("a red sheep's egg on a sheep", egg_on("sheep", "", "creative", ask=("Color", "Age"),
+                    given='sheep_spawn_egg[sheep/color="red"]')))
+        out.append(("an egg with custom data on a zombie", egg_on("zombie", "", "creative", ask=("data",),
+                    given='zombie_spawn_egg[custom_data={a:1b}]')))
         out.append(("its egg on a zombie, in survival", egg_on("zombie", "kZombieSpawnEgg", "survival", 2)))
         out.append(("its egg on a zombie, in creative", egg_on("zombie", "kZombieSpawnEgg", "creative", 2)))
         out.append(("a named egg on a zombie", egg_on("zombie", "kZombieSpawnEgg", "survival", 1,
@@ -2131,6 +2173,19 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
         made = new_of("kSilverfish", known)
         out.append(("an infested block is broken", {"out": len(made), "at": [tuple(a.mobs[e][1]) for e in made],
                                                     "in a puff": [(e, 20) in a.events[events:] for e in made]}))
+        # ---- ...and in peace none comes out ("EntityTypes.SILVERFISH.create(level, TRIGGERED)": null), nothing is shown
+        lock.console("difficulty peaceful")
+        begin("creative")
+        lock.console(f"setblock {at((8, 0, 8))} minecraft:infested_stone_bricks")
+        lock.run(1)
+        a.absorb()
+        known = len(a.added)
+        lock.console(f"setblock {at((8, 0, 8))} minecraft:air destroy")
+        lock.sync()
+        lock.run(2)
+        a.absorb()
+        out.append(("an infested block is broken in peace", {"shown": len(a.added) - known}))
+        lock.console("difficulty normal")
 
         # ================================================================ a blaze
         begin("creative")
@@ -2173,19 +2228,6 @@ def record(port: int, out_path: str, name_a: str, name_b: str, console: str, onl
             a.absorb()
             facts[f"tick {tick}"] = st and (st["pos"][1], st["vel"][1], st["ground"])
         out.append(("a blaze in the air", facts))
-        # ---- ...and in peace none comes out ("EntityTypes.SILVERFISH.create(level, TRIGGERED)": null), nothing is shown
-        lock.console("difficulty peaceful")
-        begin("creative")
-        lock.console(f"setblock {at((8, 0, 8))} minecraft:infested_stone_bricks")
-        lock.run(1)
-        a.absorb()
-        known = len(a.added)
-        lock.console(f"setblock {at((8, 0, 8))} minecraft:air destroy")
-        lock.sync()
-        lock.run(2)
-        a.absorb()
-        out.append(("an infested block is broken in peace", {"shown": len(a.added) - known}))
-        lock.console("difficulty normal")
         # ---- one below B rises towards B (Blaze.customServerAiStep: how far below it may stay is drawn - from half a
         # block to seven and a half; B's eyes are ten above its own, and twenty ticks of rising leave them eight)
         begin("survival")

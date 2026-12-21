@@ -296,7 +296,7 @@ PORTED_MIND = {
 #                 and melee goals: reassessWeaponGoal) - rows like any other, behind the type's others, and a bit of
 #                 the mind says which are there. Held to the constructor that makes them.
 ENTITY = "net.minecraft.world.entity."
-VARIANTS = "left out: a variant off the components of a stack (a spawn egg that names one)"
+TO_STACK = "left out: what a stack takes of the mob (DataComponentGetter.get, for copyFrom: no path here makes a stack of a mob)"
 DROWNS = ("left out: a zombie under water does not become a drowned yet - the drowned does not think (its ConversionTracker "
           "is ported for a husk, which becomes a zombie)")
 DOORS = "left out: doors are not broken (BreakDoorGoal)"
@@ -384,8 +384,8 @@ PORTED_MOBS = {
             "readAdditionalSaveData": "ported", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "setVariant": "ported", "getVariant": "ported",
             "getSoundVariant": "ported", "setSoundVariant": "ported", "getSoundSet": "engine",
-            "getDefaultDimensions": "engine", "get": VARIANTS, "applyImplicitComponents": VARIANTS,
-            "applyImplicitComponent": VARIANTS,
+            "getDefaultDimensions": "engine", "get": TO_STACK, "applyImplicitComponents": "ported",
+            "applyImplicitComponent": "ported",
         },
     },
     "MushroomCow": {
@@ -395,8 +395,8 @@ PORTED_MOBS = {
             "getWalkTargetValue": "ported", "checkMushroomSpawnRules": "elsewhere", "thunderHit": "left out: lightning",
             "defineSynchedData": "ported", "mobInteract": "ported", "shear": "ported", "readyForShearing": "ported",
             "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported", "getEffectsFromItemStack": "ported",
-            "setVariant": "ported", "getVariant": "ported", "get": VARIANTS, "applyImplicitComponents": VARIANTS,
-            "applyImplicitComponent": VARIANTS, "getDefaultDimensions": "engine", "getBreedOffspring": "ported",
+            "setVariant": "ported", "getVariant": "ported", "get": TO_STACK, "applyImplicitComponents": "ported",
+            "applyImplicitComponent": "ported", "getDefaultDimensions": "engine", "getBreedOffspring": "ported",
             "getOffspringVariant": "ported",
         },
     },
@@ -430,8 +430,8 @@ PORTED_MOBS = {
             "getBreedOffspring": "ported", "isFood": "engine",
             "getLeashOffset": "client", "setVariant": "ported", "getVariant": "ported",
             "getSoundVariant": "ported", "setSoundVariant": "ported",
-            "getSoundSet": "engine", "get": VARIANTS,
-            "applyImplicitComponents": VARIANTS, "applyImplicitComponent": VARIANTS,
+            "getSoundSet": "engine", "get": TO_STACK,
+            "applyImplicitComponents": "ported", "applyImplicitComponent": "ported",
             "finalizeSpawn": "ported",
         },
     },
@@ -456,8 +456,8 @@ PORTED_MOBS = {
             "getHeadEatPositionScale": "client", "getHeadEatAngleScale": "client", "mobInteract": "ported", "shear": "ported",
             "readyForShearing": "ported", "addAdditionalSaveData": "ported", "readAdditionalSaveData": "ported",
             "getAmbientSound": "engine", "getHurtSound": "elsewhere", "getDeathSound": "elsewhere",
-            "playStepSound": "left out: footsteps", "getColor": "ported", "setColor": "ported", "get": "elsewhere",
-            "applyImplicitComponents": VARIANTS, "applyImplicitComponent": VARIANTS, "isSheared": "ported", "setSheared": "ported",
+            "playStepSound": "left out: footsteps", "getColor": "ported", "setColor": "ported", "get": TO_STACK,
+            "applyImplicitComponents": "ported", "applyImplicitComponent": "ported", "isSheared": "ported", "setSheared": "ported",
             "getRandomSheepColor": "ported", "getDefaultDimensions": "engine", "getBreedOffspring": "ported", "ate": "ported",
             "finalizeSpawn": "ported",
         },
@@ -485,8 +485,8 @@ PORTED_MOBS = {
             "getDeathSound": "engine", "playStepSound": "left out: footsteps", "getBreedOffspring": "ported",
             "finalizeSpawn": "ported", "isFood": "engine",
             "getBaseExperienceReward": "left out: a jockey", "defineSynchedData": "ported", "readAdditionalSaveData": "ported",
-            "addAdditionalSaveData": "ported", "setVariant": "ported", "getVariant": "ported", "get": "elsewhere",
-            "applyImplicitComponents": "elsewhere", "applyImplicitComponent": "elsewhere",
+            "addAdditionalSaveData": "ported", "setVariant": "ported", "getVariant": "ported", "get": TO_STACK,
+            "applyImplicitComponents": "ported", "applyImplicitComponent": "ported",
             "removeWhenFarAway": "left out: a jockey", "positionRider": "left out: a jockey", "isChickenJockey": "left out: a jockey",
             "setChickenJockey": "left out: a jockey",
         },
@@ -532,9 +532,8 @@ PORTED_MOBS = {
             "getRawPeekAmount": "ported", "setRawPeekAmount": "ported", "getClientPeekAmount": "client",
             "recreateFromPacket": "client", "getMaxHeadXRot": "engine", "getMaxHeadYRot": "engine", "push": "engine",
             "getRenderPosition": "client", "sanitizeScale": "engine", "setVariant": "ported", "getVariant": "ported",
-            "getColor": "ported", "get": "left out: a shulker's colour off a spawn egg's components",
-            "applyImplicitComponents": "left out: a shulker's colour off a spawn egg's components",
-            "applyImplicitComponent": "left out: a shulker's colour off a spawn egg's components",
+            "getColor": "ported", "get": TO_STACK,
+            "applyImplicitComponents": "ported", "applyImplicitComponent": "ported",
         },
     },
     # A snow golem (server/mobs/mob_snow_golem.cpp): it throws snowballs at what is an Enemy, leaves snow where it
