@@ -325,6 +325,10 @@ How a class's own code is built (`mob_animals.cpp` is the model):
   `interactLivingEntity`. Its answer is a `Used` (`InteractionResult`): `kSuccess` swings the arm for the others,
   `kSuccessServer` for the player too, `kConsume` and `kPass` for nobody. What a hand gives or takes is the
   inventory's ways (`consume`, `filled_result`, `hurt_and_break`): a creative player keeps what it held.
+  The egg of its kind (`egg_on_mob`, `SpawnEggItem.spawnOffspringFromSpawnEgg`) makes a young one of an
+  `AgeableMob` by its offspring (`getBreedOffspring`) and of any other by its class's `setBaby`, which
+  `egg_on_mob` names class by class (Zombie and what extends it, Zoglin): a class ported later whose `setBaby`
+  makes one young (Piglin's) is entered there, and nothing of `finalizeSpawn` is run for it.
 - **What a class counts over minutes is a tick, not a count**: `inLove`, an age above nought, `eggTime` are kept
   as the pass over the entities in which they are over (`Game::next_pass()`), and asked for as the difference -
   an animal that stands costs nothing for being in love or about to lay. What happens when such a count is over
